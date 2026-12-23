@@ -647,7 +647,10 @@ struct JasBytes jas_panel_plan(struct JasEngine *e,
 
 /**
  * **The panels a shell can offer** (W2b-2): `[{"id":"<content id>",
- * "summary":"<display name>"}...]`, sorted by content id.
+ * "keys":<bool>,"summary":"<display name>"}...]`, sorted by content id.
+ *
+ * `keys` is whether the panel binds keys of its own (row 746): a shell gives
+ * the keyboard a stop in such a panel, and in no other.
  *
  * `id` is what [`jas_panel_plan`] and [`jas_panel_behavior`] take. `summary`
  * is the panel's own display name, and it is `null` when the panel has none

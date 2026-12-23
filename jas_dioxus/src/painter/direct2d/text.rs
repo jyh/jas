@@ -48,14 +48,19 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFont, IDWriteFont3, IDWriteFontCollection,
     IDWriteFontFace, IDWriteFontFallback, IDWriteNumberSubstitution, IDWriteTextAnalysisSink,
     IDWriteTextAnalysisSink_Impl, IDWriteTextAnalysisSource, IDWriteTextAnalysisSource_Impl,
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_GLYPH_OFFSET, DWRITE_LINE_BREAKPOINT, DWRITE_SCRIPT_ANALYSIS,
-    DWRITE_SHAPING_GLYPH_PROPERTIES, DWRITE_SHAPING_TEXT_PROPERTIES,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES,
+    DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES,
+    DWRITE_FONT_FEATURE_TAG_GLYPH_COMPOSITION_DECOMPOSITION, DWRITE_FONT_FEATURE_TAG_HISTORICAL_LIGATURES,
+    DWRITE_FONT_FEATURE_TAG_KERNING, DWRITE_FONT_FEATURE_TAG_LOCALIZED_FORMS, DWRITE_FONT_FEATURE_TAG_MARK_POSITIONING,
+    DWRITE_FONT_FEATURE_TAG_MARK_TO_MARK_POSITIONING, DWRITE_FONT_FEATURE_TAG_REQUIRED_LIGATURES,
+    DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, DWRITE_GLYPH_OFFSET, DWRITE_LINE_BREAKPOINT,
+    DWRITE_SCRIPT_ANALYSIS, DWRITE_SHAPING_GLYPH_PROPERTIES, DWRITE_SHAPING_TEXT_PROPERTIES,
     DWRITE_FONT_SIMULATIONS, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_OBLIQUE,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STYLE_OBLIQUE, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_GLYPH_RUN, DWRITE_MEASURING_MODE_NATURAL, DWRITE_READING_DIRECTION,
-    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_TYPOGRAPHIC_FEATURES,
 };
 use windows_numerics::Vector2;
 
@@ -339,7 +344,16 @@ impl Resolved {
     /// A text as it is set: each stretch of it in one face, placed, with the letter
     /// spacing that falls to it of the whole text's ([`spacing_after`]).
     fn set(&self, text: &str, size: f64, letter_spacing: f64) -> Result<Vec<(IDWriteFontFace, Placed)>> {
-        let after = spacing_after(text, letter_spacing);
+        let after = if letter_spacing != 0.0 && text.chars().any(crate::algorithms::text_layout::is_virama) {
+            let measure = |s: &str| -> f64 {
+                self.set(s, size, 0.0)
+                    .map(|runs| runs.into_iter().flat_map(|(_, p)| p.advances).map(|a| a as f64).sum())
+                    .unwrap_or(0.0)
+            };
+            spacing_after_shaped(text, letter_spacing, &measure)
+        } else {
+            spacing_after(text, letter_spacing)
+        };
         let mut at = 0;
         self.runs(text)?.into_iter().map(|(face, units)| {
             let made = placed(&face, &units, size, &after[at..at + units.len()], &self.locale)?;
@@ -532,6 +546,39 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
     for (at, length, script) in scripts {
         let part = &text[at as usize..(at + length) as usize];
         let n = part.len();
+        // Row 716: when a script run carries letter-spacing, disable optional ligatures
+        // (liga, clig, dlig, hlig) just as Chrome (CSS Text 3 §8.2) and CoreText
+        // (.ligature = 0) do, so spaced "ffi"/"fi" breaks into separate glyphs instead
+        // of keeping one ligature glyph. Unspaced runs and joined cursive scripts
+        // (where `after` is all 0.0) pass no feature list and keep their default shaping.
+        // A feature list takes the place of DirectWrite's own defaults (kerning went with
+        // the ligatures), so the list names those too.
+        let mut no_ligs = [
+            (DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 0),
+            (DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, 0),
+            (DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, 0),
+            (DWRITE_FONT_FEATURE_TAG_HISTORICAL_LIGATURES, 0),
+            (DWRITE_FONT_FEATURE_TAG_KERNING, 1),
+            (DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES, 1),
+            (DWRITE_FONT_FEATURE_TAG_GLYPH_COMPOSITION_DECOMPOSITION, 1),
+            (DWRITE_FONT_FEATURE_TAG_LOCALIZED_FORMS, 1),
+            (DWRITE_FONT_FEATURE_TAG_REQUIRED_LIGATURES, 1),
+            (DWRITE_FONT_FEATURE_TAG_MARK_POSITIONING, 1),
+            (DWRITE_FONT_FEATURE_TAG_MARK_TO_MARK_POSITIONING, 1),
+        ]
+        .map(|(name, on)| DWRITE_FONT_FEATURE { nameTag: name, parameter: on });
+        let feat_set = DWRITE_TYPOGRAPHIC_FEATURES {
+            features: no_ligs.as_mut_ptr(),
+            featureCount: no_ligs.len() as u32,
+        };
+        let feat_ptr: *const DWRITE_TYPOGRAPHIC_FEATURES = &feat_set;
+        let range_len = n as u32;
+        let spaced = after[at as usize..][..n].iter().any(|&more| more != 0.0);
+        let (feats, feat_lens, feat_ranges) = if spaced {
+            (Some(&feat_ptr as *const _), Some(&range_len as *const u32), 1u32)
+        } else {
+            (None, None, 0u32)
+        };
         // DirectWrite's own advice for the first guess; a face that makes more glyphs
         // than that says so, and is asked again with room for four to a letter.
         let mut room = n * 3 / 2 + 16;
@@ -540,7 +587,7 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
             let (mut glyphs, mut glyph_props, mut count) = (vec![0u16; room], vec![DWRITE_SHAPING_GLYPH_PROPERTIES::default(); room], 0u32);
             let got = unsafe {
                 analyzer.GetGlyphs(PCWSTR(part.as_ptr()), n as u32, face, false, false, &script, PCWSTR(locale.as_ptr()),
-                    None::<&IDWriteNumberSubstitution>, None, None, 0, room as u32,
+                    None::<&IDWriteNumberSubstitution>, feats, feat_lens, feat_ranges, room as u32,
                     cluster.as_mut_ptr(), props.as_mut_ptr(), glyphs.as_mut_ptr(), glyph_props.as_mut_ptr(), &mut count)
             };
             match got {
@@ -553,7 +600,7 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
         unsafe {
             analyzer.GetGlyphPlacements(PCWSTR(part.as_ptr()), cluster.as_ptr(), props.as_mut_ptr(), n as u32,
                 glyphs.as_ptr(), glyph_props.as_ptr(), count as u32, face, size as f32, false, false, &script,
-                PCWSTR(locale.as_ptr()), None, None, 0, advances.as_mut_ptr(), offsets.as_mut_ptr())?;
+                PCWSTR(locale.as_ptr()), feats, feat_lens, feat_ranges, advances.as_mut_ptr(), offsets.as_mut_ptr())?;
         }
         out.glyphs.extend(&glyphs[..count]);
         // On the last glyph of what the face made of the unit it stands after, for an
@@ -566,6 +613,18 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
         out.offsets.extend(offsets);
     }
     Ok(out)
+}
+
+fn spacing_after_shaped(text: &str, spacing: f64, measure: &crate::algorithms::text_layout::Measurer<'_>) -> Vec<f64> {
+    let mut after = vec![0.0; text.encode_utf16().count()];
+    let mut to = 0;
+    for (_, letter) in crate::algorithms::text_layout::shaped_letters(text, measure) {
+        to += letter.encode_utf16().count();
+        if crate::algorithms::text_layout::cluster_gets_letter_spacing(letter) {
+            after[to - 1] = spacing;
+        }
+    }
+    after
 }
 
 /// The spacing that stands after each UTF-16 unit of a text: once after each letter a
@@ -868,6 +927,12 @@ mod tests {
                     (runs.iter().flat_map(|(_, p)| p.glyphs.clone()).collect(), runs.iter().flat_map(|(_, p)| p.advances.clone()).collect())
                 };
                 let ((glyphs, plain), (same, spaced)) = (set(0.0), set(3.0));
+                // Spacing takes a face's own ligature apart (row 716): Calibri's one glyph is
+                // three, and there is no pair of glyphs to compare.
+                if text == "ffi" && glyphs.len() == 1 {
+                    assert_eq!(same.len(), 3, "{family} {text}");
+                    continue;
+                }
                 assert_eq!(glyphs, same, "{family} {text}");
                 let more: Vec<f32> = spaced.iter().zip(&plain).map(|(a, b)| a - b).collect();
                 assert!((more.iter().sum::<f32>() - 3.0 * letters as f32).abs() < 1e-3, "{family} {text}: {more:?}");
@@ -882,7 +947,7 @@ mod tests {
     /// face makes a glyph of it or none.
     #[test]
     fn a_character_that_draws_nothing_can_be_spaced() {
-        let quiet = (0..0x20).chain(0x7f..0xa0).chain([0xad, 0x34f, 0x61c, 0x180e]).chain(0x200b..=0x200f)
+        let quiet = (0..0x20).chain(0x7f..0xa0).chain([0xad, 0x34f, 0x61c, 0x17b4, 0x17b5, 0x180e]).chain(0x200b..=0x200f)
             .chain(0x2028..=0x202e).chain(0x2060..=0x206f).chain(0xfe00..=0xfe0f).chain([0xfeff, 0xfffc]).chain(0xfff9..=0xfffb)
             .chain([0xe0001, 0xe0020, 0xe0100]);
         for family in ["Segoe UI", "Arial", "Segoe UI Emoji"] {
@@ -922,6 +987,81 @@ mod tests {
             (g.x - (measure(&upto) - measure(&chars[*i].to_string()))).abs() > 0.01
         }).map(|(i, g)| (chars[i], g.x)).collect();
         assert!(glyphs.len() == chars.len() && wrong.is_empty(), "{} glyphs; wrong: {wrong:?}", glyphs.len());
+    }
+
+    /// Spacing takes the ligatures away and nothing else: in a word that has none, each
+    /// glyph, its kerning and the place of its marks are those of the unspaced word.
+    #[test]
+    fn spacing_keeps_kerning_marks_and_alternates() {
+        let mut wrong = Vec::new();
+        for family in ["Segoe UI", "Arial", "Georgia", "Calibri", "Cambria", "Palatino Linotype", "Gabriola"] {
+            let faces = Resolved::new(&parse_font_spec(family)).expect("face");
+            for text in ["AVATo.", "x\u{301}\u{323}s", "Yo\u{308}g", "q\u{323}\u{302}", "\u{5e9}\u{5b8}\u{5dc}", "\u{915}\u{94d}\u{937}\u{93f}"] {
+                let set = |spacing: f64| -> (Vec<u16>, Vec<f32>, Vec<(f32, f32)>) {
+                    let runs = faces.set(text, 40.0, spacing).unwrap();
+                    (runs.iter().flat_map(|(_, p)| p.glyphs.clone()).collect(), runs.iter().flat_map(|(_, p)| p.advances.clone()).collect(),
+                        runs.iter().flat_map(|(_, p)| p.offsets.iter().map(|o| (o.advanceOffset, o.ascenderOffset)).collect::<Vec<_>>()).collect())
+                };
+                let ((glyphs, plain, at), (same, spaced, moved)) = (set(0.0), set(5.0));
+                let more: Vec<f32> = spaced.iter().zip(&plain).map(|(a, b)| a - b).collect();
+                if glyphs != same || at != moved || more.iter().any(|m| m.abs() > 1e-3 && (m - 5.0).abs() > 1e-3) {
+                    wrong.push(format!("{family} {text}: glyphs {}, offsets {}, {more:?}", glyphs == same, at == moved));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+    }
+
+    /// ⭐ ROW 716 (Windows half): spaced text disables optional ligatures (`liga`, `clig`,
+    /// `dlig`, `hlig`) in DirectWrite shaping so `ffi` / `fi` in Calibri, Candara,
+    /// Constantia, Corbel, Gabriola, and Palatino Linotype break into 3 / 2 separate glyphs
+    /// (matching Chrome 159 and CoreText), while unspaced text keeps its ligatures and
+    /// joined cursive scripts (whose `after` is all 0.0) stay untouched.
+    #[test]
+    fn spaced_ligatures_break_apart_while_unspaced_stay_joined() {
+        for family in ["Calibri", "Candara", "Constantia", "Corbel", "Gabriola", "Palatino Linotype"] {
+            let faces = Resolved::new(&parse_font_spec(family)).expect(family);
+            for (word, want_spaced_glyphs) in [("ffi", 3usize), ("fi", 2usize)] {
+                let plain = faces.set(word, 40.0, 0.0).expect("unspaced");
+                let plain_glyphs: usize = plain.iter().map(|(_, p)| p.glyphs.len()).sum();
+                assert_eq!(
+                    plain_glyphs, 1,
+                    "{family} {word} unspaced must stay a single ligature glyph (got {plain_glyphs})"
+                );
+
+                let spaced = faces.set(word, 40.0, 5.0).expect("spaced");
+                let spaced_glyphs: usize = spaced.iter().map(|(_, p)| p.glyphs.len()).sum();
+                assert_eq!(
+                    spaced_glyphs, want_spaced_glyphs,
+                    "{family} {word} spaced by 5 must break into {want_spaced_glyphs} glyphs (got {spaced_glyphs})"
+                );
+
+                let spaced_adv: f64 = spaced.iter().flat_map(|(_, p)| &p.advances).map(|&a| a as f64).sum();
+                let plain_adv: f64 = plain.iter().flat_map(|(_, p)| &p.advances).map(|&a| a as f64).sum();
+                assert!(
+                    spaced_adv > plain_adv + (want_spaced_glyphs as f64 - 0.5) * 5.0,
+                    "{family} {word} spaced advance {spaced_adv:.2} too narrow vs unspaced {plain_adv:.2}"
+                );
+                for (_, p) in &spaced {
+                    assert!(
+                        p.advances.iter().all(|&a| a > 5.0),
+                        "{family} {word} every separated glyph must carry its own advance + spacing: {:?}",
+                        p.advances
+                    );
+                }
+            }
+        }
+
+        // Mixed joined-script + Latin: spacing breaks `ffi` into 3 glyphs while leaving
+        // the Arabic script run (`after == 0.0`) with its exact unspaced glyphs and advances.
+        let faces = Resolved::new(&parse_font_spec("Calibri")).expect("Calibri");
+        let ar_plain = faces.set("سلام", 40.0, 0.0).expect("arabic plain");
+        let ar_spaced = faces.set("سلام", 40.0, 5.0).expect("arabic spaced");
+        assert_eq!(ar_plain.len(), ar_spaced.len());
+        for ((_, a), (_, b)) in ar_plain.iter().zip(&ar_spaced) {
+            assert_eq!(a.glyphs, b.glyphs, "Arabic glyphs must not change when spaced");
+            assert_eq!(a.advances, b.advances, "Arabic advances must not change when spaced");
+        }
     }
 }
 

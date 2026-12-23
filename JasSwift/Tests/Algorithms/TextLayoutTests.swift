@@ -631,7 +631,4 @@ private func markerReadout(_ content: String, _ segs: [ParagraphSegment],
         #expect(abs(got - Double(wantCount) * sp) < 1e-9, "text=\(text.debugDescription): got \(got), want \(Double(wantCount) * sp)")
     }
     #expect(addGraphemeSpacing("a\u{00AD}b", widths: [10.0, 0.0, 10.0], spacing: 0.0) == [10.0, 0.0, 10.0])
-    #expect(spacingAfter(["co\u{00AD}op"], sp) == [[sp, sp, 0.0, sp, sp]])
-    #expect(spacingAfter(["a", "\u{200B}b"], sp) == [[sp], [0.0, sp]])
-    #expect(spacingAfter(["\u{200E}a", "\u{200F}"], sp) == [[0.0, sp], [0.0]])
 }

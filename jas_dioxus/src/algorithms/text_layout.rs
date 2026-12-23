@@ -220,35 +220,139 @@ impl Default for ParagraphSegment {
     }
 }
 
-/// How much a line grows by each extended grapheme cluster (UAX #29) of `text`:
-/// a cluster with the one after it, less that one alone, as a face sets some
-/// pairs closer and some as one sign (TYPE_TOOL.md, "Where the lines and the
-/// caret are"). The last cluster, and one before a line break, is as wide as it
-/// is alone. Each cluster's width stands on its first Unicode scalar and `0.0`
-/// on the remaining scalars of the cluster (conjuncts, ZWJ emoji, combining
-/// marks), so that no line is broken inside one.
-pub fn letter_widths<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<f64> {
-    use unicode_segmentation::UnicodeSegmentation;
-    let mut said = std::collections::HashMap::<(&'a str, Option<&'a str>), f64>::new();
-    let mut of = |a: &'a str, b: Option<&'a str>| {
-        *said.entry((a, b)).or_insert_with(|| match b {
-            Some(b) => {
-                let mut pair = String::with_capacity(a.len() + b.len());
-                pair.push_str(a);
-                pair.push_str(b);
-                measure(&pair)
-            }
-            None => measure(a),
-        })
+/// Unicode 16/17 Canonical_Combining_Class == 9 (Virama) scalars, shared across
+/// Python, Rust, and Swift so Indic/Sinhala virama-joining matches on every host.
+const VIRAMA_SCALARS: &[u32] = &[
+    0x094D, 0x09CD, 0x0A4D, 0x0ACD, 0x0B4D, 0x0BCD, 0x0C4D, 0x0CCD, 0x0D3B, 0x0D3C,
+    0x0D4D, 0x0DCA, 0x0E3A, 0x0EBA, 0x0F84, 0x1039, 0x103A, 0x1714, 0x1715, 0x1734,
+    0x17D2, 0x1A60, 0x1B44, 0x1BAA, 0x1BAB, 0x1BF2, 0x1BF3, 0x2D7F, 0xA806, 0xA82C,
+    0xA8C4, 0xA953, 0xA9C0, 0xAAF6, 0xABED, 0x10A3F, 0x11046, 0x11070, 0x1107F, 0x110B9,
+    0x11133, 0x11134, 0x111C0, 0x11235, 0x112EA, 0x1134D, 0x113CE, 0x113CF, 0x113D0, 0x11442,
+    0x114C2, 0x115BF, 0x1163F, 0x116B6, 0x1172B, 0x11839, 0x1193D, 0x1193E, 0x119E0, 0x11A34,
+    0x11A47, 0x11A99, 0x11C3F, 0x11D44, 0x11D45, 0x11D97, 0x11F41, 0x11F42, 0x1612F,
+];
+
+/// Whether `c` has Unicode Canonical Combining Class 9 (Virama).
+pub fn is_virama(c: char) -> bool {
+    VIRAMA_SCALARS.binary_search(&(c as u32)).is_ok()
+}
+
+/// Whether the script lets two clusters be one sign: the first ends in a virama
+/// (a joiner after it aside) and the two are such a pair. A face's kerning after a
+/// virama is no join, and widths alone cannot tell the two apart.
+fn script_joins(first: &str, second: &str) -> bool {
+    let letter = first.trim_end_matches('\u{200D}');
+    let mut rev = letter.chars().rev();
+    let Some(sign) = rev.next() else {
+        return false;
     };
-    let clusters: Vec<&str> = text.graphemes(true).collect();
-    let mut out = Vec::with_capacity(text.chars().count());
-    for (i, &a) in clusters.iter().enumerate() {
-        let w = match clusters.get(i + 1) {
-            Some(&b) if a != "\n" && a != "\r\n" && b != "\n" && b != "\r\n" => {
-                of(a, Some(b)) - of(b, None)
+    let Some(second_first) = second.chars().next() else {
+        return false;
+    };
+    if !is_virama(sign) {
+        return false;
+    }
+    let before = rev.next();
+    match sign {
+        // Tamil: ksha, and shri with either letter
+        '\u{0BCD}' => {
+            (before == Some('\u{0B95}') && second_first == '\u{0BB7}')
+                || (matches!(before, Some('\u{0BB8}' | '\u{0BB6}')) && second.starts_with("\u{0BB0}\u{0BC0}"))
+        }
+        // Sinhala: only with a joiner
+        '\u{0DCA}' => first.len() != letter.len(),
+        // Gurmukhi: only the 13 consonants that have a form below the letter before them
+        '\u{0A4D}' => matches!(
+            second_first,
+            '\u{0A17}'
+                | '\u{0A1A}'
+                | '\u{0A1F}'
+                | '\u{0A20}'
+                | '\u{0A24}'
+                | '\u{0A25}'
+                | '\u{0A26}'
+                | '\u{0A28}'
+                | '\u{0A2E}'
+                | '\u{0A2F}'
+                | '\u{0A30}'
+                | '\u{0A35}'
+                | '\u{0A39}'
+        ),
+        // Signs of class 9 that never make one sign of two letters:
+        // the Thai and Lao dots, the Tibetan halanta, and the Myanmar asat.
+        '\u{0E3A}' | '\u{0EBA}' | '\u{0F84}' | '\u{103A}' => false,
+        _ => true,
+    }
+}
+
+/// Whether the face makes one sign of a pair that its script lets join: together
+/// they are not as wide as the two apart, by a share of them, so at any size.
+fn face_joins<'a>(first: &'a str, second: &'a str, joined: &'a str, of: &mut dyn FnMut(&'a str) -> f64) -> bool {
+    let apart = of(first) + of(second);
+    (of(joined) - apart).abs() > 0.001 * apart
+}
+
+fn shaped_letters_spans<'a>(
+    text: &'a str,
+    of: &mut dyn FnMut(&'a str) -> f64,
+) -> Vec<(usize, usize, &'a str)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let mut uax: Vec<(usize, usize, &'a str)> = Vec::new();
+    let mut char_pos = 0usize;
+    let mut byte_pos = 0usize;
+    for g in text.graphemes(true) {
+        uax.push((char_pos, byte_pos, g));
+        char_pos += g.chars().count();
+        byte_pos += g.len();
+    }
+    if !text.chars().any(is_virama) {
+        return uax;
+    }
+    let mut out: Vec<(usize, usize, &'a str)> = Vec::with_capacity(uax.len());
+    for (c_start, b_start, cur) in uax {
+        if let Some(&mut (_, prev_b, ref mut prev_s)) = out.last_mut()
+            && script_joins(prev_s, cur)
+        {
+            let joined = &text[prev_b..b_start + cur.len()];
+            if face_joins(prev_s, cur, joined, of) {
+                *prev_s = joined;
+                continue;
             }
-            _ => of(a, None),
+        }
+        out.push((c_start, b_start, cur));
+    }
+    out
+}
+
+/// Shaped letters of `text` as `measure` draws them: UAX #29 extended grapheme
+/// clusters merged when the script lets them join (`script_joins`) and the face
+/// does (`face_joins`). Font-independent caret boundaries ([`cluster_end_indices`],
+/// Row 708) do not follow this rule.
+pub fn shaped_letters<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<(usize, &'a str)> {
+    let mut said = std::collections::HashMap::<&'a str, f64>::new();
+    let mut of = |s: &'a str| *said.entry(s).or_insert_with(|| measure(s));
+    shaped_letters_spans(text, &mut of).into_iter().map(|(c, _, s)| (c, s)).collect()
+}
+
+/// How much a line grows by each shaped letter (UAX #29 cluster, plus
+/// face-joined virama conjuncts) of `text`: a piece with the one after it,
+/// less that one alone, as a face sets some pairs closer and some as one sign
+/// (TYPE_TOOL.md, "Where the lines and the caret are"). The last piece, and
+/// one before a line break, is as wide as it is alone. Each piece's width
+/// stands on its first Unicode scalar and `0.0` on the remaining scalars of
+/// the piece (conjuncts, ZWJ emoji, combining marks), so that no line is
+/// broken inside one.
+pub fn letter_widths<'a>(text: &'a str, measure: &Measurer<'_>) -> Vec<f64> {
+    let mut said = std::collections::HashMap::<&'a str, f64>::new();
+    let mut of = |s: &'a str| *said.entry(s).or_insert_with(|| measure(s));
+    let clusters = shaped_letters_spans(text, &mut of);
+    let mut out = Vec::with_capacity(text.chars().count());
+    for (i, &(_, b_a, a)) in clusters.iter().enumerate() {
+        let w = match clusters.get(i + 1) {
+            Some(&(_, b_b, b)) if a != "\n" && a != "\r\n" && b != "\n" && b != "\r\n" => {
+                of(&text[b_a..b_b + b.len()]) - of(b)
+            }
+            _ => of(a),
         };
         let n = a.chars().count();
         if n > 0 {
@@ -280,7 +384,7 @@ pub fn cluster_end_indices(text: &str) -> Vec<usize> {
 /// a time (the glyphs of a printed page): a mark stands after what it is set on, where
 /// the letter had come to without it. The letters are as wide as they were.
 pub fn character_widths(text: &str, mut widths: Vec<f64>, measure: &Measurer<'_>) -> Vec<f64> {
-    for (begins, letter) in letters(text) {
+    for (begins, letter) in shaped_letters(text, measure) {
         let ends = letter.char_indices().map(|(byte, _)| byte).skip(1);
         let mut left = widths[begins];
         let (mut at, mut came_to) = (begins, 0.0);
@@ -299,25 +403,71 @@ fn is_no_letter_spacing_char(c: char) -> bool {
     matches!(
         c,
         '\u{00AD}'
+            | '\u{034F}'
             | '\u{061C}'
             | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
             | '\u{180E}'
             | '\u{200B}'..='\u{200F}'
             | '\u{202A}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
             | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
             | '\u{FEFF}'
             | '\u{FFA0}'
             | '\u{FFFC}'
     )
 }
 
+fn is_joined_script_char(c: char) -> bool {
+    // Row 701 (b) & row 739: the 7 cursive/joined scripts whose letter-spacing
+    // Chrome 159 suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+    // Hanifi Rohingya), including their digits, script-specific punctuation,
+    // Syriac U+1DFA, reversed punctuation (U+204F, U+2E41), Coptic epact digits
+    // (U+102E1..102FB), and Rumi numerals (U+10E60..10E7E), excluding Inherited
+    // combining marks (U+064B..0655, U+0670) and Common format marks (U+0605,
+    // U+06DD, U+08E2) which Chrome spaces when standalone.
+    matches!(
+        c,
+        '\u{0600}'..='\u{0604}'
+            | '\u{0606}'..='\u{064A}'
+            | '\u{0656}'..='\u{066F}'
+            | '\u{0671}'..='\u{06DC}'
+            | '\u{06DE}'..='\u{06FF}'
+            | '\u{0700}'..='\u{077F}'
+            | '\u{07C0}'..='\u{07FF}'
+            | '\u{0840}'..='\u{08E1}'
+            | '\u{08E3}'..='\u{08FF}'
+            | '\u{1800}'..='\u{18AF}'
+            | '\u{1DFA}'
+            | '\u{204F}'
+            | '\u{2E41}'
+            | '\u{A840}'..='\u{A87F}'
+            | '\u{FB50}'..='\u{FDCF}'
+            | '\u{FDF0}'..='\u{FDFF}'
+            | '\u{FE70}'..='\u{FEFC}'
+            | '\u{102E1}'..='\u{102FB}'
+            | '\u{10D00}'..='\u{10D3F}'
+            | '\u{10E60}'..='\u{10E7E}'
+            | '\u{10EC0}'..='\u{10EFF}'
+            | '\u{11660}'..='\u{1167F}'
+            | '\u{1EE00}'..='\u{1EEFF}'
+    )
+}
+
 /// Whether an extended grapheme cluster receives CSS letter-spacing: `false`
-/// when every scalar in the cluster is an invisible format character (soft
-/// hyphen, ZWSP, WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ), matching
-/// Chrome 159 (HTML, canvas, SVG) and CoreText.
+/// when every scalar in the cluster is an invisible format character
+/// (row 709 / row 739), when the cluster starts with a joiner (ZWNJ/ZWJ) with
+/// optional combining marks, or when the cluster's base belongs to one of
+/// Chrome 159's seven cursive/joined scripts (row 701 (b) / row 739).
 pub fn cluster_gets_letter_spacing(cluster: &str) -> bool {
-    !cluster.is_empty() && !cluster.chars().all(is_no_letter_spacing_char)
+    let Some(first) = cluster.chars().next() else {
+        return false;
+    };
+    if matches!(first, '\u{200C}' | '\u{200D}') {
+        return false;
+    }
+    !cluster.chars().all(is_no_letter_spacing_char) && !is_joined_script_char(first)
 }
 
 /// Add `spacing` once per visible extended grapheme cluster (UAX #29), on the
@@ -339,6 +489,65 @@ pub fn add_grapheme_spacing(text: &str, mut widths: Vec<f64>, spacing: f64) -> V
         at += n;
     }
     widths
+}
+
+/// Add `spacing` once per visible shaped letter (UAX #29 extended grapheme
+/// cluster, plus face-joined virama conjuncts), on the last Unicode scalar of
+/// each shaped piece. When `spacing == 0.0`, returns `widths` unchanged.
+pub fn add_shaped_spacing(text: &str, mut widths: Vec<f64>, spacing: f64, measure: &Measurer<'_>) -> Vec<f64> {
+    if spacing == 0.0 {
+        return widths;
+    }
+    for (start, g) in shaped_letters(text, measure) {
+        let n = g.chars().count();
+        if n > 0 && start + n <= widths.len() && cluster_gets_letter_spacing(g) {
+            widths[start + n - 1] += spacing;
+        }
+    }
+    widths
+}
+
+/// Total letter-spacing advance for `text`: `spacing` once per visible shaped
+/// letter (including face-joined virama conjuncts). Returns `0.0` when `spacing == 0.0`.
+pub fn shaped_spacing_total(text: &str, spacing: f64, measure: &Measurer<'_>) -> f64 {
+    if spacing == 0.0 {
+        return 0.0;
+    }
+    spacing
+        * shaped_letters(text, measure)
+            .into_iter()
+            .filter(|(_, g)| cluster_gets_letter_spacing(g))
+            .count() as f64
+}
+
+/// Per-scalar letter-spacing across multiple styled runs: begin with every
+/// visible letter's end of the WHOLE text ([`add_grapheme_spacing`]), and take
+/// away only the ends that stand strictly inside a face-joined virama piece of
+/// a range. A range's own boundaries are never asked for, so a flag cut after
+/// its first half keeps every spacing.
+pub fn shaped_spacing_after_runs(runs: &[(&str, &Measurer<'_>)], spacing: f64) -> Vec<f64> {
+    let whole: String = runs.iter().map(|(t, _)| *t).collect();
+    let mut out = add_grapheme_spacing(&whole, vec![0.0; whole.chars().count()], spacing);
+    if spacing == 0.0 || whole.is_empty() || !whole.chars().any(is_virama) {
+        return out;
+    }
+    let mut offset = 0usize;
+    for &(text, measure) in runs {
+        if text.chars().any(is_virama) {
+            for (local_start, cluster) in shaped_letters(text, measure) {
+                let p_start = offset + local_start;
+                let p_end = p_start + cluster.chars().count();
+                if p_end > p_start + 1 {
+                    let hi = (p_end - 1).min(out.len());
+                    for slot in &mut out[p_start..hi] {
+                        *slot = 0.0;
+                    }
+                }
+            }
+        }
+        offset += text.chars().count();
+    }
+    out
 }
 
 /// Total letter-spacing advance for `text`: `spacing` once per visible extended
@@ -2948,5 +3157,55 @@ mod tests {
         // 0-spacing control: unchanged.
         assert_eq!(add_grapheme_spacing("a\u{00ad}b", vec![10.0, 0.0, 10.0], 0.0), vec![10.0, 0.0, 10.0]);
         assert_eq!(grapheme_spacing_total("a\u{00ad}b", 0.0), 0.0);
+    }
+
+    #[test]
+    fn add_grapheme_spacing_skips_joined_scripts() {
+        // Row 701 (b): Chrome 159 suppresses letter-spacing on the 7 cursive scripts
+        // (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, Hanifi Rohingya) and
+        // their digits/punctuation, while spacing Latin, Hebrew, Adlam, and spaces.
+        let cases: &[(&str, usize)] = &[
+            ("سلام", 0),
+            ("مُحَمَّد", 0),
+            ("١٢٣", 0),
+            ("۱۲۳", 0),
+            ("،؛؟", 0),
+            ("ܫܠܡ", 0),
+            ("ܫܠܵܡܵܐ", 0),
+            ("ߒߞߏ", 0),
+            ("߁߂߃", 0),
+            ("ᠮᠣᠩ", 0),
+            ("᠑᠒᠓", 0),
+            ("ࡌࡀࡍ", 0),
+            ("ꡀꡁꡂ", 0),
+            ("𐴌𐴟𐴇", 0),
+            ("𐴱𐴲𐴳", 0),
+            ("𞤀𞤣𞤤", 3),
+            ("שלום", 4),
+            ("سلام abc", 4),
+            ("سلام عالم", 1),
+            ("a\u{064e}b\u{064e}c", 3),
+            ("\u{0633}\u{0301}\u{0644}\u{0301}", 0),
+            ("\u{064e}", 1),
+            ("\u{0605}", 1),
+            ("\u{0600}1", 0),
+        ];
+        let sp = 10.0;
+        for &(text, want_count) in cases {
+            let zeros = vec![0.0; text.chars().count()];
+            let got: f64 = add_grapheme_spacing(text, zeros, sp).into_iter().sum();
+            let want = want_count as f64 * sp;
+            assert!(
+                (got - want).abs() < 1e-9,
+                "add_grapheme_spacing({text:?}): got {got}, expected {want}"
+            );
+            let tot = grapheme_spacing_total(text, sp);
+            assert!(
+                (tot - want).abs() < 1e-9,
+                "grapheme_spacing_total({text:?}): got {tot}, expected {want}"
+            );
+        }
+        assert_eq!(add_grapheme_spacing("سلام", vec![10.0; 4], 0.0), vec![10.0; 4]);
+        assert_eq!(grapheme_spacing_total("سلام", 0.0), 0.0);
     }
 }

@@ -477,6 +477,10 @@ internal sealed class PanelClickCmd : Cmd
 internal sealed class DialogEventCmd : Cmd
 {
     internal PanelClickCmd Act = new();
+
+    /// <summary>The request of an Enter (`KeyWire.Request`), which acts on the
+    /// dialog and on no widget by name; null for a widget's act.</summary>
+    internal string? Key;
 }
 
 /// <summary>S2: Escape, or the dialog frame's close box (`jas_dialog_dismiss`).</summary>
@@ -1727,6 +1731,10 @@ internal sealed unsafe class Canvas : IDisposable
 
     internal void DialogEvent(PanelClickCmd act) => _queue.Add(new DialogEventCmd { Act = act });
 
+    /// <summary>An Enter, for the dialog's default button (`dispatch_dialog_key`).</summary>
+    internal void DialogEnter(string request) =>
+        _queue.Add(new DialogEventCmd { Act = new PanelClickCmd { Via = "key", Event = "enter" }, Key = request });
+
     internal void DialogDismiss(string via) => _queue.Add(new DialogDismissCmd { Via = via });
 
     /// <summary>Read the open dialog's plan and publish it, open or closed.</summary>
@@ -1770,8 +1778,11 @@ internal sealed unsafe class Canvas : IDisposable
         var act = cmd.Act;
         var head = $"via={act.Via} widget={(act.Widget.Length == 0 ? "-" : act.Widget)} "
                  + $"path={act.Path ?? "-"} event={act.Event}";
-        var ev = PanelEventJson(act);
-        var reply = JasCore.TakeString(JasCore.jas_dialog_event(_engine, ev, (nuint)ev.Length));
+        var ev = cmd.Key is { } key ? System.Text.Encoding.UTF8.GetBytes(key) : PanelEventJson(act);
+        // The engine answers a key that presses a button as it answers the press.
+        var reply = JasCore.TakeString(cmd.Key is null
+            ? JasCore.jas_dialog_event(_engine, ev, (nuint)ev.Length)
+            : JasCore.jas_dispatch_action(_engine, ev, (nuint)ev.Length));
         var channel = JasCore.TakeString(JasCore.jas_last_error_json(_engine));
         if (reply.Length == 0)
         {

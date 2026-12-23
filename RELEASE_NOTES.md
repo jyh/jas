@@ -22,6 +22,60 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — A round of Tab no longer stops at empty places (Windows)
+
+**Affects:** The Windows app worked by the keyboard or with a screen reader. No saved drawing changes.
+
+**What changed.** A round of Tab met four stops that showed nothing and had no name, one in each pane, and one at an icon of the Layers panel. Tab stops now at the canvas, which is called Canvas, and once in a panel that has keys of its own (Layers and Artboards), under the panel's name: the arrows and F2 work from there. The list that chooses a panel is called Panel. One stop with no name is left, in a row of the Layers panel.
+
+**Pinned by:** `panel_list_says_which_panels_bind_keys_of_their_own`, `panel_list_says_which_panel_files_have_a_keyboard` (Rust) and the "row 746" cases of `prototypes/sb_winui_tests`. The round itself was pressed on a Windows box; no test in CI presses it.
+
+## 2026-12-22 — Enter, Tab and a typed digit in a dialog (Windows)
+
+**Affects:** Every dialog of the Windows app that is worked by the keyboard. No saved drawing changes.
+
+**What changed.** Enter in a dialog that had just opened cancelled it, because the focus stood on its close box; the focus is on the dialog itself now, so Enter is its default button and Tab goes to its first control. Tab stopped once a round at a part of the dialog that has no name; it does not now. Tab into a box selects its text, so a 7 typed over a 0 is 7 and not 70, as on the Mac and the web.
+
+## 2026-12-22 — `letter-spacing` completes joined-script and invisible-character tables (every app)
+
+**Affects:** Saved SVG drawings and text elements with non-zero `letter-spacing` or tracking containing Syriac `U+1DFA`, reversed Arabic/Syriac punctuation (`U+204F`, `U+2E41`), Coptic epact digits (`U+102E1..102FB`), Rumi numerals (`U+10E60..10E7E`), Combining Grapheme Joiner (`U+034F`), Khmer inherent vowels (`U+17B4..17B5`), variation selectors (`U+FE00..FE0F`), or a joiner (`U+200C`/`U+200D`) carrying combining marks.
+
+**What changed.** Those 80 code points and joiner-with-mark clusters still received `letter-spacing` where Chrome 159 (both SVG and Canvas) gives none. They now take no `letter-spacing` across the reference, Rust (including Direct2D), and Swift, reducing full-Unicode standalone mismatches against Chrome 159 from 81 to 1 (standalone `U+202F` NNBSP).
+
+**Pinned by:** `test_fixtures/text_bounds/letter_spacing_graphemes.json` (10 new Chrome-159-verified cases, 50 total, read across Python `test_letter_spacing_follows_grapheme_clusters`, Rust `letter_spacing_follows_grapheme_clusters`, and Swift `letterSpacingFollowsGraphemeClusters`).
+
+## 2026-12-22 — Spaced text breaks optional ligatures on Windows (Windows)
+
+**Affects:** Saved SVG drawings rendered on Windows with non-zero `letter-spacing` or tracking in fonts with standard ligatures (such as `fi` and `ffi` in Calibri, Candara, Constantia, Corbel, Gabriola, and Palatino Linotype).
+
+**What changed.** DirectWrite shaping in `painter/direct2d/text.rs` previously passed no typographic feature list to `GetGlyphs` / `GetGlyphPlacements`, so spaced `ffi` / `fi` remained a single ligature glyph instead of separating into individual letters as in Chrome 159, macOS CoreText, and the PDF exporter. Script runs with non-zero letter-spacing now disable optional ligatures (`liga`, `clig`, `dlig`, `hlig`), while unspaced runs and joined cursive scripts keep their default ligatures and shaping intact.
+
+**Pinned by:** `jas_dioxus::painter::direct2d::text::tests::spaced_ligatures_break_apart_while_unspaced_stay_joined` (Windows Direct2D) and `JasSwift/Tests/Geometry/TextAnchorTests.swift::spacedLigaturesBreakInCoreTextAndMatchChrome` (Mac).
+
+## 2026-12-22 — Indic and Sinhala virama-joined conjuncts shape, space, turn, and follow paths as one piece (every app)
+
+**Affects:** Saved SVG drawings with Indic or Sinhala conjuncts that a font joins across a virama (`Canonical_Combining_Class == 9`, optionally followed by U+200D ZWJ) while UAX #29 counts them as multiple grapheme clusters — such as Kannada `ಕ್ಷ` / `ಸ್ತ್ರೀ` / `ಕನ್ನಡ`, Tamil `க்ஷ` / `ஸ்ரீ`, Gurmukhi `ਸ੍ਰੀ`, and Sinhala `ශ්‍රී` / `ක්‍ෂ` — when drawn on a `<textPath>`, rotated, underlined while rotated, or given `letter-spacing`.
+
+**What changed.** Previously, those conjuncts were split at UAX #29 grapheme boundaries: on a path or under per-glyph rotation each piece was placed and turned separately, `letter_widths` could assign a negative advance to the leading virama cluster or drift on 3-cluster conjuncts (`ಸ್ತ್ರೀ`), and `letter-spacing` was added two or three times where Chrome adds it once. Two clusters are now one letter when the first ends in a virama (a joiner after it aside), the script lets the two join (Tamil `க்ஷ`, `ஸ்ரீ` and `ஶ்ரீ` alone; Sinhala with a joiner; Gurmukhi letters that have a form below; Thai, Lao, Tibetan U+0F84 and Myanmar U+103A never), and the font makes one sign of them: together they are not as wide as the two apart, by more than a thousandth. A pair that a font only sets closer (Tamil `ச்ச`), unjoined pairs (Tamil `க்க`, `த்த`, `ம்ப`; Sinhala `ස්ක`, `ම්ප`) and ZWNJ-separated pairs (`क्‌ष`) remain separate, and font-independent caret boundaries (UAX #29 `cluster_ends`) do not change.
+
+**Pinned by:** `test_fixtures/text_bounds/virama_joined_clusters.json` (24 cases measured in Chrome 159, three with made-up widths, and five texts cut into ranges, read by `workspace_interpreter/tests/test_text_anchor_codec.py::test_virama_joined_clusters_corpus`, `jas_dioxus::cross_language_test::tests::virama_joined_clusters_corpus`, and `JasSwift/Tests/Geometry/TextAnchorTests.swift::viramaJoinedClustersCorpus`).
+
+## 2026-12-22 — A letter that a change of style cuts in two is one letter on the Mac (Mac)
+
+**Affects:** Texts and type on a path in which a new style begins inside a letter: an accent of another weight than its letter (`xe` and a bold `\u0301a`), a flag or a joined picture cut in the middle.
+
+**What changed.** The Mac counted the letters of each range by itself and laid the text out by the letters of the whole. The last letter of such a line was not drawn, the ones after the cut stood off their places, a click could not reach the end, and underlines and later paragraphs began one letter late. Places are counted in the whole text now, as the web, Windows and the reference have them. The letter spacing goes by the whole text too, where it is measured and where type on a path is drawn: a flag cut after its first half lost one spacing.
+
+**Pinned by:** Swift `row719EveryCutOfATextKeepsItsLetters` (104 cuts of six texts), `row719ParagraphAndDecorationsAfterCrossTspanCluster`, `row719MovedHitTestEightPressesNeverLandInsideCluster` and `aCutThroughAFlagOnAPathKeepsEverySpacing`.
+
+## 2026-12-22 — `letter-spacing` leaves joined cursive scripts connected (every app)
+
+**Affects:** Saved SVG drawings and text elements (point text, area text, and type on a path) that apply non-zero `letter-spacing` or tracking to Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa, or Hanifi Rohingya text (including those scripts' digits and script-specific punctuation, and mixed lines such as `"سلام abc"`).
+
+**What changed.** `letter-spacing` was added after every visible letter whatever its script, which pulled joined letters apart on the Mac, on Windows, in the PDF export and in type on a path, and made boxes too wide on the web. The letters, digits and signs of the seven joined scripts take none now, as in Chrome 159, and keep their joins on the Mac; Latin, Hebrew, Adlam, spaces and marks that stand alone take it as before. One thing still differs from Chrome's SVG: a sign or a digit that belongs to no script (`!`, `(`, `1`) is spaced here where it stands beside joined letters, and Chrome gives it none.
+
+**Pinned by:** `test_fixtures/text_bounds/letter_spacing_graphemes.json` (40 cases across Python `test_letter_spacing_follows_grapheme_clusters`, Rust `letter_spacing_follows_grapheme_clusters` covering bounds, `text_runs::plan`, `path_letter_widths`, `along_path`, and area `painted_box`, and Swift `letterSpacingFollowsGraphemeClusters` plus `coreTextSelectiveKernSkipsJoinedScripts`), and unit tests `test_add_grapheme_spacing_skips_joined_scripts` (Python) and `add_grapheme_spacing_skips_joined_scripts` (Rust).
+
 ## 2026-12-22 — `letter-spacing` in percent is resolved against each run's own font size (every app)
 
 **Affects:** Imported SVG files with `letter-spacing` written as a percentage (positive, negative, or `0%`) on a `<g>`, `<text>`, `<tspan>`, `<textPath>`, or CSS style rule.

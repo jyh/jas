@@ -1,4 +1,6 @@
+import AppKit
 import CoreGraphics
+import CoreText
 import Foundation
 import PDFKit
 import Testing
@@ -227,7 +229,7 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
     let spacingEm = try #require(fx["spacing_em"] as? Double)
     let fontSizeSvg = try #require(fx["font_size_svg"] as? String)
     let cases = try #require(fx["cases"] as? [[String: Any]])
-    #expect(cases.count >= 6)
+    #expect(cases.count >= 35)
 
     func loadText(_ text: String, ls: String = "", anchor: String = "") -> Text {
         var attrs = "x=\"16\" y=\"64\" font-family=\"Arial\" font-size=\"\(fontSizeSvg)\""
@@ -256,16 +258,19 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         #expect(Element.text(zero).bounds == Element.text(plain).bounds, "\(name): 0em must equal unspaced")
 
         let spacingPx = spacingEm * spaced.fontSize
-        let plainW = Element.text(plain).bounds.2
+        // Compare against pairwise letterWidths (the law that lays a spaced line
+        // out), matching Rust `cross_language_test::letter_spacing_follows_grapheme_clusters`
+        // so contextual Arabic shaping does not distort the spacing delta.
+        let laidW = textPerCharWidths(plain.tspans, element: plain, spacing: 0.0).reduce(0, +)
         let spacedW = Element.text(spaced).bounds.2
-        let gotSpacings = (spacedW - plainW) / spacingPx
+        let gotSpacings = (spacedW - laidW) / spacingPx
         #expect(abs(gotSpacings - wantSpacings) < 1e-4, "\(name): bounds spacings=\(gotSpacings), want \(wantSpacings)")
 
         // Centred line's left shifts by half the added grapheme spacing.
         let midPlain = loadText(text, anchor: "middle")
         let midSpaced = loadText(text, ls: lsAttr, anchor: "middle")
         let wantShift = -0.5 * wantSpacings * spacingPx
-        let gotShift = Element.text(midSpaced).bounds.0 - Element.text(midPlain).bounds.0
+        let gotShift = Element.text(midSpaced).bounds.0 - (midPlain.x - laidW / 2.0)
         #expect(abs(gotShift - wantShift) < 1e-4, "\(name): middle shift=\(gotShift), want \(wantShift)")
 
         // textPerCharWidths (CanvasSubwindow.swift:1429)
@@ -274,13 +279,226 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         let perCharSpacings = (wSpaced.reduce(0, +) - wNoLig.reduce(0, +)) / spacingPx
         #expect(abs(perCharSpacings - wantSpacings) < 1e-4, "\(name): textPerCharWidths spacings=\(perCharSpacings), want \(wantSpacings)")
 
+        // Type on a path: textPerCharWidths(_:element: TextPath) advance matches expected_spacings.
+        let lineD: [PathCommand] = [.moveTo(0, 0), .lineTo(2000, 0)]
+        let tpPlain = TextPath(
+            d: lineD, tspans: plain.tspans, startOffset: 0.0,
+            fontFamily: plain.fontFamily, fontSize: plain.fontSize,
+            fontWeight: plain.fontWeight, fontStyle: plain.fontStyle,
+            letterSpacing: ""
+        )
+        let tpSpaced = TextPath(
+            d: lineD, tspans: spaced.tspans, startOffset: 0.0,
+            fontFamily: spaced.fontFamily, fontSize: spaced.fontSize,
+            fontWeight: spaced.fontWeight, fontStyle: spaced.fontStyle,
+            letterSpacing: lsAttr
+        )
+        let tpPlainW = textPerCharWidths(tpPlain.tspans, element: tpPlain).reduce(0, +)
+        let tpSpacedW = textPerCharWidths(tpSpaced.tspans, element: tpSpaced).reduce(0, +)
+        let tpSpacings = (tpSpacedW - tpPlainW) / spacingPx
+        #expect(abs(tpSpacings - wantSpacings) < 1e-4, "\(name): TextPath spacings=\(tpSpacings), want \(wantSpacings)")
+
         // Area text paintedBox (Element.swift:2644): box wide enough for grapheme-spaced
         // line must NOT wrap onto a second line.
-        let wrapW = plainW + (wantSpacings + 0.5) * spacingPx
+        let wrapW = laidW + (wantSpacings + 0.5) * spacingPx
         var areaPlain = plain; areaPlain.width = wrapW; areaPlain.height = 1.0
         var areaSpaced = spaced; areaSpaced.width = wrapW; areaSpaced.height = 1.0
         let pbPlain = try #require(paintedBox(.text(areaPlain), NullResolver()))
         let pbSpaced = try #require(paintedBox(.text(areaSpaced), NullResolver()))
         #expect(abs(pbSpaced.height - pbPlain.height) < 1e-4, "\(name): area paintedBox wrapped unexpectedly (plainH=\(pbPlain.height), spacedH=\(pbSpaced.height))")
+    }
+}
+
+/// Row 701 (b): Mac CoreText selective `.kern` via `attributedWithSpacing`
+/// leaves the 7 cursive/joined scripts connected (0 added advance) while
+/// spacing Latin, Hebrew, Adlam, and spaces by `kernPx` per cluster.
+@Test func coreTextSelectiveKernSkipsJoinedScripts() {
+    let font = CTFontCreateWithName("Arial" as CFString, 30, nil)
+    let base: [NSAttributedString.Key: Any] = [.font: font]
+    func width(_ s: String, _ kern: Double) -> Double {
+        let attr = attributedWithSpacing(s, baseAttrs: base, kernPx: kern)
+        return Double(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(attr), nil, nil, nil))
+    }
+    let cases: [(String, String, Double)] = [
+        ("latin", "abc", 30.0),
+        ("arabic", "سلام", 0.0),
+        ("arabic_digits", "١٢٣", 0.0),
+        ("syriac", "ܫܠܡ", 0.0),
+        ("nko", "ߒߞߏ", 0.0),
+        ("mongolian", "ᠮᠣᠩ", 0.0),
+        ("phagspa", "ꡀꡁꡂ", 0.0),
+        ("mandaic", "ࡌࡀࡍ", 0.0),
+        ("rohingya", "𐴌𐴟𐴇", 0.0),
+        ("hebrew", "שלום", 40.0),
+        ("adlam", "𞤀𞤣𞤤", 30.0),
+        ("mixed", "سلام abc", 40.0),
+        ("arabic_space_arabic", "سلام عالم", 10.0),
+    ]
+    for (name, text, wantDelta) in cases {
+        let delta = width(text, 10.0) - width(text, 0.0)
+        #expect(abs(delta - wantDelta) < 0.05, "\(name): CoreText delta=\(delta), want \(wantDelta)")
+    }
+}
+
+/// Runs `test_fixtures/text_bounds/virama_joined_clusters.json` (Row 710, including 701 (c)):
+/// virama-joined Indic/Sinhala clusters that the face shapes as one glyph are measured,
+/// drawn on a path, turned, and spaced as one piece while unjoined virama pairs stay
+/// separate and caret boundaries (Row 708) stay UAX #29.
+@Test func viramaJoinedClustersCorpus() throws {
+    let fx = try readFixture("text_bounds/virama_joined_clusters.json")
+    let spacingPx = try #require(fx["spacing_px"] as? Double)
+    let cases = try #require(fx["cases"] as? [[String: Any]])
+    #expect(cases.count >= 24)
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let text = try #require(c["text"] as? String)
+        let uax = try #require(c["uax_clusters"] as? [String])
+        let wantShaped = try #require(c["expected_shaped"] as? [String])
+        let wantSpacings = Double(try #require(c["expected_spacings"] as? Int))
+        let wholeW = try #require(c["whole_width"] as? Double)
+        let rawWidths = try #require(c["widths"] as? [String: Any])
+        var table: [String: Double] = [:]
+        for (k, v) in rawWidths {
+            if let d = v as? Double { table[k] = d }
+            else if let i = v as? Int { table[k] = Double(i) }
+        }
+        let faceMeasure: (String) -> Double = { s in
+            if let w = table[s] { return w }
+            return s.unicodeScalars.reduce(0.0) { $0 + (table[String($1)] ?? 10.0) }
+        }
+
+        // 1. Shaped clusters join only when the face joins after a virama.
+        let gotShaped = shapedLetters(text, faceMeasure).map(\.text)
+        #expect(gotShaped == wantShaped, "\(name): shaped=\(gotShaped), want \(wantShaped)")
+
+        // 2. Non-joining face control: every string stays at UAX #29 Character clusters.
+        let linear: (String) -> Double = { Double($0.unicodeScalars.count) * 10.0 }
+        let gotLinear = shapedLetters(text, linear).map(\.text)
+        #expect(gotLinear == uax, "\(name): linear face must not join: \(gotLinear) vs \(uax)")
+
+        // 3. letterWidths sums to wholeW (exact on 3-cluster conjuncts) with no negative width.
+        let ws = letterWidths(text, faceMeasure)
+        #expect(ws.count == text.count, "\(name): letterWidths count")
+        let wsSum = ws.reduce(0, +)
+        #expect(abs(wsSum - wholeW) < 1e-3, "\(name): sum(letterWidths)=\(wsSum), want \(wholeW)")
+        #expect(ws.allSatisfy { $0 >= -1e-6 }, "\(name): negative width in \(ws)")
+
+        // 4. Spacing follows shaped clusters; 0 spacing is bit-for-bit identical.
+        #expect(addShapedSpacing(text, widths: ws, spacing: 0.0, faceMeasure) == ws)
+        let spaced = addShapedSpacing(text, widths: ws, spacing: spacingPx, faceMeasure)
+        let gotSpacings = (spaced.reduce(0, +) - wsSum) / spacingPx
+        #expect(abs(gotSpacings - wantSpacings) < 1e-6, "\(name): spacings=\(gotSpacings), want \(wantSpacings)")
+
+        // 5. Caret invariance (Row 708): layoutText still indexes every UAX #29 Character.
+        let lay = layoutText(text, maxWidth: 0.0, fontSize: 30.0, measure: faceMeasure, perCharWidths: ws)
+        #expect(lay.glyphs.count == text.count, "\(name): caret glyph count moved")
+
+        // 6. Scale invariance (Row 710): at a hundredth of its size (and 0.01 px, w / 3000)
+        // the same letters shape identically.
+        let smallMeasure: (String) -> Double = { s in
+            if let w = table[s] { return w / 3000.0 }
+            return s.unicodeScalars.reduce(0.0) { $0 + (table[String($1)] ?? 10.0) / 3000.0 }
+        }
+        let gotSmall = shapedLetters(text, smallMeasure).map(\.text)
+        #expect(gotSmall == wantShaped, "\(name) at 0.01 px: \(gotSmall), want \(wantShaped)")
+    }
+
+    // 7. Styled-range cuts from the shared corpus (`cuts`): `spaced_ends` are scalar indices;
+    // map each to the whole-text `Character` that holds it via `wholeLetterOwners`.
+    let cuts = try #require(fx["cuts"] as? [[String: Any]])
+    #expect(cuts.count >= 5)
+    for cut in cuts {
+        let cname = try #require(cut["name"] as? String)
+        let runs = try #require(cut["runs"] as? [String])
+        let rawW = try #require(cut["widths"] as? [String: Any])
+        var tbl: [String: Double] = [:]
+        for (k, v) in rawW {
+            if let d = v as? Double { tbl[k] = d }
+            else if let i = v as? Int { tbl[k] = Double(i) }
+        }
+        let face: (String) -> Double = { s in
+            tbl[s] ?? (10.0 * Double(s.unicodeScalars.count))
+        }
+        let measurers: [(String) -> Double] = runs.map { _ in face }
+        let got = shapedSpacingAfterRuns(runs, measurers, spacing: 6.0)
+        let whole = runs.joined()
+        let owners = wholeLetterOwners(whole)
+        let spacedEnds = try #require(cut["spaced_ends"] as? [Int])
+        let wantLetters = Set(spacedEnds.map { owners[$0] })
+        let want = (0..<whole.count).map { wantLetters.contains($0) ? 6.0 : 0.0 }
+        #expect(got == want, "cut \(cname): got \(got), want \(want)")
+    }
+}
+
+/// Row 716 (Mac half): Spaced text in faces with standard ligatures (`Hoefler Text`,
+/// `Didot`, `Baskerville`) must disable ligatures (`.ligature = 0` beside `.kern`) in
+/// both flat (`attributedWithSpacing`) and styled (`styledLineAttributedString`) paths,
+/// as well as measurement (`makeMeasurer(..., ligatures: false)`), while unspaced text
+/// keeps its ligatures intact. Widths are pinned beside Chrome 159.
+@Test func spacedLigaturesBreakInCoreTextAndMatchChrome() {
+    func glyphCount(_ attr: NSAttributedString) -> Int {
+        let line = CTLineCreateWithAttributedString(attr)
+        let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
+        return runs.reduce(0) { $0 + CTRunGetGlyphCount($1) }
+    }
+    func lineWidth(_ attr: NSAttributedString) -> Double {
+        let line = CTLineCreateWithAttributedString(attr)
+        return Double(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    // (family, text, unspacedMaxGlyphs, spacedGlyphs, chromeSpaced5Width)
+    let cases: [(String, String, Int, Int, Double)] = [
+        ("Hoefler Text", "ffi", 1, 3, 53.00),
+        ("Hoefler Text", "fi",  1, 2, 34.61),
+        ("Didot",        "ffi", 2, 3, 53.89),
+        ("Didot",        "fi",  1, 2, 35.56),
+        ("Baskerville",  "ffi", 2, 3, 47.08),
+        ("Baskerville",  "fi",  1, 2, 30.84),
+    ]
+
+    for (family, text, unspacedMaxGlyphs, spacedGlyphs, chromeWidth) in cases {
+        let font = CTFontCreateWithName(family as CFString, 40, nil)
+        let base: [NSAttributedString.Key: Any] = [.font: font]
+
+        // 1. Flat path: `attributedWithSpacing`
+        let flatPlain = attributedWithSpacing(text, baseAttrs: base, kernPx: 0)
+        let flatSpaced = attributedWithSpacing(text, baseAttrs: base, kernPx: 5.0)
+        #expect(glyphCount(flatPlain) <= unspacedMaxGlyphs,
+                "\(family) \(text) unspaced flat must keep ligature (got \(glyphCount(flatPlain)) glyphs)")
+        #expect(glyphCount(flatSpaced) == spacedGlyphs,
+                "\(family) \(text) spaced flat must break ligature to \(spacedGlyphs) glyphs (got \(glyphCount(flatSpaced)))")
+        let flatW = lineWidth(flatSpaced)
+        #expect(abs(flatW - chromeWidth) < 0.25,
+                "\(family) \(text) spaced flat width \(flatW) differs from Chrome 159 (\(chromeWidth))")
+
+        // 2. Styled tspan path: `styledLineAttributedString`
+        let tv = Text(
+            x: 0, y: 40,
+            tspans: [Tspan(id: 0, content: text, fontFamily: family, fontSize: 40)],
+            fontFamily: family, fontSize: 40
+        )
+        let scalarRange = 0..<text.unicodeScalars.count
+        let styledPlain = styledLineAttributedString(
+            tv, shown: [text], lineScalarRange: scalarRange,
+            effectiveFs: 40, parentItalicFlag: false, kernPx: 0
+        )
+        let styledSpaced = styledLineAttributedString(
+            tv, shown: [text], lineScalarRange: scalarRange,
+            effectiveFs: 40, parentItalicFlag: false, kernPx: 5.0
+        )
+        #expect(glyphCount(styledPlain) <= unspacedMaxGlyphs,
+                "\(family) \(text) unspaced styled must keep ligature (got \(glyphCount(styledPlain)) glyphs)")
+        #expect(glyphCount(styledSpaced) == spacedGlyphs,
+                "\(family) \(text) spaced styled must break ligature to \(spacedGlyphs) glyphs (got \(glyphCount(styledSpaced)))")
+        let styledW = lineWidth(styledSpaced)
+        #expect(abs(styledW - chromeWidth) < 0.25,
+                "\(family) \(text) spaced styled width \(styledW) differs from Chrome 159 (\(chromeWidth))")
+
+        // 3. Measurer parity (`makeMeasurer(..., ligatures: false)` + N*kernPx == flatW)
+        let noLigW = makeMeasurer(family: family, weight: "normal", style: "normal", size: 40, ligatures: false)(text)
+        let expectedMeasured = noLigW + Double(text.count) * 5.0
+        #expect(abs(flatW - expectedMeasured) < 0.1,
+                "\(family) \(text) spaced width \(flatW) vs measurer \(expectedMeasured)")
     }
 }

@@ -1537,7 +1537,7 @@ def _rule_region(cfg, law, vname, out_rings, operand_sets, want, described):
     # this fixture does not rule is refused by the runner. Sampling can
     # witness non-emptiness exactly (one probe inside proves it) and can
     # never prove emptiness, which is precisely why the emptiness claim is a
-    # sentence a human wrote and not a number a run measured. An empty
+    # sentence an author wrote and not a number a run measured. An empty
     # declaration is now refused by ANY lane finding a point inside, not by
     # their sum -- the sum is the same test, but naming the lane says where
     # to look.

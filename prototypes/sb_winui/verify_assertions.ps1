@@ -286,7 +286,7 @@ if ($Scene -eq 'stall') {
         }
     }
 } else {
-    # ⛔ AND THIS ONE NOBODY WAS LOOKING FOR. O5.1's twin was found by a person
+    # ⛔ AND THIS ONE NOBODY WAS LOOKING FOR. O5.1's twin was found by
     # reading an assertion block against a list of clauses; that instrument can
     # only find what the list already names, and O3.4 was not on it. A
     # STRUCTURAL census of every top-level scene guard found this one --

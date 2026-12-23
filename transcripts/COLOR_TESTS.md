@@ -83,7 +83,7 @@ counting meaningful DOM mutations. A `DEAD` verdict is **not**
 self-interpreting: it means "this click changed nothing", which is a BUG
 when the control was never wired and CORRECT when the control is an
 identity operation in the state the stock scene happens to start in.
-Separating the two is a once-per-widget human judgement. That judgement,
+Separating the two is a judgement, once per widget. That judgement,
 for all 21 declared-clickable `cp_` ids, is below.
 
 **Stock scene, as the sweep finds it** (proved from

@@ -27,11 +27,17 @@ struct TextLine: Equatable {
 /// The lines of one laid-out line of `v`, its letters drawn at `size` and turned by
 /// `turn`. A line goes with its letters, raised and turned as they are, and over a
 /// justified line's stretched spaces; not over the space a line is broken at.
-func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double, turn: Double, shown: [String]? = nil) -> [TextLine] {
+/// When `begins` is provided, characters with `begins[idx] == false` continue the
+/// previous turned shaped letter (virama-joined conjuncts, Row 710) rather than
+/// starting a separate rotated line piece.
+func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double, turn: Double, shown: [String]? = nil, begins: [Bool]? = nil) -> [TextLine] {
+    let texts = v.tspans.enumerated().map { (i, t) in
+        (shown != nil && i < shown!.count) ? shown![i] : t.content
+    }
+    let rangeEdges = wholeRangeEdges(texts)
     var owner: [Int] = []
-    for (i, t) in v.tspans.enumerated() {
-        let count = (shown != nil && i < shown!.count) ? shown![i].count : t.content.count
-        owner += Array(repeating: i, count: count)
+    for i in v.tspans.indices {
+        owner += Array(repeating: i, count: rangeEdges[i + 1] - rangeEdges[i])
     }
     let glyphs = layout.glyphs[line.glyphStart..<line.glyphEnd].filter { $0.idx < line.end && !$0.isTrailingSpace && $0.idx < owner.count }
     var out: [TextLine] = []
@@ -44,7 +50,11 @@ func textLines(of v: Text, _ layout: TextLayout, _ line: LineInfo, size: Double,
             let decoFill: Fill? = t.textDecoration != nil ? t.effectiveFill(v.fill) : v.fill
             let piece = TextLine(x0: g.x, x1: g.right, baseline: line.baselineY - (t.baselineShift ?? 0), below: worn.below, thick: worn.thick,
                                  angle: t.rotate.map { $0 * (Double.pi / 180) } ?? turn, fill: decoFill)
-            if let i = open, piece.angle == 0, out[i].angle == 0, out[i].baseline == piece.baseline, out[i].below == piece.below, out[i].fill == piece.fill {
+            let continuesTurned = begins != nil && g.idx < begins!.count && !begins![g.idx]
+            if let i = open,
+               out[i].angle == piece.angle,
+               (piece.angle == 0 || continuesTurned),
+               out[i].baseline == piece.baseline, out[i].below == piece.below, out[i].fill == piece.fill {
                 out[i].x1 = max(out[i].x1, piece.x1)
             } else {
                 out.append(piece)

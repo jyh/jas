@@ -38,9 +38,10 @@ public sealed partial class MainWindow
         private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, Action> _blurCommits = new();
 
         internal PaneView(MainWindow w, Border host, ScrollViewer scroll, long availW, string firstPanel,
-                          bool topAligned = false, double pad = PanePad, bool dialog = false)
+                          bool topAligned = false, double pad = PanePad, bool dialog = false, string? ownName = null)
         {
             _dialog = dialog;
+            _ownName = ownName;
             _topAligned = topAligned;
             _pad = pad;
             _w = w;
@@ -64,6 +65,9 @@ public sealed partial class MainWindow
         /// `SB_PANEL` names the dialog (`DialogWritesPlanOut`), never over the dock's file.
         /// </summary>
         private readonly bool _dialog;
+
+        /// <summary>Row 746: the name of a pane that is no panel (the toolbar); null for a panel, which has its own.</summary>
+        private readonly string? _ownName;
 
         /// <summary>The margin round the plan's own coordinates: the panes' 4, the canvas strip's 0.</summary>
         private readonly double _pad;
@@ -98,7 +102,7 @@ public sealed partial class MainWindow
         /// re-plans without moving any rect, so it does not rebuild).</summary>
         private readonly Dictionary<string, HitSurface> _paneSurfaces = new();
         /// <summary>flask §656: the pane's own keyboard focus; see <see cref="PressRow"/>.</summary>
-        private ContentControl? _paneFocus;
+        private FocusPlace? _paneFocus;
 
         /// <summary>Icon loads still outstanding for the build numbered `_paneBuild`.</summary>
         private int _paneIconsPending;
@@ -231,6 +235,7 @@ public sealed partial class MainWindow
             _paneDrawnPanel = snap.PanelId;
             if (rebuilt) { BuildPane(leaves, icons, height, boxes, hits); }
             _paneSignature = signature;
+            NamePaneFocus();
 
             // jas §630: each surface's paint is the plan's `bind.background`
             // NOW (a panel-selected row's highlight), applied every tick.
@@ -456,17 +461,8 @@ public sealed partial class MainWindow
             // row press focuses this one-pixel, invisible, unhittable control
             // inside the panel's host, so a key bubbles to the panel's door
             // (`PanelKeyTarget`) as from any control of the panel.
-            _paneFocus = new ContentControl
-            {
-                Width = 1,
-                Height = 1,
-                Opacity = 0,
-                IsHitTestVisible = false,
-                IsTabStop = true,
-                UseSystemFocusVisuals = false,
-            };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(
-                _paneFocus, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            // Whether Tab stops here, and its name: `NamePaneFocus` (row 746).
+            _paneFocus = new FocusPlace();
             // ...and a key a scrolling dock would take on its way up goes through
             // the window's own route here, before the scroller sees it
             // (`PanelKeys.BeforeScroller`). Handled, so it is not routed twice.
@@ -875,7 +871,7 @@ public sealed partial class MainWindow
                 void Carry(object _, RoutedEventArgs __)
                 {
                     carried.Loaded -= Carry;
-                    if (!KeyboardWithin(host)) { carried.Focus(FocusState.Programmatic); }
+                    if (!KeyboardWithin(host)) { carried.Take(FocusState.Programmatic); }
                 }
                 carried.Loaded += Carry;
             }
@@ -1222,6 +1218,7 @@ public sealed partial class MainWindow
         {
             var host = new ContentControl
             {
+                IsTabStop = false,   // WinUI's own is true: a picture stopped Tab (row 746)
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 IsHitTestVisible = false,
@@ -1831,6 +1828,7 @@ public sealed partial class MainWindow
             var name = leaf.IconName;
             var host = new ContentControl
             {
+                IsTabStop = false,   // WinUI's own is true: a picture stopped Tab (row 746)
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Content = new TextBlock
@@ -2373,7 +2371,7 @@ public sealed partial class MainWindow
             {
                 Microsoft.UI.Xaml.Controls.Canvas.SetLeft(focus, row.X);
                 Microsoft.UI.Xaml.Controls.Canvas.SetTop(focus, row.Y);
-                focus.Focus(FocusState.Pointer);
+                focus.Take(FocusState.Pointer);
             }
             OnPaneClick(row.Id, row.Path);
         }
@@ -2615,7 +2613,8 @@ public sealed partial class MainWindow
                     return;
                 }
                 if (e.Key != Windows.System.VirtualKey.Enter) { return; }
-                e.Handled = true;
+                // In a dialog the key goes on: it is the default button's too, after the word.
+                e.Handled = !_dialog;
                 CommitBox(box, id, leaf.Path);
             };
             void Blur()
@@ -2624,6 +2623,9 @@ public sealed partial class MainWindow
                 if (PanelWire.CommitOnBlur(box.Text, box.Tag as string ?? "")) { CommitBox(box, id, leaf.Path); }
             }
             box.LostFocus += (_, _) => Blur();
+            // Tab into a box selects its text, as in a browser and on the Mac, so
+            // that typing replaces it; a press puts the caret where it lands.
+            box.GotFocus += (_, _) => { if (box.FocusState == FocusState.Keyboard) { box.SelectAll(); } };
             _blurCommits.AddOrUpdate(box, Blur);
             return box;
         }
@@ -3063,6 +3065,8 @@ public sealed partial class MainWindow
                         var send = PanelWire.EnterCommit(text.Text, state?.Shown ?? "", state?.Text ?? "", items);
                         typed = null;
                         if (send is not null) { SendPane(id, "commit", send, leaf.Path); }
+                        // In a dialog the Enter is the default button's too, after the word.
+                        if (_dialog && !combo.IsDropDownOpen) { _w.DialogEnter(e.KeyStatus.WasKeyDown); }
                     };
                 };
                 // Typed text crosses as TEXT; the core parses it by the kind. Text
@@ -3135,6 +3139,19 @@ public sealed partial class MainWindow
         /// `EditableText`), or null when the template has none.
         /// </summary>
         private static string? EditableText(ComboBox combo) => EditableTextBox(combo)?.Text;
+
+        /// <summary>
+        /// Row 746: the pane's focus place has its panel's name, and Tab stops
+        /// there only in a panel with keys of its own. At every tick: the engine's
+        /// list of panels may come after the pane's first draw.
+        /// </summary>
+        private void NamePaneFocus()
+        {
+            if (_paneFocus is null) { return; }
+            var (name, stop) = PanelWire.FocusPlaceOf(_w.PanelRows, _paneDrawnPanel, _ownName, _dialog);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_paneFocus, name);
+            _paneFocus.Stop = stop;
+        }
 
         /// <summary>
         /// Row 119: whether the control holding the keyboard sits in
@@ -3393,6 +3410,58 @@ internal sealed partial class PanelHost : Microsoft.UI.Xaml.Controls.Canvas
 {
     protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
         new Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer(this);
+}
+
+/// <summary>
+/// The place that holds a pane's keyboard when no control of it does (flask
+/// §656): one pixel, unseen, unhittable. WinUI focuses only a tab stop, and a
+/// round of Tab then stopped at one such place in every pane (row 746). So it is
+/// a stop by itself only where <see cref="Stop"/> says so, and in any other pane
+/// only while it holds the keyboard it was given. A screen reader meets it in the
+/// same cases: one marked Raw while it had the keyboard was read as the panel
+/// round it, with no name.
+/// </summary>
+internal sealed partial class FocusPlace : ContentControl
+{
+    private bool _stop;
+
+    protected override Microsoft.UI.Xaml.Automation.Peers.AutomationPeer OnCreateAutomationPeer() =>
+        new GroupRowPeer(this);
+
+    internal FocusPlace()
+    {
+        (Width, Height, Opacity) = (1, 1, 0);
+        (IsHitTestVisible, UseSystemFocusVisuals) = (false, false);
+        Offer(false);
+        LostFocus += (_, _) => Settle();
+    }
+
+    /// <summary>Whether a round of Tab stops here.</summary>
+    internal bool Stop
+    {
+        get => _stop;
+        set { _stop = value; Settle(); }
+    }
+
+    /// <summary>Give it the keyboard.</summary>
+    internal void Take(FocusState how)
+    {
+        Offer(true);
+        if (!Focus(how)) { Settle(); }
+    }
+
+    private void Offer(bool on)
+    {
+        IsTabStop = on;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(this, on
+            ? Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content
+            : Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+    }
+
+    // The window losing the keyboard is not this place losing it: it comes back
+    // here, and it could not to a control that is no tab stop.
+    private void Settle() =>
+        Offer(_stop || (XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), this)));
 }
 
 /// <summary>

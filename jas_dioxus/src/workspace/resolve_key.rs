@@ -158,6 +158,14 @@ fn panel_keyboard_rows<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
     }
 }
 
+/// Whether a panel binds a key of its own (row 746): the keyboard then has a
+/// place in it, with nothing else of it focused.
+pub fn panel_binds_keys(panel: &Value) -> bool {
+    let mut rows = Vec::new();
+    panel_keyboard_rows(panel, &mut rows);
+    !rows.is_empty()
+}
+
 /// Resolve a chord on a focused panel (`test_fixtures/panel_keys/`, STATUS-jas
 /// item 8 class L step 2). The first of the panel's `keyboard:` rows whose key
 /// parses to `chord` and whose `enabled_when` (if any) holds in `ctx` wins; its

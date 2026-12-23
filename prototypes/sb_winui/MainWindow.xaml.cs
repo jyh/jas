@@ -1408,7 +1408,8 @@ public sealed partial class MainWindow : Window
         }
         // A view's width is fixed at build, so a new dialog OR a new width
         // (a pop to a parent that declares another) builds a new one.
-        if (_dialogView is null || _dialogViewId != r.Id || _dialogViewW != snap.AvailW)
+        var another = _dialogViewId != r.Id;
+        if (_dialogView is null || another || _dialogViewW != snap.AvailW)
         {
             _dialogViewW = snap.AvailW;
             _dialogView = new PaneView(this, DialogFrame, DialogScroll, snap.AvailW, r.Id, topAligned: true, dialog: true);
@@ -1442,13 +1443,27 @@ public sealed partial class MainWindow : Window
             Report($"RUSTFAIL DIALOG DRAW threw {ex.GetType().Name}: {ex.Message}");
             return;
         }
-        // Keyboard focus goes into the layer, so Escape and Tab start there. A
-        // flyout has no close box; Escape reaches the root's key handler.
-        if (first && look.TitleBar) { DialogClose.Focus(FocusState.Programmatic); }
+        // The focus follows the dialog: into one that opens, and back into the
+        // parent that a nested one leaves.
+        if (first || another) { FocusDialogBox(r.Summary); }
         var at = placed ? $"{look.Left:0.#},{look.Top:0.#}" : "centre";
         Report($"DIALOG SHOWN dialog={r.Id} depth={r.Depth} modal={(r.Modal ? "true" : "false")} avail-w={snap.AvailW} "
              + $"seq={snap.Seq} cause={snap.Cause} frame-dips={DialogFrame.ActualWidth:0}x{DialogFrame.ActualHeight:0} "
              + $"look={(look.Dim ? "modal" : "popover")} at-dips={at} opener={snap.Opener?.Widget ?? "-"}");
+    }
+
+    /// <summary>
+    /// The focus into the dialog's own box (SCHEMA.md, "Keys While a Dialog Is
+    /// Open"): Enter there is the default button's, Tab goes to the first control
+    /// and Shift+Tab to the last. It was the close box's, whose Enter is Cancel
+    /// (pressed on the Windows box, 2026-12-22). WinUI focuses only what Tab can
+    /// stop at, so the box is a stop until the focus leaves it.
+    /// </summary>
+    private void FocusDialogBox(string name)
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DialogScroll, name);
+        DialogScroll.IsTabStop = true;
+        if (!DialogScroll.Focus(FocusState.Programmatic)) { Report("RUSTFAIL DIALOG FOCUS refused by the dialog's box"); }
     }
 
     /// <summary>A registry pane's new plan was published. Draw it, on the UI thread.</summary>
@@ -1543,8 +1558,8 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         InstallCanvasCursorHosts();
         _dock = new PaneView(this, PaneHost, PaneScroll, PaneAvailW, PaneFirstPanelId);
-        _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true);
-        _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0);
+        _toolbar = new PaneView(this, ToolbarHost, ToolbarScroll, ToolbarAvailW, ToolbarPanelId, topAligned: true, ownName: "Toolbar");
+        _canvasStrip = new PaneView(this, CanvasStripHost, CanvasStripScroll, CanvasStripAvailW, CanvasPanelId, topAligned: true, pad: 0, ownName: "Document tabs");
         // `RUSTPENDING`, not a bare name: a window that has reported nothing yet
         // must SAY so. The bare title used to be indistinguishable from a run
         // whose verdict had been blanked by a verdict-less last row.
@@ -1631,6 +1646,10 @@ public sealed partial class MainWindow : Window
             Close();
         };
         DialogClose.Click += (_, _) => _canvas.DialogDismiss("close-box");
+        DialogScroll.LostFocus += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, DialogScroll)) { DialogScroll.IsTabStop = false; }
+        };
         // #783: a press on a flyout's clear smoke is a press OUTSIDE it, and it
         // dismisses the flyout and does nothing else. The smoke keeps that press,
         // captured and handled, to its release, so neither half reaches beneath.
@@ -2175,6 +2194,18 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Enter in the open dialog. The ENGINE says whether it presses the default
+    /// button (`dialog_key`), and is asked after the word that the Enter entered:
+    /// both stand in one queue, in that order. `held`: repeated because it is held.
+    /// </summary>
+    private void DialogEnter(bool held)
+    {
+        var mods = KeyMods();
+        _canvas.DialogEnter(KeyWire.Request("Enter", (mods & JasCore.ModShift) != 0, (mods & JasCore.ModAlt) != 0,
+                                            (mods & JasCore.ModCmd) != 0, held: held)!);
+    }
+
+    /// <summary>
     /// W5-3b: the four NAMED keys go to the core as their control codes; the core
     /// routes them to the active tool (Escape cancels a marquee). A key typed into
     /// a text field is that field's, as on the web (`keyboard.rs`). The core's
@@ -2185,13 +2216,20 @@ public sealed partial class MainWindow : Window
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // S2: while a dialog is shown, no key reaches the document. Escape
-        // dismisses it (`jas_dialog_dismiss`), from a dialog text box too.
+        // dismisses it (`jas_dialog_dismiss`), from a dialog text box too, and an
+        // Enter that the focused control has no use of its own for presses the
+        // default button (SCHEMA.md, "Keys While a Dialog Is Open").
         if (DialogShown)
         {
-            if (e.Key == Windows.System.VirtualKey.Escape)
+            if (e.Key == Windows.System.VirtualKey.Escape && KeyMods() == 0 && !e.KeyStatus.WasKeyDown)
             {
                 e.Handled = true;
                 _canvas.DialogDismiss("escape");
+            }
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                e.Handled = true;
+                DialogEnter(e.KeyStatus.WasKeyDown);
             }
             return;
         }
@@ -3889,6 +3927,11 @@ public sealed partial class MainWindow : Window
         Report($"PANEL LIST panels={list.Rows.Count} skipped={list.Skipped} bytes={json.Length} "
              + $"first={(list.Rows.Any(r => r.Id == _paneFirstPanel) ? _paneFirstPanel : "ABSENT")}");
     }
+
+    /// <summary>Row 746: the engine's panels, their names and which bind keys, read once; null until the list has come.</summary>
+    internal PanelChoices? PanelRows =>
+        _panelRows ??= _canvas.PanelList is { Length: > 0 } json ? PanelWire.ReadPanelList(json) : null;
+    private PanelChoices? _panelRows;
 
     /// <summary>Show the open panel in the selector, without reading that as a choice.</summary>
     private void SyncPicker(string panelId)

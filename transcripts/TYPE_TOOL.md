@@ -153,7 +153,15 @@ all ask one layout, so they cannot disagree about where a letter is.
   (`क्षि`), ZWJ emoji (`👨‍👩‍👧`), Thai mark stack (`น้ำ`), or decomposed
   accent (`é`) is measured whole rather than by pairs of Unicode scalars,
   with its width standing on its first scalar, and it is drawn whole
-  where letters are drawn one by one (turned, or along a path). A face sets some pairs closer (AV) and some
+  where letters are drawn one by one (turned, or along a path). Two
+  clusters are one letter there, and take one letter spacing, when a
+  virama ends the first and the face makes one sign of them (`ಕ್ಷ`,
+  `ශ්‍රී`): the two together are not as wide as the two apart, by more
+  than a thousandth. Which pairs can be one is the script's to say,
+  for a face's kerning is no join: in Tamil `க்ஷ`, `ஸ்ரீ` and `ஶ்ரீ`
+  alone, in Sinhala those with a joiner, in Gurmukhi a letter that has
+  a form below; in Thai, Lao, Tibetan (U+0F84) and Myanmar (U+103A)
+  none. The caret still stops between the clusters. A face sets some pairs closer (AV) and some
   as one sign (fi), and a line is drawn so; a letter is measured with
   the one after it, less that one alone, so the letters of a line are
   together as wide as the line. The last letter of a range or before a

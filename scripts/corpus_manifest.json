@@ -970,7 +970,7 @@
       "claim_style": {
         "scripts": "compile source (compile_concept_constraints_corpus.py + check_concept_constraints_corpus.sh)"
       },
-      "notes": "Human-authored source; its compiled conformance.json is the artifact the ports and the reference gate."
+      "notes": "Authored source; its compiled conformance.json is the artifact the ports and the reference gate."
     },
     "workspace/tests/concept_fitters.yaml": {
       "kind": "source",
@@ -983,7 +983,7 @@
       "claim_style": {
         "scripts": "compile source (compile_concept_fitters_corpus.py + check_concept_fitters_corpus.sh)"
       },
-      "notes": "Human-authored source; compiled artifact gated downstream."
+      "notes": "Authored source; compiled artifact gated downstream."
     },
     "workspace/tests/concept_operations.yaml": {
       "kind": "source",
@@ -996,7 +996,7 @@
       "claim_style": {
         "scripts": "compile source (compile_concept_operations_corpus.py + check_concept_operations_corpus.sh)"
       },
-      "notes": "Human-authored source; compiled artifact gated downstream."
+      "notes": "Authored source; compiled artifact gated downstream."
     },
     "workspace/tests/concepts.yaml": {
       "kind": "source",
@@ -1009,7 +1009,7 @@
       "claim_style": {
         "scripts": "compile source (compile_concept_corpus.py + check_concept_corpus.sh)"
       },
-      "notes": "Human-authored source; compiled artifact gated downstream."
+      "notes": "Authored source; compiled artifact gated downstream."
     },
     "workspace/tests/expressions.yaml": {
       "kind": "source",
@@ -1349,7 +1349,7 @@
       "id": "partial-cp-drag-unreached",
       "title": "No gesture vector reaches a control-point drag, so the whole partial-selection promotion path -- including Rect -> Polygon -- has zero cross-language coverage",
       "evidence": "The gesture corpus declares 9 tools on this commit (blob_brush, ellipse, line, paintbrush, polygon, rect, rounded_rect, selection, star); partial_selection is not among them, and the two selection vectors are select_marquee and select_click, neither of which presses a control point. grep -rl for partial_selection over test_fixtures/ returns only toolbar/shortcut structure and key-resolution fixtures -- no gesture. Separately, exactly ONE rounded rect exists anywhere in test_fixtures/svg/ (complex_document.svg, rx=ry=13.3333) and no vector drags its corners.",
-      "blocks": "move_control_points' Rect arm is a cross-kind copy site where the compiler demands each field and a human answers it; it dropped both gradients on a 1->1 kind change and discarded rx/ry with no ruling, and no corpus family could see either. The 2026-07-27 IDENTITY wave fixed both in Rust (gradients forwarded; rx/ry flattened into the emitted points per JYH's ratified answer (3)), which means Rust and JasSwift now DISAGREE on the promotion of a ROUNDED rect -- Swift still emits four square corners -- and nothing in the corpus can say so.",
+      "blocks": "move_control_points' Rect arm is a cross-kind copy site where the compiler demands each field and the author answers it; it dropped both gradients on a 1->1 kind change and discarded rx/ry with no ruling, and no corpus family could see either. The 2026-07-27 IDENTITY wave fixed both in Rust (gradients forwarded; rx/ry flattened into the emitted points per JYH's ratified answer (3)), which means Rust and JasSwift now DISAGREE on the promotion of a ROUNDED rect -- Swift still emits four square corners -- and nothing in the corpus can say so.",
       "unblock": "Machinery first, then fixtures: the gesture runners must be able to seed a Partial control-point selection and dispatch the partial_selection tool, which no runner does today. Then a corner-drag vector over a rounded, gradient-filled rect pins the promotion in both ports at once. Landing the vector before JasSwift's moveControlPoints Rect arm flattens rx/ry would simply red the swift lane."
     },
     {

@@ -176,18 +176,86 @@ class HyphenOpts:
     allow_capitalized: bool = False
 
 
-def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
-    """How much a line grows by each extended grapheme cluster (UAX #29) of
-    ``text``: a cluster with the one after it, less that one alone, as a face
-    sets some pairs closer and some as one sign (TYPE_TOOL.md, "Where the lines
-    and the caret are"). The last cluster, and one before a line break, is as
-    wide as it is alone. Each cluster's width stands on its first Unicode
-    scalar and ``0.0`` on the rest, so that no line is broken inside one."""
+# Unicode 16/17 Canonical_Combining_Class == 9 (Virama) scalars, shared across
+# Python, Rust, and Swift so Indic/Sinhala virama-joining matches regardless of
+# host unicodedata version.
+_VIRAMA_SCALARS = frozenset((
+    0x094D, 0x09CD, 0x0A4D, 0x0ACD, 0x0B4D, 0x0BCD, 0x0C4D, 0x0CCD, 0x0D3B, 0x0D3C,
+    0x0D4D, 0x0DCA, 0x0E3A, 0x0EBA, 0x0F84, 0x1039, 0x103A, 0x1714, 0x1715, 0x1734,
+    0x17D2, 0x1A60, 0x1B44, 0x1BAA, 0x1BAB, 0x1BF2, 0x1BF3, 0x2D7F, 0xA806, 0xA82C,
+    0xA8C4, 0xA953, 0xA9C0, 0xAAF6, 0xABED, 0x10A3F, 0x11046, 0x11070, 0x1107F, 0x110B9,
+    0x11133, 0x11134, 0x111C0, 0x11235, 0x112EA, 0x1134D, 0x113CE, 0x113CF, 0x113D0, 0x11442,
+    0x114C2, 0x115BF, 0x1163F, 0x116B6, 0x1172B, 0x11839, 0x1193D, 0x1193E, 0x119E0, 0x11A34,
+    0x11A47, 0x11A99, 0x11C3F, 0x11D44, 0x11D45, 0x11D97, 0x11F41, 0x11F42, 0x1612F,
+))
+
+
+def is_virama(ch: str) -> bool:
+    """Whether ``ch`` has Unicode Canonical Combining Class 9 (Virama)."""
+    cp = ord(ch)
+    return cp in _VIRAMA_SCALARS or unicodedata.combining(ch) == 9
+
+
+# The Gurmukhi letters that have a form below the letter before them.
+_GURMUKHI_BELOW = frozenset("ਗਚਟਠਤਥਦਨਮਯਰਵਹ")
+
+# Signs of class 9 that never make one sign of two letters: the Thai and Lao dots,
+# the Tibetan halanta and the Myanmar asat.
+_NEVER_JOINS = frozenset("\u0e3a\u0eba\u0f84\u103a")
+
+
+def _script_joins(first: str, second: str) -> bool:
+    """Whether the script lets two clusters be one sign: the first ends in a virama
+    (a joiner after it aside) and the two are such a pair. A face's kerning after a
+    virama is no join, and widths alone cannot tell the two apart."""
+    letter = first.rstrip("\u200d")
+    if not letter or not second or not is_virama(letter[-1]):
+        return False
+    sign, before = letter[-1], letter[-2:-1]
+    if sign == "\u0bcd":  # Tamil: ksha, and shri with either letter
+        return (before == "க" and second[0] == "ஷ") or (before in ("ஸ", "ஶ") and second.startswith("ரீ"))
+    if sign == "\u0dca":  # Sinhala: only with a joiner
+        return first != letter
+    if sign == "\u0a4d":
+        return second[0] in _GURMUKHI_BELOW
+    return sign not in _NEVER_JOINS
+
+
+def _face_joins(first: str, second: str, of: Callable[[str], float]) -> bool:
+    """Whether the face makes one sign of a pair that its script lets join: together
+    they are not as wide as the two apart, by a share of them, so at any size."""
+    apart = of(first) + of(second)
+    return abs(of(first + second) - apart) > 0.001 * apart
+
+
+def _shaped_letters_memo(
+    text: str, of: Callable[[str], float]
+) -> list[tuple[int, str]]:
     ends = grapheme_end_indices(text)
     if not ends:
         return []
     starts = [0, *(e + 1 for e in ends[:-1])]
-    clusters = [text[s:e + 1] for s, e in zip(starts, ends)]
+    uax = [(s, text[s:e + 1]) for s, e in zip(starts, ends)]
+    if not any(is_virama(ch) for ch in text):
+        return uax
+    out: list[tuple[int, str]] = []
+    for s, c in uax:
+        if out and _script_joins(out[-1][1], c) and _face_joins(out[-1][1], c, of):
+            out[-1] = (out[-1][0], out[-1][1] + c)
+        else:
+            out.append((s, c))
+    return out
+
+
+def shaped_letters(
+    text: str, measure: Callable[[str], float]
+) -> list[tuple[int, str]]:
+    """Return ``(start_scalar_idx, cluster)`` pieces of ``text`` as shaped by
+    ``measure``: UAX #29 extended grapheme clusters with adjacent clusters
+    joined when the script lets them join (``_script_joins``) and the face
+    does (``_face_joins``).
+    Font-independent caret boundaries (``grapheme_end_indices``) do not follow
+    this rule."""
     said: dict[str, float] = {}
 
     def of(s: str) -> float:
@@ -195,6 +263,29 @@ def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
             said[s] = measure(s)
         return said[s]
 
+    return _shaped_letters_memo(text, of)
+
+
+def letter_widths(text: str, measure: Callable[[str], float]) -> list[float]:
+    """How much a line grows by each shaped letter (UAX #29 cluster, plus
+    face-joined virama conjuncts) of ``text``: a piece with the one after it,
+    less that one alone, as a face sets some pairs closer and some as one sign
+    (TYPE_TOOL.md, "Where the lines and the caret are"). The last piece, and
+    one before a line break, is as wide as it is alone. Each piece's width
+    stands on its first Unicode scalar and ``0.0`` on the rest, so that no line
+    is broken inside one."""
+    if not text:
+        return []
+    said: dict[str, float] = {}
+
+    def of(s: str) -> float:
+        if s not in said:
+            said[s] = measure(s)
+        return said[s]
+
+    clusters = [c for _, c in _shaped_letters_memo(text, of)]
+    if not clusters:
+        return []
     out: list[float] = []
     for i, a in enumerate(clusters):
         b = clusters[i + 1] if i + 1 < len(clusters) else ""
@@ -404,27 +495,79 @@ def _is_no_letter_spacing_char(ch: str) -> bool:
     cp = ord(ch)
     return (
         cp == 0x00AD
+        or cp == 0x034F
         or cp == 0x061C
         or 0x115F <= cp <= 0x1160
+        or 0x17B4 <= cp <= 0x17B5
         or cp == 0x180E
         or 0x200B <= cp <= 0x200F
         or 0x202A <= cp <= 0x202E
         or 0x2060 <= cp <= 0x206F
-        or cp in (0x3164, 0xFEFF, 0xFFA0, 0xFFFC)
+        or cp == 0x3164
+        or 0xFE00 <= cp <= 0xFE0F
+        or cp in (0xFEFF, 0xFFA0, 0xFFFC)
+    )
+
+
+def _is_joined_script_char(ch: str) -> bool:
+    """Row 701 (b) & row 739: the 7 cursive/joined scripts whose letter-spacing
+    Chrome 159 suppresses (Arabic, Syriac, N'Ko, Mandaic, Mongolian, Phags-pa,
+    Hanifi Rohingya), including their digits, script-specific punctuation,
+    Syriac U+1DFA, reversed punctuation (U+204F, U+2E41), Coptic epact digits
+    (U+102E1..102FB), and Rumi numerals (U+10E60..10E7E), excluding Inherited
+    combining marks (U+064B..0655, U+0670) and Common format marks (U+0605,
+    U+06DD, U+08E2) which Chrome spaces when standalone."""
+    cp = ord(ch)
+    return (
+        0x0600 <= cp <= 0x0604
+        or 0x0606 <= cp <= 0x064A
+        or 0x0656 <= cp <= 0x066F
+        or 0x0671 <= cp <= 0x06DC
+        or 0x06DE <= cp <= 0x06FF
+        or 0x0700 <= cp <= 0x077F
+        or 0x07C0 <= cp <= 0x07FF
+        or 0x0840 <= cp <= 0x08E1
+        or 0x08E3 <= cp <= 0x08FF
+        or 0x1800 <= cp <= 0x18AF
+        or cp == 0x1DFA
+        or cp == 0x204F
+        or cp == 0x2E41
+        or 0xA840 <= cp <= 0xA87F
+        or 0xFB50 <= cp <= 0xFDCF
+        or 0xFDF0 <= cp <= 0xFDFF
+        or 0xFE70 <= cp <= 0xFEFC
+        or 0x102E1 <= cp <= 0x102FB
+        or 0x10D00 <= cp <= 0x10D3F
+        or 0x10E60 <= cp <= 0x10E7E
+        or 0x10EC0 <= cp <= 0x10EFF
+        or 0x11660 <= cp <= 0x1167F
+        or 0x1EE00 <= cp <= 0x1EEFF
     )
 
 
 def cluster_gets_letter_spacing(cluster: str) -> bool:
     """Whether an extended grapheme cluster receives CSS letter-spacing:
     False when every scalar in the cluster is an invisible format character
-    (soft hyphen, ZWSP, WJ, BOM, bidi marks/controls, standalone ZWNJ/ZWJ),
-    matching Chrome 159 (HTML, canvas, SVG) and CoreText."""
-    return bool(cluster) and not all(_is_no_letter_spacing_char(c) for c in cluster)
+    (row 709 / row 739), when the cluster starts with a joiner (ZWNJ/ZWJ) with
+    optional combining marks, or when the cluster's base belongs to one of
+    Chrome 159's seven cursive/joined scripts (row 701 (b) / row 739)."""
+    if not cluster or all(_is_no_letter_spacing_char(c) for c in cluster):
+        return False
+    first = cluster[0]
+    if first in ("\u200c", "\u200d"):
+        return False
+    return not _is_joined_script_char(first)
 
 
-def add_grapheme_spacing(text: str, widths: list[float], spacing: float) -> list[float]:
-    """Add ``spacing`` once per visible extended grapheme cluster (UAX #29), on
-    the last Unicode scalar of each cluster, matching Chrome's CSS
+def add_grapheme_spacing(
+    text: str,
+    widths: list[float],
+    spacing: float,
+    measure: Callable[[str], float] | None = None,
+) -> list[float]:
+    """Add ``spacing`` once per visible shaped letter (UAX #29 extended
+    grapheme cluster, plus face-joined virama conjuncts when ``measure`` is
+    supplied), on the last Unicode scalar of each letter, matching Chrome's CSS
     ``letter-spacing`` and CoreText's ``.kern``. Clusters made solely of
     invisible format characters receive no spacing. When ``spacing == 0.0``,
     returns ``widths`` unchanged (bit-for-bit identical)."""
@@ -432,11 +575,42 @@ def add_grapheme_spacing(text: str, widths: list[float], spacing: float) -> list
         return widths
     out = list(widths)
     n = len(out)
+    if measure is not None:
+        for start, cluster in shaped_letters(text, measure):
+            idx = start + len(cluster) - 1
+            if idx < n and cluster_gets_letter_spacing(cluster):
+                out[idx] += spacing
+        return out
     start = 0
     for idx in grapheme_end_indices(text):
         if idx < n and cluster_gets_letter_spacing(text[start:idx + 1]):
             out[idx] += spacing
         start = idx + 1
+    return out
+
+
+def shaped_spacing_after_runs(
+    runs: list[tuple[str, Callable[[str], float]]],
+    spacing: float,
+) -> list[float]:
+    """Per-scalar letter-spacing across multiple styled runs: begin with every
+    visible letter's end of the WHOLE text (``add_grapheme_spacing``), and take
+    away only the ends that stand strictly inside a face-joined virama piece of
+    a range. A range's own boundaries are never asked for, so a flag cut after
+    its first half keeps every spacing."""
+    whole = "".join(t for t, _ in runs)
+    out = add_grapheme_spacing(whole, [0.0] * len(whole), spacing)
+    if spacing == 0.0 or not whole or not any(is_virama(ch) for ch in whole):
+        return out
+    offset = 0
+    for text, measure in runs:
+        if any(is_virama(ch) for ch in text):
+            for local_start, cluster in shaped_letters(text, measure):
+                p_start = offset + local_start
+                p_end = p_start + len(cluster)
+                for idx in range(p_start, p_end - 1):
+                    out[idx] = 0.0
+        offset += len(text)
     return out
 
 
@@ -1734,6 +1908,7 @@ def moved_letters_box(
     widths: list[float] | None = None
     if not elem.render_is_flat() or spacing != 0.0:
         raw_widths: list[float] = []
+        run_measures: list[tuple[str, Callable[[str], float]]] = []
         for t, text in zip(elem.tspans, shown):
             if not text:
                 continue
@@ -1743,7 +1918,12 @@ def moved_letters_box(
             style = t.font_style if t.font_style is not None else base_style
             m = measure_face(family, weight, style, size)
             raw_widths.extend(letter_widths(text, m))
-        widths = add_grapheme_spacing(content, raw_widths, spacing)
+            run_measures.append((text, m))
+        if spacing != 0.0:
+            after = shaped_spacing_after_runs(run_measures, spacing)
+            widths = [w + sp for w, sp in zip(raw_widths, after)]
+        else:
+            widths = raw_widths
     segments = build_paragraph_segments(elem.tspans, content, False, shown=shown)
     lay = layout_with_paragraphs(
         content, 0.0, elem._leading(base_size), segments, base_measure, per_char_widths=widths

@@ -32,7 +32,7 @@ distinguish a clause that vanished from one that never existed, which is the
 whole reason NOT RUN was invented here.
 
 ⛔ AND THE POINT OF A GATE RATHER THAN TWO REPAIRS. The two repairs are ten
-minutes. What found them was a person reading an assertion block against a
+minutes. What found them was reading an assertion block against a
 list, and that instrument has a known blind spot: it can only find clauses the
 list already names. The list came from this seat's own routing section, and
 `O3.4` -- emitted only inside `if ($Scene -eq 'stall')`, no `else`, invisible

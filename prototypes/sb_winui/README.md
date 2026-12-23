@@ -180,6 +180,10 @@ It is read ONCE, on the render thread, before the first open's counter window,
 so Q6.2's `crossings=2` is unchanged. Choosing a panel queues an open; the pane
 redraws from that panel's plan, and its width does not change.
 
+A row's `keys` says whether the panel binds keys of its own (Layers, Artboards).
+Tab stops once in such a panel, at a place with the panel's name where the arrows
+and F2 work, and nowhere but at the controls in any other.
+
 - **`number_input`** is a text box showing the core's value ALONE, as both
   active ports show it; a declared `unit`/`suffix` is its tooltip. Enter
   commits; losing focus commits only a text that differs from the core's

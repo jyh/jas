@@ -111,8 +111,8 @@ private func font(_ family: String, _ size: Double, bold: Bool = false) -> NSFon
     #expect(zip(widths, want).allSatisfy { abs($0 - $1) < 0.01 }, "\(widths) \(want)")
 }
 
-/// The right end of an element's ink, drawn at four pixels a point.
-private func inkRight(_ elem: Element) -> Double {
+/// An element as it is drawn, at four pixels a point, 300 points by 50.
+private func picture(_ elem: Element) -> [UInt8] {
     let (w, h) = (1200, 200)
     var buf = [UInt8](repeating: 0, count: w * h * 4)
     buf.withUnsafeMutableBytes { raw in
@@ -121,6 +121,12 @@ private func inkRight(_ elem: Element) -> Double {
         ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 4, y: -4)
         drawElement(ctx, elem)
     }
+    return buf
+}
+
+/// The right end of an element's ink.
+private func inkRight(_ elem: Element) -> Double {
+    let (w, h) = (1200, 200), buf = picture(elem)
     return Double((0..<w).last { x in (0..<h).contains { y in buf[(y * w + x) * 4 + 3] > 0 } } ?? 0) / 4
 }
 
@@ -128,12 +134,6 @@ private func inkRight(_ elem: Element) -> Double {
 /// spaced once, as the web and the reference count them. The Mac gave each range's own
 /// letters a spacing, so an accent in a range of its own pushed on what follows.
 @Test func aMarkThatBeginsARangeIsSpacedWithItsLetter() {
-    #expect(spacingAfter(["e", "\u{301}s", "x"], 3) == [[0], [3, 3], [3]])
-    #expect(spacingAfter(["ab", "", "c"], 3) == [[3, 3], [], [3]])
-    // Alone, the joiner that begins the range is a letter of its own: two letters in all, spaced twice.
-    #expect(spacingAfter(["\u{1F469}", "\u{200D}\u{1F4BB}!"], 3) == [[0], [0, 3, 3]])
-    #expect(spacingAfter([], 3) == [])
-
     let one = [Tspan(id: 0, content: "e\u{301}s"), Tspan(id: 1, content: "x", fontWeight: "bold")]
     let two = [Tspan(id: 0, content: "e"), Tspan(id: 1, content: "\u{301}s", fontWeight: "bold"), Tspan(id: 2, content: "x")]
     func text(_ t: [Tspan], _ spacing: Double) -> Double {
@@ -151,4 +151,68 @@ private func inkRight(_ elem: Element) -> Double {
         let far = inkRight(.textPath(path(t, "0.3em"))) - inkRight(.textPath(path(t, "")))
         #expect(abs(far - 12) <= 1, "the x on the path moved \(far), \(t.count) ranges")
     }
+}
+
+/// Row 719, as it is drawn: two flags and a letter on a path, cut into ranges in all
+/// sixteen ways, are three letters, and the last stands two spacings on. A range that
+/// begins inside a flag pairs its letters another way, and the Mac lost a spacing there.
+@Test func aCutThroughAFlagOnAPathKeepsEverySpacing() {
+    let scalars = Array("\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}a".unicodeScalars)
+    var wrong: [String] = []
+    for mask in 0..<(1 << (scalars.count - 1)) {
+        var parts = [""]
+        for (i, scalar) in scalars.enumerated() {
+            parts[parts.count - 1].unicodeScalars.append(scalar)
+            if mask >> i & 1 == 1 { parts.append("") }
+        }
+        let ranges = parts.enumerated().map { Tspan(id: UInt32($0), content: $1) }
+        let right = ["", "0.3em"].map { spacing in
+            inkRight(.textPath(TextPath(d: [.moveTo(5, 40), .lineTo(295, 40)], tspans: ranges, startOffset: 0, fontFamily: "Helvetica",
+                                        fontSize: 20, letterSpacing: spacing, fill: Fill(color: .black))))
+        }
+        if right[0] < 20 || abs(right[1] - right[0] - 12) > 1 { wrong.append("\(parts): \(right)") }
+    }
+    #expect(wrong.isEmpty, "\(wrong.count) of 16 cuts: \(wrong)")
+}
+
+/// Row 719: a letter of two characters moves nothing that comes after it. The same text
+/// with `\u{E9}` and with `e\u{301}` is one picture: on its second line, where a line's
+/// first scalar and its first letter are two numbers, and in a range that is turned,
+/// where each letter is looked up by its place in the whole text.
+@Test func aLetterOfTwoCharactersMovesNothingAfterIt() {
+    func drawn(_ e: String, _ turn: Double?) -> [UInt8] {
+        let ranges = [Tspan(id: 0, content: e + "a"), Tspan(id: 1, content: e + "b\n" + e + "c", fontWeight: "bold"),
+                      Tspan(id: 2, content: e + "d", rotate: turn)]
+        return picture(.text(Text(x: 5, y: 2, tspans: ranges, fontFamily: "Arial", fontSize: 18, fill: black)))
+    }
+    for turn in [nil, 20.0] {
+        let one = drawn("\u{E9}", turn), two = drawn("e\u{301}", turn)
+        #expect(one.contains { $0 > 0 }, "nothing is drawn, turned \(String(describing: turn))")
+        #expect(one == two, "two pictures, turned \(String(describing: turn))")
+    }
+    #expect(drawn("\u{E9}", nil) != drawn("\u{E9}", 20), "the last range is not turned")
+}
+
+/// Row 701 (b) in a line of ranges: a joined letter is given no spacing, its neighbours are.
+@Test func aJoinedLetterInAStyledLineIsNotSpaced() {
+    let v = Text(x: 0, y: 0, tspans: [Tspan(id: 0, content: "\u{0645}a"), Tspan(id: 1, content: "b\u{0628}", fontWeight: "bold")],
+                 fontFamily: "Arial", fontSize: 20)
+    let line = styledLineAttributedString(v, shown: v.tspans.map(\.content), lineScalarRange: 0..<4,
+                                          effectiveFs: 20, parentItalicFlag: false, kernPx: 5)
+    let kerns = (0..<line.length).map { (line.attribute(.kern, at: $0, effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0 }
+    #expect(kerns == [0, 5, 5, 0])
+}
+
+/// The layout of a text with a range moved along its line (`dx`, in the range's own size)
+/// moves that range's every letter, the first too, and none before it.
+@Test func aMovedRangeMovesFromItsFirstLetter() {
+    let v = Text(x: 0, y: 0, tspans: [Tspan(id: 0, content: "ab"), Tspan(id: 1, content: "cd", dx: 1)], fontFamily: "Arial", fontSize: 20)
+    let layout = textAsDrawn(v, measurer: { 10 * Double($0.count) }).layout
+    #expect(layout.glyphs.map(\.x) == [0, 10, 40, 50])
+    #expect(layout.lines.map(\.width) == [60])
+}
+
+/// A line that ends where a range does ends in that range: its hyphen is turned with it.
+@Test func aLineThatEndsWithARangeIsOfThatRange() {
+    #expect((1...6).map { rangeOfLineEnd([0, 0, 2, 5], $0) } == [1, 1, 2, 2, 2, nil])
 }

@@ -445,7 +445,7 @@ internal static class PanelWire
     /// The pane's panel list from `jas_panel_list`'s bytes: each row's `id`,
     /// and the label to show (its `summary`, or the id when the core sent
     /// none). A row with no string id cannot be opened, so it is COUNTED in
-    /// `Skipped` and never shown.
+    /// `Skipped` and never shown. `Keyed` holds the ids whose `keys` is true.
     ///
     /// ⛔ NULL MEANS UNREADABLE, and it is not an empty list: bytes that do not
     /// parse, or parse to anything but an array, return null so the caller
@@ -458,6 +458,7 @@ internal static class PanelWire
             using var doc = System.Text.Json.JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array) { return null; }
             var rows = new List<(string Id, string Label)>();
+            var keyed = new HashSet<string>(StringComparer.Ordinal);
             var skipped = 0;
             foreach (var row in doc.RootElement.EnumerateArray())
             {
@@ -475,14 +476,27 @@ internal static class PanelWire
                     ? summaryText
                     : idText;
                 rows.Add((idText, label));
+                if (row.TryGetProperty("keys", out var keys) && keys.ValueKind == System.Text.Json.JsonValueKind.True) { keyed.Add(idText); }
             }
-            return new PanelChoices(rows, skipped);
+            return new PanelChoices(rows, skipped, keyed);
         }
         catch (System.Text.Json.JsonException)
         {
             return null;
         }
     }
+
+    /// <summary>
+    /// Row 746: the place that holds a pane's keyboard when no control of it
+    /// does (<see cref="FocusPlace"/>): its name, for a screen reader, and
+    /// whether a round of Tab stops there. It stops only in a panel with keys of
+    /// its own (Layers, Artboards), where the arrows and F2 then work; in any
+    /// other it is an empty stop. The name is the engine's list's; a pane that is
+    /// no panel (the toolbar) has the one the window gave it, <paramref name="own"/>.
+    /// </summary>
+    internal static (string Name, bool Stop) FocusPlaceOf(PanelChoices? list, string id, string? own, bool dialog) =>
+        (own ?? list?.Rows.Where(r => r.Id == id).Select(r => r.Label).FirstOrDefault() ?? id,
+         !dialog && list is not null && list.Keyed.Contains(id));
 
     /// <summary>
     /// W2b-9: the string a control SHOWS — the core's formatted `display`
@@ -1768,7 +1782,7 @@ internal sealed record PaneOptions(List<PaneOption> Rows, int Refused)
 }
 
 /// <summary>The panels the pane can show, in the core's order, and how many rows could not be offered.</summary>
-internal sealed record PanelChoices(List<(string Id, string Label)> Rows, int Skipped);
+internal sealed record PanelChoices(List<(string Id, string Label)> Rows, int Skipped, IReadOnlySet<string> Keyed);
 
 /// <summary>
 /// Step 3 (2026-10-11): which panes a run opens, from its knobs. Pure, so
@@ -2280,8 +2294,10 @@ internal static class KeyWire
     /// `Backspace`, `Enter`, `Escape`, or one character), or null for no name.
     /// Every flag is written; `ctrl` is the command modifier. jas §644/#753: a
     /// key pressed in a focused panel also names that panel's content id, and
-    /// the engine resolves it against the panel's own `keyboard:` rows.</summary>
-    internal static string? Request(string name, bool shift, bool alt, bool ctrl, string? panel = null)
+    /// the engine resolves it against the panel's own `keyboard:` rows. `repeat`
+    /// is written for a key <paramref name="held"/> down, and only then.</summary>
+    internal static string? Request(string name, bool shift, bool alt, bool ctrl, string? panel = null,
+                                    bool held = false)
     {
         if (name.Length == 0) { return null; }
         using var buffer = new System.IO.MemoryStream();
@@ -2295,6 +2311,7 @@ internal static class KeyWire
             w.WriteBoolean("shift", shift);
             w.WriteBoolean("alt", alt);
             w.WriteBoolean("ctrl", ctrl);
+            if (held) { w.WriteBoolean("repeat", true); }
             w.WriteEndObject();
             w.WriteEndObject();
         }
