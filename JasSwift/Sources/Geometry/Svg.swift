@@ -3797,11 +3797,45 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     }
 }
 
+/// Read one element with all that is in it. Groups are read from the inside out in a
+/// loop: read by recursion, the 64 groups a drawing may nest overflow the 512 KB stack
+/// that every thread but the main one has.
 private func parseElement(_ node: XMLNode) -> Element? {
-    guard let elem = node as? XMLElement else { return nil }
+    guard let root = node as? XMLElement else { return nil }
+    var read: [ObjectIdentifier: Element?] = [:]
+    var stack = [(elem: root, insideIsRead: false)]
+    while let (elem, insideIsRead) = stack.popLast() {
+        let inside = insideIsRead ? [] : groupsToReadFirst(elem)
+        if inside.isEmpty {
+            read[ObjectIdentifier(elem)] = .some(parseOneElement(elem) { child in
+                read.removeValue(forKey: ObjectIdentifier(child)) ?? parseElement(child)
+            })
+        } else {
+            stack.append((elem, true))
+            for child in inside { stack.append((child, false)) }
+        }
+    }
+    return read[ObjectIdentifier(root)] ?? nil
+}
+
+/// The groups directly inside `elem` that `parseGroupElement` asks for.
+private func groupsToReadFirst(_ elem: XMLElement) -> [XMLElement] {
+    guard elem.localName == "g", !holdsWhatItDraws(elem) else { return [] }
+    return ((transformedSource(elem) ?? elem).children ?? []).compactMap { $0 as? XMLElement }.filter { $0.localName == "g" }
+}
+
+/// Row 594: the child of a `transformed` wrapper that holds the original.
+private func transformedSource(_ elem: XMLElement) -> XMLElement? {
+    guard elem.attribute(forName: "data-jas-live")?.stringValue == "transformed" else { return nil }
+    return elem.children?.compactMap { $0 as? XMLElement }.first {
+        $0.tag == "g" && $0.attribute(forName: "data-jas-transformed-source")?.stringValue == "true"
+    }
+}
+
+private func parseOneElement(_ elem: XMLElement, _ child: (XMLNode) -> Element?) -> Element? {
     let parsed: Element?
     if elem.localName == "g" {
-        parsed = parseGroupElement(elem)
+        parsed = parseGroupElement(elem, child)
     } else {
         parsed = parseElementBody(elem)
     }
@@ -3812,7 +3846,7 @@ private func parseElement(_ node: XMLNode) -> Element? {
 }
 
 @inline(never)
-private func parseGroupElement(_ elem: XMLElement) -> Element? {
+private func parseGroupElement(_ elem: XMLElement, _ readChild: (XMLNode) -> Element?) -> Element? {
     let opacity = parseOpacity(elem)
     let transform = parseTransform(elem)
     let name = parseName(elem)
@@ -3823,12 +3857,8 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
     // beside `<g display="none" data-jas-transformed-source="true">` holding
     // the original child. Parse ONLY the source child so the drawn fallback is
     // ignored and the operation reopens whole. Mirrors Rust.
-    if elem.attribute(forName: "data-jas-live")?.stringValue == "transformed",
-       let kids = elem.children,
-       let srcGroup = kids.compactMap({ $0 as? XMLElement }).first(where: {
-           $0.tag == "g" && $0.attribute(forName: "data-jas-transformed-source")?.stringValue == "true"
-       }) {
-        let srcChildren = (srcGroup.children ?? []).compactMap { parseElement($0) }
+    if let srcGroup = transformedSource(elem) {
+        let srcChildren = (srcGroup.children ?? []).compactMap { readChild($0) }
         if srcChildren.count == 1 {
             let matrix = parseMatrixAttr(elem, "data-jas-matrix") ?? transform ?? .identity
             let own = parseMatrixAttr(elem, "data-jas-own-transform") ?? transform
@@ -3844,7 +3874,7 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
     var wornAsSaved: [Transform?] = []
     if let childNodes = elem.children {
         for child in childNodes {
-            if let parsed = parseElement(child) {
+            if let parsed = readChild(child) {
                 children.append(parsed)
                 if case .live(.compoundShape) = parsed, let node = child as? XMLElement {
                     wornAsSaved.append(parseTransform(node))
@@ -4142,9 +4172,6 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             width: tw, height: th,
             fill: textFill, stroke: stroke, opacity: opacity, transform: transform,
             name: name, id: id))
-
-    case "g":
-        return parseGroupElement(elem)
 
     case "use":
         // Native SVG <use href="#id"> imports as a live reference
