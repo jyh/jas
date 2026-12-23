@@ -48,8 +48,11 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteFactory2, IDWriteFont, IDWriteFont3, IDWriteFontCollection,
     IDWriteFontFace, IDWriteFontFallback, IDWriteNumberSubstitution, IDWriteTextAnalysisSink,
     IDWriteTextAnalysisSink_Impl, IDWriteTextAnalysisSource, IDWriteTextAnalysisSource_Impl,
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES,
-    DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, DWRITE_FONT_FEATURE_TAG_HISTORICAL_LIGATURES,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES,
+    DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES,
+    DWRITE_FONT_FEATURE_TAG_GLYPH_COMPOSITION_DECOMPOSITION, DWRITE_FONT_FEATURE_TAG_HISTORICAL_LIGATURES,
+    DWRITE_FONT_FEATURE_TAG_KERNING, DWRITE_FONT_FEATURE_TAG_LOCALIZED_FORMS, DWRITE_FONT_FEATURE_TAG_MARK_POSITIONING,
+    DWRITE_FONT_FEATURE_TAG_MARK_TO_MARK_POSITIONING, DWRITE_FONT_FEATURE_TAG_REQUIRED_LIGATURES,
     DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, DWRITE_GLYPH_OFFSET, DWRITE_LINE_BREAKPOINT,
     DWRITE_SCRIPT_ANALYSIS, DWRITE_SHAPING_GLYPH_PROPERTIES, DWRITE_SHAPING_TEXT_PROPERTIES,
     DWRITE_FONT_SIMULATIONS, DWRITE_FONT_SIMULATIONS_BOLD, DWRITE_FONT_SIMULATIONS_OBLIQUE,
@@ -548,12 +551,22 @@ fn placed(face: &IDWriteFontFace, text: &[u16], size: f64, after: &[f64], locale
         // (.ligature = 0) do, so spaced "ffi"/"fi" breaks into separate glyphs instead
         // of keeping one ligature glyph. Unspaced runs and joined cursive scripts
         // (where `after` is all 0.0) pass no feature list and keep their default shaping.
+        // A feature list takes the place of DirectWrite's own defaults (kerning went with
+        // the ligatures), so the list names those too.
         let mut no_ligs = [
-            DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, parameter: 0 },
-            DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, parameter: 0 },
-            DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, parameter: 0 },
-            DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_HISTORICAL_LIGATURES, parameter: 0 },
-        ];
+            (DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 0),
+            (DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, 0),
+            (DWRITE_FONT_FEATURE_TAG_DISCRETIONARY_LIGATURES, 0),
+            (DWRITE_FONT_FEATURE_TAG_HISTORICAL_LIGATURES, 0),
+            (DWRITE_FONT_FEATURE_TAG_KERNING, 1),
+            (DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_ALTERNATES, 1),
+            (DWRITE_FONT_FEATURE_TAG_GLYPH_COMPOSITION_DECOMPOSITION, 1),
+            (DWRITE_FONT_FEATURE_TAG_LOCALIZED_FORMS, 1),
+            (DWRITE_FONT_FEATURE_TAG_REQUIRED_LIGATURES, 1),
+            (DWRITE_FONT_FEATURE_TAG_MARK_POSITIONING, 1),
+            (DWRITE_FONT_FEATURE_TAG_MARK_TO_MARK_POSITIONING, 1),
+        ]
+        .map(|(name, on)| DWRITE_FONT_FEATURE { nameTag: name, parameter: on });
         let feat_set = DWRITE_TYPOGRAPHIC_FEATURES {
             features: no_ligs.as_mut_ptr(),
             featureCount: no_ligs.len() as u32,
@@ -914,6 +927,12 @@ mod tests {
                     (runs.iter().flat_map(|(_, p)| p.glyphs.clone()).collect(), runs.iter().flat_map(|(_, p)| p.advances.clone()).collect())
                 };
                 let ((glyphs, plain), (same, spaced)) = (set(0.0), set(3.0));
+                // Spacing takes a face's own ligature apart (row 716): Calibri's one glyph is
+                // three, and there is no pair of glyphs to compare.
+                if text == "ffi" && glyphs.len() == 1 {
+                    assert_eq!(same.len(), 3, "{family} {text}");
+                    continue;
+                }
                 assert_eq!(glyphs, same, "{family} {text}");
                 let more: Vec<f32> = spaced.iter().zip(&plain).map(|(a, b)| a - b).collect();
                 assert!((more.iter().sum::<f32>() - 3.0 * letters as f32).abs() < 1e-3, "{family} {text}: {more:?}");
@@ -968,6 +987,29 @@ mod tests {
             (g.x - (measure(&upto) - measure(&chars[*i].to_string()))).abs() > 0.01
         }).map(|(i, g)| (chars[i], g.x)).collect();
         assert!(glyphs.len() == chars.len() && wrong.is_empty(), "{} glyphs; wrong: {wrong:?}", glyphs.len());
+    }
+
+    /// Spacing takes the ligatures away and nothing else: in a word that has none, each
+    /// glyph, its kerning and the place of its marks are those of the unspaced word.
+    #[test]
+    fn spacing_keeps_kerning_marks_and_alternates() {
+        let mut wrong = Vec::new();
+        for family in ["Segoe UI", "Arial", "Georgia", "Calibri", "Cambria", "Palatino Linotype", "Gabriola"] {
+            let faces = Resolved::new(&parse_font_spec(family)).expect("face");
+            for text in ["AVATo.", "x\u{301}\u{323}s", "Yo\u{308}g", "q\u{323}\u{302}", "\u{5e9}\u{5b8}\u{5dc}", "\u{915}\u{94d}\u{937}\u{93f}"] {
+                let set = |spacing: f64| -> (Vec<u16>, Vec<f32>, Vec<(f32, f32)>) {
+                    let runs = faces.set(text, 40.0, spacing).unwrap();
+                    (runs.iter().flat_map(|(_, p)| p.glyphs.clone()).collect(), runs.iter().flat_map(|(_, p)| p.advances.clone()).collect(),
+                        runs.iter().flat_map(|(_, p)| p.offsets.iter().map(|o| (o.advanceOffset, o.ascenderOffset)).collect::<Vec<_>>()).collect())
+                };
+                let ((glyphs, plain, at), (same, spaced, moved)) = (set(0.0), set(5.0));
+                let more: Vec<f32> = spaced.iter().zip(&plain).map(|(a, b)| a - b).collect();
+                if glyphs != same || at != moved || more.iter().any(|m| m.abs() > 1e-3 && (m - 5.0).abs() > 1e-3) {
+                    wrong.push(format!("{family} {text}: glyphs {}, offsets {}, {more:?}", glyphs == same, at == moved));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
     }
 
     /// ⭐ ROW 716 (Windows half): spaced text disables optional ligatures (`liga`, `clig`,
