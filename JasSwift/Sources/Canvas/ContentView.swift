@@ -450,6 +450,7 @@ public struct ContentView: View {
                     .focusedSceneValue(\.addCanvas, { newModel in addCanvas(newModel) })
                     .focusedSceneValue(\.workspace, workspace)
                     .focusedSceneValue(\.activeAppearance, workspace.appConfig.activeAppearance)
+                    .focusedSceneValue(\.dialogIsOpen, yamlDialogState != nil)
                     .focusedSceneValue(\.openYamlDialog, { dialogId in
                         openYamlDialogFromMenu(dialogId)
                     })

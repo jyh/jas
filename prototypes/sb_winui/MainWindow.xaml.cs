@@ -2182,16 +2182,35 @@ public sealed partial class MainWindow : Window
     /// here and XAML's own handling proceeds, except for a Ctrl+letter chord,
     /// which the engine resolves and the menu's accelerator must not repeat.
     /// </summary>
+    /// <summary>
+    /// Enter in the open dialog. The ENGINE says whether it presses the default
+    /// button (`dialog_key`), and is asked after the word that the Enter entered:
+    /// both stand in one queue, in that order. `held`: repeated because it is held.
+    /// </summary>
+    private void DialogEnter(bool held)
+    {
+        var mods = KeyMods();
+        _canvas.DialogEnter(KeyWire.Request("Enter", (mods & JasCore.ModShift) != 0, (mods & JasCore.ModAlt) != 0,
+                                            (mods & JasCore.ModCmd) != 0, held: held)!);
+    }
+
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         // S2: while a dialog is shown, no key reaches the document. Escape
-        // dismisses it (`jas_dialog_dismiss`), from a dialog text box too.
+        // dismisses it (`jas_dialog_dismiss`), from a dialog text box too, and an
+        // Enter that the focused control has no use of its own for presses the
+        // default button (SCHEMA.md, "Keys While a Dialog Is Open").
         if (DialogShown)
         {
-            if (e.Key == Windows.System.VirtualKey.Escape)
+            if (e.Key == Windows.System.VirtualKey.Escape && KeyMods() == 0 && !e.KeyStatus.WasKeyDown)
             {
                 e.Handled = true;
                 _canvas.DialogDismiss("escape");
+            }
+            if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                e.Handled = true;
+                DialogEnter(e.KeyStatus.WasKeyDown);
             }
             return;
         }

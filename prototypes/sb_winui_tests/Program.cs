@@ -1466,6 +1466,9 @@ static class Program
         Eq("key: a quote is escaped as JSON", """{"key":"\"","mods":{"shift":false,"alt":true,"ctrl":false}}""",
             KeyWire.Request("\"", shift: false, alt: true, ctrl: false) ?? "(null)");
         Eq("key: an empty name is no request", "(null)", KeyWire.Request("", false, false, false) ?? "(null)");
+        // Row 733: Enter in a dialog; one repeated because it is held says so, and the engine presses nothing.
+        Eq("key: a held Enter", """{"key":"Enter","mods":{"shift":false,"alt":false,"ctrl":false,"repeat":true}}""",
+            KeyWire.Request("Enter", false, false, false, held: true) ?? "(null)");
         // flask §556 finding H: a refused command chord names its menu action,
         // which the shell runs; nothing else is read as one.
         Eq("key: a refused chord names its menu action", "save",

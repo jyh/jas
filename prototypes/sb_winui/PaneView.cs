@@ -2615,7 +2615,8 @@ public sealed partial class MainWindow
                     return;
                 }
                 if (e.Key != Windows.System.VirtualKey.Enter) { return; }
-                e.Handled = true;
+                // In a dialog the key goes on: it is the default button's too, after the word.
+                e.Handled = !_dialog;
                 CommitBox(box, id, leaf.Path);
             };
             void Blur()
@@ -3063,6 +3064,8 @@ public sealed partial class MainWindow
                         var send = PanelWire.EnterCommit(text.Text, state?.Shown ?? "", state?.Text ?? "", items);
                         typed = null;
                         if (send is not null) { SendPane(id, "commit", send, leaf.Path); }
+                        // In a dialog the Enter is the default button's too, after the word.
+                        if (_dialog && !combo.IsDropDownOpen) { _w.DialogEnter(e.KeyStatus.WasKeyDown); }
                     };
                 };
                 // Typed text crosses as TEXT; the core parses it by the kind. Text
