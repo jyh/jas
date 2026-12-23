@@ -2760,16 +2760,35 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                             text_font,
                             top.here.named.get("letter-spacing").map(String::as_str),
                         );
-                        *next = take_place(&mut child, &inner, *next);
+                        if !link {
+                            *next = take_place(&mut child, &inner, *next);
+                        }
                     }
-                    let mut says = if link { HashMap::new() } else { child.attrs.clone() };
+                    const LINK_LOOKS: &[&str] = &[
+                        "font-family", "font-size", "font-weight", "font-style",
+                        "font-variant", "letter-spacing", "line-height",
+                        "baseline-shift", "text-decoration", "text-transform",
+                        "text-rendering", "xml:lang",
+                    ];
+                    let mut says: HashMap<String, String> = if link {
+                        child.attrs.iter()
+                            .filter(|(k, v)| {
+                                LINK_LOOKS.contains(&k.as_str())
+                                    && !takes(super::trim_svg_ws(v))
+                            })
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    } else {
+                        child.attrs.clone()
+                    };
+                    let link_has_looks = link && !says.is_empty();
                     if let Some(parent_outer) = &top.outer {
                         for (p, v) in parent_outer {
                             says.entry(p.clone()).or_insert_with(|| v.clone());
                         }
                     }
                     let parent_outer_none = top.outer.is_none();
-                    let next_outer = (!link || !parent_outer_none).then(|| says.clone());
+                    let next_outer = (!link || link_has_looks || !parent_outer_none).then(|| says.clone());
                     let emit_empty = parent_outer_none && !link;
                     let kids = std::mem::take(&mut child.children);
                     stack.push(GFrame {

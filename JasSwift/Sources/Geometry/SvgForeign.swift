@@ -2640,12 +2640,30 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
             takeNamed(e, &inner)
             if !ours {
                 tspanSpacing(e, inner, here.font, textFont, here.named["letter-spacing"])
-                next = takePlace(e, inner, next)
+                if !link {
+                    next = takePlace(e, inner, next)
+                }
             }
+            let linkLooks: Set<String> = [
+                "font-family", "font-size", "font-weight", "font-style",
+                "font-variant", "letter-spacing", "line-height",
+                "baseline-shift", "text-decoration", "text-transform",
+                "text-rendering", "xml:lang",
+            ]
             var says: [String: String] = [:]
-            if !link { for a in e.attributes ?? [] { if let n = a.name { says[n] = a.stringValue ?? "" } } }
+            if link {
+                for a in e.attributes ?? [] {
+                    if let n = a.name, linkLooks.contains(n) {
+                        let v = a.stringValue ?? ""
+                        if !takes(trimSvgWs(v)) { says[n] = v }
+                    }
+                }
+            } else {
+                for a in e.attributes ?? [] { if let n = a.name { says[n] = a.stringValue ?? "" } }
+            }
+            let linkHasLooks = link && !says.isEmpty
             for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
-            let nextOuter = (!link || outer != nil) ? says : nil
+            let nextOuter = (!link || linkHasLooks || outer != nil) ? says : nil
             let emitEmpty = (outer == nil && !link)
             stack.append(GFrame(
                 pieces: takePieces(e), idx: 0, outer: nextOuter, here: inner,

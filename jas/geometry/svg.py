@@ -7883,15 +7883,30 @@ def _settle_gather_runs(
                             text_font,
                             top_here.named.get("letter-spacing"),
                         )
-                        taken = _settle_take_place(child, inner, nxt)
-                        nxt.x, nxt.y, nxt.dx, nxt.dy = taken.x, taken.y, taken.dx, taken.dy
-                    says = {} if link else dict(child.attrib)
+                        if not link:
+                            taken = _settle_take_place(child, inner, nxt)
+                            nxt.x, nxt.y, nxt.dx, nxt.dy = taken.x, taken.y, taken.dx, taken.dy
+                    if link:
+                        says = {
+                            k: v for k, v in child.attrib.items()
+                            if k in (
+                                "font-family", "font-size", "font-weight", "font-style",
+                                "font-variant", "letter-spacing", "line-height",
+                                "baseline-shift", "text-decoration", "text-transform",
+                                "text-rendering", "xml:lang",
+                                "{http://www.w3.org/XML/1998/namespace}lang",
+                            )
+                            and _trim_svg_ws(v).lower() not in _SETTLE_TAKES
+                        }
+                    else:
+                        says = dict(child.attrib)
+                    link_has_looks = link and bool(says)
                     parent_outer = top[0]
                     if parent_outer is not None:
                         for p, v in parent_outer.items():
                             says.setdefault(p, v)
                     parent_outer_none = parent_outer is None
-                    next_outer = None if (link and parent_outer_none) else dict(says)
+                    next_outer = None if (link and not link_has_looks and parent_outer_none) else dict(says)
                     emit_empty = parent_outer_none and not link
                     stack.append([
                         next_outer, inner, _stream(child), 0, False,
