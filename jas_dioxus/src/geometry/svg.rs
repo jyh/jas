@@ -12918,7 +12918,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 275);
+        assert!(cases.len() >= 276);
         each_twin(cases);
     }
 
@@ -12961,7 +12961,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 125);
+        assert!(cases.len() >= 126);
         each_twin(cases);
     }
 
@@ -12993,7 +12993,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_geometry.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_geometry.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 130);
+        assert!(cases.len() >= 134);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
