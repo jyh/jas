@@ -683,14 +683,18 @@ static class Program
         Eq("row 746: ...and before the list has come too", "Toolbar:False",
             PanelWire.FocusPlaceOf(null, "toolbar_pane", "Toolbar", false) is var (tn, ts) ? $"{tn}:{ts}" : "");
         // ...and a ContentControl is a Tab stop unless it is told: each icon of the
-        // Layers panel was one, with no name.
+        // Layers panel was one, with no name, and so was each row's picture, which
+        // is made by `ContentControl PictureHost() => new() {..}`: both ways to
+        // write it are asked. A field set later by a bare `new()` is not seen.
         var ccDir = new DirectoryInfo(AppContext.BaseDirectory);
         while (ccDir is not null && !File.Exists(Path.Combine(ccDir.FullName, "workspace", "workspace.json"))) { ccDir = ccDir.Parent; }
         var ccSrc = ccDir is null ? "" : File.ReadAllText(Path.Combine(ccDir.FullName, "prototypes", "sb_winui", "PaneView.cs"));
-        var ccMade = System.Text.RegularExpressions.Regex.Matches(ccSrc, @"new ContentControl\s*\{(?:[^{}]|\{[^{}]*\})*\}").Select(m => m.Value).ToList();
+        const string ccWays = @"(?:new ContentControl\b|\bContentControl\??\s+\w+[^;{}\n]*=>?\s*new\b(?!\s+\w))";
+        var ccMade = System.Text.RegularExpressions.Regex.Matches(ccSrc, ccWays + @"(?:\(\))?\s*\{(?:[^{}]|\{[^{}]*\})*\}").Select(m => m.Value).ToList();
+        var ccStops = ccMade.Where(m => !m.Contains("IsTabStop = false", StringComparison.Ordinal)).Select(m => m.Split('\n')[0].Trim()).ToList();
         Check("row 746: every plain ContentControl a pane makes says that it is no Tab stop",
-            ccMade.Count >= 3 && ccMade.Count == System.Text.RegularExpressions.Regex.Matches(ccSrc, "new ContentControl\\b").Count
-            && ccMade.All(m => m.Contains("IsTabStop = false", StringComparison.Ordinal)), $"{ccMade.Count} made");
+            ccMade.Count >= 4 && ccMade.Count == System.Text.RegularExpressions.Regex.Matches(ccSrc, ccWays).Count && ccStops.Count == 0,
+            $"{ccMade.Count} made, stops: {string.Join(" | ", ccStops)}");
         var none = PanelWire.ReadPanelList("[]");
         Check("W2b-2: CONTROL: an empty array is an empty list, not a refusal",
             none is not null && none.Rows.Count == 0 && none.Skipped == 0,
