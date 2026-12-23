@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — One-stop, zero-length-vector, and zero-radius SVG gradients paint solid colour (every app)
+
+**Affects:** Saved SVG drawings filling or stroking shapes (or text) with a `<linearGradient>` or `<radialGradient>` that has a single `<stop>`, a zero-length linear vector (`x1 == x2 && y1 == y2`), a zero or negative radial radius (`r <= 0`), or zero stops with a fallback paint.
+
+**What changed.** One-stop gradients and zero-length-vector linear gradients previously returned no gradient (leaving shapes unfilled or stroked in black fallback), and zero-stop defined gradients could fall back to a trailing fallback colour. To match Chrome 159 and SVG 2, a 1-stop gradient now resolves to a solid paint of its single stop (combining `stop-opacity` and `fill-opacity`/`stroke-opacity`), a zero-length linear gradient or `r <= 0` radial gradient resolves to a solid paint of its last stop, and a 0-stop or singular-`gradientTransform` defined gradient paints as `none` (overriding any fallback colour).
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`gradient_one_stop_paints_solid_color`, `gradient_zero_length_vector_and_zero_radius_paint_last_stop`) across Python (`test_svg_spellings_corpus`), Rust (`svg_spellings_corpus`), and Swift (`svgSpellingsCorpus`).
+
 ## 2026-12-22 — Enter, Tab and a typed digit in a dialog (Windows)
 
 **Affects:** Every dialog of the Windows app that is worked by the keyboard. No saved drawing changes.

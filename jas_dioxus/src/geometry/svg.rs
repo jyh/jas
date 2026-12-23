@@ -898,9 +898,75 @@ fn paint_url_id(v: &str) -> Option<&str> {
 /// inheritance is resolved before this runs (I1b-3,
 /// `resolve_std_gradient_hrefs`). `spreadMethod` is kept for both kinds
 /// ([`crate::algorithms::gradient_spread::spread_linear`]).
-fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Option<Gradient> {
-    if def.stops.len() < 2 {
-        return None;
+enum StdGradientPaint {
+    Gradient(Gradient),
+    Solid(Color, f64),
+    None,
+}
+
+fn std_gradient_geom_degenerate(def: &StdGradientDef) -> (bool, bool) {
+    let m = def.attrs.get("gradientTransform")
+        .and_then(|v| parse_transform_str(v, def.user_space))
+        .unwrap_or(Transform::IDENTITY);
+    if (m.a * m.d - m.b * m.c).abs() <= 1e-12 {
+        return (true, false);
+    }
+    let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
+    let num_obb = |k: &str, d: f64| -> f64 {
+        def.attrs.get(k).and_then(|v| parse_svg_number_or_pct(v)).unwrap_or(d)
+    };
+    let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
+        match def.attrs.get(k).map(|v| trim_svg_ws(v)) {
+            Some(v) => match v.strip_suffix('%') {
+                Some(p) => parse_svg_number_strict(p)
+                    .map(|x| (x / 100.0) * ref_pt)
+                    .unwrap_or(default_frac * ref_pt),
+                None => absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt),
+            },
+            None => default_frac * ref_pt,
+        }
+    };
+    if !def.radial {
+        let (gx0, gy0, gx1, gy1) = if def.user_space {
+            (
+                len_usu("x1", 0.0, vp_w),
+                len_usu("y1", 0.0, vp_h),
+                len_usu("x2", 1.0, vp_w),
+                len_usu("y2", 0.0, vp_h),
+            )
+        } else {
+            (
+                num_obb("x1", 0.0),
+                num_obb("y1", 0.0),
+                num_obb("x2", 1.0),
+                num_obb("y2", 0.0),
+            )
+        };
+        let vx = gx1 - gx0;
+        let vy = gy1 - gy0;
+        return (false, vx * vx + vy * vy <= 0.0);
+    }
+    let r = if def.user_space {
+        len_usu("r", 0.5, vp_w.hypot(vp_h) / std::f64::consts::SQRT_2)
+    } else {
+        num_obb("r", 0.5)
+    };
+    (false, r <= 0.0)
+}
+
+fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> StdGradientPaint {
+    if def.stops.is_empty() {
+        return StdGradientPaint::None;
+    }
+    let own = def.attrs.get("gradientTransform")
+        .and_then(|v| parse_transform_str(v, def.user_space))
+        .unwrap_or(Transform::IDENTITY);
+    if (own.a * own.d - own.b * own.c).abs() <= 1e-12 {
+        return StdGradientPaint::None;
+    }
+    if def.stops.len() == 1 {
+        let s = def.stops[0];
+        return StdGradientPaint::Solid(s.color, s.opacity / 100.0);
     }
     let (bx, by, bw, bh) = bbox;
     let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
@@ -943,15 +1009,10 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         let vx = gx1 - gx0;
         let vy = gy1 - gy0;
         if vx * vx + vy * vy <= 0.0 {
-            return None;
+            let last = *def.stops.last().unwrap();
+            return StdGradientPaint::Solid(last.color, last.opacity / 100.0);
         }
-        let m = def.attrs.get("gradientTransform")
-            .and_then(|v| parse_transform_str(v, def.user_space))
-            .unwrap_or(Transform::IDENTITY);
-        let det_m = m.a * m.d - m.b * m.c;
-        if det_m.abs() <= 1e-12 {
-            return None;
-        }
+        let m = own;
         let a = if def.user_space {
             m
         } else {
@@ -965,7 +1026,7 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
             let ty = -a.b * vy + a.d * vx;
             let tlen = tx.hypot(ty);
             if tlen <= 1e-12 {
-                return None;
+                return StdGradientPaint::None;
             }
             let sign = if det < 0.0 { -1.0 } else { 1.0 };
             (sign * ty / tlen, sign * -tx / tlen)
@@ -974,7 +1035,7 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
             let dy = q1.1 - q0.1;
             let d = dx.hypot(dy);
             if d <= 0.0 {
-                return None;
+                return StdGradientPaint::None;
             }
             (dx / d, dy / d)
         };
@@ -982,7 +1043,7 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         let s1 = q1.0 * ux + q1.1 * uy;
         let span = s1 - s0;
         if !(span > 0.0 && span.is_finite()) {
-            return None;
+            return StdGradientPaint::None;
         }
         // `+ 0.0` normalizes -0.0 to +0.0 before atan2 so horizontal gradients
         // yield 0.0 (right) or +180.0 (left) deterministically across ports.
@@ -1007,11 +1068,10 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
             .into_iter()
             .map(|s| GradientStop { location: (s.location * 1e9).round() / 1e9, ..s })
             .collect();
-        return Some(Gradient { gtype: GradientType::Linear, angle, stops, spread_method, ..Gradient::default() });
+        return StdGradientPaint::Gradient(Gradient { gtype: GradientType::Linear, angle, stops, spread_method, ..Gradient::default() });
     }
     // The file's circle, and the matrix that lays it on the page: a gradient's
     // own transform, and the shape's box where the circle is said in parts of it.
-    let own = def.attrs.get("gradientTransform").and_then(|v| parse_transform_str(v, def.user_space)).unwrap_or(Transform::IDENTITY);
     let said = |k: &str| def.attrs.contains_key(k);
     let (cx, cy, r, fx, fy, m) = if def.user_space {
         let c = (len_usu("cx", 0.5, vp_w), len_usu("cy", 0.5, vp_h));
@@ -1022,6 +1082,10 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         let on_box = Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by };
         (c.0, c.1, num_obb("r", 0.5), num_obb("fx", c.0), num_obb("fy", c.1), on_box.multiply(&own))
     };
+    if r <= 0.0 {
+        let last = *def.stops.last().unwrap();
+        return StdGradientPaint::Solid(last.color, last.opacity / 100.0);
+    }
     let mut g = Gradient { gtype: GradientType::Radial, stops: def.stops.clone(), spread_method: spread, ..Gradient::default() };
     // One length of a radial that goes on ends at its last stop.
     if spread != SpreadMethod::Pad && let Some(&last) = g.stops.last() && last.location < 100.0 {
@@ -1046,7 +1110,7 @@ fn std_gradient_to_jas(def: &StdGradientDef, bbox: (f64, f64, f64, f64)) -> Opti
         let f = m.apply_point(fx, fy);
         (g.focus_x, g.focus_y) = (Some(part(f.0, bx, bw)), Some(part(f.1, by, bh)));
     }
-    Some(g)
+    StdGradientPaint::Gradient(g)
 }
 
 /// The half-axes of the oval that `m` makes of a circle of radius `r`, the
@@ -1525,19 +1589,48 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
             .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
             .and_then(|v| crate::geometry::test_json::parse_gradient(&v))
     };
-    // A standard `url(#id)` paint (I1b-2), used only when the element carries
-    // no `jas:` gradient: the jas attribute is the lossless record and wins.
-    let standard = |key: &str, elem: &Element| {
+    // A standard `url(#id)` paint (I1b-2 / Row 740), used only when the element
+    // carries no `jas:` gradient: the jas attribute is the lossless record and wins.
+    let standard = |key: &str, elem: &Element| -> Option<StdGradientPaint> {
         let id = node.attrs.get(key).and_then(|v| paint_url_id(v))?;
         let def = STD_GRADIENTS.with(|c| c.borrow().get(id).cloned())?;
-        std_gradient_to_jas(&def, crate::painter::element_render::gradient_bbox(elem)).map(Box::new)
+        Some(std_gradient_to_jas(&def, crate::painter::element_render::gradient_bbox(elem)))
     };
     let mut elem = elem;
-    if let Some(g) = read("jas:fill-gradient").or_else(|| standard("fill", &elem)) {
+    let is_text = matches!(elem, Element::Text(_) | Element::TextPath(_));
+    if let Some(g) = read("jas:fill-gradient") {
         elem = crate::geometry::element::with_fill_gradient(&elem, Some(g));
+    } else if !is_text && let Some(paint) = standard("fill", &elem) {
+        match paint {
+            StdGradientPaint::Gradient(g) => {
+                elem = crate::geometry::element::with_fill_gradient(&elem, Some(Box::new(g)));
+            }
+            StdGradientPaint::Solid(color, stop_alpha) => {
+                let opacity = get_f(node, "fill-opacity", 1.0) * stop_alpha;
+                elem = crate::geometry::element::with_fill(&elem, Some(Fill { color, opacity }));
+            }
+            StdGradientPaint::None => {
+                elem = crate::geometry::element::with_fill(&elem, None);
+            }
+        }
     }
-    if let Some(g) = read("jas:stroke-gradient").or_else(|| standard("stroke", &elem)) {
+    if let Some(g) = read("jas:stroke-gradient") {
         elem = crate::geometry::element::with_stroke_gradient(&elem, Some(g));
+    } else if let Some(paint) = standard("stroke", &elem) {
+        match paint {
+            StdGradientPaint::Gradient(g) => {
+                elem = crate::geometry::element::with_stroke_gradient(&elem, Some(Box::new(g)));
+            }
+            StdGradientPaint::Solid(color, stop_alpha) => {
+                if let Some(st) = elem.stroke().cloned() {
+                    let opacity = st.opacity * stop_alpha;
+                    elem = crate::geometry::element::with_stroke(&elem, Some(Stroke { color, opacity, ..st }));
+                }
+            }
+            StdGradientPaint::None => {
+                elem = crate::geometry::element::with_stroke(&elem, None);
+            }
+        }
     }
     elem
 }
@@ -4185,27 +4278,37 @@ pub(super) fn is_valid_paint_value(s: &str) -> bool {
     parse_color(t).is_some()
 }
 
-fn std_gradient_first_stop(id: &str) -> Option<(Color, f64)> {
+fn std_gradient_text_stop(id: &str) -> Option<Option<(Color, f64)>> {
     STD_GRADIENTS.with(|c| {
         let map = c.borrow();
-        let first = map.get(id)?.stops.first()?;
-        Some((first.color, first.opacity / 100.0))
+        let def = map.get(id)?;
+        if def.stops.is_empty() {
+            return Some(None);
+        }
+        let (singular, zero_extent) = std_gradient_geom_degenerate(def);
+        if singular {
+            return Some(None);
+        }
+        let stop = if zero_extent { def.stops.last()? } else { def.stops.first()? };
+        Some(Some((stop.color, stop.opacity / 100.0)))
     })
 }
 
 /// Text elements (`<text>`, `<tspan>`, `<textPath>`) do not carry a
 /// `fill_gradient` in the model; when their `fill` names a standard gradient
-/// `url(#id)` in the document, take its first stop's colour (combining
-/// `stop-opacity` and `fill-opacity`) so gradient-filled text remains visible
-/// instead of opening without a fill (row 677). Shapes keep `parse_fill`.
+/// `url(#id)` in the document, take its degenerate solid stop (or first stop
+/// for a multi-stop ramp, combining `stop-opacity` and `fill-opacity`) so
+/// gradient-filled text remains visible instead of opening without a fill
+/// (row 677 / row 740). Shapes keep `parse_fill`.
 fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
     let val = node.attrs.get("fill")?;
     if val.trim().eq_ignore_ascii_case("none") {
         return None;
     }
     if let Some(gid) = paint_url_id(val)
-        && let Some((color, stop_alpha)) = std_gradient_first_stop(gid)
+        && let Some(resolved) = std_gradient_text_stop(gid)
     {
+        let (color, stop_alpha) = resolved?;
         let opacity = get_f(node, "fill-opacity", 1.0) * stop_alpha;
         return Some(Fill { color, opacity });
     }
@@ -12914,7 +13017,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 274);
+        assert!(cases.len() >= 276);
         each_twin(cases);
     }
 

@@ -848,12 +848,57 @@ func gradientBBox(_ elem: Element) -> GradientBBox {
     }
 }
 
+private enum StdGradientPaint {
+    case gradient(Gradient)
+    case solid(Color, Double)
+    case none
+}
+
+private func stdGradientGeomDegenerate(_ def: StdGradientDef) -> (singular: Bool, zeroExtent: Bool) {
+    let m = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
+    if abs(m.a * m.d - m.b * m.c) <= 1e-12 {
+        return (true, false)
+    }
+    let (vpW, vpH) = SvgStdGradients.viewportPt
+    func numObb(_ k: String, _ d: Double) -> Double {
+        guard let raw = def.attrs[k], let v = parseSvgNumberOrPct(raw) else { return d }
+        return v
+    }
+    func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
+        guard let raw = def.attrs[k] else { return defaultFrac * refPt }
+        let v = trimSvgWs(raw)
+        if v.hasSuffix("%") {
+            return parseSvgNumberStrict(String(v.dropLast())).map { ($0 / 100) * refPt } ?? (defaultFrac * refPt)
+        }
+        return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
+    }
+    if !def.radial {
+        let (gx0, gy0, gx1, gy1): (Double, Double, Double, Double) = def.userSpace
+            ? (lenUsu("x1", 0, vpW), lenUsu("y1", 0, vpH), lenUsu("x2", 1, vpW), lenUsu("y2", 0, vpH))
+            : (numObb("x1", 0), numObb("y1", 0), numObb("x2", 1), numObb("y2", 0))
+        let vx = gx1 - gx0
+        let vy = gy1 - gy0
+        return (false, vx * vx + vy * vy <= 0)
+    }
+    let r = def.userSpace ? lenUsu("r", 0.5, hypot(vpW, vpH) / 2.0.squareRoot()) : numObb("r", 0.5)
+    return (false, r <= 0)
+}
+
 /// A standard gradient as the jas gradient that paints the same ramp on
-/// `bbox` (I1b-2, Row 606). Mirrors Rust's `std_gradient_to_jas`, where the
-/// full affine derivation for `gradientTransform`, `userSpaceOnUse` `%`/default
-/// lengths, and non-square `objectBoundingBox` diagonals is written out.
-private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gradient? {
-    guard def.stops.count >= 2 else { return nil }
+/// `bbox` (I1b-2, Row 606 / Row 740). Mirrors Rust's `std_gradient_to_jas`,
+/// returning `.solid` for 1-stop / zero-length-vector / zero-radius gradients
+/// and `.none` for 0-stop / singular-transform gradients.
+private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> StdGradientPaint {
+    guard !def.stops.isEmpty else { return .none }
+    let own = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
+    guard abs(own.a * own.d - own.b * own.c) > 1e-12 else { return .none }
+    func solidStop(_ s: GradientStop) -> StdGradientPaint {
+        guard let c = parseColor(s.color) else { return .none }
+        return .solid(c, s.opacity / 100.0)
+    }
+    if def.stops.count == 1 {
+        return solidStop(def.stops[0])
+    }
     let (bx, by, bw, bh) = bbox
     let (vpW, vpH) = SvgStdGradients.viewportPt
     // The exact word, as in a browser: anything else is a pad.
@@ -879,10 +924,8 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
             : (numObb("x1", 0), numObb("y1", 0), numObb("x2", 1), numObb("y2", 0))
         let vx = gx1 - gx0
         let vy = gy1 - gy0
-        guard vx * vx + vy * vy > 0 else { return nil }
-        let m = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
-        let detM = m.a * m.d - m.b * m.c
-        guard abs(detM) > 1e-12 else { return nil }
+        guard vx * vx + vy * vy > 0 else { return solidStop(def.stops.last!) }
+        let m = own
         let a: Transform = def.userSpace
             ? m
             : Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(m)
@@ -895,7 +938,7 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
             let tx = -a.a * vy + a.c * vx
             let ty = -a.b * vy + a.d * vx
             let tlen = hypot(tx, ty)
-            guard tlen > 1e-12 else { return nil }
+            guard tlen > 1e-12 else { return .none }
             let sign: Double = det < 0 ? -1 : 1
             ux = sign * ty / tlen
             uy = sign * -tx / tlen
@@ -903,14 +946,14 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
             let dx = q1.0 - q0.0
             let dy = q1.1 - q0.1
             let d = hypot(dx, dy)
-            guard d > 0 else { return nil }
+            guard d > 0 else { return .none }
             ux = dx / d
             uy = dy / d
         }
         let s0 = q0.0 * ux + q0.1 * uy
         let s1 = q1.0 * ux + q1.1 * uy
         let span = s1 - s0
-        guard span > 0 && span.isFinite else { return nil }
+        guard span > 0 && span.isFinite else { return .none }
         let angle = atan2(-uy + 0.0, ux) * (180 / Double.pi) + 0.0  // -0.0 -> 0.0, as Rust
         let side = span / 2.0.squareRoot()
         let midX = (q0.0 + q1.0) / 2
@@ -934,11 +977,10 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
         }
         var g = Gradient(type: .linear, angle: angle, stops: stops)
         g.spreadMethod = placed.1
-        return g
+        return .gradient(g)
     }
     // The file's circle, and the matrix that lays it on the page: a gradient's
     // own transform, and the shape's box where the circle is said in parts of it.
-    let own = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
     let c: (Double, Double), f: (Double, Double), r: Double, m: Transform
     if def.userSpace {
         c = (lenUsu("cx", 0.5, vpW), lenUsu("cy", 0.5, vpH))
@@ -951,6 +993,7 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
         f = (numObb("fx", c.0), numObb("fy", c.1))
         m = Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(own)
     }
+    guard r > 0 else { return solidStop(def.stops.last!) }
     // One length of a radial that goes on ends at its last stop.
     var stops = def.stops
     if spread != .pad, let last = stops.last, last.location < 100 {
@@ -979,7 +1022,7 @@ private func stdGradientToJas(_ def: StdGradientDef, _ bbox: GradientBBox) -> Gr
         g.focusX = part(at.0, bx, bw)
         g.focusY = part(at.1, by, bh)
     }
-    return g
+    return .gradient(g)
 }
 
 /// The half-axes of the oval that `m` makes of a circle of radius `r`, the longer
@@ -1324,16 +1367,55 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
               let v = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return parseGradient(v)
     }
-    // A standard `url(#id)` paint (I1b-2), used only when the element carries
-    // no `jas:` gradient: the jas attribute is the lossless record and wins.
-    func standard(_ key: String, _ e: Element) -> Gradient? {
+    // A standard `url(#id)` paint (I1b-2 / Row 740), used only when the element
+    // carries no `jas:` gradient: the jas attribute is the lossless record and wins.
+    func standard(_ key: String, _ e: Element) -> StdGradientPaint? {
         guard let v = node.attribute(forName: key)?.stringValue, let id = paintUrlId(v),
               let def = SvgStdGradients.defs[id] else { return nil }
         return stdGradientToJas(def, gradientBBox(e))
     }
     var out = elem
-    if let g = read("jas:fill-gradient") ?? standard("fill", out) { out = withFillGradient(out, fillGradient: g) }
-    if let g = read("jas:stroke-gradient") ?? standard("stroke", out) { out = withStrokeGradient(out, strokeGradient: g) }
+    let isText: Bool
+    switch out {
+    case .text, .textPath: isText = true
+    default: isText = false
+    }
+    if let g = read("jas:fill-gradient") {
+        out = withFillGradient(out, fillGradient: g)
+    } else if !isText, let paint = standard("fill", out) {
+        switch paint {
+        case .gradient(let g):
+            out = withFillGradient(out, fillGradient: g)
+        case .solid(let color, let stopAlpha):
+            let opacity = attrF(node, "fill-opacity", 1.0) * stopAlpha
+            out = withFill(out, fill: Fill(color: color, opacity: opacity))
+        case .none:
+            out = withFill(out, fill: nil)
+        }
+    }
+    if let g = read("jas:stroke-gradient") {
+        out = withStrokeGradient(out, strokeGradient: g)
+    } else if let paint = standard("stroke", out) {
+        switch paint {
+        case .gradient(let g):
+            out = withStrokeGradient(out, strokeGradient: g)
+        case .solid(let color, let stopAlpha):
+            if let st = out.stroke {
+                let updated = Stroke(
+                    color: color, width: st.width, linecap: st.linecap, linejoin: st.linejoin,
+                    miterLimit: st.miterLimit, align: st.align,
+                    dashPattern: st.dashPattern, dashOffset: st.dashOffset,
+                    dashAlignAnchors: st.dashAlignAnchors,
+                    startArrow: st.startArrow, endArrow: st.endArrow,
+                    startArrowScale: st.startArrowScale, endArrowScale: st.endArrowScale,
+                    arrowAlign: st.arrowAlign, opacity: st.opacity * stopAlpha
+                )
+                out = withStroke(out, stroke: updated)
+            }
+        case .none:
+            out = withStroke(out, stroke: nil)
+        }
+    }
     return out
 }
 
@@ -2732,20 +2814,26 @@ private func collectTspanChildren(_ elem: XMLElement) -> [Tspan] {
     return result
 }
 
-private func stdGradientFirstStop(_ id: String) -> (Color, Double)? {
-    guard let first = SvgStdGradients.defs[id]?.stops.first,
-          let color = parseColor(first.color) else { return nil }
-    return (color, first.opacity / 100.0)
+private func stdGradientTextStop(_ id: String) -> ((Color, Double)?)? {
+    guard let def = SvgStdGradients.defs[id] else { return nil }
+    guard !def.stops.isEmpty else { return .some(nil) }
+    let (singular, zeroExtent) = stdGradientGeomDegenerate(def)
+    if singular { return .some(nil) }
+    guard let stop = zeroExtent ? def.stops.last : def.stops.first,
+          let color = parseColor(stop.color) else { return .some(nil) }
+    return .some((color, stop.opacity / 100.0))
 }
 
 /// Text elements (`<text>`, `<tspan>`, `<textPath>`) do not carry a
 /// `fillGradient`; when their `fill` names a standard gradient `url(#id)`,
-/// take its first stop's colour (combining `stop-opacity` and `fill-opacity`)
-/// instead of opening without a fill (row 677). Mirrors Rust `parse_text_fill`.
+/// take its degenerate solid stop (or first stop for a multi-stop ramp,
+/// combining `stop-opacity` and `fill-opacity`, row 677 / row 740).
+/// Mirrors Rust `parse_text_fill`.
 private func parseTextFill(_ node: XMLElement) -> Fill? {
     guard let val = node.attribute(forName: "fill")?.stringValue,
           val.trimmingCharacters(in: .whitespaces).lowercased() != "none" else { return nil }
-    if let gid = paintUrlId(val), let (color, stopAlpha) = stdGradientFirstStop(gid) {
+    if let gid = paintUrlId(val), let resolved = stdGradientTextStop(gid) {
+        guard let (color, stopAlpha) = resolved else { return nil }
         let opacity = attrF(node, "fill-opacity", 1.0) * stopAlpha
         return Fill(color: color, opacity: opacity)
     }

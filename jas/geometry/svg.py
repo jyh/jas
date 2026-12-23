@@ -22,7 +22,7 @@ from geometry.element import (
     GeneratedElem, TransformedElem,
     SmoothCurveTo,
     SmoothQuadTo, SpreadMethod, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
-    FillRule, Visibility, with_fill_gradient, with_mask, with_stroke_gradient,
+    FillRule, Visibility, with_fill, with_fill_gradient, with_mask, with_stroke, with_stroke_gradient,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.path_ops import plain_segments
@@ -1947,32 +1947,84 @@ def _effective_paint(here: dict[str, str], prop: str, default: str | None) -> st
     return val
 
 
+def _std_gradient_geom_degenerate(defn: dict) -> tuple[bool, bool]:
+    """Classify a defined standard gradient's geometry before bbox mapping.
+    Returns `(singular_transform, zero_extent)`."""
+    attrs = defn["attrs"]
+    user_space = defn["user_space"]
+    tf_raw = attrs.get("gradientTransform")
+    m = _parse_transform_str(tf_raw, scale_lengths=user_space) if tf_raw else None
+    if m is not None and abs(m.a * m.d - m.b * m.c) <= 1e-12:
+        return (True, False)
+    vp_w, vp_h = _ACTIVE_VIEWPORT_PT
+
+    def _num_obb(k: str, d: float) -> float:
+        raw = attrs.get(k)
+        if raw is None:
+            return d
+        v = _parse_svg_number_or_pct(raw)
+        return v if v is not None else d
+
+    def _len_usu(k: str, default_frac: float, ref_pt: float) -> float:
+        raw = attrs.get(k)
+        if raw is None:
+            return default_frac * ref_pt
+        t = _trim_svg_ws(raw)
+        if t.endswith("%"):
+            v = _parse_svg_number_strict(t[:-1])
+            return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
+        px = _absolute_length_px(t)
+        return _pt(px) if px is not None else default_frac * ref_pt
+
+    if not defn["radial"]:
+        if user_space:
+            gx0 = _len_usu("x1", 0.0, vp_w)
+            gy0 = _len_usu("y1", 0.0, vp_h)
+            gx1 = _len_usu("x2", 1.0, vp_w)
+            gy1 = _len_usu("y2", 0.0, vp_h)
+        else:
+            gx0 = _num_obb("x1", 0.0)
+            gy0 = _num_obb("y1", 0.0)
+            gx1 = _num_obb("x2", 1.0)
+            gy1 = _num_obb("y2", 0.0)
+        vx = gx1 - gx0
+        vy = gy1 - gy0
+        return (False, vx * vx + vy * vy <= 0.0)
+    r = _len_usu("r", 0.5, math.hypot(vp_w, vp_h) / math.sqrt(2.0)) if user_space else _num_obb("r", 0.5)
+    return (False, r <= 0.0)
+
+
 def _std_gradient_first_stop(gid: str) -> tuple[RgbColor, float] | None:
     gdef = _ACTIVE_STD_GRADIENTS.get(gid)
     if gdef is None or not gdef["stops"]:
         return None
-    first = gdef["stops"][0]
-    c = _parse_color(first.color)
+    singular, zero_extent = _std_gradient_geom_degenerate(gdef)
+    if singular:
+        return None
+    stop = gdef["stops"][-1] if zero_extent else gdef["stops"][0]
+    c = _parse_color(stop.color)
     if c is None:
         return None
-    return (c, first.opacity / 100.0)
+    return (c, stop.opacity / 100.0)
 
 
 def _parse_text_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
     """Text elements (<text>, <tspan>, <textPath>) have no fill_gradient slot;
-    when fill names a standard gradient url(#id), take its first stop's colour
-    (combining stop-opacity and fill-opacity). Mirrors Rust `parse_text_fill`."""
+    when fill names a standard gradient url(#id), take its degenerate solid stop
+    (or first stop for a multi-stop ramp), combining stop-opacity and fill-opacity.
+    Mirrors Rust `parse_text_fill`."""
     if val is _PAINT_UNSET:
         val = node.get("fill")
     if val is None or val.strip().lower() == "none":
         return None
     gid = _paint_url_id(val)
-    if gid is not None:
-        first = _std_gradient_first_stop(gid)
-        if first is not None:
-            c, stop_alpha = first
-            opacity = _safe_float(node.get("fill-opacity"), 1.0) * stop_alpha
-            return Fill(c, opacity)
+    if gid is not None and gid in _ACTIVE_STD_GRADIENTS:
+        stop = _std_gradient_first_stop(gid)
+        if stop is None:
+            return None
+        c, stop_alpha = stop
+        opacity = _safe_float(node.get("fill-opacity"), 1.0) * stop_alpha
+        return Fill(c, opacity)
     return _parse_fill(node, val)
 
 
@@ -2482,13 +2534,29 @@ def _gradient_bbox(elem: Element) -> tuple[float, float, float, float]:
     return elem.bounds()
 
 
-def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) -> Gradient | None:
-    """Mirror Rust `std_gradient_to_jas` and Swift `stdGradientToJas` (Row 606)."""
+def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) -> Gradient | tuple[RgbColor, float] | None:
+    """Mirror Rust `std_gradient_to_jas` and Swift `stdGradientToJas` (Row 606 / Row 740).
+    Returns a `Gradient`, a `(RgbColor, stop_alpha)` solid paint for 1-stop / zero-length-vector /
+    zero-radius gradients, or `None` for 0-stop / singular-transform gradients."""
     stops = defn["stops"]
-    if len(stops) < 2:
+    if not stops:
         return None
     attrs = defn["attrs"]
     user_space = defn["user_space"]
+    tf_raw = attrs.get("gradientTransform")
+    m_own = _parse_transform_str(tf_raw, scale_lengths=user_space) if tf_raw else None
+    if m_own is None:
+        m_own = Transform()
+    if abs(m_own.a * m_own.d - m_own.b * m_own.c) <= 1e-12:
+        return None
+
+    def _solid_stop(stop: GradientStop) -> tuple[RgbColor, float] | None:
+        c = _parse_color(stop.color)
+        return (c, stop.opacity / 100.0) if c is not None else None
+
+    if len(stops) == 1:
+        return _solid_stop(stops[0])
+
     bx, by, bw, bh = bbox
     vp_w, vp_h = _ACTIVE_VIEWPORT_PT
     spread = next((m for m in SpreadMethod if m.value == attrs.get("spreadMethod")), SpreadMethod.PAD)
@@ -2525,14 +2593,8 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
         vx = gx1 - gx0
         vy = gy1 - gy0
         if vx * vx + vy * vy <= 0.0:
-            return None
-        tf_raw = attrs.get("gradientTransform")
-        m = _parse_transform_str(tf_raw, scale_lengths=user_space) if tf_raw else None
-        if m is None:
-            m = Transform()
-        det_m = m.a * m.d - m.b * m.c
-        if abs(det_m) <= 1e-12:
-            return None
+            return _solid_stop(stops[-1])
+        m = m_own
         a = m if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(m)
         q0 = a.apply_point(gx0, gy0)
         q1 = a.apply_point(gx1, gy1)
@@ -2578,8 +2640,7 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
 
     # The file's circle, and the matrix that lays it on the page: a gradient's
     # own transform, and the shape's box where the circle is said in parts of it.
-    own = _parse_transform_str(attrs["gradientTransform"], user_space) if "gradientTransform" in attrs else None
-    own = own or Transform()
+    own = m_own
     if user_space:
         c = (_len_usu("cx", 0.5, vp_w), _len_usu("cy", 0.5, vp_h))
         r = _len_usu("r", 0.5, math.hypot(vp_w, vp_h) / math.sqrt(2.0))
@@ -2591,6 +2652,8 @@ def _std_gradient_to_jas(defn: dict, bbox: tuple[float, float, float, float]) ->
         r = _num_obb("r", 0.5)
         f = (_num_obb("fx", c[0]), _num_obb("fy", c[1]))
         m = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+    if r <= 0.0:
+        return _solid_stop(stops[-1])
 
     place: dict[str, float] = {}
     half = max(bw, bh) / 2.0
@@ -2660,32 +2723,51 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
         return elem
     bbox: tuple[float, float, float, float] | None = None
 
-    def _std(prop: str) -> Gradient | None:
+    def _std(prop: str) -> tuple[bool, Gradient | tuple[RgbColor, float] | None]:
         nonlocal bbox
         if not _ACTIVE_STD_GRADIENTS:
-            return None
+            return (False, None)
         raw = here.get(prop)
         if not raw:
-            return None
+            return (False, None)
         gid = _paint_url_id(raw)
         if not gid or gid not in _ACTIVE_STD_GRADIENTS:
-            return None
+            return (False, None)
         if bbox is None:
             bbox = _gradient_bbox(elem)
-        return _std_gradient_to_jas(_ACTIVE_STD_GRADIENTS[gid], bbox)
+        return (True, _std_gradient_to_jas(_ACTIVE_STD_GRADIENTS[gid], bbox))
 
     if hasattr(elem, "fill_gradient"):
         fg = _parse_jas_gradient_attr(node, "fill-gradient")
-        if fg is None:
-            fg = _std("fill")
         if fg is not None:
             elem = with_fill_gradient(elem, fg)
+        else:
+            found, resolved = _std("fill")
+            if found:
+                if isinstance(resolved, Gradient):
+                    elem = with_fill_gradient(elem, resolved)
+                elif resolved is not None:
+                    c, stop_alpha = resolved
+                    opacity = _safe_float(node.get("fill-opacity"), 1.0) * stop_alpha
+                    elem = with_fill(elem, Fill(c, opacity))
+                else:
+                    elem = with_fill(elem, None)
     if hasattr(elem, "stroke_gradient"):
         sg = _parse_jas_gradient_attr(node, "stroke-gradient")
-        if sg is None:
-            sg = _std("stroke")
         if sg is not None:
             elem = with_stroke_gradient(elem, sg)
+        else:
+            found, resolved = _std("stroke")
+            if found:
+                if isinstance(resolved, Gradient):
+                    elem = with_stroke_gradient(elem, resolved)
+                elif resolved is not None:
+                    st = getattr(elem, "stroke", None)
+                    if st is not None:
+                        c, stop_alpha = resolved
+                        elem = with_stroke(elem, dataclasses.replace(st, color=c, opacity=st.opacity * stop_alpha))
+                else:
+                    elem = with_stroke(elem, None)
     return elem
 
 
