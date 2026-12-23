@@ -5564,6 +5564,11 @@ private func buildCssDom(_ root: XMLElement) -> [CssNode] {
             if rawName == "xml:lang" {
                 attrs["lang"] = val
                 ownLang = val
+            } else if let colon = rawName.firstIndex(of: ":"), !rawName.hasPrefix("xmlns:") {
+                let localAttr = String(rawName[rawName.index(after: colon)...])
+                if attrs[localAttr] == nil {
+                    attrs[localAttr] = val
+                }
             } else if rawName == "lang" && ownLang == nil {
                 ownLang = val
             }

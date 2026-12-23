@@ -6785,6 +6785,24 @@ fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
             let uri = ns_map.get("").cloned().unwrap_or_default();
             (uri, node.tag.clone())
         };
+        let mut attrs: HashMap<String, String> = HashMap::new();
+        for (k, v) in &node.attrs {
+            if k == "xml:lang" {
+                attrs.insert("xml:lang".to_string(), v.clone());
+                attrs.insert("lang".to_string(), v.clone());
+            } else if let Some(rest) = k.strip_prefix('{')
+                && let Some(end_k) = rest.find('}')
+            {
+                attrs.entry(rest[end_k + 1..].to_string()).or_insert_with(|| v.clone());
+            } else if let Some(colon) = k.find(':')
+                && !k.starts_with("xmlns:")
+            {
+                attrs.insert(k.clone(), v.clone());
+                attrs.entry(k[colon + 1..].to_string()).or_insert_with(|| v.clone());
+            } else {
+                attrs.insert(k.clone(), v.clone());
+            }
+        }
         let own_lang = node.attrs.get("xml:lang").or_else(|| node.attrs.get("lang")).cloned();
         let lang = own_lang.or(inh_lang);
         let nid = dom.len();
@@ -6802,7 +6820,7 @@ fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
             classes: node.attrs.get("class")
                 .map(|c| c.split_whitespace().map(String::from).collect())
                 .unwrap_or_default(),
-            attrs: node.attrs.clone(),
+            attrs,
             parent: parent_id,
             children: Vec::new(),
             child_index,
