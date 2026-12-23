@@ -57,11 +57,15 @@ def test_the_stroke_panels_small_buttons_keep_their_size():
 
 def test_the_opacity_panels_mode_menu_has_the_room_that_its_label_does_not_use():
     at = _leaves("opacity_panel_content")
-    row = [at["op_mode"], at["Opacity:"], at["op_opacity"], at["op_disclosure"]]
+    assert at["op_mode"]["w"] >= COLOR_DODGE_ON_THE_MAC
+    assert at["op_mode"]["x"] + at["op_mode"]["w"] <= PANEL_W - 4
+    row = [at["Opacity:"], at["op_opacity"], at["%"], at["op_disclosure"]]
     assert at["Opacity:"]["w"] >= OPACITY_ON_THE_MAC
     assert at["op_opacity"]["w"] >= 45  # what every port gives a number field
+    assert at["%"]["w"] >= 10
     assert at["op_disclosure"]["w"] == 24  # an icon button's own width
-    assert at["op_mode"]["w"] >= COLOR_DODGE_ON_THE_MAC
+    for item in row:
+        assert at["op_mode"]["y"] + at["op_mode"]["h"] <= item["y"], (at["op_mode"], item)
     for left, right in zip(row, row[1:]):
         assert left["x"] + left["w"] <= right["x"], row
     assert row[-1]["x"] + row[-1]["w"] <= PANEL_W - 4
