@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS Color 4 and Color 5 syntax in SVG import (every app)
+
+**Affects:** Saved SVG drawings using CSS Color 4/5 colors in `fill`, `stroke`, `color`, `stop-color`, or `<style>` declarations: `hsl()`/`hsla()` with `rad`/`grad`/`turn` angles or `none`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color(...)` (`srgb`, `srgb-linear`, `display-p3`, `a98-rgb`, `prophoto-rgb`, `rec2020`, `xyz`, `xyz-d65`, `xyz-d50`), `color-mix()` (all rectangular and polar spaces with `shorter`/`longer`/`increasing`/`decreasing hue`), `light-dark()`, relative color syntax (`rgb(from ...)`, `hsl(from ...)`, `hwb(from ...)`, `lab(from ...)`, `lch(from ...)`, `oklab(from ...)`, `oklch(from ...)`, `color(from ...)`), `calc()`/`none` channel components, and CSS Color 4 system colors (`CanvasText`, `Canvas`, `ButtonFace`, etc.).
+
+**What changed.** Those color expressions were previously unrecognized and fell back to black or ignored declarations. All three ports now parse and convert CSS Color 4 and Color 5 values matching Chrome 159: intermediate wide-gamut colors stay uncut in their own space (carrying CSS `none`/powerless components) through nested `color-mix()` and relative color expressions, clipping to sRGB `[0, 1]` only at the final paint output, with premultiplied-alpha and powerless-hue `color-mix()`, light-scheme `light-dark()` and system colors, and legacy comma-syntax validation.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`color4_hsl_angle_units_and_none`, `color4_hwb_and_invalid_comma`, `color4_lab_and_lch`, `color4_oklab_and_oklch`, `color4_color_function_spaces`, `color5_color_mix_spaces_and_hue_modes`, `color5_light_dark_and_system_colors`, `color5_relative_colors_and_calc_channels`, `css_color4_wide_gamut_mix_and_relative_uncut`, `css_color4_nested_mix_and_none_carry`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — Infinite `calc()` angles, finite `calc()` length clamping, and bracket-aware inline style splitting (every app)
 
 **Affects:** Saved SVG drawings using infinite `calc()` angles (such as `rotate(calc(infinity * 1deg))`, `rotate(calc(-infinity * 1deg))`, or `rotate(calc(1deg / 0))`), large finite `calc()` lengths above Blink's layout maximum (`33554428px`), or inline `style` attributes containing an unclosed function before a semicolon (such as `style="width:calc(10px; height:5px"`).

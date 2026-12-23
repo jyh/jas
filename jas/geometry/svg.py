@@ -1745,115 +1745,18 @@ def _parse_svg_number_list(raw: str) -> list[float] | None:
     return out
 
 
-def _parse_css_color_args(inner: str) -> list[str] | None:
-    """Split functional CSS colour arguments (`rgb(...)`, `hsl(...)`).
-    Mirrors Rust `parse_css_color_args`."""
-    raw_body = inner[:-1] if inner.endswith(")") else inner
-    if ")" in raw_body:
-        return None
-    body = _trim_svg_ws(raw_body)
-    if not body:
-        return None
-    if "," in body:
-        if "/" in body:
-            return None
-        parts = [_trim_svg_ws(p) for p in body.split(",")]
-        if len(parts) not in (3, 4) or any(not p or any(c.isspace() for c in p) for p in parts):
-            return None
-        return parts
-    if "/" in body:
-        halves = body.split("/")
-        if len(halves) != 2:
-            return None
-        lhs = [t for t in re.split(r"[ \t\n\f\r]+", halves[0]) if t]
-        rhs = [t for t in re.split(r"[ \t\n\f\r]+", halves[1]) if t]
-        if len(lhs) != 3 or len(rhs) != 1:
-            return None
-        return [lhs[0], lhs[1], lhs[2], rhs[0]]
-    parts = [t for t in re.split(r"[ \t\n\f\r]+", body) if t]
-    if len(parts) != 3:
-        return None
-    return parts
-
-
 def _parse_color_opt(s: str) -> Color | None:
-    """Parse color string without logging: rgb()/rgba(), #hex, or CSS Color 4 named color."""
-    s = _trim_svg_ws(s)
-    low = s.lower()
-    if low == "none":
+    """Parse color string without logging: CSS Color 4/5 named/system/hex/functional."""
+    from .svg_color4 import parse_css_color4
+    rgba = parse_css_color4(
+        s,
+        named_colors=_NAMED_COLORS,
+        num_strict=_parse_svg_number_strict,
+        allow_transparent=False,
+    )
+    if rgba is None:
         return None
-    named = _NAMED_COLORS.get(low)
-    if named is not None:
-        return RgbColor(named[0] / 255.0, named[1] / 255.0, named[2] / 255.0)
-    if s.startswith("#"):
-        h = s[1:]
-        if not all(c in _ASCII_HEX_DIGITS for c in h):
-            return None
-        try:
-            if len(h) == 3:
-                return RgbColor(
-                    int(h[0] + h[0], 16) / 255.0,
-                    int(h[1] + h[1], 16) / 255.0,
-                    int(h[2] + h[2], 16) / 255.0,
-                )
-            if len(h) == 4:
-                return RgbColor(
-                    int(h[0] + h[0], 16) / 255.0,
-                    int(h[1] + h[1], 16) / 255.0,
-                    int(h[2] + h[2], 16) / 255.0,
-                    int(h[3] + h[3], 16) / 255.0,
-                )
-            if len(h) == 6:
-                return RgbColor(
-                    int(h[0:2], 16) / 255.0,
-                    int(h[2:4], 16) / 255.0,
-                    int(h[4:6], 16) / 255.0,
-                )
-            if len(h) == 8:
-                return RgbColor(
-                    int(h[0:2], 16) / 255.0,
-                    int(h[2:4], 16) / 255.0,
-                    int(h[4:6], 16) / 255.0,
-                    int(h[6:8], 16) / 255.0,
-                )
-        except ValueError:
-            return None
-        return None
-    # CSS closes a parenthesis nobody closed at the end of the value; no space before `(`.
-    open_idx = s.find("(")
-    if open_idx > 0:
-        kind = s[:open_idx].lower()
-        if kind not in ("rgb", "rgba", "hsl", "hsla"):
-            return None
-        parts = _parse_css_color_args(s[open_idx + 1:])
-        if parts is None:
-            return None
-        def _number(tok: str) -> float:
-            v = _parse_svg_number_strict(tok)
-            if v is None:
-                raise ValueError(tok)
-            return v
-        def _part(idx: int, whole: float) -> float:
-            tok = parts[idx]
-            if tok.endswith("%"):
-                return _number(tok[:-1]) / 100.0
-            return _number(tok) / whole
-        try:
-            a = _part(3, 1.0) if len(parts) > 3 else 1.0
-            if kind in ("rgb", "rgba"):
-                return RgbColor(_part(0, 255.0), _part(1, 255.0), _part(2, 255.0), a)
-            if kind in ("hsl", "hsla"):
-                hue_s = parts[0][:-3] if parts[0].lower().endswith("deg") else parts[0]
-                hue = _number(hue_s) % 360.0
-                sat = max(0.0, min(1.0, _part(1, 100.0)))
-                light = max(0.0, min(1.0, _part(2, 100.0)))
-                def _at(n: float) -> float:
-                    k = (n + hue / 30.0) % 12.0
-                    return light - sat * min(light, 1.0 - light) * max(-1.0, min(1.0, min(k - 3.0, 9.0 - k)))
-                return RgbColor(_at(0.0), _at(8.0), _at(4.0), a)
-        except ValueError:
-            return None
-    return None
+    return RgbColor(rgba[0], rgba[1], rgba[2], rgba[3])
 
 
 def _parse_color(s: str) -> Color | None:
