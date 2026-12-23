@@ -12652,6 +12652,15 @@ mod clip_path_and_mask_save_tests {
     }
 
     #[test]
+    fn svg_css_stroke_box_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/stroke_box.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid stroke_box.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 42);
+        each_twin(cases);
+    }
+
+    #[test]
     fn svg_css_cascade_corpus() {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");

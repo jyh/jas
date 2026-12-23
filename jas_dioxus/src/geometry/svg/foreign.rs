@@ -26,7 +26,7 @@ use super::{
     fmt, is_valid_color_value, is_valid_paint_value, kept, lines, parse_path_d,
     parse_svg_number_strict, parse_transform_str, strip_ns, transform_aabb, trim_svg_ws, XmlNode,
 };
-use crate::geometry::element::{path_bounds, Transform};
+use crate::geometry::element::{path_bounds, PathCommand, Transform};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const CSS_TRANSFORM_ATTR: &str = "_css_transform";
@@ -1036,56 +1036,414 @@ fn node_needs_bbox_transform(node: &XmlNode) -> bool {
         .is_some_and(|b| matches!(b, TransformBox::FillBox | TransformBox::StrokeBox))
 }
 
+#[derive(Clone, Copy)]
+enum StrokeSeg {
+    Line((f64, f64), (f64, f64)),
+    Cubic((f64, f64), (f64, f64), (f64, f64), (f64, f64)),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StrokeCap {
+    Butt,
+    Round,
+    Square,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StrokeJoin {
+    Miter,
+    Round,
+    Bevel,
+}
+
+fn stroke_unit_vec(dx: f64, dy: f64) -> Option<(f64, f64)> {
+    let len = dx.hypot(dy);
+    if len <= 1e-12 { None } else { Some((dx / len, dy / len)) }
+}
+
+fn stroke_cubic_eval(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
+    let mt = 1.0 - t;
+    mt * mt * mt * p0 + 3.0 * mt * mt * t * p1 + 3.0 * mt * t * t * p2 + t * t * t * p3
+}
+
+fn stroke_cubic_extrema(p0: f64, p1: f64, p2: f64, p3: f64) -> [Option<f64>; 2] {
+    let a = 3.0 * (-p0 + 3.0 * p1 - 3.0 * p2 + p3);
+    let b = 6.0 * (p0 - 2.0 * p1 + p2);
+    let c = 3.0 * (p1 - p0);
+    if a.abs() < 1e-12 {
+        if b.abs() > 1e-12 {
+            let t = -c / b;
+            if t > 0.0 && t < 1.0 {
+                return [Some(t), None];
+            }
+        }
+        return [None, None];
+    }
+    let disc = b * b - 4.0 * a * c;
+    if disc < 0.0 {
+        return [None, None];
+    }
+    let s = disc.sqrt();
+    let t0 = (-b - s) / (2.0 * a);
+    let t1 = (-b + s) / (2.0 * a);
+    [
+        (t0 > 0.0 && t0 < 1.0).then_some(t0),
+        (t1 > 0.0 && t1 < 1.0).then_some(t1),
+    ]
+}
+
+fn stroke_subpaths_bbox(
+    subpaths: &[(Vec<StrokeSeg>, bool, (f64, f64), bool)],
+    sw: f64,
+    cap: StrokeCap,
+    join: StrokeJoin,
+    ml: f64,
+) -> Option<(f64, f64, f64, f64)> {
+    let h = sw * 0.5;
+    let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
+    let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut any_pt = false;
+
+    let mut add_pt = |x: f64, y: f64| {
+        if x < min_x { min_x = x; }
+        if x > max_x { max_x = x; }
+        if y < min_y { min_y = y; }
+        if y > max_y { max_y = y; }
+        any_pt = true;
+    };
+
+    let add_semicircle = |add_pt: &mut dyn FnMut(f64, f64), px: f64, py: f64, dx: f64, dy: f64| {
+        let (nx, ny) = (-dy, dx);
+        add_pt(px + h * nx, py + h * ny);
+        add_pt(px - h * nx, py - h * ny);
+        if dx > 0.0 { add_pt(px + h, py); }
+        if dx < 0.0 { add_pt(px - h, py); }
+        if dy > 0.0 { add_pt(px, py + h); }
+        if dy < 0.0 { add_pt(px, py - h); }
+    };
+
+    let add_cap = |add_pt: &mut dyn FnMut(f64, f64), px: f64, py: f64, dx: f64, dy: f64| {
+        let (nx, ny) = (-dy, dx);
+        match cap {
+            StrokeCap::Square => {
+                let (cx, cy) = (px + h * dx, py + h * dy);
+                add_pt(cx + h * nx, cy + h * ny);
+                add_pt(cx - h * nx, cy - h * ny);
+            }
+            StrokeCap::Round => add_semicircle(add_pt, px, py, dx, dy),
+            StrokeCap::Butt => {
+                add_pt(px + h * nx, py + h * ny);
+                add_pt(px - h * nx, py - h * ny);
+            }
+        }
+    };
+
+    let add_join = |add_pt: &mut dyn FnMut(f64, f64), px: f64, py: f64, t1: (f64, f64), t2: (f64, f64)| {
+        let cross = t1.0 * t2.1 - t1.1 * t2.0;
+        let dot = t1.0 * t2.0 + t1.1 * t2.1;
+        if cross.abs() <= 1e-12 {
+            if dot < 0.0 && join == StrokeJoin::Round {
+                add_semicircle(add_pt, px, py, t1.0, t1.1);
+            }
+            return;
+        }
+        let side = if cross > 0.0 { -1.0 } else { 1.0 };
+        let (u1x, u1y) = (side * (-t1.1), side * t1.0);
+        let (u2x, u2y) = (side * (-t2.1), side * t2.0);
+        match join {
+            StrokeJoin::Miter => {
+                let one_plus_dot = 1.0 + dot;
+                if one_plus_dot > 1e-12 && ml >= 1.0 && (2.0 / one_plus_dot).sqrt() <= ml + 1e-12 {
+                    add_pt(px + h * (u1x + u2x) / one_plus_dot, py + h * (u1y + u2y) / one_plus_dot);
+                }
+            }
+            StrokeJoin::Round => {
+                for (cx, cy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                    let c1 = u1x * cy - u1y * cx;
+                    let c2 = cx * u2y - cy * u2x;
+                    if (cross > 0.0 && c1 >= -1e-12 && c2 >= -1e-12)
+                        || (cross < 0.0 && c1 <= 1e-12 && c2 <= 1e-12)
+                    {
+                        add_pt(px + h * cx, py + h * cy);
+                    }
+                }
+            }
+            StrokeJoin::Bevel => {}
+        }
+    };
+
+    let add_cubic_sample = |add_pt: &mut dyn FnMut(f64, f64),
+                            p0: (f64, f64),
+                            p1: (f64, f64),
+                            p2: (f64, f64),
+                            p3: (f64, f64),
+                            t: f64| {
+        let mt = 1.0 - t;
+        let dx = 3.0 * mt * mt * (p1.0 - p0.0)
+            + 6.0 * mt * t * (p2.0 - p1.0)
+            + 3.0 * t * t * (p3.0 - p2.0);
+        let dy = 3.0 * mt * mt * (p1.1 - p0.1)
+            + 6.0 * mt * t * (p2.1 - p1.1)
+            + 3.0 * t * t * (p3.1 - p2.1);
+        let Some(u) = stroke_unit_vec(dx, dy) else { return };
+        let px = stroke_cubic_eval(p0.0, p1.0, p2.0, p3.0, t);
+        let py = stroke_cubic_eval(p0.1, p1.1, p2.1, p3.1, t);
+        let (nx, ny) = (-u.1, u.0);
+        add_pt(px + h * nx, py + h * ny);
+        add_pt(px - h * nx, py - h * ny);
+    };
+
+    for (segs, closed, anchor, has_draw) in subpaths {
+        let mut nz: Vec<(StrokeSeg, (f64, f64), (f64, f64))> = Vec::with_capacity(segs.len());
+        for &seg in segs {
+            match seg {
+                StrokeSeg::Line(p0, p1) => {
+                    if let Some(t) = stroke_unit_vec(p1.0 - p0.0, p1.1 - p0.1) {
+                        nz.push((seg, t, t));
+                    }
+                }
+                StrokeSeg::Cubic(p0, p1, p2, p3) => {
+                    let ts = [p1, p2, p3].into_iter().find_map(|q| stroke_unit_vec(q.0 - p0.0, q.1 - p0.1));
+                    let te = [p2, p1, p0].into_iter().find_map(|q| stroke_unit_vec(p3.0 - q.0, p3.1 - q.1));
+                    if let (Some(ts), Some(te)) = (ts, te) {
+                        nz.push((seg, ts, te));
+                    }
+                }
+            }
+        }
+
+        if nz.is_empty() {
+            if (*closed || *has_draw) && matches!(cap, StrokeCap::Round | StrokeCap::Square) {
+                add_pt(anchor.0 - h, anchor.1 - h);
+                add_pt(anchor.0 + h, anchor.1 + h);
+            }
+            continue;
+        }
+
+        for &(seg, ts, te) in &nz {
+            match seg {
+                StrokeSeg::Line(p0, p1) => {
+                    let (nx, ny) = (-ts.1, ts.0);
+                    add_pt(p0.0 + h * nx, p0.1 + h * ny);
+                    add_pt(p0.0 - h * nx, p0.1 - h * ny);
+                    add_pt(p1.0 + h * nx, p1.1 + h * ny);
+                    add_pt(p1.0 - h * nx, p1.1 - h * ny);
+                }
+                StrokeSeg::Cubic(p0, p1, p2, p3) => {
+                    let (n0x, n0y) = (-ts.1, ts.0);
+                    let (n1x, n1y) = (-te.1, te.0);
+                    add_pt(p0.0 + h * n0x, p0.1 + h * n0y);
+                    add_pt(p0.0 - h * n0x, p0.1 - h * n0y);
+                    add_pt(p3.0 + h * n1x, p3.1 + h * n1y);
+                    add_pt(p3.0 - h * n1x, p3.1 - h * n1y);
+                    for t in stroke_cubic_extrema(p0.0, p1.0, p2.0, p3.0).into_iter().flatten() {
+                        add_cubic_sample(&mut add_pt, p0, p1, p2, p3, t);
+                    }
+                    for t in stroke_cubic_extrema(p0.1, p1.1, p2.1, p3.1).into_iter().flatten() {
+                        add_cubic_sample(&mut add_pt, p0, p1, p2, p3, t);
+                    }
+                    for k in 1..32 {
+                        add_cubic_sample(&mut add_pt, p0, p1, p2, p3, (k as f64) / 32.0);
+                    }
+                }
+            }
+        }
+
+        let seg_start = |seg: StrokeSeg| match seg {
+            StrokeSeg::Line(p0, _) | StrokeSeg::Cubic(p0, _, _, _) => p0,
+        };
+        let seg_end = |seg: StrokeSeg| match seg {
+            StrokeSeg::Line(_, p1) | StrokeSeg::Cubic(_, _, _, p1) => p1,
+        };
+
+        for i in 0..nz.len().saturating_sub(1) {
+            let p_join = seg_end(nz[i].0);
+            add_join(&mut add_pt, p_join.0, p_join.1, nz[i].2, nz[i + 1].1);
+        }
+
+        if *closed {
+            let p_join = seg_start(nz[0].0);
+            add_join(&mut add_pt, p_join.0, p_join.1, nz[nz.len() - 1].2, nz[0].1);
+        } else {
+            let p_start = seg_start(nz[0].0);
+            let p_end = seg_end(nz[nz.len() - 1].0);
+            let t_start = nz[0].1;
+            let t_end = nz[nz.len() - 1].2;
+            add_cap(&mut add_pt, p_start.0, p_start.1, -t_start.0, -t_start.1);
+            add_cap(&mut add_pt, p_end.0, p_end.1, t_end.0, t_end.1);
+        }
+    }
+
+    any_pt.then_some((min_x, min_y, max_x - min_x, max_y - min_y))
+}
+
 fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64, f64, f64, f64)> {
     let get = |k: &str| node.attrs.get(k).and_then(|s| parse_svg_number_strict(s)).unwrap_or(0.0);
-    let mut b = match strip_ns(&node.tag) {
-        "rect" => (get("x"), get("y"), get("width").max(0.0), get("height").max(0.0)),
-        "circle" => {
-            let (cx, cy, r) = (get("cx"), get("cy"), get("r").max(0.0));
-            (cx - r, cy - r, 2.0 * r, 2.0 * r)
-        }
-        "ellipse" => {
-            let (cx, cy, rx, ry) = (get("cx"), get("cy"), get("rx").max(0.0), get("ry").max(0.0));
-            (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
-        }
-        "line" => {
-            let (x1, y1, x2, y2) = (get("x1"), get("y1"), get("x2"), get("y2"));
-            (x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs())
-        }
-        "polyline" | "polygon" => {
-            let nums = Numbers::new(node.attrs.get("points").map(String::as_str).unwrap_or("")).points_list();
-            if nums.len() < 2 { return None; }
-            let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
-            let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
-            for pair in nums.chunks_exact(2) {
-                min_x = min_x.min(pair[0]);
-                max_x = max_x.max(pair[0]);
-                min_y = min_y.min(pair[1]);
-                max_y = max_y.max(pair[1]);
-            }
-            (min_x, min_y, max_x - min_x, max_y - min_y)
-        }
-        "path" => {
-            let cmds = parse_path_d(node.attrs.get("d").map(String::as_str).unwrap_or(""));
-            if cmds.is_empty() { return None; }
-            let (px, py, pw, ph) = path_bounds(&cmds);
-            let inv = if unit > 0.0 { 1.0 / unit } else { 1.0 };
-            (px * inv, py * inv, pw * inv, ph * inv)
-        }
-        _ => return None,
-    };
+    let mut sw = 0.0;
+    let mut cap = StrokeCap::Butt;
+    let mut join = StrokeJoin::Miter;
+    let mut ml = 4.0;
+    let mut active_stroke = false;
     if include_stroke {
         if let Some(st) = node.attrs.get("stroke").map(|s| trim_svg_ws(s)) {
             if !st.is_empty() && !st.eq_ignore_ascii_case("none") {
-                let sw = node.attrs.get("stroke-width").and_then(|s| parse_svg_number_strict(s)).unwrap_or(1.0);
+                sw = node.attrs.get("stroke-width").and_then(|s| parse_svg_number_strict(s)).unwrap_or(1.0);
                 if sw > 0.0 {
-                    let half = sw * 0.5;
-                    b = (b.0 - half, b.1 - half, b.2 + sw, b.3 + sw);
+                    active_stroke = true;
+                    if let Some(raw_cap) = node.attrs.get("stroke-linecap").map(|s| trim_svg_ws(s)) {
+                        if raw_cap.eq_ignore_ascii_case("round") {
+                            cap = StrokeCap::Round;
+                        } else if raw_cap.eq_ignore_ascii_case("square") {
+                            cap = StrokeCap::Square;
+                        }
+                    }
+                    if let Some(raw_join) = node.attrs.get("stroke-linejoin").map(|s| trim_svg_ws(s)) {
+                        if raw_join.eq_ignore_ascii_case("round") {
+                            join = StrokeJoin::Round;
+                        } else if raw_join.eq_ignore_ascii_case("bevel") {
+                            join = StrokeJoin::Bevel;
+                        }
+                    }
+                    if let Some(ml_v) = node.attrs.get("stroke-miterlimit").and_then(|s| parse_svg_number_strict(s)) {
+                        ml = ml_v;
+                    }
                 }
             }
         }
     }
-    Some(b)
+
+    match strip_ns(&node.tag) {
+        "rect" => {
+            let (x, y, w, h) = (get("x"), get("y"), get("width").max(0.0), get("height").max(0.0));
+            if active_stroke && w > 0.0 && h > 0.0 {
+                let half = sw * 0.5;
+                Some((x - half, y - half, w + sw, h + sw))
+            } else {
+                Some((x, y, w, h))
+            }
+        }
+        "circle" => {
+            let (cx, cy, r) = (get("cx"), get("cy"), get("r").max(0.0));
+            if active_stroke && r > 0.0 {
+                let half = sw * 0.5;
+                Some((cx - r - half, cy - r - half, 2.0 * r + sw, 2.0 * r + sw))
+            } else {
+                Some((cx - r, cy - r, 2.0 * r, 2.0 * r))
+            }
+        }
+        "ellipse" => {
+            let (cx, cy, rx, ry) = (get("cx"), get("cy"), get("rx").max(0.0), get("ry").max(0.0));
+            if active_stroke && rx > 0.0 && ry > 0.0 {
+                let half = sw * 0.5;
+                Some((cx - rx - half, cy - ry - half, 2.0 * rx + sw, 2.0 * ry + sw))
+            } else {
+                Some((cx - rx, cy - ry, 2.0 * rx, 2.0 * ry))
+            }
+        }
+        "line" => {
+            let (x1, y1, x2, y2) = (get("x1"), get("y1"), get("x2"), get("y2"));
+            if active_stroke {
+                let sp = vec![(vec![StrokeSeg::Line((x1, y1), (x2, y2))], false, (x1, y1), true)];
+                stroke_subpaths_bbox(&sp, sw, cap, join, ml)
+            } else {
+                Some((x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs()))
+            }
+        }
+        "polyline" | "polygon" => {
+            let nums = Numbers::new(node.attrs.get("points").map(String::as_str).unwrap_or("")).points_list();
+            let n_pts = nums.len() / 2;
+            if n_pts < 1 { return None; }
+            if !active_stroke {
+                let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+                let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+                for pair in nums.chunks_exact(2) {
+                    min_x = min_x.min(pair[0]);
+                    max_x = max_x.max(pair[0]);
+                    min_y = min_y.min(pair[1]);
+                    max_y = max_y.max(pair[1]);
+                }
+                return Some((min_x, min_y, max_x - min_x, max_y - min_y));
+            }
+            if n_pts < 2 { return None; }
+            let pts: Vec<(f64, f64)> = nums.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+            let closed = strip_ns(&node.tag) == "polygon";
+            let mut segs: Vec<StrokeSeg> = pts.windows(2).map(|w| StrokeSeg::Line(w[0], w[1])).collect();
+            if closed && pts[pts.len() - 1] != pts[0] {
+                segs.push(StrokeSeg::Line(pts[pts.len() - 1], pts[0]));
+            }
+            let sp = vec![(segs, closed, pts[0], true)];
+            stroke_subpaths_bbox(&sp, sw, cap, join, ml)
+        }
+        "path" => {
+            let cmds = parse_path_d(node.attrs.get("d").map(String::as_str).unwrap_or(""));
+            if cmds.is_empty() { return None; }
+            let inv = if unit > 0.0 { 1.0 / unit } else { 1.0 };
+            if !active_stroke {
+                let (px, py, pw, ph) = path_bounds(&cmds);
+                return Some((px * inv, py * inv, pw * inv, ph * inv));
+            }
+            let mut subpaths: Vec<(Vec<StrokeSeg>, bool, (f64, f64), bool)> = Vec::new();
+            let mut segs: Vec<StrokeSeg> = Vec::new();
+            let mut anchor: Option<(f64, f64)> = None;
+            let mut cur = (0.0, 0.0);
+            let mut has_draw = false;
+            for cmd in cmds {
+                match cmd {
+                    PathCommand::MoveTo { x, y } => {
+                        if let Some(a) = anchor {
+                            subpaths.push((std::mem::take(&mut segs), false, a, has_draw));
+                        }
+                        let p = (x * inv, y * inv);
+                        anchor = Some(p);
+                        cur = p;
+                        has_draw = false;
+                    }
+                    PathCommand::LineTo { x, y } => {
+                        if anchor.is_none() { anchor = Some(cur); }
+                        let p = (x * inv, y * inv);
+                        segs.push(StrokeSeg::Line(cur, p));
+                        cur = p;
+                        has_draw = true;
+                    }
+                    PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                        if anchor.is_none() { anchor = Some(cur); }
+                        let p1 = (x1 * inv, y1 * inv);
+                        let p2 = (x2 * inv, y2 * inv);
+                        let p3 = (x * inv, y * inv);
+                        segs.push(StrokeSeg::Cubic(cur, p1, p2, p3));
+                        cur = p3;
+                        has_draw = true;
+                    }
+                    PathCommand::QuadTo { x1, y1, x, y } => {
+                        if anchor.is_none() { anchor = Some(cur); }
+                        let q1 = (x1 * inv, y1 * inv);
+                        let p3 = (x * inv, y * inv);
+                        let p1 = (cur.0 + (2.0 / 3.0) * (q1.0 - cur.0), cur.1 + (2.0 / 3.0) * (q1.1 - cur.1));
+                        let p2 = (p3.0 + (2.0 / 3.0) * (q1.0 - p3.0), p3.1 + (2.0 / 3.0) * (q1.1 - p3.1));
+                        segs.push(StrokeSeg::Cubic(cur, p1, p2, p3));
+                        cur = p3;
+                        has_draw = true;
+                    }
+                    PathCommand::ClosePath => {
+                        if let Some(a) = anchor.take() {
+                            if cur != a {
+                                segs.push(StrokeSeg::Line(cur, a));
+                            }
+                            subpaths.push((std::mem::take(&mut segs), true, a, has_draw));
+                            cur = a;
+                            has_draw = false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(a) = anchor {
+                subpaths.push((segs, false, a, has_draw));
+            }
+            stroke_subpaths_bbox(&subpaths, sw, cap, join, ml)
+        }
+        _ => None,
+    }
 }
 
 fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64, f64, f64, f64)> {

@@ -13,6 +13,7 @@ FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_cascade.
 GEOMETRY_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_geometry.json")
 SPELLINGS_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "spellings.json")
 TRANSFORM_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "css_transform.json")
+STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_box.json")
 
 
 def test_svg_css_cascade_corpus():
@@ -36,6 +37,10 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 def test_svg_css_transform_corpus():
     _each_twin(TRANSFORM_PATH, 67)
+
+
+def test_svg_css_stroke_box_corpus():
+    _each_twin(STROKE_BOX_PATH, 42)
 
 
 def _each_twin(path, floor):

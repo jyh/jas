@@ -5037,64 +5037,356 @@ def _is_valid_css_transform_box(val: str) -> bool:
     return _parse_css_transform_box(val) is not None
 
 
+def _stroke_unit_vec(dx: float, dy: float) -> tuple[float, float] | None:
+    length = math.hypot(dx, dy)
+    if length <= 1e-12:
+        return None
+    return (dx / length, dy / length)
+
+
+def _stroke_cubic_eval(p0: float, p1: float, p2: float, p3: float, t: float) -> float:
+    mt = 1.0 - t
+    return mt * mt * mt * p0 + 3.0 * mt * mt * t * p1 + 3.0 * mt * t * t * p2 + t * t * t * p3
+
+
+def _stroke_cubic_extrema(p0: float, p1: float, p2: float, p3: float) -> list[float]:
+    a = 3.0 * (-p0 + 3.0 * p1 - 3.0 * p2 + p3)
+    b = 6.0 * (p0 - 2.0 * p1 + p2)
+    c = 3.0 * (p1 - p0)
+    out: list[float] = []
+    if abs(a) < 1e-12:
+        if abs(b) > 1e-12:
+            t = -c / b
+            if 0.0 < t < 1.0:
+                out.append(t)
+        return out
+    disc = b * b - 4.0 * a * c
+    if disc < 0.0:
+        return out
+    s = math.sqrt(disc)
+    for t in ((-b - s) / (2.0 * a), (-b + s) / (2.0 * a)):
+        if 0.0 < t < 1.0:
+            out.append(t)
+    return out
+
+
+def _stroke_subpaths_bbox(
+    subpaths: list[tuple[list[tuple], bool, tuple[float, float], bool]],
+    sw: float,
+    cap: str,
+    join: str,
+    ml: float,
+) -> tuple[float, float, float, float] | None:
+    """User-unit bounding box of a stroked path outline (caps, joins, miter limit).
+
+    Mirrors Rust `foreign::stroke_subpaths_bbox` and Swift `strokeSubpathsBBox`.
+    """
+    h = sw * 0.5
+    min_x = float("inf")
+    min_y = float("inf")
+    max_x = float("-inf")
+    max_y = float("-inf")
+    any_pt = False
+
+    def add_pt(x: float, y: float) -> None:
+        nonlocal min_x, min_y, max_x, max_y, any_pt
+        if x < min_x:
+            min_x = x
+        if x > max_x:
+            max_x = x
+        if y < min_y:
+            min_y = y
+        if y > max_y:
+            max_y = y
+        any_pt = True
+
+    def add_semicircle(px: float, py: float, dx: float, dy: float) -> None:
+        nx, ny = -dy, dx
+        add_pt(px + h * nx, py + h * ny)
+        add_pt(px - h * nx, py - h * ny)
+        if dx > 0.0:
+            add_pt(px + h, py)
+        if dx < 0.0:
+            add_pt(px - h, py)
+        if dy > 0.0:
+            add_pt(px, py + h)
+        if dy < 0.0:
+            add_pt(px, py - h)
+
+    def add_cap(px: float, py: float, dx: float, dy: float) -> None:
+        nx, ny = -dy, dx
+        if cap == "square":
+            cx, cy = px + h * dx, py + h * dy
+            add_pt(cx + h * nx, cy + h * ny)
+            add_pt(cx - h * nx, cy - h * ny)
+        elif cap == "round":
+            add_semicircle(px, py, dx, dy)
+        else:
+            add_pt(px + h * nx, py + h * ny)
+            add_pt(px - h * nx, py - h * ny)
+
+    def add_join(px: float, py: float, t1: tuple[float, float], t2: tuple[float, float]) -> None:
+        cross = t1[0] * t2[1] - t1[1] * t2[0]
+        dot = t1[0] * t2[0] + t1[1] * t2[1]
+        if abs(cross) <= 1e-12:
+            if dot < 0.0 and join == "round":
+                add_semicircle(px, py, t1[0], t1[1])
+            return
+        side = -1.0 if cross > 0.0 else 1.0
+        u1x, u1y = side * (-t1[1]), side * t1[0]
+        u2x, u2y = side * (-t2[1]), side * t2[0]
+        if join == "miter":
+            one_plus_dot = 1.0 + dot
+            if one_plus_dot > 1e-12 and ml >= 1.0 and math.sqrt(2.0 / one_plus_dot) <= ml + 1e-12:
+                add_pt(px + h * (u1x + u2x) / one_plus_dot, py + h * (u1y + u2y) / one_plus_dot)
+        elif join == "round":
+            for cx, cy in ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)):
+                c1 = u1x * cy - u1y * cx
+                c2 = cx * u2y - cy * u2x
+                if (cross > 0.0 and c1 >= -1e-12 and c2 >= -1e-12) or (
+                    cross < 0.0 and c1 <= 1e-12 and c2 <= 1e-12
+                ):
+                    add_pt(px + h * cx, py + h * cy)
+
+    def add_cubic_sample(
+        p0: tuple[float, float],
+        p1: tuple[float, float],
+        p2: tuple[float, float],
+        p3: tuple[float, float],
+        t: float,
+    ) -> None:
+        mt = 1.0 - t
+        dx = 3.0 * mt * mt * (p1[0] - p0[0]) + 6.0 * mt * t * (p2[0] - p1[0]) + 3.0 * t * t * (p3[0] - p2[0])
+        dy = 3.0 * mt * mt * (p1[1] - p0[1]) + 6.0 * mt * t * (p2[1] - p1[1]) + 3.0 * t * t * (p3[1] - p2[1])
+        u = _stroke_unit_vec(dx, dy)
+        if u is None:
+            return
+        px = _stroke_cubic_eval(p0[0], p1[0], p2[0], p3[0], t)
+        py = _stroke_cubic_eval(p0[1], p1[1], p2[1], p3[1], t)
+        nx, ny = -u[1], u[0]
+        add_pt(px + h * nx, py + h * ny)
+        add_pt(px - h * nx, py - h * ny)
+
+    for segs, closed, anchor, has_draw in subpaths:
+        nz: list[tuple] = []
+        for seg in segs:
+            if seg[0] == "L":
+                p0, p1 = seg[1], seg[2]
+                t = _stroke_unit_vec(p1[0] - p0[0], p1[1] - p0[1])
+                if t is not None:
+                    nz.append(("L", p0, p1, t, t))
+            else:
+                p0, p1, p2, p3 = seg[1], seg[2], seg[3], seg[4]
+                ts = None
+                for q in (p1, p2, p3):
+                    ts = _stroke_unit_vec(q[0] - p0[0], q[1] - p0[1])
+                    if ts is not None:
+                        break
+                te = None
+                for q in (p2, p1, p0):
+                    te = _stroke_unit_vec(p3[0] - q[0], p3[1] - q[1])
+                    if te is not None:
+                        break
+                if ts is not None and te is not None:
+                    nz.append(("C", p0, p1, p2, p3, ts, te))
+
+        if not nz:
+            if (closed or has_draw) and cap in ("round", "square"):
+                add_pt(anchor[0] - h, anchor[1] - h)
+                add_pt(anchor[0] + h, anchor[1] + h)
+            continue
+
+        for item in nz:
+            if item[0] == "L":
+                _, p0, p1, ts, _ = item
+                nx, ny = -ts[1], ts[0]
+                add_pt(p0[0] + h * nx, p0[1] + h * ny)
+                add_pt(p0[0] - h * nx, p0[1] - h * ny)
+                add_pt(p1[0] + h * nx, p1[1] + h * ny)
+                add_pt(p1[0] - h * nx, p1[1] - h * ny)
+            else:
+                _, p0, p1, p2, p3, ts, te = item
+                n0x, n0y = -ts[1], ts[0]
+                n1x, n1y = -te[1], te[0]
+                add_pt(p0[0] + h * n0x, p0[1] + h * n0y)
+                add_pt(p0[0] - h * n0x, p0[1] - h * n0y)
+                add_pt(p3[0] + h * n1x, p3[1] + h * n1y)
+                add_pt(p3[0] - h * n1x, p3[1] - h * n1y)
+                for t in _stroke_cubic_extrema(p0[0], p1[0], p2[0], p3[0]):
+                    add_cubic_sample(p0, p1, p2, p3, t)
+                for t in _stroke_cubic_extrema(p0[1], p1[1], p2[1], p3[1]):
+                    add_cubic_sample(p0, p1, p2, p3, t)
+                for k in range(1, 32):
+                    add_cubic_sample(p0, p1, p2, p3, k / 32.0)
+
+        for i in range(len(nz) - 1):
+            a = nz[i]
+            b = nz[i + 1]
+            p_join = a[2] if a[0] == "L" else a[4]
+            add_join(p_join[0], p_join[1], a[-1], b[-2])
+
+        if closed:
+            a = nz[-1]
+            b = nz[0]
+            add_join(b[1][0], b[1][1], a[-1], b[-2])
+        else:
+            first = nz[0]
+            last = nz[-1]
+            p_start = first[1]
+            p_end = last[2] if last[0] == "L" else last[4]
+            add_cap(p_start[0], p_start[1], -first[-2][0], -first[-2][1])
+            add_cap(p_end[0], p_end[1], last[-1][0], last[-1][1])
+
+    if not any_pt:
+        return None
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
 def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple[float, float, float, float] | None:
     """Iterative user-unit bounding box of a settled XML node (for `transform-box: fill-box|stroke-box`)."""
     from geometry.element import _path_bounds
 
     def leaf_box(node: ET.Element) -> tuple[float, float, float, float] | None:
         tag = _strip_ns(node.tag)
+        sw = 0.0
+        cap = "butt"
+        join = "miter"
+        ml = 4.0
+        active_stroke = False
+        if include_stroke:
+            st = _trim_svg_ws(node.attrib.get("stroke") or "")
+            if st and st.lower() != "none":
+                raw_sw = node.attrib.get("stroke-width")
+                sw_v = _parse_svg_number_strict(_trim_svg_ws(raw_sw)) if raw_sw is not None else None
+                sw = 1.0 if sw_v is None else sw_v
+                if sw > 0.0:
+                    active_stroke = True
+                    raw_cap = _trim_svg_ws(node.attrib.get("stroke-linecap") or "").lower()
+                    if raw_cap in ("round", "square"):
+                        cap = raw_cap
+                    raw_join = _trim_svg_ws(node.attrib.get("stroke-linejoin") or "").lower()
+                    if raw_join in ("round", "bevel"):
+                        join = raw_join
+                    raw_ml = node.attrib.get("stroke-miterlimit")
+                    ml_v = _parse_svg_number_strict(_trim_svg_ws(raw_ml)) if raw_ml is not None else None
+                    if ml_v is not None:
+                        ml = ml_v
+
         if tag == "rect":
             x = _parse_svg_number(node.attrib.get("x")) or 0.0
             y = _parse_svg_number(node.attrib.get("y")) or 0.0
-            w = _parse_svg_number(node.attrib.get("width")) or 0.0
-            h = _parse_svg_number(node.attrib.get("height")) or 0.0
-            b = (x, y, max(0.0, w), max(0.0, h))
-        elif tag == "circle":
+            w = max(0.0, _parse_svg_number(node.attrib.get("width")) or 0.0)
+            h = max(0.0, _parse_svg_number(node.attrib.get("height")) or 0.0)
+            if active_stroke and w > 0.0 and h > 0.0:
+                half = sw * 0.5
+                return (x - half, y - half, w + sw, h + sw)
+            return (x, y, w, h)
+        if tag == "circle":
             cx = _parse_svg_number(node.attrib.get("cx")) or 0.0
             cy = _parse_svg_number(node.attrib.get("cy")) or 0.0
             r = max(0.0, _parse_svg_number(node.attrib.get("r")) or 0.0)
-            b = (cx - r, cy - r, 2.0 * r, 2.0 * r)
-        elif tag == "ellipse":
+            if active_stroke and r > 0.0:
+                half = sw * 0.5
+                return (cx - r - half, cy - r - half, 2.0 * r + sw, 2.0 * r + sw)
+            return (cx - r, cy - r, 2.0 * r, 2.0 * r)
+        if tag == "ellipse":
             cx = _parse_svg_number(node.attrib.get("cx")) or 0.0
             cy = _parse_svg_number(node.attrib.get("cy")) or 0.0
             rx = max(0.0, _parse_svg_number(node.attrib.get("rx")) or 0.0)
             ry = max(0.0, _parse_svg_number(node.attrib.get("ry")) or 0.0)
-            b = (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
-        elif tag == "line":
+            if active_stroke and rx > 0.0 and ry > 0.0:
+                half = sw * 0.5
+                return (cx - rx - half, cy - ry - half, 2.0 * rx + sw, 2.0 * ry + sw)
+            return (cx - rx, cy - ry, 2.0 * rx, 2.0 * ry)
+        if tag == "line":
             x1 = _parse_svg_number(node.attrib.get("x1")) or 0.0
             y1 = _parse_svg_number(node.attrib.get("y1")) or 0.0
             x2 = _parse_svg_number(node.attrib.get("x2")) or 0.0
             y2 = _parse_svg_number(node.attrib.get("y2")) or 0.0
-            b = (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
-        elif tag in ("polyline", "polygon"):
+            if active_stroke:
+                return _stroke_subpaths_bbox([([("L", (x1, y1), (x2, y2))], False, (x1, y1), True)], sw, cap, join, ml)
+            return (min(x1, x2), min(y1, y2), abs(x2 - x1), abs(y2 - y1))
+        if tag in ("polyline", "polygon"):
             nums = _points_numbers(node.attrib.get("points") or "")
-            if len(nums) < 2:
+            n_pts = len(nums) // 2
+            if n_pts < 1:
                 return None
-            xs = nums[0::2]
-            ys = nums[1::2]
-            n_pts = min(len(xs), len(ys))
-            min_x, max_x = min(xs[:n_pts]), max(xs[:n_pts])
-            min_y, max_y = min(ys[:n_pts]), max(ys[:n_pts])
-            b = (min_x, min_y, max_x - min_x, max_y - min_y)
-        elif tag == "path":
+            if not active_stroke:
+                xs = nums[0 : 2 * n_pts : 2]
+                ys = nums[1 : 2 * n_pts : 2]
+                min_x, max_x = min(xs), max(xs)
+                min_y, max_y = min(ys), max(ys)
+                return (min_x, min_y, max_x - min_x, max_y - min_y)
+            if n_pts < 2:
+                return None
+            pts = [(nums[2 * i], nums[2 * i + 1]) for i in range(n_pts)]
+            segs: list[tuple] = [("L", pts[i], pts[i + 1]) for i in range(n_pts - 1)]
+            closed = tag == "polygon"
+            if closed and pts[-1] != pts[0]:
+                segs.append(("L", pts[-1], pts[0]))
+            return _stroke_subpaths_bbox([(segs, closed, pts[0], True)], sw, cap, join, ml)
+        if tag == "path":
             d_str = node.attrib.get("d") or ""
             cmds = _parse_path_d(d_str)
             if not cmds:
                 return None
-            px, py, pw, ph = _path_bounds(cmds)
             inv = (1.0 / unit) if unit > 0.0 else 1.0
-            b = (px * inv, py * inv, pw * inv, ph * inv)
-        else:
-            return None
-        if include_stroke:
-            st = _trim_svg_ws(node.attrib.get("stroke") or "")
-            if st and st.lower() != "none":
-                sw = _parse_svg_number(node.attrib.get("stroke-width"))
-                sw = 1.0 if sw is None else sw
-                if sw > 0.0:
-                    half = sw * 0.5
-                    b = (b[0] - half, b[1] - half, b[2] + sw, b[3] + sw)
-        return b
+            if not active_stroke:
+                px, py, pw, ph = _path_bounds(cmds)
+                return (px * inv, py * inv, pw * inv, ph * inv)
+            subpaths: list[tuple[list[tuple], bool, tuple[float, float], bool]] = []
+            segs = []
+            anchor: tuple[float, float] | None = None
+            cur = (0.0, 0.0)
+            has_draw = False
+            for cmd in cmds:
+                if isinstance(cmd, MoveTo):
+                    if anchor is not None:
+                        subpaths.append((segs, False, anchor, has_draw))
+                    p = (cmd.x * inv, cmd.y * inv)
+                    anchor = p
+                    cur = p
+                    segs = []
+                    has_draw = False
+                elif isinstance(cmd, LineTo):
+                    if anchor is None:
+                        anchor = cur
+                    p = (cmd.x * inv, cmd.y * inv)
+                    segs.append(("L", cur, p))
+                    cur = p
+                    has_draw = True
+                elif isinstance(cmd, CurveTo):
+                    if anchor is None:
+                        anchor = cur
+                    p1 = (cmd.x1 * inv, cmd.y1 * inv)
+                    p2 = (cmd.x2 * inv, cmd.y2 * inv)
+                    p3 = (cmd.x * inv, cmd.y * inv)
+                    segs.append(("C", cur, p1, p2, p3))
+                    cur = p3
+                    has_draw = True
+                elif isinstance(cmd, QuadTo):
+                    if anchor is None:
+                        anchor = cur
+                    q1 = (cmd.x1 * inv, cmd.y1 * inv)
+                    p3 = (cmd.x * inv, cmd.y * inv)
+                    p1 = (cur[0] + (2.0 / 3.0) * (q1[0] - cur[0]), cur[1] + (2.0 / 3.0) * (q1[1] - cur[1]))
+                    p2 = (p3[0] + (2.0 / 3.0) * (q1[0] - p3[0]), p3[1] + (2.0 / 3.0) * (q1[1] - p3[1]))
+                    segs.append(("C", cur, p1, p2, p3))
+                    cur = p3
+                    has_draw = True
+                elif isinstance(cmd, ClosePath):
+                    if anchor is not None:
+                        if cur != anchor:
+                            segs.append(("L", cur, anchor))
+                        subpaths.append((segs, True, anchor, has_draw))
+                        cur = anchor
+                        segs = []
+                        anchor = None
+                        has_draw = False
+            if anchor is not None:
+                subpaths.append((segs, False, anchor, has_draw))
+            return _stroke_subpaths_bbox(subpaths, sw, cap, join, ml)
+        return None
 
     root_tag = _strip_ns(root.tag)
     if root_tag in _SETTLE_SHAPES:

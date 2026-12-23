@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-22 — `transform-box: stroke-box` uses the stroke's own outline across all three SVG readers
+
+**Affects:** Imported SVG files using `transform-box: stroke-box` (or `border-box`) on stroked `<line>`, `<polyline>`, `<polygon>`, `<path>`, zero-dimension `<rect>`/`<circle>`/`<ellipse>`, or `<g>` elements.
+
+**What changed.** Previously, `transform-box: stroke-box` expanded every shape's fill bounding box uniformly by half the stroke width (`± stroke-width / 2` on all four sides), ignoring stroke direction, `stroke-linecap`, `stroke-linejoin`, `stroke-miterlimit`, zero-length subpaths, and zero-dimension shapes. All three SVG readers (Python `jas/geometry/svg.py`, Rust `jas_dioxus/src/geometry/svg/foreign.rs`, Swift `JasSwift/Sources/Geometry/SvgForeign.swift`) now compute the bounding box of the stroke's own outline — including `butt`/`round`/`square` caps, `miter`/`round`/`bevel` joins, `stroke-miterlimit` fallback, 180° fold-backs, duplicate vertices, cubic/quadratic/arc offset bounds, zero-length subpaths, zero-dimension shapes, and inherited stroke styles inside groups — matching Chrome 159 (0 of 6,000 random drawings fail from `stroke-box`/`border-box` alone across seeds `0..3000` and `100000..103000`, down from 41 and 43). **Declared limit:** CSS `ex` lengths remain `0.5 em` (the CSS fallback permitted when font metrics are not consulted, accounting for 51 drawings in the 3,000-drawing `100000..103000` seed set), because the reference interpreter has no font file and keeping `0.5 em` guarantees identical placement across machines.
+
+**Pinned by:** `test_fixtures/svg_css/stroke_box.json` (42 twin cases read by Python `test_svg_css_stroke_box_corpus`, Rust `svg_css_stroke_box_corpus`, and Swift `svgCssStrokeBoxCorpus`).
+
 ## 2026-12-22 — non-plain text layout measures by extended grapheme cluster, not Unicode scalar (Rust and Python reference)
 
 **Affects:** Saved drawings containing multi-codepoint grapheme clusters — Indic conjuncts (`क्षि`, `हिन्दी`), ZWJ emoji (`👨‍👩‍👧`), Thai combining stacks (`น้ำ`), or decomposed accents (`é`) — in non-plain text (letter-spaced lines, multi-tspan lines, area text wrapping, centred/right-aligned lines, type on a path, or PDF glyph placement).
