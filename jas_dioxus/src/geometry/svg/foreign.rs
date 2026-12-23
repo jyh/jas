@@ -133,8 +133,7 @@ impl<'a> Numbers<'a> {
     }
 }
 
-/// A length in user units: a number, one with a unit, or a percentage of
-/// `whole`. `None` for a word (`auto`) and for a unit this cannot read.
+/// What a `calc()` is read for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CalcMode {
     Length,
@@ -433,10 +432,14 @@ pub(super) fn root_viewport_size(root_attrs: &HashMap<String, String>, root_font
     (w, h)
 }
 
+/// `length_vp` with no page known: a length in `vw` or `vh` cannot be read, so a
+/// root that is sized by them says nothing about its paper, as one in percent does.
 pub(super) fn length(s: &str, whole: f64, font: f64, root_font: f64) -> Option<f64> {
-    length_vp(s, whole, font, root_font, 300.0, 150.0, false)
+    length_vp(s, whole, font, root_font, f64::NAN, f64::NAN, false)
 }
 
+/// A length in user units: a number, one with a unit, or a percentage of
+/// `whole`. `None` for a word (`auto`) and for a unit this cannot read.
 pub(super) fn length_vp(
     s: &str,
     whole: f64,

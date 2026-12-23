@@ -2139,7 +2139,7 @@ _ACTIVE_VIEWPORT_PT: tuple[float, float] = (300.0 * _PX_TO_PT, 150.0 * _PX_TO_PT
 
 
 def _absolute_length_px(s: str) -> float | None:
-    v = _flatten_svg_length_px(s, math.nan, math.nan)
+    v = _flatten_svg_length_px(s, math.nan, math.nan, None, math.nan, math.nan)
     return v if v is not None and math.isfinite(v) else None
 
 

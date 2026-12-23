@@ -484,7 +484,7 @@ func rootViewportSize(_ root: XMLElement, _ rootFont: Double) -> (Double, Double
 /// A length in user units: a number, one with a unit, or a percentage of
 /// `whole`. `nil` for a word (`auto`) and for a unit this cannot read.
 func length(_ s: String, _ whole: Double, _ font: Double, _ rootFont: Double) -> Double? {
-    lengthVp(s, whole, font, rootFont, 300.0, 150.0, clampNonNeg: false)
+    lengthVp(s, whole, font, rootFont, .nan, .nan, clampNonNeg: false)   // no page known: `vw` cannot be read
 }
 
 func lengthVp(_ s: String, _ whole: Double, _ font: Double, _ rootFont: Double, _ rootVw: Double, _ rootVh: Double, clampNonNeg: Bool = false) -> Double? {
