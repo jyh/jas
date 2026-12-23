@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS attribute, functional, structural, sibling, namespace, and escaped selectors (every app)
+
+**Affects:** Saved SVG drawings styled with `<style>` or inline `style` using attribute selectors (`[attr]`, `=`, `~=`, `|=`, `^=`, `$=`, `*=`, `i`), functional pseudo-classes (`:not()`, `:is()`, `:where()`, `:has()`, `:lang()`, `:dir()`, `:-webkit-any()`), structural pseudo-classes (`:first-child`, `:last-child`, `:only-child`, `:first-of-type`, `:last-of-type`, `:only-of-type`, `:nth-child()` including `of S`, `:nth-last-child()`, `:nth-of-type()`, `:nth-last-of-type()`, `:empty`, `:root`, `:scope`, `:defined`), sibling combinators (`+`, `~`), `@namespace` and namespace-qualified type selectors (`svg|rect`, `*|rect`, `|rect`), or CSS backslash escapes in selector identifiers and property names.
+
+**What changed.** Those selectors and escaped property names were previously dropped, leaving elements unstyled. All three ports now decode CSS identifier/string escapes, parse `@namespace` declarations, snapshot the element tree iteratively before mutating attributes, and evaluate CSS Selectors Level 4 matching and specificity (including `:where()` zero specificity, `:is()`/`:-webkit-any()` forgiving lists, unforgiving `:not()`/`:has()` and top-level lists, multiple IDs per compound, and Chrome 159's refusal of the `[attr=val s]` flag and unclosed `(`/ `[` handling) like Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` across Python (`test_svg_css_cascade_corpus`), Rust (`svg_css_cascade_corpus`), and Swift (`svgCssCascadeCorpus`).
+
 ## 2026-12-23 — Degenerate SVG gradients: 1-stop, zero-vector/zero-radius (`pad`/`repeat`/`reflect`), and empty `objectBoundingBox` (every app)
 
 **Affects:** Saved SVG drawings filled or stroked with a standard `<linearGradient>` or `<radialGradient>` that has 0 stops, 1 stop, a zero-length vector (`x1 == x2 && y1 == y2`), a non-positive radius (`r <= 0`), a singular `gradientTransform`, or `objectBoundingBox` units on a flat shape (zero width or zero height).
