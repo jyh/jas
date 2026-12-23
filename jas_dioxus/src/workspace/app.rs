@@ -2104,3 +2104,81 @@ mod dock_scroll_gutter_tests {
         assert!(decls.contains(&("scrollbar-gutter", "stable")), "{s}");
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod app_mount_appearance_tests {
+    use super::App;
+    use crate::workspace::app_state::take_shown_appearances;
+    use dioxus::prelude::VirtualDom;
+
+    /// Row 713: mounting `App` (initial load / reload) must call
+    /// `state.show_appearance()` so the page takes the loaded layout's
+    /// appearance instead of staying on the bootstrap default.
+    #[test]
+    fn row713_app_mount_shows_saved_layout_appearance() {
+        let _ = take_shown_appearances();
+        let mut dom = VirtualDom::new(App);
+        dom.rebuild_in_place();
+        let shown = take_shown_appearances();
+        assert_eq!(
+            shown,
+            vec!["dark_gray".to_string()],
+            "App mount must call state.show_appearance()"
+        );
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod wasm_reload_appearance_tests {
+    use super::App;
+    use crate::workspace::workspace::{WorkspaceLayout, WORKSPACE_LAYOUT_NAME};
+    use dioxus::prelude::VirtualDom;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    /// Row 713: on reload, `App` runs `appearance_bootstrap_js` (which paints
+    /// the workspace default `dark_gray`) and then `state.show_appearance()`
+    /// so a saved `"Workspace"` layout with `light_gray` takes effect on the
+    /// page immediately. Removing `state.show_appearance()` from `App` leaves
+    /// the page stuck on `dark_gray` (`#3c3c3c`).
+    #[wasm_bindgen_test]
+    fn row713_web_reload_applies_saved_layout_appearance_to_page() {
+        let storage = web_sys::window()
+            .and_then(|w| w.local_storage().ok()?)
+            .expect("localStorage present in browser lane");
+        let ws_key = WorkspaceLayout::storage_key_for(WORKSPACE_LAYOUT_NAME);
+
+        let mut layout = WorkspaceLayout::named(WORKSPACE_LAYOUT_NAME);
+        layout.appearance = "light_gray".to_string();
+        let json = layout.to_json().expect("serialize layout");
+        storage.set_item(&ws_key, &json).expect("write layout");
+
+        let _ = js_sys::eval("delete window.activeAppearanceName;");
+        let mut dom = VirtualDom::new(App);
+        dom.rebuild_in_place();
+
+        let active = js_sys::eval("getActiveAppearance()")
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default();
+        let pane_bg = js_sys::eval(
+            "document.documentElement.style.getPropertyValue('--jas-pane-bg').trim()",
+        )
+        .ok()
+        .and_then(|v| v.as_string())
+        .unwrap_or_default();
+
+        let _ = storage.remove_item(&ws_key);
+        let _ = js_sys::eval("applyAppearance('dark_gray')");
+
+        assert_eq!(
+            active, "light_gray",
+            "App mount must apply the saved layout's appearance over the bootstrap default"
+        );
+        assert_eq!(
+            pane_bg, "#f0f0f0",
+            "App mount must update --jas-pane-bg to the saved layout's appearance"
+        );
+    }
+}

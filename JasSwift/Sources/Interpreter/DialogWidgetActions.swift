@@ -43,6 +43,24 @@ enum DialogWidgetActions {
         return resolved
     }
 
+    /// The dialog the view shows after an act that may have opened, closed or
+    /// changed one: the store's, `shown` keeping its place on the page. A dialog
+    /// that no store holds (none was open with it) stays as it is.
+    static func openNow(_ shown: YamlDialogState?, model m: Model?) -> YamlDialogState? {
+        guard let store = m?.stateStore else { return shown }
+        guard var now = yamlDialogStateFromStore(store) else { return nil }
+        if now.id == shown?.id { now.anchor = shown?.anchor }
+        return now
+    }
+
+    /// Close the topmost dialog, as Cancel does: a preview it drew is put back,
+    /// and a nested dialog returns to its parent, which is answered.
+    static func dismiss(_ shown: YamlDialogState?, model m: Model?) -> YamlDialogState? {
+        guard let m else { return nil }
+        run("dismiss_dialog", params: [:], model: m)
+        return openNow(shown, model: m)
+    }
+
     /// Run a dialog widget's node-level `action` with its resolved params.
     /// `dismiss_dialog` (Cancel) is the `close_dialog` effect, so a preview the
     /// dialog drew is put back (`doc.preview.restore`) as the engine's

@@ -597,6 +597,43 @@ fn eval_func(
             Value::Str(format!("{:02x}{:02x}{:02x}", r, g, b))
         }
 
+        // typed_hex: (text, web_safe) -> color | null (shared typed_hex law, row 692)
+        "typed_hex" => {
+            if args.len() != 2 {
+                return Value::Null;
+            }
+            let text_val = eval_inner(&args[0], ctx, scope, store_cb);
+            let ws_val = eval_inner(&args[1], ctx, scope, store_cb);
+            let text = match &text_val {
+                Value::Str(s) | Value::Color(s) => s.as_str(),
+                _ => return Value::Null,
+            };
+            match color_util::typed_hex(text, ws_val.to_bool()) {
+                Some((r, g, b)) => Value::color(&color_util::rgb_to_hex(r, g, b)),
+                None => Value::Null,
+            }
+        }
+
+        // trim, lower: one text -> the text without its outer whitespace
+        // (Unicode's White_Space, which is what `str::trim` takes), or with A
+        // to Z made small. A text that reads as a colour ("#abc") is a Color
+        // from the moment it enters, so it is taken too, and the answer is
+        // read again as any text is; anything else, and a wrong arity, is "".
+        "trim" | "lower" => {
+            if args.len() != 1 {
+                return Value::Str(String::new());
+            }
+            let text = match eval_inner(&args[0], ctx, scope, store_cb) {
+                Value::Str(s) | Value::Color(s) => s,
+                _ => return Value::Str(String::new()),
+            };
+            Value::from_json(&serde_json::Value::String(if name == "trim" {
+                text.trim().to_string()
+            } else {
+                text.to_ascii_lowercase()
+            }))
+        }
+
         // rgb: (r, g, b) -> color
         "rgb" => {
             if args.len() != 3 {

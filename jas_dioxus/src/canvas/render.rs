@@ -5114,3 +5114,66 @@ mod a7_knockout_pixel_tests {
         check("10k_tspan", &svg_tspan, false);
     }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Row 713 (MED-4a): web canvas turned text draws each extended grapheme
+// cluster whole (`letters(s)` at `canvas/render.rs:1330`). Reverting the loop
+// to per-char (`s.chars().zip(line_glyphs)`) detaches combining marks to the
+// right of their base letter (~86 solid pixels off in Chrome 159 vs 0 px with
+// `letters(s)`).
+// ═══════════════════════════════════════════════════════════════════════════
+#[cfg(all(test, target_arch = "wasm32"))]
+mod turned_letter_pixel_tests {
+    use super::*;
+    use crate::geometry::element::{Color, CommonProps, Fill, TextElem};
+    use std::rc::Rc;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    fn render_turned(content: &str) -> Vec<u8> {
+        let s = WebSurface::offscreen(160, 160).expect("a DOM is present in the browser lane");
+        let ctx = s.ctx().clone();
+        ctx.set_fill_style_str("#ffffff");
+        ctx.fill_rect(0.0, 0.0, 160.0, 160.0);
+        let mut doc = Document::default();
+        let mut t = TextElem::from_string(
+            40.0, 90.0, content, "sans-serif", 48.0, "normal", "normal", "none",
+            0.0, 0.0, Some(Fill::new(Color::BLACK)), None, CommonProps::default(),
+        );
+        t.rotate = "45".to_string();
+        assert!(
+            t.render_is_flat() && !crate::painter::element_render::takes_the_runs(&t),
+            "test must exercise the flat rotated-letter loop at canvas/render.rs:1330"
+        );
+        doc.layers[0].children_mut().unwrap().push(Rc::new(Element::Text(t)));
+        draw_page_layers(&ctx, TargetSize::of(&s), &doc);
+        s.read_rgba(0, 0, 160, 160).expect("in bounds")
+    }
+
+    #[wasm_bindgen_test]
+    fn row713_web_canvas_turns_a_multi_scalar_letter_whole() {
+        let nfc = render_turned("\u{00e9}");
+        let nfd = render_turned("e\u{0301}");
+        let ink = nfc.chunks_exact(4).filter(|p| p[0] < 128).count();
+        assert!(ink >= 50, "expected real drawn text ink on offscreen canvas, got {ink} dark px");
+        let mut diff_px = 0usize;
+        let mut max_d = 0i32;
+        for (a, b) in nfc.chunks_exact(4).zip(nfd.chunks_exact(4)) {
+            let d = (a[0] as i32 - b[0] as i32)
+                .abs()
+                .max((a[1] as i32 - b[1] as i32).abs())
+                .max((a[2] as i32 - b[2] as i32).abs());
+            if d > 20 {
+                diff_px += 1;
+            }
+            if d > max_d {
+                max_d = d;
+            }
+        }
+        assert!(
+            diff_px <= 10,
+            "rotated NFD 'e\\u{{0301}}' must match rotated NFC '\\u{{00e9}}' (got {diff_px} differing px, max channel diff {max_d})"
+        );
+    }
+}

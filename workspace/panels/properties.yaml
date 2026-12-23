@@ -216,13 +216,15 @@ content:
           style: { width: 14, font_size: 10, color: "{{theme.colors.text}}" }
         - id: prop_rotation_input
           type: number_input
-          suffix: "°"
           summary: "Selection rotation"
           description: "Rotation angle of the first selected element, in degrees. Editing rotates about the bbox center; a multi-selection rotates rigidly as a group by the delta."
           style: { flex: 1 }
           bind:
             disabled: "active_document.selection_count == 0"
             value: "panel.prop_rotation"
+        - type: text
+          content: "°"
+          style: { width: 12, font_size: 10, color: "{{theme.colors.text}}" }
 
     # ── Shear ───────────────────────────────────────────────
     # Horizontal shear (skew) angle of the FIRST selected element, decomposed
@@ -238,13 +240,15 @@ content:
           style: { width: 14, font_size: 10, color: "{{theme.colors.text}}" }
         - id: prop_shear_input
           type: number_input
-          suffix: "°"
           summary: "Selection shear"
           description: "Horizontal shear (skew) angle of the first selected element, in degrees. Editing shears about the bbox center; a multi-selection shears as a group by the delta."
           style: { flex: 1 }
           bind:
             disabled: "active_document.selection_count == 0"
             value: "panel.prop_shear"
+        - type: text
+          content: "°"
+          style: { width: 12, font_size: 10, color: "{{theme.colors.text}}" }
 
     # ── Opacity ─────────────────────────────────────────────
     - type: container
@@ -258,13 +262,15 @@ content:
           type: number_input
           min: 0
           max: 100
-          suffix: "%"
           summary: "Selection opacity"
           description: "Opacity of the first selected element, 0-100 percent. Editing sets opacity on every selected element."
           style: { flex: 1 }
           bind:
             disabled: "active_document.selection_count == 0"
             value: "panel.prop_opacity"
+        - type: text
+          content: "%"
+          style: { width: 12, font_size: 10, color: "{{theme.colors.text}}" }
 
     # ── Blend mode ──────────────────────────────────────────
     - type: container

@@ -211,11 +211,10 @@ class TestOpacityPanel:
         assert self._find_by_id(panel, "op_controls_row") is not None
 
     def test_controls_row_has_mode_input_disclosure(self, panel):
-        row = self._find_by_id(panel, "op_controls_row")
-        ids = [ch.get("id") for ch in row.get("children", []) if isinstance(ch, dict)]
-        assert "op_mode" in ids
-        assert "op_opacity" in ids
-        assert "op_disclosure" in ids
+        controls = self._find_by_id(panel, "op_controls_row")["children"]
+        assert [ch.get("id") for ch in controls] == ["op_mode", "op_opacity_row"]
+        row = [ch.get("id") or ch.get("content") for ch in controls[1]["children"]]
+        assert row == ["Opacity:", "op_opacity", "%", "op_disclosure"]
 
     def test_mode_dropdown_binds_panel_blend_mode(self, panel):
         mode_el = self._find_by_id(panel, "op_mode")

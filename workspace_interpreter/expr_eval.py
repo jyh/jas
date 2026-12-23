@@ -285,6 +285,14 @@ def _apply_closure(closure: Value, args: list[Value], caller_ctx: dict) -> Value
     return eval_node(body, call_ctx)
 
 
+# Unicode's White_Space property, whole. `str.strip()` alone would take
+# U+001C to U+001F as well, which Rust's `trim` and Swift's leave.
+_WHITE_SPACE = (
+    "\t\n\v\f\r \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
 _COLOR_DECOMPOSE = {
     "hsb_h": lambda r, g, b: color_util.rgb_to_hsb(r, g, b)[0],
     "hsb_s": lambda r, g, b: color_util.rgb_to_hsb(r, g, b)[1],
@@ -341,6 +349,36 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
         c = _color_arg(arg)
         r, g, b = color_util.parse_hex(c)
         return Value.string(f"{r:02x}{g:02x}{b:02x}")
+
+    # typed_hex: (text, web_safe) → color | null (shared typed_hex law, row 692)
+    if name == "typed_hex":
+        if len(node.args) != 2:
+            return Value.null()
+        text_val = eval_node(node.args[0], ctx)
+        ws_val = eval_node(node.args[1], ctx)
+        if text_val.type not in (ValueType.STRING, ValueType.COLOR):
+            return Value.null()
+        rgb = color_util.typed_hex(str(text_val.value), ws_val.to_bool())
+        if rgb is None:
+            return Value.null()
+        return Value.color(color_util.rgb_to_hex(*rgb))
+
+    # trim, lower: one text → the text without its outer whitespace, or with
+    # A to Z made small. A text that reads as a colour ("#abc") is a COLOR from
+    # the moment it enters, so it is taken too, and the answer is read again as
+    # any text is; anything else, and a wrong arity, is "".
+    if name in ("trim", "lower"):
+        if len(node.args) != 1:
+            return Value.string("")
+        arg = eval_node(node.args[0], ctx)
+        if arg.type not in (ValueType.STRING, ValueType.COLOR):
+            return Value.string("")
+        text = arg.to_string()
+        if name == "trim":
+            return Value.from_python(text.strip(_WHITE_SPACE))
+        return Value.from_python(
+            "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in text)
+        )
 
     # rgb: (r, g, b) → color
     if name == "rgb":

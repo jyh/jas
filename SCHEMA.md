@@ -1459,6 +1459,36 @@ button and `bind.visible` on warning text elements:
     disabled: 'dialog.name == "" or dialog.name == "Workspace"'
 ```
 
+### Keys While a Dialog Is Open
+
+While a dialog is open the keyboard is the dialog's. No shortcut of the app
+acts, no tool is told of a key, and nothing on the canvas or in a panel
+behind the dialog changes: Delete does not delete the selection, and Ctrl+Z
+does not undo. Three things are left:
+
+- **Escape** closes the topmost dialog, as its Cancel button does
+  (`dismiss_dialog`): a nested dialog returns to its parent.
+- **Enter** presses the dialog's DEFAULT button: the one button of its
+  `content` with `variant: primary`. It first enters the word being typed, as
+  leaving the box would, and then asks `bind.disabled`; a disabled default
+  button is not pressed, and the dialog stays as it is. A focused control
+  that has a use of its own for Enter (another button, a menu, a text box of
+  several lines) keeps it. A non-modal flyout has no default button.
+- **Every other key** goes to the focused control of the dialog: a word being
+  typed, the Edit chords inside a text box.
+- **Tab** goes round inside the dialog: past its last control comes its first,
+  and with Shift before the first comes the last. From the dialog's own box,
+  which has the focus when the dialog opens, Tab goes to the first control and
+  Shift+Tab to the last. Nothing behind the dialog is ever focused on the way.
+
+A key with a modifier is neither Escape nor Enter, a key repeated because it
+is held presses nothing (the Enter that opened the dialog must not also
+accept it), and a key that an input method is using to compose a letter is
+that method's. When a dialog opens, the focus moves into it; when the last
+one closes, it returns to the main workspace. Every modal dialog declares
+exactly one `variant: primary` button, with an `id`. The answers are pinned by
+`test_fixtures/dialog_keys/dialog_key_answers.json`.
+
 ### Non-Modal Dialogs (Tool Alternates)
 
 Dialogs with `modal: false` are flyout menus (e.g., toolbar tool
@@ -1765,6 +1795,7 @@ function names are an evaluation error (return `null`).
 | `hsb`     | `h, s, b`           | Construct from HSB (h:0–359, s/b:0–100) |
 | `cmyk`    | `c, m, y, k` (0–100) | Construct from CMYK: each channel is clamped to 0–100 first, then `r = round((1 − c)(1 − k)·255)` and likewise for g (m) and b (y); a non-number channel reads 0; `null` unless exactly four arguments |
 | `grayscale` | `k` (0–100)       | A grey of `k` % black, `v = round((1 − k/100)·255)` on all three channels; `k` is clamped to 0–100 and a non-number reads 0; `null` unless exactly one argument |
+| `typed_hex` | `text, web_safe` | The color a person's word in a hex box names: six hex digits, spaces round them and one `#` before them allowed; `null` for any other word, so a setter keeps the color it had. With `web_safe` true each channel is the nearest multiple of 51. Vectors: `test_fixtures/algorithms/typed_hex.json`. |
 
 **Color transformation functions** — take a single `color` argument,
 return `color`:
@@ -1851,6 +1882,13 @@ the anchor is a string and the size a number.
 |---|---|
 | `anchor_offset_x(anchor, width)` | `0` for a `*_left` anchor, `width / 2` for `top_center`, `center` or `bottom_center`, `width` for a `*_right` anchor; `0` for any other string |
 | `anchor_offset_y(anchor, height)` | `0` for a `top_*` anchor, `height / 2` for `middle_left`, `center` or `middle_right`, `height` for a `bottom_*` anchor; `0` for any other string |
+
+**String functions** — take one text and return it changed. A text that reads as a colour (`"#abc"`) is a `color` value here, as everywhere in the language, so these take a `color` too, and the answer is read again as any text is: `trim(" #ff0000 ")` is a colour. Any other type, and a wrong arity, gives the empty string `""`.
+
+| Function | Description |
+|---|---|
+| `trim(s)` | `s` without the whitespace at its two ends. Whitespace is Unicode's `White_Space` property (25 characters: tab to carriage return, space, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F, U+3000), taken by the character. |
+| `lower(s)` | `s` with its ASCII letters `A` to `Z` made small; every other character stays. |
 
 Every function above is pinned across all five interpreters by the conformance
 corpus (`workspace/tests/expressions.yaml`; see "Expression Conformance Tests"

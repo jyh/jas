@@ -113,7 +113,7 @@ swatch_options:
     hex:
       type: string
       get: "hex(color)"
-      set: "fun v -> color <- '#' + v"
+      set: "fun v -> let c = typed_hex(v, false) in color <- (if c != null then c else color)"
     preview:
       type: bool
       default: true

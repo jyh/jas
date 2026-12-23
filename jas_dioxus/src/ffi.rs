@@ -1926,6 +1926,41 @@ impl Named {
     }
 }
 
+/// A key with a dialog open (SCHEMA.md, "Keys While a Dialog Is Open"; row 733):
+/// Escape dismisses it, Enter clicks its default button, and any other key is
+/// refused `DialogOpen` and reaches nothing. NOT `KeyUnhandled`: on that the
+/// shell runs the menu item a chord names. The shell sends the word being typed
+/// before the Enter, and no Enter that its focused control has a use for.
+///
+/// # Safety
+/// As [`jas_dispatch_action`].
+unsafe fn dispatch_dialog_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, id: &str,
+                              store_ctx: &serde_json::Value, chord: &crate::workspace::resolve_key::KeyChord,
+                              repeat: bool) -> JasBytes {
+    use crate::workspace::resolve_key::{dialog_key, DialogKey};
+    let Some(spec) = ws.dialog(id) else {
+        set_panel_event_error(engine, "MissingTarget", id);
+        return JasBytes::empty();
+    };
+    match dialog_key(spec, chord, repeat, false, &dialog_ctx(engine, store_ctx)) {
+        DialogKey::Press(widget) => {
+            let ev = serde_json::json!({"widget": widget, "event": "click"}).to_string();
+            unsafe { jas_dialog_event(e, ev.as_ptr(), ev.len()) }
+        }
+        DialogKey::Dismiss => {
+            unsafe { jas_dialog_dismiss(e) };
+            *engine.last_error.borrow_mut() = None;
+            // A preview the dialog showed is taken back, so the shell repaints.
+            let reply = act_reply(engine, &serde_json::json!([]), true, Named::default());
+            JasBytes::from_string(serde_json::to_string(&reply).unwrap_or_default())
+        }
+        DialogKey::Nothing => {
+            set_panel_event_error(engine, "DialogOpen", id);
+            JasBytes::empty()
+        }
+    }
+}
+
 /// A KEY by [`jas_dispatch_action`]: `{"key": <name>, "mods": {"shift": b,
 /// "alt": b, "ctrl": b}}` (flask STATUS § 310, jas § 311). `<name>` is
 /// `Delete`, `Backspace`, `Enter`, `Escape` or one character; anything else is
@@ -1955,6 +1990,14 @@ unsafe fn dispatch_key(e: *mut JasEngine, engine: &JasEngine, ws: &Workspace, na
         return JasBytes::empty();
     }
     let flag = |k: &str| mods.and_then(|m| m.get(k)).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let open = {
+        let store = engine.store.borrow();
+        store.dialog_id().map(|id| (id.to_string(), store.eval_context()))
+    };
+    if let Some((id, store_ctx)) = open {
+        let chord = crate::workspace::resolve_key::KeyChord::new(name, flag("ctrl"), flag("shift"), flag("alt"), false);
+        return unsafe { dispatch_dialog_key(e, engine, ws, &id, &store_ctx, &chord, flag("repeat")) };
+    }
     let mask = if flag("shift") { MOD_SHIFT } else { 0 }
         | if flag("alt") { MOD_ALT } else { 0 }
         | if flag("ctrl") { MOD_CMD } else { 0 };
@@ -8522,6 +8565,43 @@ mod tests {
             assert!(!reply.contains("abc"), "{tool}: the old letters are gone: {reply}");
             unsafe { jas_engine_free(e) };
         }
+    }
+
+    /// Row 733: with a dialog open the keys are the dialog's, and nothing behind
+    /// it is told of one.
+    #[test]
+    fn a_key_with_a_dialog_open_is_the_dialogs() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = engine_on("rect_with_stroke.svg");
+        let open = |id: &str| {
+            let effect = serde_json::json!({"action": "open_document_setup", "params": {}}).to_string();
+            let _ = dispatch(e, &effect);
+            assert_eq!(engine_of(e).store.borrow().dialog_id(), Some(id), "CONTROL: it opened");
+        };
+        let _ = dispatch(e, r#"{"action":"select_all","params":{}}"#);
+        let _ = dispatch(e, r#"{"key":"ArrowRight"}"#);
+        let before = doc_json(e);
+        open("document_setup");
+        for key in [r#"{"key":"Delete"}"#, r#"{"key":"Backspace"}"#, r#"{"key":"ArrowLeft"}"#, r#"{"key":"v"}"#,
+                    r#"{"key":"z","mods":{"ctrl":true}}"#, r#"{"key":"c","mods":{"ctrl":true}}"#,
+                    r#"{"key":"Enter","mods":{"repeat":true}}"#, r#"{"key":"Enter","mods":{"shift":true}}"#] {
+            let (reply, err) = dispatch(e, key);
+            assert_eq!(reply, "", "{key}");
+            assert!(err.contains("DialogOpen"), "{key}: {err}");
+            assert_eq!(doc_json(e), before, "{key} reached the drawing");
+            assert_eq!(engine_of(e).store.borrow().dialog_id(), Some("document_setup"), "{key}");
+        }
+        for key in ["Escape", "Enter"] {
+            let (reply, err) = dispatch(e, &serde_json::json!({"key": key}).to_string());
+            let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_else(|_| panic!("{key}: {reply} {err}"));
+            assert_eq!(v["dialog"], serde_json::Value::Null, "{key} closed it: {reply}");
+            assert_eq!(engine_of(e).store.borrow().dialog_id(), None, "{key}");
+            if key == "Escape" { open("document_setup"); }
+        }
+        let (reply, err) = dispatch(e, r#"{"key":"Delete"}"#);
+        assert!(reply.contains("doc_changed"), "CONTROL: with none open the key is the drawing's: {reply} {err}");
+        assert_ne!(doc_json(e), before);
+        unsafe { jas_engine_free(e) };
     }
 
     #[test]

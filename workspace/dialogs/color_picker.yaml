@@ -83,11 +83,11 @@ color_picker:
       type: number
       get: "cmyk_k(color)"
       set: "fun v -> color <- cmyk(cmyk_c(color), cmyk_m(color), cmyk_y(color), v)"
-    # Hex — derived from color, setter parses hex to color
+    # Hex — derived from color, setter validates via shared typed_hex (row 692)
     hex:
       type: string
       get: "hex(color)"
-      set: "fun v -> color <- \"#\" + v"
+      set: "fun v -> let c = typed_hex(v, web_only) in color <- (if c != null then c else color)"
   init:
     color: 'if param.color != null then param.color else if param.target == "fill" then state.fill_color else state.stroke_color'
   content:

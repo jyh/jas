@@ -468,6 +468,7 @@ pub fn workspace_facts_open(model: &Model, open: bool) -> Value {
     serde_json::json!({
         "active_layout_name": "",
         "has_saved_layout": false,
+        "saved_layouts": [],
         "open_documents": documents,
     })
 }

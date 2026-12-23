@@ -105,13 +105,13 @@ fn path_of(v: &Value) -> Vec<i64> {
 /// strings (`enabled_when`, `disabled`, a `style` value) and prose
 /// (`description`), and a shell that received those would be handed something
 /// to evaluate or would show a paragraph where a label belongs. Measured on the
-/// compiled workspace (W2-5a): the first eight are the display strings panel
+/// compiled workspace (W2-5a): the first seven are the display strings panel
 /// widgets carry. `orientation` joined 2026-10-15: a separator's declared
 /// direction, which a shell otherwise guessed from its rect's shape. `preview`
 /// joined 2026-12-22 (row 664): what an Opacity preview tile shows, `content`
 /// or `mask`.
-pub const STATIC_KEYS: [&str; 10] = [
-    "content", "label", "summary", "icon", "name", "unit", "suffix",
+pub const STATIC_KEYS: [&str; 9] = [
+    "content", "label", "summary", "icon", "name", "unit",
     "placeholder", "orientation", "preview",
 ];
 
@@ -2209,7 +2209,7 @@ mod tests {
         let panel = json!({"content": {"type": "col", "children": [
             {"type": "icon_button", "id": "b", "icon": "zz_icon", "summary": "Hint {{panel.a}}",
              "description": "prose", "enabled_when": "panel.a", "disabled": "panel.a",
-             "label": "Go", "unit": "pt", "suffix": "%", "placeholder": "type",
+             "label": "Go", "unit": "pt", "placeholder": "type",
              "style": {"size": 20}},
             {"type": "text", "id": "t", "content": "{{panel.a}}"},
             {"type": "icon", "id": "i", "name": "zz_icon"},
@@ -2220,7 +2220,7 @@ mod tests {
         let l = &plan["leaves"];
         assert_eq!(
             l[0]["static"],
-            json!({"icon": "zz_icon", "label": "Go", "unit": "pt", "suffix": "%", "placeholder": "type"}),
+            json!({"icon": "zz_icon", "label": "Go", "unit": "pt", "placeholder": "type"}),
             "{plan}"
         );
         assert_eq!(l[1]["static"], json!({}), "{plan}");

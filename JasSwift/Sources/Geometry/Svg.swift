@@ -693,7 +693,7 @@ private func tspanSvg(_ t: Tspan, around body: String) -> String {
 /// A standard `<linearGradient>` / `<radialGradient>` read from the file
 /// (I1b-2): its geometry attributes as written, and its stops resolved.
 /// Mirrors Rust's `StdGradientDef`.
-private struct StdGradientDef {
+struct StdGradientDef {
     let radial: Bool
     let userSpace: Bool
     let attrs: [String: String]
@@ -734,7 +734,7 @@ private func resolveStopColor(_ raw: String?, _ current: (Color, Double)?) -> (C
     return (.black, 1)
 }
 
-private func collectStdGradients(
+func collectStdGradients(
     _ root: XMLElement,
     inheritedColor: (Color, Double)? = nil,
     into out: inout [String: StdGradientDef]
@@ -775,7 +775,7 @@ private func collectStdGradients(
 
 /// The gradient attributes an `href` passes down (SVG 1.1 §13.2.2–3).
 /// Mirrors Rust's `STD_GRADIENT_INHERITED`.
-private let stdGradientInherited = [
+let stdGradientInherited = [
     "x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy",
     "gradientUnits", "gradientTransform", "spreadMethod",
 ]
@@ -785,7 +785,7 @@ private let stdGradientInherited = [
 /// referenced gradient when a gradient has none; each inheritable attribute
 /// it does not set comes from the nearest one that does; a cycle or a missing
 /// target ends the walk. Mirrors Rust's `resolve_std_gradient_hrefs`.
-private func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
+func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     func hrefOf(_ d: StdGradientDef) -> String? {
         (d.attrs["href"] ?? d.attrs["xlink:href"]).map {
             var s = $0.trimmingCharacters(in: .whitespaces)
@@ -2212,7 +2212,9 @@ func svgNamedColor(_ name: String) -> Color? {
 }
 
 /// Split an SVG comma-or-whitespace separated token list (`stroke-dasharray`),
-/// refusing leading, trailing, or consecutive commas. Mirrors Rust `split_comma_wsp`.
+/// Split an SVG comma-or-whitespace separated token list (`stroke-dasharray`),
+/// refusing leading, trailing, or consecutive commas, while keeping parenthesized
+/// expressions like `calc(10px + 5px)` intact. Mirrors Rust `split_comma_wsp`.
 func splitCommaWsp(_ raw: String) -> [String]? {
     // By bytes: "\r\n" is one Character here, and would be read as part of a word.
     let bytes = Array(trimSvgWs(raw).utf8)
@@ -2221,8 +2223,19 @@ func splitCommaWsp(_ raw: String) -> [String]? {
     var i = 0
     while i < bytes.count {
         let start = i
-        while i < bytes.count && bytes[i] != 44 && !isWs(bytes[i]) { i += 1 }
-        if i == start { return nil }
+        var depth = 0
+        while i < bytes.count {
+            if bytes[i] == 40 {
+                depth += 1
+            } else if bytes[i] == 41 {
+                if depth == 0 { return nil }
+                depth -= 1
+            } else if depth == 0 && (bytes[i] == 44 || isWs(bytes[i])) {
+                break
+            }
+            i += 1
+        }
+        if depth != 0 || i == start { return nil }
         out.append(String(decoding: bytes[start..<i], as: UTF8.self))
         while i < bytes.count && isWs(bytes[i]) { i += 1 }
         if i < bytes.count && bytes[i] == 44 {
@@ -4334,6 +4347,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     struct FlatNode {
         let elem: XMLElement
         let local: String
+        let parent: Int?
         var elemChildren: [Int]
         var rawChildren: [RawChild]
         let depth: Int
@@ -4372,6 +4386,8 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             _ node: FlatNode,
             _ nodes: [FlatNode],
             _ rootFont: Double,
+            _ rootVw: Double,
+            _ rootVh: Double,
             _ outcome: inout FlattenOutcome
         ) -> UndoOpened {
             let elem = node.elem
@@ -4391,7 +4407,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             for attr in flattenInheritedAttrs {
                 if let raw = flattenAttrOrStyle(elem, styleMap, attr)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !raw.isEmpty && raw.lowercased() != "inherit" {
-                    inherited[attr, default: []].append(carriedLength(attr, raw, node.font, rootFont))
+                    inherited[attr, default: []].append(carriedLength(attr, raw, node.font, rootFont, rootVw, rootVh))
                     pushedAttrs.append(attr)
                 }
             }
@@ -4465,10 +4481,10 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             clipPath = undo.prevClipPath
         }
 
-        func applyTo(_ elem: XMLElement, _ font: Double, _ rootFont: Double, _ outcome: inout FlattenOutcome) {
+        func applyTo(_ elem: XMLElement, _ font: Double, _ rootFont: Double, _ rootVw: Double, _ rootVh: Double, _ outcome: inout FlattenOutcome) {
             guard !isEmpty else { return }
             if !(inherited["font-size"] ?? []).isEmpty, let own = elem.said("font-size") {
-                elem.say("font-size", carriedLength("font-size", own, font, rootFont))
+                elem.say("font-size", carriedLength("font-size", own, font, rootFont, rootVw, rootVh))
             }
             let hadOwnTf = !(elem.said("transform")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             if !transforms.isEmpty {
@@ -4528,11 +4544,13 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
     // 1. Extract pre-order flat arena and detach children so re-parenting is O(N).
     openFont(root)
-    let rootFont = ownSize(root, 16, 16)
+    let initVp = rootViewportSize(root, 16.0)
+    let rootFont = ownSize(root, 16, 16, initVp.0, initVp.1)
+    let (rootVw, rootVh) = rootViewportSize(root, rootFont)
     let rootVp: (Double, Double) = {
         if let vb = viewBox(root) { return (vb[2], vb[3]) }
-        let w = root.said("width").flatMap { length($0, 300, rootFont, rootFont) } ?? 300
-        let h = root.said("height").flatMap { length($0, 150, rootFont, rootFont) } ?? 150
+        let w = root.said("width").flatMap { lengthVp($0, 300, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 300
+        let h = root.said("height").flatMap { lengthVp($0, 150, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 150
         return (w, h)
     }()
     var nodes: [FlatNode] = []
@@ -4555,14 +4573,14 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         var font = outerFont
         if depth > 0 {
             openFont(elem)
-            font = ownSize(elem, local == "defs" || local == "symbol" ? .nan : outerFont, rootFont)
+            font = ownSize(elem, local == "defs" || local == "symbol" ? .nan : outerFont, rootFont, rootVw, rootVh)
         }
         let svgVpTf: String?
         let childVpW: Double
         let childVpH: Double
         let svgClips: Bool
         if local == "svg" && depth > 0 {
-            let vp = innerSvgViewport(elem, parentW: vpW, parentH: vpH, font: font.isFinite ? font : rootFont, rootFont: rootFont)
+            let vp = innerSvgViewport(elem, parentW: vpW, parentH: vpH, font: font.isFinite ? font : rootFont, rootFont: rootFont, rootVw: rootVw, rootVh: rootVh)
             svgVpTf = vp.tf
             childVpW = vp.childW
             childVpH = vp.childH
@@ -4576,12 +4594,14 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
         let isTier1 = isContainer && isTier1ContainerAttrs(local, elem)
         let hasClass = !(elem.said("class")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let svgNeedsUseFont = local == "svg" && depth > 0 && !font.isFinite
         let hasProtected = isContainer && (
             flattenNonNoneProp(elem, styleMap, "clip-path") != nil
                 || flattenNonNoneProp(elem, styleMap, "mask") != nil
                 || flattenNonNoneProp(elem, styleMap, "filter") != nil
                 || hasClass
                 || svgClips
+                || svgNeedsUseFont
         )
 
         if local == "use" {
@@ -4619,6 +4639,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         nodes.append(FlatNode(
             elem: elem,
             local: local,
+            parent: parentIdx,
             elemChildren: [],
             rawChildren: rawSlots,
             depth: depth,
@@ -4733,7 +4754,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             case .enter(let idx):
                 let isRoot = idx == startIdx
                 if !isRoot && nodes[idx].open {
-                    let undo = carry.pushOpened(nodes[idx], nodes, rootFont, &outcome)
+                    let undo = carry.pushOpened(nodes[idx], nodes, rootFont, rootVw, rootVh, &outcome)
                     work.append(.exitOpened(undo))
                     for rc in nodes[idx].rawChildren.reversed() {
                         if case .elem(let c) = rc {
@@ -4743,7 +4764,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
                 } else {
                     if budget <= 0 { return nil }
                     budget -= 1
-                    let forceG = isRoot && startIdx > 0 && nodes[idx].isContainer
+                    let forceG = isRoot && startIdx > 0 && nodes[idx].open
                     let node = clone ? shallowCopyElement(nodes[idx].elem, forceGroupTag: forceG) : nodes[idx].elem
                     if forceG {
                         if !clone { node.name = "g" }
@@ -4757,7 +4778,7 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
                             node.removeAttribute(forName: "id")
                         }
                         if !flattenNonVisualTags.contains(nodes[idx].local) {
-                            carry.applyTo(node, nodes[idx].font, rootFont, &outcome)
+                            carry.applyTo(node, nodes[idx].font, rootFont, rootVw, rootVh, &outcome)
                         }
                     }
                     let prevCarry = carry
@@ -4791,13 +4812,16 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         return nil
     }
 
-    // 5. Stash opened containers whose id is referenced by any <use>.
+    // 5. Stash opened containers — and kept nodes whose immediate parent is
+    //    opened (so step 6 will apply ancestor carry onto the live copy) —
+    //    whenever their id is referenced by any <use> (Row 724).
     var stashedDefs: [XMLElement] = []
     var cloneBudget = flattenUseCloneLimit
     var dummyOutcome = FlattenOutcome()
     if !useTargets.isEmpty {
         for i in 1..<n {
-            if nodes[i].open, let id = nodes[i].elem.said("id"), useTargets.contains(id) {
+            let parentOpen = nodes[i].parent.map { nodes[$0].open } ?? false
+            if (nodes[i].open || parentOpen), let id = nodes[i].elem.said("id"), useTargets.contains(id) {
                 if let cloned = buildSubtree(startIdx: i, clone: true, stripDescendantIds: true, budget: &cloneBudget, outcome: &dummyOutcome) {
                     stashedDefs.append(cloned)
                 }
@@ -4810,10 +4834,11 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     var liveBudget = n + 1
     _ = buildSubtree(startIdx: 0, clone: false, stripDescendantIds: false, budget: &liveBudget, outcome: &outcome)
 
-    // 7. Attach stashed <use> targets to root <defs> at depth 2.
+    // 7. Attach stashed <use> targets to a <defs> at index 0 so `openUses`
+    //    resolves them before any mutated live element carrying the same id.
     if !stashedDefs.isEmpty {
-        if let defs = (root.children ?? []).compactMap({ $0 as? XMLElement }).first(where: { $0.tag == "defs" }) {
-            for s in stashedDefs { defs.addChild(s) }
+        if let first = (root.children ?? []).compactMap({ $0 as? XMLElement }).first, first.tag == "defs" {
+            for s in stashedDefs { first.addChild(s) }
         } else {
             let defs = XMLElement(name: "defs")
             for s in stashedDefs { defs.addChild(s) }
@@ -4986,10 +5011,24 @@ private func parseCssPathD(_ raw: String) -> String? {
     return readPathD(path).whole ? path : nil
 }
 
-/// Validate a CSS geometry length (number with optional unit directly attached).
-/// Mirrors Rust `is_valid_css_geometry_length`.
-private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool) -> Bool {
+/// Validate a CSS geometry length (number with optional unit directly attached,
+/// or a valid `calc(...)` expression). Mirrors Rust `is_valid_css_geometry_length`.
+private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool, calcAllowUnitless: Bool = true) -> Bool {
     let s = trimSvgWs(raw)
+    if isCssCalc(s) {
+        return evalCssCalc(
+            s,
+            mode: .length,
+            whole: 100.0,
+            font: 16.0,
+            rootFont: 16.0,
+            rootVw: 100.0,
+            rootVh: 100.0,
+            allowUnitless: calcAllowUnitless,
+            allowPct: true,
+            pctAsNumber: false
+        ) != nil
+    }
     let bytes = Array(s.utf8)
     var i = 0
     if i < bytes.count && (bytes[i] == 43 || bytes[i] == 45) { i += 1 }
@@ -5015,7 +5054,7 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool) -> Bool 
     if nonNegative && v < 0.0 { return false }
     let unit = String(decoding: bytes[i..<bytes.count], as: UTF8.self).lowercased()
     switch unit {
-    case "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%":
+    case "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "%":
         return true
     default:
         return false
@@ -5024,19 +5063,24 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool) -> Bool 
 
 /// Validate and normalize one CSS geometry property value for `node`.
 /// Mirrors Rust `resolve_css_geometry_value`.
-private func resolveCssGeometryValue(_ prop: String, _ raw: String) -> String? {
+private func resolveCssGeometryValue(_ prop: String, _ raw: String, _ parentGeom: [String: String]) -> String? {
     let s = trimSvgWs(raw)
-    // None of the ten is handed down, so `unset` and `revert` are the first value
-    // too. `inherit` asks for the parent's and is not read.
-    if ["initial", "unset", "revert"].contains(s.lowercased()) {
+    let low = s.lowercased()
+    if low == "inherit" {
+        if let inherited = parentGeom[prop] { return inherited }
+        return prop == "d" ? "" : ["x", "y", "cx", "cy", "r"].contains(prop) ? "0" : "auto"
+    }
+    // None of the ten is handed down, so `unset` and `revert` are the initial value too.
+    if ["initial", "unset", "revert"].contains(low) {
         return prop == "d" ? "" : ["x", "y", "cx", "cy", "r"].contains(prop) ? "0" : "auto"
     }
     if prop == "d" { return parseCssPathD(s) }
-    if (prop == "width" || prop == "height" || prop == "rx" || prop == "ry") && s.lowercased() == "auto" {
+    if (prop == "width" || prop == "height" || prop == "rx" || prop == "ry") && low == "auto" {
         return "auto"
     }
     let nonNegative = (prop == "width" || prop == "height" || prop == "r" || prop == "rx" || prop == "ry")
-    return isValidCssGeometryLength(s, nonNegative: nonNegative) ? s : nil
+    let calcAllowUnitless = !(prop == "width" || prop == "height")
+    return isValidCssGeometryLength(s, nonNegative: nonNegative, calcAllowUnitless: calcAllowUnitless) ? s : nil
 }
 
 private struct CssDecl {
@@ -5055,16 +5099,18 @@ private struct CssRule {
     let order: Int
 }
 
-/// What an element must be: `g.a#b`. `*` asks nothing.
+/// What an element must be: `g.a#b`, `:root`. `*` asks nothing.
 private struct CssStep {
     var tag: String?
     var id: String?
     var classes: [String] = []
+    /// `:root` pseudo-class: matches only the document root element (`above.isEmpty`).
+    var isRoot = false
     /// DIRECTLY inside the step before it (`>`), not anywhere inside.
     var child = false
 
-    func isMet(by e: CssElement) -> Bool {
-        (tag == nil || tag == e.tag) && (id == nil || id == e.id) && classes.allSatisfy(e.classes.contains)
+    func isMet(by e: CssElement, isRootElem: Bool) -> Bool {
+        (!isRoot || isRootElem) && (tag == nil || tag == e.tag) && (id == nil || id == e.id) && classes.allSatisfy(e.classes.contains)
     }
 }
 
@@ -5079,7 +5125,7 @@ private struct CssElement {
 /// first. Mirrors Rust `css_selects`.
 private func cssSelects(_ steps: ArraySlice<CssStep>, _ e: CssElement, _ above: ArraySlice<CssElement>) -> Bool {
     guard let last = steps.last else { return true }
-    if !last.isMet(by: e) { return false }
+    if !last.isMet(by: e, isRootElem: above.isEmpty) { return false }
     let rest = steps.dropLast()
     if rest.isEmpty { return true }
     let candidates = last.child ? above.suffix(1) : above
@@ -5269,17 +5315,21 @@ private func parseSelector(_ sel: Substring) -> (steps: [CssStep], weight: Int)?
             step.tag = tag
             weight += 1
         }
-        while let mark = rest.first, mark == "." || mark == "#" {
+        while let mark = rest.first, mark == "." || mark == "#" || mark == ":" {
             rest = rest.dropFirst()
             guard let n = name() else { return nil }
             if mark == "." {
                 step.classes.append(n)
                 weight += 1_000
-            } else {
+            } else if mark == "#" {
                 // No element has two ids.
                 if let other = step.id, other != n { return nil }
                 step.id = n
                 weight += 1_000_000
+            } else {
+                guard n.lowercased() == "root" else { return nil }
+                step.isRoot = true
+                weight += 1_000
             }
         }
         if rest.startIndex == start { return nil }
@@ -5821,19 +5871,27 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
         case enter(XMLElement)
         case exit(Bool)
     }
+    var (rootVw, rootVh) = rootViewportSize(root, 16.0)
+    var rootFont = 16.0
     var above: [CssElement] = []
+    var geomStack: [[String: String]] = []
+    var fontStack: [Double] = []
     var work: [Step] = [.enter(root)]
     while let step = work.popLast() {
         switch step {
         case .exit(let pushed):
+            _ = geomStack.popLast()
+            _ = fontStack.popLast()
             if pushed { _ = above.popLast() }
         case .enter(let node):
             let tag = node.localName ?? node.name ?? ""
+            let outermost = (node === root)
+            let parentGeom = geomStack.last ?? [:]
+            let parentFont = fontStack.last ?? 16.0
             var winners: [String: (CssKey, String)] = [:]
             func offer(_ prop: String, _ key: CssKey, _ value: String) {
                 if geometryProperties.contains(prop) {
-                    guard cssGeometryApplies(tag, prop, outermost: node === root),
-                          let norm = resolveCssGeometryValue(prop, value) else { return }
+                    guard let norm = resolveCssGeometryValue(prop, value, parentGeom) else { return }
                     if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
                     winners[prop] = (key, norm)
                     return
@@ -5873,21 +5931,67 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
                     offer(d.prop, (d.important ? 4 : 2, 0, 0, i), d.value)
                 }
             }
-            for (prop, (_, value)) in winners {
-                let dest: String
-                switch prop {
-                case "transform": dest = cssTransformAttr
-                case "transform-origin": dest = cssTransformOriginAttr
-                case "transform-box": dest = cssTransformBoxAttr
-                default: dest = prop
+            // Compute this element's font-size so font-relative geometry lengths
+            // inherited by children resolve against the parent's font-size (Chrome 159).
+            let fsRaw = winners["font-size"]?.1 ?? node.said("font-size")
+            let myFont: Double
+            if let raw = fsRaw {
+                let low = trimSvgWs(raw).lowercased()
+                if low == "inherit" || low == "unset" || low == "revert" {
+                    myFont = parentFont
+                } else {
+                    myFont = fontSizeVp(raw, parentFont, rootFont, rootVw, rootVh) ?? parentFont
                 }
-                node.removeAttribute(forName: dest)
-                node.addAttribute(XMLNode.attribute(withName: dest, stringValue: value) as! XMLNode)
+            } else {
+                myFont = parentFont
+            }
+            if outermost {
+                rootFont = myFont
+            }
+            // A length that goes by the letters goes by those of the element that says it.
+            func handedDown(_ prop: String, _ value: String) -> String {
+                let low = value.lowercased()
+                guard prop != "d", low != "auto", low.contains("em") || low.contains("ex") || low.contains("ch") else { return value }
+                let nonNeg = ["width", "height", "r", "rx", "ry"].contains(prop)
+                return lengthVp(value, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: nonNeg).map(fmtFull) ?? value
+            }
+            // What an attribute says is handed down as what CSS says is. A drawing inside
+            // the drawing hands down its place too, which CSS cannot move.
+            var myGeom: [String: String] = [:]
+            for gprop in geometryProperties {
+                let applies = cssGeometryApplies(tag, gprop, outermost: outermost) || (tag == "svg" && (gprop == "x" || gprop == "y"))
+                if applies, let v = node.said(gprop) {
+                    myGeom[gprop] = handedDown(gprop, v)
+                }
+            }
+            for (prop, (_, value)) in winners {
+                if geometryProperties.contains(prop) {
+                    myGeom[prop] = handedDown(prop, value)
+                    if cssGeometryApplies(tag, prop, outermost: outermost) {
+                        node.removeAttribute(forName: prop)
+                        node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
+                    }
+                } else {
+                    let dest: String
+                    switch prop {
+                    case "transform": dest = cssTransformAttr
+                    case "transform-origin": dest = cssTransformOriginAttr
+                    case "transform-box": dest = cssTransformBoxAttr
+                    default: dest = prop
+                    }
+                    node.removeAttribute(forName: dest)
+                    node.addAttribute(XMLNode.attribute(withName: dest, stringValue: value) as! XMLNode)
+                }
+            }
+            if outermost {
+                (rootVw, rootVh) = rootViewportSize(node, rootFont)
             }
             // A word of CSS is the same word in capitals.
             for p in ["display", "visibility", "mix-blend-mode"] {
                 if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
             }
+            geomStack.append(myGeom)
+            fontStack.append(myFont)
             work.append(.exit(pushedAbove))
             if let kids = node.children {
                 for child in kids.reversed() {

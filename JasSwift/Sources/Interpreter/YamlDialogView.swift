@@ -254,36 +254,59 @@ struct YamlDialogOverlay: View {
     /// effects (e.g. via ``artboard_options_confirm``'s tail) zero
     /// the store we're watching.
     var model: Model? = nil
-    /// Fired when the overlay is dismissed from the UI (X button or
-    /// backdrop tap). Callers pair it with `model.stateStore.closeDialog()`
-    /// so the SwiftUI binding and the store's dialog tracker stay in
-    /// sync — otherwise a subsequent `open_dialog: <same-id>` effect
-    /// would be a no-op transition and the bridge would miss it.
-    var onDismiss: (() -> Void)? = nil
-
-    /// The open flyout's Escape monitor (see ``FlyoutEscapeMonitor``).
-    @State private var escapeMonitor = FlyoutEscapeMonitor()
 
     var body: some View {
         if let ds = dialogState {
-            if !isModal(ds), let anchor = ds.anchor {
-                // Popover branch (non-modal + anchored): transparent
-                // full-screen backdrop (click-outside dismiss) + a
-                // container pinned next to the press location. Mirrors
-                // Rust's `!is_modal && anchor==Some` branch
-                // (dialog_view.rs:452-457): position:absolute; left/top
-                // at the cursor's page coords, no flex centering, no
-                // title bar. The slot button is ~28pt wide; offset the
-                // popover a touch to the right of the press so it sits
-                // beside the button rather than under the cursor.
-                anchoredPopover(ds, anchor: anchor)
-            } else {
-                // Modal (and non-modal-without-anchor) branch: dimmed,
-                // flex-centered overlay exactly as before. Color
-                // picker / tool-options / print / artboard options all
-                // land here and are visually unchanged.
-                centeredModal(ds)
-            }
+            place(ds)
+        }
+    }
+
+    private func acts(_ ds: YamlDialogState) -> DialogKeys.Acts {
+        .init(dialogId: ds.id, dismiss: dismiss, pressTheDefault: pressTheDefault)
+    }
+
+    /// The X, a press outside the dialog and Escape: what Cancel does.
+    private func dismiss() {
+        dialogState = DialogWidgetActions.dismiss(dialogState, model: model)
+    }
+
+    /// Show the dialog that the store has open now: one that opened over this
+    /// one, the parent a closed one returned to, or none.
+    private func followTheStore() {
+        dialogState = DialogWidgetActions.openNow(dialogState, model: model)
+    }
+
+    /// Enter: press the dialog's default button, if it is enabled now, through
+    /// its own click.
+    private func pressTheDefault() {
+        guard let ds = DialogWidgetActions.openNow(dialogState, model: model) ?? dialogState,
+              let spec = WorkspaceData.load()?.dialog(ds.id) else { return }
+        let ctx = dialogBodyContext(ds, model: model, outer: outerScope(), appearance: theme.name)
+        guard case .press = dialogKey(spec, KeyChord(key: "Enter", ctrl: false, shift: false, alt: false),
+                                      isRepeat: false, theControls: false, context: ctx),
+              let button = dialogPrimaryButton(spec["content"]) else { return }
+        element(button, ctx, of: ds).press()
+    }
+
+    @ViewBuilder
+    private func place(_ ds: YamlDialogState) -> some View {
+        if !isModal(ds), let anchor = ds.anchor {
+            // Popover branch (non-modal + anchored): transparent
+            // full-screen backdrop (click-outside dismiss) + a
+            // container pinned next to the press location. Mirrors
+            // Rust's `!is_modal && anchor==Some` branch
+            // (dialog_view.rs:452-457): position:absolute; left/top
+            // at the cursor's page coords, no flex centering, no
+            // title bar. The slot button is ~28pt wide; offset the
+            // popover a touch to the right of the press so it sits
+            // beside the button rather than under the cursor.
+            anchoredPopover(ds, anchor: anchor)
+        } else {
+            // Modal (and non-modal-without-anchor) branch: dimmed,
+            // flex-centered overlay exactly as before. Color
+            // picker / tool-options / print / artboard options all
+            // land here and are visually unchanged.
+            centeredModal(ds)
         }
     }
 
@@ -305,10 +328,7 @@ struct YamlDialogOverlay: View {
             // Backdrop
             SwiftUI.Color.black.opacity(0.15)
                 .ignoresSafeArea()
-                .onTapGesture {
-                    dialogState = nil
-                    onDismiss?()
-                }
+                .onTapGesture { dismiss() }
 
             // Dialog container
             VStack(spacing: 0) {
@@ -319,6 +339,7 @@ struct YamlDialogOverlay: View {
                 dialogBody(ds)
             }
             .background(SwiftUI.Color(nsColor: theme.paneBg))
+            .holdsTheKeys(acts(ds))
             .cornerRadius(8)
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
@@ -361,22 +382,11 @@ struct YamlDialogOverlay: View {
                 // Transparent full-area click-outside dismiss target.
                 SwiftUI.Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture {
-                        dialogState = nil
-                        onDismiss?()
-                    }
+                    .onTapGesture { dismiss() }
                 popoverContainer(ds)
                     .offset(x: anchor.x - o.x + dx, y: anchor.y - o.y + dy)
             }
         }
-        // Escape closes the flyout as the backdrop tap does (SCHEMA.md).
-        .onAppear {
-            escapeMonitor.install {
-                dialogState = nil
-                onDismiss?()
-            }
-        }
-        .onDisappear { escapeMonitor.remove() }
     }
 
     /// The popover's content container: bare (no title bar), shadowed,
@@ -392,6 +402,7 @@ struct YamlDialogOverlay: View {
         }
         .frame(width: declared)
         .background(SwiftUI.Color(nsColor: theme.paneBg))
+        .holdsTheKeys(acts(ds))
         .cornerRadius(8)
         .overlay(
             RoundedRectangle(cornerRadius: 8)
@@ -419,10 +430,7 @@ struct YamlDialogOverlay: View {
 
             Spacer()
 
-            Button(action: {
-                dialogState = nil
-                onDismiss?()
-            }) {
+            Button(action: { dismiss() }) {
                 SwiftUI.Text("\u{00d7}")
                     .font(.system(size: 16))
                     .foregroundColor(SwiftUI.Color(nsColor: theme.textDim))
@@ -442,23 +450,7 @@ struct YamlDialogOverlay: View {
 
         if let content = content {
             let ctx = dialogBodyContext(ds, model: model, outer: outerScope(), appearance: theme.name)
-            YamlElementView(
-                element: content,
-                context: ctx,
-                model: model,
-                onWidgetAction: handleDialogWidgetAction,
-                theme: theme,
-                // Non-modal dialogs are the toolbar tool-alternates
-                // flyouts: their icon_button items declare no size, so
-                // give them a 28pt flyout-scoped default (panel icons
-                // keep 20, toolbar slots resolve their own 32). Mirrors
-                // OCaml's nonmodal_icon_size := Some 28. Modal dialogs
-                // (color picker, tool options, print, ...) pass nil and
-                // keep the existing per-widget sizing.
-                flyoutIconDefault: isModal(ds) ? nil : 28,
-                onDialogWrite: handleDialogStateWrite,
-                onStoreDialogClosed: { dialogState = nil }
-            )
+            element(content, ctx, of: ds)
                 .foregroundColor(SwiftUI.Color(nsColor: theme.text))
                 // The content's own `padding` insets it (row 670). A dialog's
                 // rows start at its left edge, not at the middle of what is left.
@@ -469,6 +461,25 @@ struct YamlDialogOverlay: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(dialogAccessibilityId(ds.id))
         }
+    }
+
+    /// A node of the dialog's content, with the overlay's handlers.
+    private func element(_ node: [String: Any], _ ctx: [String: Any], of ds: YamlDialogState) -> YamlElementView {
+        YamlElementView(
+            element: node,
+            context: ctx,
+            model: model,
+            onWidgetAction: handleDialogWidgetAction,
+            theme: theme,
+            // Non-modal dialogs are the toolbar tool-alternates flyouts: their
+            // icon_button items declare no size, so give them a 28pt
+            // flyout-scoped default (panel icons keep 20, toolbar slots resolve
+            // their own 32). Modal dialogs pass nil and keep the per-widget sizes.
+            flyoutIconDefault: isModal(ds) ? nil : 28,
+            onDialogWrite: handleDialogStateWrite,
+            onStoreDialogOpened: { _ in followTheStore() },
+            onStoreDialogClosed: { dialogState = nil }
+        )
     }
 
     /// Receive a write from a dialog-body widget bound to ``dialog.X``.
@@ -499,75 +510,17 @@ struct YamlDialogOverlay: View {
     /// are already resolved against the dialog ctx by YamlElementView.
     ///
     /// The act is ``DialogWidgetActions/run(_:params:model:)``, which the
-    /// dialog action corpus drives; this method only zeroes the binding when
-    /// the act left no dialog open.
+    /// dialog action corpus drives; this method only shows the dialog that the
+    /// act left open, if any.
     private func handleDialogWidgetAction(_ actionName: String,
                                            _ params: [String: Any]) {
         guard let m = model else { return }
-        // The action's effects may have run close_dialog — sync the
-        // SwiftUI binding so the overlay dismisses.
-        if DialogWidgetActions.run(actionName, params: params, model: m) {
-            dialogState = nil
-        }
+        DialogWidgetActions.run(actionName, params: params, model: m)
+        followTheStore()
     }
 
     private func dialogWidth(_ ds: YamlDialogState) -> CGFloat {
         declaredDialogWidth(WorkspaceData.load()?.dialog(ds.id)) ?? 500
-    }
-}
-
-/// Whether a key closes a non-modal flyout (SCHEMA.md, "Non-Modal Dialogs":
-/// a button whose effects close it, a press outside it, and Escape). Escape
-/// ALONE: Cmd-Escape is the proposal bar's, and a chord is not Escape. Caps
-/// Lock and the function key do not make a chord.
-func flyoutEscapeDismisses(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
-    let chord = modifiers.intersection([.command, .option, .control, .shift])
-    return keyCode == 53 && chord.isEmpty
-}
-
-/// The open flyout's Escape (STATUS-jas row 54). A LOCAL monitor sees the key
-/// before the first responder, which is usually the canvas with its own
-/// Escape for the active tool, so the flyout closes and the tool does not
-/// also act. ⛔ It is removed when the flyout closes, or Escape would be eaten
-/// for the rest of the session; installing again replaces the monitor, it
-/// never stacks a second.
-@MainActor
-final class FlyoutEscapeMonitor {
-    enum Outcome: Equatable { case consumed, passed }
-    private var token: Any?
-    private var onEscape: (() -> Void)?
-
-    var isInstalled: Bool { token != nil }
-    /// How many of these monitors are installed in the process, so a stacked
-    /// second install (or a missed removal) is observable.
-    private(set) static var liveCount = 0
-
-    func install(_ onEscape: @escaping () -> Void) {
-        remove()
-        self.onEscape = onEscape
-        Self.liveCount += 1
-        token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] evt in
-            guard let self else { return evt }
-            let outcome = MainActor.assumeIsolated {
-                self.handle(keyCode: evt.keyCode, modifiers: evt.modifierFlags)
-            }
-            return outcome == .consumed ? nil : evt
-        }
-    }
-
-    func remove() {
-        if let token { NSEvent.removeMonitor(token); Self.liveCount -= 1 }
-        token = nil
-        onEscape = nil
-    }
-
-    /// The monitor's decision, separated from the event so it can be tested.
-    func handle(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Outcome {
-        guard let onEscape, flyoutEscapeDismisses(keyCode: keyCode, modifiers: modifiers) else {
-            return .passed
-        }
-        onEscape()
-        return .consumed
     }
 }
 

@@ -117,9 +117,6 @@
           "type": "string",
           "description": "Set by the compiler's template expansion: the template this node came from."
         },
-        "suffix": {
-          "type": "string"
-        },
         "unit": {
           "type": "string"
         },

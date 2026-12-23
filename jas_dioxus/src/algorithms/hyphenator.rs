@@ -109,8 +109,8 @@ pub fn split_pattern(pat: &str) -> (String, Vec<u8>) {
 }
 
 /// A small en-US pattern set sufficient for unit tests and a
-/// rough demonstration. Sourced from a tiny subset of the TeX
-/// `hyphen.tex` patterns. A full dictionary (~4500 patterns)
+/// rough demonstration, in the form of TeX's patterns; 22 of its 103
+/// different ones are also in `hyphen.tex`. A full dictionary (~4500 patterns)
 /// landing as a packaged resource is tracked separately —
 /// production callers should load the full set instead of this.
 pub const EN_US_PATTERNS_SAMPLE: &[&str] = &[

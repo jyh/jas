@@ -55,9 +55,11 @@ document_setup:
     grid_color:
       type: string
       default: "#cccccc"
+      set: "fun v -> let c = typed_hex(v, false) in grid_color <- (if c != null then c else grid_color)"
     paper_color:
       type: string
       default: "#ffffff"
+      set: "fun v -> let c = typed_hex(v, false) in paper_color <- (if c != null then c else paper_color)"
     simulate_colored_paper:
       type: bool
       default: false

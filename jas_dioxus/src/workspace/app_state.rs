@@ -927,6 +927,12 @@ impl AppState {
 
     /// Save the current workspace state as a named layout snapshot.
     pub(crate) fn save_layout_as(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case(super::workspace::WORKSPACE_LAYOUT_NAME)
+        {
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         {
             // Capture the active appearance from JS before serializing.
@@ -936,10 +942,10 @@ impl AppState {
                 .unwrap_or_else(|| "dark_gray".to_string());
             self.workspace_layout.appearance = active_appearance;
 
-            let key = super::workspace::WorkspaceLayout::storage_key_for(name);
+            let key = super::workspace::WorkspaceLayout::storage_key_for(trimmed);
             // Temporarily set name for serialization
             let saved_name = self.workspace_layout.name.clone();
-            self.workspace_layout.name = name.to_string();
+            self.workspace_layout.name = trimmed.to_string();
             if let Ok(json) = self.workspace_layout.to_json() {
                 if let Some(storage) = web_sys::window()
                     .and_then(|w| w.local_storage().ok()?)
@@ -949,9 +955,10 @@ impl AppState {
             }
             self.workspace_layout.name = saved_name;
         }
-        self.app_config.register_layout(name);
-        self.app_config.active_layout = name.to_string();
+        self.app_config.register_layout(trimmed);
+        self.app_config.active_layout = trimmed.to_string();
         self.save_app_config();
+        self.save_workspace_layout();
     }
 
     /// Switch to a different named layout (load it as the working copy).
@@ -985,6 +992,12 @@ impl AppState {
         {
             let name = serde_json::Value::String(self.workspace_layout.appearance.clone());
             let _ = js_sys::eval(&format!("applyAppearance({name})"));
+        }
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        {
+            SHOWN_APPEARANCES.with(|log| {
+                log.borrow_mut().push(self.workspace_layout.appearance.clone());
+            });
         }
     }
 
@@ -6239,5 +6252,142 @@ mod stroke_panel_field_scope_tests {
             FillSummary::Uniform(Some(Fill::new(BLUE))),
             "empty paragraph tspan between two blue runs must not make range summary Mixed"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn row713_set_appearance_shows_appearance() {
+        let mut st = AppState::new();
+        let _ = take_shown_appearances();
+        st.set_appearance("light_gray");
+        assert_eq!(
+            take_shown_appearances(),
+            vec!["light_gray".to_string()],
+            "set_appearance must call show_appearance"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn row713_switch_layout_shows_appearance() {
+        let mut st = AppState::new();
+        st.save_layout_as("Row713Saved");
+        // Another appearance than the layout's, so that showing the one that
+        // is left (the call before the load) is not taken for the right one.
+        st.set_appearance("light_gray");
+        let _ = take_shown_appearances();
+        st.switch_layout("Row713Saved");
+        assert_eq!(
+            take_shown_appearances(),
+            vec!["dark_gray".to_string()],
+            "switch_layout must show the appearance of the layout it loads"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn row713_revert_to_saved_shows_appearance() {
+        let mut st = AppState::new();
+        st.save_layout_as("Row713Saved");
+        st.set_appearance("medium_gray");
+        let _ = take_shown_appearances();
+        st.revert_to_saved();
+        assert_eq!(
+            take_shown_appearances(),
+            vec!["dark_gray".to_string()],
+            "revert_to_saved must show the appearance of the saved layout"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn row713_reset_to_default_shows_appearance() {
+        let mut st = AppState::new();
+        st.set_appearance("light_gray");
+        let _ = take_shown_appearances();
+        st.reset_to_default();
+        assert_eq!(
+            take_shown_appearances(),
+            vec!["dark_gray".to_string()],
+            "reset_to_default must call show_appearance"
+        );
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static SHOWN_APPEARANCES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn take_shown_appearances() -> Vec<String> {
+    SHOWN_APPEARANCES.with(|log| std::mem::take(&mut *log.borrow_mut()))
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod wasm_appearance_tests {
+    use super::AppState;
+    use crate::workspace::app::appearance_bootstrap_js;
+    use crate::workspace::workspace::{AppConfig, WorkspaceLayout, WORKSPACE_LAYOUT_NAME};
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    fn active_appearance() -> String {
+        js_sys::eval("getActiveAppearance()")
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default()
+    }
+
+    fn root_pane_bg() -> String {
+        js_sys::eval("document.documentElement.style.getPropertyValue('--jas-pane-bg').trim()")
+            .ok()
+            .and_then(|v| v.as_string())
+            .unwrap_or_default()
+    }
+
+    /// Row 713: taking off `self.show_appearance()` from `set_appearance`,
+    /// `switch_layout`, `revert_to_saved`, or `reset_to_default` leaves the
+    /// page's active appearance and `--jas-pane-bg` stuck on the old theme.
+    #[wasm_bindgen_test]
+    fn row713_web_appearance_updates_on_set_switch_revert_and_reset() {
+        let storage = web_sys::window().and_then(|w| w.local_storage().ok()?);
+        let saved_name = "Row713Saved";
+        let ws_key = WorkspaceLayout::storage_key_for(WORKSPACE_LAYOUT_NAME);
+        let saved_key = WorkspaceLayout::storage_key_for(saved_name);
+
+        let _ = js_sys::eval("delete window.activeAppearanceName;");
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
+        let _ = js_sys::eval(&appearance_bootstrap_js(&ws));
+
+        let mut st = AppState::new();
+        st.set_appearance("light_gray");
+        assert_eq!(active_appearance(), "light_gray", "set_appearance updates page");
+        assert_eq!(root_pane_bg(), "#f0f0f0", "set_appearance updates --jas-pane-bg");
+
+        st.save_layout_as(saved_name);
+        st.set_appearance("medium_gray");
+        assert_eq!(active_appearance(), "medium_gray");
+        assert_eq!(root_pane_bg(), "#565656");
+
+        st.revert_to_saved();
+        assert_eq!(active_appearance(), "light_gray", "revert_to_saved must call show_appearance");
+        assert_eq!(root_pane_bg(), "#f0f0f0", "revert_to_saved must update --jas-pane-bg");
+
+        st.reset_to_default();
+        assert_eq!(active_appearance(), "dark_gray", "reset_to_default must call show_appearance");
+        assert_eq!(root_pane_bg(), "#3c3c3c", "reset_to_default must update --jas-pane-bg");
+
+        st.switch_layout(saved_name);
+        assert_eq!(active_appearance(), "light_gray", "switch_layout must call show_appearance");
+        assert_eq!(root_pane_bg(), "#f0f0f0", "switch_layout must update --jas-pane-bg");
+
+        if let Some(s) = storage {
+            let _ = s.remove_item(&ws_key);
+            let _ = s.remove_item(&saved_key);
+            let _ = s.remove_item(AppConfig::STORAGE_KEY);
+        }
+        let _ = js_sys::eval("applyAppearance('dark_gray')");
     }
 }

@@ -472,4 +472,111 @@ mod tests {
         assert_eq!(light["theme"]["colors"]["text"], "#1d1d1f");
         assert_eq!(light["theme"]["colors"]["selection"], "#3a6ea5");
     }
+
+    /// Row 692: Color Picker, Swatch Options, and Document Setup hex boxes use the
+    /// shared `typed_hex` rule across both `DialogState` (web) and `StateStore` (engine).
+    #[test]
+    fn dialog_hex_boxes_use_typed_hex() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/typed_hex.json"));
+        let doc: serde_json::Value = serde_json::from_str(raw).expect("valid typed_hex.json");
+        let vectors = doc["vectors"].as_array().expect("vectors array");
+        assert!(vectors.len() >= 22);
+
+        // Expression builtin `typed_hex(text, web_safe)` matches every vector.
+        for v in vectors {
+            let text = v["text"].as_str().unwrap();
+            let got_plain = super::expr::eval("typed_hex(t, false)", &serde_json::json!({"t": text}));
+            let got_ws = super::expr::eval("typed_hex(t, true)", &serde_json::json!({"t": text}));
+            assert_eq!(value_to_json(&got_plain), v["typed"], "expr typed_hex({text:?}, false)");
+            assert_eq!(value_to_json(&got_ws), v["web_safe"], "expr typed_hex({text:?}, true)");
+        }
+
+        let empty = serde_json::Map::new();
+
+        // 1. Color Picker via DialogState (web_only false and true)
+        for (web_only, key) in [(false, "typed"), (true, "web_safe")] {
+            let mut params = serde_json::Map::new();
+            params.insert("target".into(), serde_json::json!("fill"));
+            params.insert("color".into(), serde_json::json!("#0000ff"));
+            let mut ds = build_dialog_state("color_picker", &params, &empty, &serde_json::Value::Null)
+                .expect("color_picker dialog");
+            ds.set_value("web_only", serde_json::json!(web_only));
+            let mut cur = "#0000ff".to_string();
+            for v in vectors {
+                let text = v["text"].as_str().unwrap();
+                ds.set_value("hex", serde_json::json!(text));
+                if let Some(want) = v[key].as_str() {
+                    cur = want.to_string();
+                }
+                assert_eq!(ds.get_value("color"), serde_json::json!(cur), "color_picker web_only={web_only} text={text:?}");
+                assert_eq!(ds.get_value("hex"), serde_json::json!(&cur[1..]), "color_picker hex web_only={web_only} text={text:?}");
+            }
+        }
+
+        // 2. Swatch Options via DialogState (rgb and web_safe_rgb; so_hex uses typed_hex(v, false),
+        // matching dialog_actions/panel_menu_actions.json::swatch_options_ok_edits_the_selected_swatch)
+        for mode in ["rgb", "web_safe_rgb"] {
+            let mut params = serde_json::Map::new();
+            params.insert("mode".into(), serde_json::json!("edit"));
+            params.insert("color".into(), serde_json::json!("#0000ff"));
+            params.insert("color_mode".into(), serde_json::json!(mode));
+            params.insert("swatch_name".into(), serde_json::json!("Blue"));
+            let mut ds = build_dialog_state("swatch_options", &params, &empty, &serde_json::Value::Null)
+                .expect("swatch_options dialog");
+            let mut cur = "#0000ff".to_string();
+            for v in vectors {
+                let text = v["text"].as_str().unwrap();
+                ds.set_value("hex", serde_json::json!(text));
+                if let Some(want) = v["typed"].as_str() {
+                    cur = want.to_string();
+                }
+                assert_eq!(ds.get_value("color"), serde_json::json!(cur), "swatch_options mode={mode} text={text:?}");
+                assert_eq!(ds.get_value("hex"), serde_json::json!(&cur[1..]), "swatch_options hex mode={mode} text={text:?}");
+            }
+        }
+
+        // 3. Document Setup via DialogState (grid_color and paper_color)
+        let outer = serde_json::json!({
+            "active_document": {
+                "document_setup": {
+                    "bleed_top": 0.0, "bleed_right": 0.0, "bleed_bottom": 0.0, "bleed_left": 0.0,
+                    "bleed_uniform": true, "show_images_outline": false, "highlight_substituted_glyphs": false,
+                    "grid_size": 72.0, "grid_color": "#cccccc", "paper_color": "#ffffff",
+                    "simulate_colored_paper": false, "transparency_flattener_preset": "medium_resolution",
+                    "discard_white_overprint": false
+                }
+            }
+        });
+        let mut ds = build_dialog_state("document_setup", &empty, &empty, &outer)
+            .expect("document_setup dialog");
+        for (field, start) in [("grid_color", "#cccccc"), ("paper_color", "#ffffff")] {
+            assert_eq!(ds.get_value(field), serde_json::json!(start));
+            let mut cur = start.to_string();
+            for v in vectors {
+                let text = v["text"].as_str().unwrap();
+                ds.set_value(field, serde_json::json!(text));
+                if let Some(want) = v["typed"].as_str() {
+                    cur = want.to_string();
+                }
+                assert_eq!(ds.get_value(field), serde_json::json!(cur), "document_setup {field} text={text:?}");
+            }
+        }
+
+        // 4. Engine StateStore path (`open_dialog` + `set_dialog`) agrees on Color Picker & Document Setup.
+        let ws = Workspace::load().expect("workspace");
+        let mut store = super::super::state_store::StateStore::new();
+        super::super::effects::run_effects(
+            &[serde_json::json!({"open_dialog": {"id": "color_picker", "params": {"target": "'fill'", "color": "'#0000ff'"}}})],
+            &serde_json::json!({}),
+            &mut store,
+            None,
+            None,
+            Some(ws.dialogs()),
+            None,
+        );
+        store.set_dialog("hex", serde_json::json!("12zz34"));
+        assert_eq!(store.get_dialog("color"), &serde_json::json!("#0000ff"));
+        store.set_dialog("hex", serde_json::json!(" 12ab34 "));
+        assert_eq!(store.get_dialog("color"), &serde_json::json!("#12ab34"));
+    }
 }

@@ -137,6 +137,172 @@ fn arrows_reach_the_canvas() -> bool {
     cfg!(not(target_arch = "wasm32")) || focus_on_app_surface()
 }
 
+/// Whether an element has a use of its own for Enter: a button or a link is
+/// pressed by it, a menu opens, a text box of several lines takes a new line.
+fn takes_enter(tag: &str, role: &str) -> bool {
+    matches!(tag, "BUTTON" | "A" | "SELECT" | "TEXTAREA") || role == "button"
+}
+
+/// The focused element, when it is an HTML one.
+#[cfg(target_arch = "wasm32")]
+fn focused_element() -> Option<web_sys::HtmlElement> {
+    use wasm_bindgen::JsCast;
+    web_sys::window()?.document()?.active_element()?.dyn_into().ok()
+}
+
+/// Whether the focused element [`takes_enter`].
+fn focus_takes_enter() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(el) = focused_element() {
+        return takes_enter(&el.tag_name().to_uppercase(), &el.get_attribute("role").unwrap_or_default());
+    }
+    false
+}
+
+/// What the open dialog answers a key ([`resolve_key::dialog_key`]), in the
+/// scope its body is drawn with.
+///
+/// [`resolve_key::dialog_key`]: crate::workspace::resolve_key::dialog_key
+fn dialog_answer(
+    st: &AppState,
+    ds: &crate::interpreter::dialog_view::DialogState,
+    chord: &crate::workspace::resolve_key::KeyChord,
+    repeat: bool,
+    the_controls: bool,
+) -> crate::workspace::resolve_key::DialogKey {
+    use crate::interpreter::{dialog_state::body_scope_for, renderer::build_dialog_outer_scope, workspace::Workspace};
+    let Some(ws) = Workspace::load() else { return crate::workspace::resolve_key::DialogKey::Nothing };
+    let Some(spec) = ws.dialog(&ds.id) else { return crate::workspace::resolve_key::DialogKey::Nothing };
+    let live = crate::workspace::dock_panel::build_live_state_map(st);
+    let scope = body_scope_for(ds, &live, &build_dialog_outer_scope(st), Some(&st.workspace_layout.appearance));
+    crate::workspace::resolve_key::dialog_key(spec, chord, repeat, the_controls, &scope)
+}
+
+/// A key with a dialog open (SCHEMA.md, "Keys While a Dialog Is Open"): nothing
+/// behind the dialog is told of it.
+fn dialog_takes_key(
+    evt: &Event<KeyboardData>,
+    app: &Rc<RefCell<AppState>>,
+    dialog_sig: Signal<Option<crate::interpreter::dialog_view::DialogState>>,
+) {
+    use crate::workspace::resolve_key::{asks_for_the_default, resolve_key, DialogKey, KeyChord};
+    let data = evt.data();
+    // An input method's key composes a letter; it is no key press yet.
+    if data.is_composing() {
+        return;
+    }
+    let (key, mods, repeat) = (data.key(), data.modifiers(), data.is_auto_repeating());
+    let cmd = mods.meta() || mods.ctrl();
+    let chord = KeyChord::new(&key.to_string(), cmd, mods.shift(), mods.alt(), false);
+    // A chord the app binds must not become the browser's (its Save, its Zoom).
+    // One that edits the word being typed is the text box's (row 694).
+    let is_the_boxes = chord_edits_text(&key, mods.shift(), mods.alt()) && focus_holds_text();
+    if cmd && !is_the_boxes && resolve_key(&chord).is_some() {
+        evt.prevent_default();
+    }
+    if asks_for_the_default(&chord, repeat, focus_takes_enter()) {
+        evt.prevent_default();
+        press_the_default(app.clone(), dialog_sig, chord);
+        return;
+    }
+    let Some(ds) = dialog_sig.peek().clone() else { return };
+    // Tab stays in the dialog (row 738).
+    #[cfg(target_arch = "wasm32")]
+    if key == Key::Tab && !cmd && !mods.alt() {
+        use wasm_bindgen::JsCast;
+        let dom_id = crate::workspace::test_hook::dialog_dom_id(&ds.id);
+        let dialog = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(&dom_id));
+        if let Some(dialog) = dialog.and_then(|d| d.dyn_into::<web_sys::HtmlElement>().ok())
+            && tab_goes_round(&dialog, mods.shift())
+        {
+            evt.prevent_default();
+        }
+        return;
+    }
+    if dialog_answer(&app.borrow(), &ds, &chord, repeat, false) == DialogKey::Dismiss {
+        evt.prevent_default();
+        let mut sig = dialog_sig;
+        crate::interpreter::dialog_view::close_dialog(&mut sig);
+    }
+}
+
+/// Tab in the open dialog (Shift+Tab when `back`), where the browser's own step
+/// would leave it: past the last control comes the first, and before the first
+/// the last. False where the browser's step stays inside, and then nothing is
+/// done here: the order between the controls is the browser's.
+#[cfg(target_arch = "wasm32")]
+fn tab_goes_round(dialog: &web_sys::HtmlElement, back: bool) -> bool {
+    use wasm_bindgen::JsCast;
+    use web_sys::{HtmlElement, HtmlInputElement};
+    let Some(win) = web_sys::window() else { return false };
+    let Ok(found) = dialog.query_selector_all("a[href],button,input,select,textarea,[tabindex]") else { return false };
+    let seen = |el: &HtmlElement| {
+        let hidden = win.get_computed_style(el).ok().flatten()
+            .is_some_and(|css| css.get_property_value("visibility").is_ok_and(|v| v != "visible"));
+        !hidden && (el.offset_width() > 0 || el.offset_height() > 0)
+    };
+    let stops: Vec<HtmlElement> = (0..found.length())
+        .filter_map(|i| found.item(i)?.dyn_into::<HtmlElement>().ok())
+        .filter(|el| el.tab_index() >= 0 && !el.matches(":disabled").unwrap_or(false) && seen(el))
+        .collect();
+    // The radio buttons of one name are one stop: the checked one, if any is.
+    let radio = |el: &HtmlElement| el.dyn_ref::<HtmlInputElement>().filter(|i| i.type_() == "radio").cloned();
+    let group = |el: &HtmlElement| radio(el).map(|i| i.name()).filter(|name| !name.is_empty());
+    let one_stop = |a: &HtmlElement, b: &HtmlElement| a == b || (group(a).is_some() && group(a) == group(b));
+    let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+        return dialog.focus().is_ok();
+    };
+    let (edge, to) = if back { (first, last) } else { (last, first) };
+    let on_the_way = |at: &HtmlElement| at != dialog && dialog.contains(Some(at)) && !one_stop(at, edge);
+    if focused_element().is_some_and(|at| on_the_way(&at)) {
+        return false;
+    }
+    let to = stops.iter().find(|s| one_stop(s, to) && radio(s).is_some_and(|i| i.checked())).unwrap_or(to);
+    // A Tab of the browser's own selects the word in the box it comes to.
+    if let Some(input) = to.dyn_ref::<HtmlInputElement>() {
+        input.select();
+    }
+    to.focus().is_ok()
+}
+
+/// Enter in a dialog: the word being typed is entered, as leaving its box
+/// enters it; the dialog is drawn again; and then its default button is pressed
+/// if it is enabled NOW, through its own click, the door a pointer's press
+/// takes. A button that is not pressed gives the box its focus back.
+#[cfg_attr(not(target_arch = "wasm32"), allow(unused_variables))]
+fn press_the_default(
+    app: Rc<RefCell<AppState>>,
+    dialog_sig: Signal<Option<crate::interpreter::dialog_view::DialogState>>,
+    chord: crate::workspace::resolve_key::KeyChord,
+) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::{prelude::*, JsCast};
+        let typing = focused_element().filter(|_| focus_holds_text());
+        let asked = dialog_sig.peek().as_ref().map(|ds| ds.id.clone());
+        if let Some(el) = &typing {
+            let _ = el.blur();
+        }
+        let typed_in = typing.map(|el| el.id());
+        let then = Closure::once(Box::new(move || {
+            // The dialog the key was pressed in, or none: never the next one.
+            let Some(ds) = dialog_sig.peek().clone().filter(|ds| Some(&ds.id) == asked.as_ref()) else { return };
+            let answer = dialog_answer(&app.borrow(), &ds, &chord, false, false);
+            let element = |id: &str| web_sys::window()?.document()?.get_element_by_id(id)?
+                .dyn_into::<web_sys::HtmlElement>().ok();
+            if let crate::workspace::resolve_key::DialogKey::Press(id) = answer {
+                if let Some(button) = element(&id) { button.click(); }
+            } else if let Some(el) = typed_in.as_deref().and_then(element) {
+                let _ = el.focus();
+            }
+        }) as Box<dyn FnOnce()>);
+        if let Some(win) = web_sys::window() {
+            let _ = win.request_animation_frame(then.as_ref().unchecked_ref());
+        }
+        then.forget();
+    }
+}
+
 /// Build the `onkeydown` closure for the main application.
 pub(crate) fn make_keydown_handler(
     act: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>>,
@@ -150,6 +316,12 @@ pub(crate) fn make_keydown_handler(
         let key = evt.data().key();
         let mods = evt.data().modifiers();
         let cmd = mods.meta() || mods.ctrl();
+
+        // With a dialog open the keyboard is the dialog's (row 733).
+        if dialog_sig.peek().is_some() {
+            dialog_takes_key(&evt, &app_for_keys, dialog_sig);
+            return;
+        }
 
         // If a text input / textarea / select has DOM focus, let it
         // handle non-modifier keys before any in-canvas tool session
@@ -845,6 +1017,31 @@ mod tests {
     /// interactions names Escape alone, and the Mac and the engine's key door
     /// (row 186) run it on Escape only; the web ran it on Enter too.
     #[test]
+    fn a_button_a_link_a_menu_and_a_long_text_take_an_enter_of_their_own() {
+        for (tag, role) in [("BUTTON", ""), ("A", ""), ("SELECT", ""), ("TEXTAREA", ""), ("DIV", "button")] {
+            assert!(takes_enter(tag, role), "{tag} {role}");
+        }
+        for (tag, role) in [("INPUT", ""), ("DIV", ""), ("DIV", "dialog"), ("BODY", "")] {
+            assert!(!takes_enter(tag, role), "{tag} {role}");
+        }
+    }
+
+    /// Row 733: the scope a key is answered in is the dialog's own, as drawn.
+    #[test]
+    fn the_open_dialog_answers_by_what_is_typed_in_it() {
+        use crate::workspace::resolve_key::{DialogKey, KeyChord};
+        let st = AppState::new();
+        let live = crate::workspace::dock_panel::build_live_state_map(&st);
+        let mut ds = crate::interpreter::dialog_state::build_dialog_state(
+            "swatch_library_save", &serde_json::Map::new(), &live, &serde_json::Value::Null).expect("the dialog");
+        let enter = KeyChord::new("Enter", false, false, false, false);
+        ds.state.insert("name".into(), serde_json::json!(""));
+        assert_eq!(dialog_answer(&st, &ds, &enter, false, false), DialogKey::Nothing);
+        ds.state.insert("name".into(), serde_json::json!("Mine"));
+        assert_eq!(dialog_answer(&st, &ds, &enter, false, false), DialogKey::Press("swatch_library_save_save".into()));
+    }
+
+    #[test]
     fn enter_leaves_mask_isolation_and_mask_editing_alone_and_escape_exits_them() {
         use crate::document::model::EditingTarget;
         use crate::workspace::app_state::TabState;
@@ -946,5 +1143,111 @@ mod tests {
         // a widget kind added later cannot silently lose its own key handling.
         assert!(!is_app_key_surface("DIV", "stk_link_arrowhead_scale"));
         assert!(!is_app_key_surface("DIV", ""));
+    }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod wasm_dialog_tab_tests {
+    use super::{focused_element, tab_goes_round};
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_test::*;
+
+    wasm_bindgen_test_configure!(run_in_browser);
+
+    /// `body` in a dialog's box, with a button before the dialog and one behind.
+    fn shown(body: &str) -> web_sys::Element {
+        let doc = web_sys::window().unwrap().document().unwrap();
+        let page = doc.create_element("div").unwrap();
+        page.set_inner_html(&format!(
+            "<button id=before>b</button><div id=dlg role=dialog tabindex=-1>{body}</div><button id=behind>b</button>"));
+        doc.body().unwrap().append_child(&page).unwrap();
+        page
+    }
+
+    /// Tab with the keys on `from` (on nothing, for a name that is not there):
+    /// the id that has them then, or "-" where the browser's own step stands.
+    fn step(page: &web_sys::Element, from: &str, back: bool) -> String {
+        let el = |id: &str| page.query_selector(&format!("#{id}")).unwrap().map(|e| e.dyn_into::<web_sys::HtmlElement>().unwrap());
+        if let Some(at) = focused_element() { at.blur().unwrap(); }
+        if let Some(from) = el(from) {
+            from.focus().unwrap();
+            assert_eq!(focused_element().map(|e| e.id()), Some(from.id()), "control: the focus is there");
+        }
+        if tab_goes_round(&el("dlg").unwrap(), back) { focused_element().unwrap().id() } else { "-".into() }
+    }
+
+    /// Row 738: Tab goes round inside an open dialog, both ways.
+    #[wasm_bindgen_test]
+    fn tab_goes_round_inside_a_dialog() {
+        let page = shown("<button id=x>x</button><input id=name><div id=icon tabindex=0>i</div><button id=ok>OK</button>");
+        assert_eq!(step(&page, "ok", false), "x", "past the last control comes the first");
+        assert_eq!(step(&page, "x", true), "ok", "before the first control comes the last");
+        for (from, back) in [("x", false), ("name", false), ("icon", false), ("name", true), ("icon", true), ("ok", true)] {
+            assert_eq!(step(&page, from, back), "-", "from {from}, back={back}: the browser's own step stays inside");
+        }
+        // The dialog's box has the keys when it opens.
+        assert_eq!(step(&page, "dlg", false), "x");
+        assert_eq!(step(&page, "dlg", true), "ok");
+        // A focus that was left behind the dialog comes in.
+        for from in ["before", "behind", "nobody"] {
+            assert_eq!(step(&page, from, false), "x", "from {from}");
+            assert_eq!(step(&page, from, true), "ok", "from {from}");
+        }
+        page.remove();
+    }
+
+    /// A control that the browser's Tab passes by is no first or last one.
+    #[wasm_bindgen_test]
+    fn a_control_that_tab_passes_by_is_not_the_dialogs_edge() {
+        let page = shown("<button id=o1 disabled>-</button><input id=o2 style='display:none'><div id=o3 tabindex=-1>-</div>\
+            <button id=o4 style='visibility:hidden'>-</button><span style='display:none'><button id=o5>-</button></span>\
+            <button id=first>a</button><button id=last>z</button>\
+            <button id=p1 disabled>-</button><input id=p2 style='display:none'><div id=p3 tabindex=-1>-</div>\
+            <button id=p4 style='visibility:hidden'>-</button><span style='display:none'><button id=p5>-</button></span>");
+        assert_eq!(step(&page, "last", false), "first");
+        assert_eq!(step(&page, "first", true), "last");
+        assert_eq!(step(&page, "first", false), "-");
+        assert_eq!(step(&page, "last", true), "-");
+        page.remove();
+        let page = shown("<p>Nothing to press here.</p><button id=off disabled>-</button>");
+        assert_eq!(step(&page, "dlg", false), "dlg", "with no control the box keeps the keys");
+        assert_eq!(step(&page, "dlg", true), "dlg");
+        page.remove();
+    }
+
+    /// The radio buttons of one name are ONE stop: the checked one, or any while
+    /// none is.
+    #[wasm_bindgen_test]
+    fn a_group_of_radio_buttons_is_one_stop() {
+        let radio = |id: &str, name: &str, on: &str| format!("<input type=radio id={id} name={name} {on}>");
+        let all = [radio("a1", "a", ""), radio("a2", "a", "checked"), radio("a3", "a", ""), "<button id=mid>m</button>".into(),
+            radio("z1", "z", "checked"), radio("z2", "z", ""), radio("z3", "z", "")].concat();
+        let page = shown(&all);
+        assert_eq!(step(&page, "z1", false), "a2", "from the last group's checked one to the first group's");
+        assert_eq!(step(&page, "a2", true), "z1");
+        assert_eq!(step(&page, "a2", false), "-");
+        assert_eq!(step(&page, "z1", true), "-");
+        page.remove();
+        let page = shown(&all.replace("checked", ""));
+        assert_eq!(step(&page, "z1", false), "a1", "none is checked, and the focus is on the group's first");
+        assert_eq!(step(&page, "a3", true), "z3", "none is checked, and the focus is on the group's last");
+        page.remove();
+        // Without a name each is a stop of its own.
+        let page = shown("<input type=radio id=u1><input type=radio id=u2 checked><input type=radio id=u3>");
+        assert_eq!(step(&page, "u2", false), "-");
+        assert_eq!(step(&page, "u3", false), "u1");
+        assert_eq!(step(&page, "u1", true), "u3");
+        page.remove();
+    }
+
+    /// The word in the box that Tab comes round to is selected, as the browser's
+    /// own Tab selects it.
+    #[wasm_bindgen_test]
+    fn tab_round_to_a_box_selects_its_word() {
+        let page = shown("<input id=name value=word><button id=ok>OK</button>");
+        assert_eq!(step(&page, "ok", false), "name");
+        let input: web_sys::HtmlInputElement = focused_element().unwrap().dyn_into().unwrap();
+        assert_eq!((input.selection_start().unwrap(), input.selection_end().unwrap()), (Some(0), Some(4)));
+        page.remove();
     }
 }

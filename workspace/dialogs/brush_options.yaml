@@ -27,7 +27,7 @@ brush_options:
     land. See transcripts/BRUSH_OPTIONS_DIALOG.md.
 
   modal: true
-  width: 360
+  width: 440
   params:
     mode:        { type: enum, values: [create, library_edit, instance_edit] }
     library:     { type: string, optional: True }

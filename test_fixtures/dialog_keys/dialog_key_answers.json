@@ -1,0 +1,533 @@
+{
+  "_doc": "What a key does while a dialog is open (SCHEMA.md, Keys While a Dialog Is Open). A case asks one dialog of the compiled bundle (`dialog`) or an inline one (`dialog_spec`) about a normalized chord {key, ctrl, shift, alt, meta} (a missing one is false); `repeat` is a key repeated because it is held, and `the_controls` says that the focused control has a use of its own for Enter. `expected` is {act: dismiss}, {act: press, widget: <id>}, or null when the app does nothing with the key. In every case the key reaches nothing behind the dialog.",
+  "cases": [
+    {
+      "name": "escape_is_cancel",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Escape"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "dismiss"
+      }
+    },
+    {
+      "name": "enter_presses_the_default_button",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "press",
+        "widget": "ds_ok"
+      }
+    },
+    {
+      "name": "delete_does_nothing",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Delete"
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "backspace_does_nothing",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Backspace"
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "an_arrow_does_nothing",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "ArrowLeft"
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "a_tool_letter_does_nothing",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "V"
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "undo_does_nothing",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Z",
+        "ctrl": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "ctrl_enter_is_not_enter",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Enter",
+        "ctrl": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "shift_enter_is_not_enter",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Enter",
+        "shift": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "alt_enter_is_not_enter",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Enter",
+        "alt": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "meta_enter_is_not_enter",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Enter",
+        "meta": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "ctrl_escape_is_not_escape",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Escape",
+        "ctrl": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "a_held_enter_presses_nothing",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Enter",
+        "repeat": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "a_held_escape_closes_nothing",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Escape",
+        "repeat": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "a_focused_button_keeps_its_enter",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Enter",
+        "the_controls": true
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "escape_from_a_focused_button_is_cancel",
+      "dialog": "document_setup",
+      "chord": {
+        "key": "Escape",
+        "the_controls": true
+      },
+      "ctx": {},
+      "expected": {
+        "act": "dismiss"
+      }
+    },
+    {
+      "name": "the_default_is_print_and_not_done",
+      "dialog": "print",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "press",
+        "widget": "pr_print"
+      }
+    },
+    {
+      "name": "the_default_is_save_all",
+      "dialog": "save_changes_window",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "press",
+        "widget": "scw_save_all_btn"
+      }
+    },
+    {
+      "name": "a_confirm_deletes_on_enter",
+      "dialog": "delete_orphan_confirm",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "press",
+        "widget": "delete_orphan_ok_btn"
+      }
+    },
+    {
+      "name": "a_default_before_cancel_is_still_the_default",
+      "dialog": "color_picker",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "press",
+        "widget": "cp_ok"
+      }
+    },
+    {
+      "name": "a_notice_closes_on_enter",
+      "dialog": "open_unread_notice",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "press",
+        "widget": "open_unread_notice_ok_btn"
+      }
+    },
+    {
+      "name": "a_notice_closes_on_escape",
+      "dialog": "open_unread_notice",
+      "chord": {
+        "key": "Escape"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "dismiss"
+      }
+    },
+    {
+      "name": "a_disabled_default_is_not_pressed",
+      "dialog": "swatch_library_save",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": ""
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "an_enabled_default_is_pressed",
+      "dialog": "swatch_library_save",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "Mine"
+        }
+      },
+      "expected": {
+        "act": "press",
+        "widget": "swatch_library_save_save"
+      }
+    },
+    {
+      "name": "a_reserved_name_disables_the_default",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "Workspace"
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "a_reserved_name_with_spaces_and_mixed_case_disables_the_default",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "  wOrKsPaCe  "
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "a_name_that_reads_as_a_colour_leaves_the_default_enabled",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "#abc"
+        }
+      },
+      "expected": {
+        "act": "press",
+        "widget": "ws_save"
+      }
+    },
+    {
+      "name": "a_whitespace_only_name_disables_the_default",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "   "
+        }
+      },
+      "expected": null
+    },
+    {
+      "name": "an_existing_saved_name_still_allows_enter_to_overwrite",
+      "dialog": "workspace_save_as",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {
+        "dialog": {
+          "name": "Pale"
+        },
+        "workspace": {
+          "saved_layouts": [
+            "Pale"
+          ]
+        }
+      },
+      "expected": {
+        "act": "press",
+        "widget": "ws_save"
+      }
+    },
+    {
+      "name": "escape_closes_with_the_default_disabled",
+      "dialog": "swatch_library_save",
+      "chord": {
+        "key": "Escape"
+      },
+      "ctx": {
+        "dialog": {
+          "name": ""
+        }
+      },
+      "expected": {
+        "act": "dismiss"
+      }
+    },
+    {
+      "name": "escape_closes_a_flyout",
+      "dialog": "arrow_alternates",
+      "chord": {
+        "key": "Escape"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "dismiss"
+      }
+    },
+    {
+      "name": "enter_in_a_flyout_presses_nothing",
+      "dialog": "arrow_alternates",
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "a_default_is_found_at_any_depth",
+      "dialog_spec": {
+        "modal": true,
+        "content": {
+          "type": "container",
+          "children": [
+            {
+              "type": "text",
+              "content": "x"
+            },
+            {
+              "type": "container",
+              "children": [
+                {
+                  "type": "button",
+                  "id": "no",
+                  "label": "No"
+                },
+                {
+                  "type": "button",
+                  "id": "yes",
+                  "label": "Yes",
+                  "variant": "primary"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "press",
+        "widget": "yes"
+      }
+    },
+    {
+      "name": "a_flyout_with_a_primary_has_no_default",
+      "dialog_spec": {
+        "modal": false,
+        "content": {
+          "type": "container",
+          "children": [
+            {
+              "type": "text",
+              "content": "x"
+            },
+            {
+              "type": "container",
+              "children": [
+                {
+                  "type": "button",
+                  "id": "no",
+                  "label": "No"
+                },
+                {
+                  "type": "button",
+                  "id": "yes",
+                  "label": "Yes",
+                  "variant": "primary"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "a_dialog_that_does_not_say_is_modal",
+      "dialog_spec": {
+        "content": {
+          "type": "container",
+          "children": [
+            {
+              "type": "text",
+              "content": "x"
+            },
+            {
+              "type": "container",
+              "children": [
+                {
+                  "type": "button",
+                  "id": "no",
+                  "label": "No"
+                },
+                {
+                  "type": "button",
+                  "id": "yes",
+                  "label": "Yes",
+                  "variant": "primary"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": {
+        "act": "press",
+        "widget": "yes"
+      }
+    },
+    {
+      "name": "no_primary_no_default",
+      "dialog_spec": {
+        "modal": true,
+        "content": {
+          "type": "container",
+          "children": [
+            {
+              "type": "button",
+              "id": "only",
+              "label": "Only"
+            }
+          ]
+        }
+      },
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": null
+    },
+    {
+      "name": "a_primary_that_is_no_button_is_no_default",
+      "dialog_spec": {
+        "modal": true,
+        "content": {
+          "type": "container",
+          "children": [
+            {
+              "type": "text",
+              "id": "t",
+              "variant": "primary",
+              "content": "x"
+            }
+          ]
+        }
+      },
+      "chord": {
+        "key": "Enter"
+      },
+      "ctx": {},
+      "expected": null
+    }
+  ]
+}

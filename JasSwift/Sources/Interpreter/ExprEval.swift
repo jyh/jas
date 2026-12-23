@@ -1125,6 +1125,35 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         let (r, g, b) = parseHex(c)
         return .string(String(format: "%02x%02x%02x", r, g, b))
 
+    // typed_hex: (text, web_safe) -> color | null (shared typed_hex law, row 692)
+    case "typed_hex":
+        guard args.count == 2 else { return .null }
+        let textVal = evalNode(args[0], ctx)
+        let wsVal = evalNode(args[1], ctx)
+        let text: String
+        switch textVal {
+        case .string(let s), .color(let s): text = s
+        default: return .null
+        }
+        guard let (r, g, b) = typedHex(text, webSafe: wsVal.toBool()) else { return .null }
+        return Value.colorValue(rgbToHex(r, g, b))
+
+    // trim, lower: one text -> the text without its outer whitespace, or with
+    // A to Z made small. A text that reads as a colour ("#abc") is a color from
+    // the moment it enters, so it is taken too, and the answer is read again as
+    // any text is; anything else, and a wrong arity, is "".
+    case "trim", "lower":
+        guard args.count == 1 else { return .string("") }
+        let text: String
+        switch evalNode(args[0], ctx) {
+        case .string(let s), .color(let s): text = s
+        default: return .string("")
+        }
+        if name == "trim" { return Value.fromJson(text.whiteSpaceTrimmed()) }
+        return Value.fromJson(String(String.UnicodeScalarView(text.unicodeScalars.map { sc in
+            (0x41...0x5A).contains(sc.value) ? UnicodeScalar(sc.value + 32)! : sc
+        })))
+
     // rgb: (r, g, b) -> color
     case "rgb":
         guard args.count == 3 else { return .null }

@@ -345,6 +345,276 @@
       "name": "path_d_a_backslash_before_a_return_is_dropped_with_it",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><path d=\"M1 1L2 2V9Z\" style=\"d:path('M10 10L7\\&#13;0 20V70Z')\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><path d=\"M10 10L70 20V70Z\"/></svg>"
+    },
+    {
+      "name": "viewport_width_vw",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"20\" style=\"width:10vw\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "viewport_height_vh",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"20\" style=\"height:30vh\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "viewport_width_vmin",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"20\" style=\"width:15vmin\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"15\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "viewport_width_vmax",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"20\" style=\"width:15vmax\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"30\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "viewport_width_vb_scale_vw",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 50\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"20\" style=\"width:10vw\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 50\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "viewport_width_inner_svg_vw",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><svg x=\"0\" y=\"0\" width=\"50\" height=\"40\" viewBox=\"0 0 50 40\"><rect x=\"0\" y=\"0\" width=\"30\" height=\"20\" style=\"width:10vw\"/></svg></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><svg x=\"0\" y=\"0\" width=\"50\" height=\"40\" viewBox=\"0 0 50 40\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\"/></svg></svg>"
+    },
+    {
+      "name": "viewport_width_no_wh_vw",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"20\" style=\"width:10vw\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><rect x=\"0\" y=\"0\" width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "calc_width_add",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc(10px + 10px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_width_no_space_plus_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc(10px+10px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_width_mul_div_no_space",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc(10px*2);height:calc(40px/2)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "calc_width_pct_minus_px",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc(50% - 30px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_width_em_plus_px",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"font-size:20px;width:calc(1em + 4px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"24\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_width_vw_plus_px",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc(10vw + 10px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_width_nested_parens_and_calc",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc((5px + 5px)*2);height:calc(calc(10px) + 5px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"15\"/></svg>"
+    },
+    {
+      "name": "calc_width_dim_div_dim_times_px",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc((20px / 2px) * 1px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"10\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_width_unitless_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc(10 + 10)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_x_unitless_valid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" style=\"x:calc(10 + 10)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"20\" y=\"10\" width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "calc_x_mixed_px_unitless_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" style=\"x:calc(10px + 10)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"40\" y=\"10\" width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "calc_width_neg_clamped_zero",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc(10px - 30px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"0\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_width_len_times_len_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc(10px * 2px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "calc_width_space_before_paren_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:calc (10px + 10px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "geometry_width_inherit_from_svg",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:inherit\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"100\" height=\"30\"/></svg>"
+    },
+    {
+      "name": "geometry_width_inherit_from_g_auto",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><rect x=\"10\" y=\"10\" width=\"0\" height=\"30\"/></g></svg>"
+    },
+    {
+      "name": "geometry_width_inherit_from_g_px",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g style=\"width:25px\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"width:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><rect x=\"10\" y=\"10\" width=\"25\" height=\"30\"/></g></svg>"
+    },
+    {
+      "name": "geometry_width_inherit_from_g_em",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g style=\"font-size:20px;width:2em\"><rect x=\"0\" y=\"0\" width=\"5\" height=\"20\" style=\"font-size:10px;width:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><rect x=\"0\" y=\"0\" width=\"40\" height=\"20\"/></g></svg>"
+    },
+    {
+      "name": "geometry_xy_inherit_from_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g style=\"x:25px;y:30px\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" style=\"x:inherit;y:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><rect x=\"25\" y=\"30\" width=\"20\" height=\"20\"/></g></svg>"
+    },
+    {
+      "name": "geometry_circle_inherit_from_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g style=\"r:15px;cx:40px;cy:50px\"><circle cx=\"10\" cy=\"10\" r=\"5\" style=\"r:inherit;cx:inherit;cy:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><circle cx=\"40\" cy=\"50\" r=\"15\"/></g></svg>"
+    },
+    {
+      "name": "geometry_rx_ry_inherit_from_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g style=\"rx:8px;ry:6px\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" style=\"rx:inherit;ry:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" rx=\"8\" ry=\"6\"/></g></svg>"
+    },
+    {
+      "name": "geometry_d_inherit_from_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g style=\"d:path('M0 0H9V9Z')\"><path d=\"M10 10H50V50Z\" style=\"d:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><path d=\"M0 0H9V9Z\"/></g></svg>"
+    },
+    {
+      "name": "geometry_d_inherit_nested_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g style=\"d:path('M0 0H20V20Z')\"><g style=\"d:inherit\"><path d=\"M50 50H90V90Z\" style=\"d:inherit\"/></g></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><g><path d=\"M0 0H20V20Z\"/></g></g></svg>"
+    },
+    {
+      "name": "geometry_d_inherit_from_g_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><path d=\"M10 10H50V50Z\" style=\"d:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g><path d=\"\"/></g></svg>"
+    },
+    {
+      "name": "geometry_width_inherit_from_inner_svg_attr_auto",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><svg x=\"0\" y=\"0\" width=\"40\" height=\"40\" viewBox=\"0 0 40 40\"><rect x=\"0\" y=\"0\" width=\"10\" height=\"20\" style=\"width:inherit\"/></svg></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><svg x=\"0\" y=\"0\" width=\"40\" height=\"40\" viewBox=\"0 0 40 40\"><rect x=\"0\" y=\"0\" width=\"0\" height=\"20\"/></svg></svg>"
+    },
+    {
+      "name": "geometry_width_inherit_from_root_attr_em_other_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" style=\"font-size:10px\" width=\"20em\" height=\"100\"><rect x=\"0\" y=\"0\" height=\"20\" style=\"font-size:20px;width:inherit\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"200\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "geometry_x_y_inherit_from_inner_svg_attr_em_other_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><svg style=\"font-size:10px\" x=\"2em\" y=\"1em\" width=\"100\" height=\"50\"><rect width=\"10\" height=\"20\" style=\"font-size:20px;x:inherit;y:inherit\"/></svg></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><svg x=\"20\" y=\"10\" width=\"100\" height=\"50\"><rect x=\"20\" y=\"10\" width=\"10\" height=\"20\"/></svg></svg>"
+    },
+    {
+      "name": "viewport_root_font_size_vw",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" style=\"font-size:5vw\"><rect x=\"0\" y=\"0\" height=\"20\" style=\"width:3em\"/><rect x=\"0\" y=\"40\" height=\"20\" style=\"width:2rem\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><rect x=\"0\" y=\"0\" width=\"30\" height=\"20\"/><rect x=\"0\" y=\"40\" width=\"20\" height=\"20\"/></svg>"
+    },
+    {
+      "name": "viewport_root_font_size_vw_over_deep_groups",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" font-size=\"5vw\"><g stroke=\"red\" stroke-width=\"0.4rem\"><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><rect x=\"20\" y=\"20\" width=\"40\" height=\"20\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><g stroke=\"red\" stroke-width=\"4\"><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><g><rect x=\"20\" y=\"20\" width=\"40\" height=\"20\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>"
+    },
+    {
+      "name": "text_stroke_width_calc_percent_and_vw",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><text x=\"5\" y=\"50\" font-size=\"30\" stroke=\"red\" stroke-width=\"calc(1% + 1vw)\">HH</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><text x=\"5\" y=\"50\" font-size=\"30\" stroke=\"red\" stroke-width=\"2\">HH</text></svg>"
+    },
+    {
+      "name": "use_of_a_group_whose_letters_are_sized_in_vw",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><defs><g id=\"a\" font-size=\"5vw\"><rect width=\"2em\" height=\"20\"/></g></defs><use href=\"#a\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\"><defs><g id=\"a\" font-size=\"10\"><rect width=\"2em\" height=\"20\"/></g></defs><use href=\"#a\"/></svg>"
+    },
+    {
+      "name": "calc_each_absolute_unit_is_one_inch",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"40\" style=\"width:calc(1in)\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"40\" style=\"width:calc(2.54cm)\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"40\" style=\"width:calc(25.4mm)\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"40\" style=\"width:calc(101.6Q)\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"40\" style=\"width:calc(72pt)\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"40\" style=\"width:calc(6pc)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"96\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"96\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"96\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"96\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"96\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"96\"/></svg>"
+    },
+    {
+      "name": "calc_each_relative_unit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"10\"><g font-size=\"20\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"40\" style=\"width:calc(2em)\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"40\" style=\"width:calc(2rem)\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"40\" style=\"width:calc(2ex)\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"40\" style=\"width:calc(2ch)\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"40\" style=\"width:calc(10vw)\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"40\" style=\"width:calc(10vh)\"/><rect x=\"0\" y=\"36\" height=\"5\" width=\"40\" style=\"width:calc(10vmin)\"/><rect x=\"0\" y=\"42\" height=\"5\" width=\"40\" style=\"width:calc(10vmax)\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"10\"><g font-size=\"20\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"20\"/><rect x=\"0\" y=\"12\" height=\"5\" style=\"width:2ex\"/><rect x=\"0\" y=\"18\" height=\"5\" style=\"width:2ch\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"12\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"8\"/><rect x=\"0\" y=\"36\" height=\"5\" width=\"8\"/><rect x=\"0\" y=\"42\" height=\"5\" width=\"12\"/></g></svg>"
+    },
+    {
+      "name": "viewport_units_on_a_page_taller_than_wide",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"120\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"40\" style=\"width:calc(10vmin)\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"40\" style=\"width:calc(10vmax)\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"40\" style=\"width:10vmin\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"40\" style=\"width:10vmax\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"40\" style=\"width:10vw\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"40\" style=\"width:10vh\"/><rect y=\"60\" width=\"10vmin\" height=\"10vmax\"/><rect x=\"20\" y=\"60\" width=\"calc(10vw + 1px)\" height=\"calc(10vh + 1px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"120\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"8\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"12\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"8\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"12\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"8\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"12\"/><rect y=\"60\" width=\"8\" height=\"12\"/><rect x=\"20\" y=\"60\" width=\"9\" height=\"13\"/></svg>"
+    },
+    {
+      "name": "calc_spaces_signs_exponents_and_order",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"140\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"40\" style=\"width:calc( 5px + 5px )\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"40\" style=\"width:calc(5px  *  2)\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"40\" style=\"width:calc(-5px + 15px)\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"40\" style=\"width:calc(+5px + 5px)\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"40\" style=\"width:calc(.5px * 20)\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"40\" style=\"width:calc(10.5px - .5px)\"/><rect x=\"0\" y=\"36\" height=\"5\" width=\"40\" style=\"width:calc(1e1px)\"/><rect x=\"0\" y=\"42\" height=\"5\" width=\"40\" style=\"width:calc(1E+1px)\"/><rect x=\"0\" y=\"48\" height=\"5\" width=\"40\" style=\"width:calc(100e-1px)\"/><rect x=\"0\" y=\"54\" height=\"5\" width=\"40\" style=\"width:calc(2*5px)\"/><rect x=\"0\" y=\"60\" height=\"5\" width=\"40\" style=\"width:calc(2px + 2px * 4)\"/><rect x=\"0\" y=\"66\" height=\"5\" width=\"40\" style=\"width:calc(20px - 4px - 6px)\"/><rect x=\"0\" y=\"72\" height=\"5\" width=\"40\" style=\"width:calc(40px / 2 / 2)\"/><rect x=\"0\" y=\"78\" height=\"5\" width=\"40\" style=\"width:calc( ( 5px + 5px ) * 1 )\"/><rect x=\"0\" y=\"84\" height=\"5\" width=\"40\" style=\"width:calc(calc( 5px ) + 5px)\"/><rect x=\"0\" y=\"90\" height=\"5\" width=\"40\" style=\"width:CALC(5px + 5px)\"/><rect x=\"0\" y=\"96\" height=\"5\" width=\"40\" style=\"width:calc(5px&#9;+&#10;5px)\"/><rect x=\"0\" y=\"102\" height=\"5\" width=\"40\" style=\"width:calc(5PX + 5Px)\"/><rect x=\"0\" y=\"108\" height=\"5\" width=\"40\" style=\"width:calc(1px * calc(5 + 5))\"/><rect x=\"0\" y=\"114\" height=\"5\" width=\"40\" style=\"width:calc((1 + 1) * 5px)\"/><rect x=\"0\" y=\"120\" height=\"5\" width=\"40\" style=\"width:calc(10px / 1)\"/><rect x=\"0\" y=\"126\" height=\"5\" width=\"40\" style=\"width:calc(1px * 5 * 2)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"140\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"36\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"42\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"48\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"54\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"60\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"66\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"72\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"78\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"84\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"90\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"96\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"102\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"108\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"114\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"120\" height=\"5\" width=\"10\"/><rect x=\"0\" y=\"126\" height=\"5\" width=\"10\"/></svg>"
+    },
+    {
+      "name": "calc_refused_leaves_the_value_under_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"160\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"40\" style=\"width:calc(10px +5px)\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"40\" style=\"width:calc(10px+ 5px)\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"40\" style=\"width:calc(10px / 2px)\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"40\" style=\"width:calc(10px *)\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"40\" style=\"width:calc(10px - )\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"40\" style=\"width:calc()\"/><rect x=\"0\" y=\"36\" height=\"5\" width=\"40\" style=\"width:calc( )\"/><rect x=\"0\" y=\"42\" height=\"5\" width=\"40\" style=\"width:calc(10px 5px)\"/><rect x=\"0\" y=\"48\" height=\"5\" width=\"40\" style=\"width:calc(10zz)\"/><rect x=\"0\" y=\"54\" height=\"5\" width=\"40\" style=\"width:calc(2 / 10px)\"/><rect x=\"0\" y=\"60\" height=\"5\" width=\"40\" style=\"width:calc(10deg)\"/><rect x=\"0\" y=\"66\" height=\"5\" width=\"40\" style=\"width:calc(.)\"/><rect x=\"0\" y=\"72\" height=\"5\" width=\"40\" style=\"width:calc(-)\"/><rect x=\"0\" y=\"78\" height=\"5\" width=\"40\" style=\"width:calc(5)\"/><rect x=\"0\" y=\"84\" height=\"5\" width=\"40\" style=\"width:xcalc(10px)\"/><rect x=\"0\" y=\"90\" height=\"5\" width=\"40\" style=\"width:calc(1 0px)\"/><rect x=\"0\" y=\"96\" height=\"5\" width=\"40\" style=\"width:calc(10px%)\"/><rect x=\"0\" y=\"102\" height=\"5\" width=\"40\" style=\"width:calc (10px)\"/><rect x=\"0\" y=\"108\" height=\"5\" width=\"40\" style=\"width:calc((10px) 5)\"/><rect x=\"0\" y=\"114\" height=\"5\" width=\"40\" style=\"width:calc(5px + 2)\"/><rect x=\"0\" y=\"120\" height=\"5\" width=\"40\" style=\"width:calc(5 * )\"/><rect x=\"0\" y=\"126\" height=\"5\" width=\"40\" style=\"width:calc(10px))\"/><rect x=\"0\" y=\"132\" height=\"5\" width=\"40\" style=\"width:calc(5px + )\"/><rect x=\"0\" y=\"138\" height=\"5\" width=\"40\" style=\"width:calc(() + 5px)\"/><rect x=\"0\" y=\"144\" height=\"5\" width=\"40\" style=\"width:calc(5px + 5deg)\"/><rect x=\"0\" y=\"150\" height=\"5\" width=\"40\" style=\"width:calc(5px * 1deg)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"160\"><rect x=\"0\" y=\"0\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"6\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"12\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"18\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"24\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"30\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"36\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"42\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"48\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"54\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"60\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"66\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"72\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"78\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"84\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"90\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"96\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"102\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"108\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"114\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"120\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"126\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"132\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"138\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"144\" height=\"5\" width=\"40\"/><rect x=\"0\" y=\"150\" height=\"5\" width=\"40\"/></svg>"
+    },
+    {
+      "name": "calc_percent_goes_by_width_height_and_diagonal",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><rect style=\"x:calc(25% + 1px);y:calc(25% + 1px);width:calc(50% - 10px);height:calc(50% - 10px)\"/><circle cx=\"20\" cy=\"20\" style=\"r:calc(10% + 2px)\"/><rect x=\"calc(50% + 5px)\" y=\"calc(50% + 5px)\" width=\"calc(10% + 1px)\" height=\"calc(10% + 1px)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><rect x=\"31\" y=\"21\" width=\"50\" height=\"30\"/><circle cx=\"20\" cy=\"20\" r=\"12.198039027185569\"/><rect x=\"65\" y=\"45\" width=\"13\" height=\"9\"/></svg>"
+    },
+    {
+      "name": "geometry_inherit_from_a_group_that_says_nothing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><g><rect x=\"9\" y=\"9\" width=\"40\" height=\"30\" rx=\"9\" ry=\"4\" style=\"x:inherit;y:inherit;rx:inherit;ry:inherit\"/><circle cx=\"60\" cy=\"60\" r=\"20\" style=\"cx:inherit;cy:inherit\"/><circle cx=\"90\" cy=\"20\" r=\"9\" style=\"r:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><g><rect width=\"40\" height=\"30\"/><circle r=\"20\"/><circle cx=\"90\" cy=\"20\" r=\"0\"/></g></svg>"
+    },
+    {
+      "name": "geometry_in_letters_is_handed_down_by_the_groups_letters",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><g font-size=\"20\" style=\"x:1em;y:.5em;width:3ch;height:4ex;rx:.4em;ry:.2em\"><rect font-size=\"10\" style=\"x:inherit;y:inherit;width:inherit;height:inherit;rx:inherit;ry:inherit\"/></g><g font-size=\"20\" style=\"cx:4em;cy:2em;r:1ex\"><circle font-size=\"10\" style=\"cx:inherit;cy:inherit;r:inherit\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><g><rect font-size=\"20\" style=\"x:1em;y:.5em;width:3ch;height:4ex;rx:.4em;ry:.2em\"/></g><g><circle font-size=\"20\" style=\"cx:4em;cy:2em;r:1ex\"/></g></svg>"
+    },
+    {
+      "name": "geometry_in_the_roots_letters_and_in_a_calc_is_handed_down",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"10\"><g font-size=\"20\" style=\"width:2rem;height:calc(1em + 1rem + 10vw + 10vh)\"><rect font-size=\"5\" style=\"width:inherit;height:inherit\"/><rect x=\"50\" font-size=\"5\" style=\"width:2rem;height:1em\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><g><rect width=\"20\" height=\"50\"/><rect x=\"50\" width=\"20\" height=\"5\"/></g></svg>"
+    },
+    {
+      "name": "a_root_whose_letters_are_in_em_goes_by_sixteen",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"2em\"><rect style=\"width:1em;height:1rem\"/><g style=\"width:1em\"><rect x=\"50\" height=\"9\" style=\"width:inherit\"/></g><rect y=\"40\" width=\"calc(1em + 1rem)\" height=\"1rem\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"32\"><rect width=\"32\" height=\"32\"/><g><rect x=\"50\" height=\"9\" width=\"32\"/></g><rect y=\"40\" width=\"64\" height=\"32\"/></svg>"
+    },
+    {
+      "name": "geometry_below_nothing_in_letters_is_handed_down_as_nothing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><g font-size=\"20\" style=\"width:calc(1em - 30px)\"><rect style=\"width:inherit\" height=\"9\"/></g><g font-size=\"20\" style=\"height:calc(1em - 30px)\"><rect style=\"height:inherit\" width=\"9\"/></g><g font-size=\"20\" style=\"r:calc(1em - 30px)\"><circle style=\"r:inherit\" cx=\"50\" cy=\"50\"/></g><g font-size=\"20\" style=\"x:calc(1em - 30px)\"><rect style=\"x:inherit\" width=\"60\" height=\"9\"/></g><g font-size=\"20\" style=\"y:calc(1em - 30px)\"><rect style=\"y:inherit\" width=\"9\" height=\"60\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\"><g font-size=\"20\"><rect width=\"0\" height=\"9\"/></g><g font-size=\"20\"><rect width=\"9\" height=\"0\"/></g><g font-size=\"20\"><circle cx=\"50\" cy=\"50\" r=\"0\"/></g><g font-size=\"20\"><rect x=\"-10\" width=\"60\" height=\"9\"/></g><g font-size=\"20\"><rect y=\"-10\" width=\"9\" height=\"60\"/></g></svg>"
+    },
+    {
+      "name": "page_sized_in_its_own_letters",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"10\" width=\"12em\" height=\"8em\"><rect width=\"50%\" height=\"50%\"/><rect x=\"60\" y=\"40\" style=\"width:10vw;height:10vh\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"10\" width=\"12em\" height=\"8em\"><rect width=\"60\" height=\"40\"/><rect x=\"60\" y=\"40\" width=\"12\" height=\"8\"/></svg>"
+    },
+    {
+      "name": "page_sized_in_the_roots_letters",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"10\" width=\"12rem\" height=\"8rem\"><rect width=\"50%\" height=\"50%\"/><rect x=\"60\" y=\"40\" style=\"width:10vw;height:10vh\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" font-size=\"10\" width=\"12rem\" height=\"8rem\"><rect width=\"60\" height=\"40\"/><rect x=\"60\" y=\"40\" width=\"12\" height=\"8\"/></svg>"
+    },
+    {
+      "name": "page_that_says_no_size_is_300_by_150",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect style=\"width:10vw;height:10vh\"/><rect x=\"50\" width=\"50%\" height=\"50%\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"30\" height=\"15\"/><rect x=\"50\" width=\"150\" height=\"75\"/></svg>"
+    },
+    {
+      "name": "inner_drawing_and_use_placed_in_letters_and_viewport_units",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"10\"><defs><rect id=\"a\" width=\"9\" height=\"6\"/></defs><g font-size=\"20\"><svg x=\"calc(1em + 10vw)\" y=\"calc(1rem + 10vh)\" width=\"50vw\" height=\"50vh\" viewBox=\"0 0 30 20\"><rect width=\"30\" height=\"20\"/></svg><use href=\"#a\" x=\"calc(1em + 1rem)\" y=\"calc(10vw + 10vh)\"/><use href=\"#a\" x=\"1rem\" y=\"1em\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"10\"><defs><rect id=\"a\" width=\"9\" height=\"6\"/></defs><g font-size=\"20\"><svg x=\"32\" y=\"18\" width=\"60\" height=\"40\" viewBox=\"0 0 30 20\"><rect width=\"30\" height=\"20\"/></svg><use href=\"#a\" x=\"30\" y=\"20\"/><use href=\"#a\" x=\"10\" y=\"20\"/></g></svg>"
+    },
+    {
+      "name": "every_shapes_lengths_in_letters_and_viewport_units",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"10\"><g font-size=\"20\" stroke=\"red\"><line x1=\"1rem\" y1=\"1em\" x2=\"50vw\" y2=\"50vh\"/><circle cx=\"1em\" cy=\"1rem\" r=\"1rem\"/><ellipse cx=\"50vw\" cy=\"50vh\" rx=\"1rem\" ry=\"10vh\"/><rect x=\"50vw\" y=\"1rem\" width=\"1rem\" height=\"10vw\" rx=\".1rem\" ry=\"1vh\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"80\" font-size=\"10\"><g font-size=\"20\" stroke=\"red\"><line x1=\"10\" y1=\"20\" x2=\"60\" y2=\"40\"/><circle cx=\"20\" cy=\"10\" r=\"10\"/><ellipse cx=\"60\" cy=\"40\" rx=\"10\" ry=\"8\"/><rect x=\"60\" y=\"10\" width=\"10\" height=\"12\" rx=\"1\" ry=\".8\"/></g></svg>"
     }
   ]
 }

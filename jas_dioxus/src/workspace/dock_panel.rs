@@ -573,6 +573,7 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
     m.insert("align_distribute_spacing".into(),
              if d.fract() == 0.0 && d.abs() < 1e15 { serde_json::json!(d as i64) } else { serde_json::json!(d) });
     m.insert("align_use_preview_bounds".into(), J::Bool(ap.use_preview_bounds));
+    m.extend(crate::interpreter::renderer::boolean_state(st));
 
     // Override fill/stroke colors from the active selection's fill /
     // stroke summary (so the Color panel's swatch reflects whatever

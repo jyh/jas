@@ -133,10 +133,341 @@ impl<'a> Numbers<'a> {
     }
 }
 
+/// What a `calc()` is read for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CalcMode {
+    Length,
+    Angle,
+    Number,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CalcDim {
+    Num,
+    Len,
+    Ang,
+}
+
+pub(super) fn is_css_calc(raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    s.len() >= 6
+        && s.as_bytes()[..5].eq_ignore_ascii_case(b"calc(")
+        && s.ends_with(')')
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn eval_css_calc(
+    raw: &str,
+    mode: CalcMode,
+    whole: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+    allow_unitless: bool,
+    allow_pct: bool,
+    pct_as_number: bool,
+) -> Option<f64> {
+    let s = trim_svg_ws(raw);
+    if !is_css_calc(s) {
+        return None;
+    }
+    struct Parser<'a> {
+        buf: &'a str,
+        b: &'a [u8],
+        pos: usize,
+        mode: CalcMode,
+        whole: f64,
+        font: f64,
+        root_font: f64,
+        root_vw: f64,
+        root_vh: f64,
+        allow_pct: bool,
+        pct_as_number: bool,
+    }
+    impl<'a> Parser<'a> {
+        fn skip_ws(&mut self) -> bool {
+            let start = self.pos;
+            while self.pos < self.b.len() && matches!(self.b[self.pos], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') {
+                self.pos += 1;
+            }
+            self.pos > start
+        }
+        fn resolve_unit(&self, v: f64, unit: &str) -> Option<(f64, CalcDim)> {
+            if unit.is_empty() {
+                return Some((v, CalcDim::Num));
+            }
+            match self.mode {
+                CalcMode::Length => {
+                    if unit == "%" {
+                        if !self.allow_pct || !self.whole.is_finite() {
+                            return None;
+                        }
+                        let out = v * self.whole / 100.0;
+                        return out.is_finite().then_some((out, CalcDim::Len));
+                    }
+                    let out = match unit.to_ascii_lowercase().as_str() {
+                        "px" => v,
+                        "in" => v * 96.0,
+                        "cm" => v * (96.0 / 2.54),
+                        "mm" => v * (96.0 / 25.4),
+                        "q" => v * (96.0 / 101.6),
+                        "pt" => v * (96.0 / 72.0),
+                        "pc" => v * 16.0,
+                        "em" => v * self.font,
+                        "rem" => v * self.root_font,
+                        "ex" | "ch" => v * (self.font * 0.5),
+                        "vw" => v * self.root_vw / 100.0,
+                        "vh" => v * self.root_vh / 100.0,
+                        "vmin" => v * self.root_vw.min(self.root_vh) / 100.0,
+                        "vmax" => v * self.root_vw.max(self.root_vh) / 100.0,
+                        _ => return None,
+                    };
+                    out.is_finite().then_some((out, CalcDim::Len))
+                }
+                CalcMode::Angle => {
+                    let out = match unit.to_ascii_lowercase().as_str() {
+                        "deg" => v,
+                        "grad" => v * 0.9,
+                        "rad" => v.to_degrees(),
+                        "turn" => v * 360.0,
+                        _ => return None,
+                    };
+                    out.is_finite().then_some((out, CalcDim::Ang))
+                }
+                CalcMode::Number => {
+                    if unit == "%" && self.pct_as_number {
+                        let out = v / 100.0;
+                        out.is_finite().then_some((out, CalcDim::Num))
+                    } else {
+                        None
+                    }
+                }
+            }
+        }
+        fn parse_factor(&mut self, depth: usize) -> Option<(f64, CalcDim)> {
+            if depth > 32 {
+                return None;
+            }
+            self.skip_ws();
+            if self.pos >= self.b.len() {
+                return None;
+            }
+            if self.pos + 5 <= self.b.len() && self.b[self.pos..self.pos + 5].eq_ignore_ascii_case(b"calc(") {
+                self.pos += 5;
+                let res = self.parse_expr(depth + 1)?;
+                self.skip_ws();
+                if self.b.get(self.pos) != Some(&b')') {
+                    return None;
+                }
+                self.pos += 1;
+                return Some(res);
+            }
+            if self.b[self.pos] == b'(' {
+                self.pos += 1;
+                let res = self.parse_expr(depth + 1)?;
+                self.skip_ws();
+                if self.b.get(self.pos) != Some(&b')') {
+                    return None;
+                }
+                self.pos += 1;
+                return Some(res);
+            }
+            let num_start = self.pos;
+            let mut i = num_start;
+            if matches!(self.b.get(i), Some(b'+' | b'-')) {
+                i += 1;
+            }
+            let int_start = i;
+            while self.b.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+            let mut has_digits = i > int_start;
+            if self.b.get(i) == Some(&b'.') {
+                i += 1;
+                let frac_start = i;
+                while self.b.get(i).is_some_and(u8::is_ascii_digit) {
+                    i += 1;
+                }
+                has_digits |= i > frac_start;
+            }
+            if !has_digits {
+                return None;
+            }
+            if matches!(self.b.get(i), Some(b'e' | b'E')) {
+                let mut j = i + 1;
+                if matches!(self.b.get(j), Some(b'+' | b'-')) {
+                    j += 1;
+                }
+                let exp_start = j;
+                while self.b.get(j).is_some_and(u8::is_ascii_digit) {
+                    j += 1;
+                }
+                if j > exp_start {
+                    i = j;
+                }
+            }
+            let v = super::parse_svg_number_strict(&self.buf[num_start..i])?;
+            let unit_start = i;
+            if self.b.get(i) == Some(&b'%') {
+                i += 1;
+            } else {
+                while self.b.get(i).is_some_and(u8::is_ascii_alphabetic) {
+                    i += 1;
+                }
+            }
+            let unit = &self.buf[unit_start..i];
+            self.pos = i;
+            self.resolve_unit(v, unit)
+        }
+        fn parse_term(&mut self, depth: usize) -> Option<(f64, CalcDim)> {
+            let mut lhs = self.parse_factor(depth)?;
+            loop {
+                let saved = self.pos;
+                self.skip_ws();
+                if let Some(&op @ (b'*' | b'/')) = self.b.get(self.pos) {
+                    self.pos += 1;
+                    let rhs = self.parse_factor(depth)?;
+                    let (val, dim) = if op == b'*' {
+                        if lhs.1 == CalcDim::Num {
+                            (lhs.0 * rhs.0, rhs.1)
+                        } else if rhs.1 == CalcDim::Num {
+                            (lhs.0 * rhs.0, lhs.1)
+                        } else {
+                            return None;
+                        }
+                    } else {
+                        if rhs.0 == 0.0 || !rhs.0.is_finite() {
+                            return None;
+                        }
+                        if rhs.1 == CalcDim::Num {
+                            (lhs.0 / rhs.0, lhs.1)
+                        } else if lhs.1 == rhs.1 {
+                            (lhs.0 / rhs.0, CalcDim::Num)
+                        } else {
+                            return None;
+                        }
+                    };
+                    if !val.is_finite() {
+                        return None;
+                    }
+                    lhs = (val, dim);
+                } else {
+                    self.pos = saved;
+                    break;
+                }
+            }
+            Some(lhs)
+        }
+        fn parse_expr(&mut self, depth: usize) -> Option<(f64, CalcDim)> {
+            let mut lhs = self.parse_term(depth)?;
+            loop {
+                let saved = self.pos;
+                let had_ws_before = self.skip_ws();
+                if let Some(&op @ (b'+' | b'-')) = self.b.get(self.pos) {
+                    if !had_ws_before {
+                        return None;
+                    }
+                    self.pos += 1;
+                    if !self.skip_ws() {
+                        return None;
+                    }
+                    let rhs = self.parse_term(depth)?;
+                    if lhs.1 != rhs.1 {
+                        return None;
+                    }
+                    let val = if op == b'+' { lhs.0 + rhs.0 } else { lhs.0 - rhs.0 };
+                    if !val.is_finite() {
+                        return None;
+                    }
+                    lhs = (val, lhs.1);
+                } else {
+                    self.pos = saved;
+                    break;
+                }
+            }
+            Some(lhs)
+        }
+    }
+    let inner = &s[5..s.len() - 1];
+    let mut p = Parser {
+        buf: inner,
+        b: inner.as_bytes(),
+        pos: 0,
+        mode,
+        whole,
+        font,
+        root_font,
+        root_vw,
+        root_vh,
+        allow_pct,
+        pct_as_number,
+    };
+    let (val, dim) = p.parse_expr(0)?;
+    p.skip_ws();
+    if p.pos != p.b.len() || !val.is_finite() {
+        return None;
+    }
+    match mode {
+        CalcMode::Length => (dim == CalcDim::Len || (dim == CalcDim::Num && allow_unitless)).then_some(val),
+        CalcMode::Angle => (dim == CalcDim::Ang).then_some(val),
+        CalcMode::Number => (dim == CalcDim::Num).then_some(val),
+    }
+}
+
+pub(super) fn root_viewport_size(root_attrs: &HashMap<String, String>, root_font: f64) -> (f64, f64) {
+    let vb = view_box_attrs(root_attrs);
+    let fb_w = vb.map_or(300.0, |v| v[2]);
+    let fb_h = vb.map_or(150.0, |v| v[3]);
+    let w = root_attrs
+        .get("width")
+        .and_then(|s| length_vp(s, f64::NAN, root_font, root_font, fb_w, fb_h, false))
+        .filter(|&v| v > 0.0)
+        .unwrap_or(fb_w);
+    let h = root_attrs
+        .get("height")
+        .and_then(|s| length_vp(s, f64::NAN, root_font, root_font, fb_w, fb_h, false))
+        .filter(|&v| v > 0.0)
+        .unwrap_or(fb_h);
+    (w, h)
+}
+
+/// `length_vp` with no page known: a length in `vw` or `vh` cannot be read, so a
+/// root that is sized by them says nothing about its paper, as one in percent does.
+pub(super) fn length(s: &str, whole: f64, font: f64, root_font: f64) -> Option<f64> {
+    length_vp(s, whole, font, root_font, f64::NAN, f64::NAN, false)
+}
+
 /// A length in user units: a number, one with a unit, or a percentage of
 /// `whole`. `None` for a word (`auto`) and for a unit this cannot read.
-pub(super) fn length(s: &str, whole: f64, font: f64, root_font: f64) -> Option<f64> {
+pub(super) fn length_vp(
+    s: &str,
+    whole: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+    clamp_non_neg: bool,
+) -> Option<f64> {
     let t = super::trim_svg_ws(s);
+    if t.is_empty() {
+        return None;
+    }
+    if is_css_calc(t) {
+        let out = eval_css_calc(
+            t,
+            CalcMode::Length,
+            whole,
+            font,
+            root_font,
+            root_vw,
+            root_vh,
+            true,
+            whole.is_finite(),
+            false,
+        )?;
+        return Some(if clamp_non_neg { out.max(0.0) } else { out });
+    }
     let b = t.as_bytes();
     let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
     let int_start = i;
@@ -178,13 +509,17 @@ pub(super) fn length(s: &str, whole: f64, font: f64, root_font: f64) -> Option<f
         "em" => v * font,
         "rem" => v * root_font,
         "ex" | "ch" => v * (font / 2.0),
+        "vw" => v * root_vw / 100.0,
+        "vh" => v * root_vh / 100.0,
+        "vmin" => v * root_vw.min(root_vh) / 100.0,
+        "vmax" => v * root_vw.max(root_vh) / 100.0,
         _ => return None,
     };
     out.is_finite().then_some(out)
 }
 
 /// A font size, in user units, inside a parent's.
-fn font_size(s: &str, parent: f64, root_font: f64) -> Option<f64> {
+pub(super) fn font_size_vp(s: &str, parent: f64, root_font: f64, root_vw: f64, root_vh: f64) -> Option<f64> {
     let t = super::trim_svg_ws(s);
     match t.to_ascii_lowercase().as_str() {
         "xx-small" => Some(9.0),
@@ -197,8 +532,12 @@ fn font_size(s: &str, parent: f64, root_font: f64) -> Option<f64> {
         "xxx-large" => Some(48.0),
         "smaller" => Some(parent / 1.2),
         "larger" => Some(parent * 1.2),
-        _ => length(t, parent, parent, root_font).filter(|&v| v >= 0.0),
+        _ => length_vp(t, parent, parent, root_font, root_vw, root_vh, true).filter(|&v| v >= 0.0),
     }
+}
+
+fn font_size(s: &str, parent: f64, root_font: f64) -> Option<f64> {
+    font_size_vp(s, parent, root_font, 300.0, 150.0)
 }
 
 /// A `font` in one word: `[style] [variant] [weight] size[/line] family`. Each
@@ -551,6 +890,9 @@ impl<'a> Opening<'a> {
     }
 
     fn all_painted(&mut self, root: &XmlNode, init_above: u8, depth: u8) -> Option<(u8, usize)> {
+        if inherits_transform(root) {
+            return None;
+        }
         let mut stack: Vec<(&XmlNode, u8, usize)> = vec![(root, init_above, 0)];
         let mut max_hops: u8 = 0;
         let mut max_groups: usize = 0;
@@ -656,7 +998,12 @@ impl<'a> Opening<'a> {
 
 /// A use's `x` and `y` are one more step of its transform, the innermost.
 fn move_to_place(node: &mut XmlNode, here: &Above) {
-    let mut place = |p: &str, whole: f64| node.attrs.remove(p).and_then(|v| length(&v, whole, here.font, here.root_font)).unwrap_or(0.0);
+    let mut place = |p: &str, whole: f64| {
+        node.attrs
+            .remove(p)
+            .and_then(|v| length_vp(&v, whole, here.font, here.root_font, here.root_vw, here.root_vh, false))
+            .unwrap_or(0.0)
+    };
     let (x, y) = (place("x", here.wide), place("y", here.tall));
     if (x, y) != (0.0, 0.0) {
         let outer = node.attrs.get("transform").map(|t| format!("{t} ")).unwrap_or_default();
@@ -671,6 +1018,11 @@ fn nothing() -> XmlNode {
 
 /// A value that is no more than the one above it.
 fn takes(v: &str) -> bool { matches!(v.trim(), "inherit" | "unset" | "revert") }
+
+/// Whether `node` declares `transform: inherit`.
+fn inherits_transform(node: &XmlNode) -> bool {
+    node.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| v.trim().eq_ignore_ascii_case("inherit"))
+}
 
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
@@ -689,6 +1041,9 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         || CSS_TRANSFORM_PENDING_ATTRS
             .iter()
             .any(|k| node.attrs.contains_key(*k) || only.attrs.contains_key(*k))
+        // A child that inherits takes the group's own transform; one further down, its
+        // parent's, which a fold leaves alone.
+        || (node.attrs.contains_key("transform") && only.children.iter().any(inherits_transform))
         || node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode")
         || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
             .iter()
@@ -699,7 +1054,7 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     // What it takes from above, and a size in the size above, are the group's.
     open_font(&mut only);
     only.attrs.retain(|p, v| !(takes(v) && PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p)));
-    plain_size(&mut only, here.font, here.root_font);
+    plain_size(&mut only, here.font, here.root_font, here.root_vw, here.root_vh);
     let moved = match (node.attrs.remove("transform"), only.attrs.remove("transform")) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
         (a, b) => a.or(b),
@@ -721,6 +1076,24 @@ enum InheritedTransform {
     Css { val: String, font: f64 },
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum LetterSpacing {
+    Normal,
+    Px(f64),
+    Pct(f64),
+}
+
+fn ls_to_em(ls: LetterSpacing, font: f64) -> String {
+    if font <= 0.0 {
+        return String::new();
+    }
+    match ls {
+        LetterSpacing::Normal => String::new(),
+        LetterSpacing::Px(px) => format!("{}em", fmt(px / font)),
+        LetterSpacing::Pct(pct) => format!("{}em", fmt(pct / 100.0)),
+    }
+}
+
 /// What a node takes from the ones above it.
 #[derive(Clone)]
 struct Above {
@@ -731,6 +1104,9 @@ struct Above {
     font: f64,
     /// Document root `<svg>`'s settled font-size (what `rem` refers to).
     root_font: f64,
+    /// Document root `<svg>`'s CSS viewport (what `vw`/`vh`/`vmin`/`vmax` refer to).
+    root_vw: f64,
+    root_vh: f64,
     /// `xml:space="preserve"`, or a style that says the same.
     keep_spaces: bool,
     /// `visibility: hidden`, which something inside may take back.
@@ -739,20 +1115,30 @@ struct Above {
     unit: f64,
     /// Parent element's un-origined transform value (for CSS `transform: inherit`).
     parent_tf: Option<InheritedTransform>,
+    /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
+    ls: LetterSpacing,
 }
 
 /// Settle a whole file, its style sheet already applied.
 pub(super) fn settle(root: &mut XmlNode, unit: f64) {
     open_font(root);
-    let root_font = plain_size(root, 16.0, 16.0).unwrap_or(16.0);
+    let (init_vw, init_vh) = root_viewport_size(&root.attrs, 16.0);
+    let root_font = plain_size(root, 16.0, 16.0, init_vw, init_vh).unwrap_or(16.0);
+    let (root_vw, root_vh) = root_viewport_size(&root.attrs, root_font);
     let (wide, tall) = match view_box(root) {
         Some([_, _, w, h]) => (w, h),
         None => {
-            let side = |p, or| root.attrs.get(p).and_then(|v| length(v, or, root_font, root_font)).unwrap_or(or);
+            let side = |p, or| {
+                root.attrs
+                    .get(p)
+                    .and_then(|v| length_vp(v, or, root_font, root_font, root_vw, root_vh, false))
+                    .unwrap_or(or)
+            };
             (side("width", 300.0), side("height", 150.0))
         }
     };
     open_uses(root);
+    settle_gradient_hrefs(root);
     settle_node(
         root,
         &Above {
@@ -761,10 +1147,13 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
             tall,
             font: root_font,
             root_font,
+            root_vw,
+            root_vh,
             keep_spaces: false,
             hidden: false,
             unit,
             parent_tf: None,
+            ls: LetterSpacing::Normal,
         },
         true,
         0,
@@ -807,7 +1196,19 @@ pub(super) fn split_css_number_and_unit(raw: &str) -> Option<(f64, &str)> {
     Some((v, unit))
 }
 
-fn parse_css_length_or_pct(raw: &str, whole: f64, font: f64, root_font: f64, allow_unitless: bool) -> Option<f64> {
+#[allow(clippy::too_many_arguments)]
+fn parse_css_length_or_pct(
+    raw: &str,
+    whole: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+    allow_unitless: bool,
+) -> Option<f64> {
+    if is_css_calc(raw) {
+        return eval_css_calc(raw, CalcMode::Length, whole, font, root_font, root_vw, root_vh, allow_unitless, true, false);
+    }
     let (v, unit) = split_css_number_and_unit(raw)?;
     if unit.is_empty() {
         return (allow_unitless || v == 0.0).then_some(v);
@@ -827,18 +1228,35 @@ fn parse_css_length_or_pct(raw: &str, whole: f64, font: f64, root_font: f64, all
         "em" => v * font,
         "rem" => v * root_font,
         "ex" | "ch" => v * (font / 2.0),
+        "vw" => v * root_vw / 100.0,
+        "vh" => v * root_vh / 100.0,
+        "vmin" => v * root_vw.min(root_vh) / 100.0,
+        "vmax" => v * root_vw.max(root_vh) / 100.0,
         _ => return None,
     };
     out.is_finite().then_some(out)
 }
 
-fn parse_css_length_only(raw: &str, font: f64, root_font: f64, allow_unitless: bool) -> Option<f64> {
+fn parse_css_length_only(
+    raw: &str,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+    allow_unitless: bool,
+) -> Option<f64> {
+    if is_css_calc(raw) {
+        return eval_css_calc(raw, CalcMode::Length, 0.0, font, root_font, root_vw, root_vh, allow_unitless, false, false);
+    }
     let (_, unit) = split_css_number_and_unit(raw)?;
     if unit == "%" { return None; }
-    parse_css_length_or_pct(raw, 0.0, font, root_font, allow_unitless)
+    parse_css_length_or_pct(raw, 0.0, font, root_font, root_vw, root_vh, allow_unitless)
 }
 
 pub(super) fn parse_css_angle_deg(raw: &str) -> Option<f64> {
+    if is_css_calc(raw) {
+        return eval_css_calc(raw, CalcMode::Angle, 0.0, 16.0, 16.0, 300.0, 150.0, false, false, false);
+    }
     let (v, unit) = split_css_number_and_unit(raw)?;
     if unit.is_empty() {
         return (v == 0.0).then_some(0.0);
@@ -854,6 +1272,9 @@ pub(super) fn parse_css_angle_deg(raw: &str) -> Option<f64> {
 }
 
 pub(super) fn parse_css_scale_arg(raw: &str) -> Option<f64> {
+    if is_css_calc(raw) {
+        return eval_css_calc(raw, CalcMode::Number, 0.0, 16.0, 16.0, 300.0, 150.0, false, false, true);
+    }
     let (v, unit) = split_css_number_and_unit(raw)?;
     if unit.is_empty() {
         return Some(v);
@@ -863,6 +1284,65 @@ pub(super) fn parse_css_scale_arg(raw: &str) -> Option<f64> {
         return out.is_finite().then_some(out);
     }
     None
+}
+
+fn parse_css_number_arg(raw: &str) -> Option<f64> {
+    if is_css_calc(raw) {
+        return eval_css_calc(raw, CalcMode::Number, 0.0, 16.0, 16.0, 300.0, 150.0, false, false, false);
+    }
+    parse_svg_number_strict(raw)
+}
+
+fn split_top_level_commas(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(trim_svg_ws(&s[start..i]));
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(trim_svg_ws(&s[start..]));
+    parts
+}
+
+fn split_top_level_ws(s: &str) -> Option<Vec<&str>> {
+    let mut tokens = Vec::new();
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    while i < n {
+        while i < n && matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') {
+            i += 1;
+        }
+        if i >= n {
+            break;
+        }
+        let start = i;
+        let mut depth = 0usize;
+        while i < n && (depth > 0 || !matches!(b[i], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')) {
+            if b[i] == b'(' {
+                depth += 1;
+            } else if b[i] == b')' {
+                if depth == 0 {
+                    return None;
+                }
+                depth -= 1;
+            }
+            i += 1;
+        }
+        if depth != 0 {
+            return None;
+        }
+        tokens.push(&s[start..i]);
+    }
+    Some(tokens)
 }
 
 fn m4_mul(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
@@ -911,7 +1391,15 @@ fn m4_rotate3d(rx_v: f64, ry_v: f64, rz_v: f64, deg: f64) -> [f64; 16] {
 /// and flattening to 2D once at the end (CSS Transforms 2).
 /// `None` = invalid syntax; `Some(None)` = `none`/`initial`/`unset`/`revert`/`inherit`;
 /// `Some(Some(t))` = valid composed transform.
-fn parse_css_transform_list(val: &str, ref_w: f64, ref_h: f64, font: f64, root_font: f64) -> Option<Option<Transform>> {
+fn parse_css_transform_list(
+    val: &str,
+    ref_w: f64,
+    ref_h: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+) -> Option<Option<Transform>> {
     let mut rest = trim_svg_ws(val);
     if rest.is_empty() { return None; }
     if rest.is_ascii()
@@ -933,59 +1421,72 @@ fn parse_css_transform_list(val: &str, ref_w: f64, ref_h: f64, font: f64, root_f
         {
             return None;
         }
-        let (inner, next_rest) = match rest[open + 1..].find(')') {
-            Some(rel) => {
-                let close = open + 1 + rel;
-                (&rest[open + 1..close], trim_svg_ws(&rest[close + 1..]))
+        let mut depth = 1usize;
+        let mut close_opt = None;
+        for (rel, ch) in rest[open + 1..].char_indices() {
+            if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth -= 1;
+                if depth == 0 {
+                    close_opt = Some(open + 1 + rel);
+                    break;
+                }
             }
-            // CSS Syntax 3 §5.4.8: EOF closes an unclosed function at the end.
-            None => (&rest[open + 1..], ""),
+        }
+        let owned_inner: String;
+        let (inner, next_rest) = match close_opt {
+            Some(close) => (&rest[open + 1..close], trim_svg_ws(&rest[close + 1..])),
+            None => {
+                // CSS Syntax 3 §5.4.8: EOF closes unclosed functions at the end.
+                owned_inner = format!("{}{}", &rest[open + 1..], ")".repeat(depth.saturating_sub(1)));
+                (owned_inner.as_str(), "")
+            }
         };
-        if inner.contains('(') { return None; }
-        let parts: Vec<&str> = inner.split(',').map(trim_svg_ws).collect();
+        let parts = split_top_level_commas(inner);
         if parts.is_empty() || parts.iter().any(|p| p.is_empty()) {
             return None;
         }
         let name = name_raw.to_ascii_lowercase();
         let m: [f64; 16] = match (name.as_str(), parts.as_slice()) {
             ("matrix", [a, b, c, d, e, f]) => [
-                parse_svg_number_strict(a)?, parse_svg_number_strict(b)?, 0.0, 0.0,
-                parse_svg_number_strict(c)?, parse_svg_number_strict(d)?, 0.0, 0.0,
+                parse_css_number_arg(a)?, parse_css_number_arg(b)?, 0.0, 0.0,
+                parse_css_number_arg(c)?, parse_css_number_arg(d)?, 0.0, 0.0,
                 0.0, 0.0, 1.0, 0.0,
-                parse_svg_number_strict(e)?, parse_svg_number_strict(f)?, 0.0, 1.0,
+                parse_css_number_arg(e)?, parse_css_number_arg(f)?, 0.0, 1.0,
             ],
             ("matrix3d", elems) if elems.len() == 16 => {
                 let mut nums = [0.0f64; 16];
                 for (dst, s) in nums.iter_mut().zip(elems.iter()) {
-                    *dst = parse_svg_number_strict(s)?;
+                    *dst = parse_css_number_arg(s)?;
                 }
                 nums
             }
             ("translate", [p0]) => {
-                let tx = parse_css_length_or_pct(p0, ref_w, font, root_font, false)?;
+                let tx = parse_css_length_or_pct(p0, ref_w, font, root_font, root_vw, root_vh, false)?;
                 [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, 0.0, 0.0, 1.0]
             }
             ("translate", [p0, p1]) => {
-                let tx = parse_css_length_or_pct(p0, ref_w, font, root_font, false)?;
-                let ty = parse_css_length_or_pct(p1, ref_h, font, root_font, false)?;
+                let tx = parse_css_length_or_pct(p0, ref_w, font, root_font, root_vw, root_vh, false)?;
+                let ty = parse_css_length_or_pct(p1, ref_h, font, root_font, root_vw, root_vh, false)?;
                 [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 0.0, 1.0]
             }
             ("translate3d", [p0, p1, p2]) => {
-                let tx = parse_css_length_or_pct(p0, ref_w, font, root_font, false)?;
-                let ty = parse_css_length_or_pct(p1, ref_h, font, root_font, false)?;
-                let tz = parse_css_length_only(p2, font, root_font, false)?;
+                let tx = parse_css_length_or_pct(p0, ref_w, font, root_font, root_vw, root_vh, false)?;
+                let ty = parse_css_length_or_pct(p1, ref_h, font, root_font, root_vw, root_vh, false)?;
+                let tz = parse_css_length_only(p2, font, root_font, root_vw, root_vh, false)?;
                 [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, tz, 1.0]
             }
             ("translatex", [p0]) => {
-                let tx = parse_css_length_or_pct(p0, ref_w, font, root_font, false)?;
+                let tx = parse_css_length_or_pct(p0, ref_w, font, root_font, root_vw, root_vh, false)?;
                 [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, 0.0, 0.0, 1.0]
             }
             ("translatey", [p0]) => {
-                let ty = parse_css_length_or_pct(p0, ref_h, font, root_font, false)?;
+                let ty = parse_css_length_or_pct(p0, ref_h, font, root_font, root_vw, root_vh, false)?;
                 [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, ty, 0.0, 1.0]
             }
             ("translatez", [p0]) => {
-                let tz = parse_css_length_only(p0, font, root_font, false)?;
+                let tz = parse_css_length_only(p0, font, root_font, root_vw, root_vh, false)?;
                 [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, tz, 1.0]
             }
             ("scale", [p0]) => {
@@ -1022,9 +1523,9 @@ fn parse_css_transform_list(val: &str, ref_w: f64, ref_h: f64, font: f64, root_f
             ("rotatex", [p0]) => m4_rotate3d(1.0, 0.0, 0.0, parse_css_angle_deg(p0)?),
             ("rotatey", [p0]) => m4_rotate3d(0.0, 1.0, 0.0, parse_css_angle_deg(p0)?),
             ("rotate3d", [p0, p1, p2, p3]) => m4_rotate3d(
-                parse_svg_number_strict(p0)?,
-                parse_svg_number_strict(p1)?,
-                parse_svg_number_strict(p2)?,
+                parse_css_number_arg(p0)?,
+                parse_css_number_arg(p1)?,
+                parse_css_number_arg(p2)?,
                 parse_css_angle_deg(p3)?,
             ),
             ("skew", [p0]) => {
@@ -1084,6 +1585,7 @@ fn parse_css_transform_box(val: &str) -> Option<TransformBox> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_css_transform_origin(
     val: &str,
     ref_x: f64,
@@ -1092,13 +1594,13 @@ fn parse_css_transform_origin(
     ref_h: f64,
     font: f64,
     root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
     allow_unitless: bool,
 ) -> Option<(f64, f64)> {
     let s = trim_svg_ws(val);
     if s.is_empty() { return None; }
-    let tokens: Vec<&str> = s.split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
-        .filter(|t| !t.is_empty())
-        .collect();
+    let tokens = split_top_level_ws(s)?;
     if tokens.is_empty() || tokens.len() > 3 { return None; }
     if tokens.len() == 1 && tokens[0].is_ascii()
         && matches!(tokens[0].to_ascii_lowercase().as_str(), "initial" | "unset" | "revert")
@@ -1126,7 +1628,7 @@ fn parse_css_transform_origin(
                 _ => {}
             }
         }
-        parse_css_length_or_pct(tok, ref_w, font, root_font, allow_unitless)
+        parse_css_length_or_pct(tok, ref_w, font, root_font, root_vw, root_vh, allow_unitless)
     };
     let eval_y = |tok: &str| -> Option<f64> {
         if tok.is_ascii() {
@@ -1137,7 +1639,7 @@ fn parse_css_transform_origin(
                 _ => {}
             }
         }
-        parse_css_length_or_pct(tok, ref_h, font, root_font, allow_unitless)
+        parse_css_length_or_pct(tok, ref_h, font, root_font, root_vw, root_vh, allow_unitless)
     };
 
     if tokens.len() == 1 {
@@ -1147,7 +1649,7 @@ fn parse_css_transform_origin(
         return Some((ref_x + eval_x(tokens[0])?, ref_y + 0.5 * ref_h));
     }
     if tokens.len() == 3 {
-        parse_css_length_only(tokens[2], font, root_font, allow_unitless)?;
+        parse_css_length_only(tokens[2], font, root_font, root_vw, root_vh, allow_unitless)?;
     }
     let (k0, k1) = (kind_of(tokens[0]), kind_of(tokens[1]));
     let (dx, dy) = if matches!(k0, Kind::H | Kind::C | Kind::L) && matches!(k1, Kind::V | Kind::C | Kind::L) {
@@ -1161,11 +1663,11 @@ fn parse_css_transform_origin(
 }
 
 pub(super) fn is_valid_css_transform(val: &str) -> bool {
-    parse_css_transform_list(val, 100.0, 100.0, 16.0, 16.0).is_some()
+    parse_css_transform_list(val, 100.0, 100.0, 16.0, 16.0, 100.0, 100.0).is_some()
 }
 
 pub(super) fn is_valid_css_transform_origin(val: &str) -> bool {
-    parse_css_transform_origin(val, 0.0, 0.0, 100.0, 100.0, 16.0, 16.0, false).is_some()
+    parse_css_transform_origin(val, 0.0, 0.0, 100.0, 100.0, 16.0, 16.0, 100.0, 100.0, false).is_some()
 }
 
 pub(super) fn is_valid_css_transform_box(val: &str) -> bool {
@@ -1751,6 +2253,8 @@ fn settle_transform(
     root_font: f64,
     unit: f64,
     parent_tf: Option<&InheritedTransform>,
+    root_vw: f64,
+    root_vh: f64,
 ) {
     if !CSS_TRANSFORM_PENDING_ATTRS.iter().any(|k| node.attrs.contains_key(*k)) {
         return;
@@ -1773,11 +2277,11 @@ fn settle_transform(
                 None => None,
                 Some(InheritedTransform::Matrix(m)) => Some(*m),
                 Some(InheritedTransform::Css { val, font: pfont }) => {
-                    parse_css_transform_list(val, rw, rh, *pfont, root_font).flatten()
+                    parse_css_transform_list(val, rw, rh, *pfont, root_font, root_vw, root_vh).flatten()
                 }
             }
         } else {
-            match parse_css_transform_list(&css, rw, rh, font, root_font) {
+            match parse_css_transform_list(&css, rw, rh, font, root_font, root_vw, root_vh) {
                 Some(parsed) => parsed,
                 None => node.attrs.get("transform").and_then(|v| parse_transform_str(v, false)),
             }
@@ -1792,9 +2296,9 @@ fn settle_transform(
     };
 
     let (ox, oy) = if let Some(co) = css_origin {
-        parse_css_transform_origin(&co, rx, ry, rw, rh, font, root_font, false).unwrap_or((rx, ry))
+        parse_css_transform_origin(&co, rx, ry, rw, rh, font, root_font, root_vw, root_vh, false).unwrap_or((rx, ry))
     } else if let Some(ao) = attr_origin {
-        parse_css_transform_origin(&ao, rx, ry, rw, rh, font, root_font, true).unwrap_or((rx, ry))
+        parse_css_transform_origin(&ao, rx, ry, rw, rh, font, root_font, root_vw, root_vh, true).unwrap_or((rx, ry))
     } else {
         (rx, ry)
     };
@@ -1846,8 +2350,8 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     }
                 }
             }
-            if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && !node_needs_bbox_transform(node) {
-                settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref());
+            if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && tag != "image" && !node_needs_bbox_transform(node) {
+                settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
             }
             if tag == "use" || opened.as_deref() == Some("") { move_to_place(node, &here); }
             if opened.is_some() {
@@ -1877,22 +2381,34 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     here.wide = 1.0;
                     here.tall = 1.0;
                 }
-                "mask" if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") => {
-                    here.wide = 1.0;
-                    here.tall = 1.0;
+                "linearGradient" | "radialGradient" => {
+                    settle_place(node, &["x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"], &here);
+                }
+                "mask" => {
+                    settle_place(node, &["x", "y", "width", "height"], &here);
+                    if node.attrs.get("maskContentUnits").map(|s| s.trim()) == Some("objectBoundingBox") {
+                        here.wide = 1.0;
+                        here.tall = 1.0;
+                    }
                 }
                 "text" => {
-                    let (rw, rh, rf, rrf, ru, rpt) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone());
+                    let (rw, rh, rf, rrf, ru, rpt, rvw, rvh) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh);
                     settle_text(node, here);
-                    settle_transform(node, rw, rh, rf, rrf, ru, rpt.as_ref());
+                    settle_transform(node, rw, rh, rf, rrf, ru, rpt.as_ref(), rvw, rvh);
+                    return None;
+                }
+                "image" => {
+                    plain_lengths(node, &here);
+                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
                     return None;
                 }
                 t if SHAPES.contains(&t) => {
                     plain_lengths(node, &here);
                     if matches!(t, "rect" | "ellipse") { both_corners(node); }
                     if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
-                    write_named(node, &here.named, PAINT);
-                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref());
+                    let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
+                    write_named(node, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
                     return None;
                 }
                 _ => {}
@@ -1921,7 +2437,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             if let Some((child_here, outer_ref)) = settle_one(&mut child, &parent_here, false, soft_depth) {
                 if child.children.is_empty() {
                     if let Some((ow, oh, of, orf, ou, opt)) = outer_ref {
-                        settle_transform(&mut child, ow, oh, of, orf, ou, opt.as_ref());
+                        settle_transform(&mut child, ow, oh, of, orf, ou, opt.as_ref(), root_above.root_vw, root_above.root_vh);
                     }
                     top.done.push(child);
                 } else {
@@ -1943,7 +2459,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                 if let Some(mut el) = done.elem {
                     el.children = done.done;
                     if let Some((ow, oh, of, orf, ou, opt)) = done.outer_ref {
-                        settle_transform(&mut el, ow, oh, of, orf, ou, opt.as_ref());
+                        settle_transform(&mut el, ow, oh, of, orf, ou, opt.as_ref(), root_above.root_vw, root_above.root_vh);
                     }
                     parent.done.push(el);
                 }
@@ -1958,7 +2474,7 @@ const BLACK: &str = "rgb(0,0,0)";
 
 /// Take what this node says over what is above it, each value made plain.
 fn take_named(node: &mut XmlNode, here: &mut Above) {
-    if let Some(v) = plain_size(node, here.font, here.root_font) { here.font = v; }
+    if let Some(v) = plain_size(node, here.font, here.root_font, here.root_vw, here.root_vh) { here.font = v; }
     match node.attrs.get("xml:space").map(String::as_str) {
         Some("preserve") => here.keep_spaces = true,
         Some("default") => here.keep_spaces = false,
@@ -1976,9 +2492,10 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             let v = style[at + 11..].trim_start_matches([' ', ':']);
             here.keep_spaces = v.starts_with("pre") && !v.starts_with("pre-line");
         }
-    let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let font = here.font;
     let root_font = here.root_font;
+    let root_vw = here.root_vw;
+    let root_vh = here.root_vh;
     for p in ["opacity", "fill-opacity", "stroke-opacity"] {
         if let Some(raw_op) = node.attrs.get(p).cloned() {
             let op_s = super::trim_svg_ws(&raw_op);
@@ -1995,23 +2512,40 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             }
         }
     }
-    remake_non_negative(node, "stroke-width", |s| length(s, diagonal, font, root_font));
+    remake_keep_pct(node, "stroke-width", font, root_font, root_vw, root_vh, true);
     remake_non_negative(node, "stroke-miterlimit", super::parse_svg_number_strict);
-    remake(node, "stroke-dashoffset", |s| length(s, diagonal, font, root_font));
+    remake_keep_pct(node, "stroke-dashoffset", font, root_font, root_vw, root_vh, false);
     if let Some(raw_da) = node.attrs.get("stroke-dasharray").cloned() {
         let da_s = super::trim_svg_ws(&raw_da);
         let da_low = da_s.to_ascii_lowercase();
         if !matches!(da_low.as_str(), "inherit" | "unset" | "revert" | "initial" | "none") {
+            let mut changed = false;
             let parsed = super::split_comma_wsp(da_s)
                 .filter(|toks| !toks.is_empty())
                 .and_then(|toks| {
                     toks.into_iter()
-                        .map(|t| length(t, diagonal, font, root_font).filter(|&v| v >= 0.0).map(|v| v.to_string()))
+                        .map(|t| {
+                            if let Some(num) = t.strip_suffix('%') {
+                                super::parse_svg_number_strict(num)
+                                    .filter(|&v| v >= 0.0)
+                                    .map(|_| t.to_string())
+                            } else if is_css_calc(t) && t.contains('%') {
+                                eval_css_calc(t, CalcMode::Length, 100.0, font, root_font, root_vw, root_vh, true, true, false)
+                                    .map(|_| t.to_string())
+                            } else {
+                                if t.contains(|c: char| c.is_ascii_alphabetic()) {
+                                    changed = true;
+                                }
+                                length_vp(t, f64::NAN, font, root_font, root_vw, root_vh, true)
+                                    .filter(|&v| v >= 0.0)
+                                    .map(|v| v.to_string())
+                            }
+                        })
                         .collect::<Option<Vec<String>>>()
                 });
             match parsed {
                 Some(each) => {
-                    if da_s.contains(|c: char| c == '%' || c.is_ascii_alphabetic()) {
+                    if changed {
                         node.attrs.insert("stroke-dasharray".into(), each.join(" "));
                     }
                 }
@@ -2051,33 +2585,131 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             }
         }
     }
+    if let Some(raw_ls) = node.attrs.get("letter-spacing") {
+        let t = super::trim_svg_ws(raw_ls);
+        let low = t.to_ascii_lowercase();
+        match low.as_str() {
+            "inherit" | "unset" | "revert" => {}
+            "normal" | "initial" => { here.ls = LetterSpacing::Normal; }
+            _ => {
+                if let Some(num) = t.strip_suffix('%') {
+                    if let Some(pct) = super::parse_svg_number_strict(num) {
+                        here.ls = if pct != 0.0 { LetterSpacing::Pct(pct) } else { LetterSpacing::Normal };
+                    }
+                } else if let Some(px) = length_vp(t, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false) {
+                    here.ls = if px != 0.0 { LetterSpacing::Px(px) } else { LetterSpacing::Normal };
+                }
+            }
+        }
+    }
 }
 
 /// The size of a node's letters inside `parent`'s, whose own size may not be known (NaN).
-pub(super) fn own_size(attrs: &HashMap<String, String>, parent: f64, root_font: f64) -> f64 {
-    attrs.get("font-size").and_then(|s| font_size(s, parent, root_font)).unwrap_or(parent)
+pub(super) fn own_size(attrs: &HashMap<String, String>, parent: f64, root_font: f64, root_vw: f64, root_vh: f64) -> f64 {
+    attrs.get("font-size").and_then(|s| font_size_vp(s, parent, root_font, root_vw, root_vh)).unwrap_or(parent)
+}
+
+/// Resolve non-% length units on `prop` at this node while leaving valid `%`
+/// tokens intact so inherited percentages resolve against each painted
+/// element's own viewport diagonal (Row 724).
+fn remake_keep_pct(node: &mut XmlNode, prop: &str, font: f64, root_font: f64, root_vw: f64, root_vh: f64, non_negative: bool) {
+    if let Some(raw) = node.attrs.get(prop) {
+        let s = super::trim_svg_ws(raw);
+        if matches!(s.to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert" | "initial") {
+            return;
+        }
+        if let Some(num) = s.strip_suffix('%') {
+            if super::parse_svg_number_strict(num).is_none_or(|v| non_negative && v < 0.0) {
+                node.attrs.remove(prop);
+            }
+            return;
+        }
+        if is_css_calc(s) && s.contains('%') {
+            if eval_css_calc(s, CalcMode::Length, 100.0, font, root_font, root_vw, root_vh, true, true, false).is_none() {
+                node.attrs.remove(prop);
+            }
+            return;
+        }
+    }
+    if non_negative {
+        remake_non_negative(node, prop, |s| length_vp(s, f64::NAN, font, root_font, root_vw, root_vh, true));
+    } else {
+        remake(node, prop, |s| length_vp(s, f64::NAN, font, root_font, root_vw, root_vh, false));
+    }
+}
+
+/// Resolve viewport-% tokens on stroke-width / stroke-dashoffset /
+/// stroke-dasharray against the painted element's own viewport `diagonal`
+/// (Row 724). Non-% values pass through unchanged.
+fn resolve_stroke_pct(prop: &str, val: &str, diagonal: f64, font: f64, root_font: f64, root_vw: f64, root_vh: f64) -> String {
+    if !diagonal.is_finite() || !val.contains('%') || !matches!(prop, "stroke-width" | "stroke-dashoffset" | "stroke-dasharray") {
+        return val.to_string();
+    }
+    let non_neg = prop != "stroke-dashoffset";
+    if prop == "stroke-dasharray" {
+        let Some(toks) = super::split_comma_wsp(val).filter(|t| !t.is_empty()) else {
+            return val.to_string();
+        };
+        let mut out = Vec::with_capacity(toks.len());
+        for t in toks {
+            if t.contains('%') {
+                let Some(v) = length_vp(t, diagonal, font, root_font, root_vw, root_vh, true) else { return val.to_string(); };
+                out.push(v.to_string());
+            } else {
+                out.push(t.to_string());
+            }
+        }
+        return out.join(" ");
+    }
+    length_vp(val, diagonal, font, root_font, root_vw, root_vh, non_neg).map_or_else(|| val.to_string(), |v| v.to_string())
 }
 
 /// What a container of deep groups hands down when it is opened: a length that goes
 /// by the size of its letters, `font`, is a number, for the child may have letters of
-/// another size. Where `font` is not known (NaN) the words stay.
-pub(super) fn carried(attr: &str, raw: &str, font: f64, root_font: f64) -> String {
+/// another size. Where `font` is not known (NaN) the words stay. Viewport-% tokens
+/// in `stroke-dasharray` stay as `%` while sibling length tokens (`1em 20%`) still
+/// settle against `font` (Row 724).
+pub(super) fn carried(attr: &str, raw: &str, font: f64, root_font: f64, root_vw: f64, root_vh: f64) -> String {
     let words = super::split_comma_wsp(raw).unwrap_or_default();
+    if attr == "stroke-dasharray" {
+        if words.is_empty() || words.iter().all(|w| super::parse_svg_number_strict(w).is_some() || w.ends_with('%')) {
+            return raw.to_string();
+        }
+        let mut out = Vec::with_capacity(words.len());
+        for w in words {
+            if let Some(num) = w.strip_suffix('%') {
+                if super::parse_svg_number_strict(num).is_none_or(|v| v < 0.0) {
+                    return raw.to_string();
+                }
+                out.push(w.to_string());
+            } else if is_css_calc(w) && w.contains('%') {
+                out.push(w.to_string());
+            } else {
+                let Some(v) = length_vp(w, f64::NAN, font, root_font, root_vw, root_vh, true) else { return raw.to_string(); };
+                out.push(v.to_string());
+            }
+        }
+        return out.join(" ");
+    }
     if words.iter().all(|w| super::parse_svg_number_strict(w).is_some()) { return raw.to_string(); }
     let sizes: Option<Vec<f64>> = match attr {
         "font-size" => font.is_finite().then(|| vec![font]),
-        "stroke-width" | "stroke-dashoffset" | "letter-spacing" => length(raw, f64::NAN, font, root_font).map(|v| vec![v]),
-        "stroke-dasharray" => words.iter().map(|w| length(w, f64::NAN, font, root_font)).collect(),
+        "stroke-width" | "stroke-dashoffset" | "letter-spacing" => {
+            if is_css_calc(raw) && raw.contains('%') {
+                return raw.to_string();
+            }
+            length_vp(raw, f64::NAN, font, root_font, root_vw, root_vh, attr == "stroke-width").map(|v| vec![v])
+        }
         _ => None,
     };
     sizes.map_or_else(|| raw.to_string(), |v| v.iter().map(f64::to_string).collect::<Vec<_>>().join(" "))
 }
 
 /// Make the size of a node's letters a number, inside `parent`'s.
-fn plain_size(node: &mut XmlNode, parent: f64, root_font: f64) -> Option<f64> {
+fn plain_size(node: &mut XmlNode, parent: f64, root_font: f64, root_vw: f64, root_vh: f64) -> Option<f64> {
     let s = node.attrs.remove("font-size")?;
     let t = super::trim_svg_ws(&s);
-    let v = font_size(t, parent, root_font)?;
+    let v = font_size_vp(t, parent, root_font, root_vw, root_vh)?;
     node.attrs.insert("font-size".into(), plain(t, v));
     Some(v)
 }
@@ -2088,6 +2720,39 @@ fn plain(said: &str, v: f64) -> String {
 }
 
 /// Make one attribute a number; a word in its place leaves the default.
+/// The lengths that place a gradient, a mask or a text on its path, as numbers: a unit is
+/// a unit on the box too (`.5px` is half of it). A percentage is left to who knows what it
+/// is a part of, and a word that is no length to who refuses it.
+fn settle_place(node: &mut XmlNode, props: &[&str], here: &Above) {
+    for &p in props {
+        let read = node.attrs.get(p).filter(|raw| !trim_svg_ws(raw).contains('%'))
+            .and_then(|raw| length_vp(raw, 0.0, here.font, here.root_font, here.root_vw, here.root_vh, false));
+        if let Some(v) = read { node.attrs.insert(p.into(), v.to_string()); }
+    }
+}
+
+/// Give each gradient what its `href` hands down while an `em` is still an `em`: it goes by
+/// the letters of the gradient that paints, not of the one that said it.
+fn settle_gradient_hrefs(root: &mut XmlNode) {
+    let mut found = HashMap::new();
+    super::collect_std_gradients(root, None, &mut found);
+    if found.is_empty() { return; }
+    super::resolve_std_gradient_hrefs(&mut found);
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        if matches!(strip_ns(&node.tag), "linearGradient" | "radialGradient")
+            && let Some(def) = node.attrs.get("id").and_then(|id| found.get(id))
+        {
+            for k in super::STD_GRADIENT_INHERITED {
+                if let Some(v) = def.attrs.get(*k) {
+                    node.attrs.entry((*k).to_string()).or_insert_with(|| v.clone());
+                }
+            }
+        }
+        stack.extend(node.children.iter_mut());
+    }
+}
+
 fn remake(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64>) {
     remake_checked(node, p, read, false);
 }
@@ -2116,9 +2781,19 @@ fn remake_checked(node: &mut XmlNode, p: &str, read: impl Fn(&str) -> Option<f64
 /// Every length a shape is placed by, in user units.
 fn plain_lengths(node: &mut XmlNode, here: &Above) {
     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
-    for p in ["x", "width", "cx", "rx", "x1", "x2"] { remake(node, p, |s| length(s, here.wide, here.font, here.root_font)); }
-    for p in ["y", "height", "cy", "ry", "y1", "y2"] { remake(node, p, |s| length(s, here.tall, here.font, here.root_font)); }
-    remake(node, "r", |s| length(s, diagonal, here.font, here.root_font));
+    for p in ["x", "cx", "x1", "x2"] {
+        remake(node, p, |s| length_vp(s, here.wide, here.font, here.root_font, here.root_vw, here.root_vh, false));
+    }
+    for p in ["width", "rx"] {
+        remake(node, p, |s| length_vp(s, here.wide, here.font, here.root_font, here.root_vw, here.root_vh, true));
+    }
+    for p in ["y", "cy", "y1", "y2"] {
+        remake(node, p, |s| length_vp(s, here.tall, here.font, here.root_font, here.root_vw, here.root_vh, false));
+    }
+    for p in ["height", "ry"] {
+        remake(node, p, |s| length_vp(s, here.tall, here.font, here.root_font, here.root_vw, here.root_vh, true));
+    }
+    remake(node, "r", |s| length_vp(s, diagonal, here.font, here.root_font, here.root_vw, here.root_vh, true));
 }
 
 /// A rectangle or ellipse that names one radius (or `auto` or a negative
@@ -2137,12 +2812,21 @@ fn both_corners(node: &mut XmlNode) {
 }
 
 /// Write on a node what it takes from above, for the properties it reads.
-fn write_named(node: &mut XmlNode, named: &HashMap<&'static str, String>, which: &[&str]) {
+fn write_named(
+    node: &mut XmlNode,
+    named: &HashMap<&'static str, String>,
+    which: &[&str],
+    diagonal: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+) {
     let current = named.get("color").map(String::as_str).unwrap_or(BLACK);
     for p in which {
         match named.get(p) {
             Some(v) if v.eq_ignore_ascii_case("currentcolor") => { node.attrs.insert(p.to_string(), current.to_string()); }
-            Some(v) => { node.attrs.insert(p.to_string(), v.clone()); }
+            Some(v) => { node.attrs.insert(p.to_string(), resolve_stroke_pct(p, v, diagonal, font, root_font, root_vw, root_vh)); }
             None => { node.attrs.remove(*p); }
         }
     }
@@ -2166,8 +2850,13 @@ pub(super) fn inner_svg_viewport(
     parent_h: f64,
     font: f64,
     root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
 ) -> (Option<String>, f64, f64, Option<[f64; 4]>) {
-    let side = |p: &str, whole: f64, or: f64| attrs.get(p).and_then(|v| length(v, whole, font, root_font)).unwrap_or(or);
+    let side = |p: &str, whole: f64, or: f64| {
+        let clamp = matches!(p, "width" | "height");
+        attrs.get(p).and_then(|v| length_vp(v, whole, font, root_font, root_vw, root_vh, clamp)).unwrap_or(or)
+    };
     let (x, y) = (side("x", parent_w, 0.0), side("y", parent_h, 0.0));
     let (w, h) = (side("width", parent_w, parent_w), side("height", parent_h, parent_h));
     let (mut sx, mut sy, mut tx, mut ty) = (1.0, 1.0, x, y);
@@ -2195,7 +2884,7 @@ pub(super) fn inner_svg_viewport(
 /// `viewBox` fits (SVG 1.1 §7.8), and clipped to its viewport edges unless
 /// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
-    let (tf, cw, ch, clip) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font, here.root_font);
+    let (tf, cw, ch, clip) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh);
     let style_map = node.attrs.get("style").map(|s| super::parse_inline_style_map(s));
     let clips = super::nested_svg_clips(&node.attrs, &style_map);
     node.tag = "g".into();
@@ -2297,19 +2986,38 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     let mut start = Place::default();
     if !ours {
         start = take_place(node, &here, start);
-        if let Some(v) = here.named.get("letter-spacing") {
-            let em = length(v, 0.0, here.font, here.root_font).filter(|v| *v != 0.0 && here.font > 0.0).map(|v| format!("{}em", fmt(v / here.font)));
-            here.named.insert("letter-spacing", em.unwrap_or_default());
+        if here.ls != LetterSpacing::Normal || here.named.contains_key("letter-spacing") {
+            here.named.insert("letter-spacing", ls_to_em(here.ls, here.font));
         }
         if let Some(v) = here.named.get("line-height") {
-            let px = super::parse_svg_number(v).map(|n| n * here.font).or_else(|| length(v, here.font, here.font, here.root_font));
+            let px = super::parse_svg_number(v).map(|n| n * here.font).or_else(|| length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false));
             here.named.insert("line-height", px.map(|v| points(v, &here)).unwrap_or_default());
         }
         start.dy += here.named.remove("dominant-baseline").map_or(0.0, |b| below_baseline(&b)) * here.font;
     }
     // Text on a path holds its letters one level down, and may be painted there.
     let path = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath");
-    if let Some(i) = path { take_named(&mut node.children[i], &mut here); }
+    if let Some(i) = path {
+        let tp_prev_font = here.font;
+        let tp_own_ls = node.children[i].attrs.get("letter-spacing").is_some_and(|v| !takes(v));
+        let tp_own_lh = node.children[i].attrs.get("line-height").is_some_and(|v| !takes(v));
+        open_font(&mut node.children[i]);
+        take_named(&mut node.children[i], &mut here);
+        if (!ours || tp_own_ls || here.font != tp_prev_font)
+            && (here.ls != LetterSpacing::Normal || here.named.contains_key("letter-spacing"))
+        {
+            here.named.insert("letter-spacing", ls_to_em(here.ls, here.font));
+        }
+        if tp_own_lh {
+            if let Some(v) = here.named.get("line-height") {
+                let px = super::parse_svg_number(v)
+                    .map(|n| n * here.font)
+                    .or_else(|| length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false));
+                here.named.insert("line-height", px.map(|v| points(v, &here)).unwrap_or_default());
+            }
+        }
+        settle_place(&mut node.children[i], &["startOffset"], &here);
+    }
     let holder = match path { Some(i) => &mut node.children[i], None => &mut *node };
     let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0));
     let mut runs = Vec::new();
@@ -2371,8 +3079,10 @@ fn take_place(node: &mut XmlNode, here: &Above, before: Place) -> Place {
     let mut read = |p: &str, whole: f64| {
         let s = node.attrs.remove(p)?;
         // One for each letter: the first letter's is the run's.
-        let first = s.split(|c: char| c == ',' || c.is_ascii_whitespace()).find(|t| !t.is_empty())?;
-        length(first, whole, here.font, here.root_font)
+        let first = super::split_comma_wsp(&s)
+            .and_then(|toks| toks.into_iter().next())
+            .or_else(|| s.split(|c: char| c == ',' || c.is_ascii_whitespace()).find(|t| !t.is_empty()))?;
+        length_vp(first, whole, here.font, here.root_font, here.root_vw, here.root_vh, false)
     };
     Place {
         x: read("x", here.wide).or(before.x),
@@ -2427,7 +3137,7 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
     let steps: Vec<f64> = lines.windows(2).map(|w| w[1].y - w[0].y).collect();
     let pitch = steps.iter().copied().fold(f64::INFINITY, f64::min);
     let even = |s: &f64| { let n = (s / pitch).round(); n <= FARTHEST && (s - n * pitch).abs() <= 0.02 * pitch + 0.01 };
-    let mut paints = lines.iter().flat_map(|l| &l.runs).filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
+    let mut paints = lines.iter().flat_map(|l| &l.runs).filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named, f64::NAN, font, 16.0, 300.0, 150.0));
     let first = paints.next();
     if steps.is_empty() || pitch <= 0.0 || pitch < CLOSEST * font || !steps.iter().all(even) || lines.windows(2).any(|w| (w[1].x - w[0].x).abs() > 0.5)
         || paints.any(|p| Some(&p) != first.as_ref()) { return None; }
@@ -2446,6 +3156,7 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
 
 /// Write the runs and everything they take from above as this app writes a text.
 fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
+    let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let mut named = here.named.clone();
     // For foreign files: where every letter wears the same paint, lift it to
     // the text element; where runs differ in fill, keep each differing run's
@@ -2453,7 +3164,7 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     // keep the authored text and tspan paints verbatim so round-tripping never
     // drops or moves a tspan's explicit fill override.
     if !ours {
-        let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named));
+        let mut paints = runs.iter().filter(|r| !r.text.trim().is_empty()).map(|r| paint_of(&r.named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh));
         if let Some(first) = paints.next() && paints.all(|p| p == first) {
             for p in PAINT.iter().copied().chain(["color"]) {
                 match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
@@ -2462,9 +3173,9 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     }
     named.entry("fill").or_insert_with(|| BLACK.into());
     if !ours {
-        let text_paint = paint_of(&named);
+        let text_paint = paint_of(&named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
         for r in &mut runs {
-            let rp = paint_of(&r.named);
+            let rp = paint_of(&r.named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
             let same_fill = rp.get("fill") == text_paint.get("fill")
                 && rp.get("fill-opacity") == text_paint.get("fill-opacity");
             if same_fill {
@@ -2495,18 +3206,30 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     } else {
         holder.text = runs.into_iter().map(|r| r.text).collect();
     }
-    write_named(node, &named, PAINT);
-    write_named(node, &named, FONT);
+    write_named(node, &named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+    write_named(node, &named, FONT, f64::NAN, here.font, here.root_font, here.root_vw, here.root_vh);
 }
 
 /// The tag of a piece of text between elements, in the order the file has it.
 pub(super) const TEXT: &str = "#text";
 
 /// The paint a run of letters is drawn with, `currentColor` settled.
-fn paint_of(named: &HashMap<&'static str, String>) -> HashMap<&'static str, String> {
+fn paint_of(
+    named: &HashMap<&'static str, String>,
+    diagonal: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+) -> HashMap<&'static str, String> {
     let color = named.get("color").cloned().unwrap_or_else(|| BLACK.into());
     let mut paint: HashMap<_, _> = PAINT.iter().copied().filter_map(|p| named.get(p).map(|v| {
-        (p, if v.eq_ignore_ascii_case("currentcolor") { color.clone() } else { v.clone() })
+        let resolved = if v.eq_ignore_ascii_case("currentcolor") {
+            color.clone()
+        } else {
+            resolve_stroke_pct(p, v, diagonal, font, root_font, root_vw, root_vh)
+        };
+        (p, resolved)
     })).collect();
     paint.entry("fill").or_insert_with(|| BLACK.into());
     paint
@@ -2526,6 +3249,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
         emit_empty_if_unchanged: bool,
         says_if_empty: Option<HashMap<String, String>>,
     }
+    let text_font = here.font;
     let root_kids = std::mem::take(&mut node.children);
     let mut stack = vec![GFrame {
         outer: outer.cloned(),
@@ -2558,17 +3282,42 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                     open_font(&mut child);
                     take_named(&mut child, &mut inner);
                     if !ours {
-                        tspan_spacing(&mut child, &inner, top.here.font);
-                        *next = take_place(&mut child, &inner, *next);
+                        tspan_spacing(
+                            &mut child,
+                            &inner,
+                            top.here.font,
+                            text_font,
+                            top.here.ls,
+                        );
+                        if !link {
+                            *next = take_place(&mut child, &inner, *next);
+                        }
                     }
-                    let mut says = if link { HashMap::new() } else { child.attrs.clone() };
+                    const LINK_LOOKS: &[&str] = &[
+                        "font-family", "font-size", "font-weight", "font-style",
+                        "font-variant", "letter-spacing", "line-height",
+                        "baseline-shift", "text-decoration", "text-transform",
+                        "text-rendering", "xml:lang",
+                    ];
+                    let mut says: HashMap<String, String> = if link {
+                        child.attrs.iter()
+                            .filter(|(k, v)| {
+                                LINK_LOOKS.contains(&k.as_str())
+                                    && !takes(super::trim_svg_ws(v))
+                            })
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
+                    } else {
+                        child.attrs.clone()
+                    };
+                    let link_has_looks = link && !says.is_empty();
                     if let Some(parent_outer) = &top.outer {
                         for (p, v) in parent_outer {
                             says.entry(p.clone()).or_insert_with(|| v.clone());
                         }
                     }
                     let parent_outer_none = top.outer.is_none();
-                    let next_outer = (!link || !parent_outer_none).then(|| says.clone());
+                    let next_outer = (!link || link_has_looks || !parent_outer_none).then(|| says.clone());
                     let emit_empty = parent_outer_none && !link;
                     let kids = std::mem::take(&mut child.children);
                     stack.push(GFrame {
@@ -2607,16 +3356,33 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
 /// A tspan's letter spacing is in em here, its line height a multiple of its
 /// size and its shift a number (TSPAN.md); a file may say each in any unit, and
 /// a shift in a word.
-fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64) {
-    if let Some(v) = node.attrs.remove("letter-spacing")
-        && let Some(v) = length(&v, 0.0, here.font, here.root_font).filter(|_| here.font > 0.0) {
+fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64, text_font: f64, around_ls: LetterSpacing) {
+    if let Some(v) = node.attrs.remove("letter-spacing") {
+        let low = super::trim_svg_ws(&v).to_ascii_lowercase();
+        if matches!(low.as_str(), "normal" | "initial") {
+            if around_ls != LetterSpacing::Normal {
+                node.attrs.insert("letter-spacing".into(), "0em".into());
+            }
+        } else if let Some(v) = length_vp(&v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false).filter(|_| here.font > 0.0) {
             node.attrs.insert("letter-spacing".into(), format!("{}em", fmt(v / here.font)));
         }
-    remake(node, "line-height", |s| length(s, here.font, here.font, here.root_font).filter(|_| here.font > 0.0).map(|v| v / here.font));
+    }
+    if !node.attrs.contains_key("letter-spacing") && here.font > 0.0 {
+        match here.ls {
+            LetterSpacing::Px(px) if here.font != text_font || here.font != around => {
+                node.attrs.insert("letter-spacing".into(), format!("{}em", fmt(px / here.font)));
+            }
+            LetterSpacing::Pct(pct) if here.font != text_font => {
+                node.attrs.insert("letter-spacing".into(), format!("{}em", fmt(pct / 100.0)));
+            }
+            _ => {}
+        }
+    }
+    remake(node, "line-height", |s| length_vp(s, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false).filter(|_| here.font > 0.0).map(|v| v / here.font));
     remake(node, "baseline-shift", |s| match s {
         "super" => Some(around / 3.0),
         "sub" => Some(-around / 5.0),
-        s => length(s, around, here.font, here.root_font).filter(|v| *v != 0.0),
+        s => length_vp(s, around, here.font, here.root_font, here.root_vw, here.root_vh, false).filter(|v| *v != 0.0),
     });
 }
 

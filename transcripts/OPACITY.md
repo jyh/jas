@@ -17,11 +17,8 @@ displayed tab title resolves through the i18n key `panel_title.opacity`
 
 ```yaml
 panel:
-- .row:
-  - .col-5: MODE_DROPDOWN
-  - .col-3: "Opacity:"
-  - .col-3: OPACITY_INPUT
-  - .col-1: OPACITY_DISCLOSURE
+- .row: MODE_DROPDOWN (the whole width: "Color Dodge" stands whole)
+- .row: "Opacity:", OPACITY_INPUT (takes the room that is left), "%", OPACITY_DISCLOSURE
 - .row:
   - .col-3: OPACITY_PREVIEW
   - .col-1: LINK_INDICATOR
