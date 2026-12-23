@@ -30,7 +30,7 @@ from geometry.element import (
     MoveTo, LineTo as LineToCmd, CurveTo, SmoothCurveTo,
     QuadTo, SmoothQuadTo, ArcTo, ClosePath,
     CompoundOperation, CompoundShape, RecordedElem, ReferenceElem,
-    GeneratedElem, LiveElement, BlendMode, FillRule, Mask,
+    GeneratedElem, TransformedElem, LiveElement, BlendMode, FillRule, Mask,
     with_fill_gradient, with_stroke_gradient,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
@@ -147,6 +147,26 @@ def _tag_ext_len(tag) -> int:
     if tag in (_TAG_PATH, _TAG_GROUP, _TAG_LAYER):
         return _COMMON_EXT_LEN + 2
     return _COMMON_EXT_LEN
+
+# The settings of a text that its base slots never held, in the order of the
+# struct. They ride one array AFTER the gradient pair, and only when one of
+# them says something: a text without them packs exactly the slots it did
+# before, an older reader ignores the trailing slot, and a session saved before
+# it opens as it did. Session restore is binary in both apps, so before this
+# slot a reload took a text's tracking, kerning, caps and glyph scales away.
+# A text on a path has all but the last: it has no `text-anchor` of its own.
+# Mirrors Rust's `text_settings` and JasSwift's `textSettings`.
+_TEXT_SETTINGS = (
+    "text_transform", "font_variant", "baseline_shift", "line_height",
+    "letter_spacing", "xml_lang", "aa_mode", "rotate", "horizontal_scale",
+    "vertical_scale", "kerning", "text_anchor")
+
+
+def _text_settings(elem) -> tuple[str, ...]:
+    """The names of the settings `elem` has, none for a kind that is no text."""
+    if isinstance(elem, Text):
+        return _TEXT_SETTINGS
+    return _TEXT_SETTINGS[:-1] if isinstance(elem, TextPath) else ()
 
 # Blend-mode wire tags, written out by name rather than taken from the enum's
 # order, so reordering the enum cannot silently renumber saved files. An
@@ -448,13 +468,18 @@ def _pack_element(elem: Element) -> list:
     # older reader ignores the trailing slot. Mirrors Rust's `pack_element`.
     if isinstance(elem, Layer) and elem.color is not None:
         slots.append(elem.color)
+    settings = [getattr(elem, name) for name in _text_settings(elem)]
+    if any(settings):
+        slots.append(settings)
     # What a live kind's array means, then the paint of its own it holds, AFTER
     # the gradient pair on every live kind. Session restore is binary in both
     # apps, so before these slots a compound shape lost its colour at every
     # relaunch. Mirrors Rust's `live_slots`.
     if isinstance(elem, LiveElement):
-        slots += [COMPOUND_SCHEMA if isinstance(elem, CompoundShape) else 1,
-                  _pack_fill(elem.fill), _pack_stroke(elem.stroke)]
+        slots += [COMPOUND_SCHEMA if isinstance(elem, CompoundShape) else 1]
+        # A transformed element holds none: its paint is its child's.
+        slots += ([None, None] if isinstance(elem, TransformedElem) else
+                  [_pack_fill(elem.fill), _pack_stroke(elem.stroke)])
     return slots
 
 
@@ -586,6 +611,12 @@ def _pack_element_base(elem: Element) -> list:
         params_json = json.dumps(elem.params, sort_keys=True,
                                  separators=(",", ":"))
         return [_TAG_LIVE, *common, "generated", elem.concept_id, params_json]
+    elif isinstance(elem, TransformedElem):
+        # [tag, common(1..6), kind(7), child(8), [matrix, scale_strokes](9)]:
+        # the base arity is one number for every live kind, so the operation's
+        # two fields share slot 9.
+        return [_TAG_LIVE, *common, "transformed", _pack_element(elem.child),
+                [_pack_transform(elem.matrix), elem.scale_strokes]]
     raise ValueError(f"Unknown element type: {type(elem)}")
 
 
@@ -781,7 +812,11 @@ def _unpack_element(arr: list) -> Element:
         elem = with_fill_gradient(elem, fill_g)
     if stroke_g is not None:
         elem = with_stroke_gradient(elem, stroke_g)
-    if isinstance(elem, LiveElement):
+    names, settings = _text_settings(elem), _slot(arr, at + 2)
+    if names and isinstance(settings, list):
+        elem = dataclasses.replace(elem, **{
+            n: v for n, v in zip(names, settings) if isinstance(v, str)})
+    if isinstance(elem, LiveElement) and not isinstance(elem, TransformedElem):
         fill, stroke = _slot(arr, at + 3), _slot(arr, at + 4)
         elem = dataclasses.replace(
             elem,
@@ -934,6 +969,12 @@ def _unpack_element_body(arr: list) -> Element:
             concept_id = arr[8]
             params = json.loads(arr[9]) if arr[9] else {}
             return GeneratedElem(concept_id=concept_id, params=params, **common)
+        elif kind == "transformed":
+            matrix, scale_strokes = _unpack_transform(arr[9][0]), arr[9][1]
+            if matrix is None or not isinstance(scale_strokes, bool):
+                raise ValueError("transformed: no matrix, or no word on the strokes")
+            return TransformedElem(child=_unpack_element(arr[8]), matrix=matrix,
+                                   scale_strokes=scale_strokes, **common)
         raise ValueError(f"Unknown live kind: {kind}")
     raise ValueError(f"Unknown element tag: {tag}")
 

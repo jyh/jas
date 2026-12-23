@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — A reopened session keeps a text's tracking, kerning, caps and scales (every app)
+
+**Affects:** Any text, or text on a path, that was open when the web page was loaded again or the Mac app was quit and started again. SVG files were never affected.
+
+**What changed.** Both apps keep the open documents in their own compact format between two runs, and twelve settings of a text had no place in it: capitals (`text-transform`), small capitals, baseline shift, leading, tracking, language, anti-aliasing, character rotation, the horizontal and the vertical scale, kerning, and the alignment of a point text (`text-anchor`). They came back at their defaults, so a line of tracked capitals was drawn as plain letters. They have a place now. A session that an older version saved still opens, without the settings it never held.
+
+**Pinned by:** `test_fixtures/expected/binary_wire.json` (`text_settings`, the same bytes in the reference, Rust and Swift), and in each of the three a test that asks every field of every kind of element for its place: `BinaryKeepsEveryFieldTest`, `every_field_of_every_element_comes_back`, `everyFieldOfEveryElementComesBack`.
+
 ## 2026-12-23 — SVG case-insensitive `URL(...)`, quoted `)` in `url('#id')`, and `stop-opacity`/`stop-color="inherit"` (every app)
 
 **Affects:** Saved SVG drawings using uppercase or mixed-case `URL(#id)` references in `fill`, `stroke`, `clip-path`, or `mask`; quoted `url('#a)b')` / `url("#a)b")` fragment identifiers containing a closing parenthesis; or gradient `<stop>` elements with `stop-opacity="inherit"` / `stop-color="inherit"`.
