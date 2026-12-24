@@ -341,10 +341,10 @@ from the document's own default, never from the app tier (STROKE.md;
 
 **Read the document tier alone, rightly:** newly drawn elements
 (`buildElement` / `makePathFromCommands` in Swift, the same `model.default_*`
-reads in `interpreter/effects.rs`). The document in front holds the paint in hand, so
-there is no second tier to ask. Until 2026-12-24 (row 787) it did not, and
-after File > New the panel showed a colour while a new rect was drawn with no
-fill. The defaults' RESET and SWAP are the actions `reset_fill_stroke` and
+reads in `interpreter/effects.rs`). The document in front holds the paint in
+hand, so there is no second tier to ask. Until 2026-12-24 (row 787) it did not,
+and after File > New the panel showed a colour while a new rect was drawn with
+no fill. The defaults' RESET and SWAP are the actions `reset_fill_stroke` and
 `swap_fill_stroke` everywhere since 2026-12-23 (rows 783 and 786), which write
 both tiers.
 
