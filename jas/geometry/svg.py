@@ -13632,7 +13632,12 @@ def _settle_fold_spaces(runs: list[_SettleRun], placed: bool) -> None:
     _settle_fold_spaces_groups([runs], placed)
 
 
-def _settle_lines_of(runs: list[_SettleRun], x: float, y: float) -> list[_SettleLine]:
+def _settle_lines_of(
+    runs: list[_SettleRun],
+    x: float,
+    y: float,
+    keep_last_space: bool = False,
+) -> list[_SettleLine]:
     """Mirror Rust `foreign::lines_of`."""
     lines: list[_SettleLine] = []
     now = y
@@ -13648,7 +13653,8 @@ def _settle_lines_of(runs: list[_SettleRun], x: float, y: float) -> list[_Settle
         else:
             lx = (r.at.x if r.at.x is not None else x) + r.at.dx
             lines.append(_SettleLine(lx, now, [r]))
-    for line in lines:
+    limit = len(lines) - 1 if (keep_last_space and lines) else len(lines)
+    for line in lines[:limit]:
         while line.runs and not line.runs[-1].keep_spaces:
             last = line.runs[-1]
             last.text = last.text.rstrip(" ")
@@ -13845,20 +13851,29 @@ def _is_display_none(node: ET.Element) -> bool:
     return _trim_svg_ws(node.attrib.get("display", "")).lower() == "none"
 
 
-def _text_has_visible_textpath(node: ET.Element) -> bool:
-    """Iterative check for any non-display:none `<textPath>` directly inside
-    `<text>` or inside `<a>` descendants (never inside `<tspan>`)."""
-    stack = list(node)
+def _textpath_links_set(node: ET.Element) -> set[int]:
+    """Single O(N) iterative pass returning `id(el)` for `node` and any visible
+    `<a>` descendant that holds a non-display:none `<textPath>` (never entering
+    `<tspan>`)."""
+    links_with_tp: set[int] = set()
+    parent_of: dict[int, int] = {}
+    stack: list[ET.Element] = [node]
     while stack:
-        ch = stack.pop()
-        if _is_display_none(ch):
-            continue
-        ctag = _strip_ns(ch.tag)
-        if ctag == "textPath":
-            return True
-        if ctag == "a":
-            stack.extend(ch)
-    return False
+        el = stack.pop()
+        el_id = id(el)
+        for ch in el:
+            if _is_display_none(ch):
+                continue
+            ctag = _strip_ns(ch.tag)
+            if ctag == "textPath":
+                cur: int | None = el_id
+                while cur is not None and cur not in links_with_tp:
+                    links_with_tp.add(cur)
+                    cur = parent_of.get(cur)
+            elif ctag == "a":
+                parent_of[id(ch)] = el_id
+                stack.append(ch)
+    return links_with_tp
 
 
 def _text_is_single_plain_textpath(node: ET.Element) -> bool:
@@ -13941,7 +13956,8 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     placed = (node.attrib.pop(f"{{{_JAS_NS}}}lines", None) is not None) or (node.attrib.pop("jas:lines", None) is not None)
     if placed:
         _take_places_away(node)
-    has_tp = _text_has_visible_textpath(node)
+    links_with_tp = _textpath_links_set(node)
+    has_tp = id(node) in links_with_tp
     ours = (
         _settle_text_is_ours(node, here.named)
         and not _text_has_places(node)
@@ -13971,6 +13987,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     y = start.y if start.y is not None else 0.0
     start.x = None
     start.y = None
+    orig_start_dy = start.dy
     if has_tp and ours:
         text_path = next(ch for ch in node if _strip_ns(ch.tag) == "textPath")
         _settle_apply_textpath_here(text_path, here, True)
@@ -13994,7 +14011,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
 
         text_font = here.font
         kept_non_text = []
-        # Each segment: ("text", runs) or ("tp", tp_node, tp_here, tp_runs, tp_kept)
+        # Each segment: ["text", runs] or ["tp", tp_node, tp_here, tp_runs, tp_kept, end_pt]
         segments: list[list] = []
         cur_runs: list[_SettleRun] = []
         nxt = start
@@ -14044,9 +14061,11 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     tp_runs: list[_SettleRun] = []
                     tp_kept: list[ET.Element] = []
                     _settle_gather_runs(child, tp_here, False, _SettlePlace(), tp_runs, tp_kept)
-                    segments.append(["tp", child, tp_here, tp_runs, tp_kept])
-                    nxt = _SettlePlace()
-                elif ctag == "a" and _text_has_visible_textpath(child):
+                    end_pt = _textpath_end_user_units(child, here.unit)
+                    segments.append(["tp", child, tp_here, tp_runs, tp_kept, end_pt])
+                    if end_pt is not None:
+                        nxt = _SettlePlace()
+                elif ctag == "a" and id(child) in links_with_tp:
                     top_here = top[1]
                     inner = top_here.clone()
                     _settle_open_font(child)
@@ -14075,6 +14094,16 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         if cur_runs:
             segments.append(["text", cur_runs])
 
+        # Drop missing/empty-path <textPath> before folding when other live
+        # content sits beside it, so surrounding spaces fold as if absent.
+        has_live_other = any(
+            (s[0] == "text" and any(_trim_svg_ws(r.text) != "" for r in s[1]))
+            or (s[0] == "tp" and s[5] is not None and any(r.text != "" for r in s[3]))
+            for s in segments
+        )
+        if has_live_other:
+            segments = [s for s in segments if not (s[0] == "tp" and s[5] is None)]
+
         _settle_fold_spaces_groups([s[1] if s[0] == "text" else s[3] for s in segments], placed)
         for s in segments:
             if s[0] == "text":
@@ -14083,14 +14112,14 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                 s[3] = [r for r in s[3] if not (r.bare and r.text == "")]
 
         has_nonempty_other = any(
-            (s[0] == "text" and any(not (r.bare and _trim_svg_ws(r.text) == "") for r in s[1]))
-            or (s[0] == "tp" and any(r.text != "" for r in s[3]))
+            (s[0] == "text" and any(_trim_svg_ws(r.text) != "" for r in s[1]))
+            or (s[0] == "tp" and s[5] is not None and any(r.text != "" for r in s[3]))
             for s in segments
         )
         if has_nonempty_other:
             filtered: list[list] = []
             for s in segments:
-                if s[0] == "tp" and not any(r.text != "" for r in s[3]):
+                if s[0] == "tp" and (s[5] is None or not any(r.text != "" for r in s[3])):
                     continue
                 if s[0] == "text" and filtered and filtered[-1][0] == "text":
                     filtered[-1][1].extend(s[1])
@@ -14104,7 +14133,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             if s[0] == "tp" or (
                 s[1] and (
                     not has_remaining_tp
-                    or any(not (r.bare and _trim_svg_ws(r.text) == "") for r in s[1])
+                    or any(_trim_svg_ws(r.text) != "" for r in s[1])
                 )
             )
         ]
@@ -14113,7 +14142,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             _settle_write_text(node, None, here, [], False, kept_non_text, tspan_tag)
             return
         if len(segments) == 1 and segments[0][0] == "tp":
-            _, tp_node, tp_here, tp_runs, tp_kept = segments[0]
+            _, tp_node, tp_here, tp_runs, tp_kept, _ = segments[0]
             node.text = ""
             node[:] = []
             for k in kept_non_text:
@@ -14132,12 +14161,44 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             node.text = ""
             node[:] = []
             cur_x, cur_y = x, y
+            own_y = y
+            applied_start_dy = False
             after_tp = False
-            for s in segments:
+            for si, s in enumerate(segments):
                 if s[0] == "text":
                     seg_runs = s[1]
-                    first_had_x = bool(seg_runs) and seg_runs[0].at.x is not None
-                    lines = _settle_lines_of(seg_runs, cur_x, cur_y)
+                    keep_last_space = si + 1 < len(segments)
+                    first_idx = next((i for i, r in enumerate(seg_runs) if r.text != ""), None)
+                    if after_tp and first_idx is not None and first_idx > 0 and seg_runs[first_idx].at.x is not None:
+                        seg_runs = seg_runs[first_idx:]
+                        first_idx = 0
+                    first_had_x = first_idx is not None and seg_runs[first_idx].at.x is not None
+                    if not after_tp:
+                        applied_start_dy = True
+                        for r in seg_runs:
+                            own_y = (r.at.y if r.at.y is not None else own_y) + r.at.dy
+                    else:
+                        first_anchored = (
+                            first_idx is not None
+                            and seg_runs[first_idx].at.x is None
+                            and seg_runs[first_idx].at.y is None
+                        )
+                        first_dy = 0.0
+                        if first_anchored and first_idx is not None:
+                            first_dy = seg_runs[first_idx].at.dy
+                            seg_runs[first_idx].at.dx = 0.0
+                            seg_runs[first_idx].at.dy = 0.0
+                        own_now = own_y
+                        on_path_chunk = not first_had_x
+                        for ri, r in enumerate(seg_runs):
+                            r_dy = first_dy if (first_anchored and ri == first_idx) else r.at.dy
+                            own_now = (r.at.y if r.at.y is not None else own_now) + r_dy
+                            if r.at.x is not None:
+                                if (on_path_chunk or ri == first_idx) and r.at.y is None:
+                                    r.at.y = own_now - r.at.dy
+                                on_path_chunk = False
+                        own_y = own_now
+                    lines = _settle_lines_of(seg_runs, cur_x, cur_y, keep_last_space=keep_last_space)
                     seg_here = here.clone()
                     pitch = _settle_join_lines(lines, seg_here.font)
                     if pitch is not None:
@@ -14152,13 +14213,15 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         _settle_write_text(t_el, None, line_here, line.runs, False, [], tspan_tag)
                         node.append(t_el)
                 else:
-                    _, tp_node, tp_here, tp_runs, tp_kept = s
+                    _, tp_node, tp_here, tp_runs, tp_kept, end_pt = s
+                    if not applied_start_dy:
+                        own_y += orig_start_dy
+                        applied_start_dy = True
                     t_el = ET.Element(text_tag, dict(each))
                     tp_node.tail = None
                     t_el.append(tp_node)
                     _settle_write_text(t_el, tp_node, tp_here, tp_runs, False, tp_kept, tspan_tag)
                     node.append(t_el)
-                    end_pt = _textpath_end_user_units(tp_node, here.unit)
                     if end_pt is not None:
                         cur_x = end_pt[0]
                         cur_y = end_pt[1] + dom_dy

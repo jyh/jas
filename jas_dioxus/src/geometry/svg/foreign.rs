@@ -3910,12 +3910,57 @@ fn textpath_end_user_units(tp: &XmlNode, unit: f64) -> Option<(f64, f64)> {
     Some((ex * inv, ey * inv))
 }
 
+/// Single O(N) iterative pass recording, for every visible `<a>` descendant
+/// visited in pre-order DFS (never entering `<tspan>` or `<textPath>`),
+/// whether it contains a non-display:none `<textPath>` and the exclusive end
+/// index of its descendant `<a>` range in the pre-order table.
+fn plan_textpath_links(node: &XmlNode) -> (Vec<bool>, Vec<usize>) {
+    let mut a_has_tp: Vec<bool> = Vec::new();
+    let mut a_end: Vec<usize> = Vec::new();
+    let mut parent_of: Vec<Option<usize>> = Vec::new();
+    let mut stack: Vec<(&[XmlNode], usize, Option<usize>)> = vec![(&node.children, 0, None)];
+    while let Some(top) = stack.last_mut() {
+        if top.1 < top.0.len() {
+            let ch = &top.0[top.1];
+            let cur_a = top.2;
+            top.1 += 1;
+            let tag = strip_ns(&ch.tag);
+            if tag == TEXT || is_display_none(ch) {
+                continue;
+            }
+            if tag == "textPath" {
+                let mut p = cur_a;
+                while let Some(id) = p {
+                    if a_has_tp[id] {
+                        break;
+                    }
+                    a_has_tp[id] = true;
+                    p = parent_of[id];
+                }
+            } else if tag == "a" {
+                let id = a_has_tp.len();
+                a_has_tp.push(false);
+                a_end.push(0);
+                parent_of.push(cur_a);
+                stack.push((&ch.children, 0, Some(id)));
+            }
+        } else {
+            let (_, _, done_a) = stack.pop().unwrap();
+            if let Some(id) = done_a {
+                a_end[id] = a_has_tp.len();
+            }
+        }
+    }
+    (a_has_tp, a_end)
+}
+
 enum TextSeg {
     Text(Vec<Run>),
     TextPath {
         tp_node: XmlNode,
         tp_here: Above,
         runs: Vec<Run>,
+        end_pt: Option<(f64, f64)>,
     },
 }
 
@@ -3945,6 +3990,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         start.dy += dom_dy;
     }
     let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0));
+    let orig_start_dy = start.dy;
     if has_tp && ours {
         let i = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath").unwrap();
         apply_textpath_here(&mut node.children[i], &mut here, true);
@@ -3962,6 +4008,8 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             remaining: std::vec::IntoIter<XmlNode>,
             is_root: bool,
         }
+        let (a_has_tp, a_end) = plan_textpath_links(node);
+        let mut a_cursor: usize = 0;
         let text_font = here.font;
         let root_kids = std::mem::take(&mut node.children);
         let mut kept_non_text: Vec<XmlNode> = Vec::new();
@@ -4003,40 +4051,57 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         let mut tp_runs = Vec::new();
                         let mut tp_place = Place::default();
                         gather(&mut child, None, &tp_here, false, &mut tp_place, &mut tp_runs);
+                        let end_pt = textpath_end_user_units(&child, here.unit);
                         segments.push(TextSeg::TextPath {
                             tp_node: child,
                             tp_here,
                             runs: tp_runs,
+                            end_pt,
                         });
-                        nxt = Place::default();
-                    }
-                    "a" if text_has_visible_textpath(&child) => {
-                        let mut inner = top.here.clone();
-                        open_font(&mut child);
-                        take_named(&mut child, &mut inner);
-                        let mut says: HashMap<String, String> = child.attrs.iter()
-                            .filter(|(k, v)| {
-                                LINK_LOOKS.contains(&k.as_str())
-                                    && !takes(super::trim_svg_ws(v))
-                            })
-                            .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect();
-                        let link_has_looks = !says.is_empty();
-                        if let Some(parent_outer) = &top.outer {
-                            for (p, v) in parent_outer {
-                                says.entry(p.clone()).or_insert_with(|| v.clone());
-                            }
+                        if end_pt.is_some() {
+                            nxt = Place::default();
                         }
-                        let next_outer = (link_has_looks || top.outer.is_some()).then_some(says);
-                        let kids = std::mem::take(&mut child.children);
-                        stack.push(SFrame {
-                            outer: next_outer,
-                            here: inner,
-                            remaining: kids.into_iter(),
-                            is_root: false,
-                        });
                     }
-                    "tspan" | "a" => {
+                    "a" => {
+                        let aid = a_cursor;
+                        a_cursor += 1;
+                        if a_has_tp[aid] {
+                            let mut inner = top.here.clone();
+                            open_font(&mut child);
+                            take_named(&mut child, &mut inner);
+                            let mut says: HashMap<String, String> = child.attrs.iter()
+                                .filter(|(k, v)| {
+                                    LINK_LOOKS.contains(&k.as_str())
+                                        && !takes(super::trim_svg_ws(v))
+                                })
+                                .map(|(k, v)| (k.clone(), v.clone()))
+                                .collect();
+                            let link_has_looks = !says.is_empty();
+                            if let Some(parent_outer) = &top.outer {
+                                for (p, v) in parent_outer {
+                                    says.entry(p.clone()).or_insert_with(|| v.clone());
+                                }
+                            }
+                            let next_outer = (link_has_looks || top.outer.is_some()).then_some(says);
+                            let kids = std::mem::take(&mut child.children);
+                            stack.push(SFrame {
+                                outer: next_outer,
+                                here: inner,
+                                remaining: kids.into_iter(),
+                                is_root: false,
+                            });
+                        } else {
+                            a_cursor = a_end[aid];
+                            let mut tmp = XmlNode {
+                                tag: "text".into(),
+                                attrs: HashMap::new(),
+                                children: vec![child],
+                                text: String::new(),
+                            };
+                            gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs);
+                        }
+                    }
+                    "tspan" => {
                         let mut tmp = XmlNode {
                             tag: "text".into(),
                             attrs: HashMap::new(),
@@ -4059,6 +4124,18 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             segments.push(TextSeg::Text(cur_runs));
         }
 
+        // Drop missing/empty-path <textPath> before folding when other live
+        // content sits beside it, so surrounding spaces fold as if absent.
+        let has_live_other = segments.iter().any(|s| match s {
+            TextSeg::Text(rs) => rs.iter().any(|r| !trim_svg_ws(&r.text).is_empty()),
+            TextSeg::TextPath { runs: rs, end_pt, .. } => {
+                end_pt.is_some() && rs.iter().any(|r| !r.text.is_empty())
+            }
+        });
+        if has_live_other {
+            segments.retain(|s| !matches!(s, TextSeg::TextPath { end_pt: None, .. }));
+        }
+
         fold_spaces_segments(&mut segments, placed);
         for s in &mut segments {
             match s {
@@ -4069,14 +4146,17 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         }
 
         let has_nonempty_other = segments.iter().any(|s| match s {
-            TextSeg::Text(rs) => rs.iter().any(|r| !(r.bare && trim_svg_ws(&r.text).is_empty())),
-            TextSeg::TextPath { runs: rs, .. } => rs.iter().any(|r| !r.text.is_empty()),
+            TextSeg::Text(rs) => rs.iter().any(|r| !trim_svg_ws(&r.text).is_empty()),
+            TextSeg::TextPath { runs: rs, end_pt, .. } => {
+                end_pt.is_some() && rs.iter().any(|r| !r.text.is_empty())
+            }
         });
         if has_nonempty_other {
             let mut filtered: Vec<TextSeg> = Vec::with_capacity(segments.len());
             for s in segments {
                 match s {
-                    TextSeg::TextPath { ref runs, .. } if !runs.iter().any(|r| !r.text.is_empty()) => continue,
+                    TextSeg::TextPath { ref runs, end_pt, .. }
+                        if end_pt.is_none() || !runs.iter().any(|r| !r.text.is_empty()) => continue,
                     TextSeg::Text(mut rs) => {
                         if let Some(TextSeg::Text(prev)) = filtered.last_mut() {
                             prev.append(&mut rs);
@@ -4095,7 +4175,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             TextSeg::TextPath { .. } => true,
             TextSeg::Text(rs) => {
                 !rs.is_empty()
-                    && (!has_remaining_tp || rs.iter().any(|r| !(r.bare && trim_svg_ws(&r.text).is_empty())))
+                    && (!has_remaining_tp || rs.iter().any(|r| !trim_svg_ws(&r.text).is_empty()))
             }
         });
 
@@ -4105,7 +4185,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         }
         if segments.len() == 1 {
             match segments.pop().unwrap() {
-                TextSeg::TextPath { tp_node, tp_here, runs: tp_runs } => {
+                TextSeg::TextPath { tp_node, tp_here, runs: tp_runs, .. } => {
                     node.text.clear();
                     let tp_idx = node.children.len();
                     node.children.push(tp_node);
@@ -4124,12 +4204,60 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             node.text.clear();
             let mut cur_x = x;
             let mut cur_y = y;
+            let mut own_y = y;
+            let mut applied_start_dy = false;
             let mut after_tp = false;
-            for s in segments {
+            let seg_count = segments.len();
+            for (si, s) in segments.into_iter().enumerate() {
                 match s {
-                    TextSeg::Text(seg_runs) => {
-                        let first_had_x = seg_runs.first().is_some_and(|r| r.at.x.is_some());
-                        let mut lines = lines_of(seg_runs, cur_x, cur_y);
+                    TextSeg::Text(mut seg_runs) => {
+                        let keep_last_space = si + 1 < seg_count;
+                        let mut first_idx = seg_runs.iter().position(|r| !r.text.is_empty());
+                        if after_tp {
+                            if let Some(fi) = first_idx {
+                                if fi > 0 && seg_runs[fi].at.x.is_some() {
+                                    seg_runs.drain(0..fi);
+                                    first_idx = Some(0);
+                                }
+                            }
+                        }
+                        let first_had_x = first_idx.is_some_and(|fi| seg_runs[fi].at.x.is_some());
+                        if !after_tp {
+                            applied_start_dy = true;
+                            for r in &seg_runs {
+                                own_y = r.at.y.unwrap_or(own_y) + r.at.dy;
+                            }
+                        } else {
+                            let first_anchored = first_idx.is_some_and(|fi| {
+                                seg_runs[fi].at.x.is_none() && seg_runs[fi].at.y.is_none()
+                            });
+                            let mut first_dy = 0.0;
+                            if first_anchored {
+                                if let Some(fi) = first_idx {
+                                    first_dy = seg_runs[fi].at.dy;
+                                    seg_runs[fi].at.dx = 0.0;
+                                    seg_runs[fi].at.dy = 0.0;
+                                }
+                            }
+                            let mut own_now = own_y;
+                            let mut on_path_chunk = !first_had_x;
+                            for (ri, r) in seg_runs.iter_mut().enumerate() {
+                                let r_dy = if first_anchored && Some(ri) == first_idx {
+                                    first_dy
+                                } else {
+                                    r.at.dy
+                                };
+                                own_now = r.at.y.unwrap_or(own_now) + r_dy;
+                                if r.at.x.is_some() {
+                                    if (on_path_chunk || Some(ri) == first_idx) && r.at.y.is_none() {
+                                        r.at.y = Some(own_now - r.at.dy);
+                                    }
+                                    on_path_chunk = false;
+                                }
+                            }
+                            own_y = own_now;
+                        }
+                        let mut lines = lines_of_with_tail(seg_runs, cur_x, cur_y, keep_last_space);
                         let mut seg_here = here.clone();
                         if let Some(pitch) = join_lines(&mut lines, seg_here.font) {
                             seg_here.named.insert("line-height", points(pitch, &seg_here));
@@ -4146,8 +4274,11 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             node.children.push(t);
                         }
                     }
-                    TextSeg::TextPath { tp_node, tp_here, runs: tp_runs } => {
-                        let end_pt = textpath_end_user_units(&tp_node, here.unit);
+                    TextSeg::TextPath { tp_node, tp_here, runs: tp_runs, end_pt } => {
+                        if !applied_start_dy {
+                            own_y += orig_start_dy;
+                            applied_start_dy = true;
+                        }
                         let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: vec![tp_node], text: String::new() };
                         write_text(&mut t, Some(0), &tp_here, tp_runs, false);
                         node.children.push(t);
@@ -4239,6 +4370,10 @@ fn take_place(node: &mut XmlNode, here: &Above, before: Place) -> Place {
 /// step to the side inside a line is not read: the Windows painter refuses a
 /// page that holds one.
 fn lines_of(runs: Vec<Run>, x: f64, y: f64) -> Vec<Line> {
+    lines_of_with_tail(runs, x, y, false)
+}
+
+fn lines_of_with_tail(runs: Vec<Run>, x: f64, y: f64, keep_last_space: bool) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     let mut now = y;
     for mut r in runs {
@@ -4255,8 +4390,10 @@ fn lines_of(runs: Vec<Run>, x: f64, y: f64) -> Vec<Line> {
             _ => lines.push(Line { x: r.at.x.unwrap_or(x) + r.at.dx, y: now, runs: vec![r] }),
         }
     }
-    // The space between one line and the next is neither's.
-    for line in &mut lines {
+    // The space between one line and the next is neither's (except the last line
+    // immediately before a `<textPath>`, whose trailing space anchors the chunk).
+    let limit = if keep_last_space && !lines.is_empty() { lines.len() - 1 } else { lines.len() };
+    for line in &mut lines[..limit] {
         while let Some(last) = line.runs.last_mut().filter(|r| !r.keep_spaces) {
             last.text.truncate(last.text.trim_end_matches(' ').len());
             if !last.text.is_empty() || line.runs.len() == 1 { break; }

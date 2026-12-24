@@ -128,7 +128,26 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 374)
+    _each_twin(SPELLINGS_PATH, 379)
+
+
+def test_textpath_deep_links_cost_bounded():
+    """Row 792 cure 6: deeply nested <a> wrappers around <textPath> must be
+    classified in one linear bottom-up pass (not O(N^2) per level)."""
+    import time
+    n = 2500
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140">'
+        '<defs><path id="p" d="M15 40L105 40"/></defs>'
+        '<text x="10" y="90">'
+        + "<a>" * n + 'A<textPath href="#p">HIL</textPath>B' + "</a>" * n
+        + "</text></svg>"
+    )
+    t0 = time.monotonic()
+    doc = svg_to_document(svg)
+    elapsed = time.monotonic() - t0
+    assert doc.layers and doc.layers[0].children
+    assert elapsed < 1.0, f"deep nested <a> around <textPath> took {elapsed:.2f}s (limit 1.0s)"
 
 
 def test_textpath_pathlength_boundary_cases():
