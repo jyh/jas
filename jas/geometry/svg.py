@@ -14633,7 +14633,8 @@ def _settle_take_line_up(node: ET.Element, here: _SettleAbove) -> None:
     others. Anything else is left as it is: a letter outside the ranges, a range
     that says nothing of a line, two different lines, or a line from outside.
     Mirrors Rust `foreign::take_line_up`."""
-    holder = node[0] if len(node) == 1 and _strip_ns(node[0].tag) == "textPath" else node
+    on_a_path = len(node) == 1 and _strip_ns(node[0].tag) == "textPath" and not node.text and not node[0].tail
+    holder = node[0] if on_a_path else node
     if holder.text or _trim_svg_ws(here.named.get("text-decoration", "none")) != "none":
         return
     line: str | None = None

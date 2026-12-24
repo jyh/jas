@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A word left out of an underline is left out in other programs too (every app)
+
+**Affects:** drawings we save, with a text that is underlined or struck through as a whole but for some of its words, or with another line on some of them.
+
+**What changed.** SVG draws the line of a whole text under all its letters, so in a browser or another program such a drawing showed the line under the words that have none in our apps, and two lines on a word with a line of its own. The file now says the line round the words that have it, in the colour it had. It opens in our apps as it was saved. An older file still opens as before; **save it once more to mend it** for other programs.
+
+**Pinned by:** 14 cases (`a_line_under_a_text_but_for_a_word` through `a_line_on_a_path_beside_letters_before_it_is_its_own`) in `test_fixtures/svg_save/default_attrs_idempotence.json`, read by Python, Rust, and Swift.
+
 ## 2026-12-24 — Place, baseline, side, and visibility of text on a path (every app)
 
 **Affects:** How an SVG file is opened when a `<text>` wrapping a `<textPath>` carries `x`, `dx`, `dy`, `dominant-baseline`, `side="right"`, negative `startOffset`, or `visibility="hidden"` on a `<textPath>` or `<tspan>`.

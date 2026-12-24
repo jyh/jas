@@ -3679,6 +3679,41 @@ private enum TextSegment {
     case textPath(node: XMLElement, here: Above, runs: [Run], endPt: (Double, Double)?, tpX: Double?, tpShiftUp: Double)
 }
 
+/// The line of a whole text that the writer said round the ranges with none of
+/// their own (`joinRanges`) is the text's again, and those ranges stand beside the
+/// others. Anything else is left as it is: a letter outside the ranges, a range that
+/// says nothing of a line, two different lines, or a line from outside. Mirrors Rust
+/// `take_line_up`.
+private func takeLineUp(_ node: XMLElement, _ here: inout Above) {
+    let property = "text-decoration"
+    func hasLetters(_ e: XMLElement) -> Bool {
+        (e.children ?? []).contains {
+            $0.kind == .text && !($0.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "").isEmpty
+        }
+    }
+    let only = elements(node)
+    let holder = only.count == 1 && only[0].tag == "textPath" && !hasLetters(node) ? only[0] : node
+    if hasLetters(holder) || trimSvgWs(here.named[property] ?? "none") != "none" { return }
+    var line: String?
+    var kids: [XMLElement] = []
+    for c in elements(holder) {
+        guard c.tag == "tspan", let said = c.said(property) else { return }
+        let inner = elements(c)
+        if inner.isEmpty || (c.attributes?.count ?? 0) > 1 {
+            kids.append(c)
+            continue
+        }
+        guard !hasLetters(c), line == nil || line == said,
+              inner.allSatisfy({ $0.tag == "tspan" && $0.said(property) == nil }) else { return }
+        line = said
+        kids += inner
+    }
+    guard let line else { return }
+    for k in kids { k.detach() }
+    holder.setChildren(kids)
+    here.named[property] = line
+}
+
 private func settleText(_ node: XMLElement, _ above: Above) {
     var here = above
     // Under this app's mark the places are its own and the words the model's,
@@ -3686,6 +3721,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let placed = node.said(svgLinesMark) != nil
     node.say(svgLinesMark, nil)
     if placed { takePlacesAway(node) }
+    takeLineUp(node, &here)
     let linksWithTp = textPathLinksSet(node)
     let hasTp = linksWithTp.contains(ObjectIdentifier(node))
     // It gives letters a place only there.
