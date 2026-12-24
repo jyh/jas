@@ -39,7 +39,7 @@ _Last synced: 2026-04-23_
 
 **Swift — `JasSwift/Tests/Geometry/PathOpsTests.swift`**
 - Mirror of the Python Liang-Barsky + split tests +
-  `find_eraser_hit` + `split_path_at_eraser` pipeline.
+  `erase_piece`.
 
 **OCaml — `jas_ocaml/test/geometry/path_ops_test.ml`**
 - Mirror of Python / Swift coverage.

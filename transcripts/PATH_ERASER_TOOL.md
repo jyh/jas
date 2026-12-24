@@ -34,35 +34,37 @@ since its single child slot cannot hold a split):
      min(last_y, y) − eraser_size,
      max(last_x, x) + eraser_size,
      max(last_y, y) + eraser_size]`.
-2. Flatten the path commands to a polyline, and map every flat
-   point through the path's full frame (every ancestor's transform
-   and the path's own), so steps 3–5 run in document space, where the
-   path is drawn. A path whose frame is singular is left alone.
-3. Run `find_eraser_hit(flat, rect)` — returns the first
-   contiguous run of flat segments that intersect the
-   rectangle, plus the exact entry and exit points on the
-   first / last hit segments (via Liang-Barsky clipping).
-4. If no hit, leave the path alone. Otherwise map the hit's entry
-   and exit POINTS back through the frame's inverse. Its flat
-   indices and segment parameters need no mapping: an affine map
-   preserves ratios along a line.
-5. If the path's document-space bounding box (its bounds boxed
-   through the frame) fits inside the eraser
-   (`bw ≤ eraser_size * 2` *and* `bh ≤ eraser_size * 2`),
-   delete the whole element.
-6. Otherwise, run `split_path_at_eraser`:
-   - Open paths → 0-2 sub-paths (before the entry, after the
-     exit). Each sub-path that has length (some command ends
-     away from its start) becomes a new Path element. A press
-     ON the path's first point enters the eraser there, so the
-     "before" sub-path is `M p L p` and is dropped; curves are preserved by
-     `split_cubic_cmd_at` / `split_quad_cmd_at`.
-   - Closed paths → single open path that runs from the exit
-     point around the non-erased side back to the entry point.
-   The sub-paths take the erased path's place in its own parent
-   (a layer or a group), at its index and in order, so they are
-   drawn under the same transforms; nothing moves to another
-   parent.
+2. Take the path piece by piece: a move begins a piece, and so does
+   whatever is drawn right after a close. Nothing is drawn on the way
+   from one piece to the next, so nothing is erased there.
+3. Flatten each piece to a polyline and map every flat point through
+   the path's full frame (every ancestor's transform and the path's
+   own): the eraser is asked in document space, where the path is
+   drawn. The side that a close draws is a side like any other. A
+   path whose frame is singular is left alone.
+4. `erase_piece`: every part of the piece that is inside the
+   rectangle goes, and nothing else does. One move over two sides cuts
+   both; a corner between them that was never under the eraser stays.
+   The rectangle's edges are inside it; a line that only touches it in
+   a point is not cut. Where to cut is said as how far along a command,
+   which a transform does not change; a curve is split there, never
+   flattened (`split_cubic_cmd_at` / `split_quad_cmd_at`).
+5. What is left of the piece is one open stretch for each gap between
+   cuts, in the piece's order. A closed piece is cut as a line that
+   comes back to its start: the stretch that goes over the start is one
+   stretch, and the last.
+6. **Of what it touches, the eraser leaves nothing smaller than
+   itself:** a stretch whose document-space box, by its line and not
+   its stroke, is no larger than `eraser_size * 2` across and down goes
+   with the cut. So a tiny path goes whole, and no specks stay beside a
+   cut.
+7. A path of ONE piece becomes its stretches, each an element. They
+   take the erased path's place in its own parent (a layer or a group),
+   at its index and in order, so they are drawn under the same
+   transforms; nothing moves to another parent. A path of SEVERAL
+   pieces, a square with a hole say, stays one element: a piece that was
+   not touched is as it was, its close too, and a touched one is
+   replaced by its stretches. With nothing left, the element goes.
 
 When any path is modified, the selection is cleared as a side
 effect (matching native behavior — the old selection entries
@@ -78,13 +80,9 @@ does not remove identity** — it is still the same object.
 Stated as a law rather than a field list, so it cannot rot as
 fields are added to the Path element:
 
-- **Exactly one surviving fragment** — always the case for a
-  closed path (`split_path_at_eraser`'s closed branch returns a
-  single unwrapped path), and also reachable on an open path
-  erased near either end, where the short side is dropped by
-  `split_path_at_eraser` itself — every fragment it emits is
-  already gated at `len >= 2`, so the caller's filter is a
-  redundant guard, not the mechanism. The fragment is the
+- **Exactly one surviving fragment** — a closed path cut in one
+  place, an open path erased near either end, and every path of
+  several pieces, whatever is cut out of it. The fragment is the
   SAME element: everything except `d`
   carries across, including `transform`, the element id, the
   name, fill and stroke, both gradients, the variable-width
@@ -94,8 +92,7 @@ fields are added to the Path element:
   appearance, `transform` and `name` carry to every fragment,
   but the element **id does not**, because a live document may
   not hold two elements with the same id (`REFERENCE_GRAPH.md`
-  §2.5) and nothing on the erase path can mint a fresh one.
-  Each fragment instead wears a FRESH id minted inside the
+  §2.5). Each fragment wears a FRESH id minted inside the
   effect.
 
   A LINEAR gradient's stops are **remapped onto each fragment's
@@ -165,12 +162,10 @@ since the circle-at-cursor shape is already well-known.
 
 ## Limitations
 
-- **Open paths only, really** — closed path "unwrapping" is
-  implemented but the result may lose the visual distinction
-  between "closed region erased through" and "open path
-  around". Users who want to preserve the closed nature of a
-  path should use a different tool (e.g. Boolean subtraction
-  via the Boolean panel).
+- **A cut opens a closed path** — the line is cut, not the area
+  inside it: a fill still goes straight from one end of what is
+  left to the other. To take a bite out of the area, use Boolean
+  subtraction (the Boolean panel).
 - **Stroke-only paths** — the algorithm flattens the d
   commands, not the rendered stroke. For very thick strokes,
   cursor positions near the stroke's outer edge but inside

@@ -22,6 +22,30 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — The Path Eraser takes what is under it, and nothing else (every app)
+
+**Affects:** the Path Eraser on a closed path, on a path of several pieces (a square with a hole, two lines in one path), and wherever one move goes over a line twice.
+
+**Before:** a press on the side that closes a path ended the web app's session, and lost part of that side on the Mac. A path of several pieces was joined into one line, and a press between two pieces cut a line that is not there. A press on the corner where a closed path begins left a stub of it. One move over two sides cut the first alone, and a corner far from the eraser could go with the two sides that meet in it.
+
+**Now:** every part of the line that is under the eraser goes, on each side it crosses, and the rest stays. A path of several pieces stays one element, and the pieces that were not touched stay closed. Of what it touches, the eraser leaves nothing smaller than itself: a short end beside a cut goes with it.
+
+**Pinned by** the fourteen cases of `test_fixtures/gestures/path_eraser_pieces.json`. The rule is in `transcripts/PATH_ERASER_TOOL.md`, "Algorithm".
+
+## 2026-12-24 — A compound shape has every piece of its paths (web, Mac and Windows)
+
+**Affects:** a live compound shape, a boolean operation and the Blob Brush, where a
+path has something drawn right after a close with no move between them
+(`M10 10H40V40ZL50 20V50Z`, as another program may write it).
+
+**Before:** the piece after the close was measured without its first point: three
+corners became two, and the piece was left out of the shape, or it bent from the
+wrong place.
+
+**Now:** the piece begins where the closed one began, as the canvas already drew it.
+
+**Pinned by** the six `rings_…` cases of `test_fixtures/algorithms/flatten.json`.
+
 ## 2026-12-24 — A percentage in a gradient's, a mask's or a clip's lengths, and along a path (every app)
 
 **Affects:** how an SVG file from another program is opened, where

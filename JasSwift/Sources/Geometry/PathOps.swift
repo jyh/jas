@@ -49,17 +49,6 @@ public func cmdEndpoint(_ cmd: PathCommand) -> (Double, Double)? {
     }
 }
 
-/// Build a parallel array of "pen position before each command."
-public func cmdStartPoints(_ cmds: [PathCommand]) -> [(Double, Double)] {
-    var starts = Array(repeating: (0.0, 0.0), count: cmds.count)
-    var cur: (Double, Double) = (0, 0)
-    for i in cmds.indices {
-        starts[i] = cur
-        if let pt = cmdEndpoint(cmds[i]) { cur = pt }
-    }
-    return starts
-}
-
 /// Start point of the command at `cmdIdx`. `(0, 0)` when `cmdIdx == 0`
 /// or the prior command has no endpoint (ClosePath).
 public func cmdStartPoint(_ cmds: [PathCommand], _ cmdIdx: Int) -> (Double, Double) {
@@ -527,162 +516,7 @@ public func insertPointInPath(
         anchorX: anchorX, anchorY: anchorY)
 }
 
-// MARK: - Eraser (Liang-Barsky + find hit + split)
-
-public func liangBarskyTMin(
-    _ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double,
-    _ minX: Double, _ minY: Double, _ maxX: Double, _ maxY: Double
-) -> Double {
-    let dx = x2 - x1, dy = y2 - y1
-    var tMin = 0.0
-    for (p, q) in [
-        (-dx, x1 - minX), (dx, maxX - x1),
-        (-dy, y1 - minY), (dy, maxY - y1),
-    ] {
-        if abs(p) >= 1e-12 && p < 0 {
-            tMin = max(tMin, q / p)
-        }
-    }
-    return max(0, min(1, tMin))
-}
-
-public func liangBarskyTMax(
-    _ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double,
-    _ minX: Double, _ minY: Double, _ maxX: Double, _ maxY: Double
-) -> Double {
-    let dx = x2 - x1, dy = y2 - y1
-    var tMax = 1.0
-    for (p, q) in [
-        (-dx, x1 - minX), (dx, maxX - x1),
-        (-dy, y1 - minY), (dy, maxY - y1),
-    ] {
-        if abs(p) >= 1e-12 && p > 0 {
-            tMax = min(tMax, q / p)
-        }
-    }
-    return max(0, min(1, tMax))
-}
-
-public func lineSegmentIntersectsRect(
-    _ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double,
-    _ minX: Double, _ minY: Double, _ maxX: Double, _ maxY: Double
-) -> Bool {
-    if x1 >= minX && x1 <= maxX && y1 >= minY && y1 <= maxY { return true }
-    if x2 >= minX && x2 <= maxX && y2 >= minY && y2 <= maxY { return true }
-    var tMin = 0.0
-    var tMax = 1.0
-    let dx = x2 - x1, dy = y2 - y1
-    for (p, q) in [
-        (-dx, x1 - minX), (dx, maxX - x1),
-        (-dy, y1 - minY), (dy, maxY - y1),
-    ] {
-        if abs(p) < 1e-12 {
-            if q < 0 { return false }
-        } else {
-            let t = q / p
-            if p < 0 { tMin = max(tMin, t) }
-            else { tMax = min(tMax, t) }
-            if tMin > tMax { return false }
-        }
-    }
-    return true
-}
-
-// MARK: - Eraser (findEraserHit + splitPathAtEraser)
-
-/// Where an eraser-stroke rectangle first clips a path's flattened
-/// polyline. Carries both flat-segment indices and the exact entry/exit
-/// points for curve-preserving splitting.
-public struct EraserHit: Equatable {
-    public let firstFlatIdx: Int
-    public let lastFlatIdx: Int
-    public let entryTSeg: Double
-    public let entry: (Double, Double)
-    public let exitTSeg: Double
-    public let exitPt: (Double, Double)
-
-    public static func == (lhs: EraserHit, rhs: EraserHit) -> Bool {
-        lhs.firstFlatIdx == rhs.firstFlatIdx
-            && lhs.lastFlatIdx == rhs.lastFlatIdx
-            && lhs.entryTSeg == rhs.entryTSeg
-            && lhs.entry.0 == rhs.entry.0 && lhs.entry.1 == rhs.entry.1
-            && lhs.exitTSeg == rhs.exitTSeg
-            && lhs.exitPt.0 == rhs.exitPt.0 && lhs.exitPt.1 == rhs.exitPt.1
-    }
-}
-
-/// Walk the flattened polyline `flat` and return the first contiguous
-/// run of segments that intersect the rect `[minX..maxX] × [minY..maxY]`,
-/// plus the exact entry/exit points. Returns nil if no segment intersects.
-public func findEraserHit(
-    _ flat: [(Double, Double)],
-    _ minX: Double, _ minY: Double, _ maxX: Double, _ maxY: Double
-) -> EraserHit? {
-    var firstHit = -1
-    var lastHit = -1
-    for i in 0..<(flat.count - 1) {
-        let (x1, y1) = flat[i]
-        let (x2, y2) = flat[i + 1]
-        if lineSegmentIntersectsRect(x1, y1, x2, y2, minX, minY, maxX, maxY) {
-            if firstHit < 0 { firstHit = i }
-            lastHit = i
-        } else if firstHit >= 0 {
-            break
-        }
-    }
-    guard firstHit >= 0 else { return nil }
-
-    let (ex1, ey1) = flat[firstHit]
-    let (ex2, ey2) = flat[firstHit + 1]
-    let entryTSeg: Double
-    if ex1 >= minX && ex1 <= maxX && ey1 >= minY && ey1 <= maxY {
-        entryTSeg = 0.0
-    } else {
-        entryTSeg = liangBarskyTMin(ex1, ey1, ex2, ey2, minX, minY, maxX, maxY)
-    }
-    let entry = (ex1 + entryTSeg * (ex2 - ex1), ey1 + entryTSeg * (ey2 - ey1))
-
-    let (lx1, ly1) = flat[lastHit]
-    let (lx2, ly2) = flat[lastHit + 1]
-    let exitTSeg: Double
-    if lx2 >= minX && lx2 <= maxX && ly2 >= minY && ly2 <= maxY {
-        exitTSeg = 1.0
-    } else {
-        exitTSeg = liangBarskyTMax(lx1, ly1, lx2, ly2, minX, minY, maxX, maxY)
-    }
-    let exitPt = (lx1 + exitTSeg * (lx2 - lx1), ly1 + exitTSeg * (ly2 - ly1))
-
-    return EraserHit(
-        firstFlatIdx: firstHit, lastFlatIdx: lastHit,
-        entryTSeg: entryTSeg, entry: entry,
-        exitTSeg: exitTSeg, exitPt: exitPt)
-}
-
-/// Map a `(flatIdx, tOnSeg)` pair back to `(commandIdx, t)` on the
-/// original command list. LineTo → 1 segment; CurveTo/QuadTo →
-/// `elementFlattenSteps` segments (matches flattenWithCmdMap).
-public func flatIndexToCmdAndT(
-    _ cmds: [PathCommand], _ flatIdx: Int, _ tOnSeg: Double
-) -> (Int, Double) {
-    var flatCount = 0
-    for cmdIdx in cmds.indices {
-        let segs: Int
-        switch cmds[cmdIdx] {
-        case .moveTo: segs = 0
-        case .lineTo: segs = 1
-        case .curveTo, .quadTo: segs = elementFlattenSteps
-        case .closePath: segs = 1
-        default: segs = 1
-        }
-        if segs > 0 && flatIdx < flatCount + segs {
-            let local = flatIdx - flatCount
-            let t = (Double(local) + tOnSeg) / Double(segs)
-            return (cmdIdx, max(0.0, min(1.0, t)))
-        }
-        flatCount += segs
-    }
-    return (max(0, cmds.count - 1), 1.0)
-}
+// MARK: - Eraser
 
 /// First half of a command split at `t` (LineTo/CurveTo/QuadTo aware).
 /// For segments without a native split representation, falls back to a
@@ -717,86 +551,111 @@ public func exitCmd(
     }
 }
 
-/// Cut `cmds` at the eraser hit. Open paths produce 0–2 sub-paths;
-/// closed paths are unwrapped into a single open path running from the
-/// exit point around the non-erased side back to the entry point.
-/// Whether an eraser fragment has any length: some command ends away from the
-/// fragment's start. A press ON an open path's first point makes the "before
-/// the entry" fragment `M p L p`, two commands and no length, which used to be
-/// kept as an invisible element (PATH_ERASER_TOOL.md § Algorithm, step 6).
-/// Mirrors Rust `fragment_has_extent`.
-private func fragmentHasExtent(_ frag: [PathCommand]) -> Bool {
-    guard let start = frag.first?.endpoint else { return false }
-    return frag.dropFirst().contains { cmd in
-        guard let p = cmd.endpoint else { return false }
-        return p.0 != start.0 || p.1 != start.1
+/// A place on a path: a command, and how far along it.
+private typealias PathPlace = (cmd: Int, t: Double)
+
+/// The part of the line from `a` to `b` that is inside `rect` (left, top, right, bottom;
+/// its edges are inside), as how far along the line it begins and ends. Nil for a line
+/// that misses `rect`, and for one that only touches it in a point. Twin of Rust
+/// `line_inside`.
+private func lineInside(
+    _ a: (Double, Double), _ b: (Double, Double), _ rect: (Double, Double, Double, Double)
+) -> (Double, Double)? {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1)
+    var (from, to) = (0.0, 1.0)
+    for (p, q) in [(-dx, a.0 - rect.0), (dx, rect.2 - a.0), (-dy, a.1 - rect.1), (dy, rect.3 - a.1)] {
+        if p == 0 {
+            // The line runs beside this edge: all of it is on one side.
+            if q < 0 { return nil }
+        } else if p < 0 {
+            from = max(from, q / p)
+        } else {
+            to = min(to, q / p)
+        }
     }
+    return from < to ? (from, to) : nil
 }
 
-public func splitPathAtEraser(
-    _ cmds: [PathCommand], _ hit: EraserHit, _ isClosed: Bool
-) -> [[PathCommand]] {
-    let (entryCmdIdx, entryT) = flatIndexToCmdAndT(cmds, hit.firstFlatIdx, hit.entryTSeg)
-    let (exitCmdIdx, exitT) = flatIndexToCmdAndT(cmds, hit.lastFlatIdx, hit.exitTSeg)
-    let starts = cmdStartPoints(cmds)
+/// The commands of a path between two places on it, as a path that begins with a move.
+/// Twin of Rust `stretch`.
+private func stretch(_ cmds: [PathCommand], from: PathPlace, to: PathPlace) -> [PathCommand] {
+    func part(_ k: Int, _ a: Double, _ b: Double) -> PathCommand {
+        let start = cmdEndpoint(cmds[k - 1]) ?? (0, 0)
+        let cut = b < 1 ? entryCmd(cmds[k], start, b) : cmds[k]
+        return a > 0 ? exitCmd(cut, start, a / b) : cut
+    }
+    let (x, y) = cmdEndpoint(part(from.cmd, 0, from.t)) ?? (0, 0)
+    var out: [PathCommand] = [.moveTo(x, y)]
+    for k in from.cmd...to.cmd {
+        let a = k == from.cmd ? from.t : 0
+        let b = k == to.cmd ? to.t : 1
+        if a < b { out.append(part(k, a, b)) }
+    }
+    return out
+}
 
-    if isClosed {
-        let drawingCmds: [(Int, PathCommand)] = cmds.enumerated().compactMap { (i, c) in
-            if case .closePath = c { return nil }
-            return (i, c)
+/// What the eraser leaves of one piece of a path (`pathPieces`): the stretches that were
+/// not inside `rect`, each an open path, in the piece's own order. Nil when nothing of the
+/// piece was inside. A stretch no larger than `size`, the eraser at rest, across and down,
+/// goes as well: nobody wants the specks beside a cut.
+///
+/// `place` says where a point of the piece is drawn; `rect` and `size` are said there. A closed piece is
+/// cut as a line that comes back to its start, the side its close draws included: the stretch
+/// that goes over the start is one stretch, and the last. Where a curve is cut is read off its
+/// flattened parts; the curve itself is split, so what is left of it bends as it did.
+/// Twin of Rust `erase_piece`.
+func erasePiece(
+    _ piece: [PathCommand],
+    place: (Double, Double) -> (Double, Double),
+    rect: (Double, Double, Double, Double), size: Double
+) -> [[PathCommand]]? {
+    guard let first = piece.first, let start = cmdEndpoint(first) else { return nil }
+    var cmds = piece
+    cmds[0] = .moveTo(start.0, start.1)
+    var closed = false
+    if case .closePath? = cmds.last {
+        closed = true
+        cmds.removeLast()
+        // The side the close draws, if it draws one; a move and a close alone are a dot.
+        let end = cmds.last.flatMap(cmdEndpoint)
+        if cmds.count == 1 || end?.0 != start.0 || end?.1 != start.1 {
+            cmds.append(.lineTo(start.0, start.1))
         }
-        guard !drawingCmds.isEmpty else { return [] }
-        var openCmds: [PathCommand] = []
-        openCmds.append(.moveTo(hit.exitPt.0, hit.exitPt.1))
-        if exitT < 1.0 - 1e-9 {
-            if let (origIdx, cmd) = drawingCmds.first(where: { $0.0 == exitCmdIdx }) {
-                openCmds.append(exitCmd(cmd, starts[origIdx], exitT))
+    }
+    func drawn(_ d: [PathCommand]) -> [(Double, Double)] { flattenPathCommands(d).map { place($0.0, $0.1) } }
+    let flat = drawn(cmds)
+    // What is under the eraser, line by line, from one place on the piece to another. Where one
+    // goes on from the one before, nothing is between them, and that goes below as a speck.
+    var under: [(from: PathPlace, to: PathPlace)] = []
+    var at = 0
+    for k in cmds.indices.dropFirst() {
+        let parts: Int
+        switch cmds[k] {
+        case .curveTo, .quadTo: parts = elementFlattenSteps
+        default: parts = 1
+        }
+        for i in 0..<parts {
+            if let (a, b) = lineInside(flat[at], flat[at + 1], rect) {
+                let from: PathPlace = (k, (Double(i) + a) / Double(parts))
+                let to: PathPlace = (k, (Double(i) + b) / Double(parts))
+                under.append((from, to))
             }
+            at += 1
         }
-        let resumeFrom = exitCmdIdx + 1
-        for (origIdx, cmd) in drawingCmds {
-            if origIdx >= resumeFrom && origIdx < cmds.count {
-                openCmds.append(cmd)
-            }
-        }
-        if case .moveTo(let mx, let my) = drawingCmds[0].1 {
-            openCmds.append(.lineTo(mx, my))
-        }
-        for (origIdx, cmd) in drawingCmds {
-            if origIdx >= 1 && origIdx < entryCmdIdx {
-                openCmds.append(cmd)
-            }
-        }
-        if entryT > 1e-9 {
-            openCmds.append(entryCmd(cmds[entryCmdIdx], starts[entryCmdIdx], entryT))
-        } else {
-            openCmds.append(.lineTo(hit.entry.0, hit.entry.1))
-        }
-        if openCmds.count >= 2 { return [openCmds] }
-        return []
+    }
+    guard let one = under.first, let last = under.last else { return nil }
+    let head = stretch(cmds, from: (1, 0), to: one.from)
+    var tail = stretch(cmds, from: last.to, to: (cmds.count - 1, 1))
+    var kept = zip(under, under.dropFirst()).map { stretch(cmds, from: $0.to, to: $1.from) }
+    if closed {
+        tail += head.dropFirst()
     } else {
-        var part1: [PathCommand] = []
-        var part2: [PathCommand] = []
-        for cmd in cmds[..<entryCmdIdx] { part1.append(cmd) }
-        if entryT > 1e-9 {
-            part1.append(entryCmd(cmds[entryCmdIdx], starts[entryCmdIdx], entryT))
-        } else {
-            part1.append(.lineTo(hit.entry.0, hit.entry.1))
-        }
-        part2.append(.moveTo(hit.exitPt.0, hit.exitPt.1))
-        if exitT < 1.0 - 1e-9 {
-            part2.append(exitCmd(cmds[exitCmdIdx], starts[exitCmdIdx], exitT))
-        }
-        if exitCmdIdx + 1 < cmds.count {
-            for cmd in cmds[(exitCmdIdx + 1)...] {
-                if case .closePath = cmd { continue }
-                part2.append(cmd)
-            }
-        }
-        var result: [[PathCommand]] = []
-        if fragmentHasExtent(part1) { result.append(part1) }
-        if fragmentHasExtent(part2) { result.append(part2) }
-        return result
+        kept.insert(head, at: 0)
+    }
+    kept.append(tail)
+    return kept.filter { d in
+        let points = drawn(d)
+        return points.contains { a in points.contains { b in a.0 - b.0 > size || a.1 - b.1 > size } }
     }
 }
 

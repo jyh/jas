@@ -1,16 +1,17 @@
 # Path Eraser tool.
 #
-# Press-and-drag to sweep a rectangular eraser across paths. Each
-# path that intersects the eraser is split into sub-paths that hug
-# the eraser boundary (curves preserved via De Casteljau);
-# whole-path erase when the bounds are smaller than the eraser.
+# Press-and-drag to sweep a rectangular eraser across paths. Every
+# part of a line that is under the eraser goes, the side that closes
+# a path included, and nothing else (curves are split, not
+# flattened); of what it touches, the eraser leaves nothing smaller
+# than itself. A path of several pieces stays one element.
 # Paths are reached at any Group depth and hit where they are DRAWN;
 # the fragments of a cut path take its place in the same group, in
 # order, under the group's transform. Locked and hidden paths, and
 # everything inside a locked or hidden group or layer, are never
 # erased.
 #
-# The eraser kernel (split_path_at_eraser etc.) lives in
+# The eraser kernel (erase_piece) lives in
 # geometry/path_ops.rs — L2 per NATIVE_BOUNDARY.md §5.
 # doc.path.erase_at_rect wraps the hit-test + split + document
 # update.

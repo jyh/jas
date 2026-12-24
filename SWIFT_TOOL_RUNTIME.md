@@ -120,11 +120,9 @@ existing math / list / color primitives.
 deleteAnchorFromPath, lerp, evalCubic, closestOnLine,
 closestOnCubic, splitCubic, closestSegmentAndT,
 insertPointInPath + InsertAnchorResult,
-cmdEndpoint, cmdStartPoint(s), flattenWithCmdMap,
-liangBarskyTMin/Max, lineSegmentIntersectsRect,
-flatIndexToCmdAndT, splitCubicCmdAt, splitQuadCmdAt,
-entryCmd, exitCmd, EraserHit, findEraserHit,
-splitPathAtEraser
+cmdEndpoint, cmdStartPoint, flattenWithCmdMap,
+splitCubicCmdAt, splitQuadCmdAt,
+entryCmd, exitCmd, erasePiece
 ```
 
 `Geometry/RegularShapes.swift` with `regularPolygonPoints` and

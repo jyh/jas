@@ -36,19 +36,6 @@ import Testing
     #expect(cmdEndpoint(.closePath) == nil)
 }
 
-@Test func cmdStartPointsChain() {
-    let cmds: [PathCommand] = [
-        .moveTo(1, 1),
-        .lineTo(5, 1),
-        .lineTo(5, 5),
-    ]
-    let starts = cmdStartPoints(cmds)
-    #expect(starts.count == 3)
-    #expect(starts[0] == (0, 0))
-    #expect(starts[1] == (1, 1))
-    #expect(starts[2] == (5, 1))
-}
-
 @Test func cmdStartPointAtIndex() {
     let cmds: [PathCommand] = [.moveTo(10, 10), .lineTo(20, 10)]
     #expect(cmdStartPoint(cmds, 0) == (0, 0))
@@ -273,23 +260,55 @@ import Testing
     #expect(abs(r.anchorY - 7.5) < 1e-9)
 }
 
-// MARK: - Liang-Barsky
+// MARK: - Eraser
 
-@Test func lineSegmentIntersectsRectHitsAndMisses() {
-    // Crosses through.
-    #expect(lineSegmentIntersectsRect(-1, 5, 20, 5, 0, 0, 10, 10))
-    // Entirely outside.
-    #expect(!lineSegmentIntersectsRect(-5, -5, -1, -1, 0, 0, 10, 10))
-    // Endpoint inside.
-    #expect(lineSegmentIntersectsRect(5, 5, 20, 20, 0, 0, 10, 10))
+private func erase(_ d: [PathCommand], _ rect: (Double, Double, Double, Double), size: Double = 4) -> [[PathCommand]]? {
+    erasePiece(d, place: { ($0, $1) }, rect: rect, size: size)
 }
 
-@Test func liangBarskyEntryExitParameters() {
-    // Horizontal line through a centered square.
-    let tMin = liangBarskyTMin(-5, 5, 15, 5, 0, 0, 10, 10)
-    let tMax = liangBarskyTMax(-5, 5, 15, 5, 0, 0, 10, 10)
-    #expect(abs(tMin - 0.25) < 1e-9)
-    #expect(abs(tMax - 0.75) < 1e-9)
+/// The edges of the eraser are inside it; a point on one is not enough to cut there.
+/// Twin of Rust `the_eraser_cuts_beside_its_edge_and_not_at_a_corner`.
+@Test func theEraserCutsBesideItsEdgeAndNotAtACorner() {
+    let line: [PathCommand] = [.moveTo(0, 10), .lineTo(30, 10)]
+    let cut: [[PathCommand]] = [[.moveTo(0, 10), .lineTo(10, 10)], [.moveTo(20, 10), .lineTo(30, 10)]]
+    #expect(erase(line, (10, 10, 20, 14)) == cut)
+    #expect(erase(line, (10, 6, 20, 10)) == cut)
+    #expect(erase(line, (10, 10.5, 20, 14)) == nil)
+    #expect(erase(line, (10, 6, 20, 9.5)) == nil)
+    #expect(erase(line, (30, 6, 34, 14)) == nil, "the line's end is on the eraser's edge, and nothing of it inside")
+    #expect(erase([.moveTo(0, 0), .lineTo(20, 20)], (10, 0, 20, 10)) == nil, "the line goes through the eraser's corner alone")
+    // A cut that ends at a corner of the path: the corner is said once, whichever way the path runs.
+    #expect(erase([.moveTo(0, 10), .lineTo(20, 10), .lineTo(40, 30)], (10, 8, 20, 12))
+            == [[.moveTo(0, 10), .lineTo(10, 10)], [.moveTo(20, 10), .lineTo(40, 30)]])
+    #expect(erase([.moveTo(40, 30), .lineTo(20, 10), .lineTo(0, 10)], (10, 8, 20, 12))
+            == [[.moveTo(40, 30), .lineTo(20, 10)], [.moveTo(10, 10), .lineTo(0, 10)]])
+}
+
+/// What is left of a touched piece and is no larger than the eraser, across and down, goes with the cut.
+/// Twin of Rust `the_eraser_leaves_nothing_smaller_than_itself`.
+@Test func theEraserLeavesNothingSmallerThanItself() {
+    let across: [PathCommand] = [.moveTo(0, 0), .lineTo(30, 0)], down: [PathCommand] = [.moveTo(0, 0), .lineTo(0, 30)]
+    #expect(erase(across, (4, -2, 8, 2)) == [[.moveTo(8, 0), .lineTo(30, 0)]])
+    #expect(erase(down, (-2, 4, 2, 8)) == [[.moveTo(0, 8), .lineTo(0, 30)]])
+    #expect(erase(across, (4.5, -2, 8.5, 2)) == [[.moveTo(0, 0), .lineTo(4.5, 0)], [.moveTo(8.5, 0), .lineTo(30, 0)]])
+    #expect(erase(down, (-2, 4.5, 2, 8.5)) == [[.moveTo(0, 0), .lineTo(0, 4.5)], [.moveTo(0, 8.5), .lineTo(0, 30)]])
+    #expect(erase([.moveTo(30, 0), .lineTo(0, 0)], (4.5, -2, 8.5, 2)) == [[.moveTo(30, 0), .lineTo(8.5, 0)], [.moveTo(4.5, 0), .lineTo(0, 0)]],
+            "the size is asked both ways along a line")
+    // Two cuts, and the speck between them.
+    #expect(erase([.moveTo(0, 20), .lineTo(21, -1), .lineTo(42, 20)], (0, 0, 42, 4)) == [[.moveTo(0, 20), .lineTo(16, 4)], [.moveTo(26, 4), .lineTo(42, 20)]])
+    #expect(erase(across, (-2, -2, 32, 2)) == [], "all of it")
+}
+
+/// A dot, a move and a close alone, is taken by an eraser over it. Commands that do not begin with a
+/// move, and a close alone, are no reason to stop. Twin of Rust `the_eraser_takes_a_dot`.
+@Test func theEraserTakesADot() {
+    #expect(erase([.moveTo(5, 5), .closePath], (3, 3, 7, 7)) == [])
+    #expect(erase([.moveTo(9, 9), .closePath], (3, 3, 7, 7)) == nil)
+    #expect(erase([.closePath], (3, 3, 7, 7)) == nil)
+    let curve = PathCommand.curveTo(x1: -1, y1: 1, x2: -3, y2: 3, x: -5, y: 5)
+    for first in [.lineTo(-5, 5), curve] {
+        #expect(erase([first, .lineTo(15, 5)], (3, 3, 7, 7)) == [[.moveTo(-5, 5), .lineTo(3, 5)], [.moveTo(7, 5), .lineTo(15, 5)]])
+    }
 }
 
 // MARK: - Path ↔ PolygonSet adapters
