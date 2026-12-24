@@ -995,7 +995,7 @@ private func pathLetters() -> Double {
     let pathSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#
     let pDoc = svgToDocument(pathSvg)
     guard case .textPath(let tp) = pDoc.getElement([0, 0]) else { Issue.record("no textPath"); return }
-    let pLay = layoutPathLetters(tp.d, startOffset: tp.startOffset, fontSize: tp.fontSize, widths: textPerCharWidths(tp.tspans, element: tp))
+    let pLay = layoutPathElement(tp, letters: pathLetterWidths(tp))
     let endPos = try #require(pLay.cursorPos(7))
 
     let pModel = Model(document: pDoc), pCtx = context(pModel)
@@ -1141,7 +1141,7 @@ private func pathLetters() -> Double {
     let pathSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#
     let tpDoc = svgToDocument(pathSvg)
     guard case .textPath(let tp) = tpDoc.getElement([0, 0]) else { Issue.record("no textPath"); return }
-    let tpLay = layoutPathLetters(tp.d, startOffset: tp.startOffset, fontSize: tp.fontSize, widths: textPerCharWidths(tp.tspans, element: tp))
+    let tpLay = layoutPathElement(tp, letters: pathLetterWidths(tp))
     let tpG6 = tpLay.glyphs[6]
     let tpEnd = try #require(tpLay.cursorPos(7))
     let tpModel = Model(document: tpDoc), tpCtx = context(tpModel)
@@ -1334,8 +1334,8 @@ private func pathLetters() -> Double {
     let lineD: [PathCommand] = [.moveTo(0, 0), .lineTo(2000, 0)]
     let tpPlain = TextPath(d: lineD, tspans: tspans, startOffset: 0, fontFamily: "Arial", fontSize: 30, letterSpacing: "")
     let tpSpaced = TextPath(d: lineD, tspans: tspans, startOffset: 0, fontFamily: "Arial", fontSize: 30, letterSpacing: "0.5em")
-    let tpW0 = textPerCharWidths(tpPlain.tspans, element: tpPlain)
-    let tpW1 = textPerCharWidths(tpSpaced.tspans, element: tpSpaced)
+    let tpW0 = pathLetterWidths(tpPlain).map { $0.width + $0.after }
+    let tpW1 = pathLetterWidths(tpSpaced).map { $0.width + $0.after }
     #expect(tpW0.count == 3 && tpW1.count == 3)
     #expect(abs((tpW1.reduce(0, +) - tpW0.reduce(0, +)) - wantDelta) < 1e-4)
 }
@@ -1433,6 +1433,43 @@ private func pathLetters() -> Double {
     #expect(wrong.isEmpty, "\(wrong.count) wrong: \(wrong.prefix(8))")
 }
 
+/// Row 788: a letter is on the path where its own middle is, the spacing after it
+/// aside, for the painter and for the tool: near either end of its path the letters
+/// lit and clicked are the ones that are drawn. Mirrors Rust's
+/// `a_spaced_letter_is_lit_and_clicked_where_it_is_drawn`.
+@Test func aSpacedLetterIsLitAndClickedWhereItIsDrawn() throws {
+    let isBlackInk: (Int, Int, Int, Int) -> Bool = { r, g, b, a in a > 128 && r < 40 && g < 40 && b < 40 }
+    func line(_ start: Double, _ spacing: Double) -> Document {
+        svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" letter-spacing="\#(spacing)"><textPath path="M20,60 L380,60" startOffset="\#(start)">HHHH</textPath></text></g></svg>"#)
+    }
+    // 24.0 wide each. (start, spacing) and the letters whose own middle is on the
+    // path: just on or just off it, where the spacing's half would say otherwise.
+    for (start, spacing, on) in [(186.0, 30.0, 0..<4), (188, 30, 0..<3), (-11, 30, 0..<4), (-14, 30, 1..<4),
+                                 (292, -6, 0..<4), (295, -6, 0..<3), (-11, -6, 0..<4), (-13, -6, 1..<4)] {
+        let doc = line(start, spacing), elem = doc.getElement([0, 0]), said = "start \(start), spacing \(spacing)"
+        guard case .textPath(let tp) = elem else { Issue.record("no text on a path"); return }
+        let letters = pathLetterWidths(tp), step = letters[0].width + letters[0].after
+        #expect(letters.allSatisfy { abs($0.width - 24.0) < 0.01 && abs($0.after - spacing) < 0.01 }, "\(letters)")
+        let (left, right) = (20 + start + Double(on.lowerBound) * step, 20 + start + Double(on.upperBound - 1) * step + 24)
+        // An H stands within its 24, so ink within 12 of an edge says which letter is the first and the last.
+        let ink = try #require(try pictureBox({ drawElement($0, elem) }, isBlackInk))
+        #expect(Double(ink.minX) >= left - 1 && Double(ink.minX) < left + 12 && Double(ink.maxX) <= right + 1 && Double(ink.maxX) > right - 12, "\(said): ink \(ink), not \(left) to \(right)")
+        let model = Model(document: doc), ctx = context(model), tool = TypeOnPathTool()
+        click(tool, ctx, (left + 13, 60))
+        let s = try #require(tool.currentSession, "\(said)")
+        s.setInsertion(0, extend: false); s.setInsertion(4, extend: true)
+        let lit = try #require(try drawnBox(tool, ctx, isHighlight), "\(said)")
+        #expect(abs(Double(lit.minX) - left) <= 1.5 && abs(Double(lit.maxX) - (right + max(spacing, 0))) <= 1.5, "\(said): lit \(lit), not \(left) to \(right + max(spacing, 0))")
+        for i in on {
+            s.setInsertion(i, extend: false)
+            let caret = try #require(tool.caretPos(ctx))
+            #expect(abs(caret.0 - (20 + start + Double(i) * step)) < 0.01, "\(said): caret \(i) at \(caret)")
+        }
+        let end = try #require({ s.setInsertion(4, extend: false); return tool.caretPos(ctx) }())
+        if on.upperBound == 4 { #expect(abs(end.0 - (20 + start + 4 * step)) < 0.01, "\(said): the last caret at \(end)") }
+    }
+}
+
 /// Row 770 v2: on a `text-anchor="middle"` or `"end"` path text (including
 /// a centred line beginning before the path at `startOffset="0%"`), the caret,
 /// selection highlight, and click hit-testing match the painter's own shifted
@@ -1445,8 +1482,7 @@ private func pathLetters() -> Double {
     let midDoc = svgToDocument(midSvg)
     let midElem = midDoc.getElement([0, 0])
     guard case .textPath(let midTp) = midElem else { Issue.record("no textPath"); return }
-    let widths = textPerCharWidths(midTp.tspans, element: midTp)
-    let totalAdv = widths.reduce(0, +)
+    let totalAdv = pathLetterWidths(midTp).reduce(0) { $0 + $1.width + $1.after }
     let (midPtX, pathY) = pathPointAtOffset(midTp.d, t: 0.5)
     let wantStart = midPtX - totalAdv / 2.0
     let wantEnd = wantStart + totalAdv

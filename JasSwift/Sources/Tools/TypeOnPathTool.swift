@@ -36,7 +36,7 @@ class TypeOnPathTool: CanvasTool {
         guard pathIsValid(ctx.document, s.path) else { return nil }
         guard case .textPath(var tp) = ctx.document.getElement(s.path) else { return nil }
         if tp.content != s.content { tp = tp.withTspans([Tspan(id: 0, content: s.content)]) }
-        let lay = layoutPathElement(tp, widths: textPerCharWidths(tp.tspans, element: tp))
+        let lay = layoutPathElement(tp, letters: pathLetterWidths(tp))
         return (tp, lay)
     }
 
@@ -485,8 +485,8 @@ class TypeOnPathTool: CanvasTool {
             let (lo, hi) = (cm.toDrawn(srcLo), cm.toDrawn(srcHi))
             cgCtx.setFillColor(CGColor(srgbRed: 0.529, green: 0.808, blue: 0.980, alpha: 0.45))
             for g in lay.glyphs where g.idx >= lo && g.idx < hi && !g.overflow {
-                let (p, half) = ((g.cx, g.cy, g.angle), g.width / 2)
-                cgCtx.addLines(between: [at(p, -half, up), at(p, half, up), at(p, half, down), at(p, -half, down)])
+                let (p, left, right) = ((g.cx, g.cy, g.angle), -g.width / 2, g.width / 2 + g.after)
+                cgCtx.addLines(between: [at(p, left, up), at(p, right, up), at(p, right, down), at(p, left, down)])
                 cgCtx.closePath()
                 cgCtx.fillPath()
             }

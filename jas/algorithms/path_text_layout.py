@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass, field
 from collections.abc import Callable
 
-from algorithms.text_layout import grapheme_end_indices, letter_widths
+from algorithms.text_layout import grapheme_end_indices, letter_widths, shaped_spacing_after_runs
 from geometry.element import flatten_path_commands, _arc_lengths
 
 
@@ -19,6 +19,7 @@ class PathGlyph:
     cy: float
     angle: float
     overflow: bool = False
+    after: float = 0.0  # the spacing after it
 
 
 @dataclass
@@ -39,8 +40,9 @@ class PathTextLayout:
             return (g.cx + dx, g.cy + dy, g.angle)
         if cursor >= len(self.glyphs):
             g = self.glyphs[-1]
-            dx = math.cos(g.angle) * g.width / 2.0
-            dy = math.sin(g.angle) * g.width / 2.0
+            right = g.width / 2.0 + g.after
+            dx = math.cos(g.angle) * right
+            dy = math.sin(g.angle) * right
             return (g.cx + dx, g.cy + dy, g.angle)
         g = self.glyphs[cursor]
         dx = -math.cos(g.angle) * g.width / 2.0
@@ -66,7 +68,7 @@ class PathTextLayout:
             half_b = g_first.width / 2.0
             bx = g_first.cx - math.cos(g_first.angle) * half_b
             by = g_first.cy - math.sin(g_first.angle) * half_b
-            half_a = g_last.width / 2.0
+            half_a = g_last.width / 2.0 + g_last.after
             ax = g_last.cx + math.cos(g_last.angle) * half_a
             ay = g_last.cy + math.sin(g_last.angle) * half_a
             db = math.hypot(x - bx, y - by)
@@ -82,7 +84,8 @@ class PathTextLayout:
 
 
 def layout_path_text(d: tuple, content: str, start_offset: float,
-                     font_size: float, measure: Callable[[str], float]) -> PathTextLayout:
+                     font_size: float, measure: Callable[[str], float],
+                     spacing: float = 0.0) -> PathTextLayout:
     pts = flatten_path_commands(d)
     lengths = _arc_lengths(pts) if pts else [0.0]
     total = lengths[-1] if lengths else 0.0
@@ -94,13 +97,16 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
                               font_size=font_size, char_count=n, cluster_ends=c_ends)
     start_arc = start_offset * total
     cur_arc = start_arc
-    for i, cw in enumerate(letter_widths(content, measure)):
+    after = shaped_spacing_after_runs([(content, measure)], spacing)
+    for i, (cw, sp) in enumerate(zip(letter_widths(content, measure), after)):
+        # The letter's own middle, as it is painted: the spacing after it is
+        # no part of it (SVG 2, text on a path; TYPE_TOOL.md).
         center_arc = cur_arc + cw / 2.0
         overflow = center_arc < 0.0 or center_arc > total
         cx, cy, angle = _sample_at_arc(pts, lengths, min(center_arc, total))
         glyphs.append(PathGlyph(idx=i, offset=cur_arc, width=cw,
-                                cx=cx, cy=cy, angle=angle, overflow=overflow))
-        cur_arc += cw
+                                cx=cx, cy=cy, angle=angle, overflow=overflow, after=sp))
+        cur_arc += cw + sp
     return PathTextLayout(glyphs=glyphs, total_length=total,
                           font_size=font_size, char_count=n, cluster_ends=c_ends)
 
