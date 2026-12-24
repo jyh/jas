@@ -1745,12 +1745,12 @@ pub(crate) fn emit_shape(p: &mut dyn Painter, elem: &Element, eff: f64) {
         },
         _ => emit_fill_path(p, &path, rule, fill, fill_gradient, bbox, eff),
     }
+    let Some(s) = elem.stroke() else { return };
     if let Element::Path(e) = elem {
-        if e.stroke_brush.as_deref().is_some_and(|slug| emit_brushed(p, e, slug, bbox, eff)) {
+        if e.stroke_brush.as_deref().is_some_and(|slug| emit_brushed(p, e, s, slug, bbox, eff)) {
             return;
         }
     }
-    let Some(s) = elem.stroke() else { return };
     let ink = stroke_ink(s, elem.stroke_gradient(), bbox, &|| reach_box(elem));
     // The inside of a hollow arrowhead hides the line under it. In a mask what
     // hides is black, so there the white goes on the page first.
@@ -1912,14 +1912,14 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
     }
 }
 
-/// The stroke of `e` as the brush `slug` draws it (BRUSHES.md, Stroke styling
+/// The stroke `s` of `e` as the brush `slug` draws it (BRUSHES.md, Stroke styling
 /// interaction). False, and nothing drawn, where no library has that brush.
-fn emit_brushed(p: &mut dyn Painter, e: &PathElem, slug: &str, bbox: (f64, f64, f64, f64), eff: f64) -> bool {
+fn emit_brushed(p: &mut dyn Painter, e: &PathElem, s: &Stroke, slug: &str, bbox: (f64, f64, f64, f64), eff: f64) -> bool {
     use crate::algorithms::{art_along_path::art_along_path, brush_json::*, bristle_stroke::bristle_stroke,
                             calligraphic_outline::calligraphic_outline, pattern_along_path::pattern_along_path};
     let Some(master) = lookup_brush(slug) else { return false };
     let brush = effective_brush(&master, e.stroke_brush_overrides.as_deref());
-    let (color, width, opacity) = e.stroke.as_ref().map_or((Color::BLACK, 1.0, 1.0), |s| (s.color, s.width, s.opacity));
+    let Stroke { color, width, opacity, .. } = *s;
     let grad = e.stroke_gradient.as_deref().and_then(|g| resolve_gradient(g, bbox, &|| reach_box(&Element::Path(e.clone()))));
     let over = || reach(&Element::Path(e.clone()));
     let pieces = if let Some(b) = calligraphic_from_json(&brush) {

@@ -1869,7 +1869,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let parentTranslucent = hasFillOpacity(v.fill)
         if isFlat {
             tpBody = escapeXml(v.content)
-            tpSpaceAttr = ""
+            tpSpaceAttr = folds(v.content) ? " xml:space=\"preserve\"" : ""
         } else {
             tpBody = v.tspans.map { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
             tpSpaceAttr = " xml:space=\"preserve\""
@@ -3484,7 +3484,7 @@ private func textPathTotalLength(_ cmds: [PathCommand]) -> Double {
 /// Reverse path geometry for SVG 2 `<textPath side="right">`: expand smooth
 /// curves, reverse every subpath's segments (flipping arc sweep flags), and
 /// emit subpaths in reverse order so text flows from the end to the start.
-private func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
+func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
     struct Subpath {
         let start: (Double, Double)
         let end: (Double, Double)

@@ -246,6 +246,10 @@ def _link_to(target: str) -> str:
     return "#" + _escape_xml(link)
 
 
+def _svg_text_folds(s: str) -> bool:
+    return s.startswith(" ") or s.endswith(" ") or "  " in s or "\t" in s
+
+
 def _escape_xml(s: str) -> str:
     """Escape XML special characters including double quotes, matching Rust
     ``escape_xml``. Used for every string emitted into XML by this serializer."""
@@ -1040,7 +1044,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             tp_is_flat = len(elem_tp.tspans) == 1 and elem_tp.tspans[0].has_no_overrides()
             if tp_is_flat:
                 tp_body = _escape_xml(elem_tp.content)
-                tp_space = ""
+                tp_space = ' xml:space="preserve"' if _svg_text_folds(elem_tp.content) else ""
             else:
                 parent_translucent = _has_fill_opacity(elem_tp.fill)
                 tp_body = "".join(_tspan_svg(t, parent_translucent, elem_tp.stroke) for t in elem_tp.tspans)
@@ -1079,7 +1083,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             is_flat = len(elem_t.tspans) == 1 and elem_t.tspans[0].has_no_overrides()
             if is_flat:
                 body = _escape_xml(elem_t.content)
-                space_attr = ""
+                space_attr = ' xml:space="preserve"' if _svg_text_folds(elem_t.content) else ""
             else:
                 parent_translucent = _has_fill_opacity(elem_t.fill)
                 body = "".join(_tspan_svg(t, parent_translucent, elem_t.stroke) for t in elem_t.tspans)
@@ -13647,6 +13651,8 @@ def _settle_gather_runs(
     out: list[_SettleRun],
     kept_non_text: list[ET.Element],
     replace_deltas: bool = False,
+    initial_outer: dict[str, str] | None = None,
+    text_font_override: float | None = None,
 ) -> None:
     """Iterative mirror of Rust `foreign::gather` (zero Python recursion)."""
     def _stream(el: ET.Element) -> list[tuple[str, object]]:
@@ -13659,9 +13665,9 @@ def _settle_gather_runs(
                 items.append(("text", ch.tail))
         return items
 
-    text_font = here.font
+    text_font = here.font if text_font_override is None else text_font_override
     # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty]
-    stack: list[list] = [[None, here.clone(), _stream(holder), 0, True, len(out), False, None]]
+    stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None]]
     while stack:
         top = stack[-1]
         items = top[2]
@@ -13768,37 +13774,49 @@ def _settle_gather_runs(
                 ))
 
 
+def _settle_fold_spaces_groups(groups: list[list[_SettleRun]], placed: bool) -> None:
+    """Mirror Rust `foreign::fold_spaces` over one or more run groups."""
+    after_space = True
+    alone = sum(len(g) for g in groups) == 1
+    for runs in groups:
+        for r in runs:
+            if r.keep_spaces:
+                if r.bare and not alone and not placed and "\n" in r.text and _trim_svg_ws(r.text) == "":
+                    r.text = ""
+                if r.text:
+                    after_space = r.text[-1] == " "
+                continue
+            folded_chars: list[str] = []
+            for ch in r.text:
+                is_sp = ch in (" ", "\t", "\n", "\r")
+                if not (is_sp and after_space):
+                    folded_chars.append(" " if is_sp else ch)
+                after_space = is_sp
+            folded = "".join(folded_chars)
+            if folded == "" and r.text != "":
+                r.bare = True
+            r.text = folded
+    for runs in reversed(groups):
+        for r in reversed(runs):
+            if r.text:
+                if not r.keep_spaces and r.text.endswith(" "):
+                    r.text = r.text[:-1]
+                    if r.text == "":
+                        r.bare = True
+                return
+
+
 def _settle_fold_spaces(runs: list[_SettleRun], placed: bool) -> None:
     """Mirror Rust `foreign::fold_spaces` over gathered runs."""
-    after_space = True
-    alone = len(runs) == 1
-    for r in runs:
-        if r.keep_spaces:
-            if r.bare and not alone and not placed and "\n" in r.text and _trim_svg_ws(r.text) == "":
-                r.text = ""
-            if r.text:
-                after_space = r.text[-1] == " "
-            continue
-        folded_chars: list[str] = []
-        for ch in r.text:
-            is_sp = ch in (" ", "\t", "\n", "\r")
-            if not (is_sp and after_space):
-                folded_chars.append(" " if is_sp else ch)
-            after_space = is_sp
-        folded = "".join(folded_chars)
-        if folded == "" and r.text != "":
-            r.bare = True
-        r.text = folded
-    for r in reversed(runs):
-        if r.text:
-            if not r.keep_spaces and r.text.endswith(" "):
-                r.text = r.text[:-1]
-                if r.text == "":
-                    r.bare = True
-            break
+    _settle_fold_spaces_groups([runs], placed)
 
 
-def _settle_lines_of(runs: list[_SettleRun], x: float, y: float) -> list[_SettleLine]:
+def _settle_lines_of(
+    runs: list[_SettleRun],
+    x: float,
+    y: float,
+    keep_last_space: bool = False,
+) -> list[_SettleLine]:
     """Mirror Rust `foreign::lines_of`."""
     lines: list[_SettleLine] = []
     now = y
@@ -13814,7 +13832,7 @@ def _settle_lines_of(runs: list[_SettleRun], x: float, y: float) -> list[_Settle
         else:
             lx = (r.at.x if r.at.x is not None else x) + r.at.dx
             lines.append(_SettleLine(lx, now, [r]))
-    for line in lines:
+    for line in (lines[:-1] if keep_last_space else lines):
         while line.runs and not line.runs[-1].keep_spaces:
             last = line.runs[-1]
             last.text = last.text.rstrip(" ")
@@ -14020,44 +14038,6 @@ def _settle_write_text(
     _settle_write_named(node, named, _SETTLE_FONT_PROPS)
 
 
-def _has_letters_before_tp(node: ET.Element, text_path: ET.Element, keep_spaces: bool) -> bool:
-    """Whether `node` contains rendered text before `text_path` that would
-    consume `<text>`'s first-letter `x`/`dx`/`dy` (SVG 2 §11.5)."""
-    def _has_text(s: str | None, ks: bool) -> bool:
-        if not s:
-            return False
-        return (_trim_svg_ws(s) != "") or (ks and "\n" not in s)
-
-    if _has_text(node.text, keep_spaces):
-        return True
-    # Iterative pre-order walk of children preceding `text_path`.
-    stack: list[tuple[ET.Element, bool]] = []
-    for ch in node:
-        if ch is text_path:
-            break
-        stack.append((ch, keep_spaces))
-        if _has_text(ch.tail, keep_spaces):
-            return True
-    stack.reverse()
-    while stack:
-        el, ks = stack.pop()
-        if _trim_svg_ws(el.attrib.get("display", "")).lower() == "none":
-            continue
-        tag = _strip_ns(el.tag)
-        if tag not in ("tspan", "a"):
-            continue
-        el_ks = _update_keep_spaces(el, ks)
-        if _has_text(el.text, el_ks):
-            return True
-        sub: list[tuple[ET.Element, bool]] = []
-        for ch in el:
-            if _has_text(ch.tail, el_ks):
-                return True
-            sub.append((ch, el_ks))
-        stack.extend(reversed(sub))
-    return False
-
-
 def _settle_bs_px(raw: str | None, here: _SettleAbove) -> float:
     """Resolve an SVG `baseline-shift` attribute value to upward user px."""
     if raw is None:
@@ -14073,16 +14053,186 @@ def _settle_bs_px(raw: str | None, here: _SettleAbove) -> float:
     return v if (v is not None and math.isfinite(v)) else 0.0
 
 
+_SETTLE_LINK_LOOKS = (
+    "font-family", "font-size", "font-weight", "font-style",
+    "font-variant", "letter-spacing", "line-height",
+    "baseline-shift", "text-decoration", "text-transform",
+    "text-rendering", "xml:lang",
+    "{http://www.w3.org/XML/1998/namespace}lang",
+)
+
+
+def _is_display_none(node: ET.Element) -> bool:
+    return _trim_svg_ws(node.attrib.get("display", "")).lower() == "none"
+
+
+def _textpath_links_set(node: ET.Element) -> set[int]:
+    """Single O(N) iterative pass returning `id(el)` for `node` and any visible
+    `<a>` descendant that holds a non-display:none `<textPath>` (never entering
+    `<tspan>`)."""
+    links_with_tp: set[int] = set()
+    parent_of: dict[int, int] = {}
+    stack: list[ET.Element] = [node]
+    while stack:
+        el = stack.pop()
+        el_id = id(el)
+        for ch in el:
+            if _is_display_none(ch):
+                continue
+            ctag = _strip_ns(ch.tag)
+            if ctag == "textPath":
+                cur: int | None = el_id
+                while cur is not None and cur not in links_with_tp:
+                    links_with_tp.add(cur)
+                    cur = parent_of.get(cur)
+            elif ctag == "a":
+                parent_of[id(ch)] = el_id
+                stack.append(ch)
+    return links_with_tp
+
+
+def _text_is_single_plain_textpath(node: ET.Element) -> bool:
+    """Whether a `<text>` holding a `<textPath>` has only one direct visible
+    `<textPath>` and no sibling text, `<tspan>`, or `<a>`."""
+    if node.text:
+        return False
+    tp_count = 0
+    for ch in node:
+        if ch.tail:
+            return False
+        if _is_display_none(ch):
+            return False
+        ctag = _strip_ns(ch.tag)
+        if ctag == "textPath":
+            tp_count += 1
+            if tp_count > 1:
+                return False
+        elif ctag in ("tspan", "a"):
+            return False
+    return tp_count == 1
+
+
+def _settle_apply_textpath_here(
+    text_path: ET.Element,
+    here: _SettleAbove,
+    ours: bool,
+    parent_dom_b: str | None,
+) -> float:
+    text_path.attrib.pop(_TEXTPATH_EXTRA_OFFSET_ATTR, None)
+    tp_prev_font = here.font
+    tp_own_ls_raw = text_path.attrib.get("letter-spacing")
+    tp_own_ls = tp_own_ls_raw is not None and _trim_svg_ws(tp_own_ls_raw) not in _SETTLE_TAKES
+    tp_own_lh_raw = text_path.attrib.get("line-height")
+    tp_own_lh = tp_own_lh_raw is not None and _trim_svg_ws(tp_own_lh_raw) not in _SETTLE_TAKES
+    _settle_open_font(text_path)
+    _settle_take_named(text_path, here)
+    own_dom_b = here.named.pop("dominant-baseline", None)
+    if (not ours or tp_own_ls or here.font != tp_prev_font) and (here.ls is not None or "letter-spacing" in here.named):
+        here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
+    if tp_own_lh and "line-height" in here.named:
+        lh_raw = here.named["line-height"]
+        lh_num = _parse_svg_number(lh_raw)
+        if lh_num is not None:
+            lh_px: float | None = lh_num * here.font
+        else:
+            lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
+        here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
+    _settle_place(text_path, ("startOffset",), here)
+    if ours:
+        return 0.0
+    eff_dom_b = own_dom_b if (own_dom_b is not None and own_dom_b != "auto") else parent_dom_b
+    dom_b_up = (-_settle_below_baseline(eff_dom_b) * here.font) if eff_dom_b is not None else 0.0
+    tp_bs_raw = text_path.attrib.pop("baseline-shift", None)
+    tp_bs_px = _settle_bs_px(tp_bs_raw, here)
+    return dom_b_up + tp_bs_px
+
+
+def _apply_textpath_baseline_shift(text_node: ET.Element, tp_shift_up: float, tp_here: _SettleAbove) -> None:
+    if abs(tp_shift_up) > 1e-6:
+        total_up = _settle_bs_px(text_node.attrib.get("baseline-shift"), tp_here) + tp_shift_up
+        if abs(total_up) > 1e-6:
+            text_node.attrib["baseline-shift"] = _settle_points(total_up, tp_here)
+        else:
+            text_node.attrib.pop("baseline-shift", None)
+
+
+def _apply_textpath_runs_offsets(tp_node: ET.Element, tp_runs: list[_SettleRun], tp_x: float | None) -> None:
+    first = next((r for r in tp_runs if r.text != ""), None)
+    if first is not None:
+        extra_px = (first.at.x if first.at.x is not None else (tp_x if tp_x is not None else 0.0)) + first.at.dx
+        if abs(extra_px) > 1e-9:
+            tp_node.attrib[_TEXTPATH_EXTRA_OFFSET_ATTR] = repr(extra_px)
+    now_dy = 0.0
+    for r in tp_runs:
+        now_dy += r.at.dy
+        up = -now_dy
+        if abs(up) > 1e-6 and r.text != "":
+            if "baseline-shift" in r.attrs:
+                cur = _parse_svg_number_strict(r.attrs["baseline-shift"])
+                if cur is not None:
+                    comb = cur + up
+                    if abs(comb) > 1e-6:
+                        r.attrs["baseline-shift"] = repr(comb)
+                    else:
+                        r.attrs.pop("baseline-shift", None)
+            else:
+                r.attrs["baseline-shift"] = repr(up)
+                r.bare = False
+
+
+def _textpath_end_user_units(text_path: ET.Element, unit: float) -> tuple[float, float] | None:
+    """End point of a `<textPath>`'s path (after its own transform and `side`)
+    in SVG user units: where SVG places words that follow `</textPath>` without
+    `x`/`y`."""
+    d_str = text_path.attrib["path"] if "path" in text_path.attrib else (text_path.attrib.get("d") or "")
+    cmds = _parse_path_d(d_str)
+    if not cmds:
+        return None
+    tf_str = text_path.attrib.get(_TEXTPATH_TRANSFORM_ATTR)
+    if tf_str:
+        path_tf = _parse_transform_str(tf_str, scale_lengths=True)
+        if path_tf is not None and all(
+            math.isfinite(v)
+            for v in (path_tf.a, path_tf.b, path_tf.c, path_tf.d, path_tf.e, path_tf.f)
+        ):
+            cmds = map_path_commands(cmds, path_tf)
+    if text_path.attrib.get("side") == "right":
+        cmds = _reverse_path_commands(cmds)
+    cur: tuple[float, float] | None = None
+    sub_start: tuple[float, float] | None = None
+    for cmd in cmds:
+        if isinstance(cmd, MoveTo):
+            cur = (cmd.x, cmd.y)
+            sub_start = cur
+        elif isinstance(cmd, (LineTo, CurveTo, SmoothCurveTo, QuadTo, SmoothQuadTo, ArcTo)):
+            cur = (cmd.x, cmd.y)
+        elif isinstance(cmd, ClosePath):
+            if sub_start is not None:
+                cur = sub_start
+    if cur is None:
+        return None
+    inv = (1.0 / unit) if unit > 0.0 else 1.0
+    return (cur[0] * inv, cur[1] * inv)
+
+
 def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str, tspan_tag: str) -> None:
     """Single unified path for settling `<text>` elements, matching Rust
     `foreign::settle_text` step-for-step."""
     placed = (node.attrib.pop(f"{{{_JAS_NS}}}lines", None) is not None) or (node.attrib.pop("jas:lines", None) is not None)
     if placed:
         _take_places_away(node)
-    ours = _settle_text_is_ours(node, here.named, here.hidden) and not _text_has_places(node)
+    links_with_tp = _textpath_links_set(node)
+    has_tp = id(node) in links_with_tp
+    ours = (
+        _settle_text_is_ours(node, here.named, here.hidden)
+        and not _text_has_places(node)
+        and (not has_tp or _text_is_single_plain_textpath(node))
+    )
     node.attrib.pop(_FOREIGN_TEXT_STYLE_ATTR, None)
     here.keep_spaces = here.keep_spaces or ours or placed
     start = _SettlePlace()
+    dom_dy = 0.0
+    text_dom_b: str | None = None
     if not ours:
         start = _settle_take_place(node, here, start)
         if here.ls is not None or "letter-spacing" in here.named:
@@ -14095,86 +14245,280 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             else:
                 lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
             here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
-    text_path: ET.Element | None = None
-    for ch in node:
-        if _strip_ns(ch.tag) == "textPath":
-            text_path = ch
-            break
-    if text_path is not None:
-        text_path.attrib.pop(_TEXTPATH_EXTRA_OFFSET_ATTR, None)
-        tp_prev_font = here.font
-        tp_own_ls_raw = text_path.attrib.get("letter-spacing")
-        tp_own_ls = tp_own_ls_raw is not None and _trim_svg_ws(tp_own_ls_raw) not in _SETTLE_TAKES
-        tp_own_lh_raw = text_path.attrib.get("line-height")
-        tp_own_lh = tp_own_lh_raw is not None and _trim_svg_ws(tp_own_lh_raw) not in _SETTLE_TAKES
-        _settle_open_font(text_path)
-        _settle_take_named(text_path, here)
-        if (not ours or tp_own_ls or here.font != tp_prev_font) and (here.ls is not None or "letter-spacing" in here.named):
-            here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
-        if tp_own_lh and "line-height" in here.named:
-            lh_raw = here.named["line-height"]
-            lh_num = _parse_svg_number(lh_raw)
-            if lh_num is not None:
-                lh_px = lh_num * here.font
-            else:
-                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
-            here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
-        _settle_place(text_path, ("startOffset",), here)
-    if not ours:
-        dom_b = here.named.pop("dominant-baseline", None)
-        if text_path is None:
-            if dom_b is not None:
-                start.dy += _settle_below_baseline(dom_b) * here.font
-        else:
-            dom_b_up = (-_settle_below_baseline(dom_b) * here.font) if dom_b is not None else 0.0
-            tp_bs_raw = text_path.attrib.pop("baseline-shift", None)
-            tp_bs_px = _settle_bs_px(tp_bs_raw, here)
-            if abs(dom_b_up) > 1e-6 or abs(tp_bs_px) > 1e-6:
-                total_up = _settle_bs_px(node.attrib.get("baseline-shift"), here) + tp_bs_px + dom_b_up
-                if abs(total_up) > 1e-6:
-                    node.attrib["baseline-shift"] = _settle_points(total_up, here)
-                else:
-                    node.attrib.pop("baseline-shift", None)
-    holder = text_path if text_path is not None else node
-    tp_x = start.x
-    if text_path is not None and not ours and _has_letters_before_tp(node, text_path, here.keep_spaces):
-        tp_x = None
-        start.dx = 0.0
-        start.dy = 0.0
+        text_dom_b = here.named.pop("dominant-baseline", None)
+    raw_start_x = start.x
+    raw_start_dx = start.dx
+    raw_start_dy = start.dy
+    if text_dom_b is not None:
+        dom_dy = _settle_below_baseline(text_dom_b) * here.font
+        start.dy += dom_dy
     x = start.x if start.x is not None else 0.0
     y = start.y if start.y is not None else 0.0
     start.x = None
     start.y = None
-    runs: list[_SettleRun] = []
-    kept_non_text: list[ET.Element] = []
-    _settle_gather_runs(holder, here, ours, start, runs, kept_non_text, replace_deltas=(text_path is not None))
-    _settle_fold_spaces(runs, placed)
-    runs = [r for r in runs if not (r.bare and r.text == "")]
-    if text_path is not None and not ours:
-        first = next((r for r in runs if r.text != ""), None)
-        if first is not None:
-            extra_px = (first.at.x if first.at.x is not None else (tp_x if tp_x is not None else 0.0)) + first.at.dx
-            if abs(extra_px) > 1e-9:
-                text_path.attrib[_TEXTPATH_EXTRA_OFFSET_ATTR] = repr(extra_px)
-        now_dy = 0.0
-        for r in runs:
-            now_dy += r.at.dy
-            up = -now_dy
-            if abs(up) > 1e-6 and r.text != "":
-                if "baseline-shift" in r.attrs:
-                    cur = _parse_svg_number_strict(r.attrs["baseline-shift"])
-                    if cur is not None:
-                        comb = cur + up
-                        if abs(comb) > 1e-6:
-                            r.attrs["baseline-shift"] = repr(comb)
-                        else:
-                            r.attrs.pop("baseline-shift", None)
-                else:
-                    r.attrs["baseline-shift"] = repr(up)
-                    r.bare = False
-    if ours or text_path is not None:
-        _settle_write_text(node, text_path, here, runs, ours, kept_non_text, tspan_tag)
+    orig_start_dy = start.dy
+    if has_tp and ours:
+        text_path = next(ch for ch in node if _strip_ns(ch.tag) == "textPath")
+        _settle_apply_textpath_here(text_path, here, True, None)
+        runs: list[_SettleRun] = []
+        kept_non_text: list[ET.Element] = []
+        _settle_gather_runs(text_path, here, True, start, runs, kept_non_text)
+        _settle_fold_spaces(runs, placed)
+        runs = [r for r in runs if not (r.bare and r.text == "")]
+        _settle_write_text(node, text_path, here, runs, True, kept_non_text, tspan_tag)
         return
+    if has_tp:
+        def _stream(el: ET.Element) -> list[tuple[str, object]]:
+            items: list[tuple[str, object]] = []
+            if el.text:
+                items.append(("text", el.text))
+            for ch in list(el):
+                items.append(("elem", ch))
+                if ch.tail:
+                    items.append(("text", ch.tail))
+            return items
+
+        def _run_has_letters(r: _SettleRun) -> bool:
+            return (_trim_svg_ws(r.text) != "") or (r.keep_spaces and "\n" not in r.text)
+
+        text_font = here.font
+        kept_non_text = []
+        # Each segment: ["text", runs] or ["tp", tp_node, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up]
+        segments: list[list] = []
+        cur_runs: list[_SettleRun] = []
+        nxt = start
+        seen_letters = False
+        # Frame: [outer_or_None, cur_here, items, idx, is_root]
+        stack: list[list] = [[None, here.clone(), _stream(node), 0, True]]
+        while stack:
+            top = stack[-1]
+            items = top[2]
+            if top[3] >= len(items):
+                stack.pop()
+                continue
+            kind, val = items[top[3]]
+            top[3] += 1
+            if kind == "text":
+                txt = val  # type: ignore[assignment]
+                top_here: _SettleAbove = top[1]
+                letters = (_trim_svg_ws(txt) != "") or (top_here.keep_spaces and "\n" not in txt)
+                if letters:
+                    seen_letters = True
+                    at = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
+                    nxt.x = None
+                    nxt.y = None
+                    nxt.dx = 0.0
+                    nxt.dy = 0.0
+                else:
+                    at = _SettlePlace()
+                outer = top[0]
+                cur_runs.append(_SettleRun(
+                    attrs=dict(outer) if outer is not None else {},
+                    named=dict(top_here.named),
+                    text=txt,
+                    bare=(outer is None),
+                    keep_spaces=top_here.keep_spaces,
+                    at=at,
+                    font=top_here.font,
+                    hidden=top_here.hidden,
+                ))
+            else:
+                child = val  # type: ignore[assignment]
+                if _is_display_none(child):
+                    continue
+                ctag = _strip_ns(child.tag)
+                if ctag == "textPath":
+                    if cur_runs:
+                        segments.append(["text", cur_runs])
+                        cur_runs = []
+                    tp_here = top[1].clone()
+                    parent_dom_b = tp_here.named.pop("dominant-baseline", None)
+                    if parent_dom_b is None or parent_dom_b == "auto":
+                        parent_dom_b = text_dom_b
+                    tp_shift_up = _settle_apply_textpath_here(child, tp_here, False, parent_dom_b)
+                    tp_runs: list[_SettleRun] = []
+                    tp_kept: list[ET.Element] = []
+                    if seen_letters:
+                        tp_x: float | None = None
+                        tp_place = _SettlePlace()
+                    else:
+                        tp_x = raw_start_x
+                        tp_place = _SettlePlace(None, None, raw_start_dx, raw_start_dy)
+                    _settle_gather_runs(child, tp_here, False, tp_place, tp_runs, tp_kept, replace_deltas=True)
+                    end_pt = _textpath_end_user_units(child, here.unit)
+                    if not seen_letters and end_pt is not None and any(_run_has_letters(r) for r in tp_runs):
+                        seen_letters = True
+                    segments.append(["tp", child, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up])
+                    if end_pt is not None:
+                        nxt = _SettlePlace()
+                elif id(child) in links_with_tp:
+                    top_here = top[1]
+                    inner = top_here.clone()
+                    _settle_open_font(child)
+                    _settle_take_named(child, inner)
+                    says = {
+                        k: v for k, v in child.attrib.items()
+                        if k in _SETTLE_LINK_LOOKS and _trim_svg_ws(v).lower() not in _SETTLE_TAKES
+                    }
+                    parent_outer = top[0]
+                    if parent_outer is not None:
+                        for p, v in parent_outer.items():
+                            says.setdefault(p, v)
+                    next_outer = None if (not says and parent_outer is None) else dict(says)
+                    stack.append([next_outer, inner, _stream(child), 0, False])
+                elif ctag in ("tspan", "a"):
+                    prev_len = len(cur_runs)
+                    tmp = ET.Element(text_tag)
+                    child.tail = None
+                    tmp.append(child)
+                    _settle_gather_runs(
+                        tmp, top[1], False, nxt, cur_runs, [],
+                        initial_outer=top[0], text_font_override=text_font,
+                    )
+                    if not seen_letters and any(_run_has_letters(r) for r in cur_runs[prev_len:]):
+                        seen_letters = True
+                else:
+                    if top[4]:
+                        kept_non_text.append(child)
+        if cur_runs:
+            segments.append(["text", cur_runs])
+
+        # Drop missing/empty-path <textPath> before folding when other live
+        # content sits beside it, so surrounding spaces fold as if absent.
+        def _seg_live(s: list) -> bool:
+            if s[0] == "text":
+                return any(_trim_svg_ws(r.text) != "" for r in s[1])
+            return s[5] is not None and any(r.text != "" for r in s[3])
+
+        if any(_seg_live(s) for s in segments):
+            segments = [s for s in segments if not (s[0] == "tp" and s[5] is None)]
+
+        _settle_fold_spaces_groups([s[1] if s[0] == "text" else s[3] for s in segments], placed)
+        for s in segments:
+            if s[0] == "text":
+                s[1] = [r for r in s[1] if not (r.bare and r.text == "")]
+            else:
+                s[3] = [r for r in s[3] if not (r.bare and r.text == "")]
+
+        if any(_seg_live(s) for s in segments):
+            filtered: list[list] = []
+            for s in segments:
+                if s[0] == "tp" and not any(r.text != "" for r in s[3]):
+                    continue
+                if s[0] == "text" and filtered and filtered[-1][0] == "text":
+                    filtered[-1][1].extend(s[1])
+                else:
+                    filtered.append(s)
+            segments = filtered
+
+        has_remaining_tp = any(s[0] == "tp" for s in segments)
+        segments = [
+            s for s in segments
+            if s[0] == "tp" or (
+                s[1] and (
+                    not has_remaining_tp
+                    or any(_trim_svg_ws(r.text) != "" for r in s[1])
+                )
+            )
+        ]
+
+        if not segments:
+            _settle_write_text(node, None, here, [], False, kept_non_text, tspan_tag)
+            return
+        if len(segments) == 1 and segments[0][0] == "tp":
+            _, tp_node, tp_here, tp_runs, tp_kept, _, tp_x, tp_shift_up = segments[0]
+            _apply_textpath_runs_offsets(tp_node, tp_runs, tp_x)
+            _apply_textpath_baseline_shift(node, tp_shift_up, tp_here)
+            node.text = ""
+            node[:] = []
+            for k in kept_non_text:
+                k.tail = None
+                node.append(k)
+            tp_node.tail = None
+            node.append(tp_node)
+            _settle_write_text(node, tp_node, tp_here, tp_runs, False, tp_kept, tspan_tag)
+            return
+        if len(segments) == 1 and segments[0][0] == "text":
+            runs = segments[0][1]
+        else:
+            each = {k: v for k, v in node.attrib.items() if k not in _SETTLE_GROUPS_OWN}
+            node.tag = g_tag
+            node.attrib = {k: v for k, v in node.attrib.items() if k in _SETTLE_GROUPS_OWN}
+            node.text = ""
+            node[:] = []
+            cur_x, cur_y = x, y
+            own_y = y
+            applied_start_dy = False
+            after_tp = False
+            for si, s in enumerate(segments):
+                if s[0] == "text":
+                    seg_runs = s[1]
+                    keep_last_space = si + 1 < len(segments)
+                    first_idx = next(i for i, r in enumerate(seg_runs) if r.text != "")
+                    if after_tp and seg_runs[first_idx].at.x is not None:
+                        seg_runs = seg_runs[first_idx:]
+                        first_idx = 0
+                    first_had_x = seg_runs[first_idx].at.x is not None
+                    if not after_tp:
+                        applied_start_dy = True
+                        for r in seg_runs:
+                            own_y = (r.at.y if r.at.y is not None else own_y) + r.at.dy
+                    else:
+                        first_anchored = (
+                            seg_runs[first_idx].at.x is None
+                            and seg_runs[first_idx].at.y is None
+                        )
+                        for ri, r in enumerate(seg_runs):
+                            prev_y = own_y
+                            own_y = (r.at.y if r.at.y is not None else own_y) + r.at.dy
+                            if first_anchored and ri == first_idx:
+                                r.at.dx = 0.0
+                                r.at.dy = 0.0
+                            elif r.at.x is not None and r.at.y is None:
+                                r.at.y = prev_y
+                    lines = _settle_lines_of(seg_runs, cur_x, cur_y, keep_last_space=keep_last_space)
+                    seg_here = here.clone()
+                    pitch = _settle_join_lines(lines, seg_here.font)
+                    if pitch is not None:
+                        seg_here.named["line-height"] = _settle_points(pitch, seg_here)
+                    for li, line in enumerate(lines):
+                        t_el = ET.Element(text_tag, dict(each))
+                        t_el.attrib["x"] = repr(line.x)
+                        t_el.attrib["y"] = repr(line.y)
+                        line_here = seg_here.clone()
+                        if after_tp and li == 0 and not first_had_x:
+                            line_here.named.pop("text-anchor", None)
+                        _settle_write_text(t_el, None, line_here, line.runs, False, [], tspan_tag)
+                        node.append(t_el)
+                else:
+                    _, tp_node, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up = s
+                    if not applied_start_dy:
+                        own_y += orig_start_dy
+                        applied_start_dy = True
+                    _apply_textpath_runs_offsets(tp_node, tp_runs, tp_x)
+                    t_el = ET.Element(text_tag, dict(each))
+                    _apply_textpath_baseline_shift(t_el, tp_shift_up, tp_here)
+                    tp_node.tail = None
+                    t_el.append(tp_node)
+                    _settle_write_text(t_el, tp_node, tp_here, tp_runs, False, tp_kept, tspan_tag)
+                    node.append(t_el)
+                    if end_pt is not None:
+                        cur_x = end_pt[0]
+                        cur_y = end_pt[1] + dom_dy
+                        after_tp = True
+            for k in kept_non_text:
+                k.tail = None
+                node.append(k)
+            return
+    else:
+        runs = []
+        kept_non_text = []
+        _settle_gather_runs(node, here, ours, start, runs, kept_non_text)
+        _settle_fold_spaces(runs, placed)
+        runs = [r for r in runs if not (r.bare and r.text == "")]
+        if ours:
+            _settle_write_text(node, None, here, runs, True, kept_non_text, tspan_tag)
+            return
     lines = _settle_lines_of(runs, x, y)
     pitch = _settle_join_lines(lines, here.font)
     if pitch is not None:

@@ -28,7 +28,10 @@ state:
       render scope, the action-dispatch scope, the per-tool bridge, and a
       dialog's seed. The app-global tier is WORKSPACE state, not document
       state: it survives File > New, so a user mid-flow keeps the color
-      they just picked.
+      they just picked. The document in front holds it: a document takes the
+      app-global fill and stroke when it is made or opened and each time it
+      comes to the front, and the next shape drawn takes them from it, so a
+      shape is drawn with the fill and the stroke that the panels show.
 
   stroke_color:
     type: color

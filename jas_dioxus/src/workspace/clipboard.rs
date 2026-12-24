@@ -1060,7 +1060,7 @@ mod save_as_tests {
 ///
 /// Both conditions are JasSwift's, transliterated: the document must have
 /// unsaved changes, and there must be a saved version to return to. Swift
-/// spells the second `!model.filename.hasPrefix("Untitled-")`, because on disk
+/// spells the second `model.hasFilename`, because on disk
 /// a never-saved document has no file; here it is `saved_svg.is_none()`,
 /// because in a browser a never-opened, never-saved document has no bytes.
 #[cfg(feature = "web")]

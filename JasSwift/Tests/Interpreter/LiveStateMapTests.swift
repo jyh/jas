@@ -228,11 +228,8 @@ private func fileNewModel() -> Model {
 
     let second = fileNewModel()
     workspace.addCanvas(second)
-    #expect(second.defaultFill == nil,
-            """
-            the fresh document's OWN tier starts empty — the answer below can \
-            only come from the tier above the canvases
-            """)
+    #expect(second.defaultFill?.color.toHex() == "ff0000",
+            "the document in front holds the paint in hand, so its next shape is red")
     #expect(evaluate("state.fill_color", context: colorRenderCtx(second))
                 .toStringCoerce() == "#ff0000",
             """
@@ -242,8 +239,8 @@ private func fileNewModel() -> Model {
 }
 
 // The tier is shared, not copied: a colour set on the SECOND canvas is the
-// colour the first one reports too. A per-canvas copy would pass the test
-// above (adoption at add time) and fail this one.
+// colour in hand when the first comes to the front again. A copy taken at birth
+// alone would pass the test above and fail this one.
 @Test func appDefaultsAreOneTierNotACopyPerCanvas() {
     let workspace = WorkspaceState()
     let first = fileNewModel()
@@ -252,6 +249,8 @@ private func fileNewModel() -> Model {
     workspace.addCanvas(second)
     LayersPanel.dispatchYamlAction(
         "set_active_color", model: second, params: ["color": "#00ff00"])
+    workspace.selectedTab = workspace.canvases[0].id
+    #expect(first.defaultFill?.color.toHex() == "00ff00", "its next shape is green")
     #expect(evaluate("state.fill_color", context: colorRenderCtx(first))
                 .toStringCoerce() == "#00ff00",
             "one tier above the canvases, as Rust's AppState has above its tabs")

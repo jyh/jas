@@ -587,6 +587,17 @@ Per-type breakdown:
 Disabled fields persist their values; on `REMOVE_BRUSH_STROKE_BUTTON`
 they reappear as the active stroke style.
 
+**A brush paints with the stroke.** A path without a stroke draws no brush. It
+keeps the one it has, so a stroke that it gets later is drawn with the brush.
+Putting a brush on a path without a stroke gives it a stroke, black and 1 pt:
+the app's own, by the rule of `EYEDROPPER_TOOL.md`, "A fabricated stroke seeds
+from the app default". Taking the brush away leaves that stroke. The brush
+overrides are no brush and give none. (Until 2026-12-24 a path without a stroke
+drew its brush in black, 1 pt wide, so None for the stroke left a black line,
+while the Stroke panel showed no stroke.) `test_fixtures/paint/strokes.json`
+holds the pictures and `test_fixtures/operations/set_attr_on_selection.json`
+the operation.
+
 `reference_weight` for the scale multiplier is the constant **1 pt**.
 A 5 pt stroke applied to an Art brush with `scale = 100%` renders at
 5× the reference. Brush authors tune `scale` against a 1 pt reference.

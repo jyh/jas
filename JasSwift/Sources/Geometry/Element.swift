@@ -3253,6 +3253,20 @@ public func withStrokeBrush(_ element: Element, strokeBrush: String?) -> Element
     }
 }
 
+/// The stroke of an element that needs one and has none: the app's own, black
+/// and 1 pt (`workspace/state.yaml`), and never another element's (RULED, JYH
+/// 2026-07-31: EYEDROPPER_TOOL.md, "A fabricated stroke seeds from the app default").
+public func fabricatedStroke() -> Stroke { Stroke(color: .black, width: 1.0) }
+
+/// `withStrokeBrush` where a person puts the brush on. A brush paints with the
+/// stroke, so a path without one gets `fabricatedStroke` (BRUSHES.md, Stroke
+/// styling interaction). Clearing gives no stroke. Rust's `put_stroke_brush_on`.
+public func putStrokeBrushOn(_ element: Element, _ slug: String?) -> Element {
+    let worn = withStrokeBrush(element, strokeBrush: slug)
+    guard slug != nil, case .path(let p) = worn, p.stroke == nil else { return worn }
+    return withStroke(worn, stroke: fabricatedStroke())
+}
+
 /// Return a copy of the element with strokeBrushOverrides replaced.
 /// A Path carries it directly; a Line / open Polyline is promoted to a Path
 /// first when the value is non-nil (mirrors `withStrokeBrush`). Clearing (nil)

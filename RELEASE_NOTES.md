@@ -30,6 +30,22 @@ here.*
 
 **Pinned by:** 17 shared pairs (`textpath_text_x_and_y_offset` through `textpath_multisubpath_offset_skips_moveto_jump`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift, plus `foreign_text` cross-language fixtures.
 
+## 2026-12-24 — Words beside a `<textPath>` in one `<text>` are kept (every app)
+
+**Affects:** How an SVG file is opened when a `<text>` holds words before, after, or between `<textPath>` elements, or more than one `<textPath>`.
+
+**What changed.** Opening such a `<text>` returned only the first `<textPath>` and dropped every word beside it as well as any second `<textPath>`. Each `<text>` with words beside a `<textPath>` or multiple `<textPath>` elements now opens as a group holding its plain `<text>` runs and each `<textPath>`, inheriting the `<text>`'s paint and font: words immediately following `</textPath>` without `x`/`y` start at the path's end point (left-aligned, ignoring `dx`/`dy` on that first run per SVG 2 §11.5 while keeping relative `dy` on later runs); a `<tspan x="...">` alone after a `<textPath>` stays on the `<text>`'s own line `y` (carrying the last `y`/`dy` before the path); a trailing space immediately before a `<textPath>` is preserved for middle/end anchoring; empty/whitespace-only sibling `<tspan>` segments are dropped; and a `<textPath>` with an unresolved or empty path beside other words is dropped so surrounding runs join (a lone unresolved `<textPath>` stays unchanged). Limit: a `<tspan y="...">` alone (without `x`) after a `<textPath>` still starts at the path's end `x` rather than measuring the width of preceding text. Flat `<textPath>` elements whose text begins or ends with spaces or contains repeated spaces now also save with `xml:space="preserve"`. A `<text>` holding a single `<textPath>` with only whitespace around it still opens as a single text-on-path element.
+
+**Pinned by:** 21 shared pairs (`textpath_words_before` through `textpath_after_leading_empty_tspan_and_own_y_tracking`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift; 16 are verified against Chrome 159 and 5 hold cells that Chrome 159 does not judge, as their notes state.
+
+## 2026-12-24 — A path without a stroke draws no brush (every app)
+
+**Affects:** drawings with a path that has a brush and whose stroke is None.
+
+**What changed.** Such a path drew its brush in black, 1 pt wide, while the Stroke panel showed no stroke. It draws no brush now. It keeps the brush, so a stroke given to it is drawn with it again. A brush put on a path without a stroke, from the Brushes panel or with the Eyedropper, gives it a black stroke of 1 pt, so a new brush looks as it did.
+
+**Pinned by:** the four cases named `…_without_a_stroke` of `test_fixtures/paint/strokes.json`, and `test_fixtures/operations/set_attr_on_selection.json`. The rule is in `BRUSHES.md`, "Stroke styling interaction".
+
 ## 2026-12-24 — A copy of a shape in an SVG file wears what is said on it (every app)
 
 **Affects:** How an SVG file is opened that draws a shape again with `<use>`.

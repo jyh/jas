@@ -34,7 +34,7 @@ enum MenuActions {
     /// return to (an `Untitled-` document was never saved). Mirrors Rust
     /// `can_revert`, whose never-saved guard is "no saved SVG on the tab".
     static func canRevert(_ model: Model) -> Bool {
-        model.isModified && !model.filename.hasPrefix("Untitled-")
+        model.isModified && model.hasFilename
     }
 
     /// File > Revert's one law, the effect `doc.revert` (STATUS-jas row 374):
