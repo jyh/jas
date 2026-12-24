@@ -599,6 +599,9 @@ pub(crate) mod display_corpus {
         fn shown(&self, field: &str) -> Value;
         /// The person's edit of `field`, by the control that makes it.
         fn commit(&mut self, field: &str, value: &Value);
+        /// The global of `field`; none in an app that reads its globals from
+        /// the panel (`dock_panel::build_live_state_map`).
+        fn global(&self, _field: &str) -> Option<Value> { None }
         fn doc(&self) -> Document;
     }
 
@@ -773,7 +776,7 @@ pub(crate) mod display_corpus {
                 bad.extend(differs(&p, &lengths, &format!("{name}, step {i}")));
             }
         }
-        for c in part("mixed", 21) {
+        for c in part("mixed", 22) {
             let name = c["name"].as_str().unwrap();
             let specs = c["strokes"].as_array().unwrap();
             let mut elements: Vec<Element> = specs.iter().map(element_of).collect();
@@ -794,6 +797,11 @@ pub(crate) mod display_corpus {
             }
             p.select(&[]);
             bad.extend(differs(&p, &over(&own, &c["then"]), &format!("{name}, then nothing")));
+            bad.extend(super::StrokePanelState::DASH_FIELDS.into_iter().filter_map(|f| {
+                let (global, held) = (p.global(f)?, p.shown(f));
+                (norm(&global) != norm(&held))
+                    .then(|| format!("{name}: the global of {f} is {global}, the panel's own {held}"))
+            }));
         }
         assert!(bad.is_empty(), "{} differences:\n{}", bad.len(), bad.join("\n"));
     }

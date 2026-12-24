@@ -20988,7 +20988,7 @@
         "dash_align_anchors": {
           "type": "bool",
           "default": false,
-          "description": "When true, per-segment dash and gap lengths flex so a dash is centered on every anchor and a full dash sits at each open path end. When false (default), the dash pattern lays out by exact length along the path. Mutually exclusive with the preserve mode represented by the alternate Row 5 button. See DASH_ALIGN.md.\n"
+          "description": "When true, per-segment dash and gap lengths flex so a dash is centered on every anchor and a full dash sits at each open path end. When false (default), the dash pattern lays out by exact length along the path. Mutually exclusive with the preserve mode represented by the alternate Row 5 button. It is no part of the dash pattern: a press of either button writes it to every selected stroke and leaves each stroke its own dashes and gaps, and an edit of a dash or a gap leaves each stroke its own setting. See DASH_ALIGN.md.\n"
         },
         "start_arrowhead": {
           "type": "enum",

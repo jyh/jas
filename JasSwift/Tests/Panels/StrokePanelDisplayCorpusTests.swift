@@ -125,6 +125,17 @@ private struct DisplayRig {
             .map { "\(when): \($0) shows \(said(shown[$0])), not \(said(want[$0]))" }
     }
 
+    /// The globals that differ from the panel's own. One that nothing wrote is
+    /// blank, and agrees.
+    func globalsApart(_ fields: some Sequence<String>, _ when: String) -> [String] {
+        fields.sorted().compactMap { field in
+            let shared = said(model.stateStore.get(global(field)))
+            let own = said(model.stateStore.getPanel(strokePanel, field))
+            return shared == "blank" || shared == own ? nil
+                : "\(when): the global of \(field) is \(shared), the panel's own \(own)"
+        }
+    }
+
     /// The person's edit of `field`, by the control that makes it.
     func commit(_ step: Any?, _ when: String) throws -> [String] {
         let pair = try #require(step as? [Any], "\(when): a commit is [field, value]")
@@ -226,7 +237,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
             bad += try rig.differs(Dictionary(uniqueKeysWithValues: zip(lengthFields, lengths)), "\(name), step \(i)")
         }
     }
-    for c in try rows(corpus, "mixed", floor: 21) {
+    for c in try rows(corpus, "mixed", floor: 22) {
         let name = try #require(c["name"] as? String), own = own.merging(try map(c["own"])) { $1 }
         let strokes = try #require(c["strokes"] as? [[String: Any]])
         let rig = try DisplayRig(own: own, strokes: strokes + [before], globals: globals)
@@ -243,6 +254,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         }
         rig.select([])
         bad += try rig.differs(own.merging(try map(c["then"])) { $1 }, "\(name), then nothing")
+        bad += rig.globalsApart(own.keys, name)
     }
     #expect(bad.isEmpty, "\(bad.count) differences:\n\(bad.joined(separator: "\n"))")
 }
