@@ -103,15 +103,30 @@ def test_path_hit_test_never_lands_inside_grapheme_cluster():
         assert lay.hit_test(9.0, 0.0) == first_end, text
 
 
-def test_negative_start_offset_not_clamped_and_clips_leading_glyphs():
-    """Row 770 v2: negative start_offset begins before the path without 0..1 clamping."""
+def test_an_anchor_moves_where_the_line_begins():
+    """Row 770: by half the advance for `middle`, by all of it for `end`."""
     from geometry.element import TextPath
 
-    tp = TextPath(d=straight(), content="abcd", start_offset=0.0, text_anchor="middle")
-    assert approx(tp.start_arc(100.0, 40.0), -20.0)
-    lay = layout_path_text(straight(), "abcd", -0.2, 16.0, fixed(10.0))
-    assert [g.overflow for g in lay.glyphs] == [True, True, False, False]
-    assert approx(lay.glyphs[2].cx, 5.0)
-    assert approx(lay.glyphs[3].cx, 15.0)
-    assert lay.hit_test(1.0, 0.0) == 2
-    assert lay.hit_test(9.0, 0.0) == 3
+    def begins(anchor):
+        return TextPath(d=straight(), content="abcd", start_offset=0.5, text_anchor=anchor).start_arc(100.0, 40.0)
+
+    assert [begins(a) for a in ("", "middle", "end")] == [50.0, 30.0, 10.0]
+
+
+def test_letters_off_the_path_are_hidden_and_take_no_click():
+    """Row 770: an anchored line may begin before its path. Mirrors Rust's test of this name."""
+    def at(text, start):
+        return layout_path_text(straight(), text, start, 16.0, fixed(10.0))
+
+    before = at("abcd", -0.2)
+    assert [g.overflow for g in before.glyphs] == [True, True, False, False]
+    assert approx(before.glyphs[2].cx, 5.0) and approx(before.glyphs[3].cx, 15.0)
+    assert [before.hit_test(x, 0.0) for x in (-50.0, 1.0, 9.0, 50.0)] == [2, 2, 3, 4]
+    # Twelve letters on a path of ten.
+    assert [at("abcdefghijkl", 0.0).hit_test(x, 0.0) for x in (94.0, 96.0, 1000.0)] == [9, 10, 10]
+    # None is shown.
+    assert [at("abcd", -1.0).hit_test(x, 0.0) for x in (-50.0, 50.0)] == [0, 0]
+    # The letter is on the path and the accent it wears is past the end.
+    accent = at("e\u0301a", 0.88)
+    assert [g.overflow for g in accent.glyphs] == [False, True, True]
+    assert [accent.hit_test(x, 0.0) for x in (80.0, 120.0)] == [0, 2]

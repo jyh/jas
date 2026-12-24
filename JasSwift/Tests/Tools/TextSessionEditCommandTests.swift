@@ -1513,6 +1513,12 @@ private func pathLetters() -> Double {
     #expect(negS.insertion == 2, "click on painted 'C' at x=\(pathStartX + 1.0) must land at cursor 2, got \(negS.insertion)")
     let nc2 = try #require(negTool.caretPos(negCtx))
     #expect(abs(nc2.0 - pathStartX) < 1e-3, "middle startOffset=0% caret(2) must stand at x=\(pathStartX), got \(nc2.0)")
+    // All four are selected, and only the two that are drawn are lit.
+    negS.setInsertion(0, extend: false)
+    negS.setInsertion(4, extend: true)
+    let lit = try #require(try drawnBox(negTool, negCtx, isHighlight))
+    #expect(abs(Double(lit.minX) - pathStartX) <= 2.5, "the light begins with the path, got \(lit)")
+    negS.setInsertion(2, extend: false)
     _ = negTool.onKeyEvent(negCtx, "!", KeyMods())
     if case .textPath(let afterNeg) = negModel.document.getElement([0, 0]) {
         #expect(afterNeg.content == "AB!CD")

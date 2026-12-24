@@ -1424,6 +1424,14 @@ mod tests {
             (nc2 - c_left).abs() < 1e-3,
             "middle startOffset=0% caret(2) must stand at painted 'C' left edge ({c_left}), got {nc2}"
         );
+        // All four are selected, and only the two that are drawn are lit.
+        neg_tool.session.as_mut().unwrap().set_insertion(0, false);
+        neg_tool.session.as_mut().unwrap().set_insertion(4, true);
+        let mut lit = RecordingPainter::new();
+        let mut ctx = OverlayCtx::new(&mut lit);
+        neg_tool.draw_overlay(&neg_model, &mut ctx);
+        ctx.finish();
+        assert_eq!(lit.commands().iter().filter(|c| matches!(c, Command::FillRect { .. })).count(), 2);
         let mut neg_click_model = Model::new(crate::geometry::svg::svg_to_document(neg_svg), None);
         let mut neg_click_tool = TypeOnPathTool::new();
         neg_click_tool.on_press(&mut neg_click_model, c_left + 1.0, path_y, false, false);

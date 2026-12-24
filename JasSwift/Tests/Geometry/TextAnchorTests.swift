@@ -549,9 +549,9 @@ private func inkLeftTextPath(_ tp: TextPath, w: Int = 320, h: Int = 80) -> Int? 
     #expect(!documentToTestJson(plain).contains("text_anchor"))
 }
 
-@Test func textPathTextAnchorCanvasShiftsInkLeft() {
-    func tp(_ anchor: String, _ off: String) -> TextPath? {
-        let ta = anchor.isEmpty ? "" : " text-anchor=\"\(anchor)\""
+@Test func textPathTextAnchorCanvasShiftsInkLeft() throws {
+    func tp(_ anchor: String, _ off: String, _ tracking: Int = 0) -> TextPath? {
+        let ta = (anchor.isEmpty ? "" : " text-anchor=\"\(anchor)\"") + (tracking == 0 ? "" : " letter-spacing=\"\(tracking)\"")
         let src = #"<svg xmlns="http://www.w3.org/2000/svg" width="320" height="80"><text font-family="Helvetica" font-size="20"\#(ta)><textPath path="M0 50L320 50" startOffset="\#(off)">HELLO</textPath></text></svg>"#
         return textPathOf(svgToDocument(src))
     }
@@ -569,6 +569,17 @@ private func inkLeftTextPath(_ tp: TextPath, w: Int = 320, h: Int = 80) -> Int? 
             #expect(abs(Double(l0 - l) - k * w) <= 2.0,
                     "\(anchor) \(off): ink moved \(l0 - l) px, want \(k * w)")
         }
+    }
+    // Tracking of 10 px, 7.5 pt, stands after every letter, the last one too, as in Chrome.
+    let spaced = w + 5 * 7.5
+    func left(_ anchor: String) throws -> Int {
+        let e = try #require(tp(anchor, "50%", 10))
+        return try #require(inkLeftTextPath(e))
+    }
+    let t0 = try left("")
+    for (anchor, k) in [("middle", 0.5), ("end", 1.0)] {
+        let l = try left(anchor)
+        #expect(abs(Double(t0 - l) - k * spaced) <= 2.0, "\(anchor) tracked: ink moved \(t0 - l) px, want \(k * spaced)")
     }
     if let endZero = tp("end", "0%") {
         #expect(inkLeftTextPath(endZero) == nil, "end at 0% draws nothing")

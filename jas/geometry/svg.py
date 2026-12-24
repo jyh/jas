@@ -4457,11 +4457,6 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     pts = flatten_path_commands(d)
                     total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
                     start_offset = (along / total) if total > 0.0 else 0.0
-                child_ta = _trim_svg_ws(child.get("text-anchor") or "").lower()
-                if child_ta in ("start", "middle", "end"):
-                    tp_anchor = "" if child_ta == "start" else child_ta
-                else:
-                    tp_anchor = _text_anchor_from_attr(node.get("text-anchor"))
                 tp = TextPath(
                     d=d, content=tp_content, start_offset=start_offset,
                     font_family=ff, font_size=fs,
@@ -4470,7 +4465,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     line_height=lh, letter_spacing=ls, xml_lang=lang,
                     aa_mode=aa, rotate=rotate, horizontal_scale=hs,
                     vertical_scale=vs, kerning=kern,
-                    text_anchor=tp_anchor,
+                    text_anchor=_text_anchor_from_attr(node.get("text-anchor")),
                     fill=fill, stroke=stroke, opacity=opacity, transform=transform,
                     name=name, id=eid, locked=locked)
                 if tp_tspans:

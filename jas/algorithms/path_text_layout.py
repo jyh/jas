@@ -51,7 +51,6 @@ class PathTextLayout:
         if not self.glyphs:
             return 0
         c_ends = self.cluster_ends if self.cluster_ends else list(range(1, len(self.glyphs) + 1))
-        has_visible = any(not g.overflow for g in self.glyphs)
         best_idx = 0
         best_dist = float("inf")
         cs = 0
@@ -59,7 +58,7 @@ class PathTextLayout:
             if cs >= len(self.glyphs) or ce <= cs:
                 break
             hi = min(ce, len(self.glyphs))
-            if has_visible and all(self.glyphs[i].overflow for i in range(cs, hi)):
+            if all(g.overflow for g in self.glyphs[cs:hi]):  # not drawn, so not clicked
                 cs = ce
                 continue
             g_first = self.glyphs[cs]
@@ -98,7 +97,7 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
     for i, cw in enumerate(letter_widths(content, measure)):
         center_arc = cur_arc + cw / 2.0
         overflow = center_arc < 0.0 or center_arc > total
-        cx, cy, angle = _sample_at_arc(pts, lengths, max(0.0, min(center_arc, total)))
+        cx, cy, angle = _sample_at_arc(pts, lengths, min(center_arc, total))
         glyphs.append(PathGlyph(idx=i, offset=cur_arc, width=cw,
                                 cx=cx, cy=cy, angle=angle, overflow=overflow))
         cur_arc += cw

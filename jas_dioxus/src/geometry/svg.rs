@@ -6511,14 +6511,6 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                             .map(|(idx, mut t)| { t.id = idx as u32; t })
                             .collect()
                     };
-                    let tp_anchor = {
-                        let c_ta = trim_svg_ws(get_s(child, "text-anchor", "")).to_ascii_lowercase();
-                        match c_ta.as_str() {
-                            "start" => String::new(),
-                            "middle" | "end" => c_ta,
-                            _ => text_anchor_from_attr(get_s(node, "text-anchor", "")),
-                        }
-                    };
                     return Some(Element::TextPath(TextPathElem {
                         d,
                         tspans,
@@ -6539,7 +6531,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         horizontal_scale: h_scale.clone(),
                         vertical_scale: v_scale.clone(),
                         kerning: kerning.clone(),
-                        text_anchor: tp_anchor,
+                        text_anchor: text_anchor_from_attr(get_s(node, "text-anchor", "")),
                         fill: parse_text_fill(node),
                         stroke: tp_stroke,
                         common,

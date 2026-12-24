@@ -4544,15 +4544,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     let along = toPt(absoluteLengthPx(offsetStr) ?? 0), all = pathLength(d)
                     startOffset = all > 0 ? along / all : 0
                 }
-                let childTa = trimSvgWs(tpElem.attribute(forName: "text-anchor")?.stringValue ?? "").lowercased()
-                let tpAnchor: String
-                if childTa == "start" {
-                    tpAnchor = ""
-                } else if childTa == "middle" || childTa == "end" {
-                    tpAnchor = childTa
-                } else {
-                    tpAnchor = textAnchorFromAttr(elem.attribute(forName: "text-anchor")?.stringValue ?? "")
-                }
+                let tpAnchor = textAnchorFromAttr(elem.attribute(forName: "text-anchor")?.stringValue ?? "")
                 // Prefer <tspan> children inside the <textPath>; fall
                 // back to flat string content when none are present.
                 let tpTspanChildren = collectTspanChildren(tpElem, parentStroke: textStroke)

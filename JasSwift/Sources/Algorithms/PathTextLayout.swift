@@ -99,13 +99,13 @@ private func layoutAt(_ d: [PathCommand], fontSize: Double, widths: [Double],
                               start: nil)
     }
     let startArc = startArcForTotal(total)
-    let start = sampleAtArc(pts, lens, max(0.0, min(total, startArc)))
+    let start = sampleAtArc(pts, lens, startArc)
     var curArc = startArc
     var glyphs: [PathGlyph] = []
     for (i, cw) in widths.enumerated() {
         let centerArc = curArc + cw / 2
         let overflow = centerArc < 0.0 || centerArc > total
-        let (cx, cy, angle) = sampleAtArc(pts, lens, max(0.0, min(total, centerArc)))
+        let (cx, cy, angle) = sampleAtArc(pts, lens, min(centerArc, total))
         glyphs.append(PathGlyph(idx: i, offset: curArc, width: cw,
                                 cx: cx, cy: cy, angle: angle, overflow: overflow))
         curArc += cw
@@ -141,12 +141,11 @@ public extension PathTextLayout {
     func hitTest(_ x: Double, _ y: Double) -> Int {
         let n = glyphs.count
         if n == 0 { return 0 }
-        let hasVisible = glyphs.contains(where: { !$0.overflow })
         var bestIdx = 0
         var bestDist = Double.infinity
         for i in 0..<n {
             let g = glyphs[i]
-            if hasVisible && g.overflow { continue }
+            if g.overflow { continue }  // not drawn, so not clicked
             let half = g.width / 2
             let bx = g.cx - cos(g.angle) * half
             let by = g.cy - sin(g.angle) * half

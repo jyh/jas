@@ -102,13 +102,13 @@ fn layout_at(
     }
 
     let start_arc = start_arc_for_total(total);
-    let start = Some(sample_at_arc(&pts, &lengths, start_arc.clamp(0.0, total)));
+    let start = Some(sample_at_arc(&pts, &lengths, start_arc));
     let mut cur_arc = start_arc;
 
     for (i, &cw) in widths.iter().enumerate() {
         let center_arc = cur_arc + cw / 2.0;
         let overflow = center_arc < 0.0 || center_arc > total;
-        let (cx, cy, angle) = sample_at_arc(&pts, &lengths, center_arc.clamp(0.0, total));
+        let (cx, cy, angle) = sample_at_arc(&pts, &lengths, center_arc.min(total));
         glyphs.push(PathGlyph {
             idx: i,
             offset: cur_arc,
@@ -189,7 +189,6 @@ impl PathTextLayout {
             return 0;
         }
         let n = self.glyphs.len();
-        let has_visible = self.glyphs.iter().any(|g| !g.overflow);
         let mut best_idx = 0usize;
         let mut best_dist = f64::INFINITY;
         let mut consider = |cs: usize, ce: usize| {
@@ -197,7 +196,8 @@ impl PathTextLayout {
                 return;
             }
             let hi = ce.min(n);
-            if has_visible && self.glyphs[cs..hi].iter().all(|g| g.overflow) {
+            // Not drawn, so not clicked.
+            if self.glyphs[cs..hi].iter().all(|g| g.overflow) {
                 return;
             }
             let g_first = &self.glyphs[cs];
@@ -358,6 +358,29 @@ mod tests {
         // 100px path, 12 chars at 10px each = 120 → some overflow.
         let l = layout_path_text(&straight(), "abcdefghijkl", 0.0, 16.0, m.as_ref());
         assert!(l.glyphs.iter().any(|g| g.overflow));
+    }
+
+    /// Row 770: an anchored line may begin before its path. Letters off either
+    /// end are not drawn, so a click never lands on one. The same numbers stand
+    /// in the reference's and JasSwift's test of this name.
+    #[test]
+    fn letters_off_the_path_are_hidden_and_take_no_click() {
+        let m = fixed(10.0);
+        let at = |text: &str, start: f64| layout_path_text(&straight(), text, start, 16.0, m.as_ref());
+        let before = at("abcd", -0.2);
+        assert_eq!(before.glyphs.iter().map(|g| g.overflow).collect::<Vec<_>>(), [true, true, false, false]);
+        assert!((before.glyphs[2].cx - 5.0).abs() < 1e-6 && (before.glyphs[3].cx - 15.0).abs() < 1e-6);
+        assert_eq!([-50.0, 1.0, 9.0, 50.0].map(|x| before.hit_test(x, 0.0)), [2, 2, 3, 4]);
+        // Twelve letters on a path of ten.
+        assert_eq!([94.0, 96.0, 1000.0].map(|x| at("abcdefghijkl", 0.0).hit_test(x, 0.0)), [9, 10, 10]);
+        // None is shown.
+        assert_eq!([-50.0, 50.0].map(|x| at("abcd", -1.0).hit_test(x, 0.0)), [0, 0]);
+        // The letter is on the path and the accent it wears is past the end.
+        let accent = at("e\u{301}a", 0.88);
+        assert_eq!(accent.glyphs.iter().map(|g| g.overflow).collect::<Vec<_>>(), [false, true, true]);
+        assert_eq!([80.0, 120.0].map(|x| accent.hit_test(x, 0.0)), [0, 2]);
+        // An empty line's caret stands where the path begins.
+        assert_eq!(at("", -0.5).cursor_pos(0), Some((0.0, 0.0, 0.0)));
     }
 
     #[test]

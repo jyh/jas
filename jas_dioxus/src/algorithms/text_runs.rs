@@ -1197,10 +1197,10 @@ mod tests {
     /// the path start are omitted.
     #[test]
     fn along_path_shifts_by_text_anchor_middle_and_end() {
-        let parse_tp = |anchor: &str, off: &str| {
+        let parse_tp = |anchor: &str, off: &str, tracked: &str| {
             let ta = if anchor.is_empty() { String::new() } else { format!(r#" text-anchor="{anchor}""#) };
             let svg = format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><text font-family="Arial" font-size="20"{ta}><textPath path="M0,50 L400,50" startOffset="{off}">ABCD</textPath></text></svg>"#
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><text font-family="Arial" font-size="20"{ta}{tracked}><textPath path="M0,50 L400,50" startOffset="{off}">ABCD</textPath></text></svg>"#
             );
             let doc = crate::geometry::svg::svg_to_document(&svg);
             let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else {
@@ -1209,19 +1209,21 @@ mod tests {
             e
         };
         // fixed(15.0): each char has width 15.0, total_advance = 60.0.
-        let tp_start = parse_tp("", "50%");
-        let start_pct = along_path(&tp_start, &|f| Some(fixed(f.size))).unwrap();
-        let adv: f64 = start_pct.iter().map(|l| l.width + l.spacing).sum();
-        assert!((adv - 60.0).abs() < 1e-9, "adv={adv}");
-        for (anchor, k) in [("middle", 0.5), ("end", 1.0)] {
+        // Tracking of 10 px, 7.5 pt, stands after every letter, the last one too, as in Chrome.
+        let untracked = parse_tp("", "50%", "");
+        let tracked = r#" letter-spacing="10""#;
+        for (ls, adv, (anchor, k)) in [("", 60.0, ("middle", 0.5)), ("", 60.0, ("end", 1.0)), (tracked, 90.0, ("middle", 0.5)), (tracked, 90.0, ("end", 1.0))] {
+            let tp_start = parse_tp("", "50%", ls);
+            assert_eq!(tp_start.letter_spacing == untracked.letter_spacing, ls.is_empty());
+            let start_pct = along_path(&tp_start, &|f| Some(fixed(f.size))).unwrap();
             for off in ["50%", "200"] {
-                let tp = parse_tp(anchor, off);
+                let tp = parse_tp(anchor, off, ls);
                 let drawn = along_path(&tp, &|f| Some(fixed(f.size))).unwrap();
                 assert_eq!(drawn.len(), start_pct.len(), "{anchor} {off}");
                 for (a, s) in drawn.iter().zip(&start_pct) {
                     assert!(
                         ((s.x - a.x) - k * adv).abs() < 1e-9,
-                        "{anchor} {off}: shifted {}, want {}",
+                        "{anchor} {off} {ls}: shifted {}, want {}",
                         s.x - a.x,
                         k * adv
                     );
@@ -1229,10 +1231,10 @@ mod tests {
             }
         }
         // `end` at startOffset="0%" puts all letters before 0 -> empty; `middle` keeps the right half.
-        let tp_end0 = parse_tp("end", "0%");
+        let tp_end0 = parse_tp("end", "0%", "");
         let end_zero = along_path(&tp_end0, &|f| Some(fixed(f.size))).unwrap();
         assert!(end_zero.is_empty(), "end at 0% must draw nothing: {end_zero:?}");
-        let tp_mid0 = parse_tp("middle", "0%");
+        let tp_mid0 = parse_tp("middle", "0%", "");
         let mid_zero = along_path(&tp_mid0, &|f| Some(fixed(f.size))).unwrap();
         assert_eq!(mid_zero.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), vec!["C", "D"]);
     }
