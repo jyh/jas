@@ -22,13 +22,19 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
-## 2026-12-24 — Percentages in `calc()` for `startOffset` and gradients, `href=""`/`path=""` presence, and `path="none"` fallback (every app)
+## 2026-12-24 — A percentage in a gradient's, a mask's or a clip's lengths, and along a path (every app)
 
-**Affects:** How an SVG file is opened when `startOffset` or a gradient coordinate uses a percentage inside `calc()`/`min()`/`max()`/`clamp()`, when `href=""` sits beside `xlink:href` or `path=""` beside `d`, or when `<textPath path="none" href="#p">` gives an unreadable `path` beside `href`.
+**Affects:** how an SVG file from another program is opened, where
 
-**What changed.** Previously, `%` inside `calc()` on `startOffset` or gradient coordinates evaluated against `0` in Python and was dropped in Rust and Swift; Python fell back from empty `href=""` / `path=""` to `xlink:href` / `d`; and all three stopped on unreadable `path="none"` instead of falling back to `href`. Now non-`%` length units inside `%`-bearing `calc()` expressions are baked during settling and evaluated against the path or gradient reference length at parse time; Python checks attribute presence (`href` / `path`) matching Chrome, Rust, and Swift; and unreadable non-empty `path` values (`path="none"`, invalid syntax) fall back to `href` while `path=""` stays empty per SVG 2.
+- a gradient or a mask is placed by a sum with a percentage in it (`x2="calc(60% + 10px)"`), or by a percentage inside a nested `<svg>`;
+- a shape inside a `<clipPath>` or a `<mask>` in parts of the shape (`objectBoundingBox`) has a length in percent;
+- a text begins along its path at a sum with a percentage in it (`startOffset="calc(50% + 10px)"`);
+- `path=""` stands beside `d`, `href=""` beside `xlink:href`, or a `path` that can not be read beside an `href`;
+- `maskUnits`, `maskContentUnits`, `clipPathUnits` or `gradientUnits` has a space round its word.
 
-**Pinned by:** 5 shared pairs (`textpath_startoffset_calc_pct_and_length` through `textpath_path_none_and_invalid_fall_back_to_href`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift.
+**What changed.** A sum with a percentage in it was not read: the gradient, the mask or the text stood at its default place, or at the sum without its percentage. It is read. A percentage of a gradient or a mask in `userSpaceOnUse` was of the outer page; it is of the page the gradient or the mask is written in. A percentage inside a clip or a mask in parts of the shape was a part of the shape; it is of the page, as SVG 2 says (8.10). A `path` that can not be read gives way to the `href`; an empty one draws nothing. A units word with a space round it is as if it were not said, as in a browser. A drawing that is open, or saved by this app, does not change.
+
+**Pinned by:** 12 shared pairs in `test_fixtures/svg_css/spellings.json`, from `textpath_startoffset_calc_pct_and_length` to `a_units_word_with_a_space_round_it_is_not_the_word`, and two live copies in `test_fixtures/svg_symbols/live_uses.json`, read by the reference, Rust and Swift. The seven from `mask_place_by_a_sum_with_a_percentage` on were each drawn beside its twin in Chrome 159, 0 px apart.
 
 ## 2026-12-24 — A line under a text stays there when a word in it has another, or none (every app)
 
