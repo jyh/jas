@@ -1347,7 +1347,28 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
     open_font(&mut only);
-    only.attrs.retain(|p, v| !(takes(v) && PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p)));
+    only.attrs.retain(|p, v| {
+        if !PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p) {
+            return true;
+        }
+        let vs = trim_svg_ws(v);
+        if takes(vs) {
+            return false;
+        }
+        if p == "color"
+            && (vs.eq_ignore_ascii_case("currentcolor")
+                || (!vs.eq_ignore_ascii_case("initial") && !super::is_valid_color_value(vs)))
+        {
+            return false;
+        }
+        if matches!(p.as_str(), "fill" | "stroke")
+            && !vs.eq_ignore_ascii_case("initial")
+            && !super::is_valid_paint_value(vs)
+        {
+            return false;
+        }
+        true
+    });
     plain_size(&mut only, here.font, here.root_font, here.root_vw, here.root_vh);
     let moved = match (node.attrs.remove("transform"), only.attrs.remove("transform")) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),

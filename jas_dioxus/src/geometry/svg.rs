@@ -7525,6 +7525,150 @@ fn skip_css_escape(s: &str, i: usize) -> usize {
     }
 }
 
+/// CSS Syntax Level 3 EOF auto-closing of unclosed strings, unquoted `url(...)`,
+/// and open `(`, `[`, `{` delimiters on a comment-stripped CSS string.
+fn css_close_open_eof(s: &str) -> String {
+    let b = s.as_bytes();
+    let n = b.len();
+    if !b.iter().any(|&c| matches!(c, b'(' | b'[' | b'{' | b'\'' | b'"')) {
+        return s.to_string();
+    }
+    let mut stack: Vec<u8> = Vec::new();
+    let mut unclosed_quote: Option<u8> = None;
+    let mut drop_trailing_bs = false;
+    let mut unclosed_url = false;
+    let mut i = 0;
+    while i < n {
+        let c = b[i];
+        if c == b'\\' {
+            i = skip_css_escape(s, i);
+            continue;
+        }
+        if c == b'\'' || c == b'"' {
+            let q = c;
+            let mut j = i + 1;
+            let mut closed = false;
+            while j < n {
+                let ch = b[j];
+                if ch == b'\\' {
+                    if j + 1 >= n {
+                        drop_trailing_bs = true;
+                        j = n;
+                        break;
+                    }
+                    if matches!(b[j + 1], b'\n' | b'\r' | b'\x0c') {
+                        if b[j + 1] == b'\r' && j + 2 < n && b[j + 2] == b'\n' {
+                            j += 3;
+                        } else {
+                            j += 2;
+                        }
+                    } else if b[j + 1].is_ascii_hexdigit() {
+                        let mut k = j + 1;
+                        let lim = n.min(j + 7);
+                        while k < lim && b[k].is_ascii_hexdigit() {
+                            k += 1;
+                        }
+                        if k < n && matches!(b[k], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') {
+                            if b[k] == b'\r' && k + 1 < n && b[k + 1] == b'\n' {
+                                k += 2;
+                            } else {
+                                k += 1;
+                            }
+                        }
+                        j = k;
+                    } else {
+                        j = skip_css_escape(s, j);
+                    }
+                } else if ch == q {
+                    j += 1;
+                    closed = true;
+                    break;
+                } else if matches!(ch, b'\n' | b'\r' | b'\x0c') {
+                    closed = true;
+                    break;
+                } else {
+                    j += 1;
+                }
+            }
+            if !closed {
+                unclosed_quote = Some(q);
+                break;
+            }
+            i = j;
+            continue;
+        }
+        if (c == b'u' || c == b'U')
+            && i + 4 <= n
+            && b[i + 3] == b'('
+            && s[i..i + 3].eq_ignore_ascii_case("url")
+        {
+            let prev_ok = i == 0 || {
+                let pc = s[..i].chars().next_back().unwrap();
+                !is_css_ident_char(pc) && !matches!(pc, '\\' | '#' | '@')
+            };
+            if prev_ok {
+                match css_scan_unquoted_url(s, i + 3) {
+                    Err(()) => {
+                        let mut j = i + 4;
+                        while j < n {
+                            if b[j] == b'\\' {
+                                j = skip_css_escape(s, j);
+                            } else if b[j] == b')' {
+                                j += 1;
+                                break;
+                            } else {
+                                j += 1;
+                            }
+                        }
+                        i = j;
+                        continue;
+                    }
+                    Ok(Some(ue)) => {
+                        if ue == n && b[n - 1] != b')' {
+                            unclosed_url = true;
+                            break;
+                        }
+                        i = ue;
+                        continue;
+                    }
+                    Ok(None) => {}
+                }
+            }
+            stack.push(b')');
+            i += 4;
+            continue;
+        }
+        match c {
+            b'(' => stack.push(b')'),
+            b'[' => stack.push(b']'),
+            b'{' => stack.push(b'}'),
+            b')' | b']' | b'}' => {
+                if stack.last() == Some(&c) {
+                    stack.pop();
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if unclosed_quote.is_none() && !unclosed_url && stack.is_empty() {
+        return s.to_string();
+    }
+    let base = if drop_trailing_bs { &s[..n - 1] } else { s };
+    let mut out = String::with_capacity(base.len() + stack.len() + 2);
+    out.push_str(base);
+    if let Some(q) = unclosed_quote {
+        out.push(q as char);
+    }
+    if unclosed_url {
+        out.push(')');
+    }
+    for &ch in stack.iter().rev() {
+        out.push(ch as char);
+    }
+    out
+}
+
 /// Split a CSS declaration list on `;` outside quoted strings, escapes, unquoted `url()`,
 /// and balanced delimiters (`()`, `[]`, `{}`).
 fn split_css_declarations(body: &str) -> Vec<String> {
@@ -7534,9 +7678,7 @@ fn split_css_declarations(body: &str) -> Vec<String> {
     let mut items = Vec::new();
     let mut start = 0;
     let mut i = 0;
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
-    let mut brace = 0usize;
+    let mut stack: Vec<u8> = Vec::new();
     while i < n {
         if (b[i] == b'u' || b[i] == b'U') && let Some(u_end) = css_unquoted_url_end(&clean, i) {
             i = u_end;
@@ -7545,13 +7687,16 @@ fn split_css_declarations(body: &str) -> Vec<String> {
         match b[i] {
             b'\\' => i = skip_css_escape(&clean, i),
             b'\'' | b'"' => i = css_string_end(&clean, i),
-            b'(' => { paren += 1; i += 1; }
-            b')' => { paren = paren.saturating_sub(1); i += 1; }
-            b'[' => { bracket += 1; i += 1; }
-            b']' => { bracket = bracket.saturating_sub(1); i += 1; }
-            b'{' => { brace += 1; i += 1; }
-            b'}' => { brace = brace.saturating_sub(1); i += 1; }
-            b';' if paren == 0 && bracket == 0 && brace == 0 => {
+            b'(' => { stack.push(b')'); i += 1; }
+            b'[' => { stack.push(b']'); i += 1; }
+            b'{' => { stack.push(b'}'); i += 1; }
+            b')' | b']' | b'}' => {
+                if stack.last() == Some(&b[i]) {
+                    stack.pop();
+                }
+                i += 1;
+            }
+            b';' if stack.is_empty() => {
                 items.push(clean[start..i].to_string());
                 start = i + 1;
                 i += 1;
@@ -8519,13 +8664,12 @@ fn css_unquoted_url_end(s: &str, i: usize) -> Option<usize> {
 }
 
 /// Find matching `}` for `s[open] == '{'`, skipping quoted strings, escapes,
-/// and `(...)` / `[...]` blocks. Returns `(body_end, next_start)`. Unclosed blocks auto-close at EOF.
+/// and nested `{...}` / `(...)` / `[...]` blocks per CSS Syntax Level 3.
+/// Returns `(body_end, next_start)`. Unclosed blocks auto-close at EOF.
 fn find_css_block_end(s: &str, open: usize) -> (usize, usize) {
     let b = s.as_bytes();
     let n = b.len();
-    let mut depth = 1usize;
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
+    let mut stack: Vec<u8> = vec![b'}'];
     let mut i = open + 1;
     while i < n {
         if (b[i] == b'u' || b[i] == b'U') && let Some(u_end) = css_unquoted_url_end(s, i) {
@@ -8535,15 +8679,15 @@ fn find_css_block_end(s: &str, open: usize) -> (usize, usize) {
         match b[i] {
             b'\\' => i = skip_css_escape(s, i),
             b'\'' | b'"' => i = css_string_end(s, i),
-            b'(' => { paren += 1; i += 1; }
-            b')' => { paren = paren.saturating_sub(1); i += 1; }
-            b'[' => { bracket += 1; i += 1; }
-            b']' => { bracket = bracket.saturating_sub(1); i += 1; }
-            b'{' if paren == 0 && bracket == 0 => { depth += 1; i += 1; }
-            b'}' if paren == 0 && bracket == 0 => {
-                depth -= 1;
-                if depth == 0 {
-                    return (i, i + 1);
+            b'(' => { stack.push(b')'); i += 1; }
+            b'[' => { stack.push(b']'); i += 1; }
+            b'{' => { stack.push(b'}'); i += 1; }
+            b')' | b']' | b'}' => {
+                if stack.last() == Some(&b[i]) {
+                    stack.pop();
+                    if stack.is_empty() {
+                        return (i, i + 1);
+                    }
                 }
                 i += 1;
             }
@@ -9081,6 +9225,7 @@ fn parse_property_rule_body(prelude: &str, body: &str) -> Option<(String, CssPro
     let mut syntax: Option<String> = None;
     let mut inherits: Option<bool> = None;
     let mut initial_value: Option<String> = None;
+    let mut initial_invalid = false;
     for item in split_css_declarations(body) {
         let Some(colon) = item.find(':') else { continue };
         let dname = css_unescape_prop_name(&item[..colon]);
@@ -9102,11 +9247,16 @@ fn parse_property_rule_body(prelude: &str, body: &str) -> Option<(String, CssPro
             "initial-value" => {
                 if css_custom_prop_value_valid(dval) && !css_has_var(dval) {
                     initial_value = Some(dval.to_string());
+                    initial_invalid = false;
+                } else {
+                    initial_value = None;
+                    initial_invalid = true;
                 }
             }
             _ => {}
         }
     }
+    if initial_invalid { return None; }
     let (Some(syn), Some(inh)) = (syntax, inherits) else { return None; };
     if !css_is_valid_property_syntax(&syn) { return None; }
     if let Some(ref iv) = initial_value && css_wide_keyword(iv).is_some() {
@@ -10558,7 +10708,7 @@ fn parse_stylesheet_into(
     root_vh: f64,
     style_parent_nid: Option<usize>,
 ) {
-    let text = strip_css_comments(text);
+    let text = css_close_open_eof(&strip_css_comments(text));
     let mut namespaces: HashMap<String, String> = HashMap::new();
     let empty_scopes = std::rc::Rc::new(Vec::new());
     parse_css_block(
@@ -11194,6 +11344,8 @@ struct CssUseNodeData {
     custom_names: Vec<String>,
     custom_vals: Vec<String>,
     pending_vars: Vec<(String, String)>,
+    rl_custom: HashMap<String, Vec<(CssCascadeKey, String)>>,
+    rl_std: Vec<(String, Option<String>, Vec<(CssCascadeKey, String, bool)>)>,
 }
 
 struct CssUseEnv {
@@ -11204,6 +11356,7 @@ struct CssUseEnv {
 
 pub(super) struct CssUseContext {
     prop_defs: HashMap<String, CssPropertyDef>,
+    max_layer_rank: usize,
     root_font: f64,
     root_vw: f64,
     root_vh: f64,
@@ -11291,6 +11444,7 @@ fn css_eval_custom_props(
     raw_vals: &[String],
     parent_custom: &Option<std::rc::Rc<CustomEnv>>,
     props: &PropLookup<'_>,
+    mut rl_rolled_back: Option<&mut std::collections::HashSet<String>>,
 ) -> HashMap<String, Option<std::rc::Rc<str>>> {
     let v_count = names.len();
     let mut idx_of: HashMap<&str, usize> = HashMap::with_capacity(v_count);
@@ -11305,7 +11459,7 @@ fn css_eval_custom_props(
     let mut resolved: HashMap<String, Option<std::rc::Rc<str>>> = HashMap::with_capacity(v_count);
     let parent_ref = parent_custom.as_deref();
 
-    let eval_acyclic = |u: usize, resolved: &mut HashMap<String, Option<std::rc::Rc<str>>>| {
+    let mut eval_acyclic = |u: usize, resolved: &mut HashMap<String, Option<std::rc::Rc<str>>>| {
         let cname = names[u].as_str();
         let raw_v = raw_vals[u].as_str();
         let pdef = props.prop_defs.get(cname);
@@ -11328,10 +11482,23 @@ fn css_eval_custom_props(
                     &mut budget,
                 );
                 if let Some(sv) = sub {
-                    if let Some(d) = pdef && !css_property_value_matches_syntax(&sv, &d.syntax, false) {
-                        props.inherited_or_initial(parent_ref, cname)
-                    } else {
-                        Some(std::rc::Rc::<str>::from(sv))
+                    match css_wide_keyword(&sv) {
+                        Some("initial") => pdef.and_then(|d| d.initial_value.as_deref()).map(std::rc::Rc::<str>::from),
+                        Some("inherit") => props.get_computed(parent_ref, cname),
+                        Some("unset" | "revert") => props.inherited_or_initial(parent_ref, cname),
+                        Some("revert-layer") => {
+                            if let Some(ref mut rb) = rl_rolled_back {
+                                rb.insert(cname.to_string());
+                            }
+                            props.inherited_or_initial(parent_ref, cname)
+                        }
+                        _ => {
+                            if let Some(d) = pdef && !css_property_value_matches_syntax(&sv, &d.syntax, false) {
+                                props.inherited_or_initial(parent_ref, cname)
+                            } else {
+                                Some(std::rc::Rc::<str>::from(sv))
+                            }
+                        }
                     }
                 } else if let Some(d) = pdef && d.syntax != "*" {
                     props.inherited_or_initial(parent_ref, cname)
@@ -11381,7 +11548,8 @@ fn css_eval_custom_props(
                 }
                 if let Some((fb_lo, fb_hi)) = fb
                     && fb_depth <= 64
-                    && (on_stack[w] || resolved.get(names[w].as_str()).is_none_or(|v| v.is_none()))
+                    && !on_stack[w]
+                    && resolved.get(names[w].as_str()).is_none_or(|v| v.is_none())
                 {
                     frame.spans.push((fb_lo, fb_hi, fb_depth));
                 }
@@ -11408,9 +11576,6 @@ fn css_eval_custom_props(
                         if let Some(&w) = idx_of.get(dep.as_str()) {
                             if w == u {
                                 self_loop[u] = true;
-                                if let Some((fl, fh)) = fb && cur_depth < 64 {
-                                    frame.spans.push((fl, fh, cur_depth + 1));
-                                }
                             } else if index_arr[w] == -1 {
                                 index_arr[w] = next_index;
                                 lowlink[w] = next_index;
@@ -11423,9 +11588,6 @@ fn css_eval_custom_props(
                             } else if on_stack[w] {
                                 if index_arr[w] < lowlink[u] {
                                     lowlink[u] = index_arr[w];
-                                }
-                                if let Some((fl, fh)) = fb && cur_depth < 64 {
-                                    frame.spans.push((fl, fh, cur_depth + 1));
                                 }
                             } else if let Some((fl, fh)) = fb
                                 && cur_depth < 64
@@ -11479,6 +11641,111 @@ fn css_eval_custom_props(
         }
     }
     resolved
+}
+
+fn css_eval_custom_with_rl(
+    custom_cands: &HashMap<String, Vec<(CssCascadeKey, String)>>,
+    max_layer_rank: usize,
+    parent_custom: &Option<std::rc::Rc<CustomEnv>>,
+    props: &PropLookup<'_>,
+) -> HashMap<String, Option<std::rc::Rc<str>>> {
+    struct RlState {
+        cands: Vec<(CssCascadeKey, String)>,
+        idx: usize,
+        skip_t4: bool,
+        skip_t3: bool,
+        skip_t2: bool,
+        max_t1: Option<usize>,
+    }
+    let apply_tier = |st: &mut RlState, tier: u8, l_key: usize| {
+        if tier == 4 {
+            st.skip_t4 = true;
+            st.skip_t2 = true;
+        } else if tier == 3 {
+            let l_rank = max_layer_rank - l_key;
+            st.skip_t3 = true;
+            st.skip_t2 = true;
+            st.max_t1 = Some(st.max_t1.map_or(l_rank, |mr| mr.min(l_rank)));
+        } else if tier == 2 {
+            st.skip_t2 = true;
+        } else {
+            st.max_t1 = Some(st.max_t1.map_or(l_key, |mr| mr.min(l_key)));
+        }
+    };
+    let next_surviving = |st: &mut RlState| -> Option<(CssCascadeKey, String)> {
+        while st.idx < st.cands.len() {
+            let (k, v) = st.cands[st.idx].clone();
+            st.idx += 1;
+            let (tier, l_key) = (k.0, k.1);
+            if tier == 4 && st.skip_t4 { continue; }
+            if tier == 3 && st.skip_t3 { continue; }
+            if tier == 2 && st.skip_t2 { continue; }
+            if tier == 1 && st.max_t1.is_some_and(|mr| l_key >= mr) { continue; }
+            if css_wide_keyword(&v) == Some("revert-layer") {
+                apply_tier(st, tier, l_key);
+                continue;
+            }
+            return Some((k, v));
+        }
+        None
+    };
+
+    let mut states: HashMap<String, RlState> = HashMap::with_capacity(custom_cands.len());
+    let mut active: HashMap<String, (CssCascadeKey, String)> = HashMap::with_capacity(custom_cands.len());
+    for (prop, cands) in custom_cands {
+        let mut sc = cands.clone();
+        sc.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut st = RlState { cands: sc, idx: 0, skip_t4: false, skip_t3: false, skip_t2: false, max_t1: None };
+        if let Some(picked) = next_surviving(&mut st) {
+            active.insert(prop.clone(), picked);
+        }
+        states.insert(prop.clone(), st);
+    }
+
+    while !active.is_empty() {
+        let mut c_names = Vec::with_capacity(active.len());
+        let mut c_vals = Vec::with_capacity(active.len());
+        for (nm, (_, v)) in &active {
+            c_names.push(nm.clone());
+            c_vals.push(v.clone());
+        }
+        let mut rolled: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let resolved = css_eval_custom_props(&c_names, &c_vals, parent_custom, props, Some(&mut rolled));
+        if rolled.is_empty() {
+            return resolved;
+        }
+        let mut changed = false;
+        for prop in rolled {
+            if let Some((k_cur, _)) = active.get(&prop).cloned()
+                && let Some(st) = states.get_mut(&prop)
+            {
+                apply_tier(st, k_cur.0, k_cur.1);
+                if let Some(nxt) = next_surviving(st) {
+                    active.insert(prop, nxt);
+                    changed = true;
+                } else {
+                    active.remove(&prop);
+                }
+            }
+        }
+        if !changed {
+            return resolved;
+        }
+    }
+    HashMap::new()
+}
+
+fn css_clear_prop_attr(node: &mut XmlNode, prop: &str) {
+    let key = match prop {
+        "transform" => foreign::CSS_TRANSFORM_ATTR,
+        "transform-origin" => foreign::CSS_TRANSFORM_ORIGIN_ATTR,
+        "transform-box" => foreign::CSS_TRANSFORM_BOX_ATTR,
+        "translate" => foreign::CSS_TRANSLATE_ATTR,
+        "rotate" => foreign::CSS_ROTATE_ATTR,
+        "scale" => foreign::CSS_SCALE_ATTR,
+        _ => prop,
+    };
+    node.attrs.remove(key);
 }
 
 fn css_write_prop_attr(node: &mut XmlNode, tag: &str, outermost: bool, prop: String, value: String) {
@@ -11662,7 +11929,8 @@ fn apply_css_node(
         }
     }
     if let Some(style) = node.attrs.get("style") {
-        for (i, d) in parse_css_declarations(style).iter().enumerate() {
+        let closed_style = css_close_open_eof(&strip_css_comments(style));
+        for (i, d) in parse_css_declarations(&closed_style).iter().enumerate() {
             let tier = if d.important { 4u8 } else { 2u8 };
             let key = (tier, 0, 0, 0, 0, i);
             let Some((dest, norm, needs_pg, is_custom, is_var)) = prenormalize_css_rule_decl(&d.prop, &d.value) else {
@@ -11683,41 +11951,9 @@ fn apply_css_node(
             record_std(dest, key, norm_use, is_var);
         }
     }
-    if elem_rl && !custom_cands.is_empty() {
-        for (prop, mut cands) in custom_cands {
-            cands.sort_by(|a, b| b.0.cmp(&a.0));
-            let mut skip_tier4 = false;
-            let mut skip_tier3_all = false;
-            let mut skip_tier2 = false;
-            let mut max_tier1_rank: Option<usize> = None;
-            for (k, v) in cands {
-                let (tier, l_key) = (k.0, k.1);
-                if tier == 4 && skip_tier4 { continue; }
-                if tier == 3 && skip_tier3_all { continue; }
-                if tier == 2 && skip_tier2 { continue; }
-                if tier == 1 && max_tier1_rank.is_some_and(|mr| l_key >= mr) { continue; }
-                if css_wide_keyword(&v) == Some("revert-layer") {
-                    if tier == 4 {
-                        skip_tier4 = true;
-                        skip_tier2 = true;
-                    } else if tier == 3 {
-                        let l_rank = max_layer_rank - l_key;
-                        skip_tier3_all = true;
-                        skip_tier2 = true;
-                        max_tier1_rank = Some(max_tier1_rank.map_or(l_rank, |mr| mr.min(l_rank)));
-                    } else if tier == 2 {
-                        skip_tier2 = true;
-                    } else {
-                        max_tier1_rank = Some(max_tier1_rank.map_or(l_key, |mr| mr.min(l_key)));
-                    }
-                    continue;
-                }
-                custom_raw.insert(prop, (k, v));
-                break;
-            }
-        }
-    }
 
+    let mut saved_rl_custom: HashMap<String, Vec<(CssCascadeKey, String)>> = HashMap::new();
+    let mut saved_rl_std: Vec<(String, Option<String>, Vec<(CssCascadeKey, String, bool)>)> = Vec::new();
     let mut saved_pending: Vec<(String, String)> = if has_use && !pending_vars.is_empty() {
         pending_vars.iter().map(|(d, (_, rv))| (d.clone(), rv.clone())).collect()
     } else {
@@ -11728,14 +11964,19 @@ fn apply_css_node(
     let mut custom_names: Vec<String> = Vec::new();
     let mut custom_vals: Vec<String> = Vec::new();
     let mut own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>> = None;
-    if !custom_raw.is_empty() {
+    if elem_rl && !custom_cands.is_empty() {
+        own_resolved = Some(css_eval_custom_with_rl(&custom_cands, max_layer_rank, parent_custom, props));
+        if has_use {
+            saved_rl_custom = custom_cands;
+        }
+    } else if !custom_raw.is_empty() {
         custom_names.reserve(custom_raw.len());
         custom_vals.reserve(custom_raw.len());
         for (k, (_, v)) in custom_raw {
             custom_names.push(k);
             custom_vals.push(v);
         }
-        own_resolved = Some(css_eval_custom_props(&custom_names, &custom_vals, parent_custom, props));
+        own_resolved = Some(css_eval_custom_props(&custom_names, &custom_vals, parent_custom, props, None));
     }
 
     let lookup_my_custom = |name: &str, own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>| -> Option<std::rc::Rc<str>> {
@@ -11747,10 +11988,14 @@ fn apply_css_node(
 
     let resolve_std_cands = |prop: String,
                              mut cands: Vec<(CssCascadeKey, String, bool)>,
+                             orig_attr: Option<String>,
                              own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>,
                              winners: &mut HashMap<String, (CssCascadeKey, String)>,
-                             saved_p: &mut Vec<(String, String)>| {
+                             saved_rl: &mut Vec<(String, Option<String>, Vec<(CssCascadeKey, String, bool)>)>| {
         cands.sort_by(|a, b| b.0.cmp(&a.0));
+        if has_use && cands.iter().any(|(_, _, iv)| *iv) {
+            saved_rl.push((prop.clone(), orig_attr, cands.clone()));
+        }
         let mut skip_tier4 = false;
         let mut skip_tier3_all = false;
         let mut skip_tier2 = false;
@@ -11779,9 +12024,6 @@ fn apply_css_node(
                         max_tier1_rank = Some(max_tier1_rank.map_or(l_key, |mr| mr.min(l_key)));
                     }
                     continue;
-                }
-                if has_use {
-                    saved_p.push((prop.clone(), v));
                 }
                 let final_val = sub
                     .and_then(|sv| css_validate_std_prop(&prop, &sv, parent_geom).map(|(_, n)| n))
@@ -11813,7 +12055,8 @@ fn apply_css_node(
     // Resolve `font-size` first so registered `<length>` custom properties declared on
     // this element compute font-relative lengths against this element's font-size.
     if elem_rl && let Some(fs_cands) = candidates.remove("font-size") {
-        resolve_std_cands("font-size".to_string(), fs_cands, &own_resolved, &mut winners, &mut saved_pending);
+        let orig_fs = node.attrs.get("font-size").cloned();
+        resolve_std_cands("font-size".to_string(), fs_cands, orig_fs, &own_resolved, &mut winners, &mut saved_rl_std);
     }
     if let Some((fs_key, fs_raw_v)) = pending_vars.remove("font-size") {
         let mut budget = CSS_VAR_MAX_BYTES;
@@ -11825,16 +12068,19 @@ fn apply_css_node(
     }
     if !winners.contains_key("font-size") && let Some(raw_fs) = node.attrs.get("font-size").cloned() {
         let attr_fs = strip_css_comments(&raw_fs);
-        if css_has_var(&attr_fs) && css_validate_var_syntax(&attr_fs) {
-            if has_use {
-                saved_pending.push(("font-size".to_string(), attr_fs.clone()));
+        if css_has_var(&attr_fs) {
+            let attr_fs = css_close_open_eof(&attr_fs);
+            if css_validate_var_syntax(&attr_fs) {
+                if has_use {
+                    saved_pending.push(("font-size".to_string(), attr_fs.clone()));
+                }
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(&attr_fs, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
+                let final_val = sub
+                    .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
+                    .unwrap_or_else(|| css_iacvt_value("font-size"));
+                node.attrs.insert("font-size".to_string(), final_val);
             }
-            let mut budget = CSS_VAR_MAX_BYTES;
-            let sub = css_substitute_vars(&attr_fs, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-            let final_val = sub
-                .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
-                .unwrap_or_else(|| css_iacvt_value("font-size"));
-            node.attrs.insert("font-size".to_string(), final_val);
         }
     }
 
@@ -11874,7 +12120,8 @@ fn apply_css_node(
 
     if elem_rl && !candidates.is_empty() {
         for (dest, cands) in candidates {
-            resolve_std_cands(dest, cands, &own_resolved, &mut winners, &mut saved_pending);
+            let orig_val = node.attrs.get(&dest).cloned();
+            resolve_std_cands(dest, cands, orig_val, &own_resolved, &mut winners, &mut saved_rl_std);
         }
     }
     if !pending_vars.is_empty() {
@@ -11899,7 +12146,11 @@ fn apply_css_node(
         }
         let Some(raw_attr_v) = node.attrs.get(&attr_k).cloned() else { continue };
         let attr_v = strip_css_comments(&raw_attr_v);
-        if !css_has_var(&attr_v) || !css_validate_var_syntax(&attr_v) {
+        if !css_has_var(&attr_v) {
+            continue;
+        }
+        let attr_v = css_close_open_eof(&attr_v);
+        if !css_validate_var_syntax(&attr_v) {
             continue;
         }
         if has_use {
@@ -11958,11 +12209,18 @@ fn apply_css_node(
     for p in ["display", "visibility", "mix-blend-mode"] {
         if let Some(v) = node.attrs.get_mut(p) { v.make_ascii_lowercase(); }
     }
-    if has_use && (!custom_names.is_empty() || !saved_pending.is_empty()) {
+    if has_use && (!custom_names.is_empty() || !saved_pending.is_empty() || !saved_rl_custom.is_empty() || !saved_rl_std.is_empty()) {
         let rid = use_records.len();
-        let has_vars = !saved_pending.is_empty();
-        let has_disp = saved_pending.iter().any(|(p, _)| p == "display");
-        use_records.push(CssUseNodeData { custom_names, custom_vals, pending_vars: saved_pending });
+        let has_vars = !saved_pending.is_empty() || !saved_rl_std.is_empty();
+        let has_disp = saved_pending.iter().any(|(p, _)| p == "display")
+            || saved_rl_std.iter().any(|(p, _, _)| p == "display");
+        use_records.push(CssUseNodeData {
+            custom_names,
+            custom_vals,
+            pending_vars: saved_pending,
+            rl_custom: saved_rl_custom,
+            rl_std: saved_rl_std,
+        });
         node.attrs.insert(CSS_USE_DATA_ATTR.to_string(), rid.to_string());
         if has_vars {
             node.attrs.insert(CSS_USE_VARS_ATTR.to_string(), if has_disp { "d" } else { "1" }.to_string());
@@ -12027,7 +12285,7 @@ fn apply_css(
                 continue;
             };
             if (!is_custom && !is_var && norm == "revert-layer")
-                || (is_custom && css_wide_keyword(&norm) == Some("revert-layer"))
+                || (is_custom && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
                 || (is_var && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
             {
                 any_doc_revert_layer = true;
@@ -12141,6 +12399,7 @@ fn apply_css(
     if has_use && !use_records.is_empty() {
         Some(CssUseContext {
             prop_defs,
+            max_layer_rank,
             root_font,
             root_vw,
             root_vh,
@@ -12203,9 +12462,15 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                     let geom_tag = if node.attrs.contains_key(foreign::OPENED) { "use" } else { tag.as_str() };
 
                     let rec = data_id.and_then(|rid| ctx.records.get(rid));
-                    let mut own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>> = rec
-                        .filter(|r| !r.custom_names.is_empty())
-                        .map(|r| css_eval_custom_props(&r.custom_names, &r.custom_vals, parent_custom, &props));
+                    let mut own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>> = rec.and_then(|r| {
+                        if !r.rl_custom.is_empty() {
+                            Some(css_eval_custom_with_rl(&r.rl_custom, ctx.max_layer_rank, parent_custom, &props))
+                        } else if !r.custom_names.is_empty() {
+                            Some(css_eval_custom_props(&r.custom_names, &r.custom_vals, parent_custom, &props, None))
+                        } else {
+                            None
+                        }
+                    });
 
                     let lookup_my_custom = |name: &str, own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>| -> Option<std::rc::Rc<str>> {
                         if let Some(own) = own_r && let Some(v) = own.get(name) {
@@ -12214,7 +12479,92 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                         props.inherited_or_initial(parent_custom.as_deref(), name)
                     };
 
+                    let reapply_rl_std = |prop: &str,
+                                          cands: &[(CssCascadeKey, String, bool)],
+                                          own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>| -> Option<(String, String)> {
+                        let mut skip_tier4 = false;
+                        let mut skip_tier3_all = false;
+                        let mut skip_tier2 = false;
+                        let mut max_tier1_rank: Option<usize> = None;
+                        for (k, v, is_var) in cands {
+                            let (tier, l_key) = (k.0, k.1);
+                            if tier == 4 && skip_tier4 { continue; }
+                            if tier == 3 && skip_tier3_all { continue; }
+                            if tier == 2 && skip_tier2 { continue; }
+                            if tier == 1 && max_tier1_rank.is_some_and(|mr| l_key >= mr) { continue; }
+                            if *is_var {
+                                let mut budget = CSS_VAR_MAX_BYTES;
+                                let sub = css_substitute_vars(v, &|nm| lookup_my_custom(nm, own_r), 0, &mut budget);
+                                if sub.as_deref().and_then(css_wide_keyword) == Some("revert-layer") {
+                                    if tier == 4 {
+                                        skip_tier4 = true;
+                                        skip_tier2 = true;
+                                    } else if tier == 3 {
+                                        let l_rank = ctx.max_layer_rank - l_key;
+                                        skip_tier3_all = true;
+                                        skip_tier2 = true;
+                                        max_tier1_rank = Some(max_tier1_rank.map_or(l_rank, |mr| mr.min(l_rank)));
+                                    } else if tier == 2 {
+                                        skip_tier2 = true;
+                                    } else {
+                                        max_tier1_rank = Some(max_tier1_rank.map_or(l_key, |mr| mr.min(l_key)));
+                                    }
+                                    continue;
+                                }
+                                let (op, fv) = match sub.and_then(|sv| css_validate_std_prop(prop, &sv, parent_geom)) {
+                                    Some((p, val)) => (p.to_string(), val),
+                                    None => (prop.to_string(), css_iacvt_value(prop)),
+                                };
+                                return Some((op, fv));
+                            }
+                            if v == "revert-layer" {
+                                if tier == 4 {
+                                    skip_tier4 = true;
+                                    skip_tier2 = true;
+                                } else if tier == 3 {
+                                    let l_rank = ctx.max_layer_rank - l_key;
+                                    skip_tier3_all = true;
+                                    skip_tier2 = true;
+                                    max_tier1_rank = Some(max_tier1_rank.map_or(l_rank, |mr| mr.min(l_rank)));
+                                } else if tier == 2 {
+                                    skip_tier2 = true;
+                                } else {
+                                    max_tier1_rank = Some(max_tier1_rank.map_or(l_key, |mr| mr.min(l_key)));
+                                }
+                                continue;
+                            }
+                            return Some((prop.to_string(), v.clone()));
+                        }
+                        None
+                    };
+
                     if let Some(r) = rec {
+                        for (prop, orig_attr, cands) in &r.rl_std {
+                            if prop == "font-size" {
+                                if let Some((_, fv)) = reapply_rl_std(prop, cands, &own_resolved) {
+                                    node.attrs.insert("font-size".to_string(), fv);
+                                } else if let Some(orig) = orig_attr {
+                                    let av = strip_css_comments(orig);
+                                    if css_has_var(&av) {
+                                        let av = css_close_open_eof(&av);
+                                        if css_validate_var_syntax(&av) {
+                                            let mut budget = CSS_VAR_MAX_BYTES;
+                                            let sub = css_substitute_vars(&av, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
+                                            let fv = sub
+                                                .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
+                                                .unwrap_or_else(|| css_iacvt_value("font-size"));
+                                            node.attrs.insert("font-size".to_string(), fv);
+                                        } else {
+                                            node.attrs.insert("font-size".to_string(), orig.clone());
+                                        }
+                                    } else {
+                                        node.attrs.insert("font-size".to_string(), orig.clone());
+                                    }
+                                } else {
+                                    node.attrs.remove("font-size");
+                                }
+                            }
+                        }
                         for (dest, raw_v) in &r.pending_vars {
                             if dest == "font-size" {
                                 let mut budget = CSS_VAR_MAX_BYTES;
@@ -12275,6 +12625,40 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                     }
 
                     if let Some(r) = rec {
+                        for (prop, orig_attr, cands) in &r.rl_std {
+                            if prop == "font-size" {
+                                continue;
+                            }
+                            if let Some((out_prop, final_val)) = reapply_rl_std(prop, cands, &own_resolved) {
+                                if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
+                                    my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
+                                }
+                                css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
+                            } else if let Some(orig) = orig_attr {
+                                let av = strip_css_comments(orig);
+                                if css_has_var(&av) {
+                                    let av = css_close_open_eof(&av);
+                                    if css_validate_var_syntax(&av) {
+                                        let mut budget = CSS_VAR_MAX_BYTES;
+                                        let sub = css_substitute_vars(&av, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
+                                        let (out_prop, final_val) = match sub.and_then(|sv| css_validate_std_prop(prop, &sv, parent_geom)) {
+                                            Some((p, v)) => (p.to_string(), v),
+                                            None => (prop.clone(), css_iacvt_value(prop)),
+                                        };
+                                        if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
+                                            my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
+                                        }
+                                        css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
+                                    } else {
+                                        node.attrs.insert(prop.clone(), orig.clone());
+                                    }
+                                } else {
+                                    node.attrs.insert(prop.clone(), orig.clone());
+                                }
+                            } else {
+                                css_clear_prop_attr(&mut node, prop);
+                            }
+                        }
                         for (dest, raw_v) in &r.pending_vars {
                             if dest == "font-size" {
                                 continue;
@@ -18250,7 +18634,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 97);
+        assert!(cases.len() >= 105);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

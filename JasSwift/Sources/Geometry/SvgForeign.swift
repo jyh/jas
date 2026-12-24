@@ -1230,7 +1230,24 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
-    for p in paintNames + fontNames + ["color", "visibility"] where only.said(p).map(takes) ?? false { only.say(p, nil) }
+    for p in paintNames + fontNames + ["color", "visibility"] {
+        guard let raw = only.said(p) else { continue }
+        let vs = trimmed(raw)
+        if takes(vs) {
+            only.say(p, nil)
+        } else if p.utf8.elementsEqual("color".utf8) {
+            let isCur = isAsciiOnly(vs) && vs.lowercased().utf8.elementsEqual("currentcolor".utf8)
+            let isInit = isAsciiOnly(vs) && vs.lowercased().utf8.elementsEqual("initial".utf8)
+            if isCur || (!isInit && !isValidSvgColorValue(vs)) {
+                only.say(p, nil)
+            }
+        } else if p.utf8.elementsEqual("fill".utf8) || p.utf8.elementsEqual("stroke".utf8) {
+            let isInit = isAsciiOnly(vs) && vs.lowercased().utf8.elementsEqual("initial".utf8)
+            if !isInit && !isValidSvgPaintValue(vs) {
+                only.say(p, nil)
+            }
+        }
+    }
     _ = plainSize(only, here.font, here.rootFont, here.rootVw, here.rootVh)
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
     only.say("transform", moved.isEmpty ? nil : moved.joined(separator: " "))

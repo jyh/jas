@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS custom property edge cases: `var()` CSS-wide keywords, EOF delimiter auto-closing, `@property` `initial-value`, `revert-layer` / `color: currentcolor` / invalid `var()` in `<use>` (every app)
+
+**Affects:** Saved SVG drawings using CSS custom properties (`--*`), `var()`, `@property`, or `<use>` where: (a) a custom property's `var()` resolves to a CSS-wide keyword (`initial`, `inherit`, `unset`, `revert`, `revert-layer`); (b) a stylesheet, inline `style`, or `var()` attribute ends inside an open bracket or quote; (c) `var(..., revert-layer)` is re-evaluated through `<use>`; (d) an invalid `var()` presentation attribute or `color: currentcolor` appears on an element referenced by `<use>`; (e) `@property` declares an invalid `initial-value` containing `var()`; or (f) a cyclic custom property's fallback references another custom property.
+
+**What changed.** All three SVG readers now: interpret CSS-wide keywords produced by `var()` substitution on custom properties (including `revert-layer` rollback across cascade layers); auto-close unclosed strings, unquoted `url()`, and `(`, `[`, `{` delimiters at EOF with proper nested delimiter-stack matching; preserve `revert-layer` candidate lists for `<use>` shadow re-evaluation; drop invalid `fill`/`stroke`/`color` presentation attributes and `color: currentcolor` when folding opened `<use>` wrappers so inherited `<use>` values apply; reject `@property` rules whose winning `initial-value` contains `var()` or is invalid even for `syntax: "*"`; and avoid pulling a cyclic custom property's unused fallback into its cycle.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r789a_custom_prop_var_css_wide_keywords`, `r789b_eof_auto_close_open_brackets`, `r789c_revert_layer_var_fallback_through_use`, `r789d_invalid_var_presentation_attr_through_use`, `r789e_at_property_invalid_initial_value_with_var`, `r789f_color_currentcolor_through_use`, `r789_nested_open_paren_swallows_brace_block`, `r789_self_cycle_fallback_does_not_poison_other_var`), each verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift.
+
 ## 2026-12-23 — SVG `<textPath>` `text-anchor` (`middle` and `end`, every app)
 
 **Affects:** Saved SVG drawings using `text-anchor="middle"` or `text-anchor="end"` on `<text>` (or `<textPath>`, `<g>`, or `<style>`) with a `<textPath>` child.
