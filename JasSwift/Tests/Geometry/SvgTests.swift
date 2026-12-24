@@ -3231,13 +3231,31 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 363)
+    #expect(cases.count >= 380)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 818: negative startOffset round-trips and spoofed `_jas_tp_offset_px` is ignored.
+@Test func textPathNegativeStartOffsetAndSpoofGuard() throws {
+    let negSvg = #"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="-10" font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>"#
+    let doc = svgToDocument(negSvg)
+    guard case .textPath(let tp) = doc.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(tp.startOffset - (-0.1)) < 1e-9)
+    let saved = documentToSvg(doc)
+    #expect(saved.contains(#"startOffset="-10%""#))
+    let doc2 = svgToDocument(saved)
+    guard case .textPath(let tp2) = doc2.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(tp2.startOffset - (-0.1)) < 1e-9)
+
+    let spoofSvg = #"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40" _jas_tp_offset_px="50">HIL</textPath></text></svg>"#
+    let spoofDoc = svgToDocument(spoofSvg)
+    guard case .textPath(let stp) = spoofDoc.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(stp.startOffset) < 1e-9)
 }
 
 /// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.

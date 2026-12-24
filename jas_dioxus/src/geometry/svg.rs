@@ -2159,8 +2159,9 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             )
         }
         Element::TextPath(e) => {
-            let offset_attr = if e.start_offset > 0.0 {
-                format!(" startOffset=\"{}%\"", fmt(e.start_offset * 100.0))
+            let offset_pct = fmt(e.start_offset * 100.0);
+            let offset_attr = if e.start_offset.abs() > 1e-12 && offset_pct != "0" && offset_pct != "-0" {
+                format!(" startOffset=\"{offset_pct}%\"")
             } else { String::new() };
             let fw_attr = if e.font_weight != "normal" {
                 format!(" font-weight=\"{}\"", e.font_weight)
@@ -5085,6 +5086,206 @@ fn is_path_cmd(c: u8) -> bool {
     )
 }
 
+/// Arc length of `cmds` summed per subpath so `MoveTo` jumps between
+/// subpaths are not counted as path length.
+fn textpath_total_length(cmds: &[PathCommand]) -> f64 {
+    let mut total = 0.0;
+    let mut sub: Vec<PathCommand> = Vec::new();
+    for cmd in cmds {
+        if matches!(cmd, PathCommand::MoveTo { .. }) && !sub.is_empty() {
+            total += crate::geometry::measure::arc_lengths(&flatten_path_commands(&sub))
+                .last()
+                .copied()
+                .unwrap_or(0.0);
+            sub.clear();
+        }
+        sub.push(cmd.clone());
+    }
+    if !sub.is_empty() {
+        total += crate::geometry::measure::arc_lengths(&flatten_path_commands(&sub))
+            .last()
+            .copied()
+            .unwrap_or(0.0);
+    }
+    total
+}
+
+/// Reverse path geometry for SVG 2 `<textPath side="right">`: expand smooth
+/// curves, reverse every subpath's segments (flipping arc sweep flags), and
+/// emit subpaths in reverse order so text flows from the end to the start.
+fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
+    struct Subpath {
+        start: (f64, f64),
+        end: (f64, f64),
+        segs: Vec<((f64, f64), PathCommand)>,
+        closed: bool,
+    }
+    let mut subpaths: Vec<Subpath> = Vec::new();
+    let (mut cur_x, mut cur_y) = (0.0, 0.0);
+    let (mut start_x, mut start_y) = (0.0, 0.0);
+    let mut has_subpath = false;
+    let mut cur_segs: Vec<((f64, f64), PathCommand)> = Vec::new();
+    let mut last_c2: Option<(f64, f64)> = None;
+    let mut last_q1: Option<(f64, f64)> = None;
+
+    let flush = |closed: bool,
+                 has_subpath: &mut bool,
+                 cur_segs: &mut Vec<((f64, f64), PathCommand)>,
+                 subpaths: &mut Vec<Subpath>,
+                 start_x: f64,
+                 start_y: f64,
+                 cur_x: f64,
+                 cur_y: f64| {
+        if !*has_subpath {
+            return;
+        }
+        subpaths.push(Subpath {
+            start: (start_x, start_y),
+            end: (cur_x, cur_y),
+            segs: std::mem::take(cur_segs),
+            closed,
+        });
+        *has_subpath = false;
+    };
+
+    for cmd in cmds {
+        match *cmd {
+            PathCommand::MoveTo { x, y } => {
+                flush(false, &mut has_subpath, &mut cur_segs, &mut subpaths, start_x, start_y, cur_x, cur_y);
+                cur_x = x;
+                cur_y = y;
+                start_x = x;
+                start_y = y;
+                has_subpath = true;
+                last_c2 = None;
+                last_q1 = None;
+            }
+            PathCommand::LineTo { x, y } => {
+                if !has_subpath {
+                    start_x = cur_x;
+                    start_y = cur_y;
+                    has_subpath = true;
+                }
+                cur_segs.push(((cur_x, cur_y), PathCommand::LineTo { x, y }));
+                cur_x = x;
+                cur_y = y;
+                last_c2 = None;
+                last_q1 = None;
+            }
+            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                if !has_subpath {
+                    start_x = cur_x;
+                    start_y = cur_y;
+                    has_subpath = true;
+                }
+                cur_segs.push(((cur_x, cur_y), PathCommand::CurveTo { x1, y1, x2, y2, x, y }));
+                cur_x = x;
+                cur_y = y;
+                last_c2 = Some((x2, y2));
+                last_q1 = None;
+            }
+            PathCommand::SmoothCurveTo { x2, y2, x, y } => {
+                if !has_subpath {
+                    start_x = cur_x;
+                    start_y = cur_y;
+                    has_subpath = true;
+                }
+                let (x1, y1) = match last_c2 {
+                    Some((lx, ly)) => (2.0 * cur_x - lx, 2.0 * cur_y - ly),
+                    None => (cur_x, cur_y),
+                };
+                cur_segs.push(((cur_x, cur_y), PathCommand::CurveTo { x1, y1, x2, y2, x, y }));
+                cur_x = x;
+                cur_y = y;
+                last_c2 = Some((x2, y2));
+                last_q1 = None;
+            }
+            PathCommand::QuadTo { x1, y1, x, y } => {
+                if !has_subpath {
+                    start_x = cur_x;
+                    start_y = cur_y;
+                    has_subpath = true;
+                }
+                cur_segs.push(((cur_x, cur_y), PathCommand::QuadTo { x1, y1, x, y }));
+                cur_x = x;
+                cur_y = y;
+                last_q1 = Some((x1, y1));
+                last_c2 = None;
+            }
+            PathCommand::SmoothQuadTo { x, y } => {
+                if !has_subpath {
+                    start_x = cur_x;
+                    start_y = cur_y;
+                    has_subpath = true;
+                }
+                let (x1, y1) = match last_q1 {
+                    Some((lx, ly)) => (2.0 * cur_x - lx, 2.0 * cur_y - ly),
+                    None => (cur_x, cur_y),
+                };
+                cur_segs.push(((cur_x, cur_y), PathCommand::QuadTo { x1, y1, x, y }));
+                cur_x = x;
+                cur_y = y;
+                last_q1 = Some((x1, y1));
+                last_c2 = None;
+            }
+            PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep, x, y } => {
+                if !has_subpath {
+                    start_x = cur_x;
+                    start_y = cur_y;
+                    has_subpath = true;
+                }
+                cur_segs.push(((cur_x, cur_y), PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep, x, y }));
+                cur_x = x;
+                cur_y = y;
+                last_c2 = None;
+                last_q1 = None;
+            }
+            PathCommand::ClosePath => {
+                if has_subpath {
+                    if (cur_x - start_x).abs() > 1e-9 || (cur_y - start_y).abs() > 1e-9 {
+                        cur_segs.push(((cur_x, cur_y), PathCommand::LineTo { x: start_x, y: start_y }));
+                    }
+                    cur_x = start_x;
+                    cur_y = start_y;
+                    flush(true, &mut has_subpath, &mut cur_segs, &mut subpaths, start_x, start_y, cur_x, cur_y);
+                }
+                last_c2 = None;
+                last_q1 = None;
+            }
+        }
+    }
+    flush(false, &mut has_subpath, &mut cur_segs, &mut subpaths, start_x, start_y, cur_x, cur_y);
+
+    if subpaths.iter().any(|sp| !sp.segs.is_empty() || sp.closed) {
+        subpaths.retain(|sp| !sp.segs.is_empty() || sp.closed);
+    }
+
+    let mut out = Vec::with_capacity(cmds.len());
+    for sp in subpaths.into_iter().rev() {
+        let (mx, my) = if sp.closed { sp.start } else { sp.end };
+        out.push(PathCommand::MoveTo { x: mx, y: my });
+        for ((p0x, p0y), seg) in sp.segs.into_iter().rev() {
+            match seg {
+                PathCommand::LineTo { .. } => out.push(PathCommand::LineTo { x: p0x, y: p0y }),
+                PathCommand::CurveTo { x1, y1, x2, y2, .. } => {
+                    out.push(PathCommand::CurveTo { x1: x2, y1: y2, x2: x1, y2: y1, x: p0x, y: p0y });
+                }
+                PathCommand::QuadTo { x1, y1, .. } => {
+                    out.push(PathCommand::QuadTo { x1, y1, x: p0x, y: p0y });
+                }
+                PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep, .. } => {
+                    out.push(PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep: !sweep, x: p0x, y: p0y });
+                }
+                _ => {}
+            }
+        }
+        if sp.closed {
+            out.push(PathCommand::ClosePath);
+        }
+    }
+    out
+}
+
 fn parse_path_d(d: &str) -> Vec<PathCommand> {
     read_path_d(d).0
 }
@@ -6477,18 +6678,23 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                     {
                         d = crate::geometry::transformed::map_path_commands(&d, &tf);
                     }
+                    if child.attrs.get("side").map(String::as_str) == Some("right") && !d.is_empty() {
+                        d = reverse_path_commands(&d);
+                    }
                     // A share of the path's length. This app writes a percentage;
                     // a file may say how far along, in user units, scaled by the
                     // referenced path's `pathLength` when present.
                     let offset_str = trim_svg_ws(get_s(child, "startOffset", "0"));
-                    let start_offset = match offset_str.strip_suffix('%') {
+                    let mut total_len: Option<f64> = None;
+                    let mut start_offset = match offset_str.strip_suffix('%') {
                         Some(share) => parse_svg_number_strict(share).unwrap_or(0.0) / 100.0,
                         None => {
                             let along_u = absolute_length_px(offset_str).unwrap_or(0.0);
                             match child.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR) {
                                 Some(raw_pl) => match parse_svg_number_strict(trim_svg_ws(raw_pl)) {
                                     Some(pl) if pl.is_finite() && pl > 0.0 => {
-                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                        let all = textpath_total_length(&d);
+                                        total_len = Some(all);
                                         if all > 0.0 {
                                             let off = along_u / pl;
                                             if !off.is_finite() { return None; }
@@ -6499,7 +6705,8 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                                     }
                                     Some(pl) if pl.is_finite() && pl < 0.0 => {
                                         let along = pt(along_u);
-                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                        let all = textpath_total_length(&d);
+                                        total_len = Some(all);
                                         if all > 0.0 { along / all } else { 0.0 }
                                     }
                                     _ => {
@@ -6509,12 +6716,23 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                                 },
                                 None => {
                                     let along = pt(along_u);
-                                    let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                    let all = textpath_total_length(&d);
+                                    total_len = Some(all);
                                     if all > 0.0 { along / all } else { 0.0 }
                                 }
                             }
                         }
                     };
+                    if let Some(extra_raw) = child.attrs.get(foreign::TEXTPATH_EXTRA_OFFSET_ATTR)
+                        && let Some(extra_px) = parse_svg_number_strict(trim_svg_ws(extra_raw))
+                        && extra_px.is_finite()
+                        && extra_px != 0.0
+                    {
+                        let all = total_len.unwrap_or_else(|| textpath_total_length(&d));
+                        if all > 0.0 {
+                            start_offset += pt(extra_px) / all;
+                        }
+                    }
                     // TextPath can host tspan children; if any are present,
                     // build the tspan list from them. Otherwise fall back to
                     // the child's flat text as a single default tspan.
@@ -18388,8 +18606,27 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 363);
+        assert!(cases.len() >= 380);
         each_twin(cases);
+    }
+
+    /// Row 818: negative startOffset round-trips and spoofed `_jas_tp_offset_px` is ignored.
+    #[test]
+    fn textpath_negative_startoffset_and_spoof_guard() {
+        let neg_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="-10" font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>"#;
+        let doc = svg_to_document(neg_svg);
+        let Element::TextPath(tp) = &*doc.layers[0].children().unwrap()[0] else { panic!("expected TextPath") };
+        assert!((tp.start_offset - (-0.1)).abs() < 1e-9, "{}", tp.start_offset);
+        let saved = document_to_svg(&doc);
+        assert!(saved.contains(r#"startOffset="-10%""#), "{saved}");
+        let doc2 = svg_to_document(&saved);
+        let Element::TextPath(tp2) = &*doc2.layers[0].children().unwrap()[0] else { panic!("expected TextPath") };
+        assert!((tp2.start_offset - (-0.1)).abs() < 1e-9, "{}", tp2.start_offset);
+
+        let spoof_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40" _jas_tp_offset_px="50">HIL</textPath></text></svg>"#;
+        let spoof_doc = svg_to_document(spoof_svg);
+        let Element::TextPath(stp) = &*spoof_doc.layers[0].children().unwrap()[0] else { panic!("expected TextPath") };
+        assert!(stp.start_offset.abs() < 1e-9, "{}", stp.start_offset);
     }
 
     /// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.

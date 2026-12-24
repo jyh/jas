@@ -1874,12 +1874,15 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             tpBody = v.tspans.map { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
             tpSpaceAttr = " xml:space=\"preserve\""
         }
+        let offsetPct = fmt(v.startOffset * 100)
+        let offsetAttr = (abs(v.startOffset) > 1e-12 && offsetPct != "0" && offsetPct != "-0")
+            ? " startOffset=\"\(offsetPct)%\"" : ""
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
             " font-family=\"\(escapeXml(familyToCss(v.fontFamily)))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
             "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))>" +
             "<textPath path=\"\(d)\"" +
-            (v.startOffset > 0 ? " startOffset=\"\(fmt(v.startOffset * 100))%\"" : "") +
+            offsetAttr +
             "\(tpSpaceAttr)>\(tpBody)</textPath></text>"
 
     case .group(let v):
@@ -3460,6 +3463,137 @@ private func isPathCmd(_ c: UInt8) -> Bool {
     }
 }
 
+/// Arc length of `cmds` summed per subpath so `MoveTo` jumps between
+/// subpaths are not counted as path length.
+private func textPathTotalLength(_ cmds: [PathCommand]) -> Double {
+    var total = 0.0
+    var sub: [PathCommand] = []
+    for cmd in cmds {
+        if case .moveTo = cmd, !sub.isEmpty {
+            total += pathLength(sub)
+            sub.removeAll(keepingCapacity: true)
+        }
+        sub.append(cmd)
+    }
+    if !sub.isEmpty {
+        total += pathLength(sub)
+    }
+    return total
+}
+
+/// Reverse path geometry for SVG 2 `<textPath side="right">`: expand smooth
+/// curves, reverse every subpath's segments (flipping arc sweep flags), and
+/// emit subpaths in reverse order so text flows from the end to the start.
+private func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
+    struct Subpath {
+        let start: (Double, Double)
+        let end: (Double, Double)
+        let segs: [((Double, Double), PathCommand)]
+        let closed: Bool
+    }
+    var subpaths: [Subpath] = []
+    var curX = 0.0, curY = 0.0
+    var startX = 0.0, startY = 0.0
+    var hasSubpath = false
+    var curSegs: [((Double, Double), PathCommand)] = []
+    var lastC2: (Double, Double)? = nil
+    var lastQ1: (Double, Double)? = nil
+
+    func flush(_ closed: Bool) {
+        guard hasSubpath else { return }
+        subpaths.append(Subpath(start: (startX, startY), end: (curX, curY), segs: curSegs, closed: closed))
+        curSegs = []
+        hasSubpath = false
+    }
+    func ensureSubpath() {
+        if !hasSubpath {
+            startX = curX; startY = curY
+            hasSubpath = true
+        }
+    }
+
+    for cmd in cmds {
+        switch cmd {
+        case .moveTo(let x, let y):
+            flush(false)
+            curX = x; curY = y; startX = x; startY = y
+            hasSubpath = true
+            lastC2 = nil; lastQ1 = nil
+        case .lineTo(let x, let y):
+            ensureSubpath()
+            curSegs.append(((curX, curY), cmd))
+            curX = x; curY = y
+            lastC2 = nil; lastQ1 = nil
+        case .curveTo(_, _, let x2, let y2, let x, let y):
+            ensureSubpath()
+            curSegs.append(((curX, curY), cmd))
+            curX = x; curY = y
+            lastC2 = (x2, y2); lastQ1 = nil
+        case .smoothCurveTo(let x2, let y2, let x, let y):
+            ensureSubpath()
+            let (x1, y1) = lastC2.map { (2.0 * curX - $0.0, 2.0 * curY - $0.1) } ?? (curX, curY)
+            curSegs.append(((curX, curY), .curveTo(x1: x1, y1: y1, x2: x2, y2: y2, x: x, y: y)))
+            curX = x; curY = y
+            lastC2 = (x2, y2); lastQ1 = nil
+        case .quadTo(let x1, let y1, let x, let y):
+            ensureSubpath()
+            curSegs.append(((curX, curY), cmd))
+            curX = x; curY = y
+            lastQ1 = (x1, y1); lastC2 = nil
+        case .smoothQuadTo(let x, let y):
+            ensureSubpath()
+            let (x1, y1) = lastQ1.map { (2.0 * curX - $0.0, 2.0 * curY - $0.1) } ?? (curX, curY)
+            curSegs.append(((curX, curY), .quadTo(x1: x1, y1: y1, x: x, y: y)))
+            curX = x; curY = y
+            lastQ1 = (x1, y1); lastC2 = nil
+        case .arcTo(_, _, _, _, _, let x, let y):
+            ensureSubpath()
+            curSegs.append(((curX, curY), cmd))
+            curX = x; curY = y
+            lastC2 = nil; lastQ1 = nil
+        case .closePath:
+            if hasSubpath {
+                if abs(curX - startX) > 1e-9 || abs(curY - startY) > 1e-9 {
+                    curSegs.append(((curX, curY), .lineTo(startX, startY)))
+                }
+                curX = startX; curY = startY
+                flush(true)
+            }
+            lastC2 = nil; lastQ1 = nil
+        }
+    }
+    flush(false)
+
+    if subpaths.contains(where: { !$0.segs.isEmpty || $0.closed }) {
+        subpaths.removeAll { $0.segs.isEmpty && !$0.closed }
+    }
+
+    var out: [PathCommand] = []
+    out.reserveCapacity(cmds.count)
+    for sp in subpaths.reversed() {
+        let (mx, my) = sp.closed ? sp.start : sp.end
+        out.append(.moveTo(mx, my))
+        for ((p0x, p0y), seg) in sp.segs.reversed() {
+            switch seg {
+            case .lineTo:
+                out.append(.lineTo(p0x, p0y))
+            case .curveTo(let x1, let y1, let x2, let y2, _, _):
+                out.append(.curveTo(x1: x2, y1: y2, x2: x1, y2: y1, x: p0x, y: p0y))
+            case .quadTo(let x1, let y1, _, _):
+                out.append(.quadTo(x1: x1, y1: y1, x: p0x, y: p0y))
+            case .arcTo(let rx, let ry, let rot, let largeArc, let sweep, _, _):
+                out.append(.arcTo(rx: rx, ry: ry, rotation: rot, largeArc: largeArc, sweep: !sweep, x: p0x, y: p0y))
+            default:
+                break
+            }
+        }
+        if sp.closed {
+            out.append(.closePath)
+        }
+    }
+    return out
+}
+
 func parsePathD(_ d: String) -> [PathCommand] { readPathD(d).segments }
 
 /// The segments before the first fault, and whether there is no fault: the text is
@@ -4534,10 +4668,15 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                    tf.a.isFinite && tf.b.isFinite && tf.c.isFinite && tf.d.isFinite && tf.e.isFinite && tf.f.isFinite {
                     d = mapPathCommands(d, tf)
                 }
+                if let side = tpElem.attribute(forName: "side")?.stringValue,
+                   side.utf8.elementsEqual("right".utf8), !d.isEmpty {
+                    d = reversePathCommands(d)
+                }
                 // A share of the path's length. This app writes a percentage; a
                 // file may say how far along, in user units, scaled by the
                 // referenced path's `pathLength` when present.
                 var startOffset = 0.0
+                var totalLen: Double? = nil
                 let offsetStr = trimSvgWs(tpElem.attribute(forName: "startOffset")?.stringValue ?? "0")
                 if offsetStr.hasSuffix("%") {
                     startOffset = (parseSvgNumberStrict(String(offsetStr.dropLast())) ?? 0) / 100.0
@@ -4545,7 +4684,8 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     let alongU = absoluteLengthPx(offsetStr) ?? 0
                     if let rawPl = tpElem.attribute(forName: textPathPathLengthAttr)?.stringValue {
                         if let pl = parseSvgNumberStrict(trimSvgWs(rawPl)), pl.isFinite, pl > 0 {
-                            let all = pathLength(d)
+                            let all = textPathTotalLength(d)
+                            totalLen = all
                             if all > 0 {
                                 let off = alongU / pl
                                 if !off.isFinite { return nil }
@@ -4554,15 +4694,25 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                                 startOffset = 0
                             }
                         } else if let pl = parseSvgNumberStrict(trimSvgWs(rawPl)), pl.isFinite, pl < 0 {
-                            let along = toPt(alongU), all = pathLength(d)
+                            let along = toPt(alongU), all = textPathTotalLength(d)
+                            totalLen = all
                             startOffset = all > 0 ? along / all : 0
                         } else {
                             if alongU != 0 { return nil }
                             startOffset = 0
                         }
                     } else {
-                        let along = toPt(alongU), all = pathLength(d)
+                        let along = toPt(alongU), all = textPathTotalLength(d)
+                        totalLen = all
                         startOffset = all > 0 ? along / all : 0
+                    }
+                }
+                if let extraRaw = tpElem.attribute(forName: textPathExtraOffsetAttr)?.stringValue,
+                   let extraPx = parseSvgNumberStrict(trimSvgWs(extraRaw)),
+                   extraPx.isFinite, extraPx != 0 {
+                    let all = totalLen ?? textPathTotalLength(d)
+                    if all > 0 {
+                        startOffset += toPt(extraPx) / all
                     }
                 }
                 let tpAnchor = textAnchorFromAttr(elem.attribute(forName: "text-anchor")?.stringValue ?? "")

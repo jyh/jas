@@ -128,7 +128,28 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 363)
+    _each_twin(SPELLINGS_PATH, 380)
+
+
+def test_textpath_negative_startoffset_and_spoof_guard():
+    """Row 818: negative startOffset round-trips and spoofed _jas_tp_offset_px is ignored."""
+    from geometry.element import TextPath
+    from geometry.svg import document_to_svg, svg_to_document
+
+    neg_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="-10" font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>'
+    doc = svg_to_document(neg_svg)
+    tp = next(el for el in doc.layers[0].children if isinstance(el, TextPath))
+    assert abs(tp.start_offset - (-0.1)) < 1e-9
+    saved = document_to_svg(doc)
+    assert 'startOffset="-10%"' in saved, saved
+    doc2 = svg_to_document(saved)
+    tp2 = next(el for el in doc2.layers[0].children if isinstance(el, TextPath))
+    assert abs(tp2.start_offset - (-0.1)) < 1e-9
+
+    spoof_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40" _jas_tp_offset_px="50">HIL</textPath></text></svg>'
+    spoof_doc = svg_to_document(spoof_svg)
+    spoof_tp = next(el for el in spoof_doc.layers[0].children if isinstance(el, TextPath))
+    assert abs(spoof_tp.start_offset) < 1e-9
 
 
 def test_textpath_pathlength_boundary_cases():
