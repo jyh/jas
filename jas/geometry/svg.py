@@ -11283,8 +11283,14 @@ def _css_env_inherited_or_initial(parent_env, k: str, non_inheriting: frozenset[
 
 
 def _css_push_custom_env(parent_custom, own_resolved: dict[str, str | None] | None, non_inheriting: frozenset[str]):
+    """The layer an element hands its children: `(parent, own, depth, ends)`. `ends`
+    says that `own` holds a name that does not inherit. Such a name ends at the next
+    element, so one that says nothing itself still puts an empty layer over it."""
     if own_resolved is None:
-        return parent_custom
+        if parent_custom is None or not parent_custom[3]:
+            return parent_custom
+        own_resolved = {}
+    ends = not non_inheriting.isdisjoint(own_resolved)
     p_depth = parent_custom[2] if parent_custom is not None else -1
     if p_depth >= 31:
         flat: dict[str, str | None] = {}
@@ -11298,8 +11304,8 @@ def _css_push_custom_env(parent_custom, own_resolved: dict[str, str | None] | No
                 if ck not in non_inheriting:
                     flat[ck] = cv
         flat.update(own_resolved)
-        return (None, flat, 0)
-    return (parent_custom, own_resolved, p_depth + 1)
+        return (None, flat, 0, ends)
+    return (parent_custom, own_resolved, p_depth + 1, ends)
 
 
 class _CssDeclared:

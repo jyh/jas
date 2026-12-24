@@ -103,7 +103,7 @@ def _shown(store):
 def test_the_corpus_is_whole():
     assert len(CORPUS["cases"]) >= 12 and len(CORPUS["edits"]) >= 7
     assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 35
-    assert len(CORPUS["defaults"]) >= 16
+    assert len(CORPUS["defaults"]) >= 20
 
 
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])

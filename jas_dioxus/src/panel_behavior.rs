@@ -636,7 +636,7 @@ impl EffectHost for EngineHost {
             model.begin_txn();
         }
         let panel = StrokePanelState::from_store(store);
-        stroke_host::apply_stroke_panel_to_selection(model, &panel, key, None);
+        stroke_host::apply_stroke_panel_to_selection(model, &panel, key);
     }
 
     /// W2b-5: a write to a Properties field applies the value the store now

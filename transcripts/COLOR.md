@@ -303,14 +303,16 @@ function per port owns it (`color_util::panel_channels`,
 `panelChannels(rf:gf:bf:)`), gated by
 `test_fixtures/algorithms/color_convert.json`.
 
-**Read ONE tier, and are not converged — each banked in COLOR_TESTS.md
-rather than fixed:** Swift's NATIVE toolbar "C" / "/" mode buttons, which
-predate the ruling and write the tab tier by hand (which is why no
-user-level check can confirm the action-scope half in Swift yet); both
-ports' NATIVE None buttons, which clear the document tier only and so
-produce a "none" that every three-tier reader still sees as the app tier's
-colour. (The swap by the X key was a third until 2026-12-23, row 786: it is
-the action `swap_fill_stroke` everywhere now.)
+**Read ONE tier, and are not converged: none is known.** Three did, and each
+runs the action of the workspace now: the Mac toolbar's Color and None buttons
+(since 2026-11-30), the web's None buttons (its toolbar and its panels draw the
+`fill_stroke_widget` template), and the swap by the X key (since 2026-12-23).
+So a None clears the document tier and the app tier. The document tier can
+still be none beside an app tier with a colour: give one document None, then
+another document a colour, and go back to the first. An edit in the Stroke
+panel of the first starts from the document's own default, never from the app
+tier (STROKE.md; `test_fixtures/stroke_apply/panel_display.json`, the cases
+with `elsewhere`).
 
 **Read ONE tier in BOTH ports, symmetrically, so they are not parity
 breaks — but they are single-tier readers and the wave's premise says to

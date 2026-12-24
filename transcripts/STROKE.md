@@ -452,7 +452,9 @@ dashes away. So:
   reset, in a new document and in another tab, where the panel showed one
   stroke and the next line had another.) An edit gives an element without a stroke one, built on the first
   stroke in the selection or else on the default stroke; with neither, it
-  changes the panel alone. A range that says it has no stroke keeps none.
+  changes the panel alone. The default stroke is the open document's: a stroke
+  that another document has in hand is no default here (until 2026-12-23 the
+  web app took it for one). A range that says it has no stroke keeps none.
 - **Every commit counts**, one of the value that the panel's global holds
   already too: the element may have another.
 - **The anchors are no part of the pattern.** A press of an anchors button

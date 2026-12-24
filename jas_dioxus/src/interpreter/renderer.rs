@@ -12703,6 +12703,8 @@ mod tests {
                 self.0.tabs[0].model.default_stroke = stroke;
             }
             fn default(&self) -> Option<Stroke> { self.0.tabs[0].model.default_stroke }
+            fn set_elsewhere(&mut self, stroke: Option<Stroke>) { self.0.app_default_stroke = stroke; }
+            fn elsewhere(&self) -> Option<Stroke> { self.0.app_default_stroke }
             fn undo(&mut self) { self.0.tabs[0].model.undo(); }
             fn redo(&mut self) { self.0.tabs[0].model.redo(); }
         }

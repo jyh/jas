@@ -9534,7 +9534,7 @@ pub(crate) mod tests {
             let mut model = line_with(base);
             model.default_stroke = fallback;
             let before = crate::geometry::test_json::document_to_test_json(model.document());
-            let wrote = apply_stroke_panel_to_selection(&mut model, &sp, edited, None);
+            let wrote = apply_stroke_panel_to_selection(&mut model, &sp, edited);
             if vec["expected"].is_null() {
                 assert_eq!(wrote, None, "stroke_apply '{name}': '{edited}' must write nothing");
                 assert_eq!(crate::geometry::test_json::document_to_test_json(model.document()),

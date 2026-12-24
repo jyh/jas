@@ -11314,6 +11314,8 @@ struct CustomEnv {
     parent: Option<std::rc::Rc<CustomEnv>>,
     own: HashMap<String, Option<std::rc::Rc<str>>>,
     depth: usize,
+    /// `own` holds a name that does not inherit.
+    ends: bool,
 }
 
 struct PropLookup<'a> {
@@ -11405,12 +11407,19 @@ fn css_iacvt_value(prop: &str) -> String {
     "unset".to_string()
 }
 
+/// The layer an element hands its children. A name that does not inherit ends at the
+/// next element, so one that says nothing itself still puts an empty layer over it.
 fn css_push_custom_env(
     parent_custom: &Option<std::rc::Rc<CustomEnv>>,
     own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>>,
     props: &PropLookup<'_>,
 ) -> Option<std::rc::Rc<CustomEnv>> {
-    let Some(own) = own_resolved else { return parent_custom.clone(); };
+    let own = match own_resolved {
+        Some(own) => own,
+        None if parent_custom.as_ref().is_some_and(|p| p.ends) => HashMap::new(),
+        None => return parent_custom.clone(),
+    };
+    let ends = own.keys().any(|k| props.non_inheriting.contains(k.as_str()));
     let p_depth = parent_custom.as_ref().map_or(0, |p| p.depth + 1);
     if p_depth >= 32 {
         let mut chain: Vec<&CustomEnv> = Vec::new();
@@ -11428,9 +11437,9 @@ fn css_push_custom_env(
             }
         }
         flat.extend(own);
-        Some(std::rc::Rc::new(CustomEnv { parent: None, own: flat, depth: 0 }))
+        Some(std::rc::Rc::new(CustomEnv { parent: None, own: flat, depth: 0, ends }))
     } else {
-        Some(std::rc::Rc::new(CustomEnv { parent: parent_custom.clone(), own, depth: p_depth }))
+        Some(std::rc::Rc::new(CustomEnv { parent: parent_custom.clone(), own, depth: p_depth, ends }))
     }
 }
 

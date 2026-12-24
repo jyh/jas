@@ -22,6 +22,22 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — A CSS custom property that does not inherit (every app)
+
+**Affects:** How an SVG file is opened that registers a custom property with `@property` and `inherits: false`.
+
+**What changed.** Such a property ends at the next element. A group that said nothing itself passed it on all the same, so that a shape in it with `--x: inherit` took the colour of a group further out. The shape now takes the property's initial value, as in Chrome. The same goes for a `use` that says nothing, and for a group in what it draws.
+
+**Pinned by:** `a_name_that_does_not_inherit_ends_at_a_silent_group`, `…_at_a_silent_use` and `…_deep_down` of `test_fixtures/svg_css/css_cascade.json`, read by Python, Rust (the web app and the engine of the Windows app) and Swift.
+
+## 2026-12-23 — The Stroke panel never takes the stroke of another drawing (web app)
+
+**Affects:** What the next shape is drawn with in the web app, with two drawings open. A saved drawing opens as it did.
+
+**What changed.** With no stroke chosen in one drawing (None) and a 7 pt stroke in another, one edit in the Stroke panel of the first gave its next rectangle the other drawing's 7 pt stroke. The edit now changes the panel alone, and the next rectangle has no stroke, as in the Mac app.
+
+**Pinned by:** the `without_a_default_…` cases of `test_fixtures/stroke_apply/panel_display.json`, read by Python, Rust (the web app and the engine of the Windows app) and Swift.
+
 ## 2026-12-23 — Three rare forms of CSS in an SVG file (every app)
 
 **Affects:** How an SVG file is opened that uses `transform-box`, `text-decoration-line` or a word like `inherit` in one of the forms below.

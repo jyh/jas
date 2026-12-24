@@ -492,9 +492,11 @@ pub fn stroke_with_group(
 /// first selected element's stroke, else the default. A key that owns no group
 /// writes nothing.
 ///
-/// `app_default` is the web app's app-wide default stroke, consulted after the
-/// model's own. The engine has none and passes `None`. The return value is the
-/// new default when one was written, which the web app stores back as its
+/// The default is the open document's, the one the panel shows and the next line
+/// takes. The web app's app-wide default is not asked: it can be the stroke of
+/// another document, where this one was given None (row 804). With no selected
+/// stroke and no default the panel alone changes (STROKE.md). The return value
+/// is the new default when one was written, which the web app stores back as its
 /// app-wide default; `model.default_stroke` is written here.
 ///
 /// Why field-scoped: this used to rebuild the whole Stroke from panel state on
@@ -512,7 +514,6 @@ pub fn apply_stroke_panel_to_selection(
     model: &mut Model,
     sp: &StrokePanelState,
     edited: &str,
-    app_default: Option<Stroke>,
 ) -> Option<Stroke> {
     let group = StrokeEditGroup::from_field(edited)?;
     let sel_stroke = {
@@ -528,7 +529,7 @@ pub fn apply_stroke_panel_to_selection(
                     .next()
             })
     };
-    let default_stroke = model.default_stroke.or(app_default);
+    let default_stroke = model.default_stroke;
     // Nothing to build on: no selected stroke and no default.
     let fallback = sel_stroke.or(default_stroke)?;
     // The weight input's committed value, read ONLY for a weight edit. It
@@ -610,6 +611,10 @@ pub(crate) mod display_corpus {
         /// The app's default stroke; none, as after a pick of the None swatch.
         fn set_default(&mut self, stroke: Option<Stroke>);
         fn default(&self) -> Option<Stroke>;
+        /// The default stroke held for the other documents, where it is not
+        /// this one's; none in an app that holds no such.
+        fn set_elsewhere(&mut self, _stroke: Option<Stroke>) {}
+        fn elsewhere(&self) -> Option<Stroke> { None }
         fn undo(&mut self);
         fn redo(&mut self);
     }
@@ -867,13 +872,17 @@ pub(crate) mod display_corpus {
                     .then(|| format!("{name}: the global of {f} is {global}, the panel's own {held}"))
             }));
         }
-        for c in part("defaults", 16) {
+        for c in part("defaults", 20) {
             let name = c["name"].as_str().unwrap();
             let mut elements: Vec<Element> = c["strokes"].as_array().unwrap().iter().map(element_of).collect();
             let count = elements.len();
             elements.extend(first().iter().map(element_of));
             let mut p = P::open(&over(own, &c["own"]), doc_with(elements));
             p.set_default(if c["default"].is_null() { None } else { stroke_of(&c["default"]) });
+            if !c["elsewhere"].is_null() {
+                p.set_elsewhere(stroke_of(&c["elsewhere"]));
+            }
+            let elsewhere = p.elsewhere();
             p.select(&[count]);
             p.select(&[count + 1]);
             p.select(&c["select"].as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect::<Vec<_>>());
@@ -898,6 +907,9 @@ pub(crate) mod display_corpus {
             }
             if p.default() != stroke_of(&c["default_after"]) {
                 bad.push(format!("{name}: the default is {:?}, not {}", p.default(), c["default_after"]));
+            }
+            if !c["elsewhere"].is_null() && p.elsewhere() != elsewhere {
+                bad.push(format!("{name}: the other documents' default is {:?}, not {elsewhere:?}", p.elsewhere()));
             }
             let then = over(own, &c["then"]);
             bad.extend(differs(&p, &then, &format!("{name}, after it")));
@@ -1139,7 +1151,7 @@ mod tests {
         let mut model = Model::new(doc, None);
         let mut sp = StrokePanelState::default();
         sp.cap = "square".into();
-        apply_stroke_panel_to_selection(&mut model, &sp, "cap", None);
+        apply_stroke_panel_to_selection(&mut model, &sp, "cap");
         let Element::Text(after) = model.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
         assert_eq!(after.stroke.unwrap().linecap, LineCap::Square);
         let Some(TspanStroke::Paint(sb_after)) = after.tspans[1].stroke else { panic!() };
