@@ -22,7 +22,7 @@ from geometry.element import (
     GeneratedElem, TransformedElem,
     SmoothCurveTo,
     SmoothQuadTo, SpreadMethod, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
-    FillRule, Visibility, with_fill_gradient, with_mask, with_stroke_gradient,
+    FillRule, Visibility, _first_stop, with_fill_gradient, with_mask, with_stroke_gradient,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.path_ops import plain_segments
@@ -2988,6 +2988,12 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
                 kind, payload, _ = res
                 if kind == "gradient":
                     elem = with_fill_gradient(elem, payload)
+                    # The fade of a fill lives on the Fill, which a gradient without
+                    # a fallback colour does not have: it gets the solid under a
+                    # gradient, the colour of the first stop (GRADIENT.md, Demotion).
+                    opacity = _safe_float(node.get("fill-opacity"), 1.0)
+                    if elem.fill is None and opacity < 1.0 and (first := _first_stop(payload)) is not None:
+                        elem = dataclasses.replace(elem, fill=Fill(first, opacity))
                 elif kind == "solid" and payload is not None:
                     c, stop_alpha = payload
                     opacity = _safe_float(node.get("fill-opacity"), 1.0) * stop_alpha

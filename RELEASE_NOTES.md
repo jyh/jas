@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A gradient fill keeps its own opacity (every app)
+
+**Affects:** an SVG from another program where a shape is filled by a gradient, has a `fill-opacity`, and names no colour after the gradient (`fill="url(#g)" fill-opacity="0.5"`).
+
+**What changed.** Such a shape was painted at full strength, and its opacity was lost when the file was saved. Now it is as faint as the file says, and stays so. A drawing already saved by this application is not changed: open the first file again to get the fade back.
+
+**Pinned by** `faded_fill_without_a_fallback_colour` and its neighbours in `test_fixtures/svg_gradients/stop_offsets_and_cut_color.json`, and by `gradient_without_a_fallback_colour` in `test_fixtures/paint/opacity.json`. The rule is in `transcripts/GRADIENT.md`, SVG attribute mapping.
+
 ## 2026-12-24 — A brush runs over each piece of a path (every app)
 
 **Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a brush.

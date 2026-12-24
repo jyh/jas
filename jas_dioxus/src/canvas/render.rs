@@ -4206,7 +4206,7 @@ mod laid_out_runs_pixel_tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "paint/opacity.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 29, "the corpus shrank");
+        assert!(cases.len() >= 30, "the corpus shrank");
         let mut wrong = vec![];
         for c in cases {
             let doc = crate::geometry::svg::svg_to_document(&format!(
