@@ -209,6 +209,216 @@
         ],
         "caret": {"x": 12.0, "y": 0.0, "angle": 0.0}
       }
+    },
+    {
+      "name": "two_pieces_no_letter_on_the_jump",
+      "path": [{"cmd": "M", "x": 15.0, "y": 30.0}, {"cmd": "L", "x": 60.0, "y": 30.0}, {"cmd": "M", "x": 15.0, "y": 80.0}, {"cmd": "L", "x": 60.0, "y": 80.0}],
+      "content": "abc",
+      "start_offset": 0.4,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 90.0,
+        "char_count": 3,
+        "glyphs": [
+          {"idx": 0, "cx": 56.0, "cy": 30.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 21.0, "cy": 80.0, "angle": 0.0, "overflow": false},
+          {"idx": 2, "cx": 31.0, "cy": 80.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 51.0, "y": 30.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_move_before_the_first_piece",
+      "path": [{"cmd": "M", "x": 200.0, "y": 5.0}, {"cmd": "M", "x": 15.0, "y": 40.0}, {"cmd": "L", "x": 105.0, "y": 40.0}],
+      "content": "ab",
+      "start_offset": 0.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 90.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 20.0, "cy": 40.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 30.0, "cy": 40.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 15.0, "y": 40.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_move_after_the_last_piece",
+      "path": [{"cmd": "M", "x": 15.0, "y": 40.0}, {"cmd": "L", "x": 105.0, "y": 40.0}, {"cmd": "M", "x": 20.0, "y": 100.0}],
+      "content": "ab",
+      "start_offset": 0.9,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 90.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 101.0, "cy": 40.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 105.0, "cy": 40.0, "angle": 0.0, "overflow": true}
+        ],
+        "caret": {"x": 96.0, "y": 40.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_closed_piece_then_another",
+      "path": [{"cmd": "M", "x": 10.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 40.0}, {"cmd": "Z"}, {"cmd": "M", "x": 60.0, "y": 60.0}, {"cmd": "L", "x": 90.0, "y": 60.0}],
+      "content": "ab",
+      "start_offset": 0.75,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 132.42640687119285,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 61.89339828220179, "cy": 60.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 71.89339828220179, "cy": 60.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 56.89339828220179, "y": 60.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_middle_at_the_end_of_a_piece_stays_on_it",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 50.0, "y": 0.0}, {"cmd": "M", "x": 0.0, "y": 50.0}, {"cmd": "L", "x": 0.0, "y": 100.0}],
+      "content": "ab",
+      "start_offset": 0.45,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 100.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 50.0, "cy": 0.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 0.0, "cy": 60.0, "angle": 1.5707963267948966, "overflow": false}
+        ],
+        "caret": {"x": 45.0, "y": 0.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_part_of_no_length_turns_nothing",
+      "path": [{"cmd": "M", "x": 15.0, "y": 30.0}, {"cmd": "L", "x": 15.0, "y": 30.0}, {"cmd": "L", "x": 15.0, "y": 80.0}],
+      "content": "a",
+      "start_offset": -0.1,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 50.0,
+        "char_count": 1,
+        "glyphs": [
+          {"idx": 0, "cx": 15.0, "cy": 30.0, "angle": 1.5707963267948966, "overflow": false}
+        ],
+        "caret": {"x": 15.0, "y": 25.0, "angle": 1.5707963267948966}
+      }
+    },
+    {
+      "name": "letters_on_a_curve_turn_with_the_curve",
+      "path": [{"cmd": "M", "x": 10.0, "y": 80.0}, {"cmd": "C", "x1": 40.0, "y1": 10.0, "x2": 100.0, "y2": 10.0, "x": 130.0, "y": 80.0}],
+      "content": "abcdefg",
+      "start_offset": 0.1,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 168.63351875866368,
+        "char_count": 7,
+        "glyphs": [
+          {"idx": 0, "cx": 20.14768265050952, "cy": 60.658048176422724, "angle": -1.0022784305588892, "overflow": false},
+          {"idx": 1, "cx": 25.93301422508939, "cy": 52.50628338314185, "angle": -0.90566633948132, "overflow": false},
+          {"idx": 2, "cx": 32.56003773028173, "cy": 45.02938312445375, "angle": -0.7897183195824179, "overflow": false},
+          {"idx": 3, "cx": 40.07551884077523, "cy": 38.456404207761146, "angle": -0.649361125626862, "overflow": false},
+          {"idx": 4, "cx": 48.47376383344966, "cy": 33.06460686165662, "angle": -0.4799905019662878, "overflow": false},
+          {"idx": 5, "cx": 57.71810790253161, "cy": 29.327656596269165, "angle": -0.2799957952236982, "overflow": false},
+          {"idx": 6, "cx": 67.55399616666239, "cy": 27.690456360771563, "angle": -0.056439831247632105, "overflow": false}
+        ],
+        "caret": {"x": 17.455764291007995, "y": 64.87154738085823, "angle": -1.0022784305588892}
+      }
+    },
+    {
+      "name": "a_curve_with_one_handle_beside_a_line",
+      "path": [{"cmd": "M", "x": 0.0, "y": 50.0}, {"cmd": "Q", "x1": 40.0, "y1": 0.0, "x": 80.0, "y": 50.0}, {"cmd": "L", "x": 120.0, "y": 50.0}],
+      "content": "abcdef",
+      "start_offset": 0.3,
+      "font_size": 16.0,
+      "char_width": 9.0,
+      "expected": {
+        "total_length": 137.52167581129163,
+        "char_count": 6,
+        "glyphs": [
+          {"idx": 0, "cx": 37.00151554468126, "cy": 25.187405278457422, "angle": -0.09342983281084348, "overflow": false},
+          {"idx": 1, "cx": 45.95381225860806, "cy": 25.61633979848901, "angle": 0.18395323935663943, "overflow": false},
+          {"idx": 2, "cx": 54.49871940693245, "cy": 28.343189740532946, "angle": 0.42541643534884593, "overflow": false},
+          {"idx": 3, "cx": 62.284193875525844, "cy": 32.82038328942402, "angle": 0.6082930130165684, "overflow": false},
+          {"idx": 4, "cx": 69.2868561506336, "cy": 38.45642764121899, "angle": 0.7411574615943507, "overflow": false},
+          {"idx": 5, "cx": 75.61941568475572, "cy": 44.84562916505295, "angle": 0.8388734110119341, "overflow": false}
+        ],
+        "caret": {"x": 32.521141812487926, "y": 25.607228121894927, "angle": -0.09342983281084348}
+      }
+    },
+    {
+      "name": "past_both_ends_of_a_curve_that_stands_still_there",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "C", "x1": 0.0, "y1": 0.0, "x2": 0.0, "y2": 100.0, "x": 0.0, "y": 100.0}],
+      "content": "abc",
+      "start_offset": -0.5,
+      "font_size": 16.0,
+      "char_width": 70.0,
+      "expected": {
+        "total_length": 100.0,
+        "char_count": 3,
+        "glyphs": [
+          {"idx": 0, "cx": 0.0, "cy": 0.0, "angle": 1.5707963267948966, "overflow": true},
+          {"idx": 1, "cx": 0.0, "cy": 55.0, "angle": 1.5707963267948966, "overflow": false},
+          {"idx": 2, "cx": 0.0, "cy": 100.0, "angle": 1.5707963267948966, "overflow": true}
+        ],
+        "caret": {"x": -2.1431318985078682e-15, "y": -35.0, "angle": 1.5707963267948966}
+      }
+    },
+    {
+      "name": "a_path_that_draws_nothing_has_no_letter",
+      "path": [{"cmd": "M", "x": 5.0, "y": 5.0}, {"cmd": "M", "x": 9.0, "y": 9.0}],
+      "content": "ab",
+      "start_offset": 0.0,
+      "font_size": 16.0,
+      "char_width": 8.0,
+      "expected": {
+        "total_length": 0.0,
+        "char_count": 2,
+        "glyphs": [],
+        "caret": null
+      }
+    },
+    {
+      "name": "a_path_of_half_a_point_has_a_letter_of_less",
+      "path": [{"cmd": "M", "x": 5.0, "y": 5.0}, {"cmd": "L", "x": 5.5, "y": 5.0}],
+      "content": "a",
+      "start_offset": 0.0,
+      "font_size": 1.0,
+      "char_width": 0.75,
+      "expected": {
+        "total_length": 0.5,
+        "char_count": 1,
+        "glyphs": [
+          {"idx": 0, "cx": 5.375, "cy": 5.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 5.0, "y": 5.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_curve_right_after_a_close_begins_where_its_piece_began",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 30.0, "y": 0.0}, {"cmd": "L", "x": 30.0, "y": 40.0}, {"cmd": "Z"}, {"cmd": "Q", "x1": 0.0, "y1": -20.0, "x": 0.0, "y": -40.0}, {"cmd": "Z"}, {"cmd": "C", "x1": 10.0, "y1": 0.0, "x2": 20.0, "y2": 0.0, "x": 30.0, "y": 0.0}],
+      "content": "ab",
+      "start_offset": 0.3695652173913043,
+      "font_size": 100.0,
+      "char_width": 80.0,
+      "expected": {
+        "total_length": 230.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 0.0, "cy": -5.0, "angle": -1.5707963267948966, "overflow": false},
+          {"idx": 1, "cx": 5.0, "cy": 0.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 0.0, "y": 35.0, "angle": -1.5707963267948966}
+      }
     }
 ]
 }

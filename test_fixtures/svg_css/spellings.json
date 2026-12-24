@@ -102,6 +102,16 @@
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 120\"><text><textPath path=\"M0 0 C0 100 100 100 100 0\" startOffset=\"50%\">hi</textPath></text></svg>"
     },
     {
+      "name": "a_length_along_a_path_of_two_pieces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 120\"><defs><path id=\"p\" d=\"M15 30H60M15 80H60\"/></defs><text><textPath href=\"#p\" startOffset=\"67.5\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 120\"><text><textPath path=\"M15 30H60M15 80H60\" startOffset=\"75%\">hi</textPath></text></svg>"
+    },
+    {
+      "name": "a_length_along_a_path_with_moves_that_draw_nothing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 120\"><text><textPath path=\"M5 5M10 50H110M7 7\" startOffset=\"25\">hi</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 120\"><text><textPath path=\"M5 5M10 50H110M7 7\" startOffset=\"25%\">hi</textPath></text></svg>"
+    },
+    {
       "name": "textpath_start_offset_unreadable",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><text><textPath path=\"M10 50 L110 50\" startOffset=\"x\">hi</textPath></text></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\"><text><textPath path=\"M10 50 L110 50\" startOffset=\"0%\">hi</textPath></text></svg>"

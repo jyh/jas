@@ -1866,13 +1866,18 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
         if cut.is_some() { StrokeStyle { cap: super::LineCap::Butt, ..style } } else { style }
     };
     if !look.widths.is_empty() {
-        use crate::algorithms::offset_path::{flatten_outline, variable_width_outline_line, variable_width_outline_path, CAP_ARC_STEPS};
+        use crate::algorithms::offset_path::{flatten_outline, variable_width_outline_line, variable_width_outlines, CAP_ARC_STEPS};
         let cap = style(0.0).cap;
-        let outline = match *drawn {
-            [PathCommand::MoveTo { x: x1, y: y1 }, PathCommand::LineTo { x: x2, y: y2 }] => variable_width_outline_line(x1, y1, x2, y2, look.widths, cap),
-            _ => variable_width_outline_path(drawn, look.widths, cap),
+        let outlines = match *drawn {
+            [PathCommand::MoveTo { x: x1, y: y1 }, PathCommand::LineTo { x: x2, y: y2 }] => vec![variable_width_outline_line(x1, y1, x2, y2, look.widths, cap)],
+            _ => variable_width_outlines(drawn, look.widths, cap),
         };
-        fill_polygon(p, &flatten_outline(&outline, CAP_ARC_STEPS), &look.brush, alpha);
+        // One fill for all the pieces: a faded stroke is no darker where two cross.
+        let polygons = outlines.iter().map(|o| flatten_outline(o, CAP_ARC_STEPS)).filter(|points| points.len() > 2);
+        let area: Vec<PathCommand> = polygons.flat_map(|points| poly_path(&points, true)).collect();
+        if !area.is_empty() {
+            p.fill_path(&area, FillRule::NonZero, &look.brush, alpha);
+        }
     } else {
         let dashes;
         let lines = if has_aligned_dashes(s) {

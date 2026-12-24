@@ -12,7 +12,9 @@ typical use cases (rectangles, polygons, hand-drawn polylines).
 
 from __future__ import annotations
 
+import json
 import math
+import pathlib
 
 import pytest
 
@@ -313,7 +315,7 @@ class TestLeadingClose:
         """A leading Z is a no-op, not a poison pill: the subpath that
         follows it still dashes normally.
 
-        _split_at_moveto puts the bare Z in its own anchor-less subpath
+        path_pieces puts the bare Z in an anchor-less piece of its own
         ahead of the real one, so before the guard this raised IndexError
         and the real subpath's dashes were never reached. The assertion is
         deliberately equality against the same path WITHOUT the leading Z:
@@ -338,3 +340,33 @@ class TestLeadingClose:
         out = expand_dashed_stroke((Z(), M(0, 0), L(20, 0)),
                                    dash_array=(4.0, 2.0), align_anchors=align)
         assert len(out) == 4
+
+
+# ── The shared family ─────────────────────────────────────────────
+
+
+FAMILY = json.loads((pathlib.Path(__file__).resolve().parents[2]
+                     / "test_fixtures/algorithms/dash_renderer.json").read_text(encoding="utf-8"))["vectors"]
+# The reference walks lines alone, and a vector without a golden only compares the apps.
+OF_LINES = [v for v in FAMILY
+            if "expected" in v and all(c["cmd"] in ("M", "L", "Z") for c in v["element"]["d"])]
+
+
+def _tuples(commands: list) -> list[tuple]:
+    return [(c["cmd"], c["x"], c["y"]) if "x" in c else (c["cmd"],) for c in commands]
+
+
+def test_the_shared_family_has_lines_to_ask():
+    assert len(OF_LINES) >= 15
+
+
+@pytest.mark.parametrize("vector", OF_LINES, ids=lambda v: v["name"])
+def test_the_shared_family(vector):
+    """The vectors that Rust and Swift are asked in cross_language_algorithms.py."""
+    got = expand_dashed_stroke(_tuples(vector["element"]["d"]), tuple(vector["dash_array"]),
+                               align_anchors=vector["align_anchors"])
+    want = [_tuples(piece) for piece in vector["expected"]["subpaths"]]
+    assert [[c[0] for c in dash] for dash in got] == [[c[0] for c in dash] for dash in want]
+    for dash, wanted in zip(got, want):
+        for command, right in zip(dash, wanted):
+            assert command[1:] == pytest.approx(right[1:], abs=1e-9)

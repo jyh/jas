@@ -32,7 +32,7 @@ public enum DashRenderer {
         guard !path.isEmpty else { return [] }
         // S-4: a LEADING closePath establishes no anchor and draws nothing,
         // so it must not reach either branch below. The dashed branch
-        // already ignores it — `splitAtMoveTo` gives it its own subpath and
+        // already ignores it — `pathPieces` gives it its own subpath and
         // `buildSegments` finds no segment there — but the undashed fast
         // path did not, and the two branches have to answer alike. Measured,
         // in BOTH ports identically (so no port-vs-port comparison could see
@@ -57,7 +57,7 @@ public enum DashRenderer {
         let pattern: [Double] = (dashArray.count % 2 == 1)
             ? dashArray + dashArray
             : dashArray
-        let subpaths = splitAtMoveTo(path)
+        let subpaths = pathPieces(path)
         var result: [[PathCommand]] = []
         for sp in subpaths {
             // No drawable segment (a bare moveTo, or the S-4 bare
@@ -75,21 +75,6 @@ public enum DashRenderer {
     }
 
     // MARK: - Path utilities
-
-    private static func splitAtMoveTo(_ path: [PathCommand]) -> [[PathCommand]] {
-        var subs: [[PathCommand]] = []
-        var cur: [PathCommand] = []
-        for cmd in path {
-            if case .moveTo = cmd {
-                if !cur.isEmpty { subs.append(cur) }
-                cur = [cmd]
-            } else {
-                cur.append(cmd)
-            }
-        }
-        if !cur.isEmpty { subs.append(cur) }
-        return subs
-    }
 
     private static func isClosed(_ subpath: [PathCommand]) -> Bool {
         for cmd in subpath {

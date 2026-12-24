@@ -36,7 +36,8 @@ two modes for any given stroke:
   source tool.
 
 - **Align to anchors** (`dash_align_anchors = true`). For each
-  subpath, alignment points are:
+  subpath (a move begins one, and so does whatever is drawn right after a
+  close, at the point where the closed one began), alignment points are:
   - **Open subpath**: { first endpoint, every interior anchor, last endpoint }
   - **Closed subpath**: { every anchor }
 
@@ -132,6 +133,8 @@ EI / IE — dash, gap, ..., gap, dash, gap, half-dash  (or symmetric)
    m = max(1, round((L - 0.5*d) / P))
    s = L / (m*P + 0.5*d)
 ```
+
+`round` takes the nearest whole number, and of two as near the greater.
 
 The `0.5*d` term reflects that the half-dash absorbed at an interior
 boundary is half a *dash* (not half a period). The earlier draft of

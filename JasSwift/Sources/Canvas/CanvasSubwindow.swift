@@ -849,18 +849,21 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
     // The head covers the end of the line, which is cut square under it.
     let cap = cut == nil ? stroke.linecap : .butt
     if !shape.widths.isEmpty {
-        let outline: StrokeOutline
+        let outlines: [StrokeOutline]
         if drawn.count == 2, case .moveTo(let x1, let y1) = drawn[0], case .lineTo(let x2, let y2) = drawn[1] {
-            outline = variableWidthOutlineLine(x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, linecap: cap)
+            outlines = [variableWidthOutlineLine(x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, linecap: cap)]
         } else {
-            outline = variableWidthOutlinePath(drawn, widthPoints: shape.widths, linecap: cap)
+            outlines = variableWidthOutlines(drawn, widthPoints: shape.widths, linecap: cap)
         }
-        let poly = flattenOutline(outline, arcSteps: capArcSteps)
-        if !poly.isEmpty {
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: poly[0].x, y: poly[0].y))
-            for p in poly.dropFirst() { path.addLine(to: CGPoint(x: p.x, y: p.y)) }
+        // One fill for all the pieces: a faded stroke is no darker where two cross.
+        let path = CGMutablePath()
+        for outline in outlines {
+            let poly = flattenOutline(outline, arcSteps: capArcSteps)
+            guard !poly.isEmpty else { continue }
+            path.addLines(between: poly.map { CGPoint(x: $0.x, y: $0.y) })
             path.closeSubpath()
+        }
+        if !path.isEmpty {
             ctx.addPath(path)
             if let gradient {
                 fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
@@ -2506,8 +2509,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // shift, a scale, a turn of its own) is not drawn. Mirrors Rust `along_path`.
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
-        let points = flattenPathCommands(v.d), color = letterColor(v.fill)
-        let total = zip(points, points.dropFirst()).reduce(0.0) { $0 + hypot($1.1.0 - $1.0.0, $1.1.1 - $1.0.1) }
+        let walk = PathWalk(v.d), total = walk.total, color = letterColor(v.fill)
         guard total > 0 else { break }
         let spacing = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: v.fontSize)
         ctx.saveGState()
@@ -2578,13 +2580,13 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             let effStroke = t.effectiveStroke(v.stroke)
             let decoFill = t.textDecoration != nil ? effFill : v.fill
             let decoStroke = t.textDecoration != nil ? effStroke : v.stroke
-            let middle = (at + width / 2) / total
-            if middle > 1 { break letters }
+            let middle = at + width / 2
+            guard middle <= total else { break letters }
             if middle >= 0 {
-                let (x, y) = pathPointAtOffset(v.d, t: middle), (x2, y2) = pathPointAtOffset(v.d, t: min((at + width) / total, 1))
+                let (x, y, angle) = walk.at(middle)
                 ctx.saveGState()
                 ctx.translateBy(x: x, y: y)
-                ctx.rotate(by: atan2(y2 - y, x2 - x))
+                ctx.rotate(by: angle)
                 for l in lines where l.below > 0 {
                     drawTextDecoration(ctx, rect: CGRect(x: -width / 2, y: l.below - l.thick / 2, width: width + sp, height: l.thick), fill: decoFill, stroke: decoStroke)
                 }

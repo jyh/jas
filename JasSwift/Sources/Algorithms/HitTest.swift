@@ -225,11 +225,7 @@ public func segmentsOfElementWith(_ elem: Element,
         segs.append((last.0, last.1, first.0, first.1))
         return segs
     case .path(let v):
-        let pts = flattenPathCommands(v.d)
-        guard pts.count >= 2 else { return [] }
-        return (0..<pts.count-1).map { i in
-            (pts[i].0, pts[i].1, pts[i+1].0, pts[i+1].1)
-        }
+        return PathWalk(v.d).segments
     case .live(let v):
         switch v {
         // Unreachable from `segmentsOfElementWith`: `resolvedRings` takes all

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from collections.abc import Callable
 
 from algorithms.text_layout import grapheme_end_indices, letter_widths, shaped_spacing_after_runs
-from geometry.element import flatten_path_commands, _arc_lengths
+from geometry.element import PathWalk
 
 
 @dataclass
@@ -86,13 +86,12 @@ class PathTextLayout:
 def layout_path_text(d: tuple, content: str, start_offset: float,
                      font_size: float, measure: Callable[[str], float],
                      spacing: float = 0.0) -> PathTextLayout:
-    pts = flatten_path_commands(d)
-    lengths = _arc_lengths(pts) if pts else [0.0]
-    total = lengths[-1] if lengths else 0.0
+    walk = PathWalk(d)
+    total = walk.total
     glyphs: list[PathGlyph] = []
     n = len(content)
     c_ends = [e + 1 for e in grapheme_end_indices(content)]
-    if total <= 0.0 or not pts:
+    if total <= 0.0:
         return PathTextLayout(glyphs=glyphs, total_length=total,
                               font_size=font_size, char_count=n, cluster_ends=c_ends)
     start_arc = start_offset * total
@@ -103,30 +102,9 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
         # no part of it (SVG 2, text on a path; TYPE_TOOL.md).
         center_arc = cur_arc + cw / 2.0
         overflow = center_arc < 0.0 or center_arc > total
-        cx, cy, angle = _sample_at_arc(pts, lengths, min(center_arc, total))
+        cx, cy, angle = walk.at(center_arc)
         glyphs.append(PathGlyph(idx=i, offset=cur_arc, width=cw,
                                 cx=cx, cy=cy, angle=angle, overflow=overflow, after=sp))
         cur_arc += cw + sp
     return PathTextLayout(glyphs=glyphs, total_length=total,
                           font_size=font_size, char_count=n, cluster_ends=c_ends)
-
-
-def _sample_at_arc(pts, lengths, arc):
-    if len(pts) < 2:
-        p = pts[0] if pts else (0.0, 0.0)
-        return (p[0], p[1], 0.0)
-    arc = max(0.0, arc)
-    for i in range(1, len(lengths)):
-        if lengths[i] >= arc:
-            seg = lengths[i] - lengths[i - 1]
-            t = (arc - lengths[i - 1]) / seg if seg > 0 else 0.0
-            ax, ay = pts[i - 1]
-            bx, by = pts[i]
-            x = ax + t * (bx - ax)
-            y = ay + t * (by - ay)
-            angle = math.atan2(by - ay, bx - ax)
-            return (x, y, angle)
-    last = len(pts) - 1
-    ax, ay = pts[last - 1]
-    bx, by = pts[last]
-    return (bx, by, math.atan2(by - ay, bx - ax))
