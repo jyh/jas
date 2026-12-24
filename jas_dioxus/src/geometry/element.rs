@@ -1499,6 +1499,15 @@ impl TextPathElem {
         }
     }
 
+    /// Starting arc length along a path of length `total` for text of total
+    /// `advance`: `start_offset * total + anchor_shift(advance)`. Shared by
+    /// the painter (`text_runs::along_path`) and the Type on Path layout
+    /// (`path_text_layout::layout_path_element`). May be negative when a
+    /// centred or end-anchored line begins before the path.
+    pub fn start_arc(&self, total: f64, advance: f64) -> f64 {
+        self.start_offset * total + self.anchor_shift(advance)
+    }
+
     pub fn from_string(
         d: Vec<PathCommand>,
         content: impl Into<String>,

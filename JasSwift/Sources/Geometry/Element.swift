@@ -4493,6 +4493,15 @@ public struct TextPath: Equatable {
         }
     }
 
+    /// Starting arc length along a path of length `total` for text of total
+    /// `advance`: `startOffset * total + anchorShift(advance)`. Shared by the
+    /// painter (`CanvasSubwindow`) and the Type on Path layout (`PathTextLayout`).
+    /// May be negative when a centred or end-anchored line begins before the path.
+    /// Mirrors Rust `TextPathElem::start_arc`.
+    public func startArc(total: Double, advance: Double) -> Double {
+        startOffset * total + anchorShift(advance)
+    }
+
     public var bounds: BBox {
         return inflateBounds(pathBounds(d), stroke)
     }

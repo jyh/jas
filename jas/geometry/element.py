@@ -1517,6 +1517,14 @@ class TextPath(Element):
             return -advance
         return 0.0
 
+    def start_arc(self, total: float, advance: float) -> float:
+        """Starting arc length along a path of length `total` for text of total
+        `advance`: `start_offset * total + anchor_shift(advance)`. May be
+        negative when a centred or end-anchored line begins before the path.
+        Mirrors Rust `TextPathElem::start_arc`.
+        """
+        return self.start_offset * total + self.anchor_shift(advance)
+
     def bounds(self) -> tuple[float, float, float, float]:
         # Approximate from path bounds
         return _inflate_bounds(_path_bounds(self.d), self.stroke)

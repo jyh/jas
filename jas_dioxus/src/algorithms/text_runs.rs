@@ -196,7 +196,7 @@ pub fn along_path<'a>(
             items.push((*ti, text, face.clone(), width, spacing, lines.clone()));
         }
     }
-    let (mut out, mut at) = (vec![], e.start_offset * total + e.anchor_shift(total_advance));
+    let (mut out, mut at) = (vec![], e.start_arc(total, total_advance));
     for (ti, text, face, width, spacing, lines) in items {
         let middle = (at + width / 2.0) / total;
         // None is past a path of no length, as no number is.

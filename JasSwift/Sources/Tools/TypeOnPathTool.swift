@@ -36,8 +36,7 @@ class TypeOnPathTool: CanvasTool {
         guard pathIsValid(ctx.document, s.path) else { return nil }
         guard case .textPath(var tp) = ctx.document.getElement(s.path) else { return nil }
         if tp.content != s.content { tp = tp.withTspans([Tspan(id: 0, content: s.content)]) }
-        let lay = layoutPathLetters(tp.d, startOffset: tp.startOffset, fontSize: tp.fontSize,
-                                    widths: textPerCharWidths(tp.tspans, element: tp))
+        let lay = layoutPathElement(tp, widths: textPerCharWidths(tp.tspans, element: tp))
         return (tp, lay)
     }
 
