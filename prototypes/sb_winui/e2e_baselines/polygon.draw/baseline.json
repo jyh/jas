@@ -1,7 +1,7 @@
 {
     "item":  "polygon.draw",
     "surface":  "2379x1333",
-    "frame_hash":  "64bd9021eb19ddd431f9e75619a73e40205f27a69a72366e55d6072a91257686",
+    "frame_hash":  "ce1e69e5da6a6f83ddb5b207ad32ec92e5e0e3b6ff30e4e67013a90738859b61",
     "plan_panel":  "align_panel_content",
     "plan_sha":  "12a4ce6dd0b49733",
     "tab":  "[0,0]=on:\"circle_basic.svg *\"",
