@@ -25,7 +25,7 @@
     <text x="10" y="340" font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none">abc</text>
     <text font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none"><textPath path="M10,360 L190,360" xml:space="preserve"><tspan>Total </tspan><tspan font-weight="bold">42</tspan><tspan> items</tspan></textPath></text>
     <text font-family="sans-serif" font-size="16" fill="rgb(255,0,0)" stroke="none"><textPath path="M10,380 L190,380">red words</textPath></text>
-    <text font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none"><textPath path="M10,390 L110,390" startOffset="50%">up</textPath></text>
+    <text font-family="sans-serif" font-size="16" fill="rgb(0,0,0)" stroke="none"><textPath path="M10,390 L110,390" startOffset="50%" xml:space="preserve"><tspan baseline-shift="3pt">up</tspan></textPath></text>
     <text x="110" y="20" font-family="sans-serif" font-size="10" line-height="9pt" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan>one
 </tspan><tspan>two
 
@@ -43,7 +43,7 @@
     <text x="165" y="80" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none">a</text>
     <text x="160" y="100" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none">ab</text>
     <text x="160" y="140" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none" xml:space="preserve"><tspan rotate="45">a</tspan><tspan rotate="45" font-weight="bold">b</tspan></text>
-    <text font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none"><textPath path="M10,398 L190,398" xml:space="preserve"><tspan>one</tspan><tspan> </tspan><tspan>two</tspan></textPath></text>
+    <text font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none"><textPath path="M10,398 L190,398" startOffset="2.7778%" xml:space="preserve"><tspan>one</tspan><tspan> </tspan><tspan>two</tspan></textPath></text>
     <g inkscape:label="pair"><text x="160" y="160" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none">a</text><text x="180" y="160" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none">b</text></g>
     <text x="160" y="180" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none">a b</text>
     <text x="160" y="200" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none">a b</text>

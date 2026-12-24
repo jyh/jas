@@ -817,6 +817,16 @@ corresponding SVG attribute is omitted from the output:
 - `midpoint_to_next == 50` → no intermediate stop synthesized; direct
   stop-to-stop interpolation.
 
+**The fade of a whole paint.** `fill-opacity` and `stroke-opacity` fade a
+gradient as they fade a colour, on top of what its stops say. The element holds
+that fade beside the colour under the gradient, the one that a file names after
+the reference (`fill="url(#g0) rgb(0,0,0)"`). A stroke always has such a colour:
+black, where the file names none. A fill has none then, unless it is faded: a
+faded fill gets the colour of its first stop (Demotion to solid), so that its
+fade is kept, painted and saved. (Until 2026-12-24 it was painted at full
+strength.)
+`test_fixtures/svg_gradients/stop_offsets_and_cut_color.json` holds the cases.
+
 **Id stability.** Generated ids are not stable across exports — each
 export synthesizes fresh ids (`g0`, `g1`, …). Reimporting an exported
 file inlines the gradients back into elements per the Document model,

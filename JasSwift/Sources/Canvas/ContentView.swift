@@ -173,7 +173,9 @@ public class WorkspaceState: ObservableObject {
     @Published public var canvases: [CanvasEntry] = [] {
         didSet { adoptAppDefaults() }
     }
-    @Published public var selectedTab: UUID?
+    @Published public var selectedTab: UUID? {
+        didSet { if selectedTab != oldValue { giveTheFrontThePaint() } }
+    }
     /// Filenames of tabs the last ``restoreSession`` could not read — a
     /// missing or undecodable `tabN.jasbin`. Empty on a clean restore.
     ///
@@ -289,6 +291,27 @@ public class WorkspaceState: ObservableObject {
         }
     }
 
+    /// The document in front holds the paint in hand (COLOR.md, "Where the
+    /// DEFAULT colours live"): the fill and the stroke of the next shape are the
+    /// app's, and the tools read them off the model, so the model in front takes
+    /// them when it is made or opened and each time it comes to the front; with
+    /// no document open, the model the dock acts on does. `selectedTab` asks for
+    /// it: whoever changes `canvases` writes `selectedTab` after. Twin: jas_dioxus
+    /// `AppState::show_tab`.
+    private func giveTheFrontThePaint() {
+        let front = dockModel
+        if front.defaultFill != appDefaults.fill { front.defaultFill = appDefaults.fill }
+        if front.defaultStroke != appDefaults.stroke { front.defaultStroke = appDefaults.stroke }
+    }
+
+    /// Take a canvas away, saved or not (`remove_tab`): the closing, once the
+    /// person has been asked.
+    public func removeCanvas(_ id: UUID) {
+        let next = tabAfterClose(ids: canvases.map(\.id), closing: id, selected: selectedTab)
+        canvases.removeAll { $0.id == id }
+        selectedTab = next
+    }
+
     public var activeModel: Model? {
         if let id = selectedTab, let entry = canvases.first(where: { $0.id == id }) {
             return entry.model
@@ -304,11 +327,14 @@ public class WorkspaceState: ObservableObject {
     /// canvas, and every panel button was inert; on Windows they act (flask
     /// STATUS-flask 1030). Its document is never shown.
     public private(set) lazy var appModel: Model = {
-        let m = Model(document: Document.newEmptyDocument())
+        // Named, so that it takes no `Untitled-N` from the next document.
+        let m = Model(document: Document.newEmptyDocument(), filename: "")
         m.swatchLibraries = swatchLibraries
         m.gradientLibraries = gradientLibraries
         m.stateStore.sharedBrushLibraries = brushLibraries
         m.appDefaults = appDefaults
+        m.defaultFill = appDefaults.fill
+        m.defaultStroke = appDefaults.stroke
         return m
     }()
 
@@ -323,7 +349,7 @@ public class WorkspaceState: ObservableObject {
     /// (which holds a `WorkspaceState` but not the SwiftUI `addCanvas`
     /// closure) can open a fresh canvas through the same logic.
     public func addCanvas(_ model: Model) {
-        if !model.filename.hasPrefix("Untitled-"),
+        if model.hasFilename,
            let existing = canvases.first(where: { $0.model.filename == model.filename }) {
             selectedTab = existing.id
             return
@@ -853,10 +879,7 @@ public struct ContentView: View {
                 if model.isModified { return }
             }
         }
-        let next = tabAfterClose(ids: workspace.canvases.map(\.id), closing: id,
-                                 selected: workspace.selectedTab)
-        workspace.canvases.removeAll { $0.id == id }
-        workspace.selectedTab = next
+        workspace.removeCanvas(id)
     }
 
     public static func saveModel(_ model: Model) {

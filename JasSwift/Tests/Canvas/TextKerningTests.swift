@@ -111,6 +111,35 @@ private func font(_ family: String, _ size: Double, bold: Bool = false) -> NSFon
     #expect(zip(widths, want).allSatisfy { abs($0.width - $1) < 0.01 && abs($0.after - 2) < 0.01 }, "\(widths) \(want)")
 }
 
+/// Row 826: a letter is turned as the path is at its own middle (TYPE_TOOL.md), not towards
+/// the place where it ends; row 821: a jump between two pieces is no part of the path. Each
+/// letter is drawn as it is on a straight path. Rust's reader is
+/// `a_letter_on_a_path_is_turned_as_the_path_is_at_its_middle`.
+@Test func aLetterOnAPathIsTurnedAsThePathIsAtItsMiddle() {
+    let drawn = { (d: [PathCommand], start: Double) in
+        picture(.textPath(TextPath(d: d, content: "H", startOffset: start, fontFamily: "Helvetica", fontSize: 40, fill: black)))
+    }
+    let wide = pathLetterWidths(TextPath(d: [.moveTo(0, 0), .lineTo(9, 0)], content: "H", fontFamily: "Helvetica", fontSize: 40, fill: black))[0].width
+    #expect(wide / 2 < 20 && wide > 20, "control: the letter reaches over 20 points, and its middle does not")
+    let straight = drawn([.moveTo(20, 40), .lineTo(280, 40)], 0)
+    #expect(straight.contains { $0 != straight[0] }, "control: the letter is there")
+    #expect(drawn([.moveTo(20, 40), .lineTo(40, 40), .lineTo(40, 280)], 0) == straight, "at a corner")
+    #expect(drawn([.moveTo(20, 40), .lineTo(40, 40), .moveTo(20, 20), .lineTo(200, 20)], 0) == straight, "at the end of a piece")
+    #expect(drawn([.moveTo(20, 40), .lineTo(60, 40), .moveTo(100, 40), .lineTo(300, 40)], 0.5) == drawn([.moveTo(60, 40), .lineTo(300, 40)], 0.5), "half of the way along two pieces")
+    // A letter whose middle is past the end of the path is not drawn, though it begins on it.
+    let letters = { (content: String, long: Double) in
+        picture(.textPath(TextPath(d: [.moveTo(20, 40), .lineTo(20 + long, 40)], content: content, fontFamily: "Helvetica", fontSize: 40, fill: black)))
+    }
+    #expect(letters("HH", wide * 1.6) != letters("H", wide * 1.6), "control: the second letter's middle is on the path")
+    #expect(letters("HH", wide * 1.4) == letters("H", wide * 1.4), "the second letter's middle is past the end")
+    // A path of no length has no letter, not even one whose middle is where it begins.
+    let centred = { (d: [PathCommand]) in
+        picture(.textPath(TextPath(d: d, content: "H", fontFamily: "Helvetica", fontSize: 40, textAnchor: "middle", fill: black)))
+    }
+    #expect(centred([.moveTo(60, 40), .lineTo(61, 40)]).contains { $0 != straight[0] }, "control: on a short path the letter is there")
+    #expect(!centred([.moveTo(60, 40)]).contains { $0 != straight[0] }, "a point alone")
+}
+
 /// An element as it is drawn, at four pixels a point, 300 points by 50.
 private func picture(_ elem: Element) -> [UInt8] {
     let (w, h) = (1200, 200)

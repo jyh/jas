@@ -18,7 +18,7 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 243)
+    _each_twin(FIXTURE_PATH, 276)
 
 
 def test_css_nesting_and_layers_cost_bounded():
@@ -65,6 +65,15 @@ def test_css_nesting_and_layers_cost_bounded():
     while getattr(e, "children", None):
         e = e.children[-1]
     assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    # The selector around a rule stands in it once for each `&`: 3^18 readings, if each is read again.
+    for nest in ("&,&,&{", "&&&{"):
+        shared = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style><![CDATA['
+            + "rect{" + nest * 18 + "fill:#ff0000" + "}" * 19
+            + ']]></style><rect width="1" height="1"/></svg>'
+        )
+        assert svg_to_document(shared).layers[0].children[-1].fill.color.r == 1.0
 
     many_layers = (
         '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
@@ -128,7 +137,7 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 368)
+    _each_twin(SPELLINGS_PATH, 418)
 
 
 def test_textpath_empty_path_stays_empty_and_empty_href_unread():
@@ -152,6 +161,55 @@ def test_textpath_empty_path_stays_empty_and_empty_href_unread():
         '<use href="" xlink:href="#r"/></svg>'
     )
     assert svg_unread_parts(unread_svg) == []
+
+
+def test_textpath_negative_startoffset_and_spoof_guard():
+    """Row 818: negative startOffset round-trips, zero/near-zero omits startOffset,
+    and spoofed _jas_tp_offset_px is ignored."""
+    from geometry.element import TextPath
+    from geometry.svg import document_to_svg, svg_to_document
+
+    neg_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="-10" font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>'
+    doc = svg_to_document(neg_svg)
+    tp = next(el for el in doc.layers[0].children if isinstance(el, TextPath))
+    assert abs(tp.start_offset - (-0.1)) < 1e-9
+    saved = document_to_svg(doc)
+    assert 'startOffset="-10%"' in saved, saved
+    doc2 = svg_to_document(saved)
+    tp2 = next(el for el in doc2.layers[0].children if isinstance(el, TextPath))
+    assert abs(tp2.start_offset - (-0.1)) < 1e-9
+
+    from dataclasses import replace
+    zero_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>'
+    zdoc = svg_to_document(zero_svg)
+    assert "startOffset=" not in document_to_svg(zdoc)
+    ztp = next(el for el in zdoc.layers[0].children if isinstance(el, TextPath))
+    zdoc = replace(zdoc, layers=(replace(zdoc.layers[0], children=(replace(ztp, start_offset=-1e-9),)),))
+    assert "startOffset=" not in document_to_svg(zdoc)
+
+    spoof_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40" _jas_tp_offset_px="50">HIL</textPath></text></svg>'
+    spoof_doc = svg_to_document(spoof_svg)
+    spoof_tp = next(el for el in spoof_doc.layers[0].children if isinstance(el, TextPath))
+    assert abs(spoof_tp.start_offset) < 1e-9
+
+
+def test_textpath_deep_links_cost_bounded():
+    """Row 792 cure 6: deeply nested <a> wrappers around <textPath> must be
+    classified in one linear bottom-up pass (not O(N^2) per level)."""
+    import time
+    n = 6000
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140">'
+        '<defs><path id="p" d="M15 40L105 40"/></defs>'
+        '<text x="10" y="90">'
+        + "<a>" * n + 'A<textPath href="#p">HIL</textPath>B' + "</a>" * n
+        + "</text></svg>"
+    )
+    t0 = time.monotonic()
+    doc = svg_to_document(svg)
+    elapsed = time.monotonic() - t0
+    assert doc.layers and doc.layers[0].children
+    assert elapsed < 5.0, f"deep nested <a> around <textPath> took {elapsed:.2f}s (limit 5.0s)"
 
 
 def test_textpath_pathlength_boundary_cases():

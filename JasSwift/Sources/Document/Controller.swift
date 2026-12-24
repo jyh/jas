@@ -2715,7 +2715,7 @@ public class Controller {
         if doc.selection.isEmpty { return }
         for es in doc.selection {
             let elem = doc.getElement(es.path)
-            let newElem = elem.mapPaintable { withStrokeBrush($0, strokeBrush: slug) }
+            let newElem = elem.mapPaintable { putStrokeBrushOn($0, slug) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
         model.editDocument(doc)

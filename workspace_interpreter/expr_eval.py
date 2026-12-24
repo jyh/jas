@@ -9,6 +9,7 @@ from workspace_interpreter.expr_parser import (
     Lambda, Let, Assign, Sequence,
 )
 from workspace_interpreter import color_util
+from workspace_interpreter.rounding import whole
 
 
 def _index_path(v: Value):
@@ -422,9 +423,9 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
             return color_util.clamp_channel(v, 0.0, 100.0) / 100.0
 
         cv, mv, yv, kv = _ch(args[0]), _ch(args[1]), _ch(args[2]), _ch(args[3])
-        r = round((1 - cv) * (1 - kv) * 255)
-        g = round((1 - mv) * (1 - kv) * 255)
-        b = round((1 - yv) * (1 - kv) * 255)
+        r = whole((1 - cv) * (1 - kv) * 255)
+        g = whole((1 - mv) * (1 - kv) * 255)
+        b = whole((1 - yv) * (1 - kv) * 255)
         return Value.color(color_util.rgb_to_hex(r, g, b))
 
     # grayscale: (k) → color  (k is 0-100, 0=white, 100=black)
@@ -434,7 +435,7 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
         arg = eval_node(node.args[0], ctx)
         kv = float(arg.value) if arg.type == ValueType.NUMBER else 0
         kv = color_util.clamp_channel(kv, 0.0, 100.0)
-        v = round((1 - kv / 100) * 255)
+        v = whole((1 - kv / 100) * 255)
         return Value.color(color_util.rgb_to_hex(v, v, v))
 
     # invert: color → color

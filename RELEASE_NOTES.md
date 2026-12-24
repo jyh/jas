@@ -30,6 +30,86 @@ here.*
 
 **Pinned by:** 5 shared pairs (`textpath_startoffset_calc_pct_and_length` through `textpath_path_none_and_invalid_fall_back_to_href`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift.
 
+## 2026-12-24 — A line under a text stays there when a word in it has another, or none (every app)
+
+**Affects:** how an SVG file from another program is opened, where a group, a `<use>`, a `<text>`, its `<textPath>`, a link or a `<tspan>` has a `text-decoration` and something inside it has one too, `none` included.
+
+**What changed.** We drew the innermost line alone: an underlined text with a struck-through word had no line under that word, and `none` on a word or on the text took away the line of what stood round it. SVG draws the line of each of them under all its letters, so such a word now has both lines and `none` takes nothing away, as in a browser. Files saved by our own apps mean what they meant.
+
+**Pinned by:** 9 shared pairs (`a_line_under_a_text_stays_under_a_range_that_says_another_or_none` through `a_line_round_a_use_and_every_word_a_line_is_said_in`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift.
+
+## 2026-12-24 — A word left out of an underline is left out in other programs too (every app)
+
+**Affects:** drawings we save, with a text that is underlined or struck through as a whole but for some of its words, or with another line on some of them.
+
+**What changed.** SVG draws the line of a whole text under all its letters, so in a browser or another program such a drawing showed the line under the words that have none in our apps, and two lines on a word with a line of its own. The file now says the line round the words that have it, in the colour it had. It opens in our apps as it was saved. An older file still opens as before; **save it once more to mend it** for other programs.
+
+**Pinned by:** 25 cases (`a_line_under_a_text_but_for_a_word` through `letters_after_a_range_inside_a_line_are_kept`) in `test_fixtures/svg_save/default_attrs_idempotence.json`, read by Python, Rust, and Swift.
+
+## 2026-12-24 — Place, baseline, side, and visibility of text on a path (every app)
+
+**Affects:** How an SVG file is opened when a `<text>` wrapping a `<textPath>` carries `x`, `dx`, `dy`, `dominant-baseline`, `side="right"`, negative `startOffset`, or `visibility="hidden"` on a `<textPath>` or `<tspan>`.
+
+**What changed.** Previously, `x`/`dx` on a `<text>` (or first `<tspan>`) along a path, `dominant-baseline` and cumulative `dy` inside `<textPath>`, `side="right"`, negative `startOffset`, and per-span `visibility="hidden"` were dropped or ignored. Now all three SVG readers add the first letter's `x` and `dx` (unscaled by `pathLength`) to `startOffset` and preserve negative `startOffset` on save; translate `dominant-baseline` and cumulative `dy` on a `<textPath>` into `baseline-shift` (note: native `TextPath` painters do not currently draw `baseline-shift`, while saved SVGs carry it for Chrome and other viewers); reverse the path geometry for `side="right"`; and represent hidden `<tspan>`/`<textPath>` runs with `fill="none" stroke="none"` (moving parent `text-decoration` onto visible runs) or `display="none"` when all runs are hidden. `direction="rtl"` is not held by the document model and remains tracked separately. `test_fixtures/svg/foreign_text_plain.svg` and `test_fixtures/expected/foreign_text*.json` reflect the raised `<tspan dy="-4">` and offset `<tspan x="5">` in `foreign_text.svg`.
+
+**Pinned by:** 27 shared pairs (`textpath_text_x_and_y_offset` through `textpath_x_is_spent_on_a_first_path_that_is_not_drawn`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift, plus `foreign_text` cross-language fixtures.
+
+## 2026-12-24 — A gradient fill keeps its own opacity (every app)
+
+**Affects:** an SVG from another program where a shape is filled by a gradient, has a `fill-opacity`, and names no colour after the gradient (`fill="url(#g)" fill-opacity="0.5"`).
+
+**What changed.** Such a shape was painted at full strength, and its opacity was lost when the file was saved. Now it is as faint as the file says, and stays so. A drawing already saved by this application is not changed: open the first file again to get the fade back.
+
+**Pinned by** `faded_fill_without_a_fallback_colour` and its neighbours in `test_fixtures/svg_gradients/stop_offsets_and_cut_color.json`, and by `gradient_without_a_fallback_colour` in `test_fixtures/paint/opacity.json`. The rule is in `transcripts/GRADIENT.md`, SVG attribute mapping.
+
+## 2026-12-24 — A brush runs over each piece of a path (every app)
+
+**Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a brush.
+
+**What changed.** A brush was drawn on the first piece and on no other, so a brushed ring had no stroke round its hole. Now every piece has the whole brush, as if it were a path of its own, and nothing is painted between them. Where two pieces of a faded round brush cross, the paint is no darker.
+
+**Pinned by** `a_brush_on_two_pieces` and the seven after it in `test_fixtures/paint/strokes.json`, which the browser, Windows and the Mac read. The rule is in `transcripts/BRUSHES.md`.
+
+## 2026-12-24 — A width profile runs over each piece of a path (every app)
+
+**Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a width profile; and a dashed stroke with *Align dashes to corners* on a path that goes on after a close with no move.
+
+**What changed.** The profile ran once over the whole path, and the way from the end of one piece to the beginning of the next was painted as if it were drawn: a band across the empty space. Now each piece has the whole profile and two ends of its own, as dashes do, and nothing is painted between the pieces. Where two pieces of a faded stroke cross, it is no darker. A path whose pieces should share one profile, so that the second begins as wide as the first ends, has to be drawn as one line. What is drawn right after a close, with no move, is a piece of its own, for the profile and for the dashes.
+
+**Pinned by:** five cases of `test_fixtures/paint/strokes.json` (`a_width_profile_on_two_pieces` and its neighbours), four of `test_fixtures/algorithms/offset_path.json` and one of `test_fixtures/algorithms/dash_renderer.json`. The rule is in `transcripts/STROKE.md`, "Stroke profile".
+
+## 2026-12-24 — A letter on a path is turned as the path is at its middle (every app)
+
+**Affects:** drawings with a text on a curved path, on a path with corners, or on a path of several pieces.
+
+**What changed.** A letter was turned towards the place where it ends, so on a tight curve it leaned too far, and at a corner it leaned round it. It is turned now as the path goes at the letter's own middle, as in Chrome. The jump from one piece of a path to the next was counted as if it were drawn: letters stood in the empty space between the pieces, and a text that begins some way along such a path began at another place. The jump has no length now, and a text goes from the end of one piece to the beginning of the next. A curve that follows a closed piece with no move between them was measured from the last corner of that piece; it is measured now from where the piece began, as it is drawn.
+
+**Pinned by:** twelve cases of `test_fixtures/algorithms/path_text_layout.json`, two pairs of `test_fixtures/svg_css/spellings.json`, and each app's own tests of the walk along a path. The rule is in `TYPE_TOOL.md`, "Type on Path tool".
+
+## 2026-12-24 — CSS selectors inside `<use>` shadow trees do not cross the shadow boundary (every app)
+
+**Affects:** How an SVG file is opened when `<style>` rules with combinators, structural pseudo-classes, `:root`, or `@scope` target shapes referenced through `<use>`.
+
+**What changed.** Stylesheet selectors previously matched `<use>` targets only once in the light DOM where the target was defined (for example under `<defs>` or a `<g>`), so rules such as `defs *`, `g > rect`, `svg rect`, `:root rect`, or `:nth-child(2)` either leaked from the definition's ancestors/siblings into every `<use>` copy or failed to match `:first-child` on the cloned root. Each opened `<use>` shadow tree now re-matches context-dependent stylesheet rules as a standalone shadow tree rooted at the cloned target (matching Chrome 159 / SVG 2): combinators and sibling/structural pseudo-classes stop at the shadow boundary, `:first-child`/`:only-child` match the cloned root, `:root` and unscoped `:scope` never match inside a shadow tree, and nested `<use>` elements start their own inner shadow trees while keeping inherited custom properties, font size, geometry, and `xml:lang`.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`use_shadow_*`, 27 pairs, 276 total) and `test_fixtures/svg_symbols/live_uses.json` (5 pairs, 109 total), read by the reference, Rust, and Swift.
+
+## 2026-12-24 — Words beside a `<textPath>` in one `<text>` are kept (every app)
+
+**Affects:** How an SVG file is opened when a `<text>` holds words before, after, or between `<textPath>` elements, or more than one `<textPath>`.
+
+**What changed.** Opening such a `<text>` returned only the first `<textPath>` and dropped every word beside it as well as any second `<textPath>`. Each `<text>` with words beside a `<textPath>` or multiple `<textPath>` elements now opens as a group holding its plain `<text>` runs and each `<textPath>`, inheriting the `<text>`'s paint and font: words immediately following `</textPath>` without `x`/`y` start at the path's end point (left-aligned, ignoring `dx`/`dy` on that first run per SVG 2 §11.5 while keeping relative `dy` on later runs); a `<tspan x="...">` alone after a `<textPath>` stays on the `<text>`'s own line `y` (carrying the last `y`/`dy` before the path); a trailing space immediately before a `<textPath>` is preserved for middle/end anchoring; empty/whitespace-only sibling `<tspan>` segments are dropped; and a `<textPath>` with an unresolved or empty path beside other words is dropped so surrounding runs join (a lone unresolved `<textPath>` stays unchanged). Limit: a `<tspan y="...">` alone (without `x`) after a `<textPath>` still starts at the path's end `x` rather than measuring the width of preceding text. Flat `<textPath>` elements whose text begins or ends with spaces or contains repeated spaces now also save with `xml:space="preserve"`. A `<text>` holding a single `<textPath>` with only whitespace around it still opens as a single text-on-path element.
+
+**Pinned by:** 21 shared pairs (`textpath_words_before` through `textpath_after_leading_empty_tspan_and_own_y_tracking`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift; 16 are verified against Chrome 159 and 5 hold cells that Chrome 159 does not judge, as their notes state.
+
+## 2026-12-24 — A path without a stroke draws no brush (every app)
+
+**Affects:** drawings with a path that has a brush and whose stroke is None.
+
+**What changed.** Such a path drew its brush in black, 1 pt wide, while the Stroke panel showed no stroke. It draws no brush now. It keeps the brush, so a stroke given to it is drawn with it again. A brush put on a path without a stroke, from the Brushes panel or with the Eyedropper, gives it a black stroke of 1 pt, so a new brush looks as it did.
+
+**Pinned by:** the four cases named `…_without_a_stroke` of `test_fixtures/paint/strokes.json`, and `test_fixtures/operations/set_attr_on_selection.json`. The rule is in `BRUSHES.md`, "Stroke styling interaction".
+
 ## 2026-12-24 — A copy of a shape in an SVG file wears what is said on it (every app)
 
 **Affects:** How an SVG file is opened that draws a shape again with `<use>`.

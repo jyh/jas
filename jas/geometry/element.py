@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 import dataclasses
 from dataclasses import dataclass
 from enum import Enum
@@ -2691,6 +2692,16 @@ def with_stroke_brush(element: Element, slug: str | None) -> Element:
     return element
 
 
+def put_stroke_brush_on(element: Element, slug: str | None) -> Element:
+    """``with_stroke_brush`` where a person puts the brush on. A brush paints
+    with the stroke, so a path without one gets the app's own, black and 1 pt
+    (BRUSHES.md, Stroke styling interaction). Clearing gives no stroke."""
+    element = with_stroke_brush(element, slug)
+    if slug is not None and isinstance(element, Path) and element.stroke is None:
+        return with_stroke(element, Stroke(Color.BLACK))
+    return element
+
+
 def with_stroke_brush_overrides(element: Element, overrides: str | None) -> Element:
     """Return a copy of element with stroke_brush_overrides replaced. A
     Line or open Polyline is promoted to a Path first when the value is not
@@ -3300,99 +3311,139 @@ def control_points(elem: Element) -> list[tuple[float, float]]:
 
 def flatten_path_commands(d: tuple) -> list[tuple[float, float]]:
     """Flatten path commands into a polyline by evaluating Bezier curves."""
+    return _flatten_with_turns(d)[0]
+
+
+def _flatten_with_turns(d: tuple) -> tuple[list[tuple[float, float]], list]:
+    """The flattened points of `d`, and for each of them how the path goes at the two
+    ends of the part that ends there: a line as it goes, a curve by its own direction,
+    not by its chord's. None where a move put the point: nothing is drawn to it."""
     pts: list[tuple[float, float]] = []
+    turns: list[tuple[tuple[float, float], tuple[float, float]] | None] = []
     cx, cy = 0.0, 0.0
     sx, sy = 0.0, 0.0  # current subpath start (reset on each MoveTo)
     steps = FLATTEN_STEPS
+
+    def line(x: float, y: float) -> None:
+        px, py = pts[-1] if pts else (x, y)
+        turns.append(((x - px, y - py), (x - px, y - py)))
+        pts.append((x, y))
+
     for cmd in d:
         match cmd:
             case MoveTo(x, y):
+                turns.append(None)
                 pts.append((x, y))
                 cx, cy = x, y
                 sx, sy = x, y
             case LineTo(x, y):
-                pts.append((x, y))
+                line(x, y)
                 cx, cy = x, y
             case CurveTo(x1, y1, x2, y2, x, y):
+                goes = (x1 - cx, y1 - cy)
                 for i in range(1, steps + 1):
                     t = i / steps
                     mt = 1.0 - t
                     px = mt**3 * cx + 3 * mt**2 * t * x1 + 3 * mt * t**2 * x2 + t**3 * x
                     py = mt**3 * cy + 3 * mt**2 * t * y1 + 3 * mt * t**2 * y2 + t**3 * y
                     pts.append((px, py))
+                    came, goes = goes, (
+                        mt * mt * (x1 - cx) + 2 * mt * t * (x2 - x1) + t * t * (x - x2),
+                        mt * mt * (y1 - cy) + 2 * mt * t * (y2 - y1) + t * t * (y - y2))
+                    turns.append((came, goes))
                 cx, cy = x, y
             case QuadTo(x1, y1, x, y):
+                goes = (x1 - cx, y1 - cy)
                 for i in range(1, steps + 1):
                     t = i / steps
                     mt = 1.0 - t
                     px = mt**2 * cx + 2 * mt * t * x1 + t**2 * x
                     py = mt**2 * cy + 2 * mt * t * y1 + t**2 * y
                     pts.append((px, py))
+                    came, goes = goes, (mt * (x1 - cx) + t * (x - x1), mt * (y1 - cy) + t * (y - y1))
+                    turns.append((came, goes))
                 cx, cy = x, y
             case ClosePath():
                 # Close to the CURRENT subpath start, not the whole-path first
                 # point — matters once there are >=2 subpaths (compound shapes,
                 # glyphs-with-holes, boolean outputs). Matches OCaml/Swift.
                 if pts:
-                    pts.append((sx, sy))
+                    line(sx, sy)
+                    cx, cy = sx, sy  # a curve right after the close begins there too (row 828)
             case _:
                 # SmoothCurveTo, SmoothQuadTo, ArcTo — approximate as line
                 if hasattr(cmd, 'x') and hasattr(cmd, 'y'):
-                    pts.append((cmd.x, cmd.y))
+                    line(cmd.x, cmd.y)
                     cx, cy = cmd.x, cmd.y
-    return pts
+    return pts, turns
 
 
-def _arc_lengths(pts: list[tuple[float, float]]) -> list[float]:
-    """Compute cumulative arc lengths for a polyline."""
-    lengths = [0.0]
-    for i in range(1, len(pts)):
-        dx = pts[i][0] - pts[i - 1][0]
-        dy = pts[i][1] - pts[i - 1][1]
-        lengths.append(lengths[-1] + math.sqrt(dx * dx + dy * dy))
-    return lengths
+class PathWalk:
+    """A path as a line to walk: its flattened points, and how far along the path
+    each one stands. A move draws nothing, so the jump from one piece to the next is
+    0 long and no part of the path (row 821; SVG 2, 9.6.1, the length of a path)."""
+
+    def __init__(self, d: tuple):
+        self.pts, self.turns = _flatten_with_turns(d)
+        self.lengths = [0.0]
+        for i in range(1, len(self.pts)):
+            (ax, ay), (bx, by) = self.pts[i - 1], self.pts[i]
+            step = math.sqrt((bx - ax) ** 2 + (by - ay) ** 2) if self.turns[i] else 0.0
+            self.lengths.append(self.lengths[-1] + step)
+        self.total = self.lengths[-1]
+
+    def parts(self) -> Iterator[int]:
+        """The parts that are drawn, each by the number of the point it ends at."""
+        return (i for i in range(1, len(self.pts)) if self.lengths[i] > self.lengths[i - 1])
+
+    def segments(self) -> list[tuple[float, float, float, float]]:
+        """Every line that is drawn, one of no length too (a dot), and no jump."""
+        return [(*self.pts[i - 1], *self.pts[i]) for i in range(1, len(self.pts)) if self.turns[i] is not None]
+
+    def at(self, arc: float) -> tuple[float, float, float]:
+        """The point `arc` along the path, held to its two ends, and how the path is
+        turned there: on a curve as the curve is, not as the short line that stands for
+        it. The end of a piece is on that piece, not on the next one."""
+        part = None
+        for part in self.parts():
+            if self.lengths[part] >= arc:
+                break
+        if part is None:
+            x, y = self.pts[0] if self.pts else (0.0, 0.0)
+            return (x, y, 0.0)
+        (ax, ay), (bx, by) = self.pts[part - 1], self.pts[part]
+        begins = self.lengths[part - 1]
+        t = max(0.0, min(1.0, (arc - begins) / (self.lengths[part] - begins)))
+        (dx, dy), (ex, ey) = self.turns[part]
+        dx, dy = dx + t * (ex - dx), dy + t * (ey - dy)
+        if dx == 0.0 and dy == 0.0:  # a curve that stands still there: a handle on its own point
+            dx, dy = bx - ax, by - ay
+        return (ax + t * (bx - ax), ay + t * (by - ay), math.atan2(dy, dx))
+
+
+def path_length(d: tuple) -> float:
+    """How long a path is, along its flattened line."""
+    return PathWalk(d).total
 
 
 def path_point_at_offset(d: tuple, t: float) -> tuple[float, float]:
     """Return the (x, y) point at fraction t (0..1) along the path."""
-    pts = flatten_path_commands(d)
-    if len(pts) < 2:
-        return pts[0] if pts else (0.0, 0.0)
-    lengths = _arc_lengths(pts)
-    total = lengths[-1]
-    if total == 0:
-        return pts[0]
-    target = max(0.0, min(1.0, t)) * total
-    for i in range(1, len(lengths)):
-        if lengths[i] >= target:
-            seg_len = lengths[i] - lengths[i - 1]
-            if seg_len == 0:
-                return pts[i]
-            frac = (target - lengths[i - 1]) / seg_len
-            x = pts[i - 1][0] + frac * (pts[i][0] - pts[i - 1][0])
-            y = pts[i - 1][1] + frac * (pts[i][1] - pts[i - 1][1])
-            return (x, y)
-    return pts[-1]
+    walk = PathWalk(d)
+    x, y, _ = walk.at(t * walk.total)
+    return (x, y)
 
 
 def path_closest_offset(d: tuple, px: float, py: float) -> float:
     """Return the offset (0..1) of the closest point on the path to (px, py)."""
-    pts = flatten_path_commands(d)
-    if len(pts) < 2:
-        return 0.0
-    lengths = _arc_lengths(pts)
-    total = lengths[-1]
-    if total == 0:
-        return 0.0
+    walk = PathWalk(d)
+    pts, lengths, total = walk.pts, walk.lengths, walk.total
     best_dist = float('inf')
     best_offset = 0.0
-    for i in range(1, len(pts)):
+    for i in walk.parts():
         ax, ay = pts[i - 1]
         bx, by = pts[i]
         dx, dy = bx - ax, by - ay
         seg_len_sq = dx * dx + dy * dy
-        if seg_len_sq == 0:
-            continue
         t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len_sq))
         qx = ax + t * dx
         qy = ay + t * dy
@@ -3406,19 +3457,18 @@ def path_closest_offset(d: tuple, px: float, py: float) -> float:
 
 def path_distance_to_point(d: tuple, px: float, py: float) -> float:
     """Return the minimum distance from point (px, py) to the path curve."""
-    pts = flatten_path_commands(d)
+    walk = PathWalk(d)
+    pts = walk.pts
     if len(pts) < 2:
         if pts:
             return math.sqrt((px - pts[0][0]) ** 2 + (py - pts[0][1]) ** 2)
         return float('inf')
     best_dist = float('inf')
-    for i in range(1, len(pts)):
+    for i in walk.parts():
         ax, ay = pts[i - 1]
         bx, by = pts[i]
         dx, dy = bx - ax, by - ay
         seg_len_sq = dx * dx + dy * dy
-        if seg_len_sq == 0:
-            continue
         t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len_sq))
         qx = ax + t * dx
         qy = ay + t * dy

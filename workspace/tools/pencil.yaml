@@ -51,6 +51,8 @@ handlers:
         - "doc.add_path_from_buffer":
             buffer: "pencil"
             fit_error: "4"
+            # A freehand line never takes a fill, whatever fill is in hand.
+            fill_new_strokes: "false"
     - set: { tool.pencil.mode: "'idle'" }
     - "buffer.clear": { buffer: "pencil" }
 

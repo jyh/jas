@@ -63,5 +63,46 @@
       {"op": "set_attr_on_selection", "attr": "stroke_brush", "expected_error": "MissingParam"}
     ],
     "expected_json": "set_attr_on_selection_missing_value_skips_expected.json"
+  },
+  {
+    "name": "set_attr_on_selection_gives_a_stroke",
+    "_doc": "A brush paints with the stroke, so a path without one gets a black stroke of 1 pt. The others keep theirs, and a rectangle takes no brush.",
+    "setup_svg": "brush_without_a_stroke.svg",
+    "ops": [
+      {"op": "select_all"},
+      {"op": "set_attr_on_selection", "attr": "stroke_brush", "value": "charcoal"}
+    ],
+    "expected_json": "set_attr_on_selection_gives_a_stroke_expected.json"
+  },
+  {
+    "name": "set_attr_on_selection_clear_keeps_the_stroke",
+    "_doc": "Taking the brush away leaves the stroke that it gave.",
+    "setup_svg": "brush_without_a_stroke.svg",
+    "ops": [
+      {"op": "select_all"},
+      {"op": "set_attr_on_selection", "attr": "stroke_brush", "value": "charcoal"},
+      {"op": "set_attr_on_selection", "attr": "stroke_brush", "value": ""}
+    ],
+    "expected_json": "set_attr_on_selection_clear_keeps_the_stroke_expected.json"
+  },
+  {
+    "name": "set_attr_on_selection_clear_gives_no_stroke",
+    "_doc": "Taking a brush away gives no stroke.",
+    "setup_svg": "brush_without_a_stroke.svg",
+    "ops": [
+      {"op": "select_all"},
+      {"op": "set_attr_on_selection", "attr": "stroke_brush", "value": ""}
+    ],
+    "expected_json": "set_attr_on_selection_clear_gives_no_stroke_expected.json"
+  },
+  {
+    "name": "set_attr_on_selection_overrides_give_no_stroke",
+    "_doc": "The overrides are no brush: they give no stroke.",
+    "setup_svg": "brush_without_a_stroke.svg",
+    "ops": [
+      {"op": "select_all"},
+      {"op": "set_attr_on_selection", "attr": "stroke_brush_overrides", "value": "{\"angle\":42}"}
+    ],
+    "expected_json": "set_attr_on_selection_overrides_give_no_stroke_expected.json"
   }
 ]

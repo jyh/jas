@@ -92,7 +92,7 @@ private func onCurvePoints(_ path: CGPath) -> [CGPoint] {
                 startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: true)
     let cg = onCurvePoints(path)
 
-    let outline = variableWidthOutlinePath(
+    let outline = outlineOfPiece(
         [.moveTo(0, 0), .lineTo(10, 0)],
         widthPoints: [StrokeWidthPoint(t: 0, widthLeft: 5, widthRight: 5),
                       StrokeWidthPoint(t: 1, widthLeft: 5, widthRight: 5)],
@@ -127,7 +127,7 @@ private func onCurvePoints(_ path: CGPath) -> [CGPoint] {
     // y-flipped context. Measured rather than argued -- the flip is applied to
     // the WHOLE polygon, rails and cap together, so the cap stays beyond the
     // end of the spine it belongs to.
-    let outline = variableWidthOutlinePath(
+    let outline = outlineOfPiece(
         [.moveTo(0, 0), .lineTo(10, 0)],
         widthPoints: [StrokeWidthPoint(t: 0, widthLeft: 5, widthRight: 5),
                       StrokeWidthPoint(t: 1, widthLeft: 5, widthRight: 5)],
@@ -156,7 +156,7 @@ private func onCurvePoints(_ path: CGPath) -> [CGPoint] {
     // Two directions, because the defect was a REFLECTION: it agreed with the
     // truth along one axis and diverged by twice the angle everywhere else.
     for (dx, dy) in [(10.0, 0.0), (0.0, 10.0), (7.0, 7.0), (-3.0, 9.0)] {
-        let outline = variableWidthOutlinePath(
+        let outline = outlineOfPiece(
             [.moveTo(0, 0), .lineTo(dx, dy)],
             widthPoints: [StrokeWidthPoint(t: 0, widthLeft: 5, widthRight: 5),
                           StrokeWidthPoint(t: 1, widthLeft: 5, widthRight: 5)],
@@ -186,7 +186,7 @@ private func onCurvePoints(_ path: CGPath) -> [CGPoint] {
             let w = profileToWidthPoints(profile: profile, width: 10.0, flipped: flipped)
             for cap in [LineCap.butt, .round, .square] {
                 for (x1, y1, x2, y2) in [(0.0, 0.0, 100.0, 0.0), (10.0, 20.0, 70.0, 100.0)] {
-                    let pen = variableWidthOutlinePath(
+                    let pen = outlineOfPiece(
                         [.moveTo(x1, y1), .lineTo(x2, y2)],
                         widthPoints: w,
                         linecap: cap)
@@ -211,7 +211,7 @@ private func onCurvePoints(_ path: CGPath) -> [CGPoint] {
         }
     }
     let w = profileToWidthPoints(profile: "taper_both", width: 10.0, flipped: false)
-    let bent = variableWidthOutlinePath(
+    let bent = outlineOfPiece(
         [.moveTo(0, 0), .lineTo(100, 0), .lineTo(100, 100)],
         widthPoints: w,
         linecap: .butt)

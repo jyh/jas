@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::geometry::element::{
     BlendMode, Color, Element, Fill, Stroke, StrokeWidthPoint, Visibility,
-    with_fill, with_stroke, with_stroke_brush, with_width_points,
+    fabricated_stroke, put_stroke_brush_on, with_fill, with_stroke, with_stroke_brush, with_width_points,
 };
 
 // ---------------------------------------------------------------------------
@@ -241,7 +241,11 @@ pub fn apply_appearance(
     if config.stroke {
         result = apply_stroke_with_subs(&result, appearance.stroke.as_ref(), config);
         if config.stroke_brush {
-            result = with_stroke_brush(&result, appearance.stroke_brush.clone());
+            // A brush alone would show nothing on a target without a stroke, so
+            // it gets one there, as for every other sub-toggle. A source without
+            // a stroke shows no brush either, and gives none.
+            let brush = appearance.stroke_brush.clone();
+            result = if appearance.stroke.is_some() { put_stroke_brush_on(&result, brush) } else { with_stroke_brush(&result, brush) };
         }
         if config.stroke_profile {
             // Profile lives in width_points (Line / Path only); other
@@ -269,20 +273,6 @@ pub fn apply_appearance(
     // write into the Text element's tspan tree.
 
     result
-}
-
-/// The stroke a fabrication starts from when a ticked sub-toggle would
-/// write a stroke attribute onto a target that has no stroke at all.
-///
-/// RULED (JYH 2026-07-31): the colour and width come from the APP's
-/// default stroke — `workspace/state.yaml`'s `stroke_color` (`#000000`)
-/// and `stroke_width` (1.0), the same pair `Model::new` seeds
-/// `default_stroke` / `app_default_stroke` with — and NEVER from the
-/// source. Seeding from the source transfers two attributes the artist
-/// deselected. (Refusing to fabricate at all was the alternative, and
-/// was rejected on usability: tick dash, click, nothing happens.)
-fn fabricated_stroke_base() -> Stroke {
-    Stroke::new(Color::BLACK, 1.0)
 }
 
 /// Helper for the Stroke group's per-sub-toggle apply. Uses the
@@ -323,14 +313,14 @@ fn apply_stroke_with_subs(
 
     // Start from target's existing stroke, or fabricate one from the
     // app defaults when the target had none — see
-    // `fabricated_stroke_base`. Whatever the ticked sub-toggles copy
+    // `fabricated_stroke`. Whatever the ticked sub-toggles copy
     // below then lands on top of that base; the fields they do NOT
     // cover keep the app default rather than a value smuggled in from
     // the source.
     let mut new_stroke = target
         .stroke()
         .copied()
-        .unwrap_or_else(fabricated_stroke_base);
+        .unwrap_or_else(fabricated_stroke);
 
     if config.stroke_color {
         new_stroke.color = src_stroke.color;
@@ -653,6 +643,29 @@ mod tests {
 
         let out = apply_appearance(&target, &app, &cfg);
         assert_eq!(out.stroke(), None);
+    }
+
+    /// Row 795: a brush paints with the stroke, so one copied ALONE from a
+    /// line that shows it gives a target without a stroke the app's own. A
+    /// source that shows none, for want of a brush or of a stroke, gives none.
+    #[test]
+    fn a_brush_copied_alone_gives_a_bare_target_a_stroke_when_the_source_shows_it() {
+        let brushed = |stroke| with_stroke_brush(&line_with(stroke), Some("t/fat".into()));
+        let cfg = EyedropperConfig {
+            fill: false, stroke_color: false, stroke_weight: false, stroke_cap_join: false, stroke_align: false,
+            stroke_dash: false, stroke_arrowheads: false, stroke_profile: false, opacity: false,
+            ..EyedropperConfig::default()
+        };
+        assert!(cfg.stroke && cfg.stroke_brush);
+        let copied = |src: &Element, target: Option<Stroke>| {
+            let out = apply_appearance(&line_with(target), &extract_appearance(src), &cfg);
+            (extract_stroke_brush(&out), out.stroke().copied())
+        };
+        let (fat, own) = (Some("t/fat".to_string()), Some(Stroke::new(Color::rgb(0.0, 0.5, 0.0), 3.0)));
+        assert_eq!(copied(&brushed(Some(blue_stroke())), None), (fat.clone(), Some(Stroke::new(Color::BLACK, 1.0))));
+        assert_eq!(copied(&brushed(Some(blue_stroke())), own), (fat.clone(), own), "its own stroke stays");
+        assert_eq!(copied(&brushed(None), None), (fat, None), "the source shows no brush");
+        assert_eq!(copied(&line_with(Some(blue_stroke())), None), (None, None), "the source has no brush");
     }
 
     #[test]

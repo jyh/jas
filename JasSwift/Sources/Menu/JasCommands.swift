@@ -477,7 +477,7 @@ public struct JasCommands: Commands {
     /// Save a model to disk (named file) or present Save As for untitled.
     /// Shared between JasCommands menu and ContentView close-tab prompt.
     public static func saveModel(_ model: Model) {
-        if model.filename.hasPrefix("Untitled-") {
+        if !model.hasFilename {
             saveModelAs(model)
             return
         }
@@ -801,7 +801,7 @@ func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
             "can_undo": canUndo ?? model.editHistory.canUndo,
             "can_redo": canRedo ?? model.editHistory.canRedo,
             "is_modified": model.isModified,
-            "has_filename": !model.filename.hasPrefix("Untitled-"),
+            "has_filename": model.hasFilename,
             // §15's VISIBLE HALF: `paste` and `paste_in_place` grey out while
             // the active layer is locked, so the refusal the paste body
             // enforces is seen BEFORE the artist presses Cmd+V rather than

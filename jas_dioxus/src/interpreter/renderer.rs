@@ -431,17 +431,23 @@ fn merge_panel_scope(ctx: &mut serde_json::Value, scope: &serde_json::Value) {
 /// Close tab `index` the way the spec says (actions.yaml `close_tab`): an
 /// edited document asks to save first (the deferred `open_dialog` of
 /// `save_changes_tab`), and an unedited one is removed. `close_tab` reads
-/// `active_document`, so the tab is made active first. The tab strip's x and
-/// Cmd-W both come here; the caller opens the returned dialog. An index past
-/// the last tab does nothing.
+/// `active_document`, so the tab is made active first; when it is removed, the
+/// tab that was in front is in front again. One that asks to save stays there.
+/// The tab strip's x and Cmd-W both come here; the caller opens the returned
+/// dialog. An index past the last tab does nothing.
 pub(crate) fn request_close_tab(st: &mut crate::workspace::app_state::AppState, index: usize) -> Vec<serde_json::Value> {
     if index >= st.tabs.len() {
         return Vec::new();
     }
-    st.active_tab = index;
+    let (front, open) = (st.active_tab, st.tabs.len());
+    st.show_tab(index);
     let mut params = serde_json::Map::new();
     params.insert("index".into(), serde_json::json!(index));
-    dispatch_action("close_tab", &params, st)
+    let deferred = dispatch_action("close_tab", &params, st);
+    if front != index && st.tabs.len() < open {
+        st.show_tab(if front > index { front - 1 } else { front });
+    }
+    deferred
 }
 
 /// Headless counterpart to [`apply_deferred_dialog_effects`], mutating a plain
@@ -19205,9 +19211,8 @@ mod tests {
         // File > New (menu_bar.rs's "new" arm, verbatim).
         st.add_tab(TabState::new());
         assert_eq!(st.tabs.len(), 2, "the new document is its own tab");
-        assert!(st.tab().unwrap().model.default_fill.is_none(),
-                "the fresh tab's own tier starts empty — the answer below can \
-                 only come from the tier ABOVE the tabs");
+        assert_eq!(st.tab().unwrap().model.default_fill, st.app_default_fill,
+                   "the document in front holds the paint in hand");
         assert_eq!(build_live_state_map(&st)["fill_color"], serde_json::json!("#ff0000"),
                    "the fill/stroke defaults are WORKSPACE state: a new document \
                     inherits the colour the user is mid-flow with");
@@ -19234,8 +19239,8 @@ mod tests {
         params.insert("color".into(), serde_json::json!("#ff0000"));
         dispatch_action("set_active_color", &params, &mut st);
         st.add_tab(TabState::new());
-        assert!(st.tab().unwrap().model.default_fill.is_none(),
-                "the fresh tab's own tier is empty — only the tier above answers");
+        // Asked of the tier above alone: the document's own is taken away.
+        st.tab_mut().unwrap().model.default_fill = None;
         let overrides = build_live_panel_overrides(&st);
         assert_eq!(overrides["hex"], serde_json::json!("ff0000"),
                    "the sliders read the app tier, exactly as the swatch does");
@@ -19301,8 +19306,8 @@ mod tests {
         params.insert("color".into(), serde_json::json!("#ff0000"));
         dispatch_action("set_active_color", &params, &mut st);
         st.add_tab(TabState::new());
-        assert!(st.tab().unwrap().model.default_fill.is_none(),
-                "the fresh tab's own tier is empty");
+        // Asked of the tier above alone: the document's own is taken away.
+        st.tab_mut().unwrap().model.default_fill = None;
         assert_eq!(st.active_color().map(|c| c.to_hex()),
                    Some("ff0000".to_string()),
                    "falls back to the app tier, matching the default tiers the \
@@ -19640,8 +19645,7 @@ mod tests {
 
     /// `remove_tab` (actions.yaml) selects the tab to the LEFT of the one it
     /// removed, else the new first tab: `active_tab = param.index - 1` when
-    /// the index is above 0, else 0. The tab removed is the active one, since
-    /// `request_close_tab` shows a tab before closing it. Until 2026-10-16
+    /// the index is above 0, else 0. Until 2026-10-16
     /// `close_tab` kept the index, so the tab to the RIGHT was selected.
     #[test]
     fn closing_the_active_tab_selects_the_tab_to_its_left() {
@@ -19655,15 +19659,18 @@ mod tests {
         };
         // The middle tab: its left neighbour, t0, is selected (not t2).
         let mut st = named();
+        st.active_tab = 1;
         let _ = request_close_tab(&mut st, 1);
         assert_eq!(names(&st), ["t0", "t2"]);
         assert_eq!(st.tabs[st.active_tab].model.filename, "t0", "the tab to the left");
         // The first tab: nothing to its left, so the new first tab, t1.
         let mut st = named();
+        st.active_tab = 0;
         let _ = request_close_tab(&mut st, 0);
         assert_eq!(st.tabs[st.active_tab].model.filename, "t1", "no left neighbour: the new first tab");
         // The last tab: its left neighbour, t1.
         let mut st = named();
+        st.active_tab = 2;
         let _ = request_close_tab(&mut st, 2);
         assert_eq!(st.tabs[st.active_tab].model.filename, "t1", "the tab to the left");
         // The control: `remove_tab` on a tab that is NOT shown keeps the
@@ -19681,6 +19688,21 @@ mod tests {
         st.active_tab = 0;
         remove(&mut st, 2);
         assert_eq!(st.tabs[st.active_tab].model.filename, "t0", "a tab after the shown one");
+    }
+
+    /// Row 820: the x of a tab that is not shown closes it and keeps the shown
+    /// one shown, as on the Mac (`closingATabThatIsNotShownKeepsTheShownOne`).
+    /// Until 2026-12-24 the neighbour of the closed tab came to the front.
+    #[test]
+    fn closing_a_tab_behind_keeps_the_shown_one() {
+        for (front, closed) in [(2, 0), (2, 1), (1, 0), (0, 2), (0, 1), (1, 2)] {
+            let mut st = three_tabs();
+            for (i, t) in st.tabs.iter_mut().enumerate() { t.model.filename = format!("t{i}"); }
+            st.active_tab = front;
+            let _ = request_close_tab(&mut st, closed);
+            assert_eq!(st.tabs.len(), 2);
+            assert_eq!(st.tabs[st.active_tab].model.filename, format!("t{front}"), "t{closed} is closed behind it");
+        }
     }
 
     #[test]

@@ -771,6 +771,11 @@ public class Model: ObservableObject {
     /// then would lose it (row 531). Mirrors Rust's `is_modified`.
     public var isModified: Bool { journalHead != savedJournalHead || hasOpenEdits }
 
+    /// `active_document.has_filename` (`runtime_contexts.yaml`): the document has
+    /// been saved to a file. `Untitled-N` is the name until then, and the empty
+    /// name is that of no document at all. Mirrors Rust's `has_filename`.
+    public var hasFilename: Bool { !filename.isEmpty && !filename.hasPrefix("Untitled-") }
+
     public init(document: Document = Document(), filename: String? = nil) {
         // Build the companion index BEFORE assigning `document`, because the
         // setter's `didSet` reads `idIndex`/`restoringIndex` (both must be

@@ -4,7 +4,7 @@
   ],
   "actions": {
     "new_document": {
-      "description": "Create a new untitled document and a blank white canvas for it in the drawing surface. The host adds the document to the open documents (workspace.open_documents), so the canvas tab bar shows its tab, labeled \"Untitled-N\"; no effect here adds the tab. The new tab becomes active immediately. The tab's close button dispatches close_tab (which checks for unsaved changes).\n",
+      "description": "Create a new untitled document and a blank white canvas for it in the drawing surface. The host adds the document to the open documents (workspace.open_documents), so the canvas tab bar shows its tab, labeled \"Untitled-N\"; no effect here adds the tab. The new tab becomes active immediately. The fill and the stroke in hand go with it: its next shape is drawn with the colours, the weight and the other stroke options that the panels showed before, whatever document they were set in. The tab's close button dispatches close_tab (which checks for unsaved changes).\n",
       "category": "file",
       "effects": [
         {
@@ -11312,7 +11312,7 @@
       "type": "color",
       "default": "#ffffff",
       "nullable": true,
-      "description": "Active fill color (null = no fill). \"Active\" means the fill the next edit would change: with a selection it is the SELECTION's fill, and with nothing selected it is the default fill \u2014 the per-document default, falling back to the app-global one. Three outcomes, and all three must be expressible wherever this key is published: a color, an explicit null for \"none\", and ABSENT for a mixed selection, where absent means \"leave the value already in scope alone\" (the default above stands, and controls stay live because an edit applies to the whole selection). Every reader answers the same way \u2014 the panel render scope, the action-dispatch scope, the per-tool bridge, and a dialog's seed. The app-global tier is WORKSPACE state, not document state: it survives File > New, so a user mid-flow keeps the color they just picked.\n"
+      "description": "Active fill color (null = no fill). \"Active\" means the fill the next edit would change: with a selection it is the SELECTION's fill, and with nothing selected it is the default fill \u2014 the per-document default, falling back to the app-global one. Three outcomes, and all three must be expressible wherever this key is published: a color, an explicit null for \"none\", and ABSENT for a mixed selection, where absent means \"leave the value already in scope alone\" (the default above stands, and controls stay live because an edit applies to the whole selection). Every reader answers the same way \u2014 the panel render scope, the action-dispatch scope, the per-tool bridge, and a dialog's seed. The app-global tier is WORKSPACE state, not document state: it survives File > New, so a user mid-flow keeps the color they just picked. The document in front holds it: a document takes the app-global fill and stroke when it is made or opened and each time it comes to the front, and the next shape drawn takes them from it, so a shape is drawn with the fill and the stroke that the panels show.\n"
     },
     "stroke_color": {
       "type": "color",
@@ -26991,7 +26991,8 @@
               {
                 "doc.add_path_from_buffer": {
                   "buffer": "pencil",
-                  "fit_error": "4"
+                  "fit_error": "4",
+                  "fill_new_strokes": "false"
                 }
               }
             ]

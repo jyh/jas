@@ -4786,6 +4786,46 @@ fn a_round_corner_is_a_quarter_of_an_ellipse() {
     assert_eq!(corners, 4, "{path:?}");
 }
 
+/// Row 827: a width profile runs over each piece of a path as if the piece were alone,
+/// and all of them are one fill, so that a faded stroke is no darker where two cross
+/// (STROKE.md, Stroke profile). The pixels are `a_width_profile_on_*` and
+/// `a_faded_width_profile_whose_pieces_cross` of `paint/strokes.json`.
+#[test]
+fn a_width_profile_on_a_path_in_pieces_is_one_fill_of_an_outline_a_piece() {
+    use PathCommand::{ClosePath as Z, LineTo, MoveTo};
+    let (m, l) = (|x, y| MoveTo { x, y }, |x, y| LineTo { x, y });
+    let paint = |d: Vec<PathCommand>| -> Vec<PathCommand> {
+        let widths = vec![
+            StrokeWidthPoint { t: 0.0, width_left: 1.0, width_right: 2.0 },
+            StrokeWidthPoint { t: 1.0, width_left: 6.0, width_right: 4.0 },
+        ];
+        let mut p = RecordingPainter::new();
+        let path = PathElem { d, width_points: widths, ..a_path(FillRule::EvenOdd, Some(Stroke { opacity: 0.5, ..stroke(Color::BLACK, 2.0) })) };
+        emit_element(&mut p, &Element::Path(PathElem { fill: None, ..path }), 1.0);
+        let fills: Vec<_> = p.commands().iter().filter_map(|c| match c {
+            Command::FillPath { path, winding, paint_alpha, .. } => Some((path.clone(), *winding, *paint_alpha)),
+            _ => None,
+        }).collect();
+        match &fills[..] {
+            [] => vec![],
+            [(path, FillRule::NonZero, alpha)] if *alpha == 0.5 => path.clone(),
+            other => panic!("not one fill: {other:?}"),
+        }
+    };
+    let (across, back) = (vec![m(40.0, 60.0), l(200.0, 60.0)], vec![m(200.0, 140.0), l(40.0, 140.0)]);
+    let ring = vec![m(0.0, 0.0), l(30.0, 0.0), l(30.0, 40.0), Z];
+    let dot = vec![m(5.0, 5.0), l(5.0, 5.0)];
+    for (name, whole, alone) in [
+        ("two lines", [&across[..], &back].concat(), vec![across.clone(), back.clone()]),
+        ("a ring, then a line from where it began", [&ring[..], &[l(0.0, 90.0)]].concat(), vec![ring.clone(), vec![m(0.0, 0.0), l(0.0, 90.0)]]),
+        ("a piece of no length between two", [&across[..], &dot, &back].concat(), vec![across.clone(), back.clone()]),
+        ("a piece of no length alone", dot, vec![]),
+    ] {
+        let wanted: Vec<PathCommand> = alone.into_iter().flat_map(&paint).collect();
+        assert_eq!(paint(whole), wanted, "{name}");
+    }
+}
+
 /// Row 598: a stroke gradient survives width profile, arrowheads (filled and
 /// hollow), and all four brush types (calligraphic, art, pattern, bristle).
 #[test]

@@ -1899,6 +1899,21 @@ private func spelledMultiplier(_ v: Double) -> String {
     }
 }
 
+/// Twin of Rust's `an_empty_word_for_the_line_of_a_text_is_no_line`: the panel's
+/// word for no line is empty; no SVG holds it, so no case of the corpus above can.
+@Test func anEmptyWordForTheLineOfATextIsNoLine() {
+    let tspans = [Tspan(id: 0, content: "AB"), Tspan(id: 1, content: "CD", textDecoration: ["underline"])]
+    let texts: [Element] = [
+        .text(Text(x: 10, y: 50, tspans: tspans, textDecoration: "")),
+        .textPath(TextPath(d: [.moveTo(10, 50), .lineTo(200, 50)], tspans: tspans, textDecoration: "")),
+    ]
+    for text in texts {
+        let saved = documentToSvg(Document(layers: [Layer(children: [text])]))
+        #expect(saved.contains("<tspan>AB</tspan><tspan text-decoration=\"underline\">CD</tspan>"), "saved:\n\(saved)")
+        #expect(saved.components(separatedBy: "text-decoration").count == 2, "saved:\n\(saved)")
+    }
+}
+
 // MARK: - BRUSHSAVE: the save format must not drop the stroke profile
 
 /// Twin of Rust's `roundtrip_path_keeps_its_stroke_brush_and_width_profile`.
@@ -2409,7 +2424,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_gradients/stop_offsets_and_cut_color.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 7)
+    #expect(cases.count >= 18)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3231,7 +3246,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 368)
+    #expect(cases.count >= 418)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3249,6 +3264,24 @@ private func visName(_ v: Visibility) -> String {
 
     let unreadSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"><defs><pattern id="pat" width="10" height="10"><rect width="10" height="10"/></pattern><rect id="r" width="20" height="20" fill="url(#pat)"/></defs><use href="" xlink:href="#r"/></svg>"##
     #expect(svgUnreadParts(unreadSvg).isEmpty)
+}
+
+/// Row 818: negative startOffset round-trips and spoofed `_jas_tp_offset_px` is ignored.
+@Test func textPathNegativeStartOffsetAndSpoofGuard() throws {
+    let negSvg = #"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="-10" font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>"#
+    let doc = svgToDocument(negSvg)
+    guard case .textPath(let tp) = doc.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(tp.startOffset - (-0.1)) < 1e-9)
+    let saved = documentToSvg(doc)
+    #expect(saved.contains(#"startOffset="-10%""#))
+    let doc2 = svgToDocument(saved)
+    guard case .textPath(let tp2) = doc2.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(tp2.startOffset - (-0.1)) < 1e-9)
+
+    let spoofSvg = #"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40" _jas_tp_offset_px="50">HIL</textPath></text></svg>"#
+    let spoofDoc = svgToDocument(spoofSvg)
+    guard case .textPath(let stp) = spoofDoc.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(stp.startOffset) < 1e-9)
 }
 
 /// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.
@@ -3359,14 +3392,14 @@ private func visName(_ v: Visibility) -> String {
 
 /// Row 796: `svg_symbols/live_uses.json`, a `<use>` that stays live only where its
 /// source looks there as in its own place.
-@Test func svgLiveUsesCorpus() throws {
+@Test @MainActor func svgLiveUsesCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_symbols/live_uses.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 104)
+    #expect(cases.count >= 109)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3439,7 +3472,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 243)
+    #expect(cases.count >= 276)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3470,6 +3503,14 @@ private func visName(_ v: Visibility) -> String {
         + "]]></style>" + String(repeating: "<g>", count: 3) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 3)
         + "</svg>"
     #expect(documentToTestJson(svgToDocument(ampList)).contains("\"r\":1.0"))
+
+    // The selector around a rule stands in it once for each `&`: 3^18 readings, if each is read again.
+    for nest in ["&,&,&{", "&&&{"] {
+        let shared = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[rect{"
+            + String(repeating: nest, count: 18) + "fill:#ff0000" + String(repeating: "}", count: 19)
+            + "]]></style><rect width=\"1\" height=\"1\"/></svg>"
+        #expect(documentToTestJson(svgToDocument(shared)).contains("\"r\":1.0"), "\(nest)")
+    }
 
     let layersCss = (0..<2000).map { "@layer a\($0){rect{fill:#ff0000}}" }.joined()
     let manyLayers = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(layersCss)</style>"
