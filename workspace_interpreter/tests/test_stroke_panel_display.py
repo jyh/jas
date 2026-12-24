@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(_ROOT, "jas"))
 from document.document import Document, ElementSelection, Selection  # noqa: E402
 from document.model import Model  # noqa: E402
 from geometry.element import (  # noqa: E402
-    Arrowhead, Color, Group, Layer, LineCap, LineJoin, Rect, Stroke, StrokeAlign, Text,
+    ArrowAlign, Arrowhead, Color, Group, Layer, LineCap, LineJoin, Rect, Stroke, StrokeAlign, Text,
 )
 from geometry.tspan import TSPAN_STROKE_NONE, Tspan  # noqa: E402
 
@@ -43,15 +43,17 @@ FIRST = ({**BEFORE, "arrows": "simple_arrow"}, {"text": [{}, {"none": True}]})
 
 
 def _stroke(spec):
-    known = {"miter_limit", "align", "dash", "dash_align_anchors", "cap", "join", "arrows", "none", "width"}
+    known = {"miter_limit", "align", "dash", "dash_align_anchors", "cap", "join", "arrows", "none", "width",
+             "start_arrow", "end_arrow", "start_scale", "end_scale", "arrow_align"}
     assert set(spec) <= known, spec
     if spec.get("none"):
         return None
-    arrow = Arrowhead(spec.get("arrows", "none"))
-    scale = 50.0 if "arrows" in spec else 100.0
+    both, scale = spec.get("arrows", "none"), 50.0 if "arrows" in spec else 100.0
     return Stroke(
         linecap=LineCap(spec.get("cap", "butt")), linejoin=LineJoin(spec.get("join", "miter")),
-        start_arrow=arrow, end_arrow=arrow, start_arrow_scale=scale, end_arrow_scale=scale,
+        start_arrow=Arrowhead(spec.get("start_arrow", both)), end_arrow=Arrowhead(spec.get("end_arrow", both)),
+        start_arrow_scale=spec.get("start_scale", scale), end_arrow_scale=spec.get("end_scale", scale),
+        arrow_align=ArrowAlign(spec.get("arrow_align", "tip_at_end")),
         color=Color.from_hex("#ff0000"), width=spec.get("width", 2.0),
         miter_limit=spec.get("miter_limit", 10.0),
         align=StrokeAlign(spec.get("align", "center")),
@@ -101,6 +103,7 @@ def _shown(store):
 def test_the_corpus_is_whole():
     assert len(CORPUS["cases"]) >= 12 and len(CORPUS["edits"]) >= 7
     assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 35
+    assert len(CORPUS["defaults"]) >= 16
 
 
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
@@ -244,8 +247,7 @@ def test_a_selection_of_several_strokes(case):
 
     store, count = _store(case["own"]), len(case["strokes"])
     model = _model(*map(_element, [*case["strokes"], *FIRST]), selected=None)
-    if case.get("no_default"):
-        model.default_stroke = None
+    model.default_stroke = None if case.get("no_default") else _stroke(case.get("default", {}))
     doc = model.document
     for picked in ([count], [count + 1], case.get("order", range(count))):
         model._document = dataclasses.replace(doc, selection=Selection(
@@ -269,7 +271,58 @@ def test_a_selection_of_several_strokes(case):
     model._document = dataclasses.replace(model.document, selection=frozenset())
     sync_stroke_panel_from_selection(store, model)
     assert _shown(store) == {**CORPUS["own"], **case["own"], **case["then"]}
-    assert {f: store.get(GLOBAL.get(f, "stroke_" + f)) for f in CORPUS["own"]} == _shown(store)
+    if not case.get("no_default"):  # there the edit made the default of the stroke it built on
+        assert {f: store.get(GLOBAL.get(f, "stroke_" + f)) for f in CORPUS["own"]} == _shown(store)
+
+
+@pytest.mark.parametrize("case", CORPUS["defaults"], ids=lambda c: c["name"])
+def test_with_no_stroke_to_show_the_panel_shows_the_default(case):
+    """The default stroke is the one the next line takes. An edit, and a press
+    that reads the panel, start from what is shown."""
+    from document.controller import Controller
+    from workspace_interpreter.effects import run_effects, subscribe_stroke_panel
+    from workspace_interpreter.loader import load_workspace
+
+    own, count = {**CORPUS["own"], **case["own"]}, len(case["strokes"])
+    store = _store(case["own"])
+    model = _model(*map(_element, case["strokes"]), selected=None)
+    model.default_stroke = None if case["default"] is None else _stroke(case["default"])
+    subscribe_stroke_panel(store, lambda: Controller(model))
+    store.set_panel(PANEL, "cap", "square")  # shown before: nothing of it stays
+    model._document = dataclasses.replace(model.document, selection=Selection(
+        ElementSelection.all((0, i)) for i in case["select"]))
+    sync_stroke_panel_from_selection(store, model)
+    assert _shown(store) == {**own, **case["shows"]}
+    if "after" not in case:
+        return
+    before = _all_strokes(model, count)
+    if "press" in case:
+        assert case["press"] == "stk_swap_arrowheads"
+        actions = load_workspace(os.path.join(_ROOT, "workspace"))["actions"]
+        store.set_active_panel(PANEL)
+        model.begin_txn()  # an action is one transaction, as the app runs it
+        run_effects(actions["swap_arrowheads"]["effects"], {}, store, model=model,
+                    action_name="swap_arrowheads")
+        model.commit_txn()
+    else:
+        field, value = case["commit"]
+        store.set_panel(PANEL, field, value)
+        store.set(GLOBAL.get(field, "stroke_" + field), value)
+    assert _all_strokes(model, count) == [_stroke(s) for s in case["after"]]
+    assert model.default_stroke == _stroke(case["default_after"])
+    got, shown = _all_strokes(model, count), {**CORPUS["own"], **case["then"]}
+    sync_stroke_panel_from_selection(store, model)
+    assert _shown(store) == shown
+    if got != before:
+        model.undo()
+        assert _all_strokes(model, count) == before, "one undo gives every stroke back"
+        model.redo()
+    model._document = dataclasses.replace(model.document, selection=frozenset())
+    sync_stroke_panel_from_selection(store, model)
+    assert _shown(store) == shown
+    for f in case.get("commit", ["start_arrowhead", "end_arrowhead"])[:2]:
+        if f in shown:
+            assert store.get(GLOBAL.get(f, "stroke_" + f)) == shown[f], f
 
 
 def _all_strokes(model, count):

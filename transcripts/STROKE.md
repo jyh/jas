@@ -279,8 +279,8 @@ same shape value, selected for start vs end, produces a mirrored
 rendering as appropriate.
 
 `SWAP_ARROWHEADS_BUTTON` exchanges both the shape selections and the
-scale values between the two ends; it does not toggle
-`LINK_SCALES_TOGGLE`.
+scale values between the two ends, as the panel shows them; it does
+not toggle `LINK_SCALES_TOGGLE`. One press is one undo step.
 
 Arrow alignment (`panel.arrow_align`) governs where the arrowhead
 sits relative to the path endpoint:
@@ -441,11 +441,16 @@ dashes away. So:
   lengths last edited are what ticking gives the next plain element.
 - When the stroke is not dashed, the box is unticked and the six fields
   keep the panel's own lengths. Those are what ticking the box gives.
-- **With no stroke to show, every field shows the panel's own value:** with
-  nothing selected, for an element without a stroke, and for a text whose
-  every range has none. Nothing of the last selection stays, a blank field
-  neither. An app with no default stroke shows the weight last given to the
-  panel. An edit gives an element without a stroke one, built on the first
+- **With no stroke to show, every field shows the default stroke**, the one
+  that the next line takes, by the rules above: with nothing selected, for an
+  element without a stroke, and for a text whose every range has none. So a
+  default without dashes leaves the panel's own lengths in the six fields, and
+  a dash edit made then starts from the default's dashes. Nothing of the last
+  selection stays, a blank field neither. Only an app with no default stroke
+  shows the panel's own value, in every field. (Until 2026-12-23 every field
+  was to show the panel's own value, and no app did that. The two part after a
+  reset, in a new document and in another tab, where the panel showed one
+  stroke and the next line had another.) An edit gives an element without a stroke one, built on the first
   stroke in the selection or else on the default stroke; with neither, it
   changes the panel alone. A range that says it has no stroke keeps none.
 - **Every commit counts**, one of the value that the panel's global holds

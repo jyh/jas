@@ -157,12 +157,15 @@ struct PanelWidgetEvents {
             store.setActivePanel(pid)
             Self.seedTwoWayGlobals(panel: panel, panelId: pid, store: store)
             Self.seedLayoutHeldPanelState(scope: scope, panelId: pid, store: store)
-            // Row 766: a dash edit writes the whole pattern, and the Dashed
-            // box the opposite of what it shows, so both start from the dash
-            // fields as shown. A write of one makes its group the panel's own
+            // A press reads what the panel shows: Swap Arrowheads trades the
+            // two ends shown, the Dashed box writes the opposite of its own
+            // look, and a dash edit writes the whole pattern. A box that is
+            // blank starts as an unpressed one does. A written field is the
+            // panel's own, a dash field with its group
             // (``StrokePanelDashes/becomeOwn(_:edited:)``).
             if pid == "stroke_panel_content" {
-                store.lendPanel(pid, StrokePanelDashes(store).shown(model.document).fields)
+                let dashes = StrokePanelDashes(store).shown(model.document, default: model.defaultStroke)
+                store.lendPanel(pid, strokePanelLiveOverrides(model: model).merging(dashes.fields) { $1 })
             }
         }
         defer { if let pid = panelId { store.returnLent(pid) } }
@@ -540,9 +543,20 @@ func dispatchPanelAction(
         LayersPanel.runEffectsInScope(actionName: name, effects: effects, ctx: ctxWithParams,
                                       model: model, actions: actions, dialogs: dialogs)
     } else {
-        runEffects(effects, ctx: ctxWithParams, store: store,
-                   actions: actions, dialogs: dialogs,
-                   platformEffects: platformEffects)
+        let run = {
+            runEffects(effects, ctx: ctxWithParams, store: store,
+                       actions: actions, dialogs: dialogs,
+                       platformEffects: platformEffects)
+        }
+        // `snapshot` says that the action is one undo step. In Align's table it
+        // does nothing, for each handler there brackets its own write, so an
+        // action of several writes was a step for each: Swap Arrowheads was
+        // four. The brackets inside join this one, and a run that changed
+        // nothing leaves no step (``Model/commitTxn()``).
+        let oneStep = effects.contains {
+            $0 as? String == "snapshot" || ($0 as? [String: Any])?["snapshot"] != nil
+        }
+        if oneStep { model.withTxn(run) } else { run() }
     }
     // Bridge a store-level dialog transition to the SwiftUI
     // overlay — without this, open_dialog effects from widget

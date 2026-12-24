@@ -12473,13 +12473,11 @@ mod tests {
 
     /// The Stroke panel's Swap button, on the web's typed slot, run as the
     /// bundle declares its click: one press trades the start arrowhead and its
-    /// scale with the end's. Until 2026-10-25 the button declared four effects
-    /// inline: the array-form `swap_panel_state` swapped this slot and the
-    /// `swap` of the `stroke_*` state keys (which write the same slot) swapped
-    /// it back, so on the web the button did nothing (measured: this arm, run
-    /// over those four effects, read the seed unchanged). It now runs
-    /// `swap_arrowheads`, whose `swap_panel_state` names its panel and so goes
-    /// to the store, leaving one swap on this slot.
+    /// scale with the end's. The panel's fields and the `stroke_*` state keys
+    /// are ONE slot on the web, so an action that swaps the slot for each of
+    /// the two swaps it back (until 2026-10-25), and one that swaps the panel's
+    /// own two ends leaves a selected line as it was (until 2026-12-23).
+    /// `swap_arrowheads` reads the four values once, as shown, and writes them.
     #[test]
     fn the_stroke_swap_button_trades_start_and_end_once_on_the_typed_slot() {
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace");
@@ -12489,16 +12487,15 @@ mod tests {
         }
         let button = find(&ws.panel("stroke_panel_content").unwrap()["content"], "stk_swap_arrowheads")
             .expect("the swap button");
-        let click = button["behavior"].as_array().unwrap().iter()
-            .find(|b| b["event"] == "click").expect("a click behavior").clone();
         let mut st = AppState::new();
-        st.stroke_panel.start_arrowhead = "simple_arrow".into();
-        st.stroke_panel.start_arrowhead_scale = 150.0;
-        if let Some(action) = click.get("action").and_then(|a| a.as_str()) {
-            let _ = dispatch_action(action, &serde_json::Map::new(), &mut st);
-        } else {
-            run_yaml_effects(click["effects"].as_array().unwrap(), &serde_json::json!({}), &mut st);
-        }
+        assert!(st.tab().is_none(), "no document is open: the shared cases of the button have one");
+        st.commit_stroke_field("start_arrowhead", &serde_json::json!("simple_arrow"));
+        st.commit_stroke_field("start_arrowhead_scale", &serde_json::json!(150.0));
+        let ctx = build_stroke_render_ctx(&st);
+        run_click_behaviors(&resolve_click_behaviors(button, &ctx, "click"), &ctx, &mut st);
+        let shown = build_stroke_render_ctx(&st)["panel"].clone();
+        assert_eq!((&shown["start_arrowhead"], &shown["end_arrowhead"]),
+                   (&serde_json::json!("none"), &serde_json::json!("simple_arrow")), "what the panel shows");
         assert_eq!(
             (st.stroke_panel.start_arrowhead.as_str(), st.stroke_panel.end_arrowhead.as_str(),
              st.stroke_panel.start_arrowhead_scale, st.stroke_panel.end_arrowhead_scale),
@@ -12673,34 +12670,39 @@ mod tests {
                 if !value.is_boolean() {
                     return commit_panel_field(&mut self.0, Some(PanelKind::Stroke), field, value);
                 }
-                let id = match (field, value.as_bool().unwrap()) {
+                self.press(match (field, value.as_bool().unwrap()) {
                     ("dashed", _) => "stk_dashed",
                     ("dash_align_anchors", true) => "stk_dash_align_anchors",
                     ("dash_align_anchors", false) => "stk_dash_preserve",
                     other => panic!("no control writes {other:?}"),
-                };
+                });
+                if field == "dashed" {
+                    assert_eq!(json!(self.0.stroke_panel.dashed), *value,
+                               "the panel's own box has the press's one answer");
+                }
+            }
+            fn press(&mut self, widget: &str) {
                 fn find<'a>(node: &'a Value, id: &str) -> Option<&'a Value> {
                     if node["id"] == id { return Some(node); }
                     node["children"].as_array()?.iter().find_map(|c| find(c, id))
                 }
                 let ws = crate::interpreter::workspace::Workspace::load().unwrap();
                 let spec = ws.panel(STROKE_PANEL).unwrap();
-                let effects = find(&spec["content"], id).expect(id)["behavior"][0]["effects"].clone();
+                let button = find(&spec["content"], widget).expect(widget);
                 let state = dock::build_panel_state_subset("stroke", &dock::build_live_state_map(&self.0));
                 let ctx = json!({"state": state, "panel": dock::build_live_panel_overrides(&self.0)});
-                run_yaml_effects(effects.as_array().unwrap(), &ctx, &mut self.0);
-                if field == "dashed" {
-                    assert_eq!(json!(self.0.stroke_panel.dashed), *value,
-                               "the panel's own box has the press's one answer");
-                }
+                let behaviors = resolve_click_behaviors(button, &ctx, "click");
+                assert!(!behaviors.is_empty(), "{widget} answers no click");
+                run_click_behaviors(&behaviors, &ctx, &mut self.0);
             }
             fn doc(&self) -> Document {
                 self.0.tabs[0].model.document().clone()
             }
-            fn no_default(&mut self) {
-                self.0.app_default_stroke = None;
-                self.0.tabs[0].model.default_stroke = None;
+            fn set_default(&mut self, stroke: Option<Stroke>) {
+                self.0.app_default_stroke = stroke;
+                self.0.tabs[0].model.default_stroke = stroke;
             }
+            fn default(&self) -> Option<Stroke> { self.0.tabs[0].model.default_stroke }
             fn undo(&mut self) { self.0.tabs[0].model.undo(); }
             fn redo(&mut self) { self.0.tabs[0].model.redo(); }
         }
@@ -12849,17 +12851,16 @@ mod tests {
     //
     // The Rust panel refresh (build_live_panel_overrides) re-seeds the
     // stroke panel's weight / cap / join from the selection, but the
-    // UI-only link_arrowhead_scale / profile_flipped / dash_align_anchors
-    // flags must come from panel state, never the selection — otherwise a
-    // scale edit (which re-runs the refresh) drops the highlight. Locks
-    // that the refresh reads the live panel flag.
+    // link_arrowhead_scale / profile_flipped flags, which no stroke wears,
+    // must come from panel state, never the selection — otherwise a scale
+    // edit (which re-runs the refresh) drops the highlight. Locks that the
+    // refresh reads the live panel flag.
     #[test]
     fn scale_edit_preserves_link_flag_in_panel_ctx() {
         use crate::workspace::dock_panel::build_live_panel_overrides;
         let mut st = make_state_with_colors("ffffff", "000000");
         st.stroke_panel.link_arrowhead_scale = true;
         st.stroke_panel.profile_flipped = true;
-        st.stroke_panel.dash_align_anchors = true;
         // Simulate a scale field edit + its apply.
         set_stroke_field(&mut st.stroke_panel, "start_arrowhead_scale",
                          &serde_json::json!(200.0));
@@ -12869,8 +12870,6 @@ mod tests {
                    Some(&serde_json::Value::Bool(true)),
                    "link highlight survives a scale edit");
         assert_eq!(overrides.get("profile_flipped"),
-                   Some(&serde_json::Value::Bool(true)));
-        assert_eq!(overrides.get("dash_align_anchors"),
                    Some(&serde_json::Value::Bool(true)));
     }
 
