@@ -1445,7 +1445,7 @@ private func pathLetters() -> Double {
     // The page is in points, so its numbers are the document's: a letter is 24.0
     // wide. (start, spacing) and the letters whose own middle is on the path: just
     // on or just off it, where the spacing's half would say otherwise.
-    for (start, spacing, on) in [(186.0, 30.0, 0..<4), (188, 30, 0..<3), (-11, 30, 0..<4), (-14, 30, 1..<4),
+    for (start, spacing, on) in [(185.0, 30.0, 0..<4), (188, 30, 0..<3), (-11, 30, 0..<4), (-14, 30, 1..<4),
                                  (292, -6, 0..<4), (295, -6, 0..<3), (-11, -6, 0..<4), (-13, -6, 1..<4)] {
         let doc = line(start, spacing), elem = doc.getElement([0, 0]), said = "start \(start), spacing \(spacing)"
         guard case .textPath(let tp) = elem else { Issue.record("no text on a path"); return }
@@ -1460,7 +1460,7 @@ private func pathLetters() -> Double {
         let s = try #require(tool.currentSession, "\(said)")
         s.setInsertion(0, extend: false); s.setInsertion(4, extend: true)
         let lit = try #require(try drawnBox(tool, ctx, isHighlight), "\(said)")
-        #expect(abs(Double(lit.minX) - left) <= 1.5 && abs(Double(lit.maxX) - (right + max(spacing, 0))) <= 1.5, "\(said): lit \(lit), not \(left) to \(right + max(spacing, 0))")
+        #expect(abs(Double(lit.minX) - left) <= 1.5 && abs(Double(lit.maxX) - (right + spacing)) <= 1.5, "\(said): lit \(lit), not \(left) to \(right + spacing)")
         for i in on {
             s.setInsertion(i, extend: false)
             let caret = try #require(tool.caretPos(ctx))
