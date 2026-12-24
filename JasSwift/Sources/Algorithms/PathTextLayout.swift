@@ -28,42 +28,6 @@ public struct PathTextLayout {
     public let start: (Double, Double, Double)?
 }
 
-private func arcLengths(_ pts: [(Double, Double)]) -> [Double] {
-    if pts.isEmpty { return [0.0] }
-    var out: [Double] = [0.0]
-    var prev = pts[0]
-    for i in 1..<pts.count {
-        let (x, y) = pts[i]
-        let dx = x - prev.0, dy = y - prev.1
-        out.append(out.last! + (dx * dx + dy * dy).squareRoot())
-        prev = pts[i]
-    }
-    return out
-}
-
-private func sampleAtArc(_ pts: [(Double, Double)], _ lens: [Double], _ arcIn: Double)
-    -> (Double, Double, Double) {
-    let n = pts.count
-    if n < 2 {
-        let (x, y) = n == 1 ? pts[0] : (0.0, 0.0)
-        return (x, y, 0.0)
-    }
-    let arc = max(0.0, arcIn)
-    for i in 1..<n {
-        if lens[i] >= arc {
-            let seg = lens[i] - lens[i - 1]
-            let t = seg > 0 ? (arc - lens[i - 1]) / seg : 0.0
-            let (ax, ay) = pts[i - 1]
-            let (bx, by) = pts[i]
-            return (ax + t * (bx - ax), ay + t * (by - ay), atan2(by - ay, bx - ax))
-        }
-    }
-    let last = n - 1
-    let (ax, ay) = pts[last - 1]
-    let (bx, by) = pts[last]
-    return (bx, by, atan2(by - ay, bx - ax))
-}
-
 /// Layout `content` along the curve described by `d`, starting at the
 /// fractional `startOffset` (0…1) along the path's arc length, with `spacing`
 /// after each letter. `startOffset` is unclamped: an anchored line may begin
@@ -90,16 +54,15 @@ public func layoutPathElement(_ tp: TextPath, letters: [(width: Double, after: D
 
 private func layoutAt(_ d: [PathCommand], fontSize: Double, letters: [(width: Double, after: Double)],
                       startArcForTotal: (Double) -> Double) -> PathTextLayout {
-    let pts = flattenPathCommands(d)
-    let lens = arcLengths(pts)
-    let total = lens.last ?? 0.0
+    let walk = PathWalk(d)
+    let total = walk.total
     let n = letters.count
-    if total <= 0 || pts.isEmpty {
+    if total <= 0 {
         return PathTextLayout(glyphs: [], totalLength: total, fontSize: fontSize, charCount: n,
                               start: nil)
     }
     let startArc = startArcForTotal(total)
-    let start = sampleAtArc(pts, lens, startArc)
+    let start = walk.at(startArc)
     var curArc = startArc
     var glyphs: [PathGlyph] = []
     for (i, (width, after)) in letters.enumerated() {
@@ -107,7 +70,7 @@ private func layoutAt(_ d: [PathCommand], fontSize: Double, letters: [(width: Do
         // no part of it (SVG 2, text on a path; TYPE_TOOL.md).
         let centerArc = curArc + width / 2
         let overflow = centerArc < 0.0 || centerArc > total
-        let (cx, cy, angle) = sampleAtArc(pts, lens, min(centerArc, total))
+        let (cx, cy, angle) = walk.at(centerArc)
         glyphs.append(PathGlyph(idx: i, offset: curArc, width: width, after: after,
                                 cx: cx, cy: cy, angle: angle, overflow: overflow))
         curArc += width + after

@@ -2506,8 +2506,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // shift, a scale, a turn of its own) is not drawn. Mirrors Rust `along_path`.
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
-        let points = flattenPathCommands(v.d), color = letterColor(v.fill)
-        let total = zip(points, points.dropFirst()).reduce(0.0) { $0 + hypot($1.1.0 - $1.0.0, $1.1.1 - $1.0.1) }
+        let walk = PathWalk(v.d), total = walk.total, color = letterColor(v.fill)
         guard total > 0 else { break }
         let spacing = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: v.fontSize)
         ctx.saveGState()
@@ -2578,13 +2577,13 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             let effStroke = t.effectiveStroke(v.stroke)
             let decoFill = t.textDecoration != nil ? effFill : v.fill
             let decoStroke = t.textDecoration != nil ? effStroke : v.stroke
-            let middle = (at + width / 2) / total
-            if middle > 1 { break letters }
+            let middle = at + width / 2
+            guard middle <= total else { break letters }
             if middle >= 0 {
-                let (x, y) = pathPointAtOffset(v.d, t: middle), (x2, y2) = pathPointAtOffset(v.d, t: min((at + width) / total, 1))
+                let (x, y, angle) = walk.at(middle)
                 ctx.saveGState()
                 ctx.translateBy(x: x, y: y)
-                ctx.rotate(by: atan2(y2 - y, x2 - x))
+                ctx.rotate(by: angle)
                 for l in lines where l.below > 0 {
                     drawTextDecoration(ctx, rect: CGRect(x: -width / 2, y: l.below - l.thick / 2, width: width + sp, height: l.thick), fill: decoFill, stroke: decoStroke)
                 }

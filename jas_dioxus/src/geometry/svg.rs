@@ -6490,7 +6490,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                             match child.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR) {
                                 Some(raw_pl) => match parse_svg_number_strict(trim_svg_ws(raw_pl)) {
                                     Some(pl) if pl.is_finite() && pl > 0.0 => {
-                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                        let all = crate::geometry::measure::path_length(&d);
                                         if all > 0.0 {
                                             let off = along_u / pl;
                                             if !off.is_finite() { return None; }
@@ -6501,7 +6501,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                                     }
                                     Some(pl) if pl.is_finite() && pl < 0.0 => {
                                         let along = pt(along_u);
-                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                        let all = crate::geometry::measure::path_length(&d);
                                         if all > 0.0 { along / all } else { 0.0 }
                                     }
                                     _ => {
@@ -6511,7 +6511,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                                 },
                                 None => {
                                     let along = pt(along_u);
-                                    let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                    let all = crate::geometry::measure::path_length(&d);
                                     if all > 0.0 { along / all } else { 0.0 }
                                 }
                             }

@@ -5,8 +5,8 @@
 //! rendering and hit-testing (mouse → cursor index).
 
 use crate::algorithms::text_layout::{cluster_end_indices, letter_widths, shaped_spacing_after_runs};
-use crate::geometry::element::{flatten_path_commands, PathCommand, TextPathElem};
-use crate::geometry::measure::arc_lengths;
+use crate::geometry::element::{PathCommand, TextPathElem};
+use crate::geometry::measure::PathWalk;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PathGlyph {
@@ -88,20 +88,19 @@ fn layout_at(
     letters: &[(f64, f64)],
     start_arc_for_total: impl FnOnce(f64) -> f64,
 ) -> PathTextLayout {
-    let pts = flatten_path_commands(d);
-    let lengths = arc_lengths(&pts);
-    let total = lengths.last().copied().unwrap_or(0.0);
+    let walk = PathWalk::new(d);
+    let total = walk.total();
 
     let mut glyphs = Vec::new();
     let n = letters.len();
     let cluster_ends = if content.is_empty() { Vec::new() } else { cluster_end_indices(content) };
 
-    if total <= 0.0 || pts.is_empty() {
+    if total <= 0.0 {
         return PathTextLayout { glyphs, total_length: total, font_size, char_count: n, start: None, cluster_ends };
     }
 
     let start_arc = start_arc_for_total(total);
-    let start = Some(sample_at_arc(&pts, &lengths, start_arc));
+    let start = Some(walk.at(start_arc));
     let mut cur_arc = start_arc;
 
     for (i, &(width, after)) in letters.iter().enumerate() {
@@ -109,7 +108,7 @@ fn layout_at(
         // no part of it (SVG 2, text on a path; TYPE_TOOL.md).
         let center_arc = cur_arc + width / 2.0;
         let overflow = center_arc < 0.0 || center_arc > total;
-        let (cx, cy, angle) = sample_at_arc(&pts, &lengths, center_arc.min(total));
+        let (cx, cy, angle) = walk.at(center_arc);
         glyphs.push(PathGlyph {
             idx: i,
             offset: cur_arc,
@@ -124,39 +123,6 @@ fn layout_at(
     }
 
     PathTextLayout { glyphs, total_length: total, font_size, char_count: n, start, cluster_ends }
-}
-
-/// Sample (x, y, tangent_angle) at a given arc length.
-fn sample_at_arc(
-    pts: &[(f64, f64)],
-    lengths: &[f64],
-    arc: f64,
-) -> (f64, f64, f64) {
-    if pts.len() < 2 {
-        let p = pts.first().copied().unwrap_or((0.0, 0.0));
-        return (p.0, p.1, 0.0);
-    }
-    let arc = arc.max(0.0);
-    for i in 1..lengths.len() {
-        if lengths[i] >= arc {
-            let seg = lengths[i] - lengths[i - 1];
-            let t = if seg > 0.0 {
-                (arc - lengths[i - 1]) / seg
-            } else {
-                0.0
-            };
-            let (ax, ay) = pts[i - 1];
-            let (bx, by) = pts[i];
-            let x = ax + t * (bx - ax);
-            let y = ay + t * (by - ay);
-            let angle = (by - ay).atan2(bx - ax);
-            return (x, y, angle);
-        }
-    }
-    let last = pts.len() - 1;
-    let (ax, ay) = pts[last - 1];
-    let (bx, by) = pts[last];
-    (bx, by, (by - ay).atan2(bx - ax))
 }
 
 impl PathTextLayout {

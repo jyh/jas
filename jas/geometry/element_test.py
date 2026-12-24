@@ -1,3 +1,4 @@
+import math
 import os
 import sys
 
@@ -15,7 +16,7 @@ from geometry.element import (
     MoveTo, LineTo, CurveTo, SmoothCurveTo, QuadTo, SmoothQuadTo, ArcTo, ClosePath,
     flatten_path_commands,
     Line, Rect, Circle, Ellipse, Polyline, Polygon, Path, Text, TextPath, Group, Layer,
-    path_point_at_offset, path_closest_offset, path_distance_to_point, path_length,
+    path_point_at_offset, path_closest_offset, path_distance_to_point, path_length, PathWalk,
     clear_ids, CompoundShape, CompoundOperation,
     with_fill, with_stroke,
     Gradient, GradientStop, GradientNode, GradientType, GradientMethod, StrokeSubMode,
@@ -581,6 +582,25 @@ class PathInPiecesTest(absltest.TestCase):
         self.assertAlmostEqual(path_closest_offset(self.TWO, 38, 52), 23 / 90)
         self.assertAlmostEqual(path_closest_offset(self.TWO, 38, 58), 68 / 90)
         self.assertAlmostEqual(path_distance_to_point(self.TWO, 37.5, 55), 25.0)
+        self.assertAlmostEqual(path_closest_offset(self.TWO, 37.5, 55), 0.25)  # as near to both: the first
+        self.assertEqual(path_distance_to_point((MoveTo(3, 4),), 0, 0), 5.0)
+        self.assertEqual(path_closest_offset((MoveTo(3, 4),), 0, 0), 0.0)
+        for d in ((), (MoveTo(3, 4), MoveTo(0, 1))):
+            self.assertEqual(path_distance_to_point(d, 0, 0), float("inf"))
+
+    def test_a_curve_is_turned_by_its_own_direction(self):
+        """Row 826: not as the short line that stands for it. The handles stand at equal steps across, so how
+        far across a place is says where on the curve it is, and how the curve goes there."""
+        quad, cubic = PathWalk((MoveTo(0, 50), QuadTo(40, 0, 80, 50))), PathWalk((MoveTo(0, 80), CurveTo(40, 10, 80, 40, 120, 20)))
+        for i in range(-5, 106):
+            x, _, angle = quad.at(i / 100 * quad.total)
+            self.assertAlmostEqual(angle, math.atan2(-50 * (1 - x / 80) + 50 * x / 80, 40), places=9)
+            x, _, angle = cubic.at(i / 100 * cubic.total)
+            t, mt = x / 120, 1 - x / 120
+            self.assertAlmostEqual(angle, math.atan2(-70 * mt * mt + 60 * mt * t - 20 * t * t, 40), delta=3e-3)
+        still = PathWalk((MoveTo(0, 0), CurveTo(0, 0, 0, 100, 0, 100)))
+        for share in (0.0, 0.3, 1.0):
+            self.assertAlmostEqual(still.at(share * still.total)[2], math.pi / 2)
 
 
 class PathOffsetTest(absltest.TestCase):

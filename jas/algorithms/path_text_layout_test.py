@@ -141,14 +141,15 @@ def test_the_shared_layout_cases():
     """`algorithms/path_text_layout.json`, which both apps read, in the reference."""
     import json
     import os
-    from geometry.element import ClosePath, CurveTo
+    from geometry.element import ClosePath, CurveTo, QuadTo
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
     with open(os.path.join(root, "test_fixtures", "algorithms", "path_text_layout.json")) as f:
         cases = json.load(f)["vectors"]
-    assert len(cases) >= 18
+    assert len(cases) >= 21
     kinds = {
         "M": lambda c: MoveTo(c["x"], c["y"]), "L": lambda c: LineTo(c["x"], c["y"]), "Z": lambda c: ClosePath(),
         "C": lambda c: CurveTo(c["x1"], c["y1"], c["x2"], c["y2"], c["x"], c["y"]),
+        "Q": lambda c: QuadTo(c["x1"], c["y1"], c["x"], c["y"]),
     }
     asked = 0
     for case in cases:
@@ -168,4 +169,4 @@ def test_the_shared_layout_cases():
             for a, b in zip(got.cursor_pos(0), (want["caret"][k] for k in ("x", "y", "angle"))):
                 assert approx(a, b, 1e-4), case["name"]
         asked += 1
-    assert asked >= 14
+    assert asked >= 17

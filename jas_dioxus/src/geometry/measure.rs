@@ -1,7 +1,7 @@
 //! Path measurement utilities: arc lengths, point-at-offset, closest-offset.
 //! Also provides SVG/CSS unit conversion (px, pt, pc, in, cm, mm, em, rem).
 
-use super::element::{flatten_path_commands, PathCommand};
+use super::element::{flatten_with_turns, PartTurn, PathCommand};
 
 /// SVG/CSS length units.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,98 +61,105 @@ pub fn arc_lengths(pts: &[(f64, f64)]) -> Vec<f64> {
     lengths
 }
 
+/// A path as a line to walk: its flattened points, and how far along the path each one
+/// stands. A move draws nothing, so the jump from one piece to the next is 0 long and no
+/// part of the path (row 821; SVG 2, 9.6.1, the length of a path).
+pub struct PathWalk {
+    pts: Vec<(f64, f64)>,
+    turns: Vec<Option<PartTurn>>,
+    lengths: Vec<f64>,
+}
+
+impl PathWalk {
+    pub fn new(d: &[PathCommand]) -> Self {
+        let (pts, turns) = flatten_with_turns(d);
+        let mut lengths = vec![0.0];
+        for i in 1..pts.len() {
+            let ((ax, ay), (bx, by)) = (pts[i - 1], pts[i]);
+            let step = if turns[i].is_some() { ((bx - ax) * (bx - ax) + (by - ay) * (by - ay)).sqrt() } else { 0.0 };
+            lengths.push(lengths[i - 1] + step);
+        }
+        Self { pts, turns, lengths }
+    }
+
+    /// How long the path is.
+    pub fn total(&self) -> f64 {
+        self.lengths[self.lengths.len() - 1]
+    }
+
+    /// The parts that are drawn, each by the number of the point it ends at.
+    fn parts(&self) -> impl Iterator<Item = usize> + '_ {
+        (1..self.pts.len()).filter(|&i| self.lengths[i] > self.lengths[i - 1])
+    }
+
+    /// The point `arc` along the path, held to its two ends, and how the path is turned
+    /// there: on a curve as the curve is, not as the short line that stands for it. The
+    /// end of a piece is on that piece, not on the next one.
+    pub fn at(&self, arc: f64) -> (f64, f64, f64) {
+        let mut part = None;
+        for i in self.parts() {
+            part = Some(i);
+            if self.lengths[i] >= arc { break; }
+        }
+        let Some(i) = part else {
+            let (x, y) = self.pts.first().copied().unwrap_or((0.0, 0.0));
+            return (x, y, 0.0);
+        };
+        let ((ax, ay), (bx, by)) = (self.pts[i - 1], self.pts[i]);
+        let begins = self.lengths[i - 1];
+        let t = ((arc - begins) / (self.lengths[i] - begins)).max(0.0).min(1.0);
+        let [came, goes] = self.turns[i].unwrap_or_default();
+        let (mut dx, mut dy) = (came.0 + t * (goes.0 - came.0), came.1 + t * (goes.1 - came.1));
+        if dx == 0.0 && dy == 0.0 {
+            // A curve that stands still there: a handle on its own point.
+            (dx, dy) = (bx - ax, by - ay);
+        }
+        (ax + t * (bx - ax), ay + t * (by - ay), dy.atan2(dx))
+    }
+
+    /// The point of the path that is nearest to (px, py): how far along the path it is,
+    /// and how far away. None on a path that draws nothing.
+    fn nearest(&self, px: f64, py: f64) -> Option<(f64, f64)> {
+        let mut best: Option<(f64, f64)> = None;
+        for i in self.parts() {
+            let ((ax, ay), (bx, by)) = (self.pts[i - 1], self.pts[i]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).max(0.0).min(1.0);
+            let dist = ((px - (ax + t * dx)).powi(2) + (py - (ay + t * dy)).powi(2)).sqrt();
+            if best.is_none_or(|(_, d)| dist < d) {
+                best = Some((self.lengths[i - 1] + t * (self.lengths[i] - self.lengths[i - 1]), dist));
+            }
+        }
+        best
+    }
+}
+
+/// How long a path is, along its flattened line.
+pub fn path_length(d: &[PathCommand]) -> f64 {
+    PathWalk::new(d).total()
+}
+
 /// Return the (x, y) point at fraction t (0..1) along the path.
 pub fn path_point_at_offset(d: &[PathCommand], t: f64) -> (f64, f64) {
-    let pts = flatten_path_commands(d);
-    if pts.len() < 2 {
-        return pts.first().copied().unwrap_or((0.0, 0.0));
-    }
-    let lengths = arc_lengths(&pts);
-    let total = *lengths.last().unwrap();
-    if total == 0.0 {
-        return pts[0];
-    }
-    let target = t.clamp(0.0, 1.0) * total;
-    for i in 1..lengths.len() {
-        if lengths[i] >= target {
-            let seg_len = lengths[i] - lengths[i - 1];
-            if seg_len == 0.0 {
-                return pts[i];
-            }
-            let frac = (target - lengths[i - 1]) / seg_len;
-            let x = pts[i - 1].0 + frac * (pts[i].0 - pts[i - 1].0);
-            let y = pts[i - 1].1 + frac * (pts[i].1 - pts[i - 1].1);
-            return (x, y);
-        }
-    }
-    *pts.last().unwrap()
+    let walk = PathWalk::new(d);
+    let (x, y, _) = walk.at(t.max(0.0).min(1.0) * walk.total());
+    (x, y)
 }
 
 /// Return the offset (0..1) of the closest point on the path to (px, py).
 pub fn path_closest_offset(d: &[PathCommand], px: f64, py: f64) -> f64 {
-    let pts = flatten_path_commands(d);
-    if pts.len() < 2 {
-        return 0.0;
-    }
-    let lengths = arc_lengths(&pts);
-    let total = *lengths.last().unwrap();
-    if total == 0.0 {
-        return 0.0;
-    }
-    let mut best_dist = f64::INFINITY;
-    let mut best_offset = 0.0;
-    for i in 1..pts.len() {
-        let (ax, ay) = pts[i - 1];
-        let (bx, by) = pts[i];
-        let dx = bx - ax;
-        let dy = by - ay;
-        let seg_len_sq = dx * dx + dy * dy;
-        if seg_len_sq == 0.0 {
-            continue;
-        }
-        let t = ((px - ax) * dx + (py - ay) * dy) / seg_len_sq;
-        let t = t.clamp(0.0, 1.0);
-        let qx = ax + t * dx;
-        let qy = ay + t * dy;
-        let dist = ((px - qx).powi(2) + (py - qy).powi(2)).sqrt();
-        if dist < best_dist {
-            best_dist = dist;
-            let seg_arc = lengths[i - 1] + t * (lengths[i] - lengths[i - 1]);
-            best_offset = seg_arc / total;
-        }
-    }
-    best_offset
+    let walk = PathWalk::new(d);
+    walk.nearest(px, py).map_or(0.0, |(arc, _)| arc / walk.total())
 }
 
 /// Return the minimum distance from point (px, py) to the path curve.
 pub fn path_distance_to_point(d: &[PathCommand], px: f64, py: f64) -> f64 {
-    let pts = flatten_path_commands(d);
-    if pts.len() < 2 {
-        return pts
-            .first()
-            .map(|(x, y)| ((px - x).powi(2) + (py - y).powi(2)).sqrt())
-            .unwrap_or(f64::INFINITY);
+    let walk = PathWalk::new(d);
+    match (walk.nearest(px, py), walk.pts.as_slice()) {
+        (Some((_, dist)), _) => dist,
+        (None, [(x, y)]) => ((px - x).powi(2) + (py - y).powi(2)).sqrt(),
+        (None, _) => f64::INFINITY,
     }
-    let mut best_dist = f64::INFINITY;
-    for i in 1..pts.len() {
-        let (ax, ay) = pts[i - 1];
-        let (bx, by) = pts[i];
-        let dx = bx - ax;
-        let dy = by - ay;
-        let seg_len_sq = dx * dx + dy * dy;
-        if seg_len_sq == 0.0 {
-            continue;
-        }
-        let t = ((px - ax) * dx + (py - ay) * dy) / seg_len_sq;
-        let t = t.clamp(0.0, 1.0);
-        let qx = ax + t * dx;
-        let qy = ay + t * dy;
-        let dist = ((px - qx).powi(2) + (py - qy).powi(2)).sqrt();
-        if dist < best_dist {
-            best_dist = dist;
-        }
-    }
-    best_dist
 }
 
 #[cfg(test)]
@@ -223,5 +230,77 @@ mod tests {
     fn distance_to_point_past_endpoint() {
         let d = path_distance_to_point(&straight_path(), 100.0, 10.0);
         assert!((d - 10.0).abs() < 0.01);
+    }
+
+    /// Row 821: a move draws nothing, so the jump between two pieces is 0 long and no
+    /// part of the path.
+    fn two_pieces() -> Vec<PathCommand> {
+        vec![
+            PathCommand::MoveTo { x: 15.0, y: 30.0 }, PathCommand::LineTo { x: 60.0, y: 30.0 },
+            PathCommand::MoveTo { x: 15.0, y: 80.0 }, PathCommand::LineTo { x: 60.0, y: 80.0 },
+        ]
+    }
+
+    /// The same with a move before the first piece and one after the last.
+    fn two_pieces_and_two_moves() -> Vec<PathCommand> {
+        let mut d = two_pieces();
+        d.insert(0, PathCommand::MoveTo { x: 200.0, y: 5.0 });
+        d.push(PathCommand::MoveTo { x: 0.0, y: 0.0 });
+        d
+    }
+
+    #[test]
+    fn a_path_in_pieces_is_as_long_as_its_pieces() {
+        assert_eq!(path_length(&two_pieces()), 90.0);
+        assert_eq!(path_length(&two_pieces_and_two_moves()), 90.0);
+        assert_eq!(path_length(&[PathCommand::MoveTo { x: 1.0, y: 1.0 }, PathCommand::MoveTo { x: 9.0, y: 9.0 }]), 0.0);
+        assert_eq!(path_length(&[]), 0.0);
+    }
+
+    #[test]
+    fn a_share_of_a_path_in_pieces_is_a_point_of_a_piece() {
+        for d in [two_pieces(), two_pieces_and_two_moves()] {
+            for (t, want) in [(-1.0, (15.0, 30.0)), (0.0, (15.0, 30.0)), (0.25, (37.5, 30.0)), (0.5, (60.0, 30.0)),
+                              (0.75, (37.5, 80.0)), (1.0, (60.0, 80.0)), (2.0, (60.0, 80.0))] {
+                assert_eq!(path_point_at_offset(&d, t), want, "{t}");
+            }
+        }
+    }
+
+    /// Row 826: a curve is turned as it goes, not as the short line that stands for it. The
+    /// handles stand at equal steps across, so how far across a place is says where on the
+    /// curve it is, and how the curve goes there.
+    #[test]
+    fn a_curve_is_turned_by_its_own_direction() {
+        let turn = |d: &[PathCommand], share: f64| {
+            let walk = PathWalk::new(d);
+            walk.at(share * walk.total())
+        };
+        let quad = [PathCommand::MoveTo { x: 0.0, y: 50.0 }, PathCommand::QuadTo { x1: 40.0, y1: 0.0, x: 80.0, y: 50.0 }];
+        let cubic = [PathCommand::MoveTo { x: 0.0, y: 80.0 }, PathCommand::CurveTo { x1: 40.0, y1: 10.0, x2: 80.0, y2: 40.0, x: 120.0, y: 20.0 }];
+        for i in -5..=105 {
+            let share = i as f64 / 100.0;
+            let (x, _, angle) = turn(&quad, share);
+            let t = x / 80.0;
+            assert!((angle - f64::atan2(-50.0 * (1.0 - t) + 50.0 * t, 40.0)).abs() < 1e-9, "{share}: {angle}");
+            let (x, _, angle) = turn(&cubic, share);
+            let (t, mt) = (x / 120.0, 1.0 - x / 120.0);
+            assert!((angle - f64::atan2(-70.0 * mt * mt + 60.0 * mt * t - 20.0 * t * t, 40.0)).abs() < 3e-3, "{share}: {angle}");
+        }
+        // A curve whose handles are on its own points stands still there, and goes on down.
+        let still = [PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::CurveTo { x1: 0.0, y1: 0.0, x2: 0.0, y2: 100.0, x: 0.0, y: 100.0 }];
+        for share in [0.0, 0.3, 1.0] { assert!((turn(&still, share).2 - std::f64::consts::FRAC_PI_2).abs() < 1e-9, "{share}"); }
+    }
+
+    #[test]
+    fn no_point_of_the_jump_is_near() {
+        let d = two_pieces();
+        assert!((path_closest_offset(&d, 38.0, 52.0) - 23.0 / 90.0).abs() < 1e-9);
+        assert!((path_closest_offset(&d, 38.0, 58.0) - 68.0 / 90.0).abs() < 1e-9);
+        assert!((path_distance_to_point(&d, 37.5, 55.0) - 25.0).abs() < 1e-9);
+        assert!((path_closest_offset(&d, 37.5, 55.0) - 0.25).abs() < 1e-9, "as near to both: the first");
+        let at = |x: f64, y: f64| PathCommand::MoveTo { x, y };
+        assert_eq!((path_distance_to_point(&[at(3.0, 4.0)], 0.0, 0.0), path_closest_offset(&[at(3.0, 4.0)], 0.0, 0.0)), (5.0, 0.0));
+        assert_eq!((path_distance_to_point(&[], 0.0, 0.0), path_distance_to_point(&[at(3.0, 4.0), at(0.0, 1.0)], 0.0, 0.0)), (f64::INFINITY, f64::INFINITY));
     }
 }

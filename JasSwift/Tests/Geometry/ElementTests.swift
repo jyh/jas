@@ -417,6 +417,55 @@ private let straightPath: [PathCommand] = [.moveTo(0, 0), .lineTo(100, 0)]
     #expect(abs(d - 30) < 1e-6)
 }
 
+/// Row 821: a move draws nothing, so the jump between two pieces is 0 long and no part of
+/// the path.
+private let twoPieces: [PathCommand] = [.moveTo(15, 30), .lineTo(60, 30), .moveTo(15, 80), .lineTo(60, 80)]
+
+@Test func aPathInPiecesIsAsLongAsItsPieces() {
+    #expect(pathLength(twoPieces) == 90)
+    #expect(pathLength([.moveTo(200, 5)] + twoPieces + [.moveTo(0, 0)]) == 90)
+    #expect(pathLength([.moveTo(1, 1), .moveTo(9, 9)]) == 0)
+    #expect(pathLength([]) == 0)
+}
+
+@Test func aShareOfAPathInPiecesIsAPointOfAPiece() {
+    for d in [twoPieces, [.moveTo(200, 5)] + twoPieces + [.moveTo(0, 0)]] {
+        for (t, x, y) in [(-1.0, 15.0, 30.0), (0, 15, 30), (0.25, 37.5, 30), (0.5, 60, 30), (0.75, 37.5, 80), (1, 60, 80), (2, 60, 80)] {
+            let got = pathPointAtOffset(d, t: t)
+            #expect(got.0 == x && got.1 == y, "\(t): \(got)")
+        }
+    }
+}
+
+/// Row 826: a curve is turned as it goes, not as the short line that stands for it. The
+/// handles stand at equal steps across, so how far across a place is says where on the curve
+/// it is, and how the curve goes there.
+@Test func aCurveIsTurnedByItsOwnDirection() {
+    let turn = { (d: [PathCommand], share: Double) in let walk = PathWalk(d); return walk.at(share * walk.total) }
+    let quad: [PathCommand] = [.moveTo(0, 50), .quadTo(x1: 40, y1: 0, x: 80, y: 50)]
+    let cubic: [PathCommand] = [.moveTo(0, 80), .curveTo(x1: 40, y1: 10, x2: 80, y2: 40, x: 120, y: 20)]
+    for i in -5...105 {
+        let share = Double(i) / 100
+        let q = turn(quad, share), a = q.x / 80
+        #expect(abs(q.angle - atan2(-50 * (1 - a) + 50 * a, 40)) < 1e-9, "\(share): \(q)")
+        let c = turn(cubic, share), t = c.x / 120, mt = 1 - t
+        let goes: Double = -70 * mt * mt + 60 * mt * t - 20 * t * t
+        #expect(abs(c.angle - atan2(goes, 40)) < 3e-3, "\(share): \(c)")
+    }
+    // A curve whose handles are on its own points stands still there, and goes on down.
+    let still: [PathCommand] = [.moveTo(0, 0), .curveTo(x1: 0, y1: 0, x2: 0, y2: 100, x: 0, y: 100)]
+    for share in [0, 0.3, 1] { #expect(abs(turn(still, share).angle - Double.pi / 2) < 1e-9, "\(share)") }
+}
+
+@Test func noPointOfTheJumpIsNear() {
+    #expect(abs(pathClosestOffset(twoPieces, px: 38, py: 52) - 23.0 / 90) < 1e-9)
+    #expect(abs(pathClosestOffset(twoPieces, px: 38, py: 58) - 68.0 / 90) < 1e-9)
+    #expect(abs(pathDistanceToPoint(twoPieces, px: 37.5, py: 55) - 25) < 1e-9)
+    #expect(abs(pathClosestOffset(twoPieces, px: 37.5, py: 55) - 0.25) < 1e-9, "as near to both: the first")
+    #expect(pathClosestOffset([.moveTo(3, 4)], px: 0, py: 0) == 0 && pathDistanceToPoint([.moveTo(3, 4), .moveTo(0, 1)], px: 0, py: 0) == .infinity)
+    #expect(pathDistanceToPoint([.moveTo(3, 4)], px: 0, py: 0) == 5 && pathDistanceToPoint([], px: 0, py: 0) == .infinity)
+}
+
 // MARK: - Color conversion tests
 
 @Test func colorRgbIdentity() {
