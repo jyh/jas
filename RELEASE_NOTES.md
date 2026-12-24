@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — Place, baseline, side, and visibility of text on a path (every app)
+
+**Affects:** How an SVG file is opened when a `<text>` wrapping a `<textPath>` carries `x`, `dx`, `dy`, `dominant-baseline`, `side="right"`, negative `startOffset`, or `visibility="hidden"` on a `<textPath>` or `<tspan>`.
+
+**What changed.** Previously, `x`/`dx` on a `<text>` (or first `<tspan>`) along a path, `dominant-baseline` and cumulative `dy` inside `<textPath>`, `side="right"`, negative `startOffset`, and per-span `visibility="hidden"` were dropped or ignored. Now all three SVG readers add the first letter's `x` and `dx` (unscaled by `pathLength`) to `startOffset` and preserve negative `startOffset` on save; translate `dominant-baseline` and cumulative `dy` on a `<textPath>` into `baseline-shift` (note: native `TextPath` painters do not currently draw `baseline-shift`, while saved SVGs carry it for Chrome and other viewers); reverse the path geometry for `side="right"`; and represent hidden `<tspan>`/`<textPath>` runs with `fill="none" stroke="none"` (moving parent `text-decoration` onto visible runs) or `display="none"` when all runs are hidden. `direction="rtl"` is not held by the document model and remains tracked separately. `test_fixtures/svg/foreign_text_plain.svg` and `test_fixtures/expected/foreign_text*.json` reflect the raised `<tspan dy="-4">` and offset `<tspan x="5">` in `foreign_text.svg`.
+
+**Pinned by:** 27 shared pairs (`textpath_text_x_and_y_offset` through `textpath_x_is_spent_on_a_first_path_that_is_not_drawn`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift, plus `foreign_text` cross-language fixtures.
+
 ## 2026-12-24 — A gradient fill keeps its own opacity (every app)
 
 **Affects:** an SVG from another program where a shape is filled by a gradient, has a `fill-opacity`, and names no colour after the gradient (`fill="url(#g)" fill-opacity="0.5"`).

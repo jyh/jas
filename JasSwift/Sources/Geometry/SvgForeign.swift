@@ -1196,6 +1196,7 @@ private final class Opening {
     func bringPath(_ node: XMLElement) {
         node.say(textPathTransformAttr, nil)
         node.say(textPathPathLengthAttr, nil)
+        node.say(textPathExtraOffsetAttr, nil)
         if node.said("path") != nil || node.said("d") != nil { return }
         if let path = target(node)?.node, let d = path.said("d") {
             node.say("path", d)
@@ -1496,6 +1497,7 @@ private let cssTransformPendingAttrs = [
 ]
 let textPathTransformAttr = "_jas_path_tf"
 let textPathPathLengthAttr = "_jas_path_len"
+let textPathExtraOffsetAttr = "_jas_tp_offset_px"
 
 private func isAsciiOnly(_ s: String) -> Bool {
     s.utf8.allSatisfy { $0 < 128 }
@@ -2781,7 +2783,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 }
                 // A group's `visibility` is for what is in it: here, each shape is hidden
                 // or it is not.
-                if here.hidden, shapeTags.contains(tag) || tag == "text" || tag == "use" { node.say("display", "none") }
+                if here.hidden, shapeTags.contains(tag) || tag == "use" { node.say("display", "none") }
                 outerWide = here.wide
                 outerTall = here.tall
                 switch tag {
@@ -3400,6 +3402,7 @@ private struct Run {
     var keepSpaces: Bool
     var at = Place()
     var font: Double = 16.0
+    var hidden: Bool = false
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -3422,12 +3425,31 @@ private struct PlacedRuns {
 /// are then taken as they are: the flat text of an old file does not say that
 /// its double spaces and its line ends are meant.
 private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
-    paintAndFont.allSatisfy { node.said($0) != nil }
-        && paintsAsWeDo(node)
-        && node.said("class") == nil
-        && node.said("style").map(isOurTextStyle) ?? true
-        && here.named["dominant-baseline"] == nil
-        && isNumber(node, "x", "") && isNumber(node, "y", "") && node.said("dx") == nil && node.said("dy") == nil
+    if here.hidden || node.said("visibility") != nil { return false }
+    guard paintAndFont.allSatisfy({ node.said($0) != nil }),
+          paintsAsWeDo(node),
+          node.said("class") == nil,
+          node.said("style").map(isOurTextStyle) ?? true,
+          here.named["dominant-baseline"] == nil else { return false }
+    var hasTp = false
+    var stack = elements(node)
+    while let c = stack.popLast() {
+        let t = c.tag
+        if t.utf8.elementsEqual("textPath".utf8) {
+            hasTp = true
+            if c.said("visibility") != nil
+                || c.said("dominant-baseline") != nil
+                || c.said("baseline-shift") != nil {
+                return false
+            }
+            stack.append(contentsOf: elements(c))
+        } else if t.utf8.elementsEqual("tspan".utf8) || t.utf8.elementsEqual("a".utf8) {
+            if c.said("visibility") != nil { return false }
+            stack.append(contentsOf: elements(c))
+        }
+    }
+    if hasTp && (node.said("x") != nil || node.said("y") != nil) { return false }
+    return isNumber(node, "x", "") && isNumber(node, "y", "") && node.said("dx") == nil && node.said("dy") == nil
         && isNumber(node, "letter-spacing", "em") && isNumber(node, "line-height", "pt")
         && ourTspans(node)
 }
@@ -3467,6 +3489,21 @@ private func ourTspans(_ root: XMLElement) -> Bool {
 /// Whether a node says nothing for `p`, or a number and then `unit`.
 private func isNumber(_ node: XMLElement, _ p: String, _ unit: String) -> Bool {
     node.said(p).map { $0.hasSuffix(unit) && parseSvgNumberStrict(String($0.dropLast(unit.count))) != nil } ?? true
+}
+
+private func settleBsPx(_ raw: String?, _ here: Above) -> Double {
+    guard let raw else { return 0.0 }
+    let s = trimSvgWs(raw).lowercased()
+    switch s {
+    case "", "baseline", "initial", "inherit", "unset", "revert": return 0.0
+    case "super": return here.font / 3.0
+    case "sub": return -here.font / 5.0
+    default:
+        if let v = lengthVp(s, here.font, here.font, here.rootFont, here.rootVw, here.rootVh), v.isFinite {
+            return v
+        }
+        return 0.0
+    }
 }
 
 private let svgLinkLookNames: [[UInt8]] = [
@@ -3533,12 +3570,14 @@ private func textIsSinglePlainTextPath(_ node: XMLElement) -> Bool {
     return tpCount == 1
 }
 
-private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool) {
+private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool, _ textDomB: String?) -> Double {
+    path.say(textPathExtraOffsetAttr, nil)
     let tpPrevFont = here.font
     let tpOwnLs = path.said("letter-spacing").map { !takes($0) } ?? false
     let tpOwnLh = path.said("line-height").map { !takes($0) } ?? false
     openFont(path)
     takeNamed(path, &here)
+    let named = here.named.removeValue(forKey: "dominant-baseline")  // its own, or a link's round it
     if (!ours || tpOwnLs || here.font != tpPrevFont) && (here.ls != .normal || here.named["letter-spacing"] != nil) {
         here.named["letter-spacing"] = lsToEm(here.ls, here.font)
     }
@@ -3547,10 +3586,59 @@ private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: 
         here.named["line-height"] = px.map { points($0, here) } ?? ""
     }
     settlePlace(path, ["startOffset"], here)
+    if ours { return 0.0 }
+    // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
+    let domB = named.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? textDomB
+    let domBUp = domB.map { -belowBaseline($0) * here.font } ?? 0.0
+    let tpBsRaw = path.said("baseline-shift")
+    path.say("baseline-shift", nil)
+    let tpBsPx = settleBsPx(tpBsRaw, here)
+    return domBUp + tpBsPx
 }
 
-/// End point of a `<textPath>`'s path (after its own transform) in SVG user
-/// units: where SVG places words that follow `</textPath>` without `x`/`y`.
+private func applyTextPathBaselineShift(_ textNode: XMLElement, _ tpShiftUp: Double, _ tpHere: Above) {
+    if abs(tpShiftUp) > 1e-6 {
+        let totalUp = settleBsPx(textNode.said("baseline-shift"), tpHere) + tpShiftUp
+        if abs(totalUp) > 1e-6 {
+            textNode.say("baseline-shift", points(totalUp, tpHere))
+        } else {
+            textNode.say("baseline-shift", nil)
+        }
+    }
+}
+
+private func applyTextPathRunsOffsets(_ tpNode: XMLElement, _ tpRuns: inout [Run], _ tpX: Double?) {
+    if let first = tpRuns.first(where: { !$0.text.isEmpty }) {
+        let extraPx = (first.at.x ?? tpX ?? 0.0) + first.at.dx
+        if abs(extraPx) > 1e-9 {
+            tpNode.say(textPathExtraOffsetAttr, fmtFull(extraPx))
+        }
+    }
+    var nowDy = 0.0
+    for i in tpRuns.indices {
+        nowDy += tpRuns[i].at.dy
+        let up = -nowDy
+        if abs(up) > 1e-6 && !tpRuns[i].text.isEmpty {
+            if let existing = tpRuns[i].attrs["baseline-shift"] {
+                if let cur = parseSvgNumberStrict(existing) {
+                    let comb = cur + up
+                    if abs(comb) > 1e-6 {
+                        tpRuns[i].attrs["baseline-shift"] = fmtFull(comb)
+                    } else {
+                        tpRuns[i].attrs.removeValue(forKey: "baseline-shift")
+                    }
+                }
+            } else {
+                tpRuns[i].attrs["baseline-shift"] = fmtFull(up)
+                tpRuns[i].bare = false
+            }
+        }
+    }
+}
+
+/// End point of a `<textPath>`'s path (after its own transform and `side`) in
+/// SVG user units: where SVG places words that follow `</textPath>` without
+/// `x`/`y`.
 private func textPathEndUserUnits(_ tp: XMLElement, _ unit: Double) -> (Double, Double)? {
     let dStr = tp.said("path") ?? tp.said("d") ?? ""
     var cmds = parsePathD(dStr)
@@ -3559,6 +3647,9 @@ private func textPathEndUserUnits(_ tp: XMLElement, _ unit: Double) -> (Double, 
        let tf = parseTransformString(tfStr, scaleLengths: true),
        tf.a.isFinite, tf.b.isFinite, tf.c.isFinite, tf.d.isFinite, tf.e.isFinite, tf.f.isFinite {
         cmds = mapPathCommands(cmds, tf)
+    }
+    if let side = tp.said("side"), side.utf8.elementsEqual("right".utf8) {
+        cmds = reversePathCommands(cmds)
     }
     var cur: (Double, Double)? = nil
     var subStart: (Double, Double)? = nil
@@ -3585,7 +3676,7 @@ private func textPathEndUserUnits(_ tp: XMLElement, _ unit: Double) -> (Double, 
 
 private enum TextSegment {
     case text([Run])
-    case textPath(node: XMLElement, here: Above, runs: [Run], endPt: (Double, Double)?)
+    case textPath(node: XMLElement, here: Above, runs: [Run], endPt: (Double, Double)?, tpX: Double?, tpShiftUp: Double)
 }
 
 private func settleText(_ node: XMLElement, _ above: Above) {
@@ -3604,8 +3695,9 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     here.keepSpaces = here.keepSpaces || ours || placed
     var start = Place()
     var domDy = 0.0
+    var textDomB: String? = nil
     if !ours {
-        start = takePlace(node, here, start)
+        start = takePlace(node, here, start, replaceDeltas: false)
         if here.ls != .normal || here.named["letter-spacing"] != nil {
             here.named["letter-spacing"] = lsToEm(here.ls, here.font)
         }
@@ -3613,7 +3705,13 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             let px = parseSvgNumber(v).map { $0 * here.font } ?? lengthVp(v, here.font, here.font, here.rootFont, here.rootVw, here.rootVh)
             here.named["line-height"] = px.map { points($0, here) } ?? ""
         }
-        domDy = (here.named.removeValue(forKey: "dominant-baseline").map(belowBaseline) ?? 0) * here.font
+        textDomB = here.named.removeValue(forKey: "dominant-baseline")
+    }
+    let rawStartX = start.x
+    let rawStartDx = start.dx
+    let rawStartDy = start.dy
+    if let b = textDomB {
+        domDy = belowBaseline(b) * here.font
         start.dy += domDy
     }
     let (x, y) = (start.x ?? 0, start.y ?? 0)
@@ -3621,9 +3719,9 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let origStartDy = start.dy
     if hasTp && ours {
         let path = elements(node).first { isSvgTag($0.tag, "textPath") }!
-        applyTextPathHere(path, &here, true)
+        _ = applyTextPathHere(path, &here, true, nil)
         var runs: [Run] = []
-        gather(path, nil, here, true, &start, &runs)
+        gather(path, nil, here, true, &start, &runs, replaceDeltas: false)
         foldSpaces(&runs, placed)
         runs.removeAll { $0.bare && $0.text.isEmpty }
         writeText(node, path, here, runs, true)
@@ -3654,11 +3752,15 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             }
             return pieces
         }
+        func runHasLetters(_ r: Run) -> Bool {
+            !trimmed(r.text).isEmpty || (r.keepSpaces && !r.text.contains("\n"))
+        }
         let textFont = here.font
         var keptNonText: [XMLElement] = []
         var segments: [TextSegment] = []
         var curRuns: [Run] = []
         var nxt = start
+        var seenLetters = false
         var stack = [SFrame(pieces: takePieces(node), idx: 0, outer: nil, here: here, isRoot: true)]
         while !stack.isEmpty {
             let topIdx = stack.count - 1
@@ -3675,9 +3777,11 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
                 if text.isEmpty { continue }
                 let letters = !trimmed(text).isEmpty || (topHere.keepSpaces && !text.contains("\n"))
+                if letters { seenLetters = true }
                 curRuns.append(Run(
                     attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil,
-                    keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font
+                    keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
+                    hidden: topHere.hidden
                 ))
                 if letters { nxt = Place() }
             } else if let e = child as? XMLElement {
@@ -3689,12 +3793,16 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         curRuns = []
                     }
                     var tpHere = topHere
-                    applyTextPathHere(e, &tpHere, false)
+                    let tpShiftUp = applyTextPathHere(e, &tpHere, false, textDomB)
                     var tpRuns: [Run] = []
-                    var tpPlace = Place()
-                    gather(e, nil, tpHere, false, &tpPlace, &tpRuns)
+                    let tpX: Double? = seenLetters ? nil : rawStartX
+                    var tpPlace = seenLetters ? Place() : Place(x: nil, y: nil, dx: rawStartDx, dy: rawStartDy)
+                    gather(e, nil, tpHere, false, &tpPlace, &tpRuns, replaceDeltas: true)
                     let endPt = textPathEndUserUnits(e, here.unit)
-                    segments.append(.textPath(node: e, here: tpHere, runs: tpRuns, endPt: endPt))
+                    if tpRuns.contains(where: runHasLetters) {  // drawn or not
+                        seenLetters = true
+                    }
+                    segments.append(.textPath(node: e, here: tpHere, runs: tpRuns, endPt: endPt, tpX: tpX, tpShiftUp: tpShiftUp))
                     if endPt != nil { nxt = Place() }
                 } else if isSvgTag(e.tag, "a") && linksWithTp.contains(ObjectIdentifier(e)) {
                     var inner = topHere
@@ -3715,9 +3823,13 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     let nextOuter = (linkHasLooks || outer != nil) ? says : nil
                     stack.append(SFrame(pieces: takePieces(e), idx: 0, outer: nextOuter, here: inner, isRoot: false))
                 } else if isSvgTag(e.tag, "tspan") || isSvgTag(e.tag, "a") {
+                    let prevLen = curRuns.count
                     let tmp = XMLElement(name: "text")
                     tmp.addChild(e)
-                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns)
+                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns, replaceDeltas: false)
+                    if !seenLetters && curRuns[prevLen...].contains(where: runHasLetters) {
+                        seenLetters = true
+                    }
                 } else if isRoot {
                     keptNonText.append(e)
                 }
@@ -3732,13 +3844,13 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         let hasLiveOther = segments.contains { s in
             switch s {
             case .text(let rs): return rs.contains { !trimmed($0.text).isEmpty }
-            case .textPath(_, _, let rs, let endPt):
+            case .textPath(_, _, let rs, let endPt, _, _):
                 return endPt != nil && rs.contains { !$0.text.isEmpty }
             }
         }
         if hasLiveOther {
             segments.removeAll { s in
-                if case .textPath(_, _, _, let endPt) = s, endPt == nil { return true }
+                if case .textPath(_, _, _, let endPt, _, _) = s, endPt == nil { return true }
                 return false
             }
         }
@@ -3749,16 +3861,16 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             case .text(var rs):
                 rs.removeAll { $0.bare && $0.text.isEmpty }
                 segments[i] = .text(rs)
-            case .textPath(let tpNode, let tpHere, var rs, let endPt):
+            case .textPath(let tpNode, let tpHere, var rs, let endPt, let tpX, let tpShiftUp):
                 rs.removeAll { $0.bare && $0.text.isEmpty }
-                segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs, endPt: endPt)
+                segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs, endPt: endPt, tpX: tpX, tpShiftUp: tpShiftUp)
             }
         }
 
         let hasNonEmptyOther = segments.contains { s in
             switch s {
             case .text(let rs): return rs.contains { !trimmed($0.text).isEmpty }
-            case .textPath(_, _, let rs, let endPt):
+            case .textPath(_, _, let rs, let endPt, _, _):
                 return endPt != nil && rs.contains { !$0.text.isEmpty }
             }
         }
@@ -3766,7 +3878,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             var filtered: [TextSegment] = []
             for s in segments {
                 switch s {
-                case .textPath(_, _, let rs, let endPt)
+                case .textPath(_, _, let rs, let endPt, _, _)
                     where endPt == nil || !rs.contains(where: { !$0.text.isEmpty }):
                     continue
                 case .text(let rs):
@@ -3803,7 +3915,9 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         }
         if segments.count == 1 {
             switch segments[0] {
-            case .textPath(let tpNode, let tpHere, let tpRuns, _):
+            case .textPath(let tpNode, let tpHere, var tpRuns, _, let tpX, let tpShiftUp):
+                applyTextPathRunsOffsets(tpNode, &tpRuns, tpX)
+                applyTextPathBaselineShift(node, tpShiftUp, tpHere)
                 node.addChild(tpNode)
                 writeText(node, tpNode, tpHere, tpRuns, false)
                 return
@@ -3877,13 +3991,15 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         writeText(t, nil, lineHere, line.runs, false)
                         node.addChild(t)
                     }
-                case .textPath(let tpNode, let tpHere, let tpRuns, let endPt):
+                case .textPath(let tpNode, let tpHere, var tpRuns, let endPt, let tpX, let tpShiftUp):
                     if !appliedStartDy {
                         ownY += origStartDy
                         appliedStartDy = true
                     }
+                    applyTextPathRunsOffsets(tpNode, &tpRuns, tpX)
                     let t = XMLElement(name: "text")
                     for (p, v) in each { t.say(p, v) }
+                    applyTextPathBaselineShift(t, tpShiftUp, tpHere)
                     t.addChild(tpNode)
                     writeText(t, tpNode, tpHere, tpRuns, false)
                     node.addChild(t)
@@ -3898,7 +4014,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             return
         }
     } else {
-        gather(node, nil, here, ours, &start, &runs)
+        gather(node, nil, here, ours, &start, &runs, replaceDeltas: false)
         foldSpaces(&runs, placed)
         runs.removeAll { $0.bare && $0.text.isEmpty }
         if ours { writeText(node, nil, here, runs, true); return }
@@ -3950,7 +4066,7 @@ private func belowBaseline(_ name: String) -> Double {
 }
 
 /// Take the place a text or a tspan names off it, over the one `before` it.
-private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place) -> Place {
+private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place, replaceDeltas: Bool = false) -> Place {
     func read(_ p: String, _ whole: Double) -> Double? {
         guard let s = node.said(p) else { return nil }
         node.say(p, nil)
@@ -3959,8 +4075,11 @@ private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place) -> Pl
             ?? s.split(whereSeparator: { $0 == "," || isSvgWsChar($0) }).first.map(String.init)
         return first.flatMap { lengthVp($0, whole, here.font, here.rootFont, here.rootVw, here.rootVh) }
     }
+    let rdx = read("dx", here.wide)
+    let rdy = read("dy", here.tall)
     return Place(x: read("x", here.wide) ?? before.x, y: read("y", here.tall) ?? before.y,
-                 dx: before.dx + (read("dx", here.wide) ?? 0), dy: before.dy + (read("dy", here.tall) ?? 0))
+                 dx: replaceDeltas ? (rdx ?? before.dx) : (before.dx + (rdx ?? 0)),
+                 dy: replaceDeltas ? (rdy ?? before.dy) : (before.dy + (rdy ?? 0)))
 }
 
 /// Part the runs wherever the file names a new `x`. A step up or down with no
@@ -4013,8 +4132,8 @@ private func joinLines(_ lines: inout [PlacedRuns], _ font: Double) -> Double? {
     guard let pitch = steps.min(), pitch > 0, pitch >= closest * font,
           steps.allSatisfy({ let n = ($0 / pitch).rounded(); return n <= farthest && abs($0 - n * pitch) <= 0.02 * pitch + 0.01 }),
           zip(lines.dropFirst(), lines).allSatisfy({ abs($0.x - $1.x) <= 0.5 }) else { return nil }
-    let paints = lines.flatMap(\.runs).filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named) }
-    guard paints.allSatisfy({ $0 == paints[0] }) else { return nil }
+    let paints = lines.flatMap(\.runs).filter { !trimmed($0.text).isEmpty }.map { ($0.hidden, paintOf($0.named)) }
+    guard paints.allSatisfy({ $0.0 == paints[0].0 && $0.1 == paints[0].1 }) else { return nil }
     var all = lines[0]
     for (next, step) in zip(lines.dropFirst(), steps) {
         if let last = all.runs.indices.last {
@@ -4053,6 +4172,38 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
     let diagonal = here.diagonal
     var named = here.named
     var runs = runs
+    if !ours {
+        let dispIsNone = node.said("display").map { isAsciiOnly($0) && trimSvgWs($0).lowercased() == "none" } ?? false
+        if !dispIsNone {
+            let hasNonEmpty = runs.contains { !$0.text.isEmpty }
+            let allHidden = !hasNonEmpty ? here.hidden : runs.filter { !$0.text.isEmpty }.allSatisfy { $0.hidden }
+            if allHidden {
+                node.say("display", "none")
+            } else if runs.contains(where: { $0.hidden }) {
+                let td = named["text-decoration"]
+                let pushTd = td.map {
+                    let low = trimSvgWs($0).lowercased()
+                    return !low.isEmpty && low != "none"
+                } ?? false
+                if pushTd {
+                    named.removeValue(forKey: "text-decoration")
+                    node.say("text-decoration", nil)
+                }
+                for i in runs.indices {
+                    if runs[i].hidden {
+                        runs[i].named["fill"] = "none"
+                        runs[i].named.removeValue(forKey: "fill-opacity")
+                        for p in strokePropNames { runs[i].named.removeValue(forKey: p) }
+                        runs[i].named["stroke"] = "none"
+                        runs[i].attrs.removeValue(forKey: "text-decoration")
+                    } else if pushTd, runs[i].attrs["text-decoration"] == nil, let td {
+                        runs[i].attrs["text-decoration"] = td
+                        runs[i].bare = false
+                    }
+                }
+            }
+        }
+    }
     if !ours {
         let paints = runs.filter { !trimmed($0.text).isEmpty }.map { paintOf($0.named, diagonal, $0.font, here.rootFont, here.rootVw, here.rootVh) }
         if let first = paints.first {
@@ -4152,11 +4303,11 @@ private func paintOf(_ named: [String: String], _ diagonal: Double = .nan, _ fon
 /// Take every run of letters out of `node`, in order. `outer` is what the tspan
 /// they are in says; `nil` for the text itself. `next` is the place waiting for
 /// the next letters.
-private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run]) {
-    gatherWithFont(root, rootOuter, rootHere, rootHere.font, ours, &next, &out)
+private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false) {
+    gatherWithFont(root, rootOuter, rootHere, rootHere.font, ours, &next, &out, replaceDeltas: replaceDeltas)
 }
 
-private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run]) {
+private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false) {
     struct GFrame {
         let pieces: [XMLNode]
         var idx: Int
@@ -4193,7 +4344,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             let done = stack.removeLast()
             // An empty tspan of the text's own: a paragraph mark.
             if done.emitEmpty && out.count == done.beforeLen {
-                out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces, font: done.here.font))
+                out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces, font: done.here.font, hidden: done.here.hidden))
             }
             continue
         }
@@ -4207,7 +4358,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             // The file's indentation is no letter, and takes no place.
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
-                           at: letters ? next : Place(), font: here.font))
+                           at: letters ? next : Place(), font: here.font, hidden: here.hidden))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && trimSvgWs(disp).lowercased() == "none" {
@@ -4234,7 +4385,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             if !ours {
                 tspanSpacing(e, inner, here.font, textFont, here.ls)
                 if !link {
-                    next = takePlace(e, inner, next)
+                    next = takePlace(e, inner, next, replaceDeltas: replaceDeltas)
                 }
             }
             let linkLooks: Set<String> = [
@@ -4326,7 +4477,7 @@ private func foldSpacesSegments(_ segments: inout [TextSegment], _ placed: Bool)
     var total = 0
     for s in segments {
         switch s {
-        case .text(let rs), .textPath(_, _, let rs, _): total += rs.count
+        case .text(let rs), .textPath(_, _, let rs, _, _, _): total += rs.count
         }
     }
     let alone = total == 1
@@ -4335,9 +4486,9 @@ private func foldSpacesSegments(_ segments: inout [TextSegment], _ placed: Bool)
         case .text(var rs):
             for j in rs.indices { foldSpacesRun(&rs[j], alone, placed, &afterSpace) }
             segments[i] = .text(rs)
-        case .textPath(let tpNode, let tpHere, var rs, let endPt):
+        case .textPath(let tpNode, let tpHere, var rs, let endPt, let tpX, let tpShiftUp):
             for j in rs.indices { foldSpacesRun(&rs[j], alone, placed, &afterSpace) }
-            segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs, endPt: endPt)
+            segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs, endPt: endPt, tpX: tpX, tpShiftUp: tpShiftUp)
         }
     }
     for i in segments.indices.reversed() {
@@ -4351,13 +4502,13 @@ private func foldSpacesSegments(_ segments: inout [TextSegment], _ placed: Bool)
                 segments[i] = .text(rs)
                 return
             }
-        case .textPath(let tpNode, let tpHere, var rs, let endPt):
+        case .textPath(let tpNode, let tpHere, var rs, let endPt, let tpX, let tpShiftUp):
             if let j = rs.lastIndex(where: { !$0.text.isEmpty }) {
                 if !rs[j].keepSpaces, rs[j].text.hasSuffix(" ") {
                     rs[j].text.removeLast()
                     if rs[j].text.isEmpty { rs[j].bare = true }
                 }
-                segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs, endPt: endPt)
+                segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs, endPt: endPt, tpX: tpX, tpShiftUp: tpShiftUp)
                 return
             }
         }
