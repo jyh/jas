@@ -30,3 +30,14 @@ private let t = (0..<3).map { _ in UUID() }
 @Test func closingTheOnlyTabLeavesNone() {
     #expect(tabAfterClose(ids: [t[0]], closing: t[0], selected: t[0]) == nil)
 }
+
+/// The closing itself: `removeCanvas` puts the tab that `tabAfterClose` chose
+/// in front, and the panels act on its document.
+@Test func aClosedDocumentPutsTheOneToItsLeftInFront() {
+    let app = WorkspaceState()
+    for name in ["a", "b", "c"] { app.addCanvas(Model(filename: name)) }
+    app.removeCanvas(app.canvases[2].id)
+    #expect(app.canvases.map(\.model.filename) == ["a", "b"])
+    #expect(app.selectedTab == app.canvases[1].id)
+    #expect(app.activeModel?.filename == "b")
+}

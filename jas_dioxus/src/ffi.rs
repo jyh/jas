@@ -11452,7 +11452,7 @@ mod tests {
             unsafe { jas_engine_free(e) };
         }
         assert_eq!(two, 5, "the cases that keep two documents");
-        assert!(asked >= 13 && shown >= 12, "{asked} shapes drawn, {shown} times beside the panels");
+        assert!(asked >= 14 && shown >= 13, "{asked} shapes drawn, {shown} times beside the panels");
         assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
     }
 

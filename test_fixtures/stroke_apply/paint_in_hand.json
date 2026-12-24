@@ -19,6 +19,7 @@
     {"name": "a_document_closed_behind_changes_nothing", "steps": [{"new": "a"}, {"new": "b"}, {"do": "set_active_color", "params": {"color": "#ff0000"}}, {"close": "a"}, {"draw": {"fill": "#ff0000", "stroke": "#000000", "width": 1.0}}]},
     {"name": "the_last_document_closed_leaves_it", "steps": [{"new": "a"}, {"do": "set_active_color", "params": {"color": "#ff0000"}}, {"commit": ["weight", 5.0]}, {"close": "a"}, {"new": "b"}, {"draw": {"fill": "#ff0000", "stroke": "#000000", "width": 5.0}}]},
     {"name": "a_colour_with_no_document_open_is_in_hand", "steps": [{"new": "a"}, {"close": "a"}, {"do": "set_active_color", "params": {"color": "#ff0000"}}, {"new": "b"}, {"draw": {"fill": "#ff0000", "stroke": "#000000", "width": 1.0}}]},
+    {"name": "a_swap_before_the_first_document_is_in_hand", "steps": [{"do": "swap_fill_stroke"}, {"new": "a"}, {"draw": {"fill": "#000000", "stroke": "#ffffff", "width": 1.0}}]},
     {"name": "a_weight_with_no_document_open_is_in_hand", "steps": [{"new": "a"}, {"close": "a"}, {"commit": ["weight", 5.0]}, {"new": "b"}, {"draw": {"fill": "#ffffff", "stroke": "#000000", "width": 5.0}}]}
   ]
 }

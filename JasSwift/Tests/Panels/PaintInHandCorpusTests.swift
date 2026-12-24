@@ -90,6 +90,6 @@ private func drawRect(_ model: Model) throws {
             }
         }
     }
-    #expect(asked >= 19 && shown >= 18, "\(asked) shapes drawn, \(shown) times beside the panels")
+    #expect(asked >= 20 && shown >= 19, "\(asked) shapes drawn, \(shown) times beside the panels")
     #expect(bad.isEmpty, "\(bad.count) apart:\n\(bad.joined(separator: "\n"))")
 }

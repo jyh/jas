@@ -171,7 +171,7 @@ public struct CanvasEntry: Identifiable {
 
 public class WorkspaceState: ObservableObject {
     @Published public var canvases: [CanvasEntry] = [] {
-        didSet { adoptAppDefaults(); giveTheFrontThePaint() }
+        didSet { adoptAppDefaults() }
     }
     @Published public var selectedTab: UUID? {
         didSet { if selectedTab != oldValue { giveTheFrontThePaint() } }
@@ -295,7 +295,8 @@ public class WorkspaceState: ObservableObject {
     /// DEFAULT colours live"): the fill and the stroke of the next shape are the
     /// app's, and the tools read them off the model, so the model in front takes
     /// them when it is made or opened and each time it comes to the front; with
-    /// no document open, the model the dock acts on does. Twin: jas_dioxus
+    /// no document open, the model the dock acts on does. `selectedTab` asks for
+    /// it: whoever changes `canvases` writes `selectedTab` after. Twin: jas_dioxus
     /// `AppState::show_tab`.
     private func giveTheFrontThePaint() {
         let front = dockModel

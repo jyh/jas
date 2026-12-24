@@ -6522,7 +6522,7 @@ mod paint_in_hand {
                 }
             }
         }
-        assert!(asked >= 19 && shown >= 18, "{asked} shapes drawn, {shown} times beside the panels");
+        assert!(asked >= 20 && shown >= 19, "{asked} shapes drawn, {shown} times beside the panels");
         assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
     }
 
