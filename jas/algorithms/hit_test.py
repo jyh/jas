@@ -12,7 +12,7 @@ from geometry.element import (
     LiveElement, Line, Path, Polygon, Polyline, RecordedElem, Rect,
     ReferenceElem, Text, TextPath, Transform,
     control_point_count,
-    flatten_path_commands,
+    PathWalk,
 )
 
 
@@ -178,9 +178,7 @@ def segments_of_element(elem: Element) -> list[tuple[float, float, float, float]
             segs.append((pts[-1][0], pts[-1][1], pts[0][0], pts[0][1]))
             return segs
         case Path(d=cmds):
-            pts = flatten_path_commands(cmds)
-            return [(pts[i][0], pts[i][1], pts[i+1][0], pts[i+1][1])
-                    for i in range(len(pts) - 1)] if len(pts) >= 2 else []
+            return PathWalk(cmds).segments()
         # A compound shape's segments are the edges of EVERY evaluated
         # ring, each closed: a hole's boundary is a boundary and the hole's
         # interior is not the shape. Mirrors Rust's `Element::Live` arm.

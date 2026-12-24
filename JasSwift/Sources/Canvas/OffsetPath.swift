@@ -8,9 +8,10 @@
 ///
 /// Until 2026-08-01 the outline was never a value in either port: it existed
 /// only as a sequence of drawing calls, so no roundtrip verb could serialise
-/// it and no cross-port comparison could see it. Now `variableWidthOutline`
-/// returns a `StrokeOutline` — two rails and two caps, as numbers — and
-/// `flattenOutline` turns that into the closed polygon the renderer fills.
+/// it and no cross-port comparison could see it. Now `variableWidthOutlines`
+/// returns `StrokeOutline`s, one for each piece of the path — two rails and two
+/// caps, as numbers — and `flattenOutline` turns one into the closed polygon
+/// the renderer fills.
 /// The `offset_path` algorithm family gates the arithmetic.
 ///
 /// **Why the cap is flattened HERE rather than handed to CoreGraphics.** The
@@ -40,6 +41,7 @@ private struct PathSample {
 /// `total / minPathSteps`. Mirrors Rust `MIN_PATH_STEPS`.
 private let minPathSteps = 32
 
+/// One piece of a path.
 private func samplePathWithNormals(_ cmds: [PathCommand]) -> [PathSample] {
     let raw = flattenPathCommands(cmds)
     if raw.count < 2 { return [] }
@@ -183,11 +185,21 @@ public struct Point2: Equatable {
 /// algorithm wire as `default_arc_steps` so it cannot drift between them.
 public let capArcSteps = 32
 
-/// The outline of a variable-width stroke along a path element.
-public func variableWidthOutlinePath(_ cmds: [PathCommand],
-                                     widthPoints: [StrokeWidthPoint],
-                                     linecap: LineCap) -> StrokeOutline {
-    buildOutline(samplePathWithNormals(cmds), widthPoints, linecap)
+/// The outlines of a variable-width stroke along a path element, one for each piece
+/// that has a length (STROKE.md, Stroke profile): the whole profile runs over each, and
+/// nothing is drawn between two.
+public func variableWidthOutlines(_ cmds: [PathCommand],
+                                  widthPoints: [StrokeWidthPoint],
+                                  linecap: LineCap) -> [StrokeOutline] {
+    pathPieces(cmds)
+        .map { outlineOfPiece($0, widthPoints: widthPoints, linecap: linecap) }
+        .filter { !$0.left.isEmpty }
+}
+
+/// The outline along ONE piece. Given more, it would paint the way from one to the next.
+func outlineOfPiece(_ piece: [PathCommand], widthPoints: [StrokeWidthPoint],
+                    linecap: LineCap) -> StrokeOutline {
+    buildOutline(samplePathWithNormals(piece), widthPoints, linecap)
 }
 
 /// The outline of a variable-width stroke along a line element.
@@ -334,41 +346,4 @@ private func appendArc(_ poly: inout [Point2], _ cap: StrokeCap, _ steps: Int) {
         let a = decreasing ? a0 - sweep * f : a0 + sweep * f
         poly.append(Point2(cx + r * cos(a), cy + r * sin(a)))
     }
-}
-
-// MARK: - Rasterisation
-
-/// Render a variable-width stroke for a path element.
-func renderVariableWidthPath(_ ctx: CGContext, cmds: [PathCommand],
-                             widthPoints: [StrokeWidthPoint],
-                             strokeColor: CGColor, linecap: LineCap) {
-    let outline = variableWidthOutlinePath(cmds, widthPoints: widthPoints,
-                                           linecap: linecap)
-    fillOutline(ctx, outline, strokeColor)
-}
-
-/// Render a variable-width stroke for a line element.
-func renderVariableWidthLine(_ ctx: CGContext,
-                             x1: Double, y1: Double, x2: Double, y2: Double,
-                             widthPoints: [StrokeWidthPoint],
-                             strokeColor: CGColor, linecap: LineCap) {
-    let outline = variableWidthOutlineLine(x1: x1, y1: y1, x2: x2, y2: y2,
-                                           widthPoints: widthPoints,
-                                           linecap: linecap)
-    fillOutline(ctx, outline, strokeColor)
-}
-
-private func fillOutline(_ ctx: CGContext, _ outline: StrokeOutline,
-                         _ strokeColor: CGColor) {
-    let poly = flattenOutline(outline, arcSteps: capArcSteps)
-    if poly.isEmpty { return }
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: poly[0].x, y: poly[0].y))
-    for p in poly.dropFirst() {
-        path.addLine(to: CGPoint(x: p.x, y: p.y))
-    }
-    path.closeSubpath()
-    ctx.addPath(path)
-    ctx.setFillColor(strokeColor)
-    ctx.fillPath()
 }

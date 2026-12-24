@@ -316,6 +316,84 @@ tests:
     expected: "#ffffff"
     type: color
 
+  # ── A channel that falls on a half (row 829) ──
+  # A colour's channel, and a hue, saturation or ink read back from a colour,
+  # is a whole number, and a half goes AWAY FROM ZERO: 76.5 is 77. Python's own
+  # `round` takes a half to the even number, so a grey of 30% was 76 in the
+  # reference and 77 in the apps. The other cases ask the sectors of the hue and
+  # each ink by itself.
+  - expr: "hsb(0, 0, 30)"
+    expected: "#4d4d4d"
+    type: color
+
+  - expr: "hsb(0, 0, 70)"
+    expected: "#b3b3b3"
+    type: color
+
+  - expr: "grayscale(30)"
+    expected: "#b3b3b3"
+    type: color
+
+  - expr: "cmyk(0, 0, 0, 30)"
+    expected: "#b3b3b3"
+    type: color
+
+  - expr: "hsb_h(\"#280300\")"
+    expected: 5
+    type: number
+
+  - expr: "grayscale(20)"
+    expected: "#cccccc"
+    type: color
+
+  - expr: "cmyk(80, 0, 40, 20)"
+    expected: "#29cc7a"
+    type: color
+
+  - expr: "cmyk(0, 40, 80, 20)"
+    expected: "#cc7a29"
+    type: color
+
+  - expr: "hsb(140, 60, 80)"
+    expected: "#52cc7a"
+    type: color
+
+  - expr: "hsb(320, 60, 80)"
+    expected: "#cc52a3"
+    type: color
+
+  - expr: "hsb_h(\"#642864\")"
+    expected: 300
+    type: number
+
+  - expr: "hsb_h(\"#ff0001\")"
+    expected: 0
+    type: number
+
+  - expr: "hsb_s(\"#642864\")"
+    expected: 60
+    type: number
+
+  - expr: "hsb_b(\"#642864\")"
+    expected: 39
+    type: number
+
+  - expr: "cmyk_c(\"#14321e\")"
+    expected: 60
+    type: number
+
+  - expr: "cmyk_m(\"#1e1432\")"
+    expected: 60
+    type: number
+
+  - expr: "cmyk_y(\"#321e14\")"
+    expected: 60
+    type: number
+
+  - expr: "cmyk_k(\"#321e14\")"
+    expected: 80
+    type: number
+
   - expr: "hsb(0, 200, 200)"
     expected: "#ff0000"
     type: color

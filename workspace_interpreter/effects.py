@@ -18,6 +18,7 @@ from workspace_interpreter.boolean_law import (
     run_boolean_on_store,
 )
 from workspace_interpreter.expr import evaluate
+from workspace_interpreter.rounding import nearest
 from workspace_interpreter.state_store import StateStore, _native_view
 from workspace_interpreter.stroke_law import DASH_DEFAULT
 
@@ -3089,14 +3090,14 @@ def sync_properties_panel_from_selection(store: StateStore, model) -> None:
     global _PROPS_SYNCING
     _PROPS_SYNCING = True
     try:
-        store.set_panel(pid, "prop_x", round(float(x), 2))
-        store.set_panel(pid, "prop_y", round(float(y), 2))
-        store.set_panel(pid, "prop_w", round(float(w), 2))
-        store.set_panel(pid, "prop_h", round(float(h), 2))
-        store.set_panel(pid, "prop_rotation", round(float(rotation), 2))
-        store.set_panel(pid, "prop_opacity", round(float(opacity), 2))
+        store.set_panel(pid, "prop_x", nearest(float(x), 2))
+        store.set_panel(pid, "prop_y", nearest(float(y), 2))
+        store.set_panel(pid, "prop_w", nearest(float(w), 2))
+        store.set_panel(pid, "prop_h", nearest(float(h), 2))
+        store.set_panel(pid, "prop_rotation", nearest(float(rotation), 2))
+        store.set_panel(pid, "prop_opacity", nearest(float(opacity), 2))
         store.set_panel(pid, "prop_blend", blend)
-        store.set_panel(pid, "prop_shear", round(float(shear), 2))
+        store.set_panel(pid, "prop_shear", nearest(float(shear), 2))
     finally:
         _PROPS_SYNCING = False
 

@@ -849,18 +849,21 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
     // The head covers the end of the line, which is cut square under it.
     let cap = cut == nil ? stroke.linecap : .butt
     if !shape.widths.isEmpty {
-        let outline: StrokeOutline
+        let outlines: [StrokeOutline]
         if drawn.count == 2, case .moveTo(let x1, let y1) = drawn[0], case .lineTo(let x2, let y2) = drawn[1] {
-            outline = variableWidthOutlineLine(x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, linecap: cap)
+            outlines = [variableWidthOutlineLine(x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, linecap: cap)]
         } else {
-            outline = variableWidthOutlinePath(drawn, widthPoints: shape.widths, linecap: cap)
+            outlines = variableWidthOutlines(drawn, widthPoints: shape.widths, linecap: cap)
         }
-        let poly = flattenOutline(outline, arcSteps: capArcSteps)
-        if !poly.isEmpty {
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: poly[0].x, y: poly[0].y))
-            for p in poly.dropFirst() { path.addLine(to: CGPoint(x: p.x, y: p.y)) }
+        // One fill for all the pieces: a faded stroke is no darker where two cross.
+        let path = CGMutablePath()
+        for outline in outlines {
+            let poly = flattenOutline(outline, arcSteps: capArcSteps)
+            guard !poly.isEmpty else { continue }
+            path.addLines(between: poly.map { CGPoint(x: $0.x, y: $0.y) })
             path.closeSubpath()
+        }
+        if !path.isEmpty {
             ctx.addPath(path)
             if let gradient {
                 fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)

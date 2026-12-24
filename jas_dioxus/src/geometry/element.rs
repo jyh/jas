@@ -900,6 +900,26 @@ impl Stroke {
     }
 }
 
+/// The pieces of a path, each a path of its own. A move begins one; so does whatever is
+/// drawn right after a close, at the point where the closed piece began (SVG 2, 9.3.4).
+pub fn path_pieces(path: &[PathCommand]) -> Vec<Vec<PathCommand>> {
+    let mut pieces: Vec<Vec<PathCommand>> = Vec::new();
+    for cmd in path {
+        match pieces.last_mut() {
+            Some(piece) if !matches!(cmd, PathCommand::MoveTo { .. }) => {
+                if matches!(piece[..], [.., PathCommand::ClosePath]) {
+                    let start = piece[0];
+                    pieces.push(vec![start, *cmd]);
+                } else {
+                    piece.push(*cmd);
+                }
+            }
+            _ => pieces.push(vec![*cmd]),
+        }
+    }
+    pieces
+}
+
 /// Whether every part of `path` ends where it began.
 pub fn is_closed_path(path: &[PathCommand]) -> bool {
     let (mut start, mut at) = ((0.0, 0.0), (0.0, 0.0));

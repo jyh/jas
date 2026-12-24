@@ -302,7 +302,12 @@ sits relative to the path endpoint:
 ## Stroke profile
 
 `PROFILE_DROPDOWN` selects a variable-width profile applied along
-the path's length:
+the path's length. On a path of several pieces (a ring and its hole, two lines in one
+path) the whole profile runs over each piece, from where it begins to where it ends, each
+with two ends and caps of its own, as dashes do; nothing is painted between the pieces. A
+move begins a piece, and so does whatever is drawn right after a close. The pieces are
+painted as one shape, so a faded stroke is no darker where two of them cross. A piece of
+no length has no outline.
 
 | Profile       | Shape |
 |---------------|-------|

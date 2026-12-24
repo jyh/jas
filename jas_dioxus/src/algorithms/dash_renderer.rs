@@ -20,7 +20,7 @@
 //! `setLineDash`).
 
 use crate::algorithms::arrow_trim::{build_segments, locate, Seg};
-use crate::geometry::element::PathCommand;
+use crate::geometry::element::{path_pieces, PathCommand};
 
 const EPS: f64 = 1e-9;
 
@@ -38,7 +38,7 @@ pub fn expand_dashed_stroke(
     }
     // S-4: a LEADING ClosePath establishes no anchor and draws nothing, so
     // it must not reach either branch below. The dashed branch already
-    // ignores it — `split_at_moveto` gives it its own subpath and
+    // ignores it — `path_pieces` gives it its own subpath and
     // `build_segments` finds no segment there — but the undashed fast path
     // did not, and the two branches have to answer alike. Measured, in BOTH
     // ports identically (so no port-vs-port comparison could see it): a bare
@@ -70,7 +70,7 @@ pub fn expand_dashed_stroke(
         dash_array.to_vec()
     };
 
-    let subpaths = split_at_moveto(path);
+    let subpaths = path_pieces(path);
     let mut result = Vec::new();
     for sp in &subpaths {
         // No drawable segment (a bare MoveTo, or the S-4 bare ClosePath
@@ -89,25 +89,6 @@ pub fn expand_dashed_stroke(
 }
 
 // ── Path utilities ───────────────────────────────────────────────
-
-fn split_at_moveto(path: &[PathCommand]) -> Vec<Vec<PathCommand>> {
-    let mut subs: Vec<Vec<PathCommand>> = Vec::new();
-    let mut cur: Vec<PathCommand> = Vec::new();
-    for cmd in path {
-        if matches!(cmd, PathCommand::MoveTo { .. }) {
-            if !cur.is_empty() {
-                subs.push(cur);
-            }
-            cur = vec![*cmd];
-        } else {
-            cur.push(*cmd);
-        }
-    }
-    if !cur.is_empty() {
-        subs.push(cur);
-    }
-    subs
-}
 
 fn is_closed(subpath: &[PathCommand]) -> bool {
     subpath.iter().any(|c| matches!(c, PathCommand::ClosePath))

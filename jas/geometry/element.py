@@ -3396,6 +3396,10 @@ class PathWalk:
         """The parts that are drawn, each by the number of the point it ends at."""
         return (i for i in range(1, len(self.pts)) if self.lengths[i] > self.lengths[i - 1])
 
+    def segments(self) -> list[tuple[float, float, float, float]]:
+        """Every line that is drawn, one of no length too (a dot), and no jump."""
+        return [(*self.pts[i - 1], *self.pts[i]) for i in range(1, len(self.pts)) if self.turns[i] is not None]
+
     def at(self, arc: float) -> tuple[float, float, float]:
         """The point `arc` along the path, held to its two ends, and how the path is
         turned there: on a curve as the curve is, not as the short line that stands for

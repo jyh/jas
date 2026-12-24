@@ -20,6 +20,8 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from workspace_interpreter.rounding import nearest
+
 Point = tuple[float, float]
 Box = tuple[float, float, float, float]
 
@@ -38,12 +40,6 @@ def _num(gradient: dict, key: str, default: float) -> float:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
 
 
-def _round(v: float, places: int) -> float:
-    """Half away from zero, as the ports round; and never a negative zero."""
-    k = 10.0 ** places
-    return math.copysign(math.floor(abs(v) * k + 0.5) / k, v) + 0.0
-
-
 def _angle_to(origin: Point, p: Point, shift: bool) -> float | None:
     """The counter-clockwise angle of ``p`` about ``origin``, in (-180, 180]."""
     dx, dy = p[0] - origin[0], origin[1] - p[1]
@@ -51,8 +47,8 @@ def _angle_to(origin: Point, p: Point, shift: bool) -> float | None:
         return None
     a = math.degrees(math.atan2(dy, dx))
     if shift:
-        a = _round(a / 45.0, 0) * 45.0
-    a = _round(a, 1)
+        a = nearest(a / 45.0, 0) * 45.0
+    a = nearest(a, 1)
     return 180.0 if a == -180.0 else a
 
 
@@ -63,11 +59,11 @@ def _toward(angle: float) -> Point:
 
 
 def _percent(v: float) -> float:
-    return _round(min(_MOST, max(_LEAST, v)), 1)
+    return nearest(min(_MOST, max(_LEAST, v)), 1)
 
 
 def _fraction(at: float, start: float, side: float) -> float:
-    return _round((at - start) / side, 4) if side > 0.0 else 0.5
+    return nearest((at - start) / side, 4) if side > 0.0 else 0.5
 
 
 def _own_focus(gradient: dict) -> bool:
@@ -130,7 +126,7 @@ def drag(gradient: dict, box: Box, handle: str, press: Point, p: Point,
             return {}
         if handle == "start":
             a = a - 180.0 if a > 0.0 else a + 180.0
-        return {"angle": _round(a, 1)}
+        return {"angle": nearest(a, 1)}
     if kind != "radial":
         return {}
     c = _center(gradient, box)

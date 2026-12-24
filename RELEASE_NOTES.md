@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A width profile runs over each piece of a path (every app)
+
+**Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a width profile; and a dashed stroke with *Align dashes to corners* on a path that goes on after a close with no move.
+
+**What changed.** The profile ran once over the whole path, and the way from the end of one piece to the beginning of the next was painted as if it were drawn: a band across the empty space. Now each piece has the whole profile and two ends of its own, as dashes do, and nothing is painted between the pieces. Where two pieces of a faded stroke cross, it is no darker. A path whose pieces should share one profile, so that the second begins as wide as the first ends, has to be drawn as one line. What is drawn right after a close, with no move, is a piece of its own, for the profile and for the dashes.
+
+**Pinned by:** five cases of `test_fixtures/paint/strokes.json` (`a_width_profile_on_two_pieces` and its neighbours), four of `test_fixtures/algorithms/offset_path.json` and one of `test_fixtures/algorithms/dash_renderer.json`. The rule is in `transcripts/STROKE.md`, "Stroke profile".
+
 ## 2026-12-24 — A letter on a path is turned as the path is at its middle (every app)
 
 **Affects:** drawings with a text on a curved path, on a path with corners, or on a path of several pieces.
@@ -29,6 +37,14 @@ here.*
 **What changed.** A letter was turned towards the place where it ends, so on a tight curve it leaned too far, and at a corner it leaned round it. It is turned now as the path goes at the letter's own middle, as in Chrome. The jump from one piece of a path to the next was counted as if it were drawn: letters stood in the empty space between the pieces, and a text that begins some way along such a path began at another place. The jump has no length now, and a text goes from the end of one piece to the beginning of the next. A curve that follows a closed piece with no move between them was measured from the last corner of that piece; it is measured now from where the piece began, as it is drawn.
 
 **Pinned by:** twelve cases of `test_fixtures/algorithms/path_text_layout.json`, two pairs of `test_fixtures/svg_css/spellings.json`, and each app's own tests of the walk along a path. The rule is in `TYPE_TOOL.md`, "Type on Path tool".
+
+## 2026-12-24 — CSS selectors inside `<use>` shadow trees do not cross the shadow boundary (every app)
+
+**Affects:** How an SVG file is opened when `<style>` rules with combinators, structural pseudo-classes, `:root`, or `@scope` target shapes referenced through `<use>`.
+
+**What changed.** Stylesheet selectors previously matched `<use>` targets only once in the light DOM where the target was defined (for example under `<defs>` or a `<g>`), so rules such as `defs *`, `g > rect`, `svg rect`, `:root rect`, or `:nth-child(2)` either leaked from the definition's ancestors/siblings into every `<use>` copy or failed to match `:first-child` on the cloned root. Each opened `<use>` shadow tree now re-matches context-dependent stylesheet rules as a standalone shadow tree rooted at the cloned target (matching Chrome 159 / SVG 2): combinators and sibling/structural pseudo-classes stop at the shadow boundary, `:first-child`/`:only-child` match the cloned root, `:root` and unscoped `:scope` never match inside a shadow tree, and nested `<use>` elements start their own inner shadow trees while keeping inherited custom properties, font size, geometry, and `xml:lang`.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`use_shadow_*`, 27 pairs, 276 total) and `test_fixtures/svg_symbols/live_uses.json` (5 pairs, 109 total), read by the reference, Rust, and Swift.
 
 ## 2026-12-24 — Words beside a `<textPath>` in one `<text>` are kept (every app)
 
