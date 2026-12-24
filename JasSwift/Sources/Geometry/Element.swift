@@ -4996,6 +4996,13 @@ struct PathWalk {
         pts.indices.dropFirst().lazy.filter { lengths[$0] > lengths[$0 - 1] }
     }
 
+    /// Every line that is drawn, one of no length too (a dot), and no jump.
+    var segments: [(Double, Double, Double, Double)] {
+        pts.indices.dropFirst().filter { turns[$0] != nil }.map { i in
+            (pts[i - 1].0, pts[i - 1].1, pts[i].0, pts[i].1)
+        }
+    }
+
     /// The point `arc` along the path, held to its two ends, and how the path is turned
     /// there: on a curve as the curve is, not as the short line that stands for it. The
     /// end of a piece is on that piece, not on the next one.

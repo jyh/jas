@@ -92,6 +92,14 @@ impl PathWalk {
         (1..self.pts.len()).filter(|&i| self.lengths[i] > self.lengths[i - 1])
     }
 
+    /// Every line that is drawn, one of no length too (a dot), and no jump.
+    pub fn segments(&self) -> Vec<(f64, f64, f64, f64)> {
+        (1..self.pts.len())
+            .filter(|&i| self.turns[i].is_some())
+            .map(|i| (self.pts[i - 1].0, self.pts[i - 1].1, self.pts[i].0, self.pts[i].1))
+            .collect()
+    }
+
     /// The point `arc` along the path, held to its two ends, and how the path is turned
     /// there: on a curve as the curve is, not as the short line that stands for it. The
     /// end of a piece is on that piece, not on the next one.

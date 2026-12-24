@@ -26,7 +26,8 @@
 //! * the `_with` form — takes a resolver, and is what document-level callers
 //!   (marquee, lasso, direct-select marquee) use.
 
-use crate::geometry::element::{flatten_path_commands, resolved_bounds_with, Element};
+use crate::geometry::element::{resolved_bounds_with, Element};
+use crate::geometry::measure::PathWalk;
 use crate::geometry::live::{
     resolved_rings, ElementResolver, LiveVariant, NullResolver, Within,
 };
@@ -464,16 +465,7 @@ pub fn segments_of_element_with(
             segs.push((last.0, last.1, first.0, first.1));
             segs
         }
-        Element::Path(e) => {
-            let pts = flatten_path_commands(&e.d);
-            if pts.len() >= 2 {
-                pts.windows(2)
-                    .map(|w| (w[0].0, w[0].1, w[1].0, w[1].1))
-                    .collect()
-            } else {
-                vec![]
-            }
-        }
+        Element::Path(e) => PathWalk::new(&e.d).segments(),
         Element::Live(v) => match v {
             // Unreachable from `segments_of_element_with`: `resolved_rings`
             // takes all five live kinds first, whatever the resolver. Left as
