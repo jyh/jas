@@ -4524,7 +4524,9 @@ class CanvasNSView: NSView {
                         // but does not reliably re-render the sibling toolbar.
                         // Fall back to onToolChange only when no document model
                         // is present (no store to observe).
-                        selectToolByYamlId(toolStr, fallback: tool)
+                        // Space has lent the Hand: a tool's key does nothing until it is
+                        // let go (HAND_TOOL.md, "Edge cases").
+                        if priorToolForSpacebar == nil { selectToolByYamlId(toolStr, fallback: tool) }
                         return
                     }
                 }
@@ -4568,18 +4570,37 @@ class CanvasNSView: NSView {
         }
     }
 
+    /// The tool that Space lent the Hand for comes back (HAND_TOOL.md §Spacebar
+    /// pass-through): Space was let go, or the canvas lost the keys and will not hear it
+    /// let go. False when Space lent nothing. Twin of Rust `AppState::give_back_space_tool`.
+    @discardableResult
+    private func giveBackSpaceTool() -> Bool {
+        guard let prior = priorToolForSpacebar else { return false }
+        priorToolForSpacebar = nil
+        // Restore via the store path so the toolbar slot returns to the
+        // prior tool (glyph + highlight), not just the canvas.
+        selectToolByYamlId(yamlToolString(prior), fallback: prior)
+        return true
+    }
+
+    /// The keys go to another view of the window.
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        giveBackSpaceTool()
+        return true
+    }
+
+    /// The keys go to another window, or to another application.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default, lost = NSWindow.didResignKeyNotification
+        center.removeObserver(self, name: lost, object: nil)
+        if let window { center.addObserver(self, selector: #selector(windowLostTheKeys), name: lost, object: window) }
+    }
+    @objc private func windowLostTheKeys(_: Notification) { giveBackSpaceTool() }
+
     override func keyUp(with event: NSEvent) {
-        // Spacebar pass-through restore: if we're holding a prior
-        // tool from a Space-down, restore it on Space-up. Per
-        // HAND_TOOL.md §Spacebar pass-through.
-        if event.charactersIgnoringModifiers == " ",
-           let prior = priorToolForSpacebar {
-            priorToolForSpacebar = nil
-            // Restore via the store path so the toolbar slot returns to the
-            // prior tool (glyph + highlight), not just the canvas.
-            selectToolByYamlId(yamlToolString(prior), fallback: prior)
-            return
-        }
+        if event.charactersIgnoringModifiers == " ", giveBackSpaceTool() { return }
         if let ctx = toolContext, activeTool.onKeyUp(ctx, keyCode: event.keyCode) {
             refreshCursorIfNeeded()
             return

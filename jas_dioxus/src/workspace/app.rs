@@ -532,6 +532,30 @@ pub fn App() -> Element {
         });
     }
 
+    // Row 838: the window lost the keys (another application, another tab), so it will not
+    // hear Space let go: the tool it lent the Hand for comes back now.
+    {
+        let app_b = app.clone();
+        let mut rev_b = revision;
+        use_hook(move || {
+            #[cfg(target_arch = "wasm32")]
+            {
+                use wasm_bindgen::closure::Closure;
+                let cb = Closure::<dyn FnMut()>::new(move || {
+                    if app_b.try_borrow_mut().is_ok_and(|mut st| st.give_back_space_tool()) {
+                        rev_b += 1;
+                    }
+                });
+                if let Some(window) = web_sys::window() {
+                    let _ = window.add_event_listener_with_callback("blur", cb.as_ref().unchecked_ref());
+                }
+                cb.forget();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            { let _ = (&app_b, &mut rev_b); }
+        });
+    }
+
     // Session persistence: save all open documents before the page unloads.
     {
         let app_bu = app.clone();
@@ -2164,6 +2188,24 @@ mod wasm_reload_appearance_tests {
     use wasm_bindgen_test::*;
 
     wasm_bindgen_test_configure!(run_in_browser);
+
+    /// Row 838: with Space down, a window that loses the keys gives the tool back; one that
+    /// loses them with no Space down changes nothing.
+    #[wasm_bindgen_test]
+    fn row838_the_tool_comes_back_when_the_window_loses_the_keys() {
+        use crate::tools::tool::ToolKind;
+        let mut dom = VirtualDom::new(App);
+        dom.rebuild_in_place();
+        let app: crate::workspace::app_state::AppHandle = dom.in_scope(dioxus::prelude::ScopeId::APP, dioxus::prelude::consume_context);
+        let lose = || { web_sys::window().unwrap().dispatch_event(&web_sys::Event::new("blur").unwrap()).unwrap(); };
+        app.borrow_mut().set_tool(ToolKind::Pen);
+        lose();
+        assert_eq!(app.borrow().active_tool, ToolKind::Pen);
+        app.borrow_mut().lend_hand_to_space();
+        assert_eq!(app.borrow().active_tool, ToolKind::Hand, "control");
+        lose();
+        assert_eq!(app.borrow().active_tool, ToolKind::Pen);
+    }
 
     /// Row 713: on reload, `App` runs `appearance_bootstrap_js` (which paints
     /// the workspace default `dark_gray`) and then `state.show_appearance()`

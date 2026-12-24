@@ -13,7 +13,6 @@ use super::clipboard::{
     clipboard_read_and_paste, clipboard_write, download_file, open_file_dialog, selection_to_svg,
 };
 use crate::geometry::svg::document_to_svg;
-use crate::tools::tool::ToolKind;
 
 /// Check if the keyboard event originated from a text input element.
 /// When true, non-modifier keys (Backspace, Delete, letters) should
@@ -727,18 +726,12 @@ pub(crate) fn make_keydown_handler(
             // (ref c) if !cmd` arm below.
             // --- Spacebar pass-through to Hand (HAND_TOOL.md
             // §Spacebar pass-through) ---
-            // On Space-down, if Hand isn't already active, save the
-            // current tool to prior_tool_for_spacebar and switch to
-            // Hand. Suppressed when a text input has focus (handled
+            // Suppressed when a text input has focus (handled
             // earlier in this function via event_targets_input). The
-            // matching keyup is in make_keyup_handler.
+            // matching keyup is in make_keyup_handler; a window that
+            // loses the keys first is heard in `App` (its `blur`).
             Key::Character(ref c) if c == " " => {
-                (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    if st.active_tool == ToolKind::Hand { return; }
-                    if st.prior_tool_for_spacebar.is_some() { return; }
-                    st.prior_tool_for_spacebar = Some(st.active_tool);
-                    st.set_tool(ToolKind::Hand);
-                }));
+                (act.borrow_mut())(Box::new(AppState::lend_hand_to_space));
             }
             ref k @ (Key::Escape | Key::Enter) => {
                 let escape = *k == Key::Escape;
@@ -879,6 +872,9 @@ pub(crate) fn make_keydown_handler(
                     if resolved.action == "select_tool" {
                         let params = resolved.params.clone();
                         (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+                            // Space has lent the Hand: a tool's key does nothing until
+                            // it is let go (HAND_TOOL.md, "Edge cases").
+                            if st.prior_tool_for_spacebar.is_some() { return; }
                             crate::interpreter::renderer::dispatch_action(
                                 "select_tool",
                                 &params,
@@ -902,14 +898,7 @@ pub(crate) fn make_keyup_handler(
         match key {
             Key::Character(ref c) if c == " " => {
                 (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    // Spacebar pass-through restore: if a prior tool
-                    // was saved on Space-down, restore it on
-                    // Space-up. Per HAND_TOOL.md §Spacebar
-                    // pass-through.
-                    if let Some(prior) = st.prior_tool_for_spacebar.take() {
-                        st.set_tool(prior);
-                        return;
-                    }
+                    if st.give_back_space_tool() { return; }
                     let kind = st.active_tool;
                     if let Some(tab) = st.tab_mut()
                         && let Some(tool) = tab.tools.get_mut(&kind) {
@@ -981,6 +970,7 @@ fn escape_or_enter(st: &mut AppState, escape: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dioxus::html::{HasKeyboardData, input_data::keyboard_types::{Code, Location}};
 
     /// Row 694: Cmd+X with the caret in a hex box deleted the selected shapes.
     #[test]
@@ -1096,6 +1086,59 @@ mod tests {
         assert_eq!(st.tab_mut().unwrap().model.mask_isolation_path, Some(vec![0, 0]),
                    "nothing else saw it: isolation stays");
         assert!(!st.try_cancel_gradient_pick(), "the next Escape is ordinary");
+    }
+
+    /// A key as a browser says it, with no browser.
+    struct Pressed(&'static str, Modifiers);
+    impl ModifiersInteraction for Pressed { fn modifiers(&self) -> Modifiers { self.1 } }
+    impl HasKeyboardData for Pressed {
+        fn key(&self) -> Key { Key::Character(self.0.into()) }
+        fn code(&self) -> Code { Code::Unidentified }
+        fn location(&self) -> Location { Location::Standard }
+        fn is_auto_repeating(&self) -> bool { false }
+        fn is_composing(&self) -> bool { false }
+        fn as_any(&self) -> &dyn std::any::Any { self }
+    }
+
+    /// Row 840, HAND_TOOL.md "Edge cases": while Space lends the Hand, another tool's key
+    /// does nothing, through the app's own two key handlers. The Mac's twin is
+    /// `anotherToolsKeyDoesNothingWhileSpaceLendsTheHand`.
+    #[test]
+    fn row840_another_tools_key_does_nothing_while_space_lends_the_hand() {
+        use crate::tools::tool::ToolKind;
+        fn nothing() -> Element { rsx! {} }
+        let mut dom = VirtualDom::new(nothing);
+        dom.rebuild_in_place();
+        dom.in_scope(ScopeId::APP, || {
+            let app = Rc::new(RefCell::new(AppState::new()));
+            let on = app.clone();
+            let act: Rc<RefCell<dyn FnMut(Box<dyn FnOnce(&mut AppState)>)>> =
+                Rc::new(RefCell::new(move |f: Box<dyn FnOnce(&mut AppState)>| f(&mut on.borrow_mut())));
+            let mut down = make_keydown_handler(act.clone(), app.clone(), Signal::new(0), Signal::new(None));
+            let mut up = make_keyup_handler(act);
+            let key = |k, m| Event::new(Rc::new(KeyboardData::new(Pressed(k, m))), true);
+            let tool = || app.borrow().active_tool;
+            app.borrow_mut().set_tool(ToolKind::Pen);
+            down(key("z", Modifiers::empty()));
+            assert_eq!(tool(), ToolKind::Zoom, "control: with no Space the key takes its tool");
+            down(key("p", Modifiers::empty()));
+            for (k, m) in [("z", Modifiers::empty()), ("V", Modifiers::SHIFT), ("h", Modifiers::empty())] {
+                down(key(" ", Modifiers::empty()));
+                assert_eq!(tool(), ToolKind::Hand, "control: Space lends the Hand");
+                down(key(k, m));
+                assert_eq!(tool(), ToolKind::Hand, "{k}: the Hand stays");
+                up(key(k, m));
+                up(key(" ", Modifiers::empty()));
+                assert_eq!(tool(), ToolKind::Pen, "{k}: the tool before Space comes back");
+            }
+            down(key("z", Modifiers::empty()));
+            assert_eq!(tool(), ToolKind::Zoom, "after Space the key takes its tool again");
+            // The Hand by its own key is lent by nobody.
+            down(key("h", Modifiers::empty()));
+            down(key(" ", Modifiers::empty()));
+            down(key("p", Modifiers::empty()));
+            assert_eq!(tool(), ToolKind::Pen);
+        });
     }
 
     // The allowlist's two members, and the reason each is on it.
