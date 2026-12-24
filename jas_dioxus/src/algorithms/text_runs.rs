@@ -164,8 +164,8 @@ pub fn along_path<'a>(
     e: &'a crate::geometry::element::TextPathElem,
     measurer: &dyn Fn(&RunFace) -> Option<Box<dyn Fn(&str) -> f64>>,
 ) -> Option<Vec<PathLetter<'a>>> {
-    let points = crate::geometry::element::flatten_path_commands(&e.d);
-    let total: f64 = points.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    let walk = crate::geometry::measure::PathWalk::new(&e.d);
+    let total = walk.total();
     let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
     let spacing = path_spacing(e);
     let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
@@ -198,13 +198,12 @@ pub fn along_path<'a>(
     }
     let (mut out, mut at) = (vec![], e.start_arc(total, total_advance));
     for (ti, text, face, width, spacing, lines) in items {
-        let middle = (at + width / 2.0) / total;
-        // None is past a path of no length, as no number is.
-        if !(middle <= 1.0) { return Some(out); }
+        let middle = at + width / 2.0;
+        // A path of no length has no letter, and one of no known length has none.
+        if !(total > 0.0 && middle <= total) { return Some(out); }
         if middle >= 0.0 {
-            let point = |t: f64| crate::geometry::measure::path_point_at_offset(&e.d, t);
-            let ((x, y), (x2, y2)) = (point(middle), point(((at + width) / total).min(1.0)));
-            out.push(PathLetter { text, face, x, y, angle: (y2 - y).atan2(x2 - x), width, lines, spacing, tspan: ti });
+            let (x, y, angle) = walk.at(middle);
+            out.push(PathLetter { text, face, x, y, angle, width, lines, spacing, tspan: ti });
         }
         at += width + spacing;
     }
@@ -1163,6 +1162,51 @@ mod tests {
         let edges: Vec<f64> = widths.iter().scan(0.0, |at, (w, after)| { let left = *at; *at += w + after; Some(left) }).collect();
         assert_eq!(drawn.iter().map(|l| l.spacing).collect::<Vec<_>>(), [0.0, 7.5, 7.5, 7.5], "once after each letter, to the bit");
         for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
+    }
+
+    /// Row 826: a letter is turned as the path is at its own middle (TYPE_TOOL.md), as the
+    /// caret beside it is and as Chrome turns it, not towards the place where it ends.
+    #[test]
+    fn a_letter_on_a_path_is_turned_as_the_path_is_at_its_middle() {
+        use crate::algorithms::path_text_layout::layout_path_element;
+        let on = |path: &str, start: i32| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200"><text font-family="Arial" font-size="20"><textPath path="{path}" startOffset="{start}">ABCD</textPath></text></svg>"#);
+            let doc = crate::geometry::svg::svg_to_document(&svg);
+            let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else { panic!("a text on a path") };
+            e
+        };
+        let drawn = |e: &crate::geometry::element::TextPathElem| -> Vec<(f64, f64, f64)> {
+            along_path(e, &|f| Some(fixed(f.size))).unwrap().iter().map(|l| (l.x, l.y, l.angle)).collect()
+        };
+        // Letters 15 pt wide; the corner stands at 24 pt, the end at 52.5, the last middle.
+        // The second letter reaches over the corner, and the last over the end.
+        let down = std::f64::consts::FRAC_PI_2;
+        assert_eq!(drawn(&on("M0,0 H32 V38", 0)), [(7.5, 0.0, 0.0), (22.5, 0.0, 0.0), (24.0, 13.5, down), (24.0, 28.5, down)]);
+        // Two pieces of 45 pt: a letter that reaches over the end of one does not lean
+        // towards the other.
+        let pieces = drawn(&on("M0,0 H60 M0,40 H60", 10));
+        let want = [(15.0, 0.0), (30.0, 0.0), (45.0, 0.0), (15.0, 30.0)];
+        assert_eq!(pieces.len(), 4);
+        for ((x, y, angle), (wx, wy)) in pieces.iter().zip(want) { assert!((x - wx).abs() < 1e-9 && *y == wy && *angle == 0.0, "{pieces:?}"); }
+        // A path of no length has no letter, not even one whose middle is where it begins.
+        for (path, letters) in [("M5,5", 0), ("M5,5 M9,9", 0), ("M5,5 h1", 1)] {
+            let mut e = on(path, 0);
+            e.tspans[0].content = "A".into();
+            e.text_anchor = "middle".into();
+            assert_eq!(drawn(&e).len(), letters, "{path}");
+        }
+        let mut some = 0;
+        for path in ["M0,0 H32 V38", "M0,0 H60 M0,40 H60 M9,9", "M20,200 A180,180 0 0 1 380,200", "M0,0 C0,40 40,40 40,0 S80,-40 80,0 Z"] {
+            for start in (-90..=700).step_by(7) {
+                let e = on(path, start);
+                let widths = path_letter_widths(&e, &|f| fixed(f.size));
+                let lay = layout_path_element(&e, &path_shown_content(&e), &widths);
+                let lit: Vec<_> = lay.glyphs.iter().filter(|g| !g.overflow).map(|g| (g.cx, g.cy, g.angle)).collect();
+                some += lit.len();
+                assert_eq!(drawn(&e), lit, "{path} {start}");
+            }
+        }
+        assert!(some > 300, "{some} letters");
     }
 
     /// Every letter as wide as `size`, however many characters it is made of; what is only

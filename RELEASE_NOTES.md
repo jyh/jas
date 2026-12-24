@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A letter on a path is turned as the path is at its middle (every app)
+
+**Affects:** drawings with a text on a curved path, on a path with corners, or on a path of several pieces.
+
+**What changed.** A letter was turned towards the place where it ends, so on a tight curve it leaned too far, and at a corner it leaned round it. It is turned now as the path goes at the letter's own middle, as in Chrome. The jump from one piece of a path to the next was counted as if it were drawn: letters stood in the empty space between the pieces, and a text that begins some way along such a path began at another place. The jump has no length now, and a text goes from the end of one piece to the beginning of the next. A curve that follows a closed piece with no move between them was measured from the last corner of that piece; it is measured now from where the piece began, as it is drawn.
+
+**Pinned by:** twelve cases of `test_fixtures/algorithms/path_text_layout.json`, two pairs of `test_fixtures/svg_css/spellings.json`, and each app's own tests of the walk along a path. The rule is in `TYPE_TOOL.md`, "Type on Path tool".
+
 ## 2026-12-24 — Words beside a `<textPath>` in one `<text>` are kept (every app)
 
 **Affects:** How an SVG file is opened when a `<text>` holds words before, after, or between `<textPath>` elements, or more than one `<textPath>`.

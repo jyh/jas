@@ -4892,34 +4892,60 @@ extension Layer {
 
 /// Flatten path commands into a polyline by evaluating Bezier curves.
 public func flattenPathCommands(_ d: [PathCommand]) -> [(Double, Double)] {
+    flattenWithTurns(d).pts
+}
+
+/// How the path goes at the two ends of one part of its flattened line.
+private typealias PartTurn = (came: (Double, Double), goes: (Double, Double))
+
+/// The flattened points of `d`, and for each of them how the path goes at the two ends of
+/// the part that ends there: a line as it goes, a curve by its own direction, not by its
+/// chord's. Nil where a move put the point: nothing is drawn to it.
+private func flattenWithTurns(_ d: [PathCommand]) -> (pts: [(Double, Double)], turns: [PartTurn?]) {
     var pts: [(Double, Double)] = []
+    var turns: [PartTurn?] = []
+    func line(_ x: Double, _ y: Double) {
+        let from = pts.last ?? (x, y), way = (x - from.0, y - from.1)
+        turns.append((way, way))
+        pts.append((x, y))
+    }
     var cx = 0.0, cy = 0.0
     let steps = elementFlattenSteps
     var firstPt = (0.0, 0.0)
     for cmd in d {
         switch cmd {
         case .moveTo(let x, let y):
+            turns.append(nil)
             pts.append((x, y))
             cx = x; cy = y; firstPt = (x, y)
         case .lineTo(let x, let y):
-            pts.append((x, y))
+            line(x, y)
             cx = x; cy = y
         case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            var came = (x1 - cx, y1 - cy)
             for i in 1...steps {
                 let t = Double(i) / Double(steps)
                 let mt = 1.0 - t
                 let px = mt*mt*mt*cx + 3*mt*mt*t*x1 + 3*mt*t*t*x2 + t*t*t*x
                 let py = mt*mt*mt*cy + 3*mt*mt*t*y1 + 3*mt*t*t*y2 + t*t*t*y
                 pts.append((px, py))
+                let goes = (mt*mt*(x1 - cx) + 2*mt*t*(x2 - x1) + t*t*(x - x2),
+                            mt*mt*(y1 - cy) + 2*mt*t*(y2 - y1) + t*t*(y - y2))
+                turns.append((came, goes))
+                came = goes
             }
             cx = x; cy = y
         case .quadTo(let x1, let y1, let x, let y):
+            var came = (x1 - cx, y1 - cy)
             for i in 1...steps {
                 let t = Double(i) / Double(steps)
                 let mt = 1.0 - t
                 let px = mt*mt*cx + 2*mt*t*x1 + t*t*x
                 let py = mt*mt*cy + 2*mt*t*y1 + t*t*y
                 pts.append((px, py))
+                let goes = (mt*(x1 - cx) + t*(x - x1), mt*(y1 - cy) + t*(y - y1))
+                turns.append((came, goes))
+                came = goes
             }
             cx = x; cy = y
         case .closePath:
@@ -4931,100 +4957,104 @@ public func flattenPathCommands(_ d: [PathCommand]) -> [(Double, Double)] {
             // Rust's `flatten_path_commands`. `firstPt` tracks the CURRENT
             // subpath start, so a close after a point still returns to the
             // MoveTo -- the guard is on emptiness, nothing else.
-            if !pts.isEmpty { pts.append(firstPt) }
+            if !pts.isEmpty { line(firstPt.0, firstPt.1) }
+            // A curve right after the close begins there too (row 828).
+            (cx, cy) = firstPt
         default:
             if let ep = cmd.endpoint {
-                pts.append(ep)
+                line(ep.0, ep.1)
                 cx = ep.0; cy = ep.1
             }
         }
     }
-    return pts
+    return (pts, turns)
+}
+
+/// A path as a line to walk: its flattened points, and how far along the path each one
+/// stands. A move draws nothing, so the jump from one piece to the next is 0 long and no
+/// part of the path (row 821; SVG 2, 9.6.1, the length of a path). Mirrors Rust `PathWalk`.
+struct PathWalk {
+    private let pts: [(Double, Double)]
+    private let turns: [PartTurn?]
+    private let lengths: [Double]
+
+    init(_ d: [PathCommand]) {
+        let (pts, turns) = flattenWithTurns(d)
+        var lengths = [0.0]
+        for i in pts.indices.dropFirst() {
+            let dx = pts[i].0 - pts[i - 1].0, dy = pts[i].1 - pts[i - 1].1
+            lengths.append(lengths[i - 1] + (turns[i] == nil ? 0 : (dx * dx + dy * dy).squareRoot()))
+        }
+        (self.pts, self.turns, self.lengths) = (pts, turns, lengths)
+    }
+
+    /// How long the path is.
+    var total: Double { lengths[lengths.count - 1] }
+
+    /// The parts that are drawn, each by the number of the point it ends at.
+    private var parts: some Sequence<Int> {
+        pts.indices.dropFirst().lazy.filter { lengths[$0] > lengths[$0 - 1] }
+    }
+
+    /// The point `arc` along the path, held to its two ends, and how the path is turned
+    /// there: on a curve as the curve is, not as the short line that stands for it. The
+    /// end of a piece is on that piece, not on the next one.
+    func at(_ arc: Double) -> (x: Double, y: Double, angle: Double) {
+        var part: Int?
+        for i in parts {
+            part = i
+            if lengths[i] >= arc { break }
+        }
+        guard let i = part, let (came, goes) = turns[i] else { return (pts.first?.0 ?? 0, pts.first?.1 ?? 0, 0) }
+        let ((ax, ay), (bx, by), begins) = (pts[i - 1], pts[i], lengths[i - 1])
+        let t = max(0, min(1, (arc - begins) / (lengths[i] - begins)))
+        var (dx, dy) = (came.0 + t * (goes.0 - came.0), came.1 + t * (goes.1 - came.1))
+        // A curve that stands still there: a handle on its own point.
+        if dx == 0 && dy == 0 { (dx, dy) = (bx - ax, by - ay) }
+        return (ax + t * (bx - ax), ay + t * (by - ay), atan2(dy, dx))
+    }
+
+    /// The point of the path that is nearest to (px, py): how far along the path it is,
+    /// and how far away. Nil on a path that draws nothing.
+    fileprivate func nearest(_ px: Double, _ py: Double) -> (arc: Double, away: Double)? {
+        var best: (arc: Double, away: Double)?
+        for i in parts {
+            let ((ax, ay), (bx, by)) = (pts[i - 1], pts[i])
+            let dx = bx - ax, dy = by - ay
+            let t = max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+            let qx = px - (ax + t * dx), qy = py - (ay + t * dy)
+            let away = (qx * qx + qy * qy).squareRoot()
+            if best.map({ away < $0.away }) ?? true {
+                best = (lengths[i - 1] + t * (lengths[i] - lengths[i - 1]), away)
+            }
+        }
+        return best
+    }
+
+    /// The one point of a path that is a point alone.
+    fileprivate var onlyPoint: (Double, Double)? { pts.count == 1 ? pts[0] : nil }
 }
 
 /// How long a path is, along its flattened line.
-func pathLength(_ d: [PathCommand]) -> Double {
-    let pts = flattenPathCommands(d)
-    return pts.count < 2 ? 0 : arcLengths(pts).last!
-}
-
-/// Compute cumulative arc lengths for a polyline.
-private func arcLengths(_ pts: [(Double, Double)]) -> [Double] {
-    var lengths = [0.0]
-    for i in 1..<pts.count {
-        let dx = pts[i].0 - pts[i-1].0
-        let dy = pts[i].1 - pts[i-1].1
-        lengths.append(lengths.last! + (dx*dx + dy*dy).squareRoot())
-    }
-    return lengths
-}
+func pathLength(_ d: [PathCommand]) -> Double { PathWalk(d).total }
 
 /// Return the (x, y) point at fraction t (0..1) along the path.
 public func pathPointAtOffset(_ d: [PathCommand], t: Double) -> (Double, Double) {
-    let pts = flattenPathCommands(d)
-    guard pts.count >= 2 else { return pts.first ?? (0, 0) }
-    let lengths = arcLengths(pts)
-    let total = lengths.last!
-    guard total > 0 else { return pts[0] }
-    let target = max(0, min(1, t)) * total
-    for i in 1..<lengths.count {
-        if lengths[i] >= target {
-            let segLen = lengths[i] - lengths[i-1]
-            if segLen == 0 { return pts[i] }
-            let frac = (target - lengths[i-1]) / segLen
-            return (pts[i-1].0 + frac * (pts[i].0 - pts[i-1].0),
-                    pts[i-1].1 + frac * (pts[i].1 - pts[i-1].1))
-        }
-    }
-    return pts.last!
+    let walk = PathWalk(d)
+    let at = walk.at(t * walk.total)
+    return (at.x, at.y)
 }
 
 /// Return the offset (0..1) of the closest point on the path to (px, py).
 public func pathClosestOffset(_ d: [PathCommand], px: Double, py: Double) -> Double {
-    let pts = flattenPathCommands(d)
-    guard pts.count >= 2 else { return 0 }
-    let lengths = arcLengths(pts)
-    let total = lengths.last!
-    guard total > 0 else { return 0 }
-    var bestDist = Double.infinity
-    var bestOffset = 0.0
-    for i in 1..<pts.count {
-        let (ax, ay) = pts[i-1]
-        let (bx, by) = pts[i]
-        let dx = bx - ax, dy = by - ay
-        let segLenSq = dx*dx + dy*dy
-        guard segLenSq > 0 else { continue }
-        let t = max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / segLenSq))
-        let qx = ax + t * dx, qy = ay + t * dy
-        let dist = ((px - qx) * (px - qx) + (py - qy) * (py - qy)).squareRoot()
-        if dist < bestDist {
-            bestDist = dist
-            bestOffset = (lengths[i-1] + t * (lengths[i] - lengths[i-1])) / total
-        }
-    }
-    return bestOffset
+    let walk = PathWalk(d)
+    return walk.nearest(px, py).map { $0.arc / walk.total } ?? 0
 }
 
 /// Return the minimum distance from point (px, py) to the path curve.
 public func pathDistanceToPoint(_ d: [PathCommand], px: Double, py: Double) -> Double {
-    let pts = flattenPathCommands(d)
-    guard pts.count >= 2 else {
-        if let p = pts.first {
-            return ((px - p.0) * (px - p.0) + (py - p.1) * (py - p.1)).squareRoot()
-        }
-        return .infinity
-    }
-    var bestDist = Double.infinity
-    for i in 1..<pts.count {
-        let (ax, ay) = pts[i-1]
-        let (bx, by) = pts[i]
-        let dx = bx - ax, dy = by - ay
-        let segLenSq = dx*dx + dy*dy
-        guard segLenSq > 0 else { continue }
-        let t = max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / segLenSq))
-        let qx = ax + t * dx, qy = ay + t * dy
-        let dist = ((px - qx) * (px - qx) + (py - qy) * (py - qy)).squareRoot()
-        if dist < bestDist { bestDist = dist }
-    }
-    return bestDist
+    let walk = PathWalk(d)
+    if let near = walk.nearest(px, py) { return near.away }
+    guard let (x, y) = walk.onlyPoint else { return .infinity }
+    return ((px - x) * (px - x) + (py - y) * (py - y)).squareRoot()
 }
