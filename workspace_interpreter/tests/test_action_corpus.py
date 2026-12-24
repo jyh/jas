@@ -499,7 +499,11 @@ def _run_case(
             assert isinstance(kvs, dict), (
                 f"{fixture_name}/{case_name}: panel_state[{pid!r}] must be a dict, got {kvs!r}"
             )
+            declared = panel_state_defaults(W["panels"][panel_content_id(pid)])
             for k, v in kvs.items():
+                assert k in declared, (
+                    f"{fixture_name}/{case_name}: panel_state[{pid!r}] names {k!r}, which the panel does not declare"
+                )
                 store.set_panel(pid, k, v)
     default_artboards = copy.deepcopy(store._document.get("artboards"))
 

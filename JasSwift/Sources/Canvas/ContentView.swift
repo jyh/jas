@@ -1253,7 +1253,7 @@ func fillStrokeTemplateNode(_ suffix: String, data: [String: Any]? = WorkspaceDa
     return hits.count == 1 ? hits[0] : nil
 }
 
-/// Row 363: a toolbar mode button does what the template's node does: each
+/// Row 363: a toolbar button does what the template's node does: each
 /// of its `click` behaviours whose `condition` holds in the LIVE `state` scope
 /// (``buildLiveStateMap``: the selection's paint, and `fill_on_top` as the
 /// widget shows it) runs its action through the action dispatcher, whose scope
@@ -1433,34 +1433,16 @@ struct FillStrokeWidget: View {
         }
     }
 
-    private func swapColors() {
-        // The law lives in ONE place — Controller.swapFillStrokeColors, the
-        // Swift statement of the Rust `AppState::swap_fill_stroke` — and
-        // both this widget arrow and the Shift+X key route there. It used to
-        // be a second copy that additionally sourced the two colours from
-        // the SELECTION (defaults as fallback) while Shift+X and Rust
-        // sourced the DEFAULTS, so the same action swapped different colours
-        // depending on how it was invoked. Default-sourced is the right
-        // semantic: the defaults are also what decides `nil`, and per-element
-        // sourcing would swap a Line's stroke away to nothing, since a Line
-        // holds no fill.
-        Controller(model: model).swapFillStrokeColors()
+    /// The arrow does what the template's node does, the action
+    /// `swap_fill_stroke` (row 786).
+    func swapColors() {
+        toolbarModeClick("swap_btn", model: model)
     }
 
-    private func resetDefaults() {
-        // Reset both the tab default and the selection (if any) so
-        // the canvas reflects the new defaults right away.
-        model.defaultFill = nil
-        let newStroke = Stroke(color: .black)
-        model.defaultStroke = newStroke
-        if !model.document.selection.isEmpty {
-            let ctrl = Controller(model: model)
-            // Fill + stroke reset as ONE undo step (withTxn; each editDocument joins).
-            model.withTxn {
-                ctrl.setSelectionFill(nil)
-                ctrl.setSelectionStroke(newStroke)
-            }
-        }
+    /// The Default button does what the template's node does, the action
+    /// `reset_fill_stroke` (row 783).
+    func resetDefaults() {
+        toolbarModeClick("reset_btn", model: model)
     }
 
     private func swiftColor(_ c: Color) -> SwiftUI.Color {

@@ -309,20 +309,18 @@ predate the ruling and write the tab tier by hand (which is why no
 user-level check can confirm the action-scope half in Swift yet); both
 ports' NATIVE None buttons, which clear the document tier only and so
 produce a "none" that every three-tier reader still sees as the app tier's
-colour; and Rust's `get_app_state_field`, which serves the YAML `swap:`
-effect from the APP tier while the other path to the same swap
-(`AppState::swap_fill_stroke`, the X key) reads the DOCUMENT tier.
+colour. (The swap by the X key was a third until 2026-12-23, row 786: it is
+the action `swap_fill_stroke` everywhere now.)
 
 **Read ONE tier in BOTH ports, symmetrically, so they are not parity
 breaks — but they are single-tier readers and the wave's premise says to
 say so:** newly drawn elements take their paint from the document tier
 alone (`buildElement` / `makePathFromCommands` in Swift, the same
 `model.default_*` reads in `yaml_tool.rs`), with no app fallback, so after
-File > New the panel shows a colour while a new rect draws with no fill;
-the fill/stroke swap (`Controller.swapFillStrokeColors`,
-`AppState::swap_fill_stroke`); the defaults RESET
-(`reset_fill_stroke_defaults` and its `CanvasSubwindow` / `ContentView`
-twins). All banked in COLOR_TESTS.md.
+File > New the panel shows a colour while a new rect draws with no fill.
+It is banked in COLOR_TESTS.md. The defaults' RESET and SWAP were two more
+until 2026-12-23 (rows 783 and 786): they are the actions `reset_fill_stroke`
+and `swap_fill_stroke` everywhere now, which write both tiers.
 
 `AppState::active_color()` used to belong to that last group and no longer
 does: it carries `.or_else(app_default_*)`, so Invert and Complement stay

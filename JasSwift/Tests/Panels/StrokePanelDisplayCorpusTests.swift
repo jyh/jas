@@ -294,8 +294,8 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
     #expect(bad.isEmpty, "\(bad.count) differences:\n\(bad.joined(separator: "\n"))")
 }
 
-/// `reset_fill_stroke` writes the globals and no panel field: an apply after
-/// one of them must not put the panel's lengths back over it.
+/// A write to a global that leaves the panel's field alone: an apply after it
+/// must not put the panel's lengths back over it.
 @Test func theStrokePanelShowsAndEditsNothingOverAWriteToTheGlobalAlone() throws {
     let rig = try DisplayRig(own: try map(displayCorpus()["own"]), strokes: [["dash": [3.0, 1.0]]], globals: true)
     rig.select(0)

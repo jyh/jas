@@ -435,14 +435,11 @@ answer — implies it should be counted. **Ruling needed:** does "the active
 paint" govern what a new element is drawn with, or is the document tier
 deliberately the only seed for new geometry?
 
-### Banked, NOT fixed (repair 4): two swap paths, two tiers, inside Rust
+### FIXED 2026-12-23 (row 786): two swap paths, two tiers, inside Rust
 
-`AppState::swap_fill_stroke` (the X key, and Swift's
-`Controller.swapFillStrokeColors`) reads the DOCUMENT tier. The YAML
-`swap:` effect reads and writes the APP tier, through
-`get_app_state_field` / `set_app_state_field`. Both are "swap fill and
-stroke". **Ruling needed:** which tier a swap operates on, so the two paths
-can be made one.
+The X key, the arrows and the YAML are one path now, the action
+`swap_fill_stroke`: with a selection each element's own two paints, with none
+the two defaults in both tiers.
 
 ### Banked, NOT fixed (repair 4): the reference rounds halves the other way
 

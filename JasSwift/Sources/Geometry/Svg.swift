@@ -4535,14 +4535,35 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     d = mapPathCommands(d, tf)
                 }
                 // A share of the path's length. This app writes a percentage; a
-                // file may say how far along, in user units.
+                // file may say how far along, in user units, scaled by the
+                // referenced path's `pathLength` when present.
                 var startOffset = 0.0
                 let offsetStr = trimSvgWs(tpElem.attribute(forName: "startOffset")?.stringValue ?? "0")
                 if offsetStr.hasSuffix("%") {
                     startOffset = (parseSvgNumberStrict(String(offsetStr.dropLast())) ?? 0) / 100.0
                 } else {
-                    let along = toPt(absoluteLengthPx(offsetStr) ?? 0), all = pathLength(d)
-                    startOffset = all > 0 ? along / all : 0
+                    let alongU = absoluteLengthPx(offsetStr) ?? 0
+                    if let rawPl = tpElem.attribute(forName: textPathPathLengthAttr)?.stringValue {
+                        if let pl = parseSvgNumberStrict(trimSvgWs(rawPl)), pl.isFinite, pl > 0 {
+                            let all = pathLength(d)
+                            if all > 0 {
+                                let off = alongU / pl
+                                if !off.isFinite { return nil }
+                                startOffset = off
+                            } else {
+                                startOffset = 0
+                            }
+                        } else if let pl = parseSvgNumberStrict(trimSvgWs(rawPl)), pl.isFinite, pl < 0 {
+                            let along = toPt(alongU), all = pathLength(d)
+                            startOffset = all > 0 ? along / all : 0
+                        } else {
+                            if alongU != 0 { return nil }
+                            startOffset = 0
+                        }
+                    } else {
+                        let along = toPt(alongU), all = pathLength(d)
+                        startOffset = all > 0 ? along / all : 0
+                    }
                 }
                 let tpAnchor = textAnchorFromAttr(elem.attribute(forName: "text-anchor")?.stringValue ?? "")
                 // Prefer <tspan> children inside the <textPath>; fall

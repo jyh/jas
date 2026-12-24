@@ -1173,6 +1173,11 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("tspan_ops.json")
 }
 
+/// Row 786: each selected element exchanges its own two paints.
+@Test func operationSwapPaint() throws {
+    try runOperationFixture("swap_paint.json")
+}
+
 /// Row 623: per-range fill writes, whole-text fill choice clearing tspan
 /// overrides, and per-range colour / fill-opacity edits.
 @Test func operationTspanFillOps() throws {
@@ -6753,6 +6758,13 @@ private func runActionCase(_ tc: [String: Any], svgText: String? = nil)
     if let ws = WorkspaceData.load(), let panels = ws.panels() {
         for pid in panels.keys.sorted() {
             model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
+        }
+    }
+    // `panel_state`: a panel's own fields as an edit before the case left them.
+    // Mirrors Rust's `run_action_case_deferred`.
+    for (pid, fields) in tc["panel_state"] as? [String: Any] ?? [:] {
+        for (key, value) in fields as! [String: Any] {
+            model.stateStore.setPanel(pid, key, value)
         }
     }
     // Optional Layers-panel selection, published where the live panel publishes

@@ -2787,6 +2787,75 @@ public func withStrokeGradient(_ element: Element, strokeGradient: Gradient?) ->
         return element
     }
 }
+/// The two colours exchanged. Every other setting stays on its side, the
+/// opacities too; a paint that comes to an empty side brings its opacity, and
+/// a new stroke is as wide as `like` (plain when there is none).
+private func swappedPaints(_ fill: Fill?, _ stroke: Stroke?, like: Stroke? = nil) -> (Fill?, Stroke?) {
+    switch (fill, stroke) {
+    case (nil, nil): return (nil, nil)
+    case (nil, let s?): return (Fill(color: s.color, opacity: s.opacity), nil)
+    case (let f?, let s?): return (Fill(color: s.color, opacity: f.opacity), ColorPanel.recolorStroke(s, f.color))
+    case (let f?, nil):
+        guard let l = like else { return (nil, Stroke(color: f.color, opacity: f.opacity)) }
+        return (nil, Stroke(
+            color: f.color, width: l.width, linecap: l.linecap, linejoin: l.linejoin, miterLimit: l.miterLimit,
+            align: l.align, dashPattern: l.dashPattern, dashOffset: l.dashOffset, dashAlignAnchors: l.dashAlignAnchors,
+            startArrow: l.startArrow, endArrow: l.endArrow, startArrowScale: l.startArrowScale,
+            endArrowScale: l.endArrowScale, arrowAlign: l.arrowAlign, opacity: f.opacity))
+    }
+}
+
+/// `element` with its own fill and stroke exchanged, gradients too
+/// (actions.yaml `swap_fill_stroke`; STROKE.md, The swap).
+///
+/// An element with no inside (a line, a polyline, a path with an open part)
+/// that has ONE paint is left as it is: its line would vanish. So is a live
+/// copy with one, whose missing paint is its original's and not none. In a
+/// Text or TextPath each range exchanges the two paints it wears, one without
+/// a stroke by the element's own, and says again only what differs from the
+/// element's. The reference's `swap_paint`, Rust's too.
+public func swapPaint(_ element: Element) -> Element {
+    var isCopy = false
+    switch element {
+    case .line, .group, .layer: return element
+    case .live(.transformed(var t)):
+        t.child = t.child.mapPaintable(swapPaint)
+        return .live(.transformed(t))
+    case .live(.reference): isCopy = true
+    default: break
+    }
+    let over = element.fillGradient, along = element.strokeGradient
+    // A gradient with no solid under it brings the solid of its first stop, as
+    // the Color button would: a stroke's gradient is drawn on a solid one alone.
+    func first(_ g: Gradient?) -> Color? { g?.stops.first.flatMap { Color.fromHex($0.color) } }
+    let fill = element.fill ?? first(over).map { Fill(color: $0) }
+    let stroke = element.stroke ?? first(along).map { Stroke(color: $0) }
+    if (fill == nil) != (stroke == nil) && (isCopy || !isClosedShape(element)) { return element }
+    let (newFill, newStroke) = swappedPaints(fill, stroke)
+    // A range has no arrowheads, so it wears the element's stroke without them.
+    let bare = newStroke.map(stripTspanStrokeArrows)
+    func ranges(_ tspans: [Tspan]) -> [Tspan] {
+        mergeTspans(tspans.map { t in
+            let (f, worn) = swappedPaints(t.effectiveFill(fill), t.effectiveStroke(stroke), like: stroke)
+            let s = worn.map(stripTspanStrokeArrows)
+            var nt = t
+            nt.fill = f == newFill ? nil : f.map { .paint($0) } ?? .noFill
+            nt.stroke = s == bare ? nil : s.map { .paint($0) } ?? .noStroke
+            return nt
+        })
+    }
+    switch element {
+    case .text(var v):
+        (v.fill, v.stroke, v.tspans) = (newFill, newStroke, ranges(v.tspans))
+        return .text(v)
+    case .textPath(var v):
+        (v.fill, v.stroke, v.tspans) = (newFill, newStroke, ranges(v.tspans))
+        return .textPath(v)
+    default:
+        let painted = withStroke(withFill(element, fill: newFill), stroke: newStroke)
+        return withStrokeGradient(withFillGradient(painted, fillGradient: along), strokeGradient: over)
+    }
+}
 
 /// EDIT_SEMANTICS_FREEZE.md §3.1 + T1's SHADOWING-FAMILY closure. This edit
 /// speaks to the fill family — `fill` AND the `fillGradient` that shadows it on

@@ -45,6 +45,7 @@ const CSS_TRANSFORM_PENDING_ATTRS: &[&str] = &[
     "transform-origin",
 ];
 pub(super) const TEXTPATH_TRANSFORM_ATTR: &str = "_jas_path_tf";
+pub(super) const TEXTPATH_PATH_LENGTH_ATTR: &str = "_jas_path_len";
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
 const PAINT: &[&str] = &[
@@ -1152,11 +1153,15 @@ impl<'a> Opening<'a> {
     /// Text on a path may name the path instead of holding it.
     fn bring_path(&self, node: &mut XmlNode) {
         node.attrs.remove(TEXTPATH_TRANSFORM_ATTR);
+        node.attrs.remove(TEXTPATH_PATH_LENGTH_ATTR);
         if node.attrs.contains_key("path") || node.attrs.contains_key("d") { return; }
         if let Some((path, _)) = self.target(node) && let Some(d) = path.attrs.get("d") {
             node.attrs.insert("path".into(), d.clone());
             if let Some(tf) = self.settle_path_transform(path) {
                 node.attrs.insert(TEXTPATH_TRANSFORM_ATTR.into(), tf);
+            }
+            if let Some(raw_pl) = path.attrs.get("pathLength") {
+                node.attrs.insert(TEXTPATH_PATH_LENGTH_ATTR.into(), raw_pl.clone());
             }
         }
     }

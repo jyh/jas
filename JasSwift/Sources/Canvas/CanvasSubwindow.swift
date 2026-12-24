@@ -4416,19 +4416,8 @@ class CanvasNSView: NSView {
         default:
             switch chars {
             case "d", "D":
-                // Reset fill/stroke defaults
-                if let model = controller?.model {
-                    model.defaultFill = nil
-                    model.defaultStroke = Stroke(color: .black)
-                    if !model.document.selection.isEmpty {
-                        // Fill + stroke as ONE undo step: withTxn opens the
-                        // bracket, each setSelection* (editDocument) joins it.
-                        model.withTxn {
-                            controller?.setSelectionFill(nil)
-                            controller?.setSelectionStroke(Stroke(color: .black))
-                        }
-                    }
-                }
+                // The action `workspace/shortcuts.yaml` names (row 783).
+                if let model = controller?.model { LayersPanel.dispatchYamlAction("reset_fill_stroke", model: model) }
             case "x":
                 // Toggle fillOnTop
                 if !hasCmd {
@@ -4439,12 +4428,9 @@ class CanvasNSView: NSView {
                     super.keyDown(with: event)
                 }
             case "X":
-                // Swap fill and stroke colors (shift+x, no Cmd). The law is
-                // stated once, in Controller.swapFillStrokeColors (the Swift
-                // statement of Rust's app_state.rs `swap_fill_stroke`); the
-                // fill/stroke widget arrow routes to the same call.
+                // Shift+X, no Cmd: the action `workspace/shortcuts.yaml` names (row 786).
                 if !hasCmd {
-                    controller?.swapFillStrokeColors()
+                    if let model = controller?.model { LayersPanel.dispatchYamlAction("swap_fill_stroke", model: model) }
                 } else {
                     super.keyDown(with: event)
                 }

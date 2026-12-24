@@ -2549,6 +2549,90 @@ def map_element_strokes_opt(
     return element
 
 
+def is_closed_path(d: tuple[PathCommand, ...]) -> bool:
+    """Whether every part of the path ends where it began. Rust ``is_closed_path``."""
+    start = at = (0.0, 0.0)
+    for c in d:
+        if isinstance(c, ClosePath):
+            at = start
+        elif isinstance(c, MoveTo):
+            if at != start:
+                return False
+            start = at = (c.x, c.y)
+        else:
+            at = (c.x, c.y)
+    return at == start
+
+
+def is_closed_shape(element: Element) -> bool:
+    """Whether ``element`` has an inside. Rust ``is_closed_shape``."""
+    if isinstance(element, (Line, Polyline)):
+        return False
+    return is_closed_path(element.d) if isinstance(element, Path) else True
+
+
+def _swapped_paints(fill: Fill | None, stroke: Stroke | None,
+                    like: Stroke | None = None) -> tuple[Fill | None, Stroke | None]:
+    """The two colours exchanged. Every other setting stays on its side, the
+    opacities too; a paint that comes to an empty side brings its opacity, and
+    a new stroke is as wide as ``like`` (plain when there is none)."""
+    if fill is None and stroke is None:
+        return None, None
+    if stroke is None:
+        return None, dataclasses.replace(like or Stroke(fill.color), color=fill.color, opacity=fill.opacity)
+    if fill is None:
+        return Fill(stroke.color, stroke.opacity), None
+    return dataclasses.replace(fill, color=stroke.color), dataclasses.replace(stroke, color=fill.color)
+
+
+def _first_stop(gradient: Gradient | None) -> Color | None:
+    return Color.from_hex(gradient.stops[0].color) if gradient is not None and gradient.stops else None
+
+
+def swap_paint(element: Element) -> Element:
+    """``element`` with its own fill and stroke exchanged, gradients too
+    (actions.yaml ``swap_fill_stroke``; STROKE.md, The swap).
+
+    An element with no inside (a line, a polyline, a path with an open part)
+    that has ONE paint is left as it is: its line would vanish. So is a live
+    copy with one, whose missing paint is its original's and not none. In a
+    Text or TextPath each range exchanges the two paints it wears, one without
+    a stroke by the element's own, and says again only what differs from the
+    element's. Rust ``swap_paint``.
+    """
+    if isinstance(element, TransformedElem):
+        return dataclasses.replace(element, child=map_paintable(element.child, swap_paint))
+    if not (hasattr(element, "fill") and hasattr(element, "stroke")):
+        return element
+    fill, stroke = element.fill, element.stroke
+    over, along = getattr(element, "fill_gradient", None), getattr(element, "stroke_gradient", None)
+    # A gradient with no solid under it brings the solid of its first stop, as
+    # the Color button would: a stroke's gradient is drawn on a solid one alone.
+    if fill is None and (first := _first_stop(over)) is not None:
+        fill = Fill(first)
+    if stroke is None and (first := _first_stop(along)) is not None:
+        stroke = Stroke(first)
+    if (fill is None) != (stroke is None) and (
+            isinstance(element, ReferenceElem) or not is_closed_shape(element)):
+        return element
+    new_fill, new_stroke = _swapped_paints(fill, stroke)
+    if isinstance(element, (Text, TextPath)):
+        from geometry.tspan import TSPAN_FILL_NONE, TSPAN_STROKE_NONE, merge
+        tspans = []  # a range has no arrowheads, so it wears the element's stroke without them
+        bare = None if new_stroke is None else _strip_tspan_stroke_arrows(new_stroke)
+        for t in element.tspans:
+            f = fill if t.fill is None else None if t.fill == TSPAN_FILL_NONE else t.fill
+            s = stroke if t.stroke is None else None if t.stroke == TSPAN_STROKE_NONE else t.stroke
+            f, s = _swapped_paints(f, s, stroke)
+            s = None if s is None else _strip_tspan_stroke_arrows(s)
+            tspans.append(dataclasses.replace(
+                t, fill=None if f == new_fill else TSPAN_FILL_NONE if f is None else f,
+                stroke=None if s == bare else TSPAN_STROKE_NONE if s is None else s))
+        return dataclasses.replace(element, fill=new_fill, stroke=new_stroke, tspans=tuple(merge(tspans)))
+    element = dataclasses.replace(element, fill=new_fill, stroke=new_stroke)
+    return with_stroke_gradient(with_fill_gradient(element, along), over)
+
+
 def promote_to_path_for_brush(element: Element) -> Element:
     """Promote a Line (or open Polyline) to a geometry-identical Path, so it
     can carry Path-only attributes such as ``stroke_brush``.
