@@ -155,14 +155,11 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     }
 
     // ── Stroke panel overrides ──────────────────────────────
-    // Seed from panel defaults, then overlay the shared `stroke_host::live_values`
+    // The panel's own state, and over it the shared `stroke_host::live_values`
     // derivation so the web dock and engine always agree key-for-key (including
     // property-by-property empty fields on mixed per-tspan text strokes).
     let sp = &st.stroke_panel;
-    // The next element's width: the document's default stroke, as the tools read
-    // it, or the app's with no document open.
-    let default_stroke = st.tab().map_or(st.app_default_stroke, |t| t.model.default_stroke);
-    m.insert("weight".into(), serde_json::json!(default_stroke.map_or(sp.weight, |s| s.width)));
+    m.insert("weight".into(), serde_json::json!(sp.weight));
     m.insert("cap".into(), J::String(sp.cap.clone()));
     m.insert("join".into(), J::String(sp.join.clone()));
     m.insert("start_arrowhead".into(), J::String(sp.start_arrowhead.clone()));
@@ -180,9 +177,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     m.insert("gap_2".into(), sp.gap_2.map_or(J::Null, |v| serde_json::json!(v)));
     m.insert("dash_3".into(), sp.dash_3.map_or(J::Null, |v| serde_json::json!(v)));
     m.insert("gap_3".into(), sp.gap_3.map_or(J::Null, |v| serde_json::json!(v)));
-    if let Some(tab) = st.tab() {
-        m.extend(crate::interpreter::stroke_host::live_values(tab.model.document(), sp));
-    }
+    m.extend(st.beside_the_document(|doc, default| crate::interpreter::stroke_host::live_values(doc, sp, default)));
     // link_arrowhead_scale is a UI-only flag (not an element attribute), so it
     // stays panel-state even under a selection.
     m.insert("link_arrowhead_scale".into(), J::Bool(sp.link_arrowhead_scale));
@@ -2103,7 +2098,8 @@ mod stroke_panel_override_tests {
             fill_gradient: None, stroke_gradient: None,
         }));
         let web = build_live_panel_overrides(&st);
-        let engine = crate::interpreter::stroke_host::live_values(st.tab().unwrap().model.document(), &st.stroke_panel);
+        let model = &st.tab().unwrap().model;
+        let engine = crate::interpreter::stroke_host::live_values(model.document(), &st.stroke_panel, model.default_stroke);
         // The candidates are the Stroke panel's declared fields (the spec's
         // `state:` keys), never a list taken from either implementation.
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace loads");
@@ -2273,17 +2269,25 @@ mod stroke_panel_override_tests {
         assert_eq!(m.get("arrow_align").and_then(|v| v.as_str()), Some("center_at_end"));
     }
 
-    // With nothing selected the arrowhead fields fall back to panel state (the
-    // new-element defaults) — same rule weight/cap/join follow.
+    // With nothing selected the panel shows the stroke the next line takes:
+    // the document's own default, and the app's with no document open.
     #[test]
-    fn arrowhead_scale_no_selection_uses_panel_state() {
+    fn with_nothing_selected_the_open_documents_default_is_shown() {
+        let default = |width: f64| Some(crate::geometry::element::Stroke {
+            start_arrow_scale: width, ..crate::geometry::element::Stroke::new(crate::geometry::element::Color::BLACK, width)
+        });
         let mut st = AppState::new();
-        if st.tabs.is_empty() { st.tabs.push(TabState::new()); st.active_tab = 0; }
-        st.stroke_panel.start_arrowhead_scale = 250.0;
-        st.stroke_panel.end_arrowhead_scale = 300.0;
-        let m = build_live_panel_overrides(&st);
-        assert_eq!(m.get("start_arrowhead_scale").and_then(|v| v.as_f64()), Some(250.0));
-        assert_eq!(m.get("end_arrowhead_scale").and_then(|v| v.as_f64()), Some(300.0));
+        st.tabs.clear();
+        st.app_default_stroke = default(3.0);
+        let shown = |st: &AppState| {
+            let m = build_live_panel_overrides(st);
+            (m["weight"].as_f64(), m["start_arrowhead_scale"].as_f64())
+        };
+        assert_eq!(shown(&st), (Some(3.0), Some(3.0)), "no document is open");
+        st.tabs.push(TabState::new());
+        st.active_tab = 0;
+        st.tabs[0].model.default_stroke = default(4.0);
+        assert_eq!(shown(&st), (Some(4.0), Some(4.0)), "the document's own");
     }
 
     #[test]
