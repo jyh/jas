@@ -939,7 +939,6 @@ fn stand(node: &XmlNode, here: &mut Above, is_root: bool, sized: bool) {
     take_named(&mut node, here);
     if is_root { return; }
     let parent_tf = node_inherited_transform_value(&node, here.font, &here.parent_tf);
-    let by_box = |p: &str| node.attrs.get(p).is_some_and(|v| trim_svg_ws(v) == "objectBoundingBox");
     match strip_ns(&node.tag) {
         _ if !sized => (here.wide, here.tall) = (f64::NAN, f64::NAN),
         "svg" => {
@@ -948,8 +947,6 @@ fn stand(node: &XmlNode, here: &mut Above, is_root: bool, sized: bool) {
             );
             (here.wide, here.tall) = (wide, tall);
         }
-        "clipPath" if by_box("clipPathUnits") => (here.wide, here.tall) = (1.0, 1.0),
-        "mask" if by_box("maskContentUnits") => (here.wide, here.tall) = (1.0, 1.0),
         _ => {}
     }
     here.parent_tf = parent_tf;
@@ -3006,19 +3003,9 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     node.children = chosen.into_iter().collect();
                 }
                 "svg" if !is_root => open_inner_drawing(node, &mut here),
-                "clipPath" if node.attrs.get("clipPathUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") => {
-                    here.wide = 1.0;
-                    here.tall = 1.0;
-                }
-                "linearGradient" | "radialGradient" => {
-                    settle_place(node, &["x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"], &here);
-                }
-                "mask" => {
-                    settle_place(node, &["x", "y", "width", "height"], &here);
-                    if node.attrs.get("maskContentUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") {
-                        here.wide = 1.0;
-                        here.tall = 1.0;
-                    }
+                "linearGradient" | "radialGradient" => settle_place(node, &tag, &here),
+                "mask" if ["x", "y", "width", "height"].iter().any(|k| node.attrs.contains_key(*k)) => {
+                    settle_place(node, &tag, &here);
                 }
                 "text" => {
                     let (rw, rh, rf, rrf, ru, rpt, rvw, rvh) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh);
@@ -3373,75 +3360,59 @@ fn plain(said: &str, v: f64) -> String {
     if super::parse_svg_number_strict(said).is_some() { said.to_string() } else { v.to_string() }
 }
 
-fn bake_calc_units(raw: &str, here: &Above) -> String {
-    let bytes = raw.as_bytes();
-    let n = bytes.len();
-    let mut out = String::with_capacity(n);
-    let mut i = 0;
-    while i < n {
-        let b = bytes[i];
-        let prev = if i > 0 { bytes[i - 1] } else { 0 };
-        let is_num_start = b.is_ascii_digit()
-            || (b == b'.' && i + 1 < n && bytes[i + 1].is_ascii_digit());
-        if is_num_start && !(prev.is_ascii_alphanumeric() || prev == b'_') {
-            let mut j = i;
-            while j < n && bytes[j].is_ascii_digit() { j += 1; }
-            if j < n && bytes[j] == b'.' {
-                j += 1;
-                while j < n && bytes[j].is_ascii_digit() { j += 1; }
-            }
-            if j < n && (bytes[j] == b'e' || bytes[j] == b'E') {
-                let mut k = j + 1;
-                if k < n && (bytes[k] == b'+' || bytes[k] == b'-') { k += 1; }
-                if k < n && bytes[k].is_ascii_digit() {
-                    while k < n && bytes[k].is_ascii_digit() { k += 1; }
-                    j = k;
-                }
-            }
-            let u_start = j;
-            while j < n && bytes[j].is_ascii_alphabetic() { j += 1; }
-            let unit = raw[u_start..j].to_ascii_lowercase();
-            let is_bakeable = matches!(
-                unit.as_str(),
-                "em" | "rem" | "ex" | "ch" | "vw" | "vh" | "vmin" | "vmax" | "cm" | "mm" | "in" | "pt" | "pc" | "q"
-            );
-            if is_bakeable
-                && let Some(px_v) = length_vp(&raw[i..j], 0.0, here.font, here.root_font, here.root_vw, here.root_vh, false)
-                && px_v.is_finite()
-            {
-                out.push_str(&format!("{px_v}px"));
-                i = j;
-                continue;
-            }
-            out.push_str(&raw[i..j]);
-            i = j;
-        } else {
-            let ch = raw[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-        }
+/// Where a gradient or a mask stands, all of it, as numbers: parts of the box, or lengths
+/// on the page it is written in, where a percentage is a part of that page. A unit is a
+/// unit on the box too (`.5px` is half of it). What can not be read is as if it were not
+/// said.
+fn settle_place(node: &mut XmlNode, tag: &str, here: &Above) {
+    let units = node.attrs.get(if tag == "mask" { "maskUnits" } else { "gradientUnits" });
+    let by_page = units.is_some_and(|v| v == "userSpaceOnUse");
+    let (wide, tall) = if by_page { (here.wide, here.tall) } else { (1.0, 1.0) };
+    let round = ((wide * wide + tall * tall) / 2.0).sqrt();
+    let places: &[(&str, f64, &str)] = match tag {
+        "mask" => &[("x", wide, "-10%"), ("y", tall, "-10%"), ("width", wide, "120%"), ("height", tall, "120%")],
+        "linearGradient" => &[("x1", wide, "0%"), ("y1", tall, "0%"), ("x2", wide, "100%"), ("y2", tall, "0%")],
+        _ => &[("cx", wide, "50%"), ("cy", tall, "50%"), ("r", round, "50%"),
+            ("fx", wide, "50%"), ("fy", tall, "50%"), ("fr", round, "0%")],
+    };
+    for &(p, whole, unsaid) in places {
+        let said = node.attrs.get(p);
+        // The focus is at the middle of the circle unless it is said.
+        if said.is_none() && p.starts_with('f') { continue; }
+        let read = |s: &str| length_vp(s, whole, here.font, here.root_font, here.root_vw, here.root_vh, false);
+        let v = said.and_then(|s| read(s)).or_else(|| read(unsaid)).unwrap_or(0.0);
+        node.attrs.insert(p.into(), v.to_string());
     }
-    out
 }
 
-/// Make one attribute a number; a word in its place leaves the default.
-/// The lengths that place a gradient, a mask or a text on its path, as numbers: a unit is
-/// a unit on the box too (`.5px` is half of it). A percentage is left to who knows what it
-/// is a part of, and a word that is no length to who refuses it.
-fn settle_place(node: &mut XmlNode, props: &[&str], here: &Above) {
-    for &p in props {
-        let Some(raw) = node.attrs.get(p).cloned() else { continue };
-        let t = trim_svg_ws(&raw);
-        if t.contains('%') {
-            if is_css_calc(t) {
-                node.attrs.insert(p.into(), bake_calc_units(t, here));
-            }
-            continue;
+/// How far along its path a text begins: a length as a number, and a sum with a percentage
+/// in it as a percentage, for here both its path and its units are known. With a
+/// `pathLength` a length is a part of that. Where no length can be told (a `pathLength` of
+/// 0, or none that can be read) the sum is a percentage only if it has no length in it.
+fn settle_start_offset(tp: &mut XmlNode, here: &Above) {
+    let Some(raw) = tp.attrs.get("startOffset") else { return };
+    let read = |whole: f64| length_vp(raw, whole, here.font, here.root_font, here.root_vw, here.root_vh, false);
+    let settled = if !raw.contains('%') {
+        read(0.0).map(|v| v.to_string())
+    } else if is_css_calc(raw) {
+        let mut whole = tp.attrs.get(TEXTPATH_PATH_LENGTH_ATTR)
+            .map_or(-1.0, |s| super::parse_svg_number_strict(trim_svg_ws(s)).unwrap_or(0.0));
+        if whole < 0.0 {
+            whole = crate::geometry::measure::path_length(&super::text_path_commands(tp)) / here.unit;
         }
-        if let Some(v) = length_vp(t, 0.0, here.font, here.root_font, here.root_vw, here.root_vh, false) {
-            node.attrs.insert(p.into(), v.to_string());
+        let told = whole > 0.0 && whole.is_finite();
+        if !told { whole = 1.0; }
+        match read(0.0) {
+            Some(v) if !told && v != 0.0 => Some(v.to_string()),
+            _ => read(whole).map(|v| {
+                let share = v / whole * 100.0;
+                if share.is_finite() { format!("{share}%") } else { v.to_string() }
+            }),
         }
-    }
+    } else {
+        None
+    };
+    if let Some(s) = settled { tp.attrs.insert("startOffset".into(), s); }
 }
 
 /// Give each gradient what its `href` hands down while an `em` is still an `em`: it goes by
@@ -4016,7 +3987,7 @@ fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_
             here.named.insert("line-height", px.map(|v| points(v, here)).unwrap_or_default());
         }
     }
-    settle_place(tp, &["startOffset"], here);
+    settle_start_offset(tp, here);
     if ours {
         return 0.0;
     }
@@ -4072,19 +4043,9 @@ fn apply_textpath_runs_offsets(tp_node: &mut XmlNode, tp_runs: &mut [Run], tp_x:
 /// SVG user units: where SVG places words that follow `</textPath>` without
 /// `x`/`y`.
 fn textpath_end_user_units(tp: &XmlNode, unit: f64) -> Option<(f64, f64)> {
-    let d_str = tp.attrs.get("path")
-        .or_else(|| tp.attrs.get("d"))
-        .map(String::as_str)
-        .unwrap_or("");
-    let mut cmds = parse_path_d(d_str);
+    let mut cmds = super::text_path_commands(tp);
     if cmds.is_empty() {
         return None;
-    }
-    if let Some(tf_str) = tp.attrs.get(TEXTPATH_TRANSFORM_ATTR)
-        && let Some(tf) = super::parse_transform_str(tf_str, true)
-        && [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f].iter().all(|v| v.is_finite())
-    {
-        cmds = crate::geometry::transformed::map_path_commands(&cmds, &tf);
     }
     if tp.attrs.get("side").map(String::as_str) == Some("right") {
         cmds = super::reverse_path_commands(&cmds);

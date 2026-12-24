@@ -4062,7 +4062,7 @@ def _recolor_alpha_mask_element(elem: Element) -> Element:
 def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float, float, float, float] | None:
     if not any(m_node.get(k) is not None for k in ("x", "y", "width", "height")):
         return None
-    usu = _trim_svg_ws(m_node.get("maskUnits") or "") == "userSpaceOnUse"
+    usu = m_node.get("maskUnits") == "userSpaceOnUse"
     # `_settle_place` made each one a number.
     x, y, w, h = (_parse_svg_number_strict(m_node.get(k) or "") or 0.0 for k in ("x", "y", "width", "height"))
     if usu:
@@ -4120,7 +4120,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         # External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified
         # in Chrome), `<mask>` itself does not take a `transform` attribute;
         # child elements inside `<mask>` carry their own transforms.
-        is_obb = _trim_svg_ws(m_node.get("maskContentUnits") or "") == "objectBoundingBox"
+        is_obb = m_node.get("maskContentUnits") == "objectBoundingBox"
         if is_obb:
             bx, by, bw, bh = _gradient_bbox(target)
             if not (bw > 0.0 and bh > 0.0):
@@ -12794,7 +12794,7 @@ def _settle_place(node: ET.Element, local: str, here: "_SettleAbove") -> None:
     is a unit on the box too (`.5px` is half of it). What cannot be read is as if it were
     not said."""
     units = node.attrib.get("maskUnits" if local == "mask" else "gradientUnits")
-    wide, tall = (here.wide, here.tall) if _trim_svg_ws(units or "") == "userSpaceOnUse" else (1.0, 1.0)
+    wide, tall = (here.wide, here.tall) if units == "userSpaceOnUse" else (1.0, 1.0)
     wholes = {"x": wide, "y": tall, "r": math.sqrt((wide * wide + tall * tall) / 2.0)}
 
     def read(p: str, raw: str | None) -> float | None:
@@ -12806,7 +12806,7 @@ def _settle_place(node: ET.Element, local: str, here: "_SettleAbove") -> None:
     said = {"fx": "50%", "fy": "50%", "fr": "0%"} if local == "radialGradient" else {}
     for p, default in (_PLACE_DEFAULTS[local] | {k: v for k, v in said.items() if k in node.attrib}).items():
         v = read(p, node.attrib.get(p))
-        node.attrib[p] = repr(v if v is not None else read(p, default))
+        node.attrib[p] = repr(v if v is not None else read(p, default) or 0.0)
 
 
 def _settle_start_offset(text_path: ET.Element, here: "_SettleAbove") -> None:
@@ -14620,18 +14620,9 @@ def _textpath_end_user_units(text_path: ET.Element, unit: float) -> tuple[float,
     """End point of a `<textPath>`'s path (after its own transform and `side`)
     in SVG user units: where SVG places words that follow `</textPath>` without
     `x`/`y`."""
-    d_str = text_path.attrib["path"] if "path" in text_path.attrib else (text_path.attrib.get("d") or "")
-    cmds = _parse_path_d(d_str)
+    cmds = _text_path_commands(text_path)
     if not cmds:
         return None
-    tf_str = text_path.attrib.get(_TEXTPATH_TRANSFORM_ATTR)
-    if tf_str:
-        path_tf = _parse_transform_str(tf_str, scale_lengths=True)
-        if path_tf is not None and all(
-            math.isfinite(v)
-            for v in (path_tf.a, path_tf.b, path_tf.c, path_tf.d, path_tf.e, path_tf.f)
-        ):
-            cmds = map_path_commands(cmds, path_tf)
     if text_path.attrib.get("side") == "right":
         cmds = _reverse_path_commands(cmds)
     cur: tuple[float, float] | None = None

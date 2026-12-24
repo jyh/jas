@@ -169,26 +169,6 @@ fn root_user_unit_pt(root: &XmlNode) -> f64 {
     if px_per_unit.is_finite() && px_per_unit > 0.0 { px_per_unit * PX_TO_PT } else { PX_TO_PT }
 }
 
-/// Viewport size `(vw, vh)` in pt for resolving `%` lengths in
-/// `gradientUnits="userSpaceOnUse"` (SVG 1.1 §7.10, §13.2.2): `viewBox`
-/// width/height when valid, else root `width`/`height` (falling back to the
-/// SVG default viewport `300x150` px). Uses [`pt`] so it inherits the root's
-/// user-unit scale.
-fn root_viewport_pt(root: &XmlNode) -> (f64, f64) {
-    if let Some(vb) = root.attrs.get("viewBox").and_then(|v| parse_view_box(v)) {
-        return (pt(vb[2]), pt(vb[3]));
-    }
-    let w = root.attrs.get("width")
-        .and_then(|s| absolute_length_px(s))
-        .filter(|&v| v > 0.0)
-        .unwrap_or(300.0);
-    let h = root.attrs.get("height")
-        .and_then(|s| absolute_length_px(s))
-        .filter(|&v| v > 0.0)
-        .unwrap_or(150.0);
-    (w * PX_TO_PT, h * PX_TO_PT)
-}
-
 /// The workspace-private stroke PROFILE attributes: the brush slug, its
 /// per-instance overrides, and the variable-width points.
 ///
@@ -742,29 +722,22 @@ thread_local! {
     /// as [`USER_UNIT_PT`] is, so one import cannot leak into the next.
     static STD_GRADIENTS: std::cell::RefCell<HashMap<String, StdGradientDef>> =
         std::cell::RefCell::new(HashMap::new());
-    /// Root SVG viewport `(vw, vh)` in pt for `%` lengths in `userSpaceOnUse`
-    /// gradients; bound alongside [`STD_GRADIENTS`] by [`StdGradientScope`].
-    static SVG_VIEWPORT_PT: std::cell::Cell<(f64, f64)> =
-        const { std::cell::Cell::new((300.0 * PX_TO_PT, 150.0 * PX_TO_PT)) };
 }
 
-struct StdGradientScope(HashMap<String, StdGradientDef>, (f64, f64));
+struct StdGradientScope(HashMap<String, StdGradientDef>);
 
 impl StdGradientScope {
     fn enter(root: &XmlNode) -> Self {
         let mut found = HashMap::new();
         collect_std_gradients(root, None, &mut found);
         resolve_std_gradient_hrefs(&mut found);
-        let prev_defs = STD_GRADIENTS.with(|c| c.replace(found));
-        let prev_vp = SVG_VIEWPORT_PT.with(|c| c.replace(root_viewport_pt(root)));
-        StdGradientScope(prev_defs, prev_vp)
+        StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)))
     }
 }
 
 impl Drop for StdGradientScope {
     fn drop(&mut self) {
         STD_GRADIENTS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.0));
-        SVG_VIEWPORT_PT.with(|c| c.set(self.1));
     }
 }
 
@@ -1193,48 +1166,16 @@ fn resolve_std_gradient(
         let s = def.stops[0];
         return StdGradientPaint::Solid(s.color, s.opacity / 100.0);
     }
-    let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
     // The exact word, as in a browser: anything else is a pad.
     let spread = match def.attrs.get("spreadMethod").map(|v| &**v) {
         Some("reflect") => SpreadMethod::Reflect,
         Some("repeat") => SpreadMethod::Repeat,
         _ => SpreadMethod::Pad,
     };
-    let num_obb = |k: &str, d: f64| -> f64 {
-        def.attrs.get(k).and_then(|raw| {
-            let t = trim_svg_ws(raw);
-            if foreign::is_css_calc(t) {
-                foreign::eval_css_calc(
-                    t, foreign::CalcMode::Length, 1.0, 16.0, 16.0, 300.0, 150.0,
-                    false, true, false,
-                ).filter(|v| v.is_finite())
-            } else {
-                parse_svg_number_or_pct(t)
-            }
-        }).unwrap_or(d)
-    };
-    let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
-        match def.attrs.get(k).map(|v| trim_svg_ws(v)) {
-            Some(v) if foreign::is_css_calc(v) => {
-                let unit = pt(1.0);
-                let whole_u = if unit > 0.0 { ref_pt / unit } else { ref_pt };
-                foreign::eval_css_calc(
-                    v, foreign::CalcMode::Length, whole_u, 16.0, 16.0, 300.0, 150.0,
-                    false, true, false,
-                )
-                .filter(|x| x.is_finite())
-                .map(pt)
-                .unwrap_or(default_frac * ref_pt)
-            }
-            Some(v) => match v.strip_suffix('%') {
-                Some(p) => parse_svg_number_strict(p)
-                    .map(|x| (x / 100.0) * ref_pt)
-                    .unwrap_or(default_frac * ref_pt),
-                None => absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt),
-            },
-            None => default_frac * ref_pt,
-        }
-    };
+    // `foreign::settle_place` made each one a number.
+    let said = |k: &str| def.attrs.get(k).and_then(|v| parse_svg_number_strict(v))
+        .map(|v| if def.user_space { pt(v) } else { v });
+    let at = |k: &str| said(k).unwrap_or(0.0);
     let degenerate_solid = || -> StdGradientPaint {
         if spread == SpreadMethod::Pad {
             let last = *def.stops.last().unwrap();
@@ -1245,21 +1186,7 @@ fn resolve_std_gradient(
         }
     };
     if !def.radial {
-        let (gx0, gy0, gx1, gy1) = if def.user_space {
-            (
-                len_usu("x1", 0.0, vp_w),
-                len_usu("y1", 0.0, vp_h),
-                len_usu("x2", 1.0, vp_w),
-                len_usu("y2", 0.0, vp_h),
-            )
-        } else {
-            (
-                num_obb("x1", 0.0),
-                num_obb("y1", 0.0),
-                num_obb("x2", 1.0),
-                num_obb("y2", 0.0),
-            )
-        };
+        let (gx0, gy0, gx1, gy1) = (at("x1"), at("y1"), at("x2"), at("y2"));
         let vx = gx1 - gx0;
         let vy = gy1 - gy0;
         if vx * vx + vy * vy <= 0.0 {
@@ -1333,17 +1260,10 @@ fn resolve_std_gradient(
         // Snapped to 1e-9 percent, far below anything a painter resolves.
         return StdGradientPaint::Gradient(Gradient { gtype: GradientType::Linear, angle, stops, spread_method, ..Gradient::default() });
     }
-    let said = |k: &str| def.attrs.contains_key(k);
     // The file's circle; `m` below lays it on the page: a gradient's own
     // transform, and the shape's box where the circle is said in parts of it.
-    let (cx, cy, r, fx, fy) = if def.user_space {
-        let c = (len_usu("cx", 0.5, vp_w), len_usu("cy", 0.5, vp_h));
-        let r = len_usu("r", 0.5, vp_w.hypot(vp_h) / std::f64::consts::SQRT_2);
-        (c.0, c.1, r, if said("fx") { len_usu("fx", 0.5, vp_w) } else { c.0 }, if said("fy") { len_usu("fy", 0.5, vp_h) } else { c.1 })
-    } else {
-        let c = (num_obb("cx", 0.5), num_obb("cy", 0.5));
-        (c.0, c.1, num_obb("r", 0.5), num_obb("fx", c.0), num_obb("fy", c.1))
-    };
+    let (cx, cy, r) = (at("cx"), at("cy"), at("r"));
+    let (fx, fy) = (said("fx").unwrap_or(cx), said("fy").unwrap_or(cy));
     if r <= 0.0 {
         return degenerate_solid();
     }
@@ -5704,7 +5624,7 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     }
     let _pop = PopGuard;
 
-    let obb = cp_node.attrs.get("clipPathUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox");
+    let obb = cp_node.attrs.get("clipPathUnits").is_some_and(|v| v == "objectBoundingBox");
     let cp_tf = parse_transform(&cp_node);
     let group_tf = if obb {
         let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
@@ -5908,33 +5828,15 @@ fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f6
     if !has_explicit {
         return None;
     }
-    let usu = m_node.attrs.get("maskUnits").map(|s| trim_svg_ws(s)) == Some("userSpaceOnUse");
-    let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
-    let num_frac = |k: &str, default: f64| -> f64 {
-        m_node.attrs.get(k).and_then(|v| parse_svg_number_or_pct(v)).unwrap_or(default)
-    };
-    let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
-        let Some(v) = m_node.attrs.get(k).map(|s| trim_svg_ws(s)) else { return default_frac * ref_pt };
-        if let Some(pct) = v.strip_suffix('%') {
-            parse_svg_number_strict(pct).map(|n| (n / 100.0) * ref_pt).unwrap_or(default_frac * ref_pt)
-        } else {
-            absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt)
-        }
-    };
+    let usu = m_node.attrs.get("maskUnits").is_some_and(|v| v == "userSpaceOnUse");
+    // `foreign::settle_place` made each one a number.
+    let [x, y, w, h] = ["x", "y", "width", "height"]
+        .map(|k| m_node.attrs.get(k).and_then(|v| parse_svg_number_strict(v)).unwrap_or(0.0));
     let (rx, ry, rw, rh) = if usu {
-        (
-            len_usu("x", -0.1, vp_w),
-            len_usu("y", -0.1, vp_h),
-            len_usu("width", 1.2, vp_w),
-            len_usu("height", 1.2, vp_h),
-        )
+        (pt(x), pt(y), pt(w), pt(h))
     } else {
         let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
-        let fx = num_frac("x", -0.1);
-        let fy = num_frac("y", -0.1);
-        let fw = num_frac("width", 1.2);
-        let fh = num_frac("height", 1.2);
-        (bx + fx * bw, by + fy * bh, fw * bw, fh * bh)
+        (bx + x * bw, by + y * bh, w * bw, h * bh)
     };
     if rw >= 0.0 && rh >= 0.0 { Some((rx, ry, rw, rh)) } else { None }
 }
@@ -6015,7 +5917,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
     // External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified in
     // Chrome), `<mask>` itself does not take a `transform` attribute; child
     // elements inside `<mask>` carry their own transforms.
-    let obb = m_node.attrs.get("maskContentUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox");
+    let obb = m_node.attrs.get("maskContentUnits").is_some_and(|v| v == "objectBoundingBox");
     let group_tf = if obb {
         let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
         if !(bw > 0.0 && bh > 0.0) {
@@ -6623,18 +6525,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             for child in &node.children {
                 let ctag = strip_ns(&child.tag);
                 if ctag == "textPath" {
-                    let d_str = child.attrs.get("path")
-                        .or_else(|| child.attrs.get("d"))
-                        .map(|s| s.as_str())
-                        .unwrap_or("");
-                    let mut d = parse_path_d(d_str);
-                    if let Some(tf_str) = child.attrs.get(foreign::TEXTPATH_TRANSFORM_ATTR)
-                        && !d.is_empty()
-                        && let Some(tf) = parse_transform_str(tf_str, true)
-                        && [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f].iter().all(|v| v.is_finite())
-                    {
-                        d = crate::geometry::transformed::map_path_commands(&d, &tf);
-                    }
+                    let mut d = text_path_commands(child);
                     if child.attrs.get("side").map(String::as_str) == Some("right") && !d.is_empty() {
                         d = reverse_path_commands(&d);
                     }
@@ -6984,6 +6875,17 @@ fn parse_css_path_d(raw: &str) -> Option<String> {
         }
     }
     read_path_d(&out).1.then_some(out)
+}
+
+/// The path that a `<textPath>` runs along, with the `transform` of the path it names.
+fn text_path_commands(node: &XmlNode) -> Vec<PathCommand> {
+    let d = parse_path_d(node.attrs.get("path").or_else(|| node.attrs.get("d")).map_or("", String::as_str));
+    match node.attrs.get(foreign::TEXTPATH_TRANSFORM_ATTR).and_then(|v| parse_transform_str(v, true)) {
+        Some(tf) if !d.is_empty() && [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f].iter().all(|v| v.is_finite()) => {
+            crate::geometry::transformed::map_path_commands(&d, &tf)
+        }
+        _ => d,
+    }
 }
 
 /// Validate a CSS geometry length (number with optional unit directly attached,
@@ -19233,7 +19135,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 418);
+        assert!(cases.len() >= 434);
         each_twin(cases);
     }
 
