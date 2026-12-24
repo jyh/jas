@@ -1277,6 +1277,27 @@ extension Stroke {
     func on(closed: Bool) -> StrokeAlign { closed ? align : .center }
 }
 
+/// The pieces of a path, each a path of its own. A move begins one; so does whatever is
+/// drawn right after a close, at the point where the closed piece began (SVG 2, 9.3.4).
+/// Mirrors Rust `path_pieces`.
+func pathPieces(_ path: [PathCommand]) -> [[PathCommand]] {
+    var pieces: [[PathCommand]] = []
+    for cmd in path {
+        if case .moveTo = cmd {
+            pieces.append([cmd])
+        } else if let piece = pieces.last {
+            if case .closePath? = piece.last {
+                pieces.append([piece[0], cmd])
+            } else {
+                pieces[pieces.count - 1].append(cmd)
+            }
+        } else {
+            pieces.append([cmd])
+        }
+    }
+    return pieces
+}
+
 /// Whether every part of `path` ends where it began.
 func isClosedPath(_ path: [PathCommand]) -> Bool {
     var start = (0.0, 0.0), at = (0.0, 0.0)

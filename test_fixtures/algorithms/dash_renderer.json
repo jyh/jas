@@ -137,6 +137,21 @@
       ]}
     },
     {
+      "name": "what_is_drawn_right_after_a_close_is_dashed_as_a_piece_of_its_own",
+      "derivation": "SVG 2, 9.3.4: after a close, the next piece begins where the closed one began, with or without a move. The closed piece goes from 0,0 to 15,0 and back, 30 long, so its ink runs 0-10 and 20-30, and it ends in ink. The line down from 0,0 is a piece of its own and begins its pattern anew: ink at 0-10 and 20-30. Laid on through the close, the pattern would begin the line with a gap, and its one dash would be 10-20.",
+      "element": {"type": "path", "d": [
+        {"cmd": "M", "x": 0, "y": 0}, {"cmd": "L", "x": 15, "y": 0}, {"cmd": "Z"},
+        {"cmd": "L", "x": 0, "y": 30}
+      ]},
+      "dash_array": [10.0, 10.0], "align_anchors": false,
+      "expected": {"subpaths": [
+        [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 10.0, "y": 0.0}],
+        [{"cmd": "M", "x": 10.0, "y": 0.0}, {"cmd": "L", "x": 0.0, "y": 0.0}],
+        [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 0.0, "y": 10.0}],
+        [{"cmd": "M", "x": 0.0, "y": 20.0}, {"cmd": "L", "x": 0.0, "y": 30.0}]
+      ]}
+    },
+    {
       "name": "a_cubic_dash_is_emitted_as_a_cubic",
       "_no_golden_why": "DASH_ALIGN.md section subpath_between: a dash that lands inside a curve must be emitted as a CURVE (a de Casteljau split of the original), never as a chord and never as a polyline. That contract is checkable on paper -- the command must be a C -- but the split control points come out of the shared arc-length parameterisation in `arrow_trim`, and writing them down here would transcribe that kernel rather than derive it. Comparison-only, and what it gates is that both ports split the same cubic at the same parameter.",
       "element": {"type": "path", "d": [

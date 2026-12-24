@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A width profile runs over each piece of a path (every app)
+
+**Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a width profile; and a dashed stroke with *Align dashes to corners* on a path that goes on after a close with no move.
+
+**What changed.** The profile ran once over the whole path, and the way from the end of one piece to the beginning of the next was painted as if it were drawn: a band across the empty space. Now each piece has the whole profile and two ends of its own, as dashes do, and nothing is painted between the pieces. Where two pieces of a faded stroke cross, it is no darker. A path whose pieces should share one profile, so that the second begins as wide as the first ends, has to be drawn as one line. What is drawn right after a close, with no move, is a piece of its own, for the profile and for the dashes.
+
+**Pinned by:** five cases of `test_fixtures/paint/strokes.json` (`a_width_profile_on_two_pieces` and its neighbours), four of `test_fixtures/algorithms/offset_path.json` and one of `test_fixtures/algorithms/dash_renderer.json`. The rule is in `transcripts/STROKE.md`, "Stroke profile".
+
 ## 2026-12-24 — A letter on a path is turned as the path is at its middle (every app)
 
 **Affects:** drawings with a text on a curved path, on a path with corners, or on a path of several pieces.

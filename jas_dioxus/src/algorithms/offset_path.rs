@@ -11,10 +11,10 @@
 //! cross-port comparison could see it, and `algorithms/mod.rs` gated the whole
 //! file behind `web` for one import.
 //!
-//! Now `variable_width_outline_path` / `_line` return a [`StrokeOutline`] —
-//! two rails and two caps, as numbers — and `flatten_outline` turns that into
-//! the closed polygon the renderer fills. The three drawing functions keep the
-//! `web` gate; everything above them is arithmetic that both active ports must
+//! Now `variable_width_outlines` / `variable_width_outline_line` return
+//! [`StrokeOutline`]s, one for each piece of the path — two rails and two
+//! caps, as numbers — and `flatten_outline` turns one into the closed polygon
+//! the renderer fills. All of it is arithmetic that both active ports must
 //! agree on, and the `offset_path` algorithm family gates it.
 //!
 //! **Why the cap is flattened HERE rather than handed to the platform.** The
@@ -29,7 +29,7 @@
 //! the two rasterisers cannot disagree about a cap even in principle.
 
 use crate::geometry::element::{
-    PathCommand, StrokeWidthPoint, LineCap, flatten_path_commands,
+    PathCommand, StrokeWidthPoint, LineCap, flatten_path_commands, path_pieces,
 };
 use crate::geometry::measure::arc_lengths;
 
@@ -48,7 +48,7 @@ struct PathSample {
 /// `total / MIN_PATH_STEPS`.
 const MIN_PATH_STEPS: usize = 32;
 
-/// Sample a path at regular intervals, computing position and unit normal.
+/// Sample one piece of a path at regular intervals, computing position and unit normal.
 fn sample_path_with_normals(cmds: &[PathCommand]) -> Vec<PathSample> {
     let raw = flatten_path_commands(cmds);
     if raw.len() < 2 {
@@ -218,13 +218,24 @@ pub struct StrokeOutline {
 /// algorithm wire as `default_arc_steps` so it cannot drift between them.
 pub const CAP_ARC_STEPS: usize = 32;
 
-/// The outline of a variable-width stroke along a path element.
-pub fn variable_width_outline_path(
+/// The outlines of a variable-width stroke along a path element, one for each piece
+/// that has a length (STROKE.md, Stroke profile): the whole profile runs over each, and
+/// nothing is drawn between two.
+pub fn variable_width_outlines(
     cmds: &[PathCommand],
     width_points: &[StrokeWidthPoint],
     linecap: LineCap,
-) -> StrokeOutline {
-    build_outline(&sample_path_with_normals(cmds), width_points, linecap)
+) -> Vec<StrokeOutline> {
+    path_pieces(cmds)
+        .iter()
+        .map(|piece| outline_of_piece(piece, width_points, linecap))
+        .filter(|o| !o.left.is_empty())
+        .collect()
+}
+
+/// The outline along ONE piece. Given more, it would paint the way from one to the next.
+fn outline_of_piece(piece: &[PathCommand], width_points: &[StrokeWidthPoint], linecap: LineCap) -> StrokeOutline {
+    build_outline(&sample_path_with_normals(piece), width_points, linecap)
 }
 
 /// The outline of a variable-width stroke along a line element.
@@ -453,7 +464,7 @@ mod tests {
                 PathCommand::MoveTo { x: 0.0, y: 0.0 },
                 PathCommand::LineTo { x: dx, y: dy },
             ];
-            let o = variable_width_outline_path(&d, &w, LineCap::Round);
+            let o = outline_of_piece(&d, &w, LineCap::Round);
             let StrokeCap::Round { cx, cy, r, a0, a1, .. } = o.start_cap else {
                 panic!("a round-capped stroke should have a round start cap");
             };
@@ -492,7 +503,7 @@ mod tests {
             PathCommand::MoveTo { x: 0.0, y: 0.0 },
             PathCommand::LineTo { x: 10.0, y: 0.0 },
         ];
-        let o = variable_width_outline_path(&d, &w, LineCap::Round);
+        let o = outline_of_piece(&d, &w, LineCap::Round);
         let poly = flatten_outline(&o, 8);
         assert!(poly.iter().any(|p| p.0 < -4.9),
                 "the start cap should reach behind x = 0: {poly:?}");
@@ -513,7 +524,7 @@ mod tests {
                 PathCommand::MoveTo { x: 1.0, y: 2.0 },
                 PathCommand::LineTo { x: 1.0 + dx, y: 2.0 + dy },
             ];
-            let o = variable_width_outline_path(&d, &w, LineCap::Round);
+            let o = outline_of_piece(&d, &w, LineCap::Round);
             for cap in [o.start_cap, o.end_cap] {
                 let StrokeCap::Round { a0, a1, decreasing, .. } = cap else {
                     panic!("expected a round cap");
@@ -543,7 +554,7 @@ mod tests {
             PathCommand::MoveTo { x: 0.0, y: 0.0 },
             PathCommand::LineTo { x: 10.0, y: 0.0 },
         ];
-        let o = variable_width_outline_path(&d, &w, LineCap::Square);
+        let o = outline_of_piece(&d, &w, LineCap::Square);
         let StrokeCap::Square { ext, ux, uy } = o.start_cap else {
             panic!("expected a square start cap");
         };
@@ -568,7 +579,7 @@ mod tests {
             PathCommand::MoveTo { x: 0.0, y: 0.0 },
             PathCommand::LineTo { x: 10.0, y: 0.0 },
         ];
-        let o = variable_width_outline_path(&d, &w, LineCap::Round);
+        let o = outline_of_piece(&d, &w, LineCap::Round);
         assert!(matches!(o.start_cap, StrokeCap::Round { .. }));
         assert_eq!(o.end_cap, StrokeCap::Butt);
     }
@@ -586,7 +597,7 @@ mod tests {
             vec![PathCommand::MoveTo { x: 3.0, y: 4.0 },
                  PathCommand::LineTo { x: 3.0, y: 4.0 }],
         ] {
-            let o = variable_width_outline_path(&d, &w, LineCap::Round);
+            let o = outline_of_piece(&d, &w, LineCap::Round);
             assert!(flatten_outline(&o, 8).is_empty(), "for {d:?}");
         }
     }
@@ -627,7 +638,7 @@ mod tests {
                 let w = profile_to_width_points(profile, 10.0, flipped);
                 for cap in [LineCap::Butt, LineCap::Round, LineCap::Square] {
                     for (x1, y1, x2, y2) in [(0.0, 0.0, 100.0, 0.0), (10.0, 20.0, 70.0, 100.0)] {
-                        let pen = variable_width_outline_path(
+                        let pen = outline_of_piece(
                             &[PathCommand::MoveTo { x: x1, y: y1 }, PathCommand::LineTo { x: x2, y: y2 }],
                             &w,
                             cap,
@@ -656,7 +667,7 @@ mod tests {
         }
         // Bent straight path: taper_both must sample along each leg (not just 3 corners).
         let w = profile_to_width_points("taper_both", 10.0, false);
-        let bent = variable_width_outline_path(
+        let bent = outline_of_piece(
             &[
                 PathCommand::MoveTo { x: 0.0, y: 0.0 },
                 PathCommand::LineTo { x: 100.0, y: 0.0 },

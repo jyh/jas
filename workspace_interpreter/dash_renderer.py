@@ -70,7 +70,7 @@ def expand_dashed_stroke(
     if len(pattern) % 2 == 1:
         pattern = pattern + pattern
 
-    subpaths = _split_at_moveto(path)
+    subpaths = path_pieces(path)
     result: list[tuple[tuple, ...]] = []
     for sp in subpaths:
         if not _has_segments(sp):
@@ -89,20 +89,19 @@ def _all_zero(arr: tuple[float, ...]) -> bool:
     return all(v == 0 for v in arr)
 
 
-def _split_at_moveto(path: tuple) -> list[tuple]:
-    """Split a path into subpaths, one per leading MoveTo."""
-    subs: list[list[tuple]] = []
-    cur: list[tuple] = []
+def path_pieces(path: tuple) -> list[tuple]:
+    """The pieces of a path, each a path of its own. A move begins one; so does
+    whatever is drawn right after a close, at the point where the closed piece
+    began (SVG 2, 9.3.4)."""
+    pieces: list[list[tuple]] = []
     for cmd in path:
-        if cmd[0] == "M":
-            if cur:
-                subs.append(cur)
-            cur = [cmd]
+        if cmd[0] == "M" or not pieces:
+            pieces.append([cmd])
+        elif pieces[-1][-1][0] == "Z":
+            pieces.append([pieces[-1][0], cmd])
         else:
-            cur.append(cmd)
-    if cur:
-        subs.append(cur)
-    return [tuple(s) for s in subs]
+            pieces[-1].append(cmd)
+    return [tuple(p) for p in pieces]
 
 
 def _has_segments(subpath: tuple) -> bool:
@@ -255,6 +254,12 @@ def _boundary_kind(i: int, n_segs: int, closed: bool) -> str:
     return "II"
 
 
+def _nearest(v: float) -> int:
+    """The whole number nearest to `v`, and of two as near the greater, as the apps
+    take it. Python's own `round` takes the even one."""
+    return math.floor(v) + (v - math.floor(v) >= 0.5)
+
+
 def _solve_segment_scale(
     seg_l: float, pattern: tuple[float, ...], kind: str
 ) -> float:
@@ -276,14 +281,14 @@ def _solve_segment_scale(
     base_period = sum(pattern)
     d0 = pattern[0]
     if kind == "II":
-        m = max(1, round(seg_l / base_period))
+        m = max(1, _nearest(seg_l / base_period))
         return seg_l / (m * base_period)
     if kind == "EE":
-        m = max(0, round((seg_l - d0) / base_period))
+        m = max(0, _nearest((seg_l - d0) / base_period))
         denom = m * base_period + d0
         return seg_l / denom if denom > 0 else 1.0
     # EI or IE
-    m = max(1, round((seg_l - 0.5 * d0) / base_period))
+    m = max(1, _nearest((seg_l - 0.5 * d0) / base_period))
     denom = m * base_period + 0.5 * d0
     return seg_l / denom if denom > 0 else 1.0
 
