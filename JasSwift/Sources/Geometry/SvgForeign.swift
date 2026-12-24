@@ -3466,6 +3466,111 @@ private func isNumber(_ node: XMLElement, _ p: String, _ unit: String) -> Bool {
     node.said(p).map { $0.hasSuffix(unit) && parseSvgNumberStrict(String($0.dropLast(unit.count))) != nil } ?? true
 }
 
+private let svgLinkLookNames: [[UInt8]] = [
+    "font-family", "font-size", "font-weight", "font-style",
+    "font-variant", "letter-spacing", "line-height",
+    "baseline-shift", "text-decoration", "text-transform",
+    "text-rendering", "xml:lang",
+].map { Array($0.utf8) }
+
+private func isSvgTag(_ s: String, _ literal: String) -> Bool {
+    s.utf8.elementsEqual(literal.utf8)
+}
+
+private func isDisplayNone(_ node: XMLElement) -> Bool {
+    guard let disp = node.said("display") else { return false }
+    let t = trimSvgWs(disp)
+    return isAsciiOnly(t) && t.lowercased().utf8.elementsEqual("none".utf8)
+}
+
+/// Iterative check for any non-display:none `<textPath>` directly inside
+/// `<text>` or inside `<a>` descendants (never inside `<tspan>`).
+private func textHasVisibleTextPath(_ node: XMLElement) -> Bool {
+    var stack = elements(node)
+    while let ch = stack.popLast() {
+        if isDisplayNone(ch) { continue }
+        if isSvgTag(ch.tag, "textPath") { return true }
+        if isSvgTag(ch.tag, "a") { stack.append(contentsOf: elements(ch)) }
+    }
+    return false
+}
+
+/// Whether a `<text>` holding a `<textPath>` has only one direct visible
+/// `<textPath>` and no sibling text, `<tspan>`, or `<a>`.
+private func textIsSinglePlainTextPath(_ node: XMLElement) -> Bool {
+    var tpCount = 0
+    for ch in node.children ?? [] {
+        if ch.kind == .text {
+            let txt = (ch.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+            if !txt.isEmpty { return false }
+        } else if let e = ch as? XMLElement {
+            if isDisplayNone(e) { return false }
+            if isSvgTag(e.tag, "textPath") {
+                tpCount += 1
+                if tpCount > 1 { return false }
+            } else if isSvgTag(e.tag, "tspan") || isSvgTag(e.tag, "a") {
+                return false
+            }
+        }
+    }
+    return tpCount == 1
+}
+
+private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool) {
+    let tpPrevFont = here.font
+    let tpOwnLs = path.said("letter-spacing").map { !takes($0) } ?? false
+    let tpOwnLh = path.said("line-height").map { !takes($0) } ?? false
+    openFont(path)
+    takeNamed(path, &here)
+    if (!ours || tpOwnLs || here.font != tpPrevFont) && (here.ls != .normal || here.named["letter-spacing"] != nil) {
+        here.named["letter-spacing"] = lsToEm(here.ls, here.font)
+    }
+    if tpOwnLh, let v = here.named["line-height"] {
+        let px = parseSvgNumber(v).map { $0 * here.font } ?? lengthVp(v, here.font, here.font, here.rootFont, here.rootVw, here.rootVh)
+        here.named["line-height"] = px.map { points($0, here) } ?? ""
+    }
+    settlePlace(path, ["startOffset"], here)
+}
+
+/// End point of a `<textPath>`'s path (after its own transform) in SVG user
+/// units: where SVG places words that follow `</textPath>` without `x`/`y`.
+private func textPathEndUserUnits(_ tp: XMLElement, _ unit: Double) -> (Double, Double)? {
+    let dStr = tp.said("path") ?? tp.said("d") ?? ""
+    var cmds = parsePathD(dStr)
+    if cmds.isEmpty { return nil }
+    if let tfStr = tp.said(textPathTransformAttr),
+       let tf = parseTransformString(tfStr, scaleLengths: true),
+       tf.a.isFinite, tf.b.isFinite, tf.c.isFinite, tf.d.isFinite, tf.e.isFinite, tf.f.isFinite {
+        cmds = mapPathCommands(cmds, tf)
+    }
+    var cur: (Double, Double)? = nil
+    var subStart: (Double, Double)? = nil
+    for cmd in cmds {
+        switch cmd {
+        case .moveTo(let x, let y):
+            cur = (x, y)
+            subStart = cur
+        case .lineTo(let x, let y),
+             .curveTo(_, _, _, _, let x, let y),
+             .smoothCurveTo(_, _, let x, let y),
+             .quadTo(_, _, let x, let y),
+             .smoothQuadTo(let x, let y),
+             .arcTo(_, _, _, _, _, let x, let y):
+            cur = (x, y)
+        case .closePath:
+            if let s = subStart { cur = s }
+        }
+    }
+    guard let (ex, ey) = cur else { return nil }
+    let inv = unit > 0.0 ? (1.0 / unit) : 1.0
+    return (ex * inv, ey * inv)
+}
+
+private enum TextSegment {
+    case text([Run])
+    case textPath(node: XMLElement, here: Above, runs: [Run])
+}
+
 private func settleText(_ node: XMLElement, _ above: Above) {
     var here = above
     // Under this app's mark the places are its own and the words the model's,
@@ -3473,10 +3578,14 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let placed = node.said(svgLinesMark) != nil
     node.say(svgLinesMark, nil)
     if placed { takePlacesAway(node) }
+    let hasTp = textHasVisibleTextPath(node)
     // It gives letters a place only there.
-    let ours = isOurs(node, here) && !hasPlaces(node)
+    let ours = isOurs(node, here)
+        && !hasPlaces(node)
+        && (!hasTp || textIsSinglePlainTextPath(node))
     here.keepSpaces = here.keepSpaces || ours || placed
     var start = Place()
+    var domDy = 0.0
     if !ours {
         start = takePlace(node, here, start)
         if here.ls != .normal || here.named["letter-spacing"] != nil {
@@ -3486,33 +3595,234 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             let px = parseSvgNumber(v).map { $0 * here.font } ?? lengthVp(v, here.font, here.font, here.rootFont, here.rootVw, here.rootVh)
             here.named["line-height"] = px.map { points($0, here) } ?? ""
         }
-        start.dy += (here.named.removeValue(forKey: "dominant-baseline").map(belowBaseline) ?? 0) * here.font
-    }
-    // Text on a path holds its letters one level down, and may be painted there.
-    let path = elements(node).first { $0.tag == "textPath" }
-    if let path {
-        let tpPrevFont = here.font
-        let tpOwnLs = path.said("letter-spacing").map { !takes($0) } ?? false
-        let tpOwnLh = path.said("line-height").map { !takes($0) } ?? false
-        openFont(path)
-        takeNamed(path, &here)
-        if (!ours || tpOwnLs || here.font != tpPrevFont) && (here.ls != .normal || here.named["letter-spacing"] != nil) {
-            here.named["letter-spacing"] = lsToEm(here.ls, here.font)
-        }
-        if tpOwnLh, let v = here.named["line-height"] {
-            let px = parseSvgNumber(v).map { $0 * here.font } ?? lengthVp(v, here.font, here.font, here.rootFont, here.rootVw, here.rootVh)
-            here.named["line-height"] = px.map { points($0, here) } ?? ""
-        }
-        settlePlace(path, ["startOffset"], here)
+        domDy = (here.named.removeValue(forKey: "dominant-baseline").map(belowBaseline) ?? 0) * here.font
+        start.dy += domDy
     }
     let (x, y) = (start.x ?? 0, start.y ?? 0)
     (start.x, start.y) = (nil, nil)
+    if hasTp && ours {
+        let path = elements(node).first { isSvgTag($0.tag, "textPath") }!
+        applyTextPathHere(path, &here, true)
+        var runs: [Run] = []
+        gather(path, nil, here, true, &start, &runs)
+        foldSpaces(&runs, placed)
+        runs.removeAll { $0.bare && $0.text.isEmpty }
+        writeText(node, path, here, runs, true)
+        return
+    }
     var runs: [Run] = []
-    gather(path ?? node, nil, here, ours, &start, &runs)
-    foldSpaces(&runs, placed)
-    runs.removeAll { $0.bare && $0.text.isEmpty }
-    // Places along a path are the path's: the letters follow one another on it.
-    if ours || path != nil { writeText(node, path, here, runs, ours); return }
+    if hasTp {
+        struct SFrame {
+            let pieces: [XMLNode]
+            var idx: Int
+            let outer: [String: String]?
+            let here: Above
+            let isRoot: Bool
+        }
+        func takePieces(_ el: XMLElement) -> [XMLNode] {
+            var pieces: [XMLNode] = []
+            for child in el.children ?? [] {
+                if child.kind == .text {
+                    child.detach()
+                    if let last = pieces.last, last.kind == .text {
+                        last.stringValue = (last.stringValue ?? "") + (child.stringValue ?? "")
+                    } else {
+                        pieces.append(child)
+                    }
+                } else if child is XMLElement {
+                    pieces.append(child)
+                }
+            }
+            return pieces
+        }
+        let textFont = here.font
+        var keptNonText: [XMLElement] = []
+        var segments: [TextSegment] = []
+        var curRuns: [Run] = []
+        var nxt = start
+        var stack = [SFrame(pieces: takePieces(node), idx: 0, outer: nil, here: here, isRoot: true)]
+        while !stack.isEmpty {
+            let topIdx = stack.count - 1
+            if stack[topIdx].idx >= stack[topIdx].pieces.count {
+                stack.removeLast()
+                continue
+            }
+            let child = stack[topIdx].pieces[stack[topIdx].idx]
+            stack[topIdx].idx += 1
+            let outer = stack[topIdx].outer
+            let topHere = stack[topIdx].here
+            let isRoot = stack[topIdx].isRoot
+            if child.kind == .text {
+                let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+                if text.isEmpty { continue }
+                let letters = !trimmed(text).isEmpty || (topHere.keepSpaces && !text.contains("\n"))
+                curRuns.append(Run(
+                    attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil,
+                    keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font
+                ))
+                if letters { nxt = Place() }
+            } else if let e = child as? XMLElement {
+                e.detach()
+                if isDisplayNone(e) { continue }
+                if isSvgTag(e.tag, "textPath") {
+                    if !curRuns.isEmpty {
+                        segments.append(.text(curRuns))
+                        curRuns = []
+                    }
+                    var tpHere = topHere
+                    applyTextPathHere(e, &tpHere, false)
+                    var tpRuns: [Run] = []
+                    var tpPlace = Place()
+                    gather(e, nil, tpHere, false, &tpPlace, &tpRuns)
+                    segments.append(.textPath(node: e, here: tpHere, runs: tpRuns))
+                    nxt = Place()
+                } else if isSvgTag(e.tag, "a") && textHasVisibleTextPath(e) {
+                    var inner = topHere
+                    openFont(e)
+                    takeNamed(e, &inner)
+                    var says: [String: String] = [:]
+                    for a in e.attributes ?? [] {
+                        if let n = a.name {
+                            let nb = Array(n.utf8)
+                            if svgLinkLookNames.contains(nb) {
+                                let v = a.stringValue ?? ""
+                                if !takes(trimSvgWs(v)) { says[n] = v }
+                            }
+                        }
+                    }
+                    let linkHasLooks = !says.isEmpty
+                    for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
+                    let nextOuter = (linkHasLooks || outer != nil) ? says : nil
+                    stack.append(SFrame(pieces: takePieces(e), idx: 0, outer: nextOuter, here: inner, isRoot: false))
+                } else if isSvgTag(e.tag, "tspan") || isSvgTag(e.tag, "a") {
+                    let tmp = XMLElement(name: "text")
+                    tmp.addChild(e)
+                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns)
+                } else if isRoot {
+                    keptNonText.append(e)
+                }
+            }
+        }
+        if !curRuns.isEmpty {
+            segments.append(.text(curRuns))
+        }
+
+        foldSpacesSegments(&segments, placed)
+        for i in segments.indices {
+            switch segments[i] {
+            case .text(var rs):
+                rs.removeAll { $0.bare && $0.text.isEmpty }
+                segments[i] = .text(rs)
+            case .textPath(let tpNode, let tpHere, var rs):
+                rs.removeAll { $0.bare && $0.text.isEmpty }
+                segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs)
+            }
+        }
+
+        let hasNonEmptyOther = segments.contains { s in
+            switch s {
+            case .text(let rs): return rs.contains { !($0.bare && trimmed($0.text).isEmpty) }
+            case .textPath(_, _, let rs): return rs.contains { !$0.text.isEmpty }
+            }
+        }
+        if hasNonEmptyOther {
+            var filtered: [TextSegment] = []
+            for s in segments {
+                switch s {
+                case .textPath(_, _, let rs) where !rs.contains(where: { !$0.text.isEmpty }):
+                    continue
+                case .text(let rs):
+                    if case .text(var prev) = filtered.last {
+                        prev.append(contentsOf: rs)
+                        filtered[filtered.count - 1] = .text(prev)
+                    } else {
+                        filtered.append(.text(rs))
+                    }
+                default:
+                    filtered.append(s)
+                }
+            }
+            segments = filtered
+        }
+
+        let hasRemainingTp = segments.contains {
+            if case .textPath = $0 { return true } else { return false }
+        }
+        segments.removeAll { s in
+            switch s {
+            case .textPath: return false
+            case .text(let rs):
+                return rs.isEmpty || (hasRemainingTp && !rs.contains { !($0.bare && trimmed($0.text).isEmpty) })
+            }
+        }
+
+        node.setChildren(nil)
+        for k in keptNonText { node.addChild(k) }
+        if segments.isEmpty {
+            writeText(node, nil, here, [], false)
+            return
+        }
+        if segments.count == 1 {
+            switch segments[0] {
+            case .textPath(let tpNode, let tpHere, let tpRuns):
+                node.addChild(tpNode)
+                writeText(node, tpNode, tpHere, tpRuns, false)
+                return
+            case .text(let rs):
+                runs = rs
+            }
+        } else {
+            let each = (node.attributes ?? []).compactMap { a in a.name.map { ($0, a.stringValue ?? "") } }.filter { !groupsOwn.contains($0.0) }
+            for (p, _) in each { node.removeAttribute(forName: p) }
+            node.name = "g"
+            node.setChildren(nil)
+            var curX = x
+            var curY = y
+            var afterTp = false
+            for s in segments {
+                switch s {
+                case .text(let segRuns):
+                    let firstHadX = segRuns.first?.at.x != nil
+                    var lines = linesOf(segRuns, curX, curY)
+                    var segHere = here
+                    if let pitch = joinLines(&lines, segHere.font) {
+                        segHere.named["line-height"] = points(pitch, segHere)
+                    }
+                    for (li, line) in lines.enumerated() {
+                        let t = XMLElement(name: "text")
+                        for (p, v) in each { t.say(p, v) }
+                        t.say("x", fmtFull(line.x))
+                        t.say("y", fmtFull(line.y))
+                        var lineHere = segHere
+                        if afterTp && li == 0 && !firstHadX {
+                            lineHere.named.removeValue(forKey: "text-anchor")
+                        }
+                        writeText(t, nil, lineHere, line.runs, false)
+                        node.addChild(t)
+                    }
+                case .textPath(let tpNode, let tpHere, let tpRuns):
+                    let endPt = textPathEndUserUnits(tpNode, here.unit)
+                    let t = XMLElement(name: "text")
+                    for (p, v) in each { t.say(p, v) }
+                    t.addChild(tpNode)
+                    writeText(t, tpNode, tpHere, tpRuns, false)
+                    node.addChild(t)
+                    if let (ex, ey) = endPt {
+                        curX = ex
+                        curY = ey + domDy
+                        afterTp = true
+                    }
+                }
+            }
+            for k in keptNonText { node.addChild(k) }
+            return
+        }
+    } else {
+        gather(node, nil, here, ours, &start, &runs)
+        foldSpaces(&runs, placed)
+        runs.removeAll { $0.bare && $0.text.isEmpty }
+        if ours { writeText(node, nil, here, runs, true); return }
+    }
     var lines = linesOf(runs, x, y)
     if let pitch = joinLines(&lines, here.font) { here.named["line-height"] = points(pitch, here) }
     if lines.count <= 1 {
@@ -3761,6 +4071,10 @@ private func paintOf(_ named: [String: String], _ diagonal: Double = .nan, _ fon
 /// they are in says; `nil` for the text itself. `next` is the place waiting for
 /// the next letters.
 private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run]) {
+    gatherWithFont(root, rootOuter, rootHere, rootHere.font, ours, &next, &out)
+}
+
+private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run]) {
     struct GFrame {
         let pieces: [XMLNode]
         var idx: Int
@@ -3787,7 +4101,6 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
         }
         return pieces
     }
-    let textFont = rootHere.font
     var stack = [GFrame(
         pieces: takePieces(root), idx: 0, outer: rootOuter, here: rootHere,
         beforeLen: out.count, emitEmpty: false, saysIfEmpty: [:]
@@ -3910,23 +4223,70 @@ private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _
 /// empty and `bare`, which is to say gone. Where the file says to keep its
 /// spaces they are kept, but for the indentation between two tspans; that of a
 /// `placed` text is gone already.
+private func foldSpacesRun(_ run: inout Run, _ alone: Bool, _ placed: Bool, _ afterSpace: inout Bool) {
+    if run.keepSpaces {
+        if run.bare, !alone, !placed, run.text.contains("\n"), trimmed(run.text).isEmpty { run.text = "" }
+        if let last = run.text.unicodeScalars.last { afterSpace = last == " " }
+        return
+    }
+    var folded = String.UnicodeScalarView()
+    for c in run.text.unicodeScalars {
+        let space = c == " " || c == "\t" || c == "\n" || c == "\r"
+        if !(space && afterSpace) { folded.append(space ? " " : c) }
+        afterSpace = space
+    }
+    if folded.isEmpty, !run.text.isEmpty { run.bare = true }
+    run.text = String(folded)
+}
+
+private func foldSpacesSegments(_ segments: inout [TextSegment], _ placed: Bool) {
+    var afterSpace = true
+    var total = 0
+    for s in segments {
+        switch s {
+        case .text(let rs), .textPath(_, _, let rs): total += rs.count
+        }
+    }
+    let alone = total == 1
+    for i in segments.indices {
+        switch segments[i] {
+        case .text(var rs):
+            for j in rs.indices { foldSpacesRun(&rs[j], alone, placed, &afterSpace) }
+            segments[i] = .text(rs)
+        case .textPath(let tpNode, let tpHere, var rs):
+            for j in rs.indices { foldSpacesRun(&rs[j], alone, placed, &afterSpace) }
+            segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs)
+        }
+    }
+    for i in segments.indices.reversed() {
+        switch segments[i] {
+        case .text(var rs):
+            if let j = rs.lastIndex(where: { !$0.text.isEmpty }) {
+                if !rs[j].keepSpaces, rs[j].text.hasSuffix(" ") {
+                    rs[j].text.removeLast()
+                    if rs[j].text.isEmpty { rs[j].bare = true }
+                }
+                segments[i] = .text(rs)
+                return
+            }
+        case .textPath(let tpNode, let tpHere, var rs):
+            if let j = rs.lastIndex(where: { !$0.text.isEmpty }) {
+                if !rs[j].keepSpaces, rs[j].text.hasSuffix(" ") {
+                    rs[j].text.removeLast()
+                    if rs[j].text.isEmpty { rs[j].bare = true }
+                }
+                segments[i] = .textPath(node: tpNode, here: tpHere, runs: rs)
+                return
+            }
+        }
+    }
+}
+
 private func foldSpaces(_ runs: inout [Run], _ placed: Bool) {
     var afterSpace = true
     let alone = runs.count == 1
     for i in runs.indices {
-        if runs[i].keepSpaces {
-            if runs[i].bare, !alone, !placed, runs[i].text.contains("\n"), trimmed(runs[i].text).isEmpty { runs[i].text = "" }
-            if let last = runs[i].text.unicodeScalars.last { afterSpace = last == " " }
-            continue
-        }
-        var folded = String.UnicodeScalarView()
-        for c in runs[i].text.unicodeScalars {
-            let space = c == " " || c == "\t" || c == "\n" || c == "\r"
-            if !(space && afterSpace) { folded.append(space ? " " : c) }
-            afterSpace = space
-        }
-        if folded.isEmpty, !runs[i].text.isEmpty { runs[i].bare = true }
-        runs[i].text = String(folded)
+        foldSpacesRun(&runs[i], alone, placed, &afterSpace)
     }
     if let i = runs.lastIndex(where: { !$0.text.isEmpty }), !runs[i].keepSpaces, runs[i].text.hasSuffix(" ") {
         runs[i].text.removeLast()

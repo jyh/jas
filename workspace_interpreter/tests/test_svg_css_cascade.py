@@ -128,7 +128,7 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 363)
+    _each_twin(SPELLINGS_PATH, 374)
 
 
 def test_textpath_pathlength_boundary_cases():

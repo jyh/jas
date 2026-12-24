@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — Words beside a `<textPath>` in one `<text>` are kept (every app)
+
+**Affects:** How an SVG file is opened when a `<text>` holds words before, after, or between `<textPath>` elements, or more than one `<textPath>`.
+
+**What changed.** Opening such a `<text>` returned only the first `<textPath>` and dropped every word beside it as well as any second `<textPath>`. Each `<text>` with words beside a `<textPath>` or multiple `<textPath>` elements now opens as a group holding its plain `<text>` runs (with words after a `</textPath>` starting at the path's end point, left-aligned unless repositioned) and each `<textPath>`, inheriting the `<text>`'s paint and font. Flat `<textPath>` elements whose text begins or ends with spaces or contains repeated spaces now also save with `xml:space="preserve"`. A `<text>` holding a single `<textPath>` with only whitespace around it still opens as a single text-on-path element.
+
+**Pinned by:** 11 shared pairs (`textpath_words_before` through `textpath_words_beside_styled_tspans`) in `test_fixtures/svg_css/spellings.json`, verified against Chrome 159 and read by Python, Rust, and Swift.
+
 ## 2026-12-24 — A copy of a shape in an SVG file wears what is said on it (every app)
 
 **Affects:** How an SVG file is opened that draws a shape again with `<use>`.

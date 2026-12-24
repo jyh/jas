@@ -1869,7 +1869,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let parentTranslucent = hasFillOpacity(v.fill)
         if isFlat {
             tpBody = escapeXml(v.content)
-            tpSpaceAttr = ""
+            tpSpaceAttr = folds(v.content) ? " xml:space=\"preserve\"" : ""
         } else {
             tpBody = v.tspans.map { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
             tpSpaceAttr = " xml:space=\"preserve\""
