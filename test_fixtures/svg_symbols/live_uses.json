@@ -472,6 +472,11 @@
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><use href=\"#c\" x=\"50\"/></svg>"
     },
     {
+      "name": "two_spellings_of_one_number_and_it_stays_live",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><use href=\"#c\" x=\"50\" stroke-width=\"1.0\" stroke-opacity=\"1.00\" stroke-miterlimit=\"4.0\" stroke-dashoffset=\"0.0\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><use href=\"#c\" x=\"50\"/></svg>"
+    },
+    {
       "name": "in_a_live_shape_of_our_own_and_it_stays_live",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><g data-jas-live=\"compound_shape\" data-jas-operation=\"union\" fill=\"#ff0000\" stroke=\"#00ff00\" stroke-width=\"6\"><use href=\"#c\"/><rect x=\"25\" y=\"10\" width=\"20\" height=\"20\"/></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"#00ff00\" stroke-width=\"1\"/></defs><g data-jas-live=\"compound_shape\" data-jas-operation=\"union\" fill=\"#ff0000\" stroke=\"#00ff00\" stroke-width=\"6\"><use href=\"#c\"/><rect x=\"25\" y=\"10\" width=\"20\" height=\"20\"/></g></svg>"
