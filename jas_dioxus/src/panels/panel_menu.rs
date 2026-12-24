@@ -579,10 +579,10 @@ fn live_panel_state(
     let b = J::Bool;
     let pairs: Vec<(&str, J)> = match content_id {
         "color_panel_content" => vec![("mode", s(st.color_panel_mode.slug()))],
-        "stroke_panel_content" => vec![
-            ("cap", s(&st.stroke_panel.cap)),
-            ("join", s(&st.stroke_panel.join)),
-        ],
+        // The menu checks the cap and the join that the body shows (row 793).
+        "stroke_panel_content" => {
+            return crate::workspace::dock_panel::stroke_panel_fields(st).into_iter().collect();
+        }
         "swatches_panel_content" => vec![
             ("thumbnail_size", s(&st.swatches_panel.thumbnail_size)),
             // Open Swatch Library's `checked_when` reads it, and its rows'

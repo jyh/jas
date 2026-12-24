@@ -4288,10 +4288,7 @@ pub(crate) mod tests {
     /// document nor `state.*`, so before this block no case could see it (the
     /// YAML coverage census, 2026-10-12). The scope is read where the panel
     /// reads it: `panel_menu_ctx`, which layers the declared defaults, the
-    /// generic per-panel table and the typed `AppState` slots. It holds two of
-    /// the Stroke panel's fields, and the other eighteen read there as their
-    /// declared defaults whatever the panel held, so that panel is asked by the
-    /// scope its body is drawn from. Mirrors Swift
+    /// generic per-panel table and the typed `AppState` slots. Mirrors Swift
     /// `assertActionPanelScope`.
     fn assert_action_panel_scope(
         tc: &serde_json::Value, st: &crate::workspace::app_state::AppState,
@@ -4300,11 +4297,7 @@ pub(crate) mod tests {
         else { return };
         let name = tc["name"].as_str().unwrap();
         for (panel, keys) in expected {
-            let ctx = if panel == crate::interpreter::stroke_host::STROKE_PANEL {
-                crate::workspace::dock_panel::panel_body_eval_ctx_for(st, panel).expect("the Stroke panel")
-            } else {
-                crate::panels::panel_menu::panel_menu_ctx(panel, st)
-            };
+            let ctx = crate::panels::panel_menu::panel_menu_ctx(panel, st);
             let scope = &ctx["panel"];
             for (key, want) in keys.as_object().expect("expected_panel_scope.<panel> is an object") {
                 assert!(
@@ -9259,6 +9252,38 @@ pub(crate) mod tests {
             }
         }
         assert!(refused >= 6 && written >= 2, "corpus too thin: {} refused, {} written", refused, written);
+    }
+
+    // Row 793: test_fixtures/gradient_stop/menu_rows.json, which rows of the
+    // Gradient menu can be pressed: they go by the gradient the panel shows,
+    // the selection's. The engine's half is in ffi.rs.
+    #[cfg(feature = "web")]
+    #[test]
+    fn gradient_menu_rows_corpus() {
+        use crate::interpreter::gradient_host::GRADIENT_PANEL;
+        use crate::workspace::workspace::PanelKind;
+        let corpus: serde_json::Value = serde_json::from_str(&read_fixture("gradient_stop/menu_rows.json")).unwrap();
+        let rows = ["gradient_reverse", "gradient_distribute_stops", "gradient_reset_midpoints"];
+        let vectors = corpus["vectors"].as_array().unwrap();
+        assert!(vectors.len() >= 10, "{} vectors", vectors.len());
+        for c in vectors {
+            let mut st = crate::workspace::app_state::AppState::new();
+            if st.tabs.is_empty() {
+                st.tabs.push(crate::workspace::app_state::TabState::new());
+                st.active_tab = 0;
+            }
+            let mut doc = crate::geometry::svg::svg_to_document(c["svg"].as_str().unwrap());
+            doc.selection = c["select"].as_array().unwrap().iter()
+                .map(|i| crate::document::document::ElementSelection::all(vec![0, i.as_u64().unwrap() as usize])).collect();
+            st.tabs[0].model.set_document_for_test(doc);
+            st.fill_on_top = c["fill_on_top"].as_bool().unwrap();
+            st.panel_state.entry(GRADIENT_PANEL.into()).or_default().extend(c["own"].as_object().unwrap().clone());
+            let shown = &crate::workspace::dock_panel::panel_body_eval_ctx_for(&st, GRADIENT_PANEL).unwrap()["panel"];
+            let can: Vec<_> = rows.into_iter().filter(|r| crate::panels::panel_is_enabled(PanelKind::Gradient, r, &st)).collect();
+            assert_eq!(serde_json::json!([{"preview_state": shown["preview_state"], "type": shown["type"],
+                                           "stops": shown["stops"].as_array().unwrap().len()}, can]),
+                       serde_json::json!([c["shows"], c["enabled"]]), "{}", c["name"]);
+        }
     }
 
     // Runs test_fixtures/gradient_stop/menu_transform.json, the shared corpus
