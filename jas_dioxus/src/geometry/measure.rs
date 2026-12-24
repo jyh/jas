@@ -142,7 +142,7 @@ pub fn path_length(d: &[PathCommand]) -> f64 {
 /// Return the (x, y) point at fraction t (0..1) along the path.
 pub fn path_point_at_offset(d: &[PathCommand], t: f64) -> (f64, f64) {
     let walk = PathWalk::new(d);
-    let (x, y, _) = walk.at(t.max(0.0).min(1.0) * walk.total());
+    let (x, y, _) = walk.at(t * walk.total());
     (x, y)
 }
 
@@ -255,6 +255,15 @@ mod tests {
         assert_eq!(path_length(&two_pieces_and_two_moves()), 90.0);
         assert_eq!(path_length(&[PathCommand::MoveTo { x: 1.0, y: 1.0 }, PathCommand::MoveTo { x: 9.0, y: 9.0 }]), 0.0);
         assert_eq!(path_length(&[]), 0.0);
+        // A close goes back to where its own piece begins, not to the first point of all.
+        let closed = [PathCommand::MoveTo { x: 200.0, y: 5.0 }, PathCommand::LineTo { x: 210.0, y: 5.0 }, PathCommand::MoveTo { x: 0.0, y: 0.0 },
+                      PathCommand::LineTo { x: 30.0, y: 0.0 }, PathCommand::LineTo { x: 30.0, y: 40.0 }, PathCommand::ClosePath];
+        assert_eq!(path_length(&closed), 130.0);
+        // An arc and the two smooth curves are each taken as a line; a path may begin with one.
+        let short = [PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::ArcTo { rx: 9.0, ry: 9.0, x_rotation: 0.0, large_arc: false, sweep: false, x: 30.0, y: 0.0 },
+                     PathCommand::SmoothCurveTo { x2: 9.0, y2: 9.0, x: 30.0, y: 40.0 }, PathCommand::SmoothQuadTo { x: 0.0, y: 40.0 }];
+        assert_eq!(path_length(&short), 100.0);
+        assert_eq!(path_length(&short[2..]), 30.0);
     }
 
     #[test]
@@ -264,6 +273,11 @@ mod tests {
                               (0.75, (37.5, 80.0)), (1.0, (60.0, 80.0)), (2.0, (60.0, 80.0))] {
                 assert_eq!(path_point_at_offset(&d, t), want, "{t}");
             }
+        }
+        // A path that draws nothing is its first point, and turns nothing.
+        let at = |x: f64, y: f64| PathCommand::MoveTo { x, y };
+        for (d, want) in [(vec![], (0.0, 0.0, 0.0)), (vec![at(3.0, 4.0)], (3.0, 4.0, 0.0)), (vec![at(3.0, 4.0), at(9.0, 9.0)], (3.0, 4.0, 0.0))] {
+            assert_eq!(PathWalk::new(&d).at(0.5), want);
         }
     }
 
@@ -287,9 +301,21 @@ mod tests {
             let (t, mt) = (x / 120.0, 1.0 - x / 120.0);
             assert!((angle - f64::atan2(-70.0 * mt * mt + 60.0 * mt * t - 20.0 * t * t, 40.0)).abs() < 3e-3, "{share}: {angle}");
         }
-        // A curve whose handles are on its own points stands still there, and goes on down.
-        let still = [PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::CurveTo { x1: 0.0, y1: 0.0, x2: 0.0, y2: 100.0, x: 0.0, y: 100.0 }];
-        for share in [0.0, 0.3, 1.0] { assert!((turn(&still, share).2 - std::f64::consts::FRAC_PI_2).abs() < 1e-9, "{share}"); }
+        // The same two curves with across and down exchanged.
+        let quad = [PathCommand::MoveTo { x: 50.0, y: 0.0 }, PathCommand::QuadTo { x1: 0.0, y1: 40.0, x: 50.0, y: 80.0 }];
+        let cubic = [PathCommand::MoveTo { x: 80.0, y: 0.0 }, PathCommand::CurveTo { x1: 10.0, y1: 40.0, x2: 40.0, y2: 80.0, x: 20.0, y: 120.0 }];
+        for i in -5..=105 {
+            let share = i as f64 / 100.0;
+            let (_, y, angle) = turn(&quad, share);
+            let t = y / 80.0;
+            assert!((angle - f64::atan2(40.0, -50.0 * (1.0 - t) + 50.0 * t)).abs() < 1e-9, "{share}: {angle}");
+            let (_, y, angle) = turn(&cubic, share);
+            let (t, mt) = (y / 120.0, 1.0 - y / 120.0);
+            assert!((angle - f64::atan2(40.0, -70.0 * mt * mt + 60.0 * mt * t - 20.0 * t * t)).abs() < 3e-3, "{share}: {angle}");
+        }
+        // A curve whose handles are on its own points stands still there, and goes on to the other.
+        let still = [PathCommand::MoveTo { x: 10.0, y: 20.0 }, PathCommand::CurveTo { x1: 10.0, y1: 20.0, x2: 40.0, y2: 60.0, x: 40.0, y: 60.0 }];
+        for share in [0.0, 0.3, 1.0] { assert!((turn(&still, share).2 - f64::atan2(40.0, 30.0)).abs() < 1e-9, "{share}"); }
     }
 
     #[test]
@@ -299,6 +325,9 @@ mod tests {
         assert!((path_closest_offset(&d, 38.0, 58.0) - 68.0 / 90.0).abs() < 1e-9);
         assert!((path_distance_to_point(&d, 37.5, 55.0) - 25.0).abs() < 1e-9);
         assert!((path_closest_offset(&d, 37.5, 55.0) - 0.25).abs() < 1e-9, "as near to both: the first");
+        // Off the two ends of the path the end itself is the nearest.
+        assert_eq!((path_closest_offset(&d, 0.0, 30.0), path_distance_to_point(&d, 0.0, 30.0)), (0.0, 15.0));
+        assert_eq!((path_closest_offset(&d, 70.0, 80.0), path_distance_to_point(&d, 70.0, 80.0)), (1.0, 10.0));
         let at = |x: f64, y: f64| PathCommand::MoveTo { x, y };
         assert_eq!((path_distance_to_point(&[at(3.0, 4.0)], 0.0, 0.0), path_closest_offset(&[at(3.0, 4.0)], 0.0, 0.0)), (5.0, 0.0));
         assert_eq!((path_distance_to_point(&[], 0.0, 0.0), path_distance_to_point(&[at(3.0, 4.0), at(0.0, 1.0)], 0.0, 0.0)), (f64::INFINITY, f64::INFINITY));

@@ -571,18 +571,30 @@ class PathInPiecesTest(absltest.TestCase):
         self.assertAlmostEqual(path_length((MoveTo(200, 5),) + self.TWO + (MoveTo(0, 0),)), 90.0)
         self.assertEqual(path_length((MoveTo(1, 1), MoveTo(9, 9))), 0.0)
         self.assertEqual(path_length(()), 0.0)
+        # A close goes back to where its own piece begins, not to the first point of all.
+        self.assertEqual(path_length((MoveTo(200, 5), LineTo(210, 5), MoveTo(0, 0), LineTo(30, 0), LineTo(30, 40), ClosePath())), 130.0)
+        # An arc and the two smooth curves are each taken as a line; a path may begin with one.
+        short = (MoveTo(0, 0), ArcTo(9, 9, 0, False, False, 30, 0), SmoothCurveTo(9, 9, 30, 40), SmoothQuadTo(0, 40))
+        self.assertEqual(path_length(short), 100.0)
+        self.assertEqual(path_length(short[2:]), 30.0)
 
     def test_a_share_of_it_is_a_point_of_a_piece(self):
-        for t, want in ((0.0, (15, 30)), (0.25, (37.5, 30)), (0.5, (60, 30)), (0.75, (37.5, 80)), (1.0, (60, 80))):
+        for t, want in ((-1.0, (15, 30)), (0.0, (15, 30)), (0.25, (37.5, 30)), (0.5, (60, 30)), (0.75, (37.5, 80)), (1.0, (60, 80)), (2.0, (60, 80))):
             for d in (self.TWO, (MoveTo(200, 5),) + self.TWO + (MoveTo(0, 0),)):
                 x, y = path_point_at_offset(d, t)
                 self.assertAlmostEqual(x, want[0]); self.assertAlmostEqual(y, want[1])
+        # A path that draws nothing is its first point, and turns nothing.
+        for d, want in (((), (0, 0, 0)), ((MoveTo(3, 4),), (3, 4, 0)), ((MoveTo(3, 4), MoveTo(9, 9)), (3, 4, 0))):
+            self.assertEqual(PathWalk(d).at(0.5), want)
 
     def test_no_point_of_the_jump_is_near(self):
         self.assertAlmostEqual(path_closest_offset(self.TWO, 38, 52), 23 / 90)
         self.assertAlmostEqual(path_closest_offset(self.TWO, 38, 58), 68 / 90)
         self.assertAlmostEqual(path_distance_to_point(self.TWO, 37.5, 55), 25.0)
         self.assertAlmostEqual(path_closest_offset(self.TWO, 37.5, 55), 0.25)  # as near to both: the first
+        # Off the two ends of the path the end itself is the nearest.
+        self.assertEqual((path_closest_offset(self.TWO, 0, 30), path_distance_to_point(self.TWO, 0, 30)), (0.0, 15.0))
+        self.assertEqual((path_closest_offset(self.TWO, 70, 80), path_distance_to_point(self.TWO, 70, 80)), (1.0, 10.0))
         self.assertEqual(path_distance_to_point((MoveTo(3, 4),), 0, 0), 5.0)
         self.assertEqual(path_closest_offset((MoveTo(3, 4),), 0, 0), 0.0)
         for d in ((), (MoveTo(3, 4), MoveTo(0, 1))):
@@ -598,9 +610,17 @@ class PathInPiecesTest(absltest.TestCase):
             x, _, angle = cubic.at(i / 100 * cubic.total)
             t, mt = x / 120, 1 - x / 120
             self.assertAlmostEqual(angle, math.atan2(-70 * mt * mt + 60 * mt * t - 20 * t * t, 40), delta=3e-3)
-        still = PathWalk((MoveTo(0, 0), CurveTo(0, 0, 0, 100, 0, 100)))
+        # The same two curves with across and down exchanged.
+        quad, cubic = PathWalk((MoveTo(50, 0), QuadTo(0, 40, 50, 80))), PathWalk((MoveTo(80, 0), CurveTo(10, 40, 40, 80, 20, 120)))
+        for i in range(-5, 106):
+            _, y, angle = quad.at(i / 100 * quad.total)
+            self.assertAlmostEqual(angle, math.atan2(40, -50 * (1 - y / 80) + 50 * y / 80), places=9)
+            _, y, angle = cubic.at(i / 100 * cubic.total)
+            t, mt = y / 120, 1 - y / 120
+            self.assertAlmostEqual(angle, math.atan2(40, -70 * mt * mt + 60 * mt * t - 20 * t * t), delta=3e-3)
+        still = PathWalk((MoveTo(10, 20), CurveTo(10, 20, 40, 60, 40, 60)))
         for share in (0.0, 0.3, 1.0):
-            self.assertAlmostEqual(still.at(share * still.total)[2], math.pi / 2)
+            self.assertAlmostEqual(still.at(share * still.total)[2], math.atan2(40, 30))
 
 
 class PathOffsetTest(absltest.TestCase):

@@ -5039,7 +5039,7 @@ func pathLength(_ d: [PathCommand]) -> Double { PathWalk(d).total }
 /// Return the (x, y) point at fraction t (0..1) along the path.
 public func pathPointAtOffset(_ d: [PathCommand], t: Double) -> (Double, Double) {
     let walk = PathWalk(d)
-    let at = walk.at(max(0, min(1, t)) * walk.total)
+    let at = walk.at(t * walk.total)
     return (at.x, at.y)
 }
 

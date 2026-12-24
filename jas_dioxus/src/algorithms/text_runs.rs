@@ -1188,6 +1188,13 @@ mod tests {
         let want = [(15.0, 0.0), (30.0, 0.0), (45.0, 0.0), (15.0, 30.0)];
         assert_eq!(pieces.len(), 4);
         for ((x, y, angle), (wx, wy)) in pieces.iter().zip(want) { assert!((x - wx).abs() < 1e-9 && *y == wy && *angle == 0.0, "{pieces:?}"); }
+        // A path of no length has no letter, not even one whose middle is where it begins.
+        for (path, letters) in [("M5,5", 0), ("M5,5 M9,9", 0), ("M5,5 h1", 1)] {
+            let mut e = on(path, 0);
+            e.tspans[0].content = "A".into();
+            e.text_anchor = "middle".into();
+            assert_eq!(drawn(&e).len(), letters, "{path}");
+        }
         let mut some = 0;
         for path in ["M0,0 H32 V38", "M0,0 H60 M0,40 H60 M9,9", "M20,200 A180,180 0 0 1 380,200", "M0,0 C0,40 40,40 40,0 S80,-40 80,0 Z"] {
             for start in (-90..=700).step_by(7) {

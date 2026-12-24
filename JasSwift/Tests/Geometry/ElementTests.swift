@@ -426,6 +426,13 @@ private let twoPieces: [PathCommand] = [.moveTo(15, 30), .lineTo(60, 30), .moveT
     #expect(pathLength([.moveTo(200, 5)] + twoPieces + [.moveTo(0, 0)]) == 90)
     #expect(pathLength([.moveTo(1, 1), .moveTo(9, 9)]) == 0)
     #expect(pathLength([]) == 0)
+    // A close goes back to where its own piece begins, not to the first point of all.
+    #expect(pathLength([.moveTo(200, 5), .lineTo(210, 5), .moveTo(0, 0), .lineTo(30, 0), .lineTo(30, 40), .closePath]) == 130)
+    // An arc and the two smooth curves are each taken as a line; a path may begin with one.
+    let short: [PathCommand] = [.moveTo(0, 0), .arcTo(rx: 9, ry: 9, rotation: 0, largeArc: false, sweep: false, x: 30, y: 0),
+                                .smoothCurveTo(x2: 9, y2: 9, x: 30, y: 40), .smoothQuadTo(0, 40)]
+    #expect(pathLength(short) == 100)
+    #expect(pathLength(Array(short[2...])) == 30)
 }
 
 @Test func aShareOfAPathInPiecesIsAPointOfAPiece() {
@@ -434,6 +441,11 @@ private let twoPieces: [PathCommand] = [.moveTo(15, 30), .lineTo(60, 30), .moveT
             let got = pathPointAtOffset(d, t: t)
             #expect(got.0 == x && got.1 == y, "\(t): \(got)")
         }
+    }
+    // A path that draws nothing is its first point, and turns nothing.
+    for (d, x, y) in [([], 0.0, 0.0), ([.moveTo(3, 4)], 3, 4), ([.moveTo(3, 4), .moveTo(9, 9)], 3, 4)] as [([PathCommand], Double, Double)] {
+        let got = PathWalk(d).at(0.5)
+        #expect(got.x == x && got.y == y && got.angle == 0, "\(d): \(got)")
     }
 }
 
@@ -452,9 +464,20 @@ private let twoPieces: [PathCommand] = [.moveTo(15, 30), .lineTo(60, 30), .moveT
         let goes: Double = -70 * mt * mt + 60 * mt * t - 20 * t * t
         #expect(abs(c.angle - atan2(goes, 40)) < 3e-3, "\(share): \(c)")
     }
-    // A curve whose handles are on its own points stands still there, and goes on down.
-    let still: [PathCommand] = [.moveTo(0, 0), .curveTo(x1: 0, y1: 0, x2: 0, y2: 100, x: 0, y: 100)]
-    for share in [0, 0.3, 1] { #expect(abs(turn(still, share).angle - Double.pi / 2) < 1e-9, "\(share)") }
+    // The same two curves with across and down exchanged.
+    let quadDown: [PathCommand] = [.moveTo(50, 0), .quadTo(x1: 0, y1: 40, x: 50, y: 80)]
+    let cubicDown: [PathCommand] = [.moveTo(80, 0), .curveTo(x1: 10, y1: 40, x2: 40, y2: 80, x: 20, y: 120)]
+    for i in -5...105 {
+        let share = Double(i) / 100
+        let q = turn(quadDown, share), a = q.y / 80
+        #expect(abs(q.angle - atan2(40, -50 * (1 - a) + 50 * a)) < 1e-9, "\(share): \(q)")
+        let c = turn(cubicDown, share), t = c.y / 120, mt = 1 - t
+        let goes: Double = -70 * mt * mt + 60 * mt * t - 20 * t * t
+        #expect(abs(c.angle - atan2(40, goes)) < 3e-3, "\(share): \(c)")
+    }
+    // A curve whose handles are on its own points stands still there, and goes on to the other.
+    let still: [PathCommand] = [.moveTo(10, 20), .curveTo(x1: 10, y1: 20, x2: 40, y2: 60, x: 40, y: 60)]
+    for share in [0, 0.3, 1] { #expect(abs(turn(still, share).angle - atan2(40, 30)) < 1e-9, "\(share)") }
 }
 
 @Test func noPointOfTheJumpIsNear() {
@@ -462,6 +485,9 @@ private let twoPieces: [PathCommand] = [.moveTo(15, 30), .lineTo(60, 30), .moveT
     #expect(abs(pathClosestOffset(twoPieces, px: 38, py: 58) - 68.0 / 90) < 1e-9)
     #expect(abs(pathDistanceToPoint(twoPieces, px: 37.5, py: 55) - 25) < 1e-9)
     #expect(abs(pathClosestOffset(twoPieces, px: 37.5, py: 55) - 0.25) < 1e-9, "as near to both: the first")
+    // Off the two ends of the path the end itself is the nearest.
+    #expect(pathClosestOffset(twoPieces, px: 0, py: 30) == 0 && pathDistanceToPoint(twoPieces, px: 0, py: 30) == 15)
+    #expect(pathClosestOffset(twoPieces, px: 70, py: 80) == 1 && pathDistanceToPoint(twoPieces, px: 70, py: 80) == 10)
     #expect(pathClosestOffset([.moveTo(3, 4)], px: 0, py: 0) == 0 && pathDistanceToPoint([.moveTo(3, 4), .moveTo(0, 1)], px: 0, py: 0) == .infinity)
     #expect(pathDistanceToPoint([.moveTo(3, 4)], px: 0, py: 0) == 5 && pathDistanceToPoint([], px: 0, py: 0) == .infinity)
 }

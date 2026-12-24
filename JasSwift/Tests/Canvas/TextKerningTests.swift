@@ -126,6 +126,12 @@ private func font(_ family: String, _ size: Double, bold: Bool = false) -> NSFon
     #expect(drawn([.moveTo(20, 40), .lineTo(40, 40), .lineTo(40, 280)], 0) == straight, "at a corner")
     #expect(drawn([.moveTo(20, 40), .lineTo(40, 40), .moveTo(20, 20), .lineTo(200, 20)], 0) == straight, "at the end of a piece")
     #expect(drawn([.moveTo(20, 40), .lineTo(60, 40), .moveTo(100, 40), .lineTo(300, 40)], 0.5) == drawn([.moveTo(60, 40), .lineTo(300, 40)], 0.5), "half of the way along two pieces")
+    // A path of no length has no letter, not even one whose middle is where it begins.
+    let centred = { (d: [PathCommand]) in
+        picture(.textPath(TextPath(d: d, content: "H", fontFamily: "Helvetica", fontSize: 40, textAnchor: "middle", fill: black)))
+    }
+    #expect(centred([.moveTo(60, 40), .lineTo(61, 40)]).contains { $0 != straight[0] }, "control: on a short path the letter is there")
+    #expect(!centred([.moveTo(60, 40)]).contains { $0 != straight[0] }, "a point alone")
 }
 
 /// An element as it is drawn, at four pixels a point, 300 points by 50.

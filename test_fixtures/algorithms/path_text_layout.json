@@ -372,6 +372,36 @@
         ],
         "caret": {"x": -2.1431318985078682e-15, "y": -35.0, "angle": 1.5707963267948966}
       }
+    },
+    {
+      "name": "a_path_that_draws_nothing_has_no_letter",
+      "path": [{"cmd": "M", "x": 5.0, "y": 5.0}, {"cmd": "M", "x": 9.0, "y": 9.0}],
+      "content": "ab",
+      "start_offset": 0.0,
+      "font_size": 16.0,
+      "char_width": 8.0,
+      "expected": {
+        "total_length": 0.0,
+        "char_count": 2,
+        "glyphs": [],
+        "caret": null
+      }
+    },
+    {
+      "name": "a_path_of_half_a_point_has_a_letter_of_less",
+      "path": [{"cmd": "M", "x": 5.0, "y": 5.0}, {"cmd": "L", "x": 5.5, "y": 5.0}],
+      "content": "a",
+      "start_offset": 0.0,
+      "font_size": 1.0,
+      "char_width": 0.75,
+      "expected": {
+        "total_length": 0.5,
+        "char_count": 1,
+        "glyphs": [
+          {"idx": 0, "cx": 5.375, "cy": 5.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 5.0, "y": 5.0, "angle": 0.0}
+      }
     }
 ]
 }

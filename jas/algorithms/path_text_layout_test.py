@@ -145,7 +145,7 @@ def test_the_shared_layout_cases():
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
     with open(os.path.join(root, "test_fixtures", "algorithms", "path_text_layout.json")) as f:
         cases = json.load(f)["vectors"]
-    assert len(cases) >= 21
+    assert len(cases) >= 23
     kinds = {
         "M": lambda c: MoveTo(c["x"], c["y"]), "L": lambda c: LineTo(c["x"], c["y"]), "Z": lambda c: ClosePath(),
         "C": lambda c: CurveTo(c["x1"], c["y1"], c["x2"], c["y2"], c["x"], c["y"]),
@@ -169,4 +169,4 @@ def test_the_shared_layout_cases():
             for a, b in zip(got.cursor_pos(0), (want["caret"][k] for k in ("x", "y", "angle"))):
                 assert approx(a, b, 1e-4), case["name"]
         asked += 1
-    assert asked >= 17
+    assert asked >= 19

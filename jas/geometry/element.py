@@ -3424,7 +3424,7 @@ def path_length(d: tuple) -> float:
 def path_point_at_offset(d: tuple, t: float) -> tuple[float, float]:
     """Return the (x, y) point at fraction t (0..1) along the path."""
     walk = PathWalk(d)
-    x, y, _ = walk.at(max(0.0, min(1.0, t)) * walk.total)
+    x, y, _ = walk.at(t * walk.total)
     return (x, y)
 
 
