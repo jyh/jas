@@ -26,7 +26,7 @@ here.*
 
 **Affects:** What the Swap Arrowheads button of the Stroke panel does to a selected line, and what the panel shows with nothing selected. A saved drawing opens as it did.
 
-**What changed.** The button exchanged two arrowheads that the panel kept for itself, and not the two it showed. Beside a line with one arrowhead in a drawing just opened, one press removed the arrowhead in the Windows app, and in the web app it did nothing. The button now exchanges the two ends that the panel shows, the shape and the scale, in one undo step. With several lines selected, each still takes the ends of the first one.
+**What changed.** The button exchanged two arrowheads that the panel kept for itself, and not the two it showed. Beside a line with one arrowhead in a drawing just opened, one press removed the arrowhead in the Mac app and in the Windows app, and in the web app it did nothing. The button now exchanges the two ends that the panel shows, the shape and the scale, in one undo step. With several lines selected, each still takes the ends of the first one.
 
 With nothing selected, and beside an element without a stroke, every field of the Stroke panel now shows the stroke that the next line will have. The miter limit, the alignment and the dashes showed the panel's own last values there, so the panel could show dashes and the next line had none. An edit of a dash made then starts from the dashes shown.
 
