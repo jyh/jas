@@ -346,7 +346,7 @@ class TestLeadingClose:
 
 
 FAMILY = json.loads((pathlib.Path(__file__).resolve().parents[2]
-                     / "test_fixtures/algorithms/dash_renderer.json").read_text())["vectors"]
+                     / "test_fixtures/algorithms/dash_renderer.json").read_text(encoding="utf-8"))["vectors"]
 # The reference walks lines alone, and a vector without a golden only compares the apps.
 OF_LINES = [v for v in FAMILY
             if "expected" in v and all(c["cmd"] in ("M", "L", "Z") for c in v["element"]["d"])]
