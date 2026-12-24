@@ -14,7 +14,8 @@ private func map(_ v: Any?) throws -> [String: Any] { try #require(v as? [String
 private func paintCorpus() throws -> [String: Any] {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("test_fixtures/stroke_apply/paint_in_hand.json")
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("stroke_apply/paint_in_hand.json")
     return try map(try JSONSerialization.jsonObject(with: Data(contentsOf: url)))
 }
 

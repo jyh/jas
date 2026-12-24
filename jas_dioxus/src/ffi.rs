@@ -962,6 +962,12 @@ pub unsafe extern "C" fn jas_bind_values(
 /// `{"h":210}` would be naming the engine's model, and one that sent a hex
 /// would be doing the arithmetic. `key` defaults to `bind.value`.
 ///
+/// A tick of a colour is LIVE: the document in front takes it as its paint in
+/// hand and on what is selected, with no undo step and no recent colour, as the
+/// colour bar's `change` does (`colour_host::apply_active_colour_live`). The
+/// reply has the rows alone, so a shell that ticks with something selected
+/// paints the canvas again itself.
+///
 /// Returns the changed rows, each tagged with its `panel`. An empty array is a
 /// well-formed answer meaning *nothing moved* — and is exactly what gate ④
 /// exists to stop being read as a cheap tick, so [`jas_last_error_json`] carries
@@ -1010,11 +1016,26 @@ pub unsafe extern "C" fn jas_panel_event(
         return JasBytes::empty();
     };
 
-    engine.panel.borrow_mut().materialize(&engine.model.borrow());
+    let before = {
+        let mut panel = engine.panel.borrow_mut();
+        panel.materialize(&engine.model.borrow());
+        panel.clone()
+    };
     let outcome = engine.panel.borrow_mut().apply_edit(&target, &value);
     if outcome == EditOutcome::NoSuchTarget {
         set_panel_event_error(engine, "BadParamType", &target);
         return JasBytes::empty();
+    }
+    // A tick is a LIVE edit, as the colour bar's `change` is: the colour goes to
+    // the document in front, whose paint in hand the panel shows. A tick that
+    // moved the slice alone would show nothing (row 815).
+    {
+        let panel = engine.panel.borrow();
+        let (was, now) = if panel.fill_on_top { (before.fill, panel.fill) } else { (before.stroke, panel.stroke) };
+        if let Some((r, g, b)) = now.filter(|_| was != now && before.fill_on_top == panel.fill_on_top) {
+            crate::interpreter::colour_host::apply_active_colour_live(
+                &mut engine.model.borrow_mut(), panel.fill_on_top, crate::geometry::element::Color::rgb(r, g, b));
+        }
     }
     crate::panel_scope::sync_colour_state(&mut engine.store.borrow_mut(), &engine.panel.borrow());
 
@@ -13247,6 +13268,49 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// Row 815: a tick is a live edit of the paint in hand. After a commit, with
+    /// the fill or the stroke on top, the panel, the document's default and the
+    /// selected shape all follow the tick; no undo step and no recent colour is
+    /// taken, and a tick of the mode paints nothing.
+    #[test]
+    fn a_colour_tick_moves_the_document_and_not_the_panel_alone() {
+        use crate::panel_behavior::test_fixture::misaligned;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let id = crate::panel_scope::COLOUR_PANEL;
+        for fill_side in [true, false] {
+            for selected in [vec![], vec![0]] {
+                let said = format!("fill on top {fill_side}, selected {selected:?}");
+                let mut model = misaligned(&selected);
+                if !selected.is_empty() {
+                    let ink = crate::geometry::element::Stroke::new(crate::geometry::element::Color::BLACK, 1.0);
+                    crate::document::controller::Controller::set_selection_stroke(&mut model, Some(ink));
+                }
+                let e = engine_with(model);
+                engine_of(e).panel.borrow_mut().fill_on_top = fill_side;
+                let (_, err) = behave(e, id, r#"{"widget":"cp_hex","event":"commit","value":"ff0000"}"#);
+                assert!(err.is_empty(), "{said}: {err}");
+                let paint = |e| engine_of(e).with_model(|m| {
+                    let hex = |c: Option<crate::geometry::element::Color>| c.map(|c| c.to_hex());
+                    let shape = m.document().get_element(&vec![0, 0]).unwrap().clone();
+                    if fill_side { (hex(m.default_fill.map(|f| f.color)), hex(shape.fill().map(|f| f.color))) }
+                    else { (hex(m.default_stroke.map(|s| s.color)), hex(shape.stroke().map(|s| s.color))) }
+                });
+                let untouched = paint(e).1;
+                let steps = |e| engine_of(e).with_model(|m| (m.can_undo(), m.recent_colors.clone()));
+                let before = steps(e);
+                colour_tick(e, "cp_hex", serde_json::json!("12ab34"));
+                assert!(bind_rows(e, id).contains(r#""12ab34""#), "{said}: the panel shows the tick");
+                let want = if selected.is_empty() { untouched } else { Some("12ab34".to_string()) };
+                assert_eq!(paint(e), (Some("12ab34".into()), want), "{said}");
+                assert_eq!(steps(e), before, "{said}: a live tick takes no step and keeps no recent colour");
+                let held = paint(e);
+                colour_tick(e, "cp_hex", serde_json::json!("12ab34"));
+                assert_eq!(paint(e), held, "{said}: the same tick again");
+                unsafe { jas_engine_free(e) };
+            }
+        }
+    }
+
     /// The store holds a copy of the slice's three `state.*` keys, and the
     /// copy follows every colour tick. A behavior reading `state.fill_color`
     /// from the store must read what the colour panel shows.
@@ -13673,6 +13737,10 @@ mod tests {
             let colour = panel == crate::panel_scope::COLOUR_PANEL;
             if colour {
                 let en = engine_of(e);
+                for key in crate::interpreter::colour_host::ACTIVE_COLOUR_KEYS {
+                    let value = en.store.borrow().get(key).clone();
+                    crate::interpreter::colour_host::apply_active_colour(&mut en.model.borrow_mut(), key, &value);
+                }
                 en.panel.borrow_mut().adopt_store_state(&en.store.borrow(), None);
                 if let Some(m) = c["before"]["panel"]["mode"].as_str() {
                     en.panel.borrow_mut().mode = m.to_string();

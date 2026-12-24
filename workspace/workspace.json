@@ -26991,7 +26991,8 @@
               {
                 "doc.add_path_from_buffer": {
                   "buffer": "pencil",
-                  "fit_error": "4"
+                  "fit_error": "4",
+                  "fill_new_strokes": "false"
                 }
               }
             ]

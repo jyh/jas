@@ -1123,6 +1123,13 @@ private func parseFill(_ v: Any?) -> Fill? {
     return Fill(color: parseColor(d["color"]), opacity: opacity)
 }
 
+/// A paint in hand, as a corpus case's `paint` states it.
+func paintTestJson(fill: Fill?, stroke: Stroke?) -> String {
+    "{\"fill\":\(fillJson(fill)),\"stroke\":\(strokeJson(stroke))}"
+}
+
+func paintFromTestJson(_ v: [String: Any]) -> (Fill?, Stroke?) { (parseFill(v["fill"]), parseStroke(v["stroke"])) }
+
 private func parseStroke(_ v: Any?) -> Stroke? {
     guard let d = v as? [String: Any] else { return nil }
     let lc: LineCap

@@ -1,0 +1,260 @@
+[
+ {
+  "name": "rect_with_a_paint_in_hand",
+  "setup_svg": "circle_basic.svg",
+  "tool": "rect",
+  "app_state": {},
+  "paint": {
+   "fill": {
+    "color": {
+     "space": "rgb",
+     "r": 1.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "opacity": 1.0
+   },
+   "stroke": {
+    "color": {
+     "space": "rgb",
+     "r": 0.0,
+     "g": 0.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "width": 3.0,
+    "linecap": "butt",
+    "linejoin": "miter",
+    "opacity": 1.0
+   }
+  },
+  "events": [
+   {
+    "kind": "press",
+    "x": 100,
+    "y": 10
+   },
+   {
+    "kind": "move",
+    "x": 110,
+    "y": 20,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 120,
+    "y": 26,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 130,
+    "y": 28,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 140,
+    "y": 24,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 150,
+    "y": 16,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 150,
+    "y": 16
+   }
+  ],
+  "expected_json": "paint_in_hand_rect_a_paint_expected.json",
+  "expected_can_undo": true
+ },
+ {
+  "name": "rect_with_none_in_hand",
+  "setup_svg": "circle_basic.svg",
+  "tool": "rect",
+  "app_state": {},
+  "paint": {
+   "fill": null,
+   "stroke": null
+  },
+  "events": [
+   {
+    "kind": "press",
+    "x": 100,
+    "y": 10
+   },
+   {
+    "kind": "move",
+    "x": 110,
+    "y": 20,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 120,
+    "y": 26,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 130,
+    "y": 28,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 140,
+    "y": 24,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 150,
+    "y": 16,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 150,
+    "y": 16
+   }
+  ],
+  "expected_json": "paint_in_hand_rect_none_expected.json",
+  "expected_can_undo": true
+ },
+ {
+  "name": "pencil_with_a_paint_in_hand",
+  "setup_svg": "circle_basic.svg",
+  "tool": "pencil",
+  "app_state": {},
+  "paint": {
+   "fill": {
+    "color": {
+     "space": "rgb",
+     "r": 1.0,
+     "g": 0.0,
+     "b": 0.0,
+     "a": 1.0
+    },
+    "opacity": 1.0
+   },
+   "stroke": {
+    "color": {
+     "space": "rgb",
+     "r": 0.0,
+     "g": 0.0,
+     "b": 1.0,
+     "a": 1.0
+    },
+    "width": 3.0,
+    "linecap": "butt",
+    "linejoin": "miter",
+    "opacity": 1.0
+   }
+  },
+  "events": [
+   {
+    "kind": "press",
+    "x": 100,
+    "y": 10
+   },
+   {
+    "kind": "move",
+    "x": 110,
+    "y": 20,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 120,
+    "y": 26,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 130,
+    "y": 28,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 140,
+    "y": 24,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 150,
+    "y": 16,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 150,
+    "y": 16
+   }
+  ],
+  "expected_json": "paint_in_hand_pencil_a_paint_expected.json",
+  "expected_can_undo": true
+ },
+ {
+  "name": "pencil_with_none_in_hand",
+  "setup_svg": "circle_basic.svg",
+  "tool": "pencil",
+  "app_state": {},
+  "paint": {
+   "fill": null,
+   "stroke": null
+  },
+  "events": [
+   {
+    "kind": "press",
+    "x": 100,
+    "y": 10
+   },
+   {
+    "kind": "move",
+    "x": 110,
+    "y": 20,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 120,
+    "y": 26,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 130,
+    "y": 28,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 140,
+    "y": 24,
+    "dragging": true
+   },
+   {
+    "kind": "move",
+    "x": 150,
+    "y": 16,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 150,
+    "y": 16
+   }
+  ],
+  "expected_json": "paint_in_hand_pencil_none_expected.json",
+  "expected_can_undo": true
+ }
+]
