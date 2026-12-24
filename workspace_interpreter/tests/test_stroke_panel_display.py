@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.join(_ROOT, "jas"))
 from document.document import Document, ElementSelection, Selection  # noqa: E402
 from document.model import Model  # noqa: E402
 from geometry.element import (  # noqa: E402
-    ArrowAlign, Arrowhead, Color, Group, Layer, LineCap, LineJoin, Rect, Stroke, StrokeAlign, Text,
+    ArrowAlign, Arrowhead, Color, Group, Layer, LineCap, LineJoin, LineTo, MoveTo, Rect, Stroke, StrokeAlign, Text,
+    TextPath,
 )
 from geometry.tspan import TSPAN_STROKE_NONE, Tspan  # noqa: E402
 
@@ -32,6 +33,13 @@ LENGTHS = ("dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3")
 with open(os.path.join(_ROOT, "test_fixtures", "stroke_apply", "panel_display.json"),
           encoding="utf-8") as f:
     CORPUS = json.load(f)
+
+
+def _and_on_a_path(rows):
+    """Each row, and each with a text once more with the text along a path."""
+    said = [(c, json.dumps(c)) for c in rows]
+    return [*rows, *({**json.loads(s.replace('"text":', '"on_path":')), "name": c["name"] + "_on_a_path"}
+                     for c, s in said if '"text":' in s)]
 
 
 #: Selected before each mixed selection, and what a text wears that none of its
@@ -65,13 +73,14 @@ def _element(spec):
     """An entry of `strokes`: a rect, a text of a letter a stroke, or a group."""
     if "group" in spec:
         return Group(children=tuple(_element(s) for s in spec["group"]))
-    if "text" in spec:
+    letters = spec.get("text", spec.get("on_path"))
+    if letters is not None:
         spans = tuple(
             Tspan(id=i, content="" if s.get("empty") else "A",
                   stroke=_stroke({k: v for k, v in s.items() if k != "empty"}) or TSPAN_STROKE_NONE)
-            for i, s in enumerate(spec["text"]))
-        return Text(x=0, y=0, content="".join(t.content for t in spans),
-                    stroke=_stroke(spec.get("wears", BEFORE)), tspans=spans)
+            for i, s in enumerate(letters))
+        worn = {"content": "".join(t.content for t in spans), "stroke": _stroke(spec.get("wears", BEFORE)), "tspans": spans}
+        return Text(x=0, y=0, **worn) if "text" in spec else TextPath(d=(MoveTo(0, 0), LineTo(90, 0)), **worn)
     return Rect(x=0, y=0, width=9, height=9, stroke=_stroke(spec))
 
 
@@ -139,7 +148,7 @@ def test_an_edit_of_one_dash_field_keeps_the_others(edit):
     assert got.dash_align_anchors is edit["dash_align_anchors"]
 
 
-@pytest.mark.parametrize("case", CORPUS["typed"], ids=lambda c: c["name"])
+@pytest.mark.parametrize("case", _and_on_a_path(CORPUS["typed"]), ids=lambda c: c["name"])
 @pytest.mark.parametrize("wired", [False, True], ids=["called", "subscribed"])
 def test_edits_one_after_another(case, wired):
     """Each commit is the two-way write of a widget: the panel's field, then
@@ -241,7 +250,7 @@ def test_a_panel_whose_globals_nothing_wrote_shows_no_blank_after_a_text():
     assert _shown(store) == {**CORPUS["own"], "weight": 1.0}
 
 
-@pytest.mark.parametrize("case", CORPUS["mixed"], ids=lambda c: c["name"])
+@pytest.mark.parametrize("case", _and_on_a_path(CORPUS["mixed"]), ids=lambda c: c["name"])
 def test_a_selection_of_several_strokes(case):
     from document.controller import Controller
 
@@ -275,7 +284,7 @@ def test_a_selection_of_several_strokes(case):
         assert {f: store.get(GLOBAL.get(f, "stroke_" + f)) for f in CORPUS["own"]} == _shown(store)
 
 
-@pytest.mark.parametrize("case", CORPUS["defaults"], ids=lambda c: c["name"])
+@pytest.mark.parametrize("case", _and_on_a_path(CORPUS["defaults"]), ids=lambda c: c["name"])
 def test_with_no_stroke_to_show_the_panel_shows_the_default(case):
     """The default stroke is the one the next line takes. An edit, and a press
     that reads the panel, start from what is shown."""
@@ -336,6 +345,6 @@ def _strokes_of(elem):
     """An element's stroke, or its ranges' effective ones, one for a letter."""
     if isinstance(elem, Group):
         return [s for child in elem.children for s in _strokes_of(child)]
-    if not isinstance(elem, Text):
+    if not isinstance(elem, (Text, TextPath)):
         return [elem.stroke]
     return [t.effective_stroke(elem.stroke) for t in elem.tspans for _ in t.content]

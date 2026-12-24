@@ -29,7 +29,14 @@ private func displayCorpus() throws -> [String: Any] {
 private func rows(_ corpus: [String: Any], _ part: String, floor: Int) throws -> [[String: Any]] {
     let rows = try #require(corpus[part] as? [[String: Any]], "\(part)")
     #expect(rows.count >= floor, "\(part): \(rows.count) rows")
-    return rows
+    // Each row, and each with a text once more with the text along a path.
+    return try rows.flatMap { row -> [[String: Any]] in
+        let said = String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self)
+        guard said.contains("\"text\":") else { return [row] }
+        var twin = try map(JSONSerialization.jsonObject(with: Data(said.replacingOccurrences(of: "\"text\":", with: "\"on_path\":").utf8)))
+        twin["name"] = "\(twin["name"] ?? ""), on a path"
+        return [row, twin]
+    }
 }
 
 private func map(_ v: Any?) throws -> [String: Any] {
@@ -92,13 +99,14 @@ private func elementOf(_ spec: [String: Any]) throws -> Element {
     if let members = spec["group"] as? [[String: Any]] {
         return .group(Group(children: try members.map(elementOf)))
     }
-    if let letters = spec["text"] as? [[String: Any]] {
+    if let letters = (spec["text"] ?? spec["on_path"]) as? [[String: Any]] {
         let spans = try letters.enumerated().map { i, s in
             Tspan(id: UInt32(i), content: s["empty"] == nil ? "A" : "",
                   stroke: try strokeOf(s).map { .paint($0) } ?? .noStroke)
         }
-        return .text(Text(x: 0, y: 0, tspans: spans,
-                          stroke: try strokeOf(spec["wears"] as? [String: Any] ?? before)))
+        let own = try strokeOf(spec["wears"] as? [String: Any] ?? before)
+        return spec["text"] != nil ? .text(Text(x: 0, y: 0, tspans: spans, stroke: own))
+            : .textPath(TextPath(d: [.moveTo(0, 0), .lineTo(90, 0)], tspans: spans, stroke: own))
     }
     return .rect(Rect(x: 0, y: 0, width: 9, height: 9, stroke: try strokeOf(spec)))
 }
@@ -231,12 +239,13 @@ private struct DisplayRig {
     /// The strokes of the element at `at`: a text has one for each letter.
     func strokes(_ at: Int) -> [Stroke?] {
         func of(_ elem: Element) -> [Stroke?] {
+            func letters(_ tspans: [Tspan], _ own: Stroke?) -> [Stroke?] {
+                tspans.flatMap { Array(repeating: $0.effectiveStroke(own), count: $0.content.count) }
+            }
             switch elem {
             case .group(let g): return g.children.flatMap(of)
-            case .text(let t):
-                return t.tspans.flatMap { span in
-                    Array(repeating: span.effectiveStroke(t.stroke), count: span.content.count)
-                }
+            case .text(let t): return letters(t.tspans, t.stroke)
+            case .textPath(let t): return letters(t.tspans, t.stroke)
             default: return [elem.stroke]
             }
         }

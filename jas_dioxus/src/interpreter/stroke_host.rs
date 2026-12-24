@@ -584,8 +584,8 @@ pub fn edited_default(default: Stroke, sp: &StrokePanelState, edited: &str) -> O
 pub(crate) mod display_corpus {
     use crate::document::document::{Document, ElementSelection};
     use crate::geometry::element::{
-        empty_text_elem, ArrowAlign, Arrowhead, Color, CommonProps, Element, GroupElem, LayerElem, LineCap, LineJoin, RectElem,
-        Stroke, StrokeAlign,
+        empty_text_elem, ArrowAlign, Arrowhead, Color, CommonProps, Element, GroupElem, LayerElem, LineCap, LineJoin, PathCommand, RectElem,
+        Stroke, StrokeAlign, TextPathElem,
     };
     use crate::geometry::tspan::{Tspan, TspanStroke};
     use serde_json::{json, Map, Value};
@@ -639,12 +639,13 @@ pub(crate) mod display_corpus {
     /// The strokes of the element at `at`: a text has one for each letter.
     fn strokes(p: &impl Panel, at: usize) -> Vec<Option<Stroke>> {
         fn of(e: &Element) -> Vec<Option<Stroke>> {
+            let letters = |tspans: &[Tspan], own: &Option<Stroke>| tspans.iter().flat_map(|ts| {
+                vec![ts.effective_stroke(own); ts.content.chars().count()]
+            }).collect();
             match e {
                 Element::Group(g) => g.children.iter().flat_map(|c| of(c)).collect(),
-                Element::Text(t) => t.tspans.iter().flat_map(|ts| {
-                    let s = ts.effective_stroke(&t.stroke);
-                    ts.content.chars().map(move |_| s)
-                }).collect(),
+                Element::Text(t) => letters(&t.tspans, &t.stroke),
+                Element::TextPath(t) => letters(&t.tspans, &t.stroke),
                 e => vec![e.stroke().copied()],
             }
         }
@@ -723,18 +724,42 @@ pub(crate) mod display_corpus {
                 common: CommonProps::default(), isolated_blending: false, knockout_group: false,
             });
         }
-        spec["text"].as_array().map_or_else(|| rect_of(spec), |s| text_of(s, spec.get("wears").unwrap_or(&before())))
+        let wears = spec.get("wears").cloned().unwrap_or_else(before);
+        if let Some(letters) = spec["on_path"].as_array() {
+            let d = vec![PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 90.0, y: 0.0 }];
+            let mut t = TextPathElem::from_string(d, "", 0.0, "sans-serif", 16.0, "normal", "normal", "none", None, stroke_of(&wears), CommonProps::default());
+            t.tspans = tspans_of(letters);
+            return Element::TextPath(t);
+        }
+        spec["text"].as_array().map_or_else(|| rect_of(spec), |s| text_of(s, &wears))
+    }
+
+    /// Each row, and each with a text once more with the text along a path.
+    fn and_on_a_path(rows: &[Value]) -> Vec<Value> {
+        rows.iter().flat_map(|c| {
+            let (said, name) = (c.to_string(), c["name"].as_str().unwrap());
+            let twin = said.contains("\"text\":").then(|| {
+                let mut twin: Value = serde_json::from_str(&said.replace("\"text\":", "\"on_path\":")).unwrap();
+                twin["name"] = json!(format!("{name}, on a path"));
+                twin
+            });
+            [Some(c.clone()), twin].into_iter().flatten()
+        }).collect()
     }
 
     /// A text of one letter for each stroke.
     fn text_of(specs: &[Value], wears: &Value) -> Element {
         let mut t = empty_text_elem(0.0, 0.0, 0.0, 0.0);
         t.stroke = stroke_of(wears);
-        t.tspans = specs.iter().enumerate().map(|(i, s)| Tspan {
+        t.tspans = tspans_of(specs);
+        Element::Text(t)
+    }
+
+    fn tspans_of(specs: &[Value]) -> Vec<Tspan> {
+        specs.iter().enumerate().map(|(i, s)| Tspan {
             id: i as u32, content: if s["empty"] == true { "".into() } else { "A".into() },
             stroke: Some(stroke_of(s).map_or(TspanStroke::None, TspanStroke::Paint)), ..Tspan::default_tspan()
-        }).collect();
-        Element::Text(t)
+        }).collect()
     }
 
     fn doc_of(strokes: &[Value]) -> Document {
@@ -784,7 +809,7 @@ pub(crate) mod display_corpus {
         let part = |k: &str, floor: usize| {
             let rows = corpus[k].as_array().unwrap().clone();
             assert!(rows.len() >= floor, "{k}: {} rows", rows.len());
-            rows
+            and_on_a_path(&rows)
         };
         let own = &corpus["own"];
         let own_map = own.as_object().unwrap();
