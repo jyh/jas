@@ -13320,7 +13320,11 @@ mod tests {
         let _counters = crate::ffi_instr::test_lock::lock();
         let id = crate::panel_scope::COLOUR_PANEL;
         for (key, fill_on_top) in [("fill_color", true), ("stroke_color", false)] {
-            let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[]));
+            let mut m = model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[0]);
+            crate::document::controller::Controller::set_selection_stroke(
+                &mut m, Some(crate::geometry::element::Stroke::new(crate::geometry::element::Color::BLACK, 1.0)));
+            crate::document::controller::Controller::set_selection(&mut m, vec![]);
+            let e = engine_with(m);
             engine_of(e).panel.borrow_mut().fill_on_top = fill_on_top;
             let shown = || engine_of(e).panel.borrow().effective(&engine_of(e).model.borrow()).state_keys()[key].clone();
             let (_, err) = dispatch(e, r#"{"action":"set_active_color_none"}"#);
