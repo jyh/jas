@@ -427,7 +427,10 @@ dashes away. So:
   pattern, and a pair it does not have is empty, but for a length that
   is typed and not painted yet (below). A pattern with an odd
   number of lengths is shown as it is painted, going round twice: `5` is
-  `5 5`, and `5 3 1` is `5 3 1 5 3 1`.
+  `5 5`, and `5 3 1` is `5 3 1 5 3 1`. The panel has six fields, so of a
+  pattern that goes on beyond them (`5 3 1 2 4` is ten lengths as painted)
+  it shows the first six. The element keeps its own pattern until a dash
+  edit, which writes those six: another rhythm.
 - **A length typed and not painted yet stays shown.** A second pair is
   typed in two halves, and half a pair is not painted; nor is a third
   pair behind a blank second. While the panel's own painted lengths are
@@ -438,18 +441,30 @@ dashes away. So:
   lengths last edited are what ticking gives the next plain element.
 - When the stroke is not dashed, the box is unticked and the six fields
   keep the panel's own lengths. Those are what ticking the box gives.
+- **With no stroke to show, every field shows the panel's own value:** with
+  nothing selected, for an element without a stroke, and for a text whose
+  every range has none. Nothing of the last selection stays, a blank field
+  neither. An app with no default stroke shows the weight last given to the
+  panel. An edit gives an element without a stroke one, built on the first
+  stroke in the selection or else on the default stroke; with neither, it
+  changes the panel alone. A range that says it has no stroke keeps none.
+- **Every commit counts**, one of the value that the panel's global holds
+  already too: the element may have another.
 - **The anchors are no part of the pattern.** A press of an anchors button
   writes the flag to every stroke selected and leaves each its own dashes:
   strokes dashed `3 1` and `5 2` stay so, and a plain one stays plain and
   keeps the flag for the dashes it may get. A dash edit leaves each stroke
   its own flag, and the panel its own.
 - **Several elements with different strokes** show the first one's, in every
-  field, and a dash edit gives each of them the whole pattern. A group shows
+  field, and a dash edit gives each of them the whole pattern. The first is
+  the one selected first; a group without members is passed over. A group shows
   its first painted member that has a stroke. Where the first is a text, the
   panel shows that text by the next rule; a text further on changes nothing
   that is shown.
 - **A text whose ranges have different strokes** shows what its ranges share,
-  one property at a time (`TSPAN.md`). The box and the anchors are blank where
+  one property at a time (`TSPAN.md`). A range without letters is none, and a
+  text without letters shows its own stroke. Where one range has a stroke and
+  another none, every field but the six lengths is blank. The box and the anchors are blank where
   two ranges differ, and a click on a blank box ticks it. The six lengths show
   the pattern when every range has the same one. When they do not, the lengths
   stay the panel's own: those are what a dash edit gives every range.

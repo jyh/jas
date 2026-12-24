@@ -160,7 +160,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     // property-by-property empty fields on mixed per-tspan text strokes).
     let sp = &st.stroke_panel;
     m.insert("weight".into(), serde_json::json!(
-        st.app_default_stroke.map(|s| s.width).unwrap_or(1.0)));
+        st.app_default_stroke.map_or(sp.weight, |s| s.width)));
     m.insert("cap".into(), J::String(sp.cap.clone()));
     m.insert("join".into(), J::String(sp.join.clone()));
     m.insert("start_arrowhead".into(), J::String(sp.start_arrowhead.clone()));

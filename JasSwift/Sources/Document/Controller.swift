@@ -3552,27 +3552,18 @@ public func selectionEffectiveStrokes(_ doc: Document) -> (strokes: [Stroke?], h
 /// The strokes a leaf wears, added to `out`: a text has one for every range
 /// that is not empty.
 private func collectLeafStrokes(_ leaf: Element, _ out: inout [Stroke?], _ hasText: inout Bool) {
+    func ranges(_ tspans: [Tspan], _ own: Stroke?) {
+        hasText = true
+        let worn = tspans.filter { !$0.content.isEmpty }.map { $0.effectiveStroke(own) }
+        out += worn.isEmpty ? [own] : worn
+    }
     switch leaf {
     case .group(let g):
         g.children.forEach { collectLeafStrokes($0, &out, &hasText) }
     case .layer(let l):
         l.children.forEach { collectLeafStrokes($0, &out, &hasText) }
-    case .text(let t):
-        hasText = true
-        var sawNonEmpty = false
-        for ts in t.tspans where !ts.content.isEmpty {
-            sawNonEmpty = true
-            out.append(ts.effectiveStroke(t.stroke))
-        }
-        if !sawNonEmpty { out.append(t.stroke) }
-    case .textPath(let tp):
-        hasText = true
-        var sawNonEmpty = false
-        for ts in tp.tspans where !ts.content.isEmpty {
-            sawNonEmpty = true
-            out.append(ts.effectiveStroke(tp.stroke))
-        }
-        if !sawNonEmpty { out.append(tp.stroke) }
+    case .text(let t): ranges(t.tspans, t.stroke)
+    case .textPath(let tp): ranges(tp.tspans, tp.stroke)
     case .live(.transformed(let tr)):
         collectLeafStrokes(tr.child, &out, &hasText)
     case .rect, .ellipse, .line, .polyline, .polygon, .path, .live:

@@ -514,7 +514,7 @@ class StateStore:
         # the on_change action. Prevents the action's own set effects
         # from re-triggering the hook.
         self._dialog_firing_on_change: bool = False
-        self._subscribers: list[tuple[set | None, Callable]] = []
+        self._subscribers: list[tuple[set | None, Callable, bool]] = []
         self._panel_subscribers: dict[str, list[Callable]] = {}
         # Workspace-loaded reference data (swatch_libraries,
         # brush_libraries, etc.). Mirrors the JS-side `data`
@@ -576,10 +576,10 @@ class StateStore:
 
     def set(self, key: str, value):
         old = self._state.get(key)
-        if old is value or old == value:
-            return
-        self._state[key] = value
-        self._notify(key, value)
+        same = old is value or old == value
+        if not same:
+            self._state[key] = value
+        self._notify(key, value, same)
 
     def adopt(self, values: dict) -> None:
         """Write globals and tell no subscriber: values that a write already
@@ -1029,22 +1029,25 @@ class StateStore:
 
     # ── Subscriptions ────────────────────────────────────────
 
-    def subscribe(self, keys: list[str] | None, callback: Callable):
+    def subscribe(self, keys: list[str] | None, callback: Callable,
+                  every_write: bool = False):
         """Subscribe to global state changes.
 
         If keys is None, callback fires for any key change.
-        callback receives (key, new_value).
+        callback receives (key, new_value). With ``every_write`` it hears a
+        write of the value already held too: a control that shows the
+        SELECTION's value can be given the one its global holds.
         """
         key_set = set(keys) if keys is not None else None
-        self._subscribers.append((key_set, callback))
+        self._subscribers.append((key_set, callback, every_write))
 
     def subscribe_panel(self, panel_id: str, callback: Callable):
         """Subscribe to panel state changes. callback receives (key, new_value)."""
         self._panel_subscribers.setdefault(panel_content_id(panel_id), []).append(callback)
 
-    def _notify(self, key: str, value):
-        for key_set, callback in self._subscribers:
-            if key_set is None or key in key_set:
+    def _notify(self, key: str, value, same: bool = False):
+        for key_set, callback, every_write in self._subscribers:
+            if (key_set is None or key in key_set) and (every_write or not same):
                 callback(key, value)
 
     def _notify_panel(self, panel_id: str, key: str, value):

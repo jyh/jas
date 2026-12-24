@@ -2497,8 +2497,9 @@ def apply_stroke_panel_to_selection(
     (JYH, 2026-07-24). Unknown keys write nothing: the panel carries
     fields that own no element attribute.
     """
+    from document.controller import _selection_effective_strokes
     from geometry.element import (
-        Text, TextPath, element_stroke, map_element_strokes_opt,
+        element_stroke, map_element_strokes_opt,
         map_paintable, profile_to_width_points,
     )
     from workspace_interpreter.stroke_law import (
@@ -2524,12 +2525,9 @@ def apply_stroke_panel_to_selection(
             first = None
         if first is not None:
             sel_stroke = element_stroke(first)
-            if sel_stroke is None and isinstance(first, (Text, TextPath)):
-                for ts in first.tspans:
-                    eff = ts.effective_stroke(first.stroke)
-                    if eff is not None:
-                        sel_stroke = eff
-                        break
+        if sel_stroke is None:
+            strokes, _ = _selection_effective_strokes(doc)
+            sel_stroke = next((s for s in strokes if s is not None), None)
     # Nothing to build on: no selected stroke and no default.
     fallback = sel_stroke or default_stroke
     if fallback is None:
@@ -2638,6 +2636,10 @@ def subscribe_stroke_panel(store: StateStore, controller_getter) -> None:
     The changed KEY is threaded through as the edit's field, which is what
     makes the apply field-scoped: the subscription already knows exactly
     which control the user touched, so no caller has to say.
+
+    EVERY write counts, as in the apps: the box beside a dashed element shows
+    a tick while its global holds none, so the first click writes the value
+    the global has already.
     """
     keys_set = set(STROKE_RENDER_KEYS)
 
@@ -2645,13 +2647,20 @@ def subscribe_stroke_panel(store: StateStore, controller_getter) -> None:
         if key in keys_set:
             apply_stroke_panel_to_selection(store, controller_getter(), key)
 
-    store.subscribe(STROKE_RENDER_KEYS, _on_change)
+    store.subscribe(STROKE_RENDER_KEYS, _on_change, every_write=True)
 
 
-#: The Stroke panel's fields that show the panel's own state and not the
-#: selection's, each with the global its ``init:`` binds it to. Only a text of
-#: two strokes writes them (:func:`sync_stroke_panel_from_selection`).
+#: The Stroke panel's fields that show the selected stroke's value, each with
+#: the global that holds the panel's own (:func:`sync_stroke_panel_from_selection`).
 _STROKE_PANEL_OWN_FIELDS = {
+    "weight": "stroke_width",
+    "cap": "stroke_cap",
+    "join": "stroke_join",
+    "start_arrowhead": "stroke_start_arrowhead",
+    "end_arrowhead": "stroke_end_arrowhead",
+    "start_arrowhead_scale": "stroke_start_arrowhead_scale",
+    "end_arrowhead_scale": "stroke_end_arrowhead_scale",
+    "arrow_align": "stroke_arrow_align",
     "miter_limit": "stroke_miter_limit",
     "align_stroke": "stroke_align",
     "dashed": "stroke_dashed",
@@ -2697,15 +2706,17 @@ def _shown_lengths(store: StateStore, pattern) -> dict:
 
 def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
     """The panel map of a dash edit made in the panel: its dash fields are the
-    panel's own as SHOWN, a blank one blank (:func:`stroke_panel_state` would
-    fill it from the global, a length nobody sees), and they are the panel's
-    own from here on. A write to the global alone leaves both as they are."""
+    panel's own as SHOWN, a blank length blank (:func:`stroke_panel_state`
+    would fill it from the global, a length nobody sees) and a blank box
+    unticked, and they are the panel's own from here on. A write to the global
+    alone leaves both as they are."""
     from workspace_interpreter.stroke_law import DASH, STROKE_EDIT_GROUPS, stroke_field_name
 
     held, field = store.get_panel_state("stroke_panel_content"), stroke_field_name(edited)
     if field not in held or (edited != field and store.get(edited) != held[field]):
         return panel
     family = {f: held[f] for f, g in STROKE_EDIT_GROUPS.items() if g == DASH and f in held}
+    family["dashed"] = bool(family.get("dashed"))
     store.adopt({_STROKE_PANEL_OWN_FIELDS[f]: v for f, v in family.items()})
     return {**panel, **family}
 
@@ -2734,8 +2745,13 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     # each time), so the panel's own values are put back first.
     for field, bound in _STROKE_PANEL_OWN_FIELDS.items():
         own = store.get(bound)
-        if own is not None or field in _STROKE_PANEL_DASHES[2:]:
-            store.set_panel("stroke_panel_content", field, own)
+        if own is None and field not in _STROKE_PANEL_DASHES[2:]:
+            # Nothing wrote the global. A text of two strokes may have
+            # blanked the field, and then it is the declared default's.
+            own = store.get_panel("stroke_panel_content", field)
+            if own in (None, ""):
+                own = _STROKE_PANEL_FIELDS[field]
+        store.set_panel("stroke_panel_content", field, own)
     stroke = None
     if doc.selection:
         try:
@@ -2807,8 +2823,10 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
             store.set_panel("stroke_panel_content", field, value)
     if stroke is None:
         stroke = getattr(model, "default_stroke", None)
-    width = stroke.width if stroke is not None else 1.0
-    store.set_panel("stroke_panel_content", "weight", float(width))
+    if stroke is not None:
+        store.set_panel("stroke_panel_content", "weight", float(stroke.width))
+    elif store.get_panel("stroke_panel_content", "weight") is None:
+        store.set_panel("stroke_panel_content", "weight", 1.0)
     # Also mirror the selection's cap / join so those widgets reflect it
     # (matches the Rust dock build_live_panel_overrides). Display-only,
     # like weight. snake_case enum value matches the stroke.yaml ids.

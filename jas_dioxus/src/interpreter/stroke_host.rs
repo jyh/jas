@@ -582,7 +582,8 @@ pub fn apply_stroke_panel_to_selection(
 pub(crate) mod display_corpus {
     use crate::document::document::{Document, ElementSelection};
     use crate::geometry::element::{
-        empty_text_elem, Color, CommonProps, Element, GroupElem, LayerElem, RectElem, Stroke, StrokeAlign,
+        empty_text_elem, Arrowhead, Color, CommonProps, Element, GroupElem, LayerElem, LineCap, LineJoin, RectElem,
+        Stroke, StrokeAlign,
     };
     use crate::geometry::tspan::{Tspan, TspanStroke};
     use serde_json::{json, Map, Value};
@@ -603,11 +604,19 @@ pub(crate) mod display_corpus {
         /// the panel (`dock_panel::build_live_state_map`).
         fn global(&self, _field: &str) -> Option<Value> { None }
         fn doc(&self) -> Document;
+        /// The app has no default stroke, as after a pick of the None swatch.
+        fn no_default(&mut self);
+        fn undo(&mut self);
+        fn redo(&mut self);
     }
 
     /// The global that the panel's `init:` binds `field` to.
     pub(crate) fn global_of(field: &str) -> String {
-        if field == "align_stroke" { "stroke_align".into() } else { format!("stroke_{field}") }
+        match field {
+            "align_stroke" => "stroke_align".into(),
+            "weight" => "stroke_width".into(),
+            _ => format!("stroke_{field}"),
+        }
     }
 
     pub(crate) fn selection(at: &[usize]) -> Vec<ElementSelection> {
@@ -615,21 +624,21 @@ pub(crate) mod display_corpus {
     }
 
     /// The strokes of the element at `at`: a text has one for each letter.
-    fn strokes(p: &impl Panel, at: usize) -> Vec<Stroke> {
-        fn of(e: &Element) -> Vec<Stroke> {
+    fn strokes(p: &impl Panel, at: usize) -> Vec<Option<Stroke>> {
+        fn of(e: &Element) -> Vec<Option<Stroke>> {
             match e {
                 Element::Group(g) => g.children.iter().flat_map(|c| of(c)).collect(),
                 Element::Text(t) => t.tspans.iter().flat_map(|ts| {
-                    let s = ts.effective_stroke(&t.stroke).unwrap();
+                    let s = ts.effective_stroke(&t.stroke);
                     ts.content.chars().map(move |_| s)
                 }).collect(),
-                e => vec![*e.stroke().unwrap()],
+                e => vec![e.stroke().copied()],
             }
         }
         of(p.doc().get_element(&vec![0, at]).unwrap())
     }
 
-    fn stroke_of(spec: &Value) -> Stroke {
+    fn stroke_of(spec: &Value) -> Option<Stroke> {
         let mut s = Stroke::new(Color::from_hex("#ff0000").unwrap(), 2.0);
         for (k, v) in spec.as_object().expect("a stroke is an object") {
             match k.as_str() {
@@ -644,16 +653,25 @@ pub(crate) mod display_corpus {
                     s.dash_len = i as u8 + 1;
                 },
                 "dash_align_anchors" => s.dash_align_anchors = v.as_bool().unwrap(),
+                "width" => s.width = v.as_f64().unwrap(),
+                "cap" if v == "round" => s.linecap = LineCap::Round,
+                "join" if v == "bevel" => s.linejoin = LineJoin::Bevel,
+                "arrows" if v == "simple_arrow" => {
+                    (s.start_arrow, s.end_arrow) = (Arrowhead::SimpleArrow, Arrowhead::SimpleArrow);
+                    (s.start_arrow_scale, s.end_arrow_scale) = (50.0, 50.0);
+                }
+                "none" => return None,
+                "empty" => {}
                 other => panic!("an unknown stroke key: {other}"),
             }
         }
-        s
+        Some(s)
     }
 
     fn rect_of(spec: &Value) -> Element {
         Element::Rect(RectElem {
             x: 0.0, y: 0.0, width: 9.0, height: 9.0, rx: 0.0, ry: 0.0,
-            fill: None, stroke: Some(stroke_of(spec)), common: CommonProps::default(),
+            fill: None, stroke: stroke_of(spec), common: CommonProps::default(),
             fill_gradient: None, stroke_gradient: None,
         })
     }
@@ -662,7 +680,14 @@ pub(crate) mod display_corpus {
     /// of its letters does: nothing of it may be shown.
     fn before() -> Value {
         json!({"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
-               "dash_align_anchors": true})
+               "dash_align_anchors": true, "cap": "round", "join": "bevel", "width": 9.0})
+    }
+
+    /// Selected before each mixed selection too: they fill or blank every field.
+    fn first() -> [Value; 2] {
+        let mut arrowed = before();
+        arrowed["arrows"] = json!("simple_arrow");
+        [arrowed, json!({"text": [{}, {"none": true}]})]
     }
 
     /// An entry of `strokes`: a rect, a text of a letter a stroke, or a group.
@@ -673,16 +698,16 @@ pub(crate) mod display_corpus {
                 common: CommonProps::default(), isolated_blending: false, knockout_group: false,
             });
         }
-        spec["text"].as_array().map_or_else(|| rect_of(spec), |s| text_of(s))
+        spec["text"].as_array().map_or_else(|| rect_of(spec), |s| text_of(s, spec.get("wears").unwrap_or(&before())))
     }
 
     /// A text of one letter for each stroke.
-    fn text_of(specs: &[Value]) -> Element {
+    fn text_of(specs: &[Value], wears: &Value) -> Element {
         let mut t = empty_text_elem(0.0, 0.0, 0.0, 0.0);
-        t.stroke = Some(stroke_of(&before()));
+        t.stroke = stroke_of(wears);
         t.tspans = specs.iter().enumerate().map(|(i, s)| Tspan {
-            id: i as u32, content: "A".into(),
-            stroke: Some(TspanStroke::Paint(stroke_of(s))), ..Tspan::default_tspan()
+            id: i as u32, content: if s["empty"] == true { "".into() } else { "A".into() },
+            stroke: Some(stroke_of(s).map_or(TspanStroke::None, TspanStroke::Paint)), ..Tspan::default_tspan()
         }).collect();
         Element::Text(t)
     }
@@ -731,7 +756,7 @@ pub(crate) mod display_corpus {
         let own = &corpus["own"];
         let own_map = own.as_object().unwrap();
         let mut bad: Vec<String> = vec![];
-        for c in part("cases", 11) {
+        for c in part("cases", 12) {
             let name = c["name"].as_str().unwrap();
             let mut p = P::open(own_map, doc_of(&[c["stroke"].clone(), json!({})]));
             bad.extend(differs(&p, own_map, &format!("{name}, nothing selected")));
@@ -742,12 +767,12 @@ pub(crate) mod display_corpus {
             p.select(&[]);
             bad.extend(differs(&p, own_map, &format!("{name}, then nothing")));
         }
-        for c in part("edits", 6) {
+        for c in part("edits", 7) {
             let name = c["name"].as_str().unwrap();
             let mut p = P::open(own_map, doc_of(&[c["stroke"].clone()]));
             p.select(&[0]);
             p.commit(c["commit"][0].as_str().unwrap(), &c["commit"][1]);
-            let s = strokes(&p, 0)[0];
+            let s = strokes(&p, 0)[0].unwrap();
             let got = (json!(s.dash_array()), s.dash_align_anchors);
             let want: Vec<f64> = c["dash"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
             if got != (json!(want), c["dash_align_anchors"].as_bool().unwrap()) {
@@ -767,7 +792,7 @@ pub(crate) mod display_corpus {
                 }
                 p.commit(step["commit"][0].as_str().unwrap(), &step["commit"][1]);
                 let want: Vec<f64> = step["dash"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-                let got: Vec<_> = strokes(&p, at).iter().map(|s| s.dash_array().to_vec()).collect();
+                let got: Vec<_> = strokes(&p, at).iter().map(|s| s.unwrap().dash_array().to_vec()).collect();
                 if got.iter().any(|g| *g != want) {
                     bad.push(format!("{name}, step {i}: the element is dashed {got:?}, not {want:?}"));
                 }
@@ -776,22 +801,40 @@ pub(crate) mod display_corpus {
                 bad.extend(differs(&p, &lengths, &format!("{name}, step {i}")));
             }
         }
-        for c in part("mixed", 22) {
+        for c in part("mixed", 35) {
             let name = c["name"].as_str().unwrap();
             let specs = c["strokes"].as_array().unwrap();
             let mut elements: Vec<Element> = specs.iter().map(element_of).collect();
             let all: Vec<usize> = (0..elements.len()).collect();
-            elements.push(rect_of(&before()));
+            elements.extend(first().iter().map(element_of));
             let own = Value::Object(over(own, &c["own"]));
             let mut p = P::open(own.as_object().unwrap(), doc_with(elements));
+            if c["no_default"] == true {
+                p.no_default();
+            }
             p.select(&[all.len()]);
-            p.select(&all);
+            p.select(&[all.len() + 1]);
+            let order: Option<Vec<usize>> = c["order"].as_array()
+                .map(|o| o.iter().map(|i| i.as_u64().unwrap() as usize).collect());
+            p.select(order.as_ref().unwrap_or(&all));
             bad.extend(differs(&p, &over(&own, &c["shows"]), name));
+            let every = |p: &P| -> Vec<Option<Stroke>> { all.iter().flat_map(|i| strokes(p, *i)).collect() };
+            let was = every(&p);
             p.commit(c["commit"][0].as_str().unwrap(), &c["commit"][1]);
-            let after: Vec<Stroke> = all.iter().flat_map(|i| strokes(&p, *i)).collect();
-            let got = json!([after.iter().map(|s| s.dash_array().to_vec()).collect::<Vec<_>>(),
-                             after.iter().map(|s| s.dash_align_anchors).collect::<Vec<_>>()]);
-            let want = json!([c["dashes"], c["anchors"]]);
+            let after = every(&p);
+            let widths = json!(after.iter().map(|s| s.map(|s| s.width)).collect::<Vec<_>>());
+            let got = json!([after.iter().map(|s| s.map(|s| s.dash_array().to_vec())).collect::<Vec<_>>(),
+                             after.iter().map(|s| s.map(|s| s.dash_align_anchors)).collect::<Vec<_>>(),
+                             if c["widths"].is_null() { Value::Null } else { widths }]);
+            let want = json!([c["dashes"], c["anchors"], c["widths"]]);
+            p.undo();
+            if every(&p) != was {
+                bad.push(format!("{name}: one undo does not give every stroke back"));
+            }
+            p.redo();
+            if every(&p) != after {
+                bad.push(format!("{name}: a redo does not give the edit back"));
+            }
             if got != want {
                 bad.push(format!("{name}: the strokes are dashed {got}, not {want}"));
             }

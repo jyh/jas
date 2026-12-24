@@ -36,8 +36,9 @@ private func map(_ v: Any?) throws -> [String: Any] {
     try #require(v as? [String: Any], "an object, not \(String(describing: v))")
 }
 
-private func strokeOf(_ spec: [String: Any]) throws -> Stroke {
+private func strokeOf(_ spec: [String: Any]) throws -> Stroke? {
     var miter = 10.0, align = StrokeAlign.center, dash: [Double] = [], anchors = false
+    var cap = LineCap.butt, join = LineJoin.miter, arrow = Arrowhead.none, scale = 100.0, width = 2.0
     for (k, v) in spec {
         switch k {
         case "miter_limit": miter = try #require(v as? Double)
@@ -49,11 +50,18 @@ private func strokeOf(_ spec: [String: Any]) throws -> Stroke {
             }
         case "dash": dash = try #require(v as? [Double])
         case "dash_align_anchors": anchors = try #require(v as? Bool)
+        case "width": width = try #require(v as? Double)
+        case "cap" where v as? String == "round": cap = .round
+        case "join" where v as? String == "bevel": join = .bevel
+        case "arrows": (arrow, scale) = (try #require(Arrowhead(rawValue: "\(v)")), 50)
+        case "none": return nil
+        case "empty": break
         default: throw DisplayCorpusError(description: "an unknown stroke key: \(k)")
         }
     }
-    return Stroke(color: Color(r: 1, g: 0, b: 0), width: 2, miterLimit: miter, align: align,
-                  dashPattern: dash, dashAlignAnchors: anchors)
+    return Stroke(color: Color(r: 1, g: 0, b: 0), width: width, linecap: cap, linejoin: join,
+                  miterLimit: miter, align: align, dashPattern: dash, dashAlignAnchors: anchors,
+                  startArrow: arrow, endArrow: arrow, startArrowScale: scale, endArrowScale: scale)
 }
 
 /// A value as the corpus writes it: `3` and `3.0` are one length, a tick is a
@@ -61,7 +69,10 @@ private func strokeOf(_ spec: [String: Any]) throws -> Stroke {
 /// Selected before each mixed selection, and what a text wears that none of its
 /// letters does: nothing of it may be shown.
 private let before: [String: Any] = ["miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
-                                     "dash_align_anchors": true]
+                                     "dash_align_anchors": true, "cap": "round", "join": "bevel", "width": 9.0]
+/// Selected before each mixed selection too: they fill or blank every field.
+private let first: [[String: Any]] = [before.merging(["arrows": "simple_arrow"]) { $1 },
+                                      ["text": [[:], ["none": true]] as [[String: Any]]]]
 
 /// An entry of `strokes`: a rect, a text of a letter a stroke, or a group.
 private func elementOf(_ spec: [String: Any]) throws -> Element {
@@ -70,9 +81,11 @@ private func elementOf(_ spec: [String: Any]) throws -> Element {
     }
     if let letters = spec["text"] as? [[String: Any]] {
         let spans = try letters.enumerated().map { i, s in
-            Tspan(id: UInt32(i), content: "A", stroke: .paint(try strokeOf(s)))
+            Tspan(id: UInt32(i), content: s["empty"] == nil ? "A" : "",
+                  stroke: try strokeOf(s).map { .paint($0) } ?? .noStroke)
         }
-        return .text(Text(x: 0, y: 0, tspans: spans, stroke: try strokeOf(before)))
+        return .text(Text(x: 0, y: 0, tspans: spans,
+                          stroke: try strokeOf(spec["wears"] as? [String: Any] ?? before)))
     }
     return .rect(Rect(x: 0, y: 0, width: 9, height: 9, stroke: try strokeOf(spec)))
 }
@@ -105,9 +118,13 @@ private struct DisplayRig {
             store.setPanel(strokePanel, field, value)
             if globals { store.set(global(field), value) }
         }
+        // As wide as the panel's own weight, as after an edit of it.
+        model.defaultStroke = Stroke(color: .black, width: try #require(own["weight"] as? Double))
     }
 
-    func global(_ field: String) -> String { field == "align_stroke" ? "stroke_align" : "stroke_\(field)" }
+    func global(_ field: String) -> String {
+        ["align_stroke": "stroke_align", "weight": "stroke_width"][field] ?? "stroke_\(field)"
+    }
 
     func select(_ at: Int...) { select(at) }
 
@@ -169,18 +186,18 @@ private struct DisplayRig {
     }
 
     /// The strokes of the element at `at`: a text has one for each letter.
-    func strokes(_ at: Int) throws -> [Stroke] {
-        func of(_ elem: Element) throws -> [Stroke] {
+    func strokes(_ at: Int) -> [Stroke?] {
+        func of(_ elem: Element) -> [Stroke?] {
             switch elem {
-            case .group(let g): return try g.children.flatMap(of)
+            case .group(let g): return g.children.flatMap(of)
             case .text(let t):
-                return try t.tspans.flatMap { span in
-                    Array(repeating: try #require(span.effectiveStroke(t.stroke)), count: span.content.count)
+                return t.tspans.flatMap { span in
+                    Array(repeating: span.effectiveStroke(t.stroke), count: span.content.count)
                 }
-            default: return [try #require(elem.stroke, "element \(at) has a stroke")]
+            default: return [elem.stroke]
             }
         }
-        return try of(model.document.layers[0].children[at])
+        return of(model.document.layers[0].children[at])
     }
 }
 
@@ -199,7 +216,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
     let own = try map(corpus["own"])
     var bad: [String] = []
 
-    for c in try rows(corpus, "cases", floor: 11) {
+    for c in try rows(corpus, "cases", floor: 12) {
         let name = try #require(c["name"] as? String)
         let rig = try DisplayRig(own: own, strokes: [try map(c["stroke"]), [:]], globals: globals)
         bad += try rig.differs(own, "\(name), nothing selected")
@@ -211,7 +228,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         bad += try rig.differs(own, "\(name), then nothing")
     }
 
-    for c in try rows(corpus, "edits", floor: 6) {
+    for c in try rows(corpus, "edits", floor: 7) {
         let name = try #require(c["name"] as? String)
         let rig = try DisplayRig(own: own, strokes: [try map(c["stroke"])], globals: globals)
         rig.select(0)
@@ -236,29 +253,40 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
                 continue
             }
             bad += try rig.commit(step["commit"], "\(name), step \(i)")
-            let want = try #require(step["dash"] as? [Double]), got = try rig.strokes(at).map(\.dashPattern)
+            let want = try #require(step["dash"] as? [Double]), got = rig.strokes(at).map(\.?.dashPattern)
             if got.contains(where: { $0 != want }) { bad.append("\(name), step \(i): the element is dashed \(got), not \(want)") }
             let lengths = try #require(step["lengths"] as? [Any])
             #expect(lengths.count == lengthFields.count, "\(name), step \(i)")
             bad += try rig.differs(Dictionary(uniqueKeysWithValues: zip(lengthFields, lengths)), "\(name), step \(i)")
         }
     }
-    for c in try rows(corpus, "mixed", floor: 22) {
+    for c in try rows(corpus, "mixed", floor: 35) {
         let name = try #require(c["name"] as? String), own = own.merging(try map(c["own"])) { $1 }
         let strokes = try #require(c["strokes"] as? [[String: Any]])
-        let rig = try DisplayRig(own: own, strokes: strokes + [before], globals: globals)
+        let rig = try DisplayRig(own: own, strokes: strokes + first, globals: globals)
         let all = Array(strokes.indices)
+        if c["no_default"] != nil { rig.model.defaultStroke = nil }
         rig.select(all.count)
-        rig.select(all)
+        rig.select(all.count + 1)
+        rig.select(c["order"] as? [Int] ?? all)
         bad += try rig.differs(own.merging(try map(c["shows"])) { $1 }, name)
         let unwritten = globals ? [:] : rig.globalsSaid()
+        let was = all.flatMap { rig.strokes($0) }
         bad += try rig.commit(c["commit"], name)
-        let after = try all.flatMap { try rig.strokes($0) }
-        let dashes = try #require(c["dashes"] as? [[Double]]), anchors = try #require(c["anchors"] as? [Bool])
-        if after.map(\.dashPattern) != dashes || after.map(\.dashAlignAnchors) != anchors {
-            bad.append("\(name): the strokes are dashed \(after.map(\.dashPattern)) "
-                + "\(after.map(\.dashAlignAnchors)), not \(dashes) \(anchors)")
+        let after = all.flatMap { rig.strokes($0) }
+        let dashes = try #require(c["dashes"] as? [Any]).map { $0 as? [Double] }
+        let anchors = try #require(c["anchors"] as? [Any]).map { $0 as? Bool }
+        if after.map(\.?.dashPattern) != dashes || after.map(\.?.dashAlignAnchors) != anchors {
+            bad.append("\(name): the strokes are dashed \(after.map(\.?.dashPattern)) "
+                + "\(after.map(\.?.dashAlignAnchors)), not \(dashes) \(anchors)")
         }
+        if let widths = (c["widths"] as? [Any])?.map({ $0 as? Double }), after.map(\.?.width) != widths {
+            bad.append("\(name): the strokes are \(after.map(\.?.width)) wide, not \(widths)")
+        }
+        rig.model.undo()
+        if all.flatMap({ rig.strokes($0) }) != was { bad.append("\(name): one undo does not give every stroke back") }
+        rig.model.redo()
+        if all.flatMap({ rig.strokes($0) }) != after { bad.append("\(name): a redo does not give the edit back") }
         rig.select([])
         bad += try rig.differs(own.merging(try map(c["then"])) { $1 }, "\(name), then nothing")
         bad += rig.globalsApart(name, unwritten: unwritten)
