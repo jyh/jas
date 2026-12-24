@@ -11257,7 +11257,7 @@ _CSS_CTX_PSEUDOS = frozenset({
     "first-child", "last-child", "only-child",
     "first-of-type", "last-of-type", "only-of-type",
     "nth-of-type", "nth-last-of-type", "nth-child", "nth-last-child",
-    "has", "lang", "scope", "where_scope",
+    "has", "lang",
 })
 
 
@@ -11283,6 +11283,207 @@ def _css_rule_is_context_dependent(steps: list[dict], scope_chain: tuple) -> boo
                     if arm:
                         stack.append(arm[0])
     return False
+
+
+def _css_rule_has_lang(steps: list[dict], scope_chain: tuple) -> bool:
+    """Whether a stylesheet rule uses `:lang(...)` anywhere in its steps or
+    `@scope` bounds."""
+    stack: list[dict] = list(steps)
+    for _imp, start_arms, end_arms in scope_chain:
+        for arms in (start_arms, end_arms):
+            if arms:
+                for arm in arms:
+                    stack.extend(arm)
+    while stack:
+        st = stack.pop()
+        for ps in st["pseudos"]:
+            kind = ps[0]
+            if kind == "lang":
+                return True
+            if kind in ("not", "is"):
+                for arm in ps[1]:
+                    stack.extend(arm)
+            elif kind == "has":
+                for _lead, arm in ps[1]:
+                    stack.extend(arm)
+            elif kind in ("nth-child", "nth-last-child") and ps[3]:
+                for arm in ps[3]:
+                    stack.extend(arm)
+    return False
+
+
+def _css_apply_node_style(
+    node: ET.Element,
+    tag: str,
+    geom_tag: str,
+    is_root_node: bool,
+    dom: list[dict],
+    nid: int,
+    css_cache: dict,
+    rules_by_tag: dict[str, list[tuple]],
+    universal_rules: list[tuple],
+    has_active_rules: bool,
+    parent_geom: dict[str, str],
+    parent_font: float,
+    parent_custom,
+    root_font_ref: list[float],
+    root_vp_ref: list[float],
+    prop_defs: dict[str, tuple[str, bool, str | None]],
+    prop_initials: dict[str, str],
+    non_inheriting: frozenset[str],
+    max_layer_rank: int,
+    eval_rolling,
+    ctx_orders: set[int] | None = None,
+    record_vars: bool = False,
+) -> tuple[dict[str, str], float, object, list[tuple[int, int]], list[tuple[str, str]], dict[str, list[tuple]], list[tuple[str, str | None, list[tuple]]]]:
+    """Evaluate stylesheet rules, inline `style`, custom properties, `var()`,
+    and geometry on one element; shared by `_apply_css_only` and
+    `_reapply_css_shadow_trees`."""
+    raw_style = node.attrib.get("style")
+    winners: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
+    candidates: dict[str, list[tuple[tuple[int, int, int, int, int, int], str, bool]]] = {}
+    custom_cands: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]] = {}
+    ctx_matches: list[tuple[int, int]] = []
+
+    if has_active_rules:
+        tag_bucket = rules_by_tag.get(tag)
+        buckets = (tag_bucket, universal_rules) if tag_bucket else (universal_rules,)
+        for bucket in buckets:
+            for steps, weight, pre_decls, r_order, scope_chain in bucket:
+                if scope_chain:
+                    prox = _css_match_scoped_rule(steps, scope_chain, dom, nid, css_cache)
+                    if prox is None:
+                        continue
+                    neg_prox = 1_000_000_000 - prox
+                else:
+                    if not _css_selects_dom(steps, dom, nid, None, css_cache):
+                        continue
+                    neg_prox = 0
+                if ctx_orders is not None and r_order in ctx_orders:
+                    ctx_matches.append((r_order, prox if scope_chain else -1))
+                for dest, norm, tier, l_key, idx, needs_pg, is_custom, is_var in pre_decls:
+                    key = (tier, l_key, weight, neg_prox, r_order, idx)
+                    if is_custom:
+                        custom_cands.setdefault(dest, []).append((key, norm))
+                    else:
+                        val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
+                        if val_use is not None:
+                            candidates.setdefault(dest, []).append((key, val_use, is_var))
+
+    if raw_style is not None:
+        if _strip_ns(node.tag) == "text" and not _is_our_text_style(raw_style):
+            node.attrib[_FOREIGN_TEXT_STYLE_ATTR] = "1"
+        closed_style = _css_close_open_eof(_strip_css_comments(raw_style))
+        for idx, (prop, val, important) in enumerate(_parse_css_declarations(closed_style)):
+            pn = _prenormalize_css_rule_decl(prop, val)
+            if pn is None:
+                continue
+            dest, norm, needs_pg, is_custom, is_var = pn
+            key = (4 if important else 2, idx)
+            if is_custom:
+                custom_cands.setdefault(dest, []).append((key, norm))
+            else:
+                val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
+                if val_use is not None:
+                    candidates.setdefault(dest, []).append((key, val_use, is_var))
+        rem = _strip_presentation_from_style(closed_style)
+        # A tspan that CSS hides keeps its `style`, empty: with `display` alone it
+        # would read as the line end this app writes.
+        if rem or tag == "tspan":
+            node.attrib["style"] = rem
+        else:
+            node.attrib.pop("style", None)
+
+    saved_rl_std: list[tuple[str, str | None, list[tuple]]] = []
+    saved_pending: list[tuple[str, str]] = []
+
+    own_resolved: dict[str, str | None] | None = (
+        eval_rolling(custom_cands, parent_custom) if custom_cands else None
+    )
+
+    def my_custom_get(k: str) -> str | None:
+        if own_resolved is not None and k in own_resolved:
+            return own_resolved[k]
+        return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
+
+    def resolve_std_cands(prop: str, cands: list[tuple[tuple[int, int, int, int, int, int], str, bool]]) -> None:
+        if record_vars and any(iv for _, _, iv in cands):
+            saved_rl_std.append((prop, node.attrib.get(prop), cands))
+        won = _css_pick_declared(prop, cands, max_layer_rank, my_custom_get, parent_geom)
+        if won is not None:
+            winners[won[1]] = (won[0], won[2])
+
+    # Resolve `font-size` first so registered `<length>` custom properties declared on
+    # this element compute font-relative lengths against this element's computed font-size.
+    fs_cands = candidates.pop("font-size", None)
+    if fs_cands is not None:
+        resolve_std_cands("font-size", fs_cands)
+    if "font-size" not in winners and "font-size" in node.attrib:
+        attr_fs = _strip_css_comments(node.attrib["font-size"])
+        if _css_has_var(attr_fs):
+            attr_fs = _css_close_open_eof(attr_fs)
+            if _css_validate_var_syntax(attr_fs):
+                if record_vars:
+                    saved_pending.append(("font-size", attr_fs))
+                node.attrib["font-size"] = _css_resolve_var_std("font-size", attr_fs, my_custom_get, parent_geom)[1]
+
+    # Compute this element's font-size so font-relative geometry lengths and registered
+    # `<length>` custom properties resolve against the declarer's font-size (Chrome 159).
+    fs_raw = winners["font-size"][1] if "font-size" in winners else node.attrib.get("font-size")
+    if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
+        fs_val = _settle_font_size(fs_raw, parent_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
+        my_font = fs_val if fs_val is not None else parent_font
+    else:
+        my_font = parent_font
+    if is_root_node:
+        root_font_ref[0] = my_font
+
+    # Absolutize font-relative `<length>` values on registered `@property` declarations
+    # made on this element so children inherit the declarer's computed px length.
+    _css_absolutize_own_lengths(own_resolved, prop_defs, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
+
+    for dest, cands in candidates.items():
+        resolve_std_cands(dest, cands)
+
+    # Resolve `var(...)` in SVG presentation / geometry attributes not overridden by CSS.
+    # SVG `d="..."` attribute takes raw path data only, not CSS `var(...)` (Chrome 159).
+    for attr_k in list(node.attrib.keys()):
+        if attr_k == "d" or attr_k in winners or (attr_k not in _CSS_PRESENTATION_PROPERTIES and attr_k not in _CSS_GEOMETRY_PROPERTIES):
+            continue
+        attr_v = _strip_css_comments(node.attrib[attr_k])
+        if not _css_has_var(attr_v):
+            continue
+        attr_v = _css_close_open_eof(attr_v)
+        if not _css_validate_var_syntax(attr_v):
+            continue
+        if record_vars:
+            saved_pending.append((attr_k, attr_v))
+        out_prop, val = _css_resolve_var_std(attr_k, attr_v, my_custom_get, parent_geom)
+        node.attrib[out_prop] = val
+
+    # What an attribute says is handed down as what CSS says is. A drawing inside
+    # the drawing hands down its place too, which CSS cannot move.
+    my_geom = _css_node_hands_down_geom(
+        node, geom_tag, is_root_node, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
+    )
+
+    for prop, (_, val) in winners.items():
+        if prop in _CSS_GEOMETRY_PROPERTIES:
+            my_geom[prop] = _css_handed_down_geom(
+                prop, val, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
+            )
+        _css_write_prop_attr(node, geom_tag, is_root_node, prop, val)
+    if is_root_node:
+        rvw, rvh = _root_viewport_size(node.attrib, root_font_ref[0])
+        root_vp_ref[0] = rvw
+        root_vp_ref[1] = rvh
+
+    for prop in ("display", "visibility", "mix-blend-mode"):
+        if prop in node.attrib:
+            node.attrib[prop] = node.attrib[prop].lower()
+
+    my_custom_env = _css_push_custom_env(parent_custom, own_resolved, non_inheriting)
+    return my_geom, my_font, my_custom_env, ctx_matches, saved_pending, custom_cands, saved_rl_std
 
 
 _CSS_TRANSFORM_ATTRS: dict[str, str] = {
@@ -11674,9 +11875,11 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
     # rightmost tag so nodes with unrelated tags skip non-matching rules.
     rules_by_tag: dict[str, list[tuple]] = {}
     universal_rules: list[tuple] = []
-    ctx_tags: set[str] = set()
-    has_ctx_universal = False
-    ctx_has_display = False
+    ctx_rules_by_tag: dict[str, list[tuple]] = {}
+    ctx_universal_rules: list[tuple] = []
+    ctx_orders: set[int] = set()
+    ctx_disp_orders: set[int] = set()
+    has_lang_ctx = False
     has_active_rules = False
     for steps, weight, decls, r_order, lid, scope_chain in rules:
         l_rank = layer_ranks[lid]
@@ -11703,28 +11906,38 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
         else:
             universal_rules.append(entry)
         if _css_rule_is_context_dependent(steps, scope_chain):
+            ctx_orders.add(r_order)
             if last_tag is not None:
-                ctx_tags.add(last_tag)
+                ctx_rules_by_tag.setdefault(last_tag, []).append(entry)
             else:
-                has_ctx_universal = True
+                ctx_universal_rules.append(entry)
             if any(d[0] == "display" for d in pre_decls):
-                ctx_has_display = True
+                ctx_disp_orders.add(r_order)
+            if not has_lang_ctx and _css_rule_has_lang(steps, scope_chain):
+                has_lang_ctx = True
 
     # Precompute @property lookup tables once per stylesheet (O(1) per element).
     prop_initials: dict[str, str] = {pk: pdef[2] for pk, pdef in prop_defs.items() if pdef[2] is not None}
     non_inheriting: frozenset[str] = frozenset(pk for pk, pdef in prop_defs.items() if not pdef[1])
 
     has_use = False
+    used_ids: set[str] = set()
     if record_use_vars:
         scan_st: list[ET.Element] = [root]
         while scan_st:
             sn = scan_st.pop()
             if _strip_ns(sn.tag) == "use":
                 has_use = True
-                break
+                tid = _use_href_id(sn)
+                if tid is not None:
+                    used_ids.add(tid)
             scan_st.extend(sn)
-    has_ctx_rules = has_use and (bool(ctx_tags) or has_ctx_universal)
-    orig_snapshots: list[tuple[str, str, dict[str, str]]] = []
+    has_ctx_rules = bool(used_ids) and bool(ctx_orders)
+    orig_snapshots: list[tuple[dict, dict[str, str]]] = []
+    light_ctx_matches: list[list[tuple[int, int]]] = []
+    dom_xml_nodes: list[ET.Element] = []
+    target_nids: dict[str, int] = {}
+    use_target_langs: dict[str, set[str | None]] = {}
 
     def eval_rolling(cands: dict[str, list[tuple]], env) -> dict[str, str | None]:
         declared = [_CssDeclared(cs, max_layer_rank) for cs in cands.values()]
@@ -11760,160 +11973,33 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
         node.attrib.pop(_CSS_USE_VARS_ATTR, None)
         node.attrib.pop(_CSS_USE_ORIG_ATTR, None)
         tag = _strip_ns(node.tag)
-        if has_ctx_rules and node is not root:
-            raw_t = node.tag
-            if raw_t.startswith("{"):
-                end_ns = raw_t.find("}")
-                orig_ns = raw_t[1:end_ns] if end_ns > 0 else ""
-            else:
-                orig_ns = ""
-            oid = len(orig_snapshots)
-            orig_snapshots.append((tag, orig_ns, dict(node.attrib)))
-            node.attrib[_CSS_USE_ORIG_ATTR] = str(oid)
         nid = dom_cursor[0]
         if dom:
             dom_cursor[0] += 1
+        if has_ctx_rules:
+            dom_xml_nodes.append(node)
+            if node is not root:
+                oid = len(orig_snapshots)
+                orig_snapshots.append((dom[nid], dict(node.attrib)))
+                node.attrib[_CSS_USE_ORIG_ATTR] = str(oid)
+                el_id = dom[nid]["id"]
+                if el_id is not None and el_id in used_ids and el_id not in target_nids:
+                    target_nids[el_id] = nid
         parent_geom = geom_stack[-1] if geom_stack else {}
         parent_font = font_stack[-1] if font_stack else 16.0
         parent_custom = custom_stack[-1] if custom_stack else None
-        raw_style = node.attrib.get("style")
-        winners: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
-        candidates: dict[str, list[tuple[tuple[int, int, int, int, int, int], str, bool]]] = {}
-        custom_cands: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]] = {}
-
-        if has_active_rules:
-            tag_bucket = rules_by_tag.get(tag)
-            buckets = (tag_bucket, universal_rules) if tag_bucket else (universal_rules,)
-            for bucket in buckets:
-                for steps, weight, pre_decls, r_order, scope_chain in bucket:
-                    if scope_chain:
-                        prox = _css_match_scoped_rule(steps, scope_chain, dom, nid, css_cache)
-                        if prox is None:
-                            continue
-                        neg_prox = 1_000_000_000 - prox
-                    else:
-                        if not _css_selects_dom(steps, dom, nid, None, css_cache):
-                            continue
-                        neg_prox = 0
-                    for dest, norm, tier, l_key, idx, needs_pg, is_custom, is_var in pre_decls:
-                        key = (tier, l_key, weight, neg_prox, r_order, idx)
-                        if is_custom:
-                            custom_cands.setdefault(dest, []).append((key, norm))
-                        else:
-                            val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
-                            if val_use is not None:
-                                candidates.setdefault(dest, []).append((key, val_use, is_var))
-
-        if raw_style is not None:
-            if _strip_ns(node.tag) == "text" and not _is_our_text_style(raw_style):
-                node.attrib[_FOREIGN_TEXT_STYLE_ATTR] = "1"
-            closed_style = _css_close_open_eof(_strip_css_comments(raw_style))
-            for idx, (prop, val, important) in enumerate(_parse_css_declarations(closed_style)):
-                pn = _prenormalize_css_rule_decl(prop, val)
-                if pn is None:
-                    continue
-                dest, norm, needs_pg, is_custom, is_var = pn
-                key = (4 if important else 2, idx)
-                if is_custom:
-                    custom_cands.setdefault(dest, []).append((key, norm))
-                else:
-                    val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
-                    if val_use is not None:
-                        candidates.setdefault(dest, []).append((key, val_use, is_var))
-            rem = _strip_presentation_from_style(closed_style)
-            # A tspan that CSS hides keeps its `style`, empty: with `display` alone it
-            # would read as the line end this app writes.
-            if rem or tag == "tspan":
-                node.attrib["style"] = rem
-            else:
-                node.attrib.pop("style", None)
-
-        saved_rl_std: list[tuple[str, str | None, list[tuple]]] = []
-        saved_pending: list[tuple[str, str]] = []
-
-        own_resolved: dict[str, str | None] | None = (
-            eval_rolling(custom_cands, parent_custom) if custom_cands else None
-        )
-
-        def my_custom_get(k: str) -> str | None:
-            if own_resolved is not None and k in own_resolved:
-                return own_resolved[k]
-            return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
-
-        def resolve_std_cands(prop: str, cands: list[tuple[tuple[int, int, int, int, int, int], str, bool]]) -> None:
-            if any(iv for _, _, iv in cands):
-                saved_rl_std.append((prop, node.attrib.get(prop), cands))
-            won = _css_pick_declared(prop, cands, max_layer_rank, my_custom_get, parent_geom)
-            if won is not None:
-                winners[won[1]] = (won[0], won[2])
-
-        # Resolve `font-size` first so registered `<length>` custom properties declared on
-        # this element compute font-relative lengths against this element's computed font-size.
-        fs_cands = candidates.pop("font-size", None)
-        if fs_cands is not None:
-            resolve_std_cands("font-size", fs_cands)
-        if "font-size" not in winners and "font-size" in node.attrib:
-            attr_fs = _strip_css_comments(node.attrib["font-size"])
-            if _css_has_var(attr_fs):
-                attr_fs = _css_close_open_eof(attr_fs)
-                if _css_validate_var_syntax(attr_fs):
-                    saved_pending.append(("font-size", attr_fs))
-                    node.attrib["font-size"] = _css_resolve_var_std("font-size", attr_fs, my_custom_get, parent_geom)[1]
-
-        # Compute this element's font-size so font-relative geometry lengths and registered
-        # `<length>` custom properties resolve against the declarer's font-size (Chrome 159).
-        fs_raw = winners["font-size"][1] if "font-size" in winners else node.attrib.get("font-size")
-        if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
-            fs_val = _settle_font_size(fs_raw, parent_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
-            my_font = fs_val if fs_val is not None else parent_font
-        else:
-            my_font = parent_font
-        if node is root:
-            root_font_ref[0] = my_font
-
-        # Absolutize font-relative `<length>` values on registered `@property` declarations
-        # made on this element so children inherit the declarer's computed px length.
-        _css_absolutize_own_lengths(own_resolved, prop_defs, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
-
-        for dest, cands in candidates.items():
-            resolve_std_cands(dest, cands)
-
-        # Resolve `var(...)` in SVG presentation / geometry attributes not overridden by CSS.
-        # SVG `d="..."` attribute takes raw path data only, not CSS `var(...)` (Chrome 159).
-        for attr_k in list(node.attrib.keys()):
-            if attr_k == "d" or attr_k in winners or (attr_k not in _CSS_PRESENTATION_PROPERTIES and attr_k not in _CSS_GEOMETRY_PROPERTIES):
-                continue
-            attr_v = _strip_css_comments(node.attrib[attr_k])
-            if not _css_has_var(attr_v):
-                continue
-            attr_v = _css_close_open_eof(attr_v)
-            if not _css_validate_var_syntax(attr_v):
-                continue
-            saved_pending.append((attr_k, attr_v))
-            out_prop, val = _css_resolve_var_std(attr_k, attr_v, my_custom_get, parent_geom)
-            node.attrib[out_prop] = val
-
-        # What an attribute says is handed down as what CSS says is. A drawing inside
-        # the drawing hands down its place too, which CSS cannot move.
         is_root_node = node is root
-        my_geom = _css_node_hands_down_geom(
-            node, tag, is_root_node, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
+        my_geom, my_font, my_custom_env, ctx_m, saved_pending, custom_cands, saved_rl_std = _css_apply_node_style(
+            node, tag, tag, is_root_node, dom, nid, css_cache,
+            rules_by_tag, universal_rules, has_active_rules,
+            parent_geom, parent_font, parent_custom,
+            root_font_ref, root_vp_ref,
+            prop_defs, prop_initials, non_inheriting, max_layer_rank, eval_rolling,
+            ctx_orders=ctx_orders if has_ctx_rules else None,
+            record_vars=has_use,
         )
-
-        for prop, (_, val) in winners.items():
-            if prop in _CSS_GEOMETRY_PROPERTIES:
-                my_geom[prop] = _css_handed_down_geom(
-                    prop, val, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
-                )
-            _css_write_prop_attr(node, tag, is_root_node, prop, val)
-        if is_root_node:
-            rvw, rvh = _root_viewport_size(node.attrib, root_font_ref[0])
-            root_vp_ref[0] = rvw
-            root_vp_ref[1] = rvh
-
-        for prop in ("display", "visibility", "mix-blend-mode"):
-            if prop in node.attrib:
-                node.attrib[prop] = node.attrib[prop].lower()
+        if has_ctx_rules:
+            light_ctx_matches.append(ctx_m)
 
         if has_use and (saved_pending or custom_cands or saved_rl_std):
             rid = len(use_records)
@@ -11922,20 +12008,18 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
             if saved_pending or saved_rl_std:
                 has_disp = any(p == "display" for p, _ in saved_pending) or any(p == "display" for p, _, _ in saved_rl_std)
                 node.attrib[_CSS_USE_VARS_ATTR] = "d" if has_disp else "1"
-        if has_ctx_rules and not is_root_node and (has_ctx_universal or tag in ctx_tags):
-            if ctx_has_display:
-                node.attrib[_CSS_USE_VARS_ATTR] = "d"
-            elif _CSS_USE_VARS_ATTR not in node.attrib:
-                node.attrib[_CSS_USE_VARS_ATTR] = "1"
 
         kids = list(node)
-        my_custom_env = _css_push_custom_env(parent_custom, own_resolved, non_inheriting)
         if has_use and tag == "use":
             eid = len(use_envs)
             use_lang = dom[nid]["lang"] if dom else None
             use_envs.append((my_custom_env, my_font, my_geom, use_lang))
             node.attrib[_CSS_USE_ENV_ATTR] = str(eid)
             use_env_nodes.append(node)
+            if has_ctx_rules and has_lang_ctx:
+                tid = _use_href_id(node)
+                if tid is not None:
+                    use_target_langs.setdefault(tid, set()).add(use_lang)
         if kids:
             geom_stack.append(my_geom)
             font_stack.append(my_font)
@@ -11943,6 +12027,13 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
             stack.append((node, False))
             for child in reversed(kids):
                 stack.append((child, True))
+
+    if has_ctx_rules and target_nids:
+        _css_mark_differing_use_targets(
+            dom, dom_xml_nodes, target_nids, use_target_langs,
+            ctx_rules_by_tag, ctx_universal_rules, ctx_disp_orders,
+            light_ctx_matches, has_lang_ctx,
+        )
 
     if use_records or has_ctx_rules:
         return {
@@ -11965,77 +12056,130 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
     return None
 
 
+def _css_mark_differing_use_targets(
+    dom: list[dict],
+    dom_xml_nodes: list[ET.Element],
+    target_nids: dict[str, int],
+    use_target_langs: dict[str, set[str | None]],
+    ctx_rules_by_tag: dict[str, list[tuple]],
+    ctx_universal_rules: list[tuple],
+    ctx_disp_orders: set[int],
+    light_ctx_matches: list[list[tuple[int, int]]],
+    has_lang_ctx: bool,
+) -> None:
+    """Tag only `<use>` targets whose shadow-tree context-dependent rule
+    matches differ from their light-DOM matches, keeping unaffected copies
+    live. Total shadow-check node visits are bounded to `max(2 * len(dom), 64)`
+    so overlapping nested targets stay strictly O(N)."""
+    budget = max(2 * len(dom), 64)
+    ctx_has_display = bool(ctx_disp_orders)
+
+    def _mark_open(tn: ET.Element, has_disp: bool) -> None:
+        if has_disp:
+            tn.attrib[_CSS_USE_VARS_ATTR] = "d"
+        elif _CSS_USE_VARS_ATTR not in tn.attrib:
+            tn.attrib[_CSS_USE_VARS_ATTR] = "1"
+
+    for tid, t_nid in target_nids.items():
+        t_node = dom_xml_nodes[t_nid]
+        if has_lang_ctx:
+            p_nid = dom[t_nid]["parent"]
+            parent_lang = dom[p_nid]["lang"] if p_nid is not None else None
+            if any(ul != parent_lang for ul in use_target_langs.get(tid, ())):
+                _mark_open(t_node, ctx_has_display)
+                continue
+        sub_orig: list[int] = []
+        mini_dom: list[dict] = []
+        st: list[tuple[int, int | None]] = [(t_nid, None)]
+        over_budget = False
+        while st:
+            orig_nid, mini_parent = st.pop()
+            budget -= 1
+            if budget < 0:
+                over_budget = True
+                break
+            src = dom[orig_nid]
+            s_nid = len(mini_dom)
+            sub_orig.append(orig_nid)
+            entry = dict(src)
+            entry["parent"] = mini_parent
+            entry["children"] = []
+            entry["is_shadow"] = True
+            if mini_parent is None:
+                entry["child_index"] = 0
+                entry["type_index"] = 0
+                entry["type_count"] = 1
+            else:
+                mini_dom[mini_parent]["children"].append(s_nid)
+            mini_dom.append(entry)
+            for ch_nid in reversed(src["children"]):
+                st.append((ch_nid, s_nid))
+        if over_budget:
+            _mark_open(t_node, ctx_has_display)
+            continue
+        mini_cache: dict = {}
+        for s_nid, orig_nid in enumerate(sub_orig):
+            tag = mini_dom[s_nid]["tag"]
+            tb = ctx_rules_by_tag.get(tag)
+            buckets = (tb, ctx_universal_rules) if tb else (ctx_universal_rules,)
+            shadow_m: list[tuple[int, int]] = []
+            for bucket in buckets:
+                for steps, _weight, _pre_decls, r_order, scope_chain in bucket:
+                    if scope_chain:
+                        prox = _css_match_scoped_rule(steps, scope_chain, mini_dom, s_nid, mini_cache)
+                        if prox is None:
+                            continue
+                        shadow_m.append((r_order, prox))
+                    elif _css_selects_dom(steps, mini_dom, s_nid, None, mini_cache):
+                        shadow_m.append((r_order, -1))
+            light_m = light_ctx_matches[orig_nid]
+            if shadow_m != light_m:
+                diff_disp = (
+                    s_nid == 0
+                    and bool(ctx_disp_orders)
+                    and bool({r for r, _ in set(shadow_m) ^ set(light_m)} & ctx_disp_orders)
+                )
+                _mark_open(t_node, diff_disp)
+                break
+
+
 def _build_shadow_css_dom(
     shadow_root: ET.Element,
-    orig_snapshots: list[tuple[str, str, dict[str, str]]],
+    orig_snapshots: list[tuple[dict, dict[str, str]]],
     init_lang: str | None,
 ) -> tuple[list[dict], list[ET.Element]]:
     """Build a standalone CSS DOM for one `<use>` shadow tree rooted at
-    `shadow_root`, using pre-CSS tags/ids/attributes and stopping at nested
+    `shadow_root`, reusing pre-CSS light-DOM entries and stopping at nested
     opened `<use>` elements (Row 790)."""
     dom: list[dict] = []
     xml_nodes: list[ET.Element] = []
     stack: list[tuple[ET.Element, int | None, str | None]] = [(shadow_root, None, init_lang)]
     while stack:
         node, parent_id, inh_lang = stack.pop()
-        oid_s = node.attrib.get(_CSS_USE_ORIG_ATTR)
-        if oid_s is not None:
-            local, ns, src_attrib = orig_snapshots[int(oid_s)]
-        else:
-            raw_tag = node.tag
-            if raw_tag.startswith("{"):
-                end_ns = raw_tag.find("}")
-                ns = raw_tag[1:end_ns] if end_ns > 0 else ""
-                local = raw_tag[end_ns + 1:] if end_ns > 0 else raw_tag
-            else:
-                ns = ""
-                local = raw_tag
-            src_attrib = node.attrib
-        attrs: dict[tuple[str, str], str] = {}
-        own_lang: str | None = None
-        for k, v in src_attrib.items():
-            if k == "xmlns" or k.startswith("{http://www.w3.org/2000/xmlns/}"):
-                continue
-            if k in (_CSS_USE_DATA_ATTR, _CSS_USE_ENV_ATTR, _CSS_USE_VARS_ATTR, _CSS_USE_ORIG_ATTR):
-                continue
-            if k.startswith("{"):
-                end_k = k.find("}")
-                a_ns = k[1:end_k] if end_k > 0 else ""
-                a_loc = k[end_k + 1:] if end_k > 0 else k
-                attrs[(a_ns, a_loc)] = v
-                if a_ns == "http://www.w3.org/XML/1998/namespace" and a_loc == "lang":
-                    own_lang = v
-            else:
-                attrs[("", k)] = v
-                if k == "lang" and own_lang is None:
-                    own_lang = v
+        src_entry = orig_snapshots[int(node.attrib[_CSS_USE_ORIG_ATTR])][0]
+        attrs = src_entry["attrs"]
+        own_lang = attrs.get(("http://www.w3.org/XML/1998/namespace", "lang"))
+        if own_lang is None:
+            own_lang = attrs.get(("", "lang"))
         lang = own_lang if own_lang is not None else inh_lang
         is_nested_use = _USE_OPENED_ATTR in node.attrib
-        has_text = (not is_nested_use) and (bool(node.text) or any(bool(ch.tail) for ch in node))
         nid = len(dom)
         child_idx = 0
         if parent_id is not None:
             child_idx = len(dom[parent_id]["children"])
             dom[parent_id]["children"].append(nid)
-        dom.append({
-            "tag": local,
-            "ns": ns,
-            "id": attrs.get(("", "id")),
-            "classes": frozenset(_split_svg_ws(attrs.get(("", "class")) or "")),
-            "attrs": attrs,
-            "parent": parent_id,
-            "children": [],
-            "child_index": child_idx,
-            "type_index": 0,
-            "type_count": 1,
-            "has_non_empty_text": has_text,
-            "lang": lang,
-            "is_shadow": True,
-        })
+        entry = dict(src_entry)
+        entry["parent"] = parent_id
+        entry["children"] = []
+        entry["child_index"] = child_idx
+        entry["type_index"] = 0
+        entry["type_count"] = 1
+        entry["lang"] = lang
+        entry["is_shadow"] = True
+        dom.append(entry)
         xml_nodes.append(node)
         if not is_nested_use:
-            kids = list(node)
-            for ch in reversed(kids):
+            for ch in reversed(list(node)):
                 stack.append((ch, nid, lang))
     for entry in dom:
         kids_ids = entry["children"]
@@ -12062,8 +12206,8 @@ def _reapply_css_shadow_trees(
     non_inheriting = ctx["non_inheriting"]
     max_layer_rank = ctx["max_layer_rank"]
     eval_rolling = ctx["eval_rolling"]
-    root_font = ctx["root_font"]
-    root_vw, root_vh = ctx["root_vp"]
+    root_font_ref = [ctx["root_font"]]
+    root_vp_ref = list(ctx["root_vp"])
     rules_by_tag = ctx["rules_by_tag"]
     universal_rules = ctx["universal_rules"]
     orig_snapshots = ctx["orig_snapshots"]
@@ -12087,158 +12231,37 @@ def _reapply_css_shadow_trees(
                 continue
             node = snodes[nid]
             is_opened_use = _USE_OPENED_ATTR in node.attrib
-            oid_s = node.attrib.pop(_CSS_USE_ORIG_ATTR, None)
+            oid = int(node.attrib.pop(_CSS_USE_ORIG_ATTR))
             node.attrib.pop(_CSS_USE_ENV_ATTR, None)
             node.attrib.pop(_CSS_USE_DATA_ATTR, None)
             node.attrib.pop(_CSS_USE_VARS_ATTR, None)
-            if oid_s is not None:
-                orig_tag, _, orig_attrib = orig_snapshots[int(oid_s)]
-                soft_vp = node.attrib.get(_SOFT_VP_CLIP_ATTR)
-                tp_tf = node.attrib.get(_TEXTPATH_TRANSFORM_ATTR)
-                tp_pl = node.attrib.get(_TEXTPATH_PATH_LENGTH_ATTR)
-                tp_path = node.attrib.get("path") if orig_tag == "textPath" else None
-                boxed_wh = (
-                    (node.attrib.get("width"), node.attrib.get("height"))
-                    if (orig_tag in ("symbol", "svg") and _strip_ns(node.tag) == "svg")
-                    else None
-                )
-                node.attrib.clear()
-                for k, v in orig_attrib.items():
-                    if k not in ("id", _CSS_USE_ENV_ATTR, _CSS_USE_DATA_ATTR, _CSS_USE_VARS_ATTR, _CSS_USE_ORIG_ATTR):
-                        node.attrib[k] = v
-                if is_opened_use:
-                    node.attrib[_USE_OPENED_ATTR] = ""
-                    for p in ("href", f"{{{_XLINK_NS}}}href", "xlink:href", "width", "height"):
-                        node.attrib.pop(p, None)
-                if soft_vp is not None:
-                    node.attrib[_SOFT_VP_CLIP_ATTR] = soft_vp
-                if tp_tf is not None:
-                    node.attrib[_TEXTPATH_TRANSFORM_ATTR] = tp_tf
-                if tp_pl is not None:
-                    node.attrib[_TEXTPATH_PATH_LENGTH_ATTR] = tp_pl
-                if tp_path is not None:
-                    node.attrib["path"] = tp_path
-                if boxed_wh is not None:
-                    if boxed_wh[0] is not None:
-                        node.attrib["width"] = boxed_wh[0]
-                    if boxed_wh[1] is not None:
-                        node.attrib["height"] = boxed_wh[1]
-                tag = orig_tag
-            else:
-                tag = _strip_ns(node.tag)
-
-            parent_geom = geom_stack[-1]
-            parent_font = font_stack[-1]
-            parent_custom = custom_stack[-1]
-            raw_style = node.attrib.get("style")
-            winners: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
-            candidates: dict[str, list[tuple[tuple[int, int, int, int, int, int], str, bool]]] = {}
-            custom_cands: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]] = {}
-
-            tag_bucket = rules_by_tag.get(tag)
-            buckets = (tag_bucket, universal_rules) if tag_bucket else (universal_rules,)
-            for bucket in buckets:
-                for steps, weight, pre_decls, r_order, scope_chain in bucket:
-                    if scope_chain:
-                        prox = _css_match_scoped_rule(steps, scope_chain, sdom, nid, scache)
-                        if prox is None:
-                            continue
-                        neg_prox = 1_000_000_000 - prox
-                    else:
-                        if not _css_selects_dom(steps, sdom, nid, None, scache):
-                            continue
-                        neg_prox = 0
-                    for dest, norm, tier, l_key, idx, needs_pg, is_custom, is_var in pre_decls:
-                        key = (tier, l_key, weight, neg_prox, r_order, idx)
-                        if is_custom:
-                            custom_cands.setdefault(dest, []).append((key, norm))
-                        else:
-                            val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
-                            if val_use is not None:
-                                candidates.setdefault(dest, []).append((key, val_use, is_var))
-
-            if raw_style is not None:
-                if _strip_ns(node.tag) == "text" and not _is_our_text_style(raw_style):
-                    node.attrib[_FOREIGN_TEXT_STYLE_ATTR] = "1"
-                closed_style = _css_close_open_eof(_strip_css_comments(raw_style))
-                for idx, (prop, val, important) in enumerate(_parse_css_declarations(closed_style)):
-                    pn = _prenormalize_css_rule_decl(prop, val)
-                    if pn is None:
-                        continue
-                    dest, norm, needs_pg, is_custom, is_var = pn
-                    key = (4 if important else 2, idx)
-                    if is_custom:
-                        custom_cands.setdefault(dest, []).append((key, norm))
-                    else:
-                        val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
-                        if val_use is not None:
-                            candidates.setdefault(dest, []).append((key, val_use, is_var))
-                rem = _strip_presentation_from_style(closed_style)
-                if rem or tag == "tspan":
-                    node.attrib["style"] = rem
-                else:
-                    node.attrib.pop("style", None)
-
-            own_resolved: dict[str, str | None] | None = (
-                eval_rolling(custom_cands, parent_custom) if custom_cands else None
-            )
-
-            def my_custom_get(k: str) -> str | None:
-                if own_resolved is not None and k in own_resolved:
-                    return own_resolved[k]
-                return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
-
-            def resolve_std(prop: str, cands: list[tuple]) -> None:
-                won = _css_pick_declared(prop, cands, max_layer_rank, my_custom_get, parent_geom)
-                if won is not None:
-                    winners[won[1]] = (won[0], won[2])
-
-            fs_cands = candidates.pop("font-size", None)
-            if fs_cands is not None:
-                resolve_std("font-size", fs_cands)
-            if "font-size" not in winners and "font-size" in node.attrib:
-                attr_fs = _strip_css_comments(node.attrib["font-size"])
-                if _css_has_var(attr_fs):
-                    attr_fs = _css_close_open_eof(attr_fs)
-                    if _css_validate_var_syntax(attr_fs):
-                        node.attrib["font-size"] = _css_resolve_var_std("font-size", attr_fs, my_custom_get, parent_geom)[1]
-
-            fs_raw = winners["font-size"][1] if "font-size" in winners else node.attrib.get("font-size")
-            if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
-                fs_val = _settle_font_size(fs_raw, parent_font, root_font, root_vw, root_vh)
-                my_font = fs_val if fs_val is not None else parent_font
-            else:
-                my_font = parent_font
-
-            _css_absolutize_own_lengths(own_resolved, prop_defs, my_font, root_font, root_vw, root_vh)
-
-            for dest, cands in candidates.items():
-                resolve_std(dest, cands)
-
-            for attr_k in list(node.attrib.keys()):
-                if attr_k == "d" or attr_k in winners or (attr_k not in _CSS_PRESENTATION_PROPERTIES and attr_k not in _CSS_GEOMETRY_PROPERTIES):
-                    continue
-                attr_v = _strip_css_comments(node.attrib[attr_k])
-                if not _css_has_var(attr_v):
-                    continue
-                attr_v = _css_close_open_eof(attr_v)
-                if not _css_validate_var_syntax(attr_v):
-                    continue
-                out_prop, val = _css_resolve_var_std(attr_k, attr_v, my_custom_get, parent_geom)
-                node.attrib[out_prop] = val
+            src_entry, orig_attrib = orig_snapshots[oid]
+            orig_tag = src_entry["tag"]
+            keep_keys = [_SOFT_VP_CLIP_ATTR, _TEXTPATH_TRANSFORM_ATTR, _TEXTPATH_PATH_LENGTH_ATTR]
+            if orig_tag == "textPath":
+                keep_keys.append("path")
+            if orig_tag in ("symbol", "svg") and _strip_ns(node.tag) == "svg":
+                keep_keys.extend(("width", "height"))
+            preserved = {k: node.attrib[k] for k in keep_keys if k in node.attrib}
+            node.attrib.clear()
+            for k, v in orig_attrib.items():
+                if k != "id":
+                    node.attrib[k] = v
+            if is_opened_use:
+                node.attrib[_USE_OPENED_ATTR] = ""
+                for p in ("href", f"{{{_XLINK_NS}}}href", "xlink:href", "width", "height"):
+                    node.attrib.pop(p, None)
+            node.attrib.update(preserved)
 
             geom_tag = "use" if is_opened_use else _strip_ns(node.tag)
-            my_geom = _css_node_hands_down_geom(node, geom_tag, False, my_font, root_font, root_vw, root_vh)
-            for prop, (_, val) in winners.items():
-                if prop in _CSS_GEOMETRY_PROPERTIES:
-                    my_geom[prop] = _css_handed_down_geom(prop, val, my_font, root_font, root_vw, root_vh)
-                _css_write_prop_attr(node, geom_tag, False, prop, val)
+            my_geom, my_font, my_custom_env, _, _, _, _ = _css_apply_node_style(
+                node, orig_tag, geom_tag, False, sdom, nid, scache,
+                rules_by_tag, universal_rules, True,
+                geom_stack[-1], font_stack[-1], custom_stack[-1],
+                root_font_ref, root_vp_ref,
+                prop_defs, prop_initials, non_inheriting, max_layer_rank, eval_rolling,
+            )
 
-            for prop in ("display", "visibility", "mix-blend-mode"):
-                if prop in node.attrib:
-                    node.attrib[prop] = node.attrib[prop].lower()
-
-            my_custom_env = _css_push_custom_env(parent_custom, own_resolved, non_inheriting)
             if is_opened_use:
                 for ch in reversed(list(node)):
                     queue.append((ch, my_custom_env, my_font, my_geom, sdom[nid]["lang"]))
@@ -12900,12 +12923,27 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
     return True
 
 
+def _clone_et_tree(root: ET.Element) -> ET.Element:
+    """Iterative deep copy of an ElementTree subtree (never hits recursion limit)."""
+    root_copy = ET.Element(root.tag, dict(root.attrib))
+    root_copy.text = root.text
+    root_copy.tail = root.tail
+    stack: list[tuple[ET.Element, ET.Element]] = [(root, root_copy)]
+    while stack:
+        src, dst = stack.pop()
+        for ch in src:
+            ch_copy = ET.Element(ch.tag, dict(ch.attrib))
+            ch_copy.text = ch.text
+            ch_copy.tail = ch.tail
+            dst.append(ch_copy)
+            stack.append((ch, ch_copy))
+    return root_copy
+
+
 def _open_uses(root: ET.Element) -> bool:
     """Open `<use>` elements whose target cannot stay a live reference
     (mirroring Rust `foreign::open_uses`, Row 639). Returns True if any `<use>`
     was expanded."""
-    import copy as _copy
-
     has_use = False
     has_tp = False
     scan = [c for c in root if c.tag != _UNDRAWN_TAG]
@@ -12926,7 +12964,7 @@ def _open_uses(root: ET.Element) -> bool:
     g_tag = f"{ns_prefix}g"
     svg_tag = f"{ns_prefix}svg"
 
-    source = _copy.deepcopy(root)
+    source = _clone_et_tree(root)
     named: dict[str, list] = {}  # id -> [source_node, held_bool]
     masters: list[ET.Element] = []
     parent_of: dict[int, ET.Element] = {}
@@ -15151,7 +15189,9 @@ def svg_to_document(svg: str) -> Document:
         return Document(layers=(Layer(name="Layer", children=()),))
     use_css_ctx = _apply_css_only(root, record_use_vars=True)
     _set_aside_undrawn(root)
-    _flatten_deep_groups(root)
+    _defer_flatten = bool(use_css_ctx and use_css_ctx.get("has_ctx_rules"))
+    if not _defer_flatten:
+        _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
     global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
     global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
@@ -15170,6 +15210,8 @@ def svg_to_document(svg: str) -> Document:
         if use_css_ctx is not None:
             _reapply_css_vars_in_opened_uses(root, use_css_ctx)
         _drop_undrawn(root)
+        if _defer_flatten:
+            _flatten_deep_groups(root)
         _settle_containers(root)
         if _opened_uses:
             _flatten_deep_groups(root)

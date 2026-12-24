@@ -3162,7 +3162,7 @@ fn has_deep_group(root: &XmlNode) -> bool {
 /// 3. Only if a branch still exceeds 64, open remaining containers from depth
 ///    65 downward (carrying `clip-path` onto a lone un-transformed child when
 ///    possible, otherwise flagging the dropped clip/mask/filter in the outcome).
-fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
+pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     if !has_deep_group(root) {
         return FlattenOutcome::default();
     }
@@ -11393,9 +11393,7 @@ fn css_rule_is_context_dependent(rule: &CssRule) -> bool {
                 | CssPseudo::NthChild(_, _, _)
                 | CssPseudo::NthLastChild(_, _, _)
                 | CssPseudo::Has(_)
-                | CssPseudo::Lang(_)
-                | CssPseudo::Scope
-                | CssPseudo::WhereScope => return true,
+                | CssPseudo::Lang(_) => return true,
                 CssPseudo::Not(arms) | CssPseudo::Is(arms) => {
                     for arm in arms.iter() {
                         if arm.len() > 1 {
@@ -11406,7 +11404,51 @@ fn css_rule_is_context_dependent(rule: &CssRule) -> bool {
                         }
                     }
                 }
-                CssPseudo::Root | CssPseudo::Empty | CssPseudo::NeverMatch => {}
+                CssPseudo::Root
+                | CssPseudo::Scope
+                | CssPseudo::WhereScope
+                | CssPseudo::Empty
+                | CssPseudo::NeverMatch => {}
+            }
+        }
+    }
+    false
+}
+
+fn css_rule_has_lang(rule: &CssRule) -> bool {
+    let mut stack: Vec<&CssStep> = rule.steps.iter().collect();
+    for sc in rule.scope_chain.iter() {
+        if let Some(arms) = &sc.start_arms {
+            for arm in arms {
+                stack.extend(arm.iter());
+            }
+        }
+        if let Some(arms) = &sc.end_arms {
+            for arm in arms {
+                stack.extend(arm.iter());
+            }
+        }
+    }
+    while let Some(st) = stack.pop() {
+        for ps in &st.pseudos {
+            match ps {
+                CssPseudo::Lang(_) => return true,
+                CssPseudo::Not(arms) | CssPseudo::Is(arms) => {
+                    for arm in arms.iter() {
+                        stack.extend(arm.iter());
+                    }
+                }
+                CssPseudo::Has(arms) => {
+                    for (_, arm) in arms {
+                        stack.extend(arm.iter());
+                    }
+                }
+                CssPseudo::NthChild(_, _, Some(arms)) | CssPseudo::NthLastChild(_, _, Some(arms)) => {
+                    for arm in arms {
+                        stack.extend(arm.iter());
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -11416,6 +11458,11 @@ fn css_rule_is_context_dependent(rule: &CssRule) -> bool {
 struct CssOrigSnapshot {
     tag: String,
     ns: String,
+    id: Option<String>,
+    classes: Vec<String>,
+    css_attrs: HashMap<(String, String), String>,
+    own_lang: Option<String>,
+    has_non_empty_text: bool,
     attrs: HashMap<String, String>,
 }
 
@@ -11442,7 +11489,7 @@ pub(super) struct CssUseContext {
     root_vh: f64,
     records: Vec<CssUseNodeData>,
     use_envs: Vec<CssUseEnv>,
-    has_ctx_rules: bool,
+    pub(super) has_ctx_rules: bool,
     any_doc_revert_layer: bool,
     rules: Vec<CssRule>,
     layer_ranks: Vec<usize>,
@@ -11871,6 +11918,7 @@ struct PreCssRule<'a> {
     decls: Vec<PreCssDecl>,
     order: usize,
     scope_chain: &'a std::rc::Rc<Vec<CssScope>>,
+    is_ctx: bool,
 }
 
 fn prenormalize_css_rule_decl(prop: &str, value: &str) -> Option<(String, String, bool, bool, bool)> {
@@ -11922,6 +11970,7 @@ fn apply_css_node(
     use_envs: &mut Vec<CssUseEnv>,
     match_tag_override: Option<&str>,
     geom_tag_override: Option<&str>,
+    mut ctx_matches_out: Option<&mut Vec<(usize, usize)>>,
 ) -> (HashMap<String, String>, f64, Option<std::rc::Rc<CustomEnv>>) {
     node.attrs.remove(CSS_USE_DATA_ATTR);
     node.attrs.remove(CSS_USE_ENV_ATTR);
@@ -11985,6 +12034,11 @@ fn apply_css_node(
                     }
                     0
                 };
+                if rule.is_ctx
+                    && let Some(out) = ctx_matches_out.as_deref_mut()
+                {
+                    out.push((rule.order, neg_prox));
+                }
                 for d in &rule.decls {
                     let key = (d.tier, d.l_key, rule.weight, neg_prox, rule.order, d.idx);
                     if d.is_custom {
@@ -12270,17 +12324,27 @@ fn strip_css_use_env_attrs(root: &mut XmlNode) {
     }
 }
 
+struct PreRulesBundle<'a> {
+    rules_by_tag: HashMap<&'a str, Vec<PreCssRule<'a>>>,
+    universal_rules: Vec<PreCssRule<'a>>,
+    has_active_rules: bool,
+    any_doc_revert_layer: bool,
+    has_ctx_any: bool,
+    ctx_disp_orders: std::collections::HashSet<usize>,
+    has_lang_ctx: bool,
+}
+
 fn build_pre_rules<'a>(
     rules: &'a [CssRule],
     layer_ranks: &[usize],
     max_layer_rank: usize,
-) -> (HashMap<&'a str, Vec<PreCssRule<'a>>>, Vec<PreCssRule<'a>>, bool, bool, std::collections::HashSet<&'a str>, bool, bool) {
+) -> PreRulesBundle<'a> {
     let mut any_doc_revert_layer = false;
     let mut rules_by_tag: HashMap<&'a str, Vec<PreCssRule<'a>>> = HashMap::new();
     let mut universal_rules: Vec<PreCssRule<'a>> = Vec::new();
-    let mut ctx_tags: std::collections::HashSet<&'a str> = std::collections::HashSet::new();
-    let mut has_ctx_universal = false;
-    let mut ctx_has_display = false;
+    let mut has_ctx_any = false;
+    let mut ctx_disp_orders: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut has_lang_ctx = false;
     let mut has_active_rules = false;
     for rule in rules {
         let l_rank = layer_ranks[rule.layer_id];
@@ -12310,29 +12374,176 @@ fn build_pre_rules<'a>(
         }
         has_active_rules = true;
         let is_ctx = css_rule_is_context_dependent(rule);
-        let decl_has_display = is_ctx && pre_decls.iter().any(|d| d.prop == "display");
+        if is_ctx {
+            has_ctx_any = true;
+            if pre_decls.iter().any(|d| d.prop == "display") {
+                ctx_disp_orders.insert(rule.order);
+            }
+            if !has_lang_ctx && css_rule_has_lang(rule) {
+                has_lang_ctx = true;
+            }
+        }
         let entry = PreCssRule {
             steps: &rule.steps,
             weight: rule.weight,
             decls: pre_decls,
             order: rule.order,
             scope_chain: &rule.scope_chain,
+            is_ctx,
         };
         if let Some(last_tag) = rule.steps.last().and_then(|s| s.tag.as_deref()) {
             rules_by_tag.entry(last_tag).or_default().push(entry);
-            if is_ctx {
-                ctx_tags.insert(last_tag);
-                if decl_has_display { ctx_has_display = true; }
-            }
         } else {
             universal_rules.push(entry);
-            if is_ctx {
-                has_ctx_universal = true;
-                if decl_has_display { ctx_has_display = true; }
+        }
+    }
+    PreRulesBundle {
+        rules_by_tag,
+        universal_rules,
+        has_active_rules,
+        any_doc_revert_layer,
+        has_ctx_any,
+        ctx_disp_orders,
+        has_lang_ctx,
+    }
+}
+
+fn use_node_href_id(node: &XmlNode) -> Option<String> {
+    let raw = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
+    link_fragment_id(raw)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_differing_use_targets(
+    dom: &[CssNode],
+    target_nids: &HashMap<String, usize>,
+    use_target_langs: &HashMap<String, Vec<Option<String>>>,
+    rules_by_tag: &HashMap<&str, Vec<PreCssRule<'_>>>,
+    universal_rules: &[PreCssRule<'_>],
+    ctx_disp_orders: &std::collections::HashSet<usize>,
+    light_ctx_matches: &[Vec<(usize, usize)>],
+    has_lang_ctx: bool,
+) -> HashMap<usize, u8> {
+    let mut marks: HashMap<usize, u8> = HashMap::new();
+    let mut budget: isize = (2 * dom.len()).max(64) as isize;
+    let ctx_has_display = !ctx_disp_orders.is_empty();
+    for (tid, &t_nid) in target_nids {
+        if has_lang_ctx {
+            let parent_lang = dom[t_nid].parent.and_then(|p| dom[p].lang.as_deref());
+            if use_target_langs.get(tid).is_some_and(|ls| ls.iter().any(|ul| ul.as_deref() != parent_lang)) {
+                marks.insert(t_nid, if ctx_has_display { 2 } else { 1 });
+                continue;
+            }
+        }
+        let mut sub_orig: Vec<usize> = Vec::new();
+        let mut mini_dom: Vec<CssNode> = Vec::new();
+        let mut st: Vec<(usize, Option<usize>)> = vec![(t_nid, None)];
+        let mut over_budget = false;
+        while let Some((orig_nid, mini_parent)) = st.pop() {
+            budget -= 1;
+            if budget < 0 {
+                over_budget = true;
+                break;
+            }
+            let src = &dom[orig_nid];
+            let s_nid = mini_dom.len();
+            sub_orig.push(orig_nid);
+            if let Some(mp) = mini_parent {
+                mini_dom[mp].children.push(s_nid);
+                mini_dom.push(CssNode {
+                    tag: src.tag.clone(),
+                    ns: src.ns.clone(),
+                    id: src.id.clone(),
+                    classes: src.classes.clone(),
+                    attrs: src.attrs.clone(),
+                    parent: Some(mp),
+                    children: Vec::new(),
+                    child_index: src.child_index,
+                    type_index: src.type_index,
+                    type_count: src.type_count,
+                    has_non_empty_text: src.has_non_empty_text,
+                    lang: src.lang.clone(),
+                    is_shadow: true,
+                });
+            } else {
+                mini_dom.push(CssNode {
+                    tag: src.tag.clone(),
+                    ns: src.ns.clone(),
+                    id: src.id.clone(),
+                    classes: src.classes.clone(),
+                    attrs: src.attrs.clone(),
+                    parent: None,
+                    children: Vec::new(),
+                    child_index: 0,
+                    type_index: 0,
+                    type_count: 1,
+                    has_non_empty_text: src.has_non_empty_text,
+                    lang: src.lang.clone(),
+                    is_shadow: true,
+                });
+            }
+            for &ch_nid in src.children.iter().rev() {
+                st.push((ch_nid, Some(s_nid)));
+            }
+        }
+        if over_budget {
+            marks.insert(t_nid, if ctx_has_display { 2 } else { 1 });
+            continue;
+        }
+        let mut mini_cache = CssMatchCache::default();
+        for (s_nid, &orig_nid) in sub_orig.iter().enumerate() {
+            let tag = mini_dom[s_nid].tag.as_str();
+            let tag_slice: &[PreCssRule<'_>] = rules_by_tag.get(tag).map_or(&[], Vec::as_slice);
+            let mut shadow_m: Vec<(usize, usize)> = Vec::new();
+            for bucket in [tag_slice, universal_rules] {
+                for rule in bucket {
+                    if !rule.is_ctx {
+                        continue;
+                    }
+                    if !rule.scope_chain.is_empty() {
+                        let Some(prox) = css_match_scoped_rule(rule.steps, rule.scope_chain, &mini_dom, s_nid, &mut mini_cache) else {
+                            continue;
+                        };
+                        shadow_m.push((rule.order, 1_000_000_000usize.saturating_sub(prox)));
+                    } else if css_selects_dom(rule.steps, &mini_dom, s_nid, None, &mut mini_cache, None) {
+                        shadow_m.push((rule.order, 0));
+                    }
+                }
+            }
+            let light_m = &light_ctx_matches[orig_nid];
+            if shadow_m != *light_m {
+                let mut flag = 1u8;
+                if s_nid == 0 && !ctx_disp_orders.is_empty() {
+                    let shadow_set: std::collections::HashSet<(usize, usize)> = shadow_m.iter().copied().collect();
+                    let light_set: std::collections::HashSet<(usize, usize)> = light_m.iter().copied().collect();
+                    if shadow_set.symmetric_difference(&light_set).any(|(r, _)| ctx_disp_orders.contains(r)) {
+                        flag = 2;
+                    }
+                }
+                marks.insert(t_nid, flag);
+                break;
             }
         }
     }
-    (rules_by_tag, universal_rules, has_active_rules, any_doc_revert_layer, ctx_tags, has_ctx_universal, ctx_has_display)
+    marks
+}
+
+fn apply_use_vars_marks(root: &mut XmlNode, marks: &HashMap<usize, u8>) {
+    let mut stack: Vec<&mut XmlNode> = vec![root];
+    let mut nid = 0usize;
+    while let Some(node) = stack.pop() {
+        if let Some(&flag) = marks.get(&nid) {
+            if flag == 2 {
+                node.attrs.insert(CSS_USE_VARS_ATTR.to_string(), "d".to_string());
+            } else {
+                node.attrs.entry(CSS_USE_VARS_ATTR.to_string()).or_insert_with(|| "1".to_string());
+            }
+        }
+        nid += 1;
+        for ch in node.children.iter_mut().rev() {
+            stack.push(ch);
+        }
+    }
 }
 
 fn apply_css(
@@ -12347,27 +12558,26 @@ fn apply_css(
         Exit,
     }
 
-    let has_use = if record_use_vars {
-        let mut found = false;
+    let mut has_use = false;
+    let mut used_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if record_use_vars {
         let mut scan: Vec<&XmlNode> = vec![root];
         while let Some(n) = scan.pop() {
             if strip_ns(&n.tag) == "use" {
-                found = true;
-                break;
+                has_use = true;
+                if let Some(tid) = use_node_href_id(n) {
+                    used_ids.insert(tid);
+                }
             }
             scan.extend(n.children.iter());
         }
-        found
-    } else {
-        false
-    };
+    }
 
     let props = PropLookup::new(&prop_defs);
     let max_layer_rank = layer_ranks.first().copied().unwrap_or(0);
-    let (rules_by_tag, universal_rules, has_active_rules, any_doc_revert_layer, ctx_tags, has_ctx_universal, ctx_has_display) =
-        build_pre_rules(&rules, &layer_ranks, max_layer_rank);
-    let has_ctx_rules = has_use && (!ctx_tags.is_empty() || has_ctx_universal);
-    let dom = if has_active_rules { build_css_dom(root) } else { Vec::new() };
+    let pre = build_pre_rules(&rules, &layer_ranks, max_layer_rank);
+    let has_ctx_rules = !used_ids.is_empty() && pre.has_ctx_any;
+    let dom = if pre.has_active_rules { build_css_dom(root) } else { Vec::new() };
     let mut css_cache = CssMatchCache::default();
     let mut dom_cursor = 0usize;
     let (mut root_vw, mut root_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
@@ -12380,6 +12590,9 @@ fn apply_css(
     let mut use_records: Vec<CssUseNodeData> = Vec::new();
     let mut use_envs: Vec<CssUseEnv> = Vec::new();
     let mut orig_snapshots: Vec<CssOrigSnapshot> = Vec::new();
+    let mut light_ctx_matches: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut target_nids: HashMap<String, usize> = HashMap::new();
+    let mut use_target_langs: HashMap<String, Vec<Option<String>>> = HashMap::new();
 
     let owned = std::mem::replace(
         root,
@@ -12398,29 +12611,48 @@ fn apply_css(
                 }
                 node.attrs.remove(CSS_USE_ORIG_ATTR);
                 let orig_oid = if has_ctx_rules && !outermost {
-                    let (snap_tag, snap_ns) = dom.get(nid)
-                        .map(|d| (d.tag.clone(), d.ns.clone()))
-                        .unwrap_or_else(|| (strip_ns(&node.tag).to_string(), String::new()));
+                    let d = &dom[nid];
+                    let own_lang = d.attrs
+                        .get(&("http://www.w3.org/XML/1998/namespace".to_string(), "lang".to_string()))
+                        .or_else(|| d.attrs.get(&(String::new(), "lang".to_string())))
+                        .cloned();
                     let oid = orig_snapshots.len();
                     orig_snapshots.push(CssOrigSnapshot {
-                        tag: snap_tag,
-                        ns: snap_ns,
+                        tag: d.tag.clone(),
+                        ns: d.ns.clone(),
+                        id: d.id.clone(),
+                        classes: d.classes.clone(),
+                        css_attrs: d.attrs.clone(),
+                        own_lang,
+                        has_non_empty_text: d.has_non_empty_text,
                         attrs: node.attrs.clone(),
                     });
+                    if let Some(el_id) = d.id.as_ref()
+                        && used_ids.contains(el_id)
+                    {
+                        target_nids.entry(el_id.clone()).or_insert(nid);
+                    }
                     Some(oid)
                 } else {
                     None
                 };
+                if has_ctx_rules && pre.has_lang_ctx && strip_ns(&node.tag) == "use"
+                    && let Some(tid) = use_node_href_id(&node)
+                {
+                    let ul = dom.get(nid).and_then(|d| d.lang.clone());
+                    use_target_langs.entry(tid).or_default().push(ul);
+                }
                 let parent_geom = geom_stack.last().unwrap_or(&empty_geom);
                 let parent_font = font_stack.last().copied().unwrap_or(16.0);
                 let parent_custom = custom_stack.last().unwrap_or(&empty_custom);
+                let mut ctx_m: Vec<(usize, usize)> = Vec::new();
                 let (my_geom, my_font, my_custom) = apply_css_node(
                     &mut node,
-                    &rules_by_tag,
-                    &universal_rules,
-                    has_active_rules,
+                    &pre.rules_by_tag,
+                    &pre.universal_rules,
+                    pre.has_active_rules,
                     max_layer_rank,
-                    any_doc_revert_layer,
+                    pre.any_doc_revert_layer,
                     &props,
                     &dom,
                     nid,
@@ -12437,17 +12669,13 @@ fn apply_css(
                     &mut use_envs,
                     None,
                     None,
+                    if has_ctx_rules { Some(&mut ctx_m) } else { None },
                 );
+                if has_ctx_rules {
+                    light_ctx_matches.push(ctx_m);
+                }
                 if let Some(oid) = orig_oid {
                     node.attrs.insert(CSS_USE_ORIG_ATTR.to_string(), oid.to_string());
-                    let tag = strip_ns(&node.tag);
-                    if has_ctx_universal || ctx_tags.contains(tag) {
-                        if ctx_has_display {
-                            node.attrs.insert(CSS_USE_VARS_ATTR.to_string(), "d".to_string());
-                        } else {
-                            node.attrs.entry(CSS_USE_VARS_ATTR.to_string()).or_insert_with(|| "1".to_string());
-                        }
-                    }
                 }
                 geom_stack.push(my_geom);
                 font_stack.push(my_font);
@@ -12474,9 +12702,24 @@ fn apply_css(
         }
     }
 
-    drop(rules_by_tag);
-    drop(universal_rules);
-    drop(ctx_tags);
+    if has_ctx_rules && !target_nids.is_empty() {
+        let marks = compute_differing_use_targets(
+            &dom,
+            &target_nids,
+            &use_target_langs,
+            &pre.rules_by_tag,
+            &pre.universal_rules,
+            &pre.ctx_disp_orders,
+            &light_ctx_matches,
+            pre.has_lang_ctx,
+        );
+        if !marks.is_empty() {
+            apply_use_vars_marks(root, &marks);
+        }
+    }
+
+    let any_doc_revert_layer = pre.any_doc_revert_layer;
+    drop(pre);
     drop(props);
     if has_use && (!use_records.is_empty() || has_ctx_rules) {
         Some(CssUseContext {
@@ -12507,67 +12750,26 @@ fn build_shadow_css_dom(
     init_lang: Option<&str>,
 ) -> Vec<CssNode> {
     let mut dom: Vec<CssNode> = Vec::new();
-    let mut stack: Vec<(&XmlNode, Option<usize>, XmlNsMap, Option<String>)> =
-        vec![(shadow_root, None, XmlNsMap::default(), init_lang.map(str::to_string))];
-    while let Some((node, parent_id, above, inh_lang)) = stack.pop() {
-        let ns_map = xml_ns_inside(node, &above);
+    let mut stack: Vec<(&XmlNode, Option<usize>, Option<String>)> =
+        vec![(shadow_root, None, init_lang.map(str::to_string))];
+    while let Some((node, parent_id, inh_lang)) = stack.pop() {
         let snap = node.attrs.get(CSS_USE_ORIG_ATTR)
             .and_then(|s| s.parse::<usize>().ok())
             .and_then(|oid| orig_snapshots.get(oid));
-        let (ns, local, src_attrs): (String, String, &HashMap<String, String>) = if let Some(sp) = snap {
-            (sp.ns.clone(), sp.tag.clone(), &sp.attrs)
+        let (local, ns, id, classes, attrs, own_lang, has_text) = if let Some(sp) = snap {
+            (
+                sp.tag.clone(),
+                sp.ns.clone(),
+                sp.id.clone(),
+                sp.classes.clone(),
+                sp.css_attrs.clone(),
+                sp.own_lang.clone(),
+                sp.has_non_empty_text,
+            )
         } else {
-            let (n, l) = if let Some(rest) = node.tag.strip_prefix('{')
-                && let Some(end_ns) = rest.find('}')
-            {
-                (rest[..end_ns].to_string(), rest[end_ns + 1..].to_string())
-            } else {
-                let loc = node.tag.split_once(':').map_or(node.tag.as_str(), |(_, l)| l);
-                (xml_ns_of(&node.tag, &ns_map).unwrap_or_default().to_string(), loc.to_string())
-            };
-            (n, l, &node.attrs)
+            let loc = strip_ns(&node.tag).to_string();
+            (loc, String::new(), None, Vec::new(), HashMap::new(), None, !node.text.is_empty())
         };
-        let mut attrs: HashMap<(String, String), String> = HashMap::new();
-        let mut own_lang: Option<String> = None;
-        for (k, v) in src_attrs {
-            if k == "xmlns" || k.starts_with("xmlns:")
-                || matches!(k.as_str(), CSS_USE_DATA_ATTR | CSS_USE_ENV_ATTR | CSS_USE_VARS_ATTR | CSS_USE_ORIG_ATTR)
-            {
-                continue;
-            }
-            if let Some(rest) = k.strip_prefix('{')
-                && let Some(end_k) = rest.find('}')
-            {
-                let a_ns = rest[..end_k].to_string();
-                let a_loc = rest[end_k + 1..].to_string();
-                if a_ns == "http://www.w3.org/XML/1998/namespace" && a_loc == "lang" {
-                    own_lang = Some(v.clone());
-                }
-                attrs.insert((a_ns, a_loc), v.clone());
-            } else if let Some(colon) = k.find(':') {
-                let pfx = &k[..colon];
-                let a_loc = k[colon + 1..].to_string();
-                let a_ns = if pfx == "xml" {
-                    "http://www.w3.org/XML/1998/namespace".to_string()
-                } else {
-                    ns_map.get(pfx).cloned().unwrap_or_default()
-                };
-                if a_ns == "http://www.w3.org/XML/1998/namespace" && a_loc == "lang" {
-                    own_lang = Some(v.clone());
-                }
-                attrs.insert((a_ns, a_loc), v.clone());
-            } else {
-                if k == "lang" && own_lang.is_none() {
-                    own_lang = Some(v.clone());
-                }
-                attrs.insert((String::new(), k.clone()), v.clone());
-            }
-        }
-        let id = attrs.get(&(String::new(), "id".to_string())).cloned();
-        let classes = attrs
-            .get(&(String::new(), "class".to_string()))
-            .map(|c| c.split(is_svg_ws_char).filter(|s| !s.is_empty()).map(String::from).collect())
-            .unwrap_or_default();
         let lang = own_lang.or(inh_lang);
         let is_nested_use = node.attrs.contains_key(foreign::OPENED);
         let nid = dom.len();
@@ -12589,13 +12791,13 @@ fn build_shadow_css_dom(
             child_index,
             type_index: 0,
             type_count: 1,
-            has_non_empty_text: !is_nested_use && !node.text.is_empty(),
+            has_non_empty_text: has_text,
             lang: lang.clone(),
             is_shadow: true,
         });
         if !is_nested_use {
             for ch in node.children.iter().rev() {
-                stack.push((ch, Some(nid), std::rc::Rc::clone(&ns_map), lang.clone()));
+                stack.push((ch, Some(nid), lang.clone()));
             }
         }
     }
@@ -12723,6 +12925,7 @@ fn reapply_shadow_root(
                     &mut dummy_envs,
                     Some(&orig_tag),
                     Some(&geom_tag),
+                    None,
                 );
                 if is_opened_use {
                     let next_lang = sdom.get(nid).and_then(|d| d.lang.as_deref());
@@ -12772,8 +12975,7 @@ fn reapply_shadow_root(
 pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseContext) {
     let props = PropLookup::new(&ctx.prop_defs);
     if ctx.has_ctx_rules {
-        let (rules_by_tag, universal_rules, has_active_rules, ..) =
-            build_pre_rules(&ctx.rules, &ctx.layer_ranks, ctx.max_layer_rank);
+        let pre = build_pre_rules(&ctx.rules, &ctx.layer_ranks, ctx.max_layer_rank);
         let mut scan: Vec<&mut XmlNode> = vec![root];
         while let Some(node) = scan.pop() {
             let env_id = node.attrs.remove(CSS_USE_ENV_ATTR).and_then(|s| s.parse::<usize>().ok());
@@ -12787,7 +12989,7 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                 for ch in &mut node.children {
                     reapply_shadow_root(
                         ch, &ue.custom, ue.font, &ue.geom, ue.lang.as_deref(),
-                        &rules_by_tag, &universal_rules, has_active_rules, &props, ctx,
+                        &pre.rules_by_tag, &pre.universal_rules, pre.has_active_rules, &props, ctx,
                     );
                 }
             } else {
@@ -13051,7 +13253,10 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let use_css_ctx = apply_css_only(&mut root, true);
     let old_jas = is_old_jas_svg(&root);
     set_aside_undrawn(&mut root);
-    flatten_deep_groups(&mut root);
+    let defer_flatten = use_css_ctx.as_ref().is_some_and(|c| c.has_ctx_rules);
+    if !defer_flatten {
+        flatten_deep_groups(&mut root);
+    }
     let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
@@ -18766,7 +18971,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/live_uses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid live_uses.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 104);
+        assert!(cases.len() >= 108);
         each_twin(cases);
         // Two sides that both lost their copy are alike: the name says where one lives.
         for c in cases {
@@ -18962,7 +19167,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 259);
+        assert!(cases.len() >= 272);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

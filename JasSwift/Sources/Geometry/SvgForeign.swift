@@ -1468,6 +1468,9 @@ func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext
         reapplyCssVarsInOpenedUses(root, ctx)
     }
     for child in elements(root) where child.tag == undrawnTag { child.detach() }
+    if useCssCtx?.hasCtxRules == true {
+        flattenDeepGroups(root)
+    }
     settleGradientHrefs(root)
     settleNode(root, here, root: true)
 }

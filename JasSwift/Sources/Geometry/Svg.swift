@@ -4836,7 +4836,7 @@ private func hasDeepGroup(_ root: XMLElement) -> Bool {
 /// deeper than 64 levels (rows 615, 617, 618). Mirrors Rust `flatten_deep_groups`
 /// and Python `_flatten_deep_groups`.
 @discardableResult
-private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
+internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     guard hasDeepGroup(root) else { return FlattenOutcome() }
 
     enum RawChild {
@@ -5359,7 +5359,10 @@ public func svgToDocument(_ svg: String) -> Document {
     let useCssCtx = applyCssOnly(root, recordUseVars: true)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
     setAsideUndrawn(root)
-    flattenDeepGroups(root)
+    let deferFlatten = useCssCtx?.hasCtxRules ?? false
+    if !deferFlatten {
+        flattenDeepGroups(root)
+    }
     let unit = rootUserUnitPt(root)
     SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
@@ -10037,14 +10040,43 @@ private func cssRuleIsContextDependent(_ rule: CssRule) -> Bool {
                  .firstOfType, .lastOfType, .onlyOfType,
                  .nthOfType, .nthLastOfType,
                  .nthChild, .nthLastChild,
-                 .has, .lang, .scope, .whereScope:
+                 .has, .lang:
                 return true
             case .not(let box), .isAny(let box):
                 for arm in box.arms {
                     if arm.count > 1 { return true }
                     if let s0 = arm.first { stack.append(s0) }
                 }
-            case .root, .empty, .neverMatch:
+            case .root, .scope, .whereScope, .empty, .neverMatch:
+                break
+            }
+        }
+    }
+    return false
+}
+
+private func cssRuleHasLang(_ rule: CssRule) -> Bool {
+    var stack: [CssStep] = rule.steps
+    for sc in rule.scopeChain.scopes {
+        if let arms = sc.startArms {
+            for arm in arms { stack.append(contentsOf: arm) }
+        }
+        if let arms = sc.endArms {
+            for arm in arms { stack.append(contentsOf: arm) }
+        }
+    }
+    while let st = stack.popLast() {
+        for ps in st.pseudos {
+            switch ps {
+            case .lang:
+                return true
+            case .not(let box), .isAny(let box):
+                for arm in box.arms { stack.append(contentsOf: arm) }
+            case .has(_, let arms):
+                for (_, arm) in arms { stack.append(contentsOf: arm) }
+            case .nthChild(_, _, _, let arms?), .nthLastChild(_, _, _, let arms?):
+                for arm in arms { stack.append(contentsOf: arm) }
+            default:
                 break
             }
         }
@@ -10055,6 +10087,11 @@ private func cssRuleIsContextDependent(_ rule: CssRule) -> Bool {
 fileprivate struct CssOrigSnapshot {
     let tag: String
     let ns: String
+    let id: String?
+    let classes: Set<CssWord>
+    let cssAttrs: [CssAttrKey: String]
+    let ownLang: String?
+    let hasNonEmptyText: Bool
     let attrs: [(String, String)]
 }
 
@@ -10083,7 +10120,7 @@ final class CssUseContext {
     fileprivate let rootVh: Double
     fileprivate let records: [CssUseNodeData]
     fileprivate let useEnvs: [CssUseEnv]
-    fileprivate let hasCtxRules: Bool
+    internal let hasCtxRules: Bool
     fileprivate let anyDocRevertLayer: Bool
     fileprivate let rules: [CssRule]
     fileprivate let layerRanks: [Int]
@@ -10495,6 +10532,7 @@ private struct PreCssRule {
     let decls: [PreCssDecl]
     let order: Int
     let scopeChain: CssScopeChainBox
+    let isCtx: Bool
 }
 
 private func prenormalizeRuleDecl(_ prop: String, _ value: String) -> (String, String, Bool, Bool, Bool)? {
@@ -10521,25 +10559,27 @@ private func prenormalizeRuleDecl(_ prop: String, _ value: String) -> (String, S
     return (dest, n, false, false, false)
 }
 
+private struct PreRulesBundle {
+    let rulesByTag: [CssWord: [PreCssRule]]
+    let universalRules: [PreCssRule]
+    let hasActiveRules: Bool
+    let anyDocRevertLayer: Bool
+    let hasCtxAny: Bool
+    let ctxDispOrders: Set<Int>
+    let hasLangCtx: Bool
+}
+
 private func buildPreRules(
     _ rules: [CssRule],
     _ layerRanks: [Int],
     _ maxLayerRank: Int
-) -> (
-    rulesByTag: [CssWord: [PreCssRule]],
-    universalRules: [PreCssRule],
-    hasActiveRules: Bool,
-    anyDocRevertLayer: Bool,
-    ctxTags: Set<CssWord>,
-    hasCtxUniversal: Bool,
-    ctxHasDisplay: Bool
-) {
+) -> PreRulesBundle {
     var anyDocRevertLayer = false
     var rulesByTag: [CssWord: [PreCssRule]] = [:]
     var universalRules: [PreCssRule] = []
-    var ctxTags: Set<CssWord> = []
-    var hasCtxUniversal = false
-    var ctxHasDisplay = false
+    var hasCtxAny = false
+    var ctxDispOrders: Set<Int> = []
+    var hasLangCtx = false
     var hasActiveRules = false
     for rule in rules {
         let lRank = layerRanks[rule.layerId]
@@ -10561,24 +10601,32 @@ private func buildPreRules(
         if preDecls.isEmpty { continue }
         hasActiveRules = true
         let isCtx = cssRuleIsContextDependent(rule)
-        let declHasDisplay = isCtx && preDecls.contains { cssSame($0.prop, "display") }
-        let entry = PreCssRule(steps: rule.steps, weight: rule.weight, decls: preDecls, order: rule.order, scopeChain: rule.scopeChain)
+        if isCtx {
+            hasCtxAny = true
+            if preDecls.contains(where: { cssSame($0.prop, "display") }) {
+                ctxDispOrders.insert(rule.order)
+            }
+            if !hasLangCtx && cssRuleHasLang(rule) {
+                hasLangCtx = true
+            }
+        }
+        let entry = PreCssRule(steps: rule.steps, weight: rule.weight, decls: preDecls, order: rule.order, scopeChain: rule.scopeChain, isCtx: isCtx)
         if let lastTag = rule.steps.last?.tag {
             let cw = CssWord(text: lastTag)
             rulesByTag[cw, default: []].append(entry)
-            if isCtx {
-                ctxTags.insert(cw)
-                if declHasDisplay { ctxHasDisplay = true }
-            }
         } else {
             universalRules.append(entry)
-            if isCtx {
-                hasCtxUniversal = true
-                if declHasDisplay { ctxHasDisplay = true }
-            }
         }
     }
-    return (rulesByTag, universalRules, hasActiveRules, anyDocRevertLayer, ctxTags, hasCtxUniversal, ctxHasDisplay)
+    return PreRulesBundle(
+        rulesByTag: rulesByTag,
+        universalRules: universalRules,
+        hasActiveRules: hasActiveRules,
+        anyDocRevertLayer: anyDocRevertLayer,
+        hasCtxAny: hasCtxAny,
+        ctxDispOrders: ctxDispOrders,
+        hasLangCtx: hasLangCtx
+    )
 }
 
 private func applyCssNode(
@@ -10606,7 +10654,8 @@ private func applyCssNode(
     useEnvs: inout [CssUseEnv],
     useEnvNodes: inout [XMLElement],
     matchTagOverride: String? = nil,
-    geomTagOverride: String? = nil
+    geomTagOverride: String? = nil,
+    ctxMatchesOut: UnsafeMutablePointer<[(Int, Int)]>? = nil
 ) -> ([String: String], Double, CssCustomEnv?) {
     node.removeAttribute(forName: cssUseDataAttr)
     node.removeAttribute(forName: cssUseEnvAttr)
@@ -10682,6 +10731,9 @@ private func applyCssNode(
                 } else {
                     if !cssSelectsDom(rule.steps, dom, nid, nil, cssCache, nil) { continue }
                     negProx = 0
+                }
+                if rule.isCtx, let out = ctxMatchesOut {
+                    out.pointee.append((rule.order, negProx))
                 }
                 for d in rule.decls {
                     let key: CssKey = (d.tier, d.lKey, rule.weight, negProx, rule.order, d.idx)
@@ -10884,6 +10936,128 @@ private func applyCssNode(
     return (myGeom, myFont, myCustom)
 }
 
+private func useNodeHrefId(_ node: XMLElement) -> String? {
+    guard let raw = node.said("href") ?? node.said("xlink:href") else { return nil }
+    return linkFragmentId(raw)
+}
+
+private func cssOptSame(_ a: String?, _ b: String?) -> Bool {
+    switch (a, b) {
+    case (nil, nil): return true
+    case (let x?, let y?): return cssSame(x, y)
+    default: return false
+    }
+}
+
+private struct CssOrderProx: Hashable {
+    let order: Int
+    let negProx: Int
+}
+
+private func markDifferingUseTargets(
+    dom: [CssNode],
+    domXmlNodes: [XMLElement],
+    targetNids: [CssWord: Int],
+    useTargetLangs: [CssWord: [String?]],
+    rulesByTag: [CssWord: [PreCssRule]],
+    universalRules: [PreCssRule],
+    ctxDispOrders: Set<Int>,
+    lightCtxMatches: [[(Int, Int)]],
+    hasLangCtx: Bool
+) {
+    var budget = max(2 * dom.count, 64)
+    let ctxHasDisplay = !ctxDispOrders.isEmpty
+    for (tid, tNid) in targetNids {
+        let tNode = domXmlNodes[tNid]
+        if hasLangCtx {
+            let parentLang = dom[tNid].parent.flatMap { dom[$0].lang }
+            if let langs = useTargetLangs[tid], langs.contains(where: { !cssOptSame($0, parentLang) }) {
+                if ctxHasDisplay {
+                    tNode.say(cssUseVarsAttr, "d")
+                } else if tNode.said(cssUseVarsAttr) == nil {
+                    tNode.say(cssUseVarsAttr, "1")
+                }
+                continue
+            }
+        }
+        var subOrig: [Int] = []
+        var miniDom: [CssNode] = []
+        var st: [(Int, Int?)] = [(tNid, nil)]
+        var overBudget = false
+        while let (origNid, miniParent) = st.popLast() {
+            budget -= 1
+            if budget < 0 {
+                overBudget = true
+                break
+            }
+            let src = dom[origNid]
+            let sNid = miniDom.count
+            subOrig.append(origNid)
+            if let mp = miniParent {
+                miniDom[mp].children.append(sNid)
+                let copy = CssNode(
+                    tag: src.tag, ns: src.ns, id: src.id, classes: src.classes, attrs: src.attrs,
+                    parent: mp, childIndex: src.childIndex, hasNonEmptyText: src.hasNonEmptyText,
+                    lang: src.lang, isShadow: true
+                )
+                copy.typeIndex = src.typeIndex
+                copy.typeCount = src.typeCount
+                miniDom.append(copy)
+            } else {
+                miniDom.append(CssNode(
+                    tag: src.tag, ns: src.ns, id: src.id, classes: src.classes, attrs: src.attrs,
+                    parent: nil, childIndex: 0, hasNonEmptyText: src.hasNonEmptyText,
+                    lang: src.lang, isShadow: true
+                ))
+            }
+            for chNid in src.children.reversed() {
+                st.append((chNid, sNid))
+            }
+        }
+        if overBudget {
+            if ctxHasDisplay {
+                tNode.say(cssUseVarsAttr, "d")
+            } else if tNode.said(cssUseVarsAttr) == nil {
+                tNode.say(cssUseVarsAttr, "1")
+            }
+            continue
+        }
+        let miniCache = CssMatchCache()
+        for (sNid, origNid) in subOrig.enumerated() {
+            let tagBucket = rulesByTag[CssWord(text: miniDom[sNid].tag)] ?? []
+            var shadowM: [(Int, Int)] = []
+            for bucket in [tagBucket, universalRules] {
+                for rule in bucket {
+                    if !rule.isCtx { continue }
+                    if !rule.scopeChain.scopes.isEmpty {
+                        guard let prox = cssMatchScopedRule(rule.steps, rule.scopeChain, miniDom, sNid, miniCache) else { continue }
+                        shadowM.append((rule.order, max(0, 1_000_000_000 - prox)))
+                    } else if cssSelectsDom(rule.steps, miniDom, sNid, nil, miniCache) {
+                        shadowM.append((rule.order, 0))
+                    }
+                }
+            }
+            let lightM = lightCtxMatches[origNid]
+            let same = shadowM.count == lightM.count
+                && zip(shadowM, lightM).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
+            if !same {
+                if sNid == 0 && !ctxDispOrders.isEmpty {
+                    let sSet = Set(shadowM.map { CssOrderProx(order: $0.0, negProx: $0.1) })
+                    let lSet = Set(lightM.map { CssOrderProx(order: $0.0, negProx: $0.1) })
+                    if sSet.symmetricDifference(lSet).contains(where: { ctxDispOrders.contains($0.order) }) {
+                        tNode.say(cssUseVarsAttr, "d")
+                        break
+                    }
+                }
+                if tNode.said(cssUseVarsAttr) == nil {
+                    tNode.say(cssUseVarsAttr, "1")
+                }
+                break
+            }
+        }
+    }
+}
+
 private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int], _ propDefs: [CssWord: CssPropertyDef],
                       recordUseVars: Bool = false) -> CssUseContext? {
     enum Step {
@@ -10898,12 +11072,15 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
     }
 
     var hasUse = false
+    var usedIds: Set<CssWord> = []
     if recordUseVars {
         var scan: [XMLElement] = [root]
         while let sn = scan.popLast() {
             if cssSame(sn.localName ?? sn.name ?? "", "use") {
                 hasUse = true
-                break
+                if let tid = useNodeHrefId(sn) {
+                    usedIds.insert(CssWord(text: tid))
+                }
             }
             if let kids = sn.children {
                 for c in kids {
@@ -10917,12 +11094,15 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
     var useEnvs: [CssUseEnv] = []
     var useEnvNodes: [XMLElement] = []
     var origSnapshots: [CssOrigSnapshot] = []
+    var lightCtxMatches: [[(Int, Int)]] = []
+    var domXmlNodes: [XMLElement] = []
+    var targetNids: [CssWord: Int] = [:]
+    var useTargetLangs: [CssWord: [String?]] = [:]
 
     let maxLayerRank = layerRanks.first ?? 0
-    let (rulesByTag, universalRules, hasActiveRules, anyDocRevertLayer, ctxTags, hasCtxUniversal, ctxHasDisplay) =
-        buildPreRules(rules, layerRanks, maxLayerRank)
-    let hasCtxRules = hasUse && (!ctxTags.isEmpty || hasCtxUniversal)
-    let dom = hasActiveRules ? buildCssDom(root) : []
+    let pre = buildPreRules(rules, layerRanks, maxLayerRank)
+    let hasCtxRules = !usedIds.isEmpty && pre.hasCtxAny
+    let dom = pre.hasActiveRules ? buildCssDom(root) : []
     let cssCache = CssMatchCache()
     var domCursor = 0
     var (rootVw, rootVh) = rootViewportSize(root, 16.0)
@@ -10931,6 +11111,8 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
     var fontStack: [Double] = []
     var customStack: [CssCustomEnv?] = []
     var work: [Step] = [.enter(root)]
+    let xmlLangKey = CssAttrKey(ns: "http://www.w3.org/XML/1998/namespace", name: "lang")
+    let plainLangKey = CssAttrKey(ns: "", name: "lang")
     while let step = work.popLast() {
         switch step {
         case .exit:
@@ -10943,9 +11125,12 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
             if !dom.isEmpty { domCursor += 1 }
             let outermost = (node === root)
             let origOid: Int?
+            if hasCtxRules {
+                domXmlNodes.append(node)
+            }
             if hasCtxRules && !outermost {
-                let snapTag = (nid < dom.count) ? dom[nid].tag : (node.localName ?? node.name ?? "")
-                let snapNs = (nid < dom.count) ? dom[nid].ns : ""
+                let d = dom[nid]
+                let ownLang = d.attrs[xmlLangKey] ?? d.attrs[plainLangKey]
                 var snapAttrs: [(String, String)] = []
                 for a in node.attributes ?? [] {
                     if let n = a.name, let v = a.stringValue {
@@ -10953,49 +11138,95 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
                     }
                 }
                 let oid = origSnapshots.count
-                origSnapshots.append(CssOrigSnapshot(tag: snapTag, ns: snapNs, attrs: snapAttrs))
+                origSnapshots.append(CssOrigSnapshot(
+                    tag: d.tag,
+                    ns: d.ns,
+                    id: d.id,
+                    classes: d.classes,
+                    cssAttrs: d.attrs,
+                    ownLang: ownLang,
+                    hasNonEmptyText: d.hasNonEmptyText,
+                    attrs: snapAttrs
+                ))
+                if let elId = d.id {
+                    let cw = CssWord(text: elId)
+                    if usedIds.contains(cw) && targetNids[cw] == nil {
+                        targetNids[cw] = nid
+                    }
+                }
                 origOid = oid
             } else {
                 origOid = nil
             }
+            if hasCtxRules && pre.hasLangCtx && cssSame(node.localName ?? node.name ?? "", "use"),
+               let tid = useNodeHrefId(node) {
+                let ul = (nid < dom.count) ? dom[nid].lang : nil
+                useTargetLangs[CssWord(text: tid), default: []].append(ul)
+            }
             let parentGeom = geomStack.last ?? [:]
             let parentFont = fontStack.last ?? 16.0
             let parentCustom: CssCustomEnv? = customStack.last ?? nil
-            let (myGeom, myFont, myCustom) = applyCssNode(
-                node,
-                rulesByTag: rulesByTag,
-                universalRules: universalRules,
-                hasActiveRules: hasActiveRules,
-                maxLayerRank: maxLayerRank,
-                anyDocRevertLayer: anyDocRevertLayer,
-                propDefs: propDefs,
-                propInitials: propInitials,
-                nonInheriting: nonInheriting,
-                dom: dom,
-                nid: nid,
-                cssCache: cssCache,
-                outermost: outermost,
-                parentGeom: parentGeom,
-                parentFont: parentFont,
-                parentCustom: parentCustom,
-                rootFont: &rootFont,
-                rootVw: &rootVw,
-                rootVh: &rootVh,
-                hasUse: hasUse,
-                useRecords: &useRecords,
-                useEnvs: &useEnvs,
-                useEnvNodes: &useEnvNodes
-            )
+            var ctxM: [(Int, Int)] = []
+            let (myGeom, myFont, myCustom): ([String: String], Double, CssCustomEnv?)
+            if hasCtxRules {
+                (myGeom, myFont, myCustom) = withUnsafeMutablePointer(to: &ctxM) { ptr in
+                    applyCssNode(
+                        node,
+                        rulesByTag: pre.rulesByTag,
+                        universalRules: pre.universalRules,
+                        hasActiveRules: pre.hasActiveRules,
+                        maxLayerRank: maxLayerRank,
+                        anyDocRevertLayer: pre.anyDocRevertLayer,
+                        propDefs: propDefs,
+                        propInitials: propInitials,
+                        nonInheriting: nonInheriting,
+                        dom: dom,
+                        nid: nid,
+                        cssCache: cssCache,
+                        outermost: outermost,
+                        parentGeom: parentGeom,
+                        parentFont: parentFont,
+                        parentCustom: parentCustom,
+                        rootFont: &rootFont,
+                        rootVw: &rootVw,
+                        rootVh: &rootVh,
+                        hasUse: hasUse,
+                        useRecords: &useRecords,
+                        useEnvs: &useEnvs,
+                        useEnvNodes: &useEnvNodes,
+                        ctxMatchesOut: ptr
+                    )
+                }
+                lightCtxMatches.append(ctxM)
+            } else {
+                (myGeom, myFont, myCustom) = applyCssNode(
+                    node,
+                    rulesByTag: pre.rulesByTag,
+                    universalRules: pre.universalRules,
+                    hasActiveRules: pre.hasActiveRules,
+                    maxLayerRank: maxLayerRank,
+                    anyDocRevertLayer: pre.anyDocRevertLayer,
+                    propDefs: propDefs,
+                    propInitials: propInitials,
+                    nonInheriting: nonInheriting,
+                    dom: dom,
+                    nid: nid,
+                    cssCache: cssCache,
+                    outermost: outermost,
+                    parentGeom: parentGeom,
+                    parentFont: parentFont,
+                    parentCustom: parentCustom,
+                    rootFont: &rootFont,
+                    rootVw: &rootVw,
+                    rootVh: &rootVh,
+                    hasUse: hasUse,
+                    useRecords: &useRecords,
+                    useEnvs: &useEnvs,
+                    useEnvNodes: &useEnvNodes
+                )
+            }
             if let oid = origOid {
                 node.say(cssUseOrigAttr, String(oid))
-                let tag = node.localName ?? node.name ?? ""
-                if hasCtxUniversal || ctxTags.contains(CssWord(text: tag)) {
-                    if ctxHasDisplay {
-                        node.say(cssUseVarsAttr, "d")
-                    } else if node.said(cssUseVarsAttr) == nil {
-                        node.say(cssUseVarsAttr, "1")
-                    }
-                }
             }
             geomStack.append(myGeom)
             fontStack.append(myFont)
@@ -11007,6 +11238,20 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
                 }
             }
         }
+    }
+
+    if hasCtxRules && !targetNids.isEmpty {
+        markDifferingUseTargets(
+            dom: dom,
+            domXmlNodes: domXmlNodes,
+            targetNids: targetNids,
+            useTargetLangs: useTargetLangs,
+            rulesByTag: pre.rulesByTag,
+            universalRules: pre.universalRules,
+            ctxDispOrders: pre.ctxDispOrders,
+            lightCtxMatches: lightCtxMatches,
+            hasLangCtx: pre.hasLangCtx
+        )
     }
 
     if hasUse && (!useRecords.isEmpty || hasCtxRules) {
@@ -11021,7 +11266,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
             records: useRecords,
             useEnvs: useEnvs,
             hasCtxRules: hasCtxRules,
-            anyDocRevertLayer: anyDocRevertLayer,
+            anyDocRevertLayer: pre.anyDocRevertLayer,
             rules: hasCtxRules ? rules : [],
             layerRanks: hasCtxRules ? layerRanks : [],
             origSnapshots: origSnapshots
@@ -11039,86 +11284,42 @@ private func buildShadowCssDom(
     _ initLang: String?
 ) -> [CssNode] {
     var dom: [CssNode] = []
-    var stack: [(XMLElement, Int?, [String: String], String?)] = [(shadowRoot, nil, ["": ""], initLang)]
-    while let (node, parentId, prevNs, inhLang) = stack.popLast() {
-        var nsMap = prevNs
-        for nsNode in node.namespaces ?? [] {
-            let pfx = nsNode.name ?? ""
-            let uri = nsNode.stringValue ?? ""
-            nsMap[pfx] = uri
-        }
+    var stack: [(XMLElement, Int?, String?)] = [(shadowRoot, nil, initLang)]
+    while let (node, parentId, inhLang) = stack.popLast() {
         let snap: CssOrigSnapshot? = node.said(cssUseOrigAttr).flatMap(Int.init).flatMap {
             ($0 >= 0 && $0 < origSnapshots.count) ? origSnapshots[$0] : nil
         }
         let local: String
         let ns: String
-        let rawAttrs: [(String, String, String?)]
+        let id: String?
+        let classes: Set<CssWord>
+        let attrs: [CssAttrKey: String]
+        let ownLang: String?
+        let hasText: Bool
         if let sp = snap {
             local = sp.tag
             ns = sp.ns
-            rawAttrs = sp.attrs.map { ($0.0, $0.1, nil) }
+            id = sp.id
+            classes = sp.classes
+            attrs = sp.cssAttrs
+            ownLang = sp.ownLang
+            hasText = sp.hasNonEmptyText
         } else {
             local = node.localName ?? node.name ?? ""
-            if let u = node.uri, !u.isEmpty {
-                ns = u
-            } else if let name = node.name, let colon = name.firstIndex(of: ":") {
-                ns = nsMap[String(name[..<colon])] ?? ""
-            } else {
-                ns = nsMap[""] ?? ""
-            }
-            rawAttrs = (node.attributes ?? []).compactMap { a in
-                guard let n = a.name, let v = a.stringValue else { return nil }
-                return (n, v, a.uri)
-            }
-        }
-        for (rawName, val, _) in rawAttrs {
-            if cssSame(rawName, "xmlns") {
-                nsMap[""] = val
-            } else if rawName.utf8.starts(with: "xmlns:".utf8) {
-                nsMap[String(rawName.dropFirst(6))] = val
-            }
-        }
-        var attrs: [CssAttrKey: String] = [:]
-        var ownLang: String? = nil
-        for (rawName, val, attrUri) in rawAttrs {
-            if cssSame(rawName, "xmlns") || rawName.utf8.starts(with: "xmlns:".utf8)
-                || cssSame(rawName, cssUseDataAttr) || cssSame(rawName, cssUseEnvAttr)
-                || cssSame(rawName, cssUseVarsAttr) || cssSame(rawName, cssUseOrigAttr) {
-                continue
-            }
-            let aNs: String
-            let aLoc: String
-            if let colon = rawName.firstIndex(of: ":") {
-                let pfx = String(rawName[..<colon])
-                aLoc = String(rawName[rawName.index(after: colon)...])
-                if cssSame(pfx, "xml") {
-                    aNs = "http://www.w3.org/XML/1998/namespace"
-                } else if let u = attrUri, !u.isEmpty {
-                    aNs = u
-                } else {
-                    aNs = nsMap[pfx] ?? ""
-                }
-            } else {
-                aNs = ""
-                aLoc = rawName
-            }
-            attrs[CssAttrKey(ns: aNs, name: aLoc)] = val
-            if cssSame(aNs, "http://www.w3.org/XML/1998/namespace") && cssSame(aLoc, "lang") {
-                ownLang = val
-            } else if aNs.isEmpty && cssSame(aLoc, "lang") && ownLang == nil {
-                ownLang = val
-            }
+            ns = node.uri ?? ""
+            id = nil
+            classes = []
+            attrs = [:]
+            ownLang = nil
+            hasText = false
         }
         let lang = ownLang ?? inhLang
         let isNestedUse = node.said(openedMark) != nil
-        var hasText = false
         var elemKids: [XMLElement] = []
         if !isNestedUse {
             for ch in node.children ?? [] {
                 if let e = ch as? XMLElement {
                     elemKids.append(e)
-                } else if ch.kind == .text, let s = ch.stringValue, !s.isEmpty {
-                    hasText = true
                 }
             }
         }
@@ -11130,14 +11331,12 @@ private func buildShadowCssDom(
         } else {
             childIndex = 0
         }
-        let id = attrs[CssAttrKey(ns: "", name: "id")]
-        let classes = Set(splitSvgWs(attrs[CssAttrKey(ns: "", name: "class")] ?? "").map { CssWord(text: $0) })
         dom.append(CssNode(
             tag: local, ns: ns, id: id, classes: classes, attrs: attrs,
             parent: parentId, childIndex: childIndex, hasNonEmptyText: hasText, lang: lang, isShadow: true
         ))
         for ch in elemKids.reversed() {
-            stack.append((ch, nid, nsMap, lang))
+            stack.append((ch, nid, lang))
         }
     }
     for entry in dom where !entry.children.isEmpty {
@@ -11303,8 +11502,7 @@ private func reapplyShadowRoot(
 /// inside each `<use>` shadow tree as a standalone tree (Row 790).
 func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
     if ctx.hasCtxRules {
-        let (rulesByTag, universalRules, hasActiveRules, _, _, _, _) =
-            buildPreRules(ctx.rules, ctx.layerRanks, ctx.maxLayerRank)
+        let pre = buildPreRules(ctx.rules, ctx.layerRanks, ctx.maxLayerRank)
         var scan: [XMLElement] = [root]
         while let node = scan.popLast() {
             let envId = node.said(cssUseEnvAttr).flatMap(Int.init)
@@ -11322,9 +11520,9 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
                             useFont: ue.font,
                             useGeom: ue.geom,
                             useLang: ue.lang,
-                            rulesByTag: rulesByTag,
-                            universalRules: universalRules,
-                            hasActiveRules: hasActiveRules,
+                            rulesByTag: pre.rulesByTag,
+                            universalRules: pre.universalRules,
+                            hasActiveRules: pre.hasActiveRules,
                             ctx: ctx
                         )
                     }

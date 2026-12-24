@@ -1614,6 +1614,9 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         super::reapply_css_vars_in_opened_uses(root, ctx);
     }
     root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
+    if use_css_ctx.is_some_and(|c| c.has_ctx_rules) {
+        super::flatten_deep_groups(root);
+    }
     settle_gradient_hrefs(root);
     settle_node(root, &root_above, true, 0);
 }
