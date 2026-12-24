@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A copy of a shape in an SVG file wears what is said on it (every app)
+
+**Affects:** How an SVG file is opened that draws a shape again with `<use>`.
+
+**What changed.** A `<use>` of a shape that has its own fill and stroke is opened as a live copy, which draws the shape as it stands in its own place. Whatever else the file said on the `<use>`, or on a group round it, was lost: the width, the ends and the dashes of a stroke, an opacity, the weight and the spacing of a text, the width and the height it gives to an inner `<svg>`. What was said round the shape itself was given to every copy. Such a `<use>` is now opened as the shapes it draws, and looks as it does in Chrome. Where the two places give the shape the same look, the copy stays live.
+
+**Pinned by:** `test_fixtures/svg_symbols/live_uses.json`, 96 pairs, read by the reference, Rust and Swift. The rule is in `SYMBOLS.md`, section 5.
+
 ## 2026-12-23 — A CSS custom property that does not inherit (every app)
 
 **Affects:** How an SVG file is opened that registers a custom property with `@property` and `inherits: false`.

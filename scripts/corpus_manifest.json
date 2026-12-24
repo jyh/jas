@@ -710,7 +710,7 @@
         "rust": "path literal (include_str! in src/geometry/svg.rs svg_unsized_symbols_corpus)",
         "swift": "path literal (Tests/Geometry/SvgTests.swift svgUnsizedSymbolsCorpus)"
       },
-      "notes": "Row 627: unsized no-viewBox <symbol> clipping parity — ten shortest symfuzz cases inside the viewport open identically to main's g road in both Rust and Swift. Row 641: a clip or a mask that a <use> wears stays in the use's own place when the shape inside is turned or moved."
+      "notes": "Row 627: unsized no-viewBox <symbol> clipping parity — ten shortest symfuzz cases inside the viewport open identically to main's g road in both Rust and Swift. Row 641: a clip or a mask that a <use> wears stays in the use's own place when the shape inside is turned or moved. Row 796: `live_uses.json`, a <use> that stays live only where its source looks there as in its own place; the reference reads it too (test_svg_live_uses.py)."
     },
     "test_fixtures/svg_css": {
       "kind": "fixtures",

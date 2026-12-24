@@ -8773,6 +8773,15 @@ struct CssPropertyDef {
 const CSS_VAR_MAX_BYTES: usize = 65536;
 
 fn css_has_relative_length_unit(s: &str) -> bool {
+    css_has_unit(s, |u| matches!(
+        u,
+        "em" | "rem" | "ex" | "rex" | "cap" | "rcap" | "ch" | "rch" | "ic" | "ric" | "lh" | "rlh"
+        | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
+    ))
+}
+
+/// Whether `s` holds a number whose unit, in small letters, is one of those wanted.
+fn css_has_unit(s: &str, want: impl Fn(&str) -> bool) -> bool {
     let b = s.as_bytes();
     let n = b.len();
     let mut i = 0usize;
@@ -8791,11 +8800,7 @@ fn css_has_relative_length_unit(s: &str) -> bool {
             while i < n && b[i].is_ascii_alphabetic() { i += 1; }
             if i > u_start {
                 let u = s[u_start..i].to_ascii_lowercase();
-                if matches!(
-                    u.as_str(),
-                    "em" | "rem" | "ex" | "rex" | "cap" | "rcap" | "ch" | "rch" | "ic" | "ric" | "lh" | "rlh"
-                    | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
-                ) {
+                if want(&u) {
                     return true;
                 }
             }
@@ -18338,6 +18343,24 @@ mod clip_path_and_mask_save_tests {
         let round_join = svg_to_document(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100"><defs><symbol id="s"><rect x="15" y="15" width="70" height="70" fill="none" stroke="#000" stroke-width="10" stroke-linejoin="round" stroke-miterlimit="10"/></symbol></defs><use id="t" href="#s"/></svg>"##);
         let (t, _) = find_with_parent(&round_join.layers, "t").expect("t");
         assert!(t.common().mask.is_none(), "round-join stroke well inside edge must not clip");
+    }
+
+    /// Row 796: a `<use>` stays live only where its source looks there as in its own place.
+    #[test]
+    fn svg_live_uses_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/live_uses.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid live_uses.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 96);
+        each_twin(cases);
+        // Two sides that both lost their copy are alike: the name says where one lives.
+        for c in cases {
+            let read = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
+            let read: serde_json::Value = serde_json::from_str(&read).expect("a document");
+            let name = c["name"].as_str().unwrap();
+            let named = name.contains("stays_live") || name.contains("stay_live") || name.ends_with("where_it_lands");
+            assert_eq!(read["layers"].to_string().contains(r#""type":"live""#), named, "{name}");
+        }
     }
 
     #[test]
