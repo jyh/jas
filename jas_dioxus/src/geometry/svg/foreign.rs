@@ -3894,14 +3894,14 @@ fn text_is_single_plain_textpath(node: &XmlNode) -> bool {
     tp_count == 1
 }
 
-fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, parent_dom_b: Option<&str>) -> f64 {
+fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_b: Option<&str>) -> f64 {
     tp.attrs.remove(TEXTPATH_EXTRA_OFFSET_ATTR);
     let tp_prev_font = here.font;
     let tp_own_ls = tp.attrs.get("letter-spacing").is_some_and(|v| !takes(v));
     let tp_own_lh = tp.attrs.get("line-height").is_some_and(|v| !takes(v));
     open_font(tp);
     take_named(tp, here);
-    let own_dom_b = here.named.remove("dominant-baseline");
+    let dom_b = here.named.remove("dominant-baseline"); // its own, or a link's round it
     if (!ours || tp_own_ls || here.font != tp_prev_font)
         && (here.ls != LetterSpacing::Normal || here.named.contains_key("letter-spacing"))
     {
@@ -3919,11 +3919,9 @@ fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, parent_do
     if ours {
         return 0.0;
     }
-    let eff_dom_b = match own_dom_b.as_deref() {
-        Some(b) if b != "auto" => Some(b),
-        _ => parent_dom_b,
-    };
-    let dom_b_up = eff_dom_b.map_or(0.0, |b| -below_baseline(b) * here.font);
+    // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
+    let dom_b = dom_b.as_deref().filter(|b| *b != "auto").or(text_dom_b);
+    let dom_b_up = dom_b.map_or(0.0, |b| -below_baseline(b) * here.font);
     let tp_bs_raw = tp.attrs.remove("baseline-shift");
     let tp_bs_px = settle_bs_px(tp_bs_raw.as_deref(), here);
     dom_b_up + tp_bs_px
@@ -4170,12 +4168,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             segments.push(TextSeg::Text(std::mem::take(&mut cur_runs)));
                         }
                         let mut tp_here = top.here.clone();
-                        let link_dom_b = tp_here.named.remove("dominant-baseline");
-                        let parent_dom_b = match link_dom_b.as_deref() {
-                            Some(b) if b != "auto" => Some(b),
-                            _ => text_dom_b.as_deref(),
-                        };
-                        let tp_shift_up = apply_textpath_here(&mut child, &mut tp_here, false, parent_dom_b);
+                        let tp_shift_up = apply_textpath_here(&mut child, &mut tp_here, false, text_dom_b.as_deref());
                         let mut tp_runs = Vec::new();
                         let (tp_x, mut tp_place) = if seen_letters {
                             (None, Place::default())

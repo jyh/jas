@@ -3570,14 +3570,14 @@ private func textIsSinglePlainTextPath(_ node: XMLElement) -> Bool {
     return tpCount == 1
 }
 
-private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool, _ parentDomB: String?) -> Double {
+private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool, _ textDomB: String?) -> Double {
     path.say(textPathExtraOffsetAttr, nil)
     let tpPrevFont = here.font
     let tpOwnLs = path.said("letter-spacing").map { !takes($0) } ?? false
     let tpOwnLh = path.said("line-height").map { !takes($0) } ?? false
     openFont(path)
     takeNamed(path, &here)
-    let ownDomB = here.named.removeValue(forKey: "dominant-baseline")
+    let named = here.named.removeValue(forKey: "dominant-baseline")  // its own, or a link's round it
     if (!ours || tpOwnLs || here.font != tpPrevFont) && (here.ls != .normal || here.named["letter-spacing"] != nil) {
         here.named["letter-spacing"] = lsToEm(here.ls, here.font)
     }
@@ -3587,8 +3587,9 @@ private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: 
     }
     settlePlace(path, ["startOffset"], here)
     if ours { return 0.0 }
-    let effDomB: String? = (ownDomB != nil && !ownDomB!.utf8.elementsEqual("auto".utf8)) ? ownDomB : parentDomB
-    let domBUp = effDomB.map { -belowBaseline($0) * here.font } ?? 0.0
+    // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
+    let domB = named.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? textDomB
+    let domBUp = domB.map { -belowBaseline($0) * here.font } ?? 0.0
     let tpBsRaw = path.said("baseline-shift")
     path.say("baseline-shift", nil)
     let tpBsPx = settleBsPx(tpBsRaw, here)
@@ -3792,9 +3793,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         curRuns = []
                     }
                     var tpHere = topHere
-                    let linkDomB = tpHere.named.removeValue(forKey: "dominant-baseline")
-                    let parentDomB: String? = (linkDomB != nil && !linkDomB!.utf8.elementsEqual("auto".utf8)) ? linkDomB : textDomB
-                    let tpShiftUp = applyTextPathHere(e, &tpHere, false, parentDomB)
+                    let tpShiftUp = applyTextPathHere(e, &tpHere, false, textDomB)
                     var tpRuns: [Run] = []
                     let tpX: Double? = seenLetters ? nil : rawStartX
                     var tpPlace = seenLetters ? Place() : Place(x: nil, y: nil, dx: rawStartDx, dy: rawStartDy)

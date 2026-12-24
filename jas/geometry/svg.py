@@ -14493,7 +14493,7 @@ def _settle_apply_textpath_here(
     text_path: ET.Element,
     here: _SettleAbove,
     ours: bool,
-    parent_dom_b: str | None,
+    text_dom_b: str | None,
 ) -> float:
     text_path.attrib.pop(_TEXTPATH_EXTRA_OFFSET_ATTR, None)
     tp_prev_font = here.font
@@ -14503,7 +14503,7 @@ def _settle_apply_textpath_here(
     tp_own_lh = tp_own_lh_raw is not None and _trim_svg_ws(tp_own_lh_raw) not in _SETTLE_TAKES
     _settle_open_font(text_path)
     _settle_take_named(text_path, here)
-    own_dom_b = here.named.pop("dominant-baseline", None)
+    dom_b = here.named.pop("dominant-baseline", None)  # its own, or a link's round it
     if (not ours or tp_own_ls or here.font != tp_prev_font) and (here.ls is not None or "letter-spacing" in here.named):
         here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
     if tp_own_lh and "line-height" in here.named:
@@ -14517,8 +14517,10 @@ def _settle_apply_textpath_here(
     _settle_place(text_path, ("startOffset",), here)
     if ours:
         return 0.0
-    eff_dom_b = own_dom_b if (own_dom_b is not None and own_dom_b != "auto") else parent_dom_b
-    dom_b_up = (-_settle_below_baseline(eff_dom_b) * here.font) if eff_dom_b is not None else 0.0
+    # `auto` is the outer `<text>`'s baseline, whatever a link between them says.
+    if dom_b is None or dom_b == "auto":
+        dom_b = text_dom_b
+    dom_b_up = (-_settle_below_baseline(dom_b) * here.font) if dom_b is not None else 0.0
     tp_bs_raw = text_path.attrib.pop("baseline-shift", None)
     tp_bs_px = _settle_bs_px(tp_bs_raw, here)
     return dom_b_up + tp_bs_px
@@ -14709,10 +14711,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         segments.append(["text", cur_runs])
                         cur_runs = []
                     tp_here = top[1].clone()
-                    parent_dom_b = tp_here.named.pop("dominant-baseline", None)
-                    if parent_dom_b is None or parent_dom_b == "auto":
-                        parent_dom_b = text_dom_b
-                    tp_shift_up = _settle_apply_textpath_here(child, tp_here, False, parent_dom_b)
+                    tp_shift_up = _settle_apply_textpath_here(child, tp_here, False, text_dom_b)
                     tp_runs: list[_SettleRun] = []
                     tp_kept: list[ET.Element] = []
                     if seen_letters:
