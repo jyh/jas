@@ -9329,6 +9329,320 @@ impl<'a> PropLookup<'a> {
     }
 }
 
+const CSS_USE_DATA_ATTR: &str = "_css_use_id";
+const CSS_USE_ENV_ATTR: &str = "_css_use_env";
+const CSS_USE_VARS_ATTR: &str = "_css_use_vars";
+
+struct CssUseNodeData {
+    custom_names: Vec<String>,
+    custom_vals: Vec<String>,
+    pending_vars: Vec<(String, String)>,
+}
+
+struct CssUseEnv {
+    custom: Option<std::rc::Rc<CustomEnv>>,
+    font: f64,
+    geom: HashMap<String, String>,
+}
+
+pub(super) struct CssUseContext {
+    prop_defs: HashMap<String, CssPropertyDef>,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+    records: Vec<CssUseNodeData>,
+    use_envs: Vec<CssUseEnv>,
+}
+
+fn css_validate_std_prop(prop: &str, value: &str, parent_geom: &HashMap<String, String>) -> Option<(&'static str, String)> {
+    if GEOMETRY_PROPERTIES.contains(&prop) {
+        let norm = resolve_css_geometry_value(prop, value, parent_geom)?;
+        let k = *GEOMETRY_PROPERTIES.iter().find(|&&p| p == prop)?;
+        return Some((k, norm));
+    }
+    let norm = if prop == "transform" {
+        if !foreign::is_valid_css_transform(value) { return None; }
+        value.to_string()
+    } else if prop == "transform-origin" {
+        if !foreign::is_valid_css_transform_origin(value) { return None; }
+        value.to_string()
+    } else if prop == "transform-box" {
+        if !foreign::is_valid_css_transform_box(value) { return None; }
+        trim_svg_ws(value).to_ascii_lowercase()
+    } else if prop == "translate" {
+        if !foreign::is_valid_css_translate(value) { return None; }
+        value.to_string()
+    } else if prop == "rotate" {
+        if !foreign::is_valid_css_rotate(value) { return None; }
+        value.to_string()
+    } else if prop == "scale" {
+        if !foreign::is_valid_css_scale(value) { return None; }
+        value.to_string()
+    } else if prop == "text-decoration-line" {
+        let n = normalize_css_presentation_value(prop, value, true, true)?;
+        return Some(("text-decoration", n));
+    } else {
+        normalize_css_presentation_value(prop, value, true, true)?
+    };
+    let k = *PRESENTATION_PROPERTIES.iter().find(|&&p| p == prop)?;
+    Some((k, norm))
+}
+
+fn css_iacvt_value(prop: &str) -> String {
+    if GEOMETRY_PROPERTIES.contains(&prop) {
+        return match prop { "d" => "", "x" | "y" | "cx" | "cy" | "r" => "0", _ => "auto" }.to_string();
+    }
+    match prop {
+        "transform" | "translate" | "rotate" | "scale" => "none".to_string(),
+        "transform-origin" => "0 0".to_string(),
+        "transform-box" => "view-box".to_string(),
+        _ => "unset".to_string(),
+    }
+}
+
+fn css_push_custom_env(
+    parent_custom: &Option<std::rc::Rc<CustomEnv>>,
+    own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>>,
+    props: &PropLookup<'_>,
+) -> Option<std::rc::Rc<CustomEnv>> {
+    let Some(own) = own_resolved else { return parent_custom.clone(); };
+    let p_depth = parent_custom.as_ref().map_or(0, |p| p.depth + 1);
+    if p_depth >= 32 {
+        let mut chain: Vec<&CustomEnv> = Vec::new();
+        let mut cur = parent_custom.as_deref();
+        while let Some(e) = cur {
+            chain.push(e);
+            cur = e.parent.as_deref();
+        }
+        let mut flat: HashMap<String, Option<std::rc::Rc<str>>> = HashMap::new();
+        for e in chain.into_iter().rev() {
+            for (ck, cv) in &e.own {
+                if !props.non_inheriting.contains(ck.as_str()) {
+                    flat.insert(ck.clone(), cv.clone());
+                }
+            }
+        }
+        flat.extend(own);
+        Some(std::rc::Rc::new(CustomEnv { parent: None, own: flat, depth: 0 }))
+    } else {
+        Some(std::rc::Rc::new(CustomEnv { parent: parent_custom.clone(), own, depth: p_depth }))
+    }
+}
+
+fn css_eval_custom_props(
+    names: &[String],
+    raw_vals: &[String],
+    parent_custom: &Option<std::rc::Rc<CustomEnv>>,
+    props: &PropLookup<'_>,
+) -> HashMap<String, Option<std::rc::Rc<str>>> {
+    let v_count = names.len();
+    let mut idx_of: HashMap<&str, usize> = HashMap::with_capacity(v_count);
+    for (i, nm) in names.iter().enumerate() {
+        idx_of.insert(nm.as_str(), i);
+    }
+    let wide_kws: Vec<Option<&'static str>> = raw_vals.iter().map(|rv| css_wide_keyword(rv)).collect();
+    let has_subst: Vec<bool> = (0..v_count)
+        .map(|u| wide_kws[u].is_none() && css_has_var(&raw_vals[u]))
+        .collect();
+
+    let mut resolved: HashMap<String, Option<std::rc::Rc<str>>> = HashMap::with_capacity(v_count);
+    let parent_ref = parent_custom.as_deref();
+
+    let eval_acyclic = |u: usize, resolved: &mut HashMap<String, Option<std::rc::Rc<str>>>| {
+        let cname = names[u].as_str();
+        let raw_v = raw_vals[u].as_str();
+        let pdef = props.prop_defs.get(cname);
+        let out_v: Option<std::rc::Rc<str>> = match wide_kws[u] {
+            Some("initial") => pdef.and_then(|d| d.initial_value.as_deref()).map(std::rc::Rc::<str>::from),
+            Some("inherit") => props.get_computed(parent_ref, cname),
+            Some("unset" | "revert" | "revert-layer") => props.inherited_or_initial(parent_ref, cname),
+            _ if has_subst[u] => {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(
+                    raw_v,
+                    &|dep| {
+                        if let Some(v) = resolved.get(dep) {
+                            v.clone()
+                        } else {
+                            props.inherited_or_initial(parent_ref, dep)
+                        }
+                    },
+                    0,
+                    &mut budget,
+                );
+                if let Some(sv) = sub {
+                    if let Some(d) = pdef && !css_property_value_matches_syntax(&sv, &d.syntax, false) {
+                        props.inherited_or_initial(parent_ref, cname)
+                    } else {
+                        Some(std::rc::Rc::<str>::from(sv))
+                    }
+                } else if let Some(d) = pdef && d.syntax != "*" {
+                    props.inherited_or_initial(parent_ref, cname)
+                } else {
+                    None
+                }
+            }
+            _ => {
+                if let Some(d) = pdef && !css_property_value_matches_syntax(raw_v, &d.syntax, false) {
+                    props.inherited_or_initial(parent_ref, cname)
+                } else {
+                    Some(std::rc::Rc::<str>::from(raw_v))
+                }
+            }
+        };
+        resolved.insert(names[u].clone(), out_v);
+    };
+
+    struct TarjanFrame {
+        u: usize,
+        spans: Vec<(usize, usize, usize)>,
+        waiting: Option<(usize, Option<(usize, usize)>, usize)>,
+    }
+
+    let mut index_arr: Vec<isize> = vec![-1; v_count];
+    let mut lowlink: Vec<isize> = vec![0; v_count];
+    let mut on_stack: Vec<bool> = vec![false; v_count];
+    let mut self_loop: Vec<bool> = vec![false; v_count];
+    let mut t_stack: Vec<usize> = Vec::new();
+    let mut next_index: isize = 0;
+
+    for start_u in 0..v_count {
+        if index_arr[start_u] != -1 { continue; }
+        index_arr[start_u] = next_index;
+        lowlink[start_u] = next_index;
+        next_index += 1;
+        t_stack.push(start_u);
+        on_stack[start_u] = true;
+        let init_spans = if has_subst[start_u] { vec![(0, raw_vals[start_u].len(), 0)] } else { Vec::new() };
+        let mut call_st: Vec<TarjanFrame> = vec![TarjanFrame { u: start_u, spans: init_spans, waiting: None }];
+
+        while let Some(frame) = call_st.last_mut() {
+            let u = frame.u;
+            if let Some((w, fb, fb_depth)) = frame.waiting.take() {
+                if lowlink[w] < lowlink[u] {
+                    lowlink[u] = lowlink[w];
+                }
+                if let Some((fb_lo, fb_hi)) = fb
+                    && fb_depth <= 64
+                    && (on_stack[w] || resolved.get(names[w].as_str()).is_none_or(|v| v.is_none()))
+                {
+                    frame.spans.push((fb_lo, fb_hi, fb_depth));
+                }
+            }
+            let mut child_to_push: Option<usize> = None;
+            let rv = raw_vals[u].as_str();
+            while let Some((lo, hi, cur_depth)) = frame.spans.pop() {
+                let Some((_, lparen, kind)) = css_find_subst_open(rv, lo, hi) else { continue; };
+                let Some(close_p) = find_css_matching_paren(rv, lparen) else { continue; };
+                if close_p >= hi { continue; }
+                if close_p + 1 < hi {
+                    frame.spans.push((close_p + 1, hi, cur_depth));
+                }
+                let inner_lo = lparen + 1;
+                match kind {
+                    SubstFnKind::Var => {
+                        let comma = css_find_top_level_comma(rv, inner_lo, close_p);
+                        let raw_name = match comma {
+                            Some(c) => &rv[inner_lo..c],
+                            None => &rv[inner_lo..close_p],
+                        };
+                        let fb = comma.map(|c| (c + 1, close_p));
+                        let Some(dep) = css_is_valid_custom_prop_name(raw_name) else { continue; };
+                        if let Some(&w) = idx_of.get(dep.as_str()) {
+                            if w == u {
+                                self_loop[u] = true;
+                                if let Some((fl, fh)) = fb && cur_depth < 64 {
+                                    frame.spans.push((fl, fh, cur_depth + 1));
+                                }
+                            } else if index_arr[w] == -1 {
+                                index_arr[w] = next_index;
+                                lowlink[w] = next_index;
+                                next_index += 1;
+                                t_stack.push(w);
+                                on_stack[w] = true;
+                                frame.waiting = Some((w, fb, cur_depth + 1));
+                                child_to_push = Some(w);
+                                break;
+                            } else if on_stack[w] {
+                                if index_arr[w] < lowlink[u] {
+                                    lowlink[u] = index_arr[w];
+                                }
+                                if let Some((fl, fh)) = fb && cur_depth < 64 {
+                                    frame.spans.push((fl, fh, cur_depth + 1));
+                                }
+                            } else if let Some((fl, fh)) = fb
+                                && cur_depth < 64
+                                && resolved.get(names[w].as_str()).is_none_or(|v| v.is_none())
+                            {
+                                frame.spans.push((fl, fh, cur_depth + 1));
+                            }
+                        } else if let Some((fl, fh)) = fb
+                            && cur_depth < 64
+                            && props.inherited_or_initial(parent_ref, &dep).is_none()
+                        {
+                            frame.spans.push((fl, fh, cur_depth + 1));
+                        }
+                    }
+                    SubstFnKind::Env => {
+                        if let Some(c) = css_find_top_level_comma(rv, inner_lo, close_p) && cur_depth < 64 {
+                            frame.spans.push((c + 1, close_p, cur_depth + 1));
+                        }
+                    }
+                    SubstFnKind::Attr => {}
+                }
+            }
+            if let Some(w) = child_to_push {
+                let w_spans = if has_subst[w] { vec![(0, raw_vals[w].len(), 0)] } else { Vec::new() };
+                call_st.push(TarjanFrame { u: w, spans: w_spans, waiting: None });
+            } else {
+                call_st.pop();
+                if lowlink[u] == index_arr[u] {
+                    let mut comp: Vec<usize> = Vec::new();
+                    loop {
+                        let w = t_stack.pop().unwrap();
+                        on_stack[w] = false;
+                        comp.push(w);
+                        if w == u { break; }
+                    }
+                    if comp.len() > 1 || self_loop[u] {
+                        for cu in comp {
+                            let cname = names[cu].as_str();
+                            let val = if let Some(d) = props.prop_defs.get(cname) && d.syntax != "*" {
+                                props.inherited_or_initial(parent_ref, cname)
+                            } else {
+                                None
+                            };
+                            resolved.insert(names[cu].clone(), val);
+                        }
+                    } else {
+                        eval_acyclic(u, &mut resolved);
+                    }
+                }
+            }
+        }
+    }
+    resolved
+}
+
+fn css_write_prop_attr(node: &mut XmlNode, tag: &str, outermost: bool, prop: String, value: String) {
+    if GEOMETRY_PROPERTIES.contains(&prop.as_str()) {
+        if css_geometry_applies(tag, &prop, outermost) {
+            node.attrs.insert(prop, value);
+        }
+    } else {
+        let dest = match prop.as_str() {
+            "transform" => foreign::CSS_TRANSFORM_ATTR.to_string(),
+            "transform-origin" => foreign::CSS_TRANSFORM_ORIGIN_ATTR.to_string(),
+            "transform-box" => foreign::CSS_TRANSFORM_BOX_ATTR.to_string(),
+            "translate" => foreign::CSS_TRANSLATE_ATTR.to_string(),
+            "rotate" => foreign::CSS_ROTATE_ATTR.to_string(),
+            "scale" => foreign::CSS_SCALE_ATTR.to_string(),
+            _ => prop,
+        };
+        node.attrs.insert(dest, value);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn apply_css_node(
     node: &mut XmlNode,
@@ -9344,58 +9658,18 @@ fn apply_css_node(
     root_font: &mut f64,
     root_vw: &mut f64,
     root_vh: &mut f64,
+    has_use: bool,
+    use_records: &mut Vec<CssUseNodeData>,
+    use_envs: &mut Vec<CssUseEnv>,
 ) -> (HashMap<String, String>, f64, Option<std::rc::Rc<CustomEnv>>) {
+    node.attrs.remove(CSS_USE_DATA_ATTR);
+    node.attrs.remove(CSS_USE_ENV_ATTR);
+    node.attrs.remove(CSS_USE_VARS_ATTR);
     let tag = strip_ns(&node.tag).to_string();
     // (tier, specificity, rule order, declaration index) — the largest wins.
     let mut winners: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut custom_raw: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
     let mut pending_vars: HashMap<String, ((u8, usize, usize, usize), String)> = HashMap::new();
-
-    let validate_std_prop = |prop: &str, value: &str| -> Option<(&'static str, String)> {
-        if GEOMETRY_PROPERTIES.contains(&prop) {
-            let norm = resolve_css_geometry_value(prop, value, parent_geom)?;
-            let k = *GEOMETRY_PROPERTIES.iter().find(|&&p| p == prop)?;
-            return Some((k, norm));
-        }
-        let norm = if prop == "transform" {
-            if !foreign::is_valid_css_transform(value) { return None; }
-            value.to_string()
-        } else if prop == "transform-origin" {
-            if !foreign::is_valid_css_transform_origin(value) { return None; }
-            value.to_string()
-        } else if prop == "transform-box" {
-            if !foreign::is_valid_css_transform_box(value) { return None; }
-            trim_svg_ws(value).to_ascii_lowercase()
-        } else if prop == "translate" {
-            if !foreign::is_valid_css_translate(value) { return None; }
-            value.to_string()
-        } else if prop == "rotate" {
-            if !foreign::is_valid_css_rotate(value) { return None; }
-            value.to_string()
-        } else if prop == "scale" {
-            if !foreign::is_valid_css_scale(value) { return None; }
-            value.to_string()
-        } else if prop == "text-decoration-line" {
-            let n = normalize_css_presentation_value(prop, value, true, true)?;
-            return Some(("text-decoration", n));
-        } else {
-            normalize_css_presentation_value(prop, value, true, true)?
-        };
-        let k = *PRESENTATION_PROPERTIES.iter().find(|&&p| p == prop)?;
-        Some((k, norm))
-    };
-
-    let iacvt_value = |prop: &str| -> String {
-        if GEOMETRY_PROPERTIES.contains(&prop) {
-            return match prop { "d" => "", "x" | "y" | "cx" | "cy" | "r" => "0", _ => "auto" }.to_string();
-        }
-        match prop {
-            "transform" | "translate" | "rotate" | "scale" => "none".to_string(),
-            "transform-origin" => "0 0".to_string(),
-            "transform-box" => "view-box".to_string(),
-            _ => "unset".to_string(),
-        }
-    };
 
     let mut offer = |prop: &str, key: (u8, usize, usize, usize), value: &str| {
         if prop.starts_with("--") {
@@ -9420,7 +9694,7 @@ fn apply_css_node(
             }
             return;
         }
-        let Some((dest, norm)) = validate_std_prop(prop, value) else { return; };
+        let Some((dest, norm)) = css_validate_std_prop(prop, value, parent_geom) else { return; };
         let best_w = winners.get(dest).map(|(k, _)| *k);
         let best_v = pending_vars.get(dest).map(|(k, _)| *k);
         let best = match (best_w, best_v) {
@@ -9449,202 +9723,24 @@ fn apply_css_node(
         }
     }
 
+    let mut saved_pending: Vec<(String, String)> = if has_use && !pending_vars.is_empty() {
+        pending_vars.iter().map(|(d, (_, rv))| (d.clone(), rv.clone())).collect()
+    } else {
+        Vec::new()
+    };
+
     // Compute this element's custom properties iteratively via demand-driven Tarjan SCC.
+    let mut custom_names: Vec<String> = Vec::new();
+    let mut custom_vals: Vec<String> = Vec::new();
     let mut own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>> = None;
     if !custom_raw.is_empty() {
-        let mut names: Vec<String> = Vec::with_capacity(custom_raw.len());
-        let mut raw_vals: Vec<String> = Vec::with_capacity(custom_raw.len());
+        custom_names.reserve(custom_raw.len());
+        custom_vals.reserve(custom_raw.len());
         for (k, (_, v)) in custom_raw {
-            names.push(k);
-            raw_vals.push(v);
+            custom_names.push(k);
+            custom_vals.push(v);
         }
-        let v_count = names.len();
-        let mut idx_of: HashMap<&str, usize> = HashMap::with_capacity(v_count);
-        for (i, nm) in names.iter().enumerate() {
-            idx_of.insert(nm.as_str(), i);
-        }
-        let wide_kws: Vec<Option<&'static str>> = raw_vals.iter().map(|rv| css_wide_keyword(rv)).collect();
-        let has_subst: Vec<bool> = (0..v_count)
-            .map(|u| wide_kws[u].is_none() && css_has_var(&raw_vals[u]))
-            .collect();
-
-        let mut resolved: HashMap<String, Option<std::rc::Rc<str>>> = HashMap::with_capacity(v_count);
-        let parent_ref = parent_custom.as_deref();
-
-        let eval_acyclic = |u: usize, resolved: &mut HashMap<String, Option<std::rc::Rc<str>>>| {
-            let cname = names[u].as_str();
-            let raw_v = raw_vals[u].as_str();
-            let pdef = props.prop_defs.get(cname);
-            let out_v: Option<std::rc::Rc<str>> = match wide_kws[u] {
-                Some("initial") => pdef.and_then(|d| d.initial_value.as_deref()).map(std::rc::Rc::<str>::from),
-                Some("inherit") => props.get_computed(parent_ref, cname),
-                Some("unset" | "revert" | "revert-layer") => props.inherited_or_initial(parent_ref, cname),
-                _ if has_subst[u] => {
-                    let mut budget = CSS_VAR_MAX_BYTES;
-                    let sub = css_substitute_vars(
-                        raw_v,
-                        &|dep| {
-                            if let Some(v) = resolved.get(dep) {
-                                v.clone()
-                            } else {
-                                props.inherited_or_initial(parent_ref, dep)
-                            }
-                        },
-                        0,
-                        &mut budget,
-                    );
-                    if let Some(sv) = sub {
-                        if let Some(d) = pdef && !css_property_value_matches_syntax(&sv, &d.syntax, false) {
-                            props.inherited_or_initial(parent_ref, cname)
-                        } else {
-                            Some(std::rc::Rc::<str>::from(sv))
-                        }
-                    } else if let Some(d) = pdef && d.syntax != "*" {
-                        props.inherited_or_initial(parent_ref, cname)
-                    } else {
-                        None
-                    }
-                }
-                _ => {
-                    if let Some(d) = pdef && !css_property_value_matches_syntax(raw_v, &d.syntax, false) {
-                        props.inherited_or_initial(parent_ref, cname)
-                    } else {
-                        Some(std::rc::Rc::<str>::from(raw_v))
-                    }
-                }
-            };
-            resolved.insert(names[u].clone(), out_v);
-        };
-
-        struct TarjanFrame {
-            u: usize,
-            spans: Vec<(usize, usize, usize)>,
-            waiting: Option<(usize, Option<(usize, usize)>, usize)>,
-        }
-
-        let mut index_arr: Vec<isize> = vec![-1; v_count];
-        let mut lowlink: Vec<isize> = vec![0; v_count];
-        let mut on_stack: Vec<bool> = vec![false; v_count];
-        let mut self_loop: Vec<bool> = vec![false; v_count];
-        let mut t_stack: Vec<usize> = Vec::new();
-        let mut next_index: isize = 0;
-
-        for start_u in 0..v_count {
-            if index_arr[start_u] != -1 { continue; }
-            index_arr[start_u] = next_index;
-            lowlink[start_u] = next_index;
-            next_index += 1;
-            t_stack.push(start_u);
-            on_stack[start_u] = true;
-            let init_spans = if has_subst[start_u] { vec![(0, raw_vals[start_u].len(), 0)] } else { Vec::new() };
-            let mut call_st: Vec<TarjanFrame> = vec![TarjanFrame { u: start_u, spans: init_spans, waiting: None }];
-
-            while let Some(frame) = call_st.last_mut() {
-                let u = frame.u;
-                if let Some((w, fb, fb_depth)) = frame.waiting.take() {
-                    if lowlink[w] < lowlink[u] {
-                        lowlink[u] = lowlink[w];
-                    }
-                    if let Some((fb_lo, fb_hi)) = fb
-                        && fb_depth <= 64
-                        && (on_stack[w] || resolved.get(names[w].as_str()).is_none_or(|v| v.is_none()))
-                    {
-                        frame.spans.push((fb_lo, fb_hi, fb_depth));
-                    }
-                }
-                let mut child_to_push: Option<usize> = None;
-                let rv = raw_vals[u].as_str();
-                while let Some((lo, hi, cur_depth)) = frame.spans.pop() {
-                    let Some((_, lparen, kind)) = css_find_subst_open(rv, lo, hi) else { continue; };
-                    let Some(close_p) = find_css_matching_paren(rv, lparen) else { continue; };
-                    if close_p >= hi { continue; }
-                    if close_p + 1 < hi {
-                        frame.spans.push((close_p + 1, hi, cur_depth));
-                    }
-                    let inner_lo = lparen + 1;
-                    match kind {
-                        SubstFnKind::Var => {
-                            let comma = css_find_top_level_comma(rv, inner_lo, close_p);
-                            let raw_name = match comma {
-                                Some(c) => &rv[inner_lo..c],
-                                None => &rv[inner_lo..close_p],
-                            };
-                            let fb = comma.map(|c| (c + 1, close_p));
-                            let Some(dep) = css_is_valid_custom_prop_name(raw_name) else { continue; };
-                            if let Some(&w) = idx_of.get(dep.as_str()) {
-                                if w == u {
-                                    self_loop[u] = true;
-                                    if let Some((fl, fh)) = fb && cur_depth < 64 {
-                                        frame.spans.push((fl, fh, cur_depth + 1));
-                                    }
-                                } else if index_arr[w] == -1 {
-                                    index_arr[w] = next_index;
-                                    lowlink[w] = next_index;
-                                    next_index += 1;
-                                    t_stack.push(w);
-                                    on_stack[w] = true;
-                                    frame.waiting = Some((w, fb, cur_depth + 1));
-                                    child_to_push = Some(w);
-                                    break;
-                                } else if on_stack[w] {
-                                    if index_arr[w] < lowlink[u] {
-                                        lowlink[u] = index_arr[w];
-                                    }
-                                    if let Some((fl, fh)) = fb && cur_depth < 64 {
-                                        frame.spans.push((fl, fh, cur_depth + 1));
-                                    }
-                                } else if let Some((fl, fh)) = fb
-                                    && cur_depth < 64
-                                    && resolved.get(names[w].as_str()).is_none_or(|v| v.is_none())
-                                {
-                                    frame.spans.push((fl, fh, cur_depth + 1));
-                                }
-                            } else if let Some((fl, fh)) = fb
-                                && cur_depth < 64
-                                && props.inherited_or_initial(parent_ref, &dep).is_none()
-                            {
-                                frame.spans.push((fl, fh, cur_depth + 1));
-                            }
-                        }
-                        SubstFnKind::Env => {
-                            if let Some(c) = css_find_top_level_comma(rv, inner_lo, close_p) && cur_depth < 64 {
-                                frame.spans.push((c + 1, close_p, cur_depth + 1));
-                            }
-                        }
-                        SubstFnKind::Attr => {}
-                    }
-                }
-                if let Some(w) = child_to_push {
-                    let w_spans = if has_subst[w] { vec![(0, raw_vals[w].len(), 0)] } else { Vec::new() };
-                    call_st.push(TarjanFrame { u: w, spans: w_spans, waiting: None });
-                } else {
-                    call_st.pop();
-                    if lowlink[u] == index_arr[u] {
-                        let mut comp: Vec<usize> = Vec::new();
-                        loop {
-                            let w = t_stack.pop().unwrap();
-                            on_stack[w] = false;
-                            comp.push(w);
-                            if w == u { break; }
-                        }
-                        if comp.len() > 1 || self_loop[u] {
-                            for cu in comp {
-                                let cname = names[cu].as_str();
-                                let val = if let Some(d) = props.prop_defs.get(cname) && d.syntax != "*" {
-                                    props.inherited_or_initial(parent_ref, cname)
-                                } else {
-                                    None
-                                };
-                                resolved.insert(names[cu].clone(), val);
-                            }
-                        } else {
-                            eval_acyclic(u, &mut resolved);
-                        }
-                    }
-                }
-            }
-        }
-        own_resolved = Some(resolved);
+        own_resolved = Some(css_eval_custom_props(&custom_names, &custom_vals, parent_custom, props));
     }
 
     let lookup_my_custom = |name: &str, own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>| -> Option<std::rc::Rc<str>> {
@@ -9660,17 +9756,20 @@ fn apply_css_node(
         let mut budget = CSS_VAR_MAX_BYTES;
         let sub = css_substitute_vars(&fs_raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
         let final_val = sub
-            .and_then(|sv| validate_std_prop("font-size", &sv).map(|(_, n)| n))
-            .unwrap_or_else(|| iacvt_value("font-size"));
+            .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
+            .unwrap_or_else(|| css_iacvt_value("font-size"));
         winners.insert("font-size".to_string(), (fs_key, final_val));
     } else if !winners.contains_key("font-size") && let Some(raw_fs) = node.attrs.get("font-size").cloned() {
         let attr_fs = strip_css_comments(&raw_fs);
         if css_has_var(&attr_fs) && css_validate_var_syntax(&attr_fs) {
+            if has_use {
+                saved_pending.push(("font-size".to_string(), attr_fs.clone()));
+            }
             let mut budget = CSS_VAR_MAX_BYTES;
             let sub = css_substitute_vars(&attr_fs, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
             let final_val = sub
-                .and_then(|sv| validate_std_prop("font-size", &sv).map(|(_, n)| n))
-                .unwrap_or_else(|| iacvt_value("font-size"));
+                .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
+                .unwrap_or_else(|| css_iacvt_value("font-size"));
             node.attrs.insert("font-size".to_string(), final_val);
         }
     }
@@ -9714,8 +9813,8 @@ fn apply_css_node(
             let mut budget = CSS_VAR_MAX_BYTES;
             let sub = css_substitute_vars(&raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
             let final_val = sub
-                .and_then(|sv| validate_std_prop(&dest, &sv).map(|(_, n)| n))
-                .unwrap_or_else(|| iacvt_value(&dest));
+                .and_then(|sv| css_validate_std_prop(&dest, &sv, parent_geom).map(|(_, n)| n))
+                .unwrap_or_else(|| css_iacvt_value(&dest));
             winners.insert(dest, (key, final_val));
         }
     }
@@ -9734,40 +9833,21 @@ fn apply_css_node(
         if !css_has_var(&attr_v) || !css_validate_var_syntax(&attr_v) {
             continue;
         }
+        if has_use {
+            saved_pending.push((attr_k.clone(), attr_v.clone()));
+        }
         let mut budget = CSS_VAR_MAX_BYTES;
         let sub = css_substitute_vars(&attr_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
         let final_val = sub
-            .and_then(|sv| validate_std_prop(&attr_k, &sv).map(|(_, n)| n))
-            .unwrap_or_else(|| iacvt_value(&attr_k));
+            .and_then(|sv| css_validate_std_prop(&attr_k, &sv, parent_geom).map(|(_, n)| n))
+            .unwrap_or_else(|| css_iacvt_value(&attr_k));
         node.attrs.insert(attr_k, final_val);
     }
 
-    let my_custom: Option<std::rc::Rc<CustomEnv>> = if node.children.is_empty() {
+    let my_custom: Option<std::rc::Rc<CustomEnv>> = if node.children.is_empty() && !(has_use && tag == "use") {
         parent_custom.clone()
-    } else if let Some(own) = own_resolved {
-        let p_depth = parent_custom.as_ref().map_or(0, |p| p.depth + 1);
-        if p_depth >= 32 {
-            let mut chain: Vec<&CustomEnv> = Vec::new();
-            let mut cur = parent_custom.as_deref();
-            while let Some(e) = cur {
-                chain.push(e);
-                cur = e.parent.as_deref();
-            }
-            let mut flat: HashMap<String, Option<std::rc::Rc<str>>> = HashMap::new();
-            for e in chain.into_iter().rev() {
-                for (ck, cv) in &e.own {
-                    if !props.non_inheriting.contains(ck.as_str()) {
-                        flat.insert(ck.clone(), cv.clone());
-                    }
-                }
-            }
-            flat.extend(own);
-            Some(std::rc::Rc::new(CustomEnv { parent: None, own: flat, depth: 0 }))
-        } else {
-            Some(std::rc::Rc::new(CustomEnv { parent: parent_custom.clone(), own, depth: p_depth }))
-        }
     } else {
-        parent_custom.clone()
+        css_push_custom_env(parent_custom, own_resolved, props)
     };
 
     // A length that goes by the letters goes by those of the element that says it.
@@ -9797,21 +9877,8 @@ fn apply_css_node(
     for (prop, (_, value)) in winners {
         if GEOMETRY_PROPERTIES.contains(&prop.as_str()) {
             my_geom.insert(prop.clone(), handed_down(&prop, &value));
-            if css_geometry_applies(&tag, &prop, outermost) {
-                node.attrs.insert(prop, value);
-            }
-        } else {
-            let dest = match prop.as_str() {
-                "transform" => foreign::CSS_TRANSFORM_ATTR.to_string(),
-                "transform-origin" => foreign::CSS_TRANSFORM_ORIGIN_ATTR.to_string(),
-                "transform-box" => foreign::CSS_TRANSFORM_BOX_ATTR.to_string(),
-                "translate" => foreign::CSS_TRANSLATE_ATTR.to_string(),
-                "rotate" => foreign::CSS_ROTATE_ATTR.to_string(),
-                "scale" => foreign::CSS_SCALE_ATTR.to_string(),
-                _ => prop,
-            };
-            node.attrs.insert(dest, value);
         }
+        css_write_prop_attr(node, &tag, outermost, prop, value);
     }
     if outermost {
         let (vw, vh) = foreign::root_viewport_size(&node.attrs, *root_font);
@@ -9822,16 +9889,61 @@ fn apply_css_node(
     for p in ["display", "visibility", "mix-blend-mode"] {
         if let Some(v) = node.attrs.get_mut(p) { v.make_ascii_lowercase(); }
     }
+    if has_use && (!custom_names.is_empty() || !saved_pending.is_empty()) {
+        let rid = use_records.len();
+        let has_vars = !saved_pending.is_empty();
+        let has_disp = saved_pending.iter().any(|(p, _)| p == "display");
+        use_records.push(CssUseNodeData { custom_names, custom_vals, pending_vars: saved_pending });
+        node.attrs.insert(CSS_USE_DATA_ATTR.to_string(), rid.to_string());
+        if has_vars {
+            node.attrs.insert(CSS_USE_VARS_ATTR.to_string(), if has_disp { "d" } else { "1" }.to_string());
+        }
+    }
+    if has_use && tag == "use" {
+        let eid = use_envs.len();
+        use_envs.push(CssUseEnv { custom: my_custom.clone(), font: my_font, geom: my_geom.clone() });
+        node.attrs.insert(CSS_USE_ENV_ATTR.to_string(), eid.to_string());
+    }
     (my_geom, my_font, my_custom)
 }
 
-fn apply_css(root: &mut XmlNode, rules: &[CssRule], prop_defs: &HashMap<String, CssPropertyDef>) {
+fn strip_css_use_env_attrs(root: &mut XmlNode) {
+    let mut stack: Vec<&mut XmlNode> = vec![root];
+    while let Some(n) = stack.pop() {
+        n.attrs.remove(CSS_USE_ENV_ATTR);
+        for c in &mut n.children {
+            stack.push(c);
+        }
+    }
+}
+
+fn apply_css(
+    root: &mut XmlNode,
+    rules: &[CssRule],
+    prop_defs: HashMap<String, CssPropertyDef>,
+    record_use_vars: bool,
+) -> Option<CssUseContext> {
     enum Step {
         Enter(XmlNode),
         Exit,
     }
 
-    let props = PropLookup::new(prop_defs);
+    let has_use = if record_use_vars {
+        let mut found = false;
+        let mut scan: Vec<&XmlNode> = vec![root];
+        while let Some(n) = scan.pop() {
+            if strip_ns(&n.tag) == "use" {
+                found = true;
+                break;
+            }
+            scan.extend(n.children.iter());
+        }
+        found
+    } else {
+        false
+    };
+
+    let props = PropLookup::new(&prop_defs);
     let dom = if rules.is_empty() { Vec::new() } else { build_css_dom(root) };
     let mut css_cache = CssMatchCache::default();
     let mut dom_cursor = 0usize;
@@ -9842,6 +9954,8 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], prop_defs: &HashMap<String, 
     let mut geom_stack: Vec<HashMap<String, String>> = Vec::new();
     let mut font_stack: Vec<f64> = Vec::new();
     let mut custom_stack: Vec<Option<std::rc::Rc<CustomEnv>>> = Vec::new();
+    let mut use_records: Vec<CssUseNodeData> = Vec::new();
+    let mut use_envs: Vec<CssUseEnv> = Vec::new();
 
     let owned = std::mem::replace(
         root,
@@ -9875,6 +9989,9 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], prop_defs: &HashMap<String, 
                     &mut root_font,
                     &mut root_vw,
                     &mut root_vh,
+                    has_use,
+                    &mut use_records,
+                    &mut use_envs,
                 );
                 geom_stack.push(my_geom);
                 font_stack.push(my_font);
@@ -9895,6 +10012,200 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], prop_defs: &HashMap<String, 
                     parent.children.push(finished);
                 } else {
                     *root = finished;
+                    break;
+                }
+            }
+        }
+    }
+
+    drop(props);
+    if has_use && !use_records.is_empty() {
+        Some(CssUseContext {
+            prop_defs,
+            root_font,
+            root_vw,
+            root_vh,
+            records: use_records,
+            use_envs,
+        })
+    } else {
+        if has_use && !use_envs.is_empty() {
+            strip_css_use_env_attrs(root);
+        }
+        None
+    }
+}
+
+/// Re-resolve custom properties and `var(...)` inside opened `<use>` shadow
+/// subtrees using each `<use>` element's own inherited custom property
+/// environment (Row 777), and strip all temporary `_css_use_*` attributes.
+pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseContext) {
+    enum Step {
+        Enter(XmlNode),
+        Exit(bool),
+    }
+
+    let props = PropLookup::new(&ctx.prop_defs);
+    let mut geom_stack: Vec<HashMap<String, String>> = Vec::new();
+    let mut font_stack: Vec<f64> = Vec::new();
+    let mut custom_stack: Vec<Option<std::rc::Rc<CustomEnv>>> = Vec::new();
+
+    let owned = std::mem::replace(
+        root,
+        XmlNode { tag: String::new(), attrs: HashMap::new(), children: Vec::new(), text: String::new() },
+    );
+    let mut out_stack: Vec<XmlNode> = Vec::new();
+    let mut work: Vec<Step> = vec![Step::Enter(owned)];
+
+    while let Some(step) = work.pop() {
+        match step {
+            Step::Enter(mut node) => {
+                let env_id = node.attrs.remove(CSS_USE_ENV_ATTR).and_then(|s| s.parse::<usize>().ok());
+                let data_id = node.attrs.remove(CSS_USE_DATA_ATTR).and_then(|s| s.parse::<usize>().ok());
+                node.attrs.remove(CSS_USE_VARS_ATTR);
+
+                let pushed = if custom_stack.is_empty() {
+                    if node.attrs.contains_key(foreign::OPENED)
+                        && let Some(eid) = env_id
+                        && let Some(ue) = ctx.use_envs.get(eid)
+                    {
+                        geom_stack.push(ue.geom.clone());
+                        font_stack.push(ue.font);
+                        custom_stack.push(ue.custom.clone());
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    let parent_geom = geom_stack.last().unwrap();
+                    let parent_font = *font_stack.last().unwrap();
+                    let parent_custom = custom_stack.last().unwrap();
+                    let tag = strip_ns(&node.tag).to_string();
+                    let geom_tag = if node.attrs.contains_key(foreign::OPENED) { "use" } else { tag.as_str() };
+
+                    let rec = data_id.and_then(|rid| ctx.records.get(rid));
+                    let mut own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>> = rec
+                        .filter(|r| !r.custom_names.is_empty())
+                        .map(|r| css_eval_custom_props(&r.custom_names, &r.custom_vals, parent_custom, &props));
+
+                    let lookup_my_custom = |name: &str, own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>| -> Option<std::rc::Rc<str>> {
+                        if let Some(own) = own_r && let Some(v) = own.get(name) {
+                            return v.clone();
+                        }
+                        props.inherited_or_initial(parent_custom.as_deref(), name)
+                    };
+
+                    if let Some(r) = rec {
+                        for (dest, raw_v) in &r.pending_vars {
+                            if dest == "font-size" {
+                                let mut budget = CSS_VAR_MAX_BYTES;
+                                let sub = css_substitute_vars(raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
+                                let final_val = sub
+                                    .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
+                                    .unwrap_or_else(|| css_iacvt_value("font-size"));
+                                node.attrs.insert("font-size".to_string(), final_val);
+                            }
+                        }
+                    }
+
+                    let my_font = if let Some(raw) = node.attrs.get("font-size").map(String::as_str) {
+                        let low = trim_svg_ws(raw).to_ascii_lowercase();
+                        if matches!(low.as_str(), "inherit" | "unset" | "revert") {
+                            parent_font
+                        } else {
+                            foreign::font_size_vp(raw, parent_font, ctx.root_font, ctx.root_vw, ctx.root_vh)
+                                .unwrap_or(parent_font)
+                        }
+                    } else {
+                        parent_font
+                    };
+
+                    if !props.prop_defs.is_empty() && let Some(ref mut own) = own_resolved {
+                        for (cname, slot) in own.iter_mut() {
+                            if let Some(ref cval) = *slot
+                                && let Some(pdef) = props.prop_defs.get(cname.as_str())
+                                && let Some(abs) = css_absolutize_registered_length(
+                                    cval, &pdef.syntax, my_font, ctx.root_font, ctx.root_vw, ctx.root_vh,
+                                )
+                            {
+                                *slot = Some(std::rc::Rc::<str>::from(abs));
+                            }
+                        }
+                    }
+
+                    let handed_down = |prop: &str, value: &str| -> String {
+                        let low = value.to_ascii_lowercase();
+                        if prop != "d" && low != "auto" && (low.contains("em") || low.contains("ex") || low.contains("ch")) {
+                            let non_neg = matches!(prop, "width" | "height" | "r" | "rx" | "ry");
+                            if let Some(px) = foreign::length_vp(
+                                value, f64::NAN, my_font, ctx.root_font, ctx.root_vw, ctx.root_vh, non_neg,
+                            ) {
+                                return px.to_string();
+                            }
+                        }
+                        value.to_string()
+                    };
+
+                    let mut my_geom: HashMap<String, String> = HashMap::new();
+                    for &gprop in GEOMETRY_PROPERTIES {
+                        if css_geometry_applies(geom_tag, gprop, false) || (geom_tag == "svg" && matches!(gprop, "x" | "y")) {
+                            if let Some(v) = node.attrs.get(gprop) {
+                                my_geom.insert(gprop.to_string(), handed_down(gprop, v));
+                            }
+                        }
+                    }
+
+                    if let Some(r) = rec {
+                        for (dest, raw_v) in &r.pending_vars {
+                            if dest == "font-size" {
+                                continue;
+                            }
+                            let mut budget = CSS_VAR_MAX_BYTES;
+                            let sub = css_substitute_vars(raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
+                            let (out_prop, final_val) = match sub.and_then(|sv| css_validate_std_prop(dest, &sv, parent_geom)) {
+                                Some((p, v)) => (p.to_string(), v),
+                                None => (dest.clone(), css_iacvt_value(dest)),
+                            };
+                            if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
+                                my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
+                            }
+                            css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
+                        }
+                    }
+
+                    for p in ["display", "visibility", "mix-blend-mode"] {
+                        if let Some(v) = node.attrs.get_mut(p) { v.make_ascii_lowercase(); }
+                    }
+
+                    let my_custom = if node.children.is_empty() {
+                        parent_custom.clone()
+                    } else {
+                        css_push_custom_env(parent_custom, own_resolved, &props)
+                    };
+                    geom_stack.push(my_geom);
+                    font_stack.push(my_font);
+                    custom_stack.push(my_custom);
+                    true
+                };
+
+                let children = std::mem::take(&mut node.children);
+                out_stack.push(node);
+                work.push(Step::Exit(pushed));
+                for child in children.into_iter().rev() {
+                    work.push(Step::Enter(child));
+                }
+            }
+            Step::Exit(pushed) => {
+                if pushed {
+                    geom_stack.pop();
+                    font_stack.pop();
+                    custom_stack.pop();
+                }
+                let finished = out_stack.pop().unwrap();
+                if let Some(parent) = out_stack.last_mut() {
+                    parent.children.push(finished);
+                } else {
+                    *root = finished;
                     return;
                 }
             }
@@ -9904,7 +10215,7 @@ fn apply_css(root: &mut XmlNode, rules: &[CssRule], prop_defs: &HashMap<String, 
 
 /// Run the CSS cascade iteratively over the whole tree before flattening so
 /// `class` rules are materialized before any deep container is opened.
-fn apply_css_only(root: &mut XmlNode) {
+fn apply_css_only(root: &mut XmlNode, record_use_vars: bool) -> Option<CssUseContext> {
     let mut rules = Vec::new();
     let mut prop_defs: HashMap<String, CssPropertyDef> = HashMap::new();
     let mut order = 0usize;
@@ -9917,7 +10228,7 @@ fn apply_css_only(root: &mut XmlNode) {
             }
         }
     }
-    apply_css(root, &rules, &prop_defs);
+    apply_css(root, &rules, prop_defs, record_use_vars)
 }
 
 pub fn svg_to_document(svg: &str) -> Document {
@@ -9937,14 +10248,14 @@ pub fn svg_to_document(svg: &str) -> Document {
 /// otherwise would refuse real blank drawings.
 pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let mut root = parse_xml(svg)?;
-    apply_css_only(&mut root);
+    let use_css_ctx = apply_css_only(&mut root, true);
     let old_jas = is_old_jas_svg(&root);
     set_aside_undrawn(&mut root);
     flatten_deep_groups(&mut root);
     let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
-    foreign::settle(&mut root, root_unit);
+    foreign::settle(&mut root, root_unit, use_css_ctx.as_ref());
     // Row 574: `<use>` expansion during `foreign::settle` can compose shallow
     // definitions into >64 nested groups; flatten a second time (fast no-op
     // when depth <= 64).
@@ -10231,7 +10542,7 @@ fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
     let Some(mut root) = parse_xml(svg) else {
         return (Vec::new(), 0, 0);
     };
-    apply_css_only(&mut root);
+    let _ = apply_css_only(&mut root, false);
     let flat = flatten_deep_groups(&mut root);
 
     let mut pattern_ids = std::collections::HashSet::new();

@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — CSS custom properties (`--*` / `var()`) inheriting through SVG `<use>` (every app)
+
+**Affects:** Saved SVG drawings where `<use>` references a `<defs>` target, `<symbol>`, visible element, or nested `<use>` whose stylesheet rules, inline `style`, or presentation/geometry attributes contain `var(...)` referencing custom properties declared on `<use>` or its ancestors.
+
+**What changed.** Because the CSS cascade previously resolved `var(...)` once before `<use>` targets were opened, cloned `<use>` instances froze the fallback or `<defs>`-scoped values instead of inheriting custom properties from `<use>` (and `<defs>` targets containing `var(...)` could stay unopened). All three SVG readers (Python, Rust, and Swift) now open `<use>` targets that contain `var(...)`, record each `<use>` element's own computed custom property environment alongside target `var(...)` and custom property declarations, and re-resolve opened `<use>` shadow subtrees against each `<use>` instance's inherited environment while preserving `@property` `inherits: false` semantics and target-local overrides matching Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r777_use_inherits_from_use_and_two_themes`, `r777_use_themed_group_and_defs_isolation`, `r777_use_symbol_and_visible_target`, `r777_use_attribute_var_and_nested_use`, `r777_use_id_selector_own_override_and_non_inheriting_property`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — CSS custom properties (`--*`), `var()`, and `@property` in SVG `<style>` and attributes (every app)
 
 **Affects:** Saved SVG drawings using CSS custom properties (`--name: value`), `var(--name, fallback)` in `<style>` rules, inline `style`, or presentation/geometry attributes (including `<stop stop-color="var(...)">`), and `@property` registrations.

@@ -729,7 +729,7 @@ const DEEPEST: usize = 100;
 const LIVE: u8 = 32;
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
-const OPENED: &str = "data-jas-opened";
+pub(super) const OPENED: &str = "data-jas-opened";
 /// Internal transient attribute carrying a nested `<svg>` (or boxed `<symbol>`)
 /// viewport clip rect in post-viewBox local user units (`cx cy cw ch`, or
 /// `"empty"` when `width <= 0 || height <= 0`), consumed by
@@ -945,7 +945,9 @@ impl<'a> Opening<'a> {
                                 break;
                             }
                             // A use of a hidden element draws nothing; a live copy of one is drawn.
-                            if target.attrs.get("display").is_some_and(|d| trim_svg_ws(d) == "none") {
+                            if target.attrs.get("display").is_some_and(|d| trim_svg_ws(d) == "none")
+                                && target.attrs.get(super::CSS_USE_VARS_ATTR).map(String::as_str) != Some("d")
+                            {
                                 child.attrs.insert("display".into(), "none".into());
                             }
                             if held
@@ -1044,6 +1046,9 @@ impl<'a> Opening<'a> {
         let mut max_hops: u8 = 0;
         let mut max_groups: usize = 0;
         while let Some((node, above, rel_groups)) = stack.pop() {
+            if node.attrs.contains_key(super::CSS_USE_VARS_ATTR) {
+                return None;
+            }
             let says = |p: &str| node.attrs.get(p).is_some_and(|v| {
                 !takes(v)
                     && !paint_uses_current_color(v)
@@ -1111,6 +1116,7 @@ impl<'a> Opening<'a> {
         self.room = self.room.checked_sub(1)?;
         let mut root_attrs = root.attrs.clone();
         root_attrs.remove("id");
+        root_attrs.remove(super::CSS_USE_ENV_ATTR);
         let mut stack = vec![CFrame {
             tag: root.tag.clone(),
             attrs: root_attrs,
@@ -1123,6 +1129,7 @@ impl<'a> Opening<'a> {
                 self.room = self.room.checked_sub(1)?;
                 let mut attrs = c.attrs.clone();
                 attrs.remove("id");
+                attrs.remove(super::CSS_USE_ENV_ATTR);
                 stack.push(CFrame {
                     tag: c.tag.clone(),
                     attrs,
@@ -1268,7 +1275,7 @@ struct Above {
 }
 
 /// Settle a whole file, its style sheet already applied.
-pub(super) fn settle(root: &mut XmlNode, unit: f64) {
+pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::CssUseContext>) {
     open_font(root);
     let (init_vw, init_vh) = root_viewport_size(&root.attrs, 16.0);
     let root_font = plain_size(root, 16.0, 16.0, init_vw, init_vh).unwrap_or(16.0);
@@ -1286,6 +1293,9 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
         }
     };
     open_uses(root);
+    if let Some(ctx) = use_css_ctx {
+        super::reapply_css_vars_in_opened_uses(root, ctx);
+    }
     root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
     settle_gradient_hrefs(root);
     settle_node(
@@ -3987,7 +3997,7 @@ mod tests {
             let (mut before, mut after) = (Vec::new(), Vec::new());
             let mut tree = parse_xml(&saved).unwrap();
             nodes(&tree, &mut before);
-            settle(&mut tree, 0.75);
+            settle(&mut tree, 0.75, None);
             nodes(&tree, &mut after);
             assert_eq!(after, before, "{}", f.display());
             seen += before.len();
@@ -3997,7 +4007,7 @@ mod tests {
         let mut tree = parse_xml(&std::fs::read_to_string(format!("{dir}/foreign_text.svg")).unwrap()).unwrap();
         let (mut before, mut after) = (Vec::new(), Vec::new());
         nodes(&tree, &mut before);
-        settle(&mut tree, 0.75);
+        settle(&mut tree, 0.75, None);
         nodes(&tree, &mut after);
         assert_ne!(after, before);
     }
