@@ -2633,6 +2633,21 @@ def swap_paint(element: Element) -> Element:
     return with_stroke_gradient(with_fill_gradient(element, along), over)
 
 
+def swap_arrowheads(element: Element) -> Element:
+    """``element`` with the two arrowheads of its own stroke exchanged, each
+    with its scale (actions.yaml ``swap_arrowheads``). An element without a
+    stroke is left as it is. A text's ranges wear no arrowheads (TSPAN.md), so
+    they are left alone too. Rust ``swap_arrowheads``."""
+    if isinstance(element, TransformedElem):
+        return dataclasses.replace(element, child=map_paintable(element.child, swap_arrowheads))
+    stroke = getattr(element, "stroke", None)
+    if stroke is None:
+        return element
+    return dataclasses.replace(element, stroke=dataclasses.replace(
+        stroke, start_arrow=stroke.end_arrow, end_arrow=stroke.start_arrow,
+        start_arrow_scale=stroke.end_arrow_scale, end_arrow_scale=stroke.start_arrow_scale))
+
+
 def promote_to_path_for_brush(element: Element) -> Element:
     """Promote a Line (or open Polyline) to a geometry-identical Path, so it
     can carry Path-only attributes such as ``stroke_brush``.

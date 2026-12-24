@@ -1599,12 +1599,23 @@ impl Controller {
     /// its own two (`element::swap_paint`). When nothing changes the model
     /// drops the undo step (`commit_txn`).
     pub fn swap_selection_paint(model: &mut Model) {
-        use crate::geometry::element::{map_paintable, swap_paint};
+        Self::map_selection_leaves(model, &crate::geometry::element::swap_paint);
+    }
+
+    /// Exchange the two arrowheads of every selected stroke, each its own two
+    /// (`element::swap_arrowheads`). When nothing changes the model drops the
+    /// undo step (`commit_txn`).
+    pub fn swap_selection_arrowheads(model: &mut Model) {
+        Self::map_selection_leaves(model, &crate::geometry::element::swap_arrowheads);
+    }
+
+    /// Pass every selected paintable leaf, as it was, through `f`.
+    fn map_selection_leaves(model: &mut Model, f: &dyn Fn(&Element) -> Element) {
         let doc = model.document().clone();
         let mut new_doc = doc.clone();
         for es in &doc.selection {
             if let Some(elem) = doc.get_element(&es.path) {
-                new_doc = new_doc.replace_element(&es.path, map_paintable(elem, &swap_paint));
+                new_doc = new_doc.replace_element(&es.path, crate::geometry::element::map_paintable(elem, f));
             }
         }
         model.edit_document(new_doc);

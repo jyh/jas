@@ -15,7 +15,7 @@ from document.document import Document
 from geometry.normalize import dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
-    ArcTo, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
+    ArcTo, ArrowAlign, Arrowhead, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
     CompoundShape, CurveTo, Element, clear_ids, flatten_path_commands, _arc_lengths, _path_bounds,
     Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
@@ -134,6 +134,17 @@ def _stroke_attrs(stroke: Stroke | None) -> str:
     # files; ignored on import from non-jas SVG.
     if stroke.dash_align_anchors:
         parts.append(' data-jas-dash-align-anchors="true"')
+    # Arrowheads, in the jas: namespace, each left out at its default.
+    if stroke.start_arrow != Arrowhead.NONE:
+        parts.append(f' jas:start-arrow="{stroke.start_arrow.value}"')
+    if stroke.end_arrow != Arrowhead.NONE:
+        parts.append(f' jas:end-arrow="{stroke.end_arrow.value}"')
+    if stroke.start_arrow_scale != 100.0:
+        parts.append(f' jas:start-arrow-scale="{_fmt(stroke.start_arrow_scale)}"')
+    if stroke.end_arrow_scale != 100.0:
+        parts.append(f' jas:end-arrow-scale="{_fmt(stroke.end_arrow_scale)}"')
+    if stroke.arrow_align == ArrowAlign.CENTER_AT_END:
+        parts.append(' jas:arrow-align="center_at_end"')
     # SVG has no word for a stroke inside or outside its path.
     if stroke.align != StrokeAlign.CENTER:
         parts.append(f' jas:stroke-align="{stroke.align.value}"')
@@ -2117,7 +2128,13 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
     return Stroke(c, width, lc, lj, opacity, align=align,
                   miter_limit=miter_limit, dash_pattern=tuple(dashes),
                   dash_align_anchors=dash_align_anchors,
-                  dash_offset=dash_offset)
+                  dash_offset=dash_offset,
+                  start_arrow=Arrowhead.from_string(_jas_get(node, "start-arrow")),
+                  end_arrow=Arrowhead.from_string(_jas_get(node, "end-arrow")),
+                  start_arrow_scale=_safe_float(_jas_get(node, "start-arrow-scale"), 100.0),
+                  end_arrow_scale=_safe_float(_jas_get(node, "end-arrow-scale"), 100.0),
+                  arrow_align=ArrowAlign.CENTER_AT_END if _jas_get(node, "arrow-align") == "center_at_end"
+                  else ArrowAlign.TIP_AT_END)
 
 
 _TF_NUM_RE = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")

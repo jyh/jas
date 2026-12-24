@@ -9,9 +9,11 @@
 ///
 /// Display-only — the override is merged into the panel's render scope
 /// (DockPanelView.buildPanelCtx), never written to the selection, so it
-/// cannot clobber other stroke props. The dash family alone is also what an
-/// edit starts from (``StrokePanelDashes``). Always returns a `weight`, so a
-/// deselect shows the default rather than a stale selection value.
+/// cannot clobber other stroke props. An edit of the dashes starts from the
+/// dash family as shown (``StrokePanelDashes``), and an action of the panel
+/// reads any field as shown (`swap_arrowheads` the two ends, with nothing
+/// selected). Always returns a `weight`, so a deselect shows the default
+/// rather than a stale selection value.
 
 import Foundation
 

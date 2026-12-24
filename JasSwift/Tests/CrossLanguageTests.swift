@@ -1178,6 +1178,11 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("swap_paint.json")
 }
 
+/// Row 802: each selected stroke exchanges its own two ends.
+@Test func operationSwapArrowheads() throws {
+    try runOperationFixture("swap_arrowheads.json")
+}
+
 /// Row 623: per-range fill writes, whole-text fill choice clearing tspan
 /// overrides, and per-range colour / fill-opacity edits.
 @Test func operationTspanFillOps() throws {

@@ -4174,6 +4174,32 @@ pub fn swap_paint(elem: &Element) -> Element {
     }
 }
 
+/// `elem` with the two arrowheads of its own stroke exchanged, each with its
+/// scale (actions.yaml `swap_arrowheads`). An element without a stroke is left
+/// as it is. A text's ranges wear no arrowheads (TSPAN.md), so they are left
+/// alone too: [`map_element_strokes`] would merge them. The reference's
+/// `swap_arrowheads`.
+pub fn swap_arrowheads(elem: &Element) -> Element {
+    let swapped = |s: Stroke| Stroke {
+        start_arrow: s.end_arrow,
+        end_arrow: s.start_arrow,
+        start_arrow_scale: s.end_arrow_scale,
+        end_arrow_scale: s.start_arrow_scale,
+        ..s
+    };
+    match elem {
+        Element::Text(e) => Element::Text(TextElem { stroke: e.stroke.map(swapped), ..e.clone() }),
+        Element::TextPath(e) => Element::TextPath(TextPathElem { stroke: e.stroke.map(swapped), ..e.clone() }),
+        Element::Live(super::live::LiveVariant::Transformed(t)) => {
+            Element::Live(super::live::LiveVariant::Transformed(super::live::TransformedElem {
+                child: std::rc::Rc::new(map_paintable(&t.child, &swap_arrowheads)),
+                ..t.clone()
+            }))
+        }
+        _ => map_element_strokes(elem, &swapped),
+    }
+}
+
 /// Return a copy of the element with its fill replaced.
 /// Elements that do not support fill (Line, Group, Layer) are returned unchanged.
 ///

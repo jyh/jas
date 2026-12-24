@@ -6553,6 +6553,12 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn operation_swap_arrowheads() {
+        // Row 802: each selected stroke exchanges its own two ends.
+        run_operation_fixture("operations/swap_arrowheads.json");
+    }
+
+    #[test]
     fn operation_tspan_fill_ops() {
         run_operation_fixture("operations/tspan_fill_ops.json");
     }

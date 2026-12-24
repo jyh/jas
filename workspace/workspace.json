@@ -2224,52 +2224,65 @@
       ]
     },
     "swap_arrowheads": {
-      "description": "Swap the start and end arrowhead selections, including both the shape and the scale values. The two ends are the ones the Stroke panel shows: the selected stroke's, or the default stroke's with no stroke to show. Updates both panel state and global state, in one undo step.\n",
+      "description": "Swap the start and the end arrowhead, each with its scale. When elements are selected, each selected stroke exchanges its OWN two ends, so a second press gives a mixed selection back as it was. An element without a stroke gets none, and a text's ranges have no arrowheads, so there the text's own stroke is meant. The stroke that the next line takes stays as it is. It is one undo step, and none when nothing changes. With nothing selected, the default stroke's two ends change places, as the Stroke panel shows them; with no default stroke either, the panel's own two. Panel state and global state are both updated then.\n",
       "category": "stroke",
       "effects": [
-        "snapshot",
         {
-          "let": {
-            "start": "panel.start_arrowhead",
-            "end": "panel.end_arrowhead",
-            "start_scale": "panel.start_arrowhead_scale",
-            "end_scale": "panel.end_arrowhead_scale"
-          }
-        },
-        {
-          "set_panel_state": {
-            "panel": "stroke",
-            "key": "start_arrowhead",
-            "value": "end"
-          }
-        },
-        {
-          "set_panel_state": {
-            "panel": "stroke",
-            "key": "end_arrowhead",
-            "value": "start"
-          }
-        },
-        {
-          "set_panel_state": {
-            "panel": "stroke",
-            "key": "start_arrowhead_scale",
-            "value": "end_scale"
-          }
-        },
-        {
-          "set_panel_state": {
-            "panel": "stroke",
-            "key": "end_arrowhead_scale",
-            "value": "start_scale"
-          }
-        },
-        {
-          "set": {
-            "stroke_start_arrowhead": "end",
-            "stroke_end_arrowhead": "start",
-            "stroke_start_arrowhead_scale": "end_scale",
-            "stroke_end_arrowhead_scale": "start_scale"
+          "if": {
+            "condition": "active_document.has_selection",
+            "then": [
+              {
+                "doc.op": {
+                  "op": "swap_selection_arrowheads"
+                }
+              }
+            ],
+            "else": [
+              {
+                "let": {
+                  "start": "panel.start_arrowhead",
+                  "end": "panel.end_arrowhead",
+                  "start_scale": "panel.start_arrowhead_scale",
+                  "end_scale": "panel.end_arrowhead_scale"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "stroke",
+                  "key": "start_arrowhead",
+                  "value": "end"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "stroke",
+                  "key": "end_arrowhead",
+                  "value": "start"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "stroke",
+                  "key": "start_arrowhead_scale",
+                  "value": "end_scale"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "stroke",
+                  "key": "end_arrowhead_scale",
+                  "value": "start_scale"
+                }
+              },
+              {
+                "set": {
+                  "stroke_start_arrowhead": "end",
+                  "stroke_end_arrowhead": "start",
+                  "stroke_start_arrowhead_scale": "end_scale",
+                  "stroke_end_arrowhead_scale": "start_scale"
+                }
+              }
+            ]
           }
         }
       ]
@@ -22229,7 +22242,7 @@
                 "type": "icon_button",
                 "icon": "swap",
                 "summary": "Swap arrowheads",
-                "description": "Swap start and end arrowhead selections, including both the shape and the scale values.\n",
+                "description": "Swap the start and the end arrowhead, shape and scale: each selected stroke its own two, or with nothing selected those of the next line.\n",
                 "style": {
                   "size": 16,
                   "min_width": 16

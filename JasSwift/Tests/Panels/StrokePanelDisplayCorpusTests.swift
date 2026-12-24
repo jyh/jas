@@ -321,7 +321,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
             bad += rig.globalsApart(name, unwritten: unwritten)
         }
     }
-    for c in try rows(corpus, "defaults", floor: 20) {
+    for c in try rows(corpus, "defaults", floor: 26) {
         let name = try #require(c["name"] as? String), own = try map(corpus["own"]).merging(try map(c["own"])) { $1 }
         let strokes = try #require(c["strokes"] as? [[String: Any]])
         let rig = try DisplayRig(own: own, strokes: strokes + first, globals: globals)
@@ -360,6 +360,13 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
             rig.model.redo()
         }
         rig.select([])
+        if c["cleared"] != nil {
+            // The edit wrote nothing for the next line, so with nothing
+            // selected the panel shows the default as it was.
+            let cleared = try map(corpus["own"]).merging(try map(c["cleared"])) { $1 }
+            bad += try rig.differs(cleared, "\(name), then nothing")
+            continue
+        }
         bad += try rig.differs(then, "\(name), then nothing")
         for f in edited where said(rig.model.stateStore.get(rig.global(f))) != said(then[f]) {
             bad.append("\(name): the global of \(f) is \(said(rig.model.stateStore.get(rig.global(f)))), not \(said(then[f]))")

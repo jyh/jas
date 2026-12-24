@@ -1185,6 +1185,11 @@ class CrossLanguageTest(absltest.TestCase):
         # every kind of element with both, one and none of them.
         self._run_operation_fixture("swap_paint.json")
 
+    def test_operation_swap_arrowheads(self):
+        # Row 802: Swap Arrowheads exchanges each selected stroke's own two
+        # ends, on every kind of element that wears one.
+        self._run_operation_fixture("swap_arrowheads.json")
+
     def test_operation_boolean_collapse_default(self):
         # The collinear-collapse pass is OFF by default
         # (`state.boolean_remove_redundant_points` is false), so a default
