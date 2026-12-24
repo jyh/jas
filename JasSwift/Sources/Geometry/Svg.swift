@@ -10033,6 +10033,8 @@ private func cssRuleIsContextDependent(_ rule: CssRule) -> Bool {
     if !rule.scopeChain.scopes.isEmpty || rule.steps.count > 1 { return true }
     guard let first = rule.steps.first else { return false }
     var stack: [CssStep] = [first]
+    // A nested rule holds the selector around it once for each `&`, so what is shared is read once.
+    var seen: Set<ObjectIdentifier> = []
     while let st = stack.popLast() {
         for ps in st.pseudos {
             switch ps {
@@ -10043,6 +10045,7 @@ private func cssRuleIsContextDependent(_ rule: CssRule) -> Bool {
                  .has, .lang:
                 return true
             case .not(let box), .isAny(let box):
+                if !seen.insert(ObjectIdentifier(box)).inserted { continue }
                 for arm in box.arms {
                     if arm.count > 1 { return true }
                     if let s0 = arm.first { stack.append(s0) }
@@ -10065,12 +10068,14 @@ private func cssRuleHasLang(_ rule: CssRule) -> Bool {
             for arm in arms { stack.append(contentsOf: arm) }
         }
     }
+    var seen: Set<ObjectIdentifier> = []  // what is shared is read once, as above
     while let st = stack.popLast() {
         for ps in st.pseudos {
             switch ps {
             case .lang:
                 return true
             case .not(let box), .isAny(let box):
+                if !seen.insert(ObjectIdentifier(box)).inserted { continue }
                 for arm in box.arms { stack.append(contentsOf: arm) }
             case .has(_, let arms):
                 for (_, arm) in arms { stack.append(contentsOf: arm) }

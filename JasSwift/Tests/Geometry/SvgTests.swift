@@ -3460,6 +3460,14 @@ private func visName(_ v: Visibility) -> String {
         + "</svg>"
     #expect(documentToTestJson(svgToDocument(ampList)).contains("\"r\":1.0"))
 
+    // The selector around a rule stands in it once for each `&`: 3^18 readings, if each is read again.
+    for nest in ["&,&,&{", "&&&{"] {
+        let shared = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[rect{"
+            + String(repeating: nest, count: 18) + "fill:#ff0000" + String(repeating: "}", count: 19)
+            + "]]></style><rect width=\"1\" height=\"1\"/></svg>"
+        #expect(documentToTestJson(svgToDocument(shared)).contains("\"r\":1.0"), "\(nest)")
+    }
+
     let layersCss = (0..<2000).map { "@layer a\($0){rect{fill:#ff0000}}" }.joined()
     let manyLayers = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(layersCss)</style>"
         + String(repeating: "<rect width=\"1\" height=\"1\"/>", count: 300) + "</svg>"

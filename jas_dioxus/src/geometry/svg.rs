@@ -11381,6 +11381,8 @@ fn css_rule_is_context_dependent(rule: &CssRule) -> bool {
     }
     let Some(first) = rule.steps.first() else { return false };
     let mut stack: Vec<&CssStep> = vec![first];
+    // A nested rule holds the selector around it once for each `&`, so what is shared is read once.
+    let mut seen = std::collections::HashSet::new();
     while let Some(st) = stack.pop() {
         for ps in &st.pseudos {
             match ps {
@@ -11397,6 +11399,9 @@ fn css_rule_is_context_dependent(rule: &CssRule) -> bool {
                 | CssPseudo::Has(_)
                 | CssPseudo::Lang(_) => return true,
                 CssPseudo::Not(arms) | CssPseudo::Is(arms) => {
+                    if !seen.insert(std::rc::Rc::as_ptr(arms)) {
+                        continue;
+                    }
                     for arm in arms.iter() {
                         if arm.len() > 1 {
                             return true;
@@ -11431,11 +11436,15 @@ fn css_rule_has_lang(rule: &CssRule) -> bool {
             }
         }
     }
+    let mut seen = std::collections::HashSet::new(); // what is shared is read once, as above
     while let Some(st) = stack.pop() {
         for ps in &st.pseudos {
             match ps {
                 CssPseudo::Lang(_) => return true,
                 CssPseudo::Not(arms) | CssPseudo::Is(arms) => {
+                    if !seen.insert(std::rc::Rc::as_ptr(arms)) {
+                        continue;
+                    }
                     for arm in arms.iter() {
                         stack.extend(arm.iter());
                     }
@@ -19251,6 +19260,16 @@ mod clip_path_and_mask_save_tests {
         );
         let d3 = svg_to_document(&amp_list);
         assert!(crate::geometry::test_json::document_to_test_json(&d3).contains("\"r\":1.0"));
+
+        // The selector around a rule stands in it once for each `&`: 3^18 readings, if each is read again.
+        for nest in ["&,&,&{", "&&&{"] {
+            let shared = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[rect{{{}fill:#ff0000{}]]></style><rect width=\"1\" height=\"1\"/></svg>",
+                nest.repeat(18),
+                "}".repeat(19),
+            );
+            assert!(crate::geometry::test_json::document_to_test_json(&svg_to_document(&shared)).contains("\"r\":1.0"), "{nest}");
+        }
 
         let layers_css: String = (0..2000).map(|i| format!("@layer a{i}{{rect{{fill:#ff0000}}}}")).collect();
         let many_layers = format!(

@@ -66,6 +66,15 @@ def test_css_nesting_and_layers_cost_bounded():
         e = e.children[-1]
     assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
 
+    # The selector around a rule stands in it once for each `&`: 3^18 readings, if each is read again.
+    for nest in ("&,&,&{", "&&&{"):
+        shared = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style><![CDATA['
+            + "rect{" + nest * 18 + "fill:#ff0000" + "}" * 19
+            + ']]></style><rect width="1" height="1"/></svg>'
+        )
+        assert svg_to_document(shared).layers[0].children[-1].fill.color.r == 1.0
+
     many_layers = (
         '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
         + "".join(f"@layer a{i}{{rect{{fill:#ff0000}}}}" for i in range(2000))

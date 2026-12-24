@@ -11272,13 +11272,15 @@ def _css_rule_is_context_dependent(steps: list[dict], scope_chain: tuple) -> boo
     if scope_chain or len(steps) > 1:
         return True
     stack = [steps[0]]
+    seen: set[int] = set()  # a nested rule holds the selector around it once for each `&`, so what is shared is read once
     while stack:
         st = stack.pop()
         for ps in st["pseudos"]:
             kind = ps[0]
             if kind in _CSS_CTX_PSEUDOS:
                 return True
-            if kind in ("not", "is"):
+            if kind in ("not", "is") and id(ps[1]) not in seen:
+                seen.add(id(ps[1]))
                 for arm in ps[1]:
                     if len(arm) > 1:
                         return True
@@ -11296,6 +11298,7 @@ def _css_rule_has_lang(steps: list[dict], scope_chain: tuple) -> bool:
             if arms:
                 for arm in arms:
                     stack.extend(arm)
+    seen: set[int] = set()  # what is shared is read once, as above
     while stack:
         st = stack.pop()
         for ps in st["pseudos"]:
@@ -11303,6 +11306,9 @@ def _css_rule_has_lang(steps: list[dict], scope_chain: tuple) -> bool:
             if kind == "lang":
                 return True
             if kind in ("not", "is"):
+                if id(ps[1]) in seen:
+                    continue
+                seen.add(id(ps[1]))
                 for arm in ps[1]:
                     stack.extend(arm)
             elif kind == "has":
