@@ -87,6 +87,8 @@ private func said(_ v: Any?) -> String {
 /// One Stroke panel beside one document of rects.
 private struct DisplayRig {
     let ws: WorkspaceData
+    /// The fields the panel was given a value of its own for.
+    let own: [String]
     let model = Model()
 
     /// `own` is what the panel holds, and nothing is selected. The app's store
@@ -94,6 +96,7 @@ private struct DisplayRig {
     /// the panel's values there too, as it is once every field was edited.
     init(own: [String: Any], strokes: [[String: Any]], globals: Bool) throws {
         ws = try #require(WorkspaceData.load(), "the workspace bundle loads")
+        self.own = Array(own.keys)
         let elements = try strokes.map(elementOf)
         model.setDocumentForTest(Document(layers: [Layer(children: elements)], selectedLayer: 0, selection: []))
         let store = model.stateStore
@@ -125,13 +128,16 @@ private struct DisplayRig {
             .map { "\(when): \($0) shows \(said(shown[$0])), not \(said(want[$0]))" }
     }
 
-    /// The globals that differ from the panel's own. One that nothing wrote is
-    /// blank, and agrees.
-    func globalsApart(_ fields: some Sequence<String>, _ when: String) -> [String] {
-        fields.sorted().compactMap { field in
-            let shared = said(model.stateStore.get(global(field)))
+    func globalsSaid() -> [String: String] {
+        Dictionary(uniqueKeysWithValues: own.map { ($0, said(model.stateStore.get(global($0)))) })
+    }
+
+    /// The globals that differ from the panel's own, but for those that nothing
+    /// wrote: they are as in `unwritten`.
+    func globalsApart(_ when: String, unwritten: [String: String]) -> [String] {
+        globalsSaid().sorted { $0.key < $1.key }.compactMap { field, shared in
             let own = said(model.stateStore.getPanel(strokePanel, field))
-            return shared == "blank" || shared == own ? nil
+            return shared == own || shared == unwritten[field] ? nil
                 : "\(when): the global of \(field) is \(shared), the panel's own \(own)"
         }
     }
@@ -245,6 +251,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         rig.select(all.count)
         rig.select(all)
         bad += try rig.differs(own.merging(try map(c["shows"])) { $1 }, name)
+        let unwritten = globals ? [:] : rig.globalsSaid()
         bad += try rig.commit(c["commit"], name)
         let after = try all.flatMap { try rig.strokes($0) }
         let dashes = try #require(c["dashes"] as? [[Double]]), anchors = try #require(c["anchors"] as? [Bool])
@@ -254,7 +261,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         }
         rig.select([])
         bad += try rig.differs(own.merging(try map(c["then"])) { $1 }, "\(name), then nothing")
-        bad += rig.globalsApart(own.keys, name)
+        bad += rig.globalsApart(name, unwritten: unwritten)
     }
     #expect(bad.isEmpty, "\(bad.count) differences:\n\(bad.joined(separator: "\n"))")
 }
