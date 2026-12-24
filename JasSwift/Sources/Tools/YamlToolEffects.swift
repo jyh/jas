@@ -2727,9 +2727,10 @@ private func pathSmoothAtCursor(
             guard let from = piece.points.firstIndex(where: under),
                   let to = piece.points.lastIndex(where: under) else { continue }
             let first = max(piece.of[from], 1), last = piece.of[to]
-            guard first < last else { continue }
-            // Every point of those commands, the ones outside the cursor too.
-            let through = zip(piece.points, piece.of).filter { (first...last).contains($0.1) }.map(\.0)
+            // Every point of those commands, the ones outside the cursor too. None when only
+            // the piece's first point is under it: `last` is before `first` then, which a
+            // range would stop the app for.
+            let through = zip(piece.points, piece.of).filter { $0.1 >= first && $0.1 <= last }.map(\.0)
             let cmds = piece.refit(
                 from: from, to: to, through: through, error: fitError, place: place, back: back)
             if cmds.count < piece.cmds.count {
