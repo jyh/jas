@@ -357,7 +357,7 @@ def _tuples(commands: list) -> list[tuple]:
 
 
 def test_the_shared_family_has_lines_to_ask():
-    assert len(OF_LINES) >= 12
+    assert len(OF_LINES) >= 15
 
 
 @pytest.mark.parametrize("vector", OF_LINES, ids=lambda v: v["name"])
