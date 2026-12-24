@@ -321,11 +321,15 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
             bad += rig.globalsApart(name, unwritten: unwritten)
         }
     }
-    for c in try rows(corpus, "defaults", floor: 16) {
+    for c in try rows(corpus, "defaults", floor: 20) {
         let name = try #require(c["name"] as? String), own = try map(corpus["own"]).merging(try map(c["own"])) { $1 }
         let strokes = try #require(c["strokes"] as? [[String: Any]])
         let rig = try DisplayRig(own: own, strokes: strokes + first, globals: globals)
         rig.model.defaultStroke = c["default"] is NSNull ? nil : try strokeOf(try map(c["default"]))
+        if c["elsewhere"] != nil {
+            rig.model.appDefaultStroke = try strokeOf(try map(c["elsewhere"]))
+        }
+        let elsewhere = rig.model.appDefaultStroke
         rig.select(strokes.count)
         rig.select(strokes.count + 1)
         rig.select(try #require(c["select"] as? [Int]))
@@ -344,6 +348,9 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         if got != want { bad.append("\(name): the strokes are \(got), not \(want)") }
         if rig.model.defaultStroke != standard {
             bad.append("\(name): the default is \(String(describing: rig.model.defaultStroke)), not \(c["default_after"]!)")
+        }
+        if c["elsewhere"] != nil, rig.model.appDefaultStroke != elsewhere {
+            bad.append("\(name): the other documents' default is \(String(describing: rig.model.appDefaultStroke))")
         }
         let then = try map(corpus["own"]).merging(try map(c["then"])) { $1 }
         bad += try rig.differs(then, "\(name), after it")

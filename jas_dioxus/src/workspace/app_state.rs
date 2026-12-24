@@ -1463,8 +1463,7 @@ impl AppState {
     /// and to both defaults. `edited` is the panel field key the person just
     /// committed (the keys `renderer::set_stroke_field` writes). The work is
     /// `interpreter::stroke_host`'s, which the engine calls too; this passes it
-    /// the panel struct and the app-wide default, and stores the new default
-    /// back.
+    /// the panel struct, and stores the new default as the app-wide one.
     pub(crate) fn apply_stroke_panel_to_selection(&mut self, edited: &str) {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else {
             // No document is open: the app-wide default is the one shown.
@@ -1476,7 +1475,7 @@ impl AppState {
             return;
         };
         if let Some(d) = crate::interpreter::stroke_host::apply_stroke_panel_to_selection(
-            &mut tab.model, &self.stroke_panel, edited, self.app_default_stroke)
+            &mut tab.model, &self.stroke_panel, edited)
         {
             self.app_default_stroke = Some(d);
         }
@@ -1679,11 +1678,10 @@ impl AppState {
     ///
     /// A None still reaches here through the YAML None route, which clears BOTH
     /// tiers (`set_app_state_field`'s `fill_color` null arm), so an explicit
-    /// none resolves to None. The NATIVE None buttons (`fill_stroke_widget`,
-    /// `color_panel_view`) call `set_active_to_none`, which clears only the tab
-    /// tier, so after one of those this answers the app tier — the same answer
-    /// `build_live_state_map` has always given for that state. Those buttons'
-    /// half-none is banked in COLOR_TESTS.md.
+    /// none resolves to None. `set_active_to_none` clears only the tab tier, so
+    /// after it this answers the app tier, as `build_live_state_map` does; only
+    /// the two native views call it (`fill_stroke_widget`, `color_panel_view`),
+    /// and nothing draws them.
     pub(crate) fn active_color(&self) -> Option<Color> {
         self.tab()
             .and_then(|tab| {

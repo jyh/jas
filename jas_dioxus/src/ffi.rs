@@ -11170,7 +11170,7 @@ mod tests {
         let sp = StrokePanelState::from_store(&engine_of(e).store.borrow());
         let mut copy = pre.clone();
         for k in keys {
-            apply_stroke_panel_to_selection(&mut copy, &sp, k, None);
+            apply_stroke_panel_to_selection(&mut copy, &sp, k);
         }
         crate::geometry::test_json::document_to_test_json(copy.document())
     }
