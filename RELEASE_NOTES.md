@@ -28,7 +28,7 @@ here.*
 
 **What changed.** We drew the innermost line alone: an underlined text with a struck-through word had no line under that word, and `none` on a word or on the text took away the line of what stood round it. SVG draws the line of each of them under all its letters, so such a word now has both lines and `none` takes nothing away, as in a browser. Files saved by our own apps mean what they meant.
 
-**Pinned by:** 8 shared pairs (`a_line_under_a_text_stays_under_a_range_that_says_another_or_none` through `a_line_under_letters_that_are_not_drawn_and_a_range_that_is`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift.
+**Pinned by:** 9 shared pairs (`a_line_under_a_text_stays_under_a_range_that_says_another_or_none` through `a_line_round_a_use_and_every_word_a_line_is_said_in`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift.
 
 ## 2026-12-24 — A word left out of an underline is left out in other programs too (every app)
 
