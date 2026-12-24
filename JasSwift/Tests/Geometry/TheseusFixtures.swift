@@ -117,7 +117,7 @@ func mvPopulated() -> [(String, Element)] {
                             letterSpacing: "3", xmlLang: "fr",
                             aaMode: "crisp", rotate: "5",
                             horizontalScale: "120", verticalScale: "80",
-                            kerning: "3",
+                            kerning: "3", textAnchor: "end",
                             fill: mvFill, stroke: mvStroke,
                             opacity: 0.42, transform: Transform.translate(7, 11),
                             locked: true, visibility: .outline, blendMode: .multiply,

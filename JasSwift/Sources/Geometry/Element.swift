@@ -4386,6 +4386,9 @@ public struct TextPath: Equatable {
     public internal(set) var horizontalScale: String
     public internal(set) var verticalScale: String
     public internal(set) var kerning: String
+    /// SVG `text-anchor` for text along a path: `""` = `start` (the default),
+    /// `"middle"` or `"end"` otherwise. Mirrors `Text.textAnchor`.
+    public internal(set) var textAnchor: String
     public internal(set) var fill: Fill?
     public internal(set) var stroke: Stroke?
     public internal(set) var opacity: Double
@@ -4407,6 +4410,7 @@ public struct TextPath: Equatable {
                 aaMode: String = "", rotate: String = "",
                 horizontalScale: String = "", verticalScale: String = "",
                 kerning: String = "",
+                textAnchor: String = "",
                 fill: Fill? = nil, stroke: Stroke? = nil,
                 opacity: Double = 1.0, transform: Transform? = nil,
                 locked: Bool = false,
@@ -4426,6 +4430,7 @@ public struct TextPath: Equatable {
         self.aaMode = aaMode; self.rotate = rotate
         self.horizontalScale = horizontalScale; self.verticalScale = verticalScale
         self.kerning = kerning
+        self.textAnchor = textAnchor
         self.fill = fill; self.stroke = stroke; self.opacity = opacity; self.transform = transform
         self.locked = locked
         self.visibility = visibility
@@ -4446,6 +4451,7 @@ public struct TextPath: Equatable {
                 aaMode: String = "", rotate: String = "",
                 horizontalScale: String = "", verticalScale: String = "",
                 kerning: String = "",
+                textAnchor: String = "",
                 fill: Fill? = nil, stroke: Stroke? = nil,
                 opacity: Double = 1.0, transform: Transform? = nil,
                 locked: Bool = false,
@@ -4465,6 +4471,7 @@ public struct TextPath: Equatable {
                   aaMode: aaMode, rotate: rotate,
                   horizontalScale: horizontalScale, verticalScale: verticalScale,
                   kerning: kerning,
+                  textAnchor: textAnchor,
                   fill: fill, stroke: stroke,
                   opacity: opacity, transform: transform,
                   locked: locked, visibility: visibility,
@@ -4474,6 +4481,26 @@ public struct TextPath: Equatable {
     }
 
     public var content: String { concatTspanContent(tspans) }
+
+    /// How far along the path the text shifts from `startOffset * total`
+    /// under this element's anchor: `0` for start, `-advance / 2` for middle,
+    /// `-advance` for end. Mirrors Rust `TextPathElem::anchor_shift`.
+    public func anchorShift(_ advance: Double) -> Double {
+        switch textAnchor {
+        case "middle": return -advance / 2.0
+        case "end": return -advance
+        default: return 0.0
+        }
+    }
+
+    /// Starting arc length along a path of length `total` for text of total
+    /// `advance`: `startOffset * total + anchorShift(advance)`. Shared by the
+    /// painter (`CanvasSubwindow`) and the Type on Path layout (`PathTextLayout`).
+    /// May be negative when a centred or end-anchored line begins before the path.
+    /// Mirrors Rust `TextPathElem::start_arc`.
+    public func startArc(total: Double, advance: Double) -> Double {
+        startOffset * total + anchorShift(advance)
+    }
 
     public var bounds: BBox {
         return inflateBounds(pathBounds(d), stroke)

@@ -154,7 +154,7 @@ def _tag_ext_len(tag) -> int:
 # before, an older reader ignores the trailing slot, and a session saved before
 # it opens as it did. Session restore is binary in both apps, so before this
 # slot a reload took a text's tracking, kerning, caps and glyph scales away.
-# A text on a path has all but the last: it has no `text-anchor` of its own.
+# Both Text and TextPath carry all twelve settings (including `text_anchor`).
 # Mirrors Rust's `text_settings` and JasSwift's `textSettings`.
 _TEXT_SETTINGS = (
     "text_transform", "font_variant", "baseline_shift", "line_height",
@@ -164,9 +164,7 @@ _TEXT_SETTINGS = (
 
 def _text_settings(elem) -> tuple[str, ...]:
     """The names of the settings `elem` has, none for a kind that is no text."""
-    if isinstance(elem, Text):
-        return _TEXT_SETTINGS
-    return _TEXT_SETTINGS[:-1] if isinstance(elem, TextPath) else ()
+    return _TEXT_SETTINGS if isinstance(elem, (Text, TextPath)) else ()
 
 # Blend-mode wire tags, written out by name rather than taken from the enum's
 # order, so reordering the enum cannot silently renumber saved files. An

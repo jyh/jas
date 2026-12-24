@@ -1474,6 +1474,10 @@ pub struct TextPathElem {
     /// See `TextElem::kerning`.
     #[serde(default)]
     pub kerning: String,
+    /// SVG `text-anchor` for text along a path: `""` = `start` (the default),
+    /// `"middle"` or `"end"` otherwise. Mirrors `TextElem::text_anchor`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text_anchor: String,
     pub fill: Option<Fill>,
     pub stroke: Option<Stroke>,
     pub common: CommonProps,
@@ -1482,6 +1486,26 @@ pub struct TextPathElem {
 impl TextPathElem {
     pub fn content(&self) -> String {
         crate::geometry::tspan::concat_content(&self.tspans)
+    }
+
+    /// How far along the path the text shifts from `start_offset * total`
+    /// under this element's anchor: `0` for start, `-advance / 2` for middle,
+    /// `-advance` for end. Mirrors `TextElem::anchor_shift`.
+    pub fn anchor_shift(&self, advance: f64) -> f64 {
+        match self.text_anchor.as_str() {
+            "middle" => -advance / 2.0,
+            "end" => -advance,
+            _ => 0.0,
+        }
+    }
+
+    /// Starting arc length along a path of length `total` for text of total
+    /// `advance`: `start_offset * total + anchor_shift(advance)`. Shared by
+    /// the painter (`text_runs::along_path`) and the Type on Path layout
+    /// (`path_text_layout::layout_path_element`). May be negative when a
+    /// centred or end-anchored line begins before the path.
+    pub fn start_arc(&self, total: f64, advance: f64) -> f64 {
+        self.start_offset * total + self.anchor_shift(advance)
     }
 
     pub fn from_string(
@@ -1521,6 +1545,7 @@ impl TextPathElem {
             horizontal_scale: String::new(),
             vertical_scale: String::new(),
             kerning: String::new(),
+            text_anchor: String::new(),
             fill,
             stroke,
             common,

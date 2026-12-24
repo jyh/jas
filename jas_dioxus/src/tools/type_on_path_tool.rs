@@ -21,7 +21,7 @@ use crate::geometry::element::{
     Color, Element, PathCommand, PathElem, TextPathElem,
 };
 use crate::geometry::measure::{path_closest_offset, path_point_at_offset};
-use crate::algorithms::path_text_layout::{layout_path_letters_for_text, PathTextLayout};
+use crate::algorithms::path_text_layout::{layout_path_element, PathTextLayout};
 
 use super::tool::{CanvasTool, KeyMods, DRAG_THRESHOLD, HIT_RADIUS};
 use super::text_edit::{
@@ -89,7 +89,7 @@ impl TypeOnPathTool {
                 }];
             }
             let shown = crate::algorithms::text_runs::path_shown_content(&tp);
-            let lay = layout_path_letters_for_text(&tp.d, &shown, tp.start_offset, tp.font_size, &letter_widths(&tp));
+            let lay = layout_path_element(&tp, &shown, &letter_widths(&tp));
             Some((tp, lay))
         } else {
             None
@@ -763,7 +763,7 @@ impl CanvasTool for TypeOnPathTool {
             let (lo, hi) = (cm.to_drawn(src_lo), cm.to_drawn(src_hi));
             ctx.set_fill_style_str(&sel_color);
             for g in &lay.glyphs {
-                if g.idx < lo || g.idx >= hi { continue; }
+                if g.idx < lo || g.idx >= hi || g.overflow { continue; }
                 // A frame a letter, undone before the next: `finish()` closes
                 // frames only at the end, so each letter would sit on the last.
                 ctx.translate(g.cx, g.cy);
@@ -1311,5 +1311,133 @@ mod tests {
             (caret_x - end_x).abs() < 1e-3,
             "drawn path caret at source index 6 must sit at end of 'STRASSE' ({end_x}), got {caret_x}"
         );
+    }
+
+    /// Row 770 v2: on a `text-anchor="middle"` or `"end"` path text (including
+    /// a centred line that begins before the path at `startOffset="0%"`), the
+    /// caret, selection highlight, and click hit-testing match the painter's
+    /// own shifted letters (`text_runs::along_path`).
+    #[test]
+    fn row770_path_caret_selection_and_click_match_anchored_letters() {
+        use crate::algorithms::text_runs::along_path;
+        use crate::geometry::element::Transform;
+        use crate::painter::recording::{Command, RecordingPainter};
+
+        // 1. Centred at 50%: caret, selection, and click all sit on the shifted letters.
+        let mid_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-anchor="middle" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60" startOffset="50%">ABCD</textPath></text></g></svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(mid_svg);
+        let Element::TextPath(tp) = doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("no textpath") };
+        let drawn = along_path(&tp, &|f| Some(crate::text_measure::face_measurer(f))).unwrap();
+        assert_eq!(drawn.len(), 4);
+        let first_left = drawn[0].x - drawn[0].width / 2.0;
+        let path_y = drawn[0].y;
+        let third_left = drawn[2].x - drawn[2].width / 2.0;
+        let last_right = drawn[3].x + drawn[3].width / 2.0;
+
+        let mut model = Model::new(doc, None);
+        let mut tool = TypeOnPathTool::new();
+        tool.begin_session_existing(&mut model, vec![0, 0], &tp, 0);
+        let (c0x, c0y, _) = tool.caret_pos(&model).unwrap();
+        assert!(
+            (c0x - first_left).abs() < 1e-3 && (c0y - path_y).abs() < 1e-3,
+            "middle caret(0) must stand at painted 'A' left edge ({first_left}, {path_y}), got ({c0x}, {c0y})"
+        );
+        tool.session.as_mut().unwrap().set_insertion(2, false);
+        let (c2x, _, _) = tool.caret_pos(&model).unwrap();
+        assert!((c2x - third_left).abs() < 1e-3, "middle caret(2)={c2x}, want {third_left}");
+        tool.session.as_mut().unwrap().set_insertion(4, false);
+        let (c4x, _, _) = tool.caret_pos(&model).unwrap();
+        assert!((c4x - last_right).abs() < 1e-3, "middle caret(4)={c4x}, want {last_right}");
+
+        // Selection overlay for 'A' (0..1) sits on painted 'A'.
+        tool.session.as_mut().unwrap().set_insertion(0, false);
+        tool.session.as_mut().unwrap().set_insertion(1, true);
+        let mut rec = RecordingPainter::new();
+        {
+            let mut ctx = OverlayCtx::new(&mut rec);
+            tool.draw_overlay(&model, &mut ctx);
+            ctx.finish();
+        }
+        let mut stack = vec![Transform::IDENTITY];
+        let mut sel_centers = Vec::new();
+        for cmd in rec.commands() {
+            match cmd {
+                Command::PushState { transform } => {
+                    let cur = stack.last().copied().unwrap_or(Transform::IDENTITY);
+                    stack.push(cur.multiply(transform));
+                }
+                Command::PopState => { stack.pop(); }
+                Command::FillRect { rect, .. } => {
+                    let cur = stack.last().copied().unwrap_or(Transform::IDENTITY);
+                    let (cx, _) = cur.apply_point(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+                    sel_centers.push(cx);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(sel_centers.len(), 1);
+        assert!(
+            (sel_centers[0] - drawn[0].x).abs() < 1e-3,
+            "middle selection for 'A' must sit at painted 'A' center ({}), got {}",
+            drawn[0].x, sel_centers[0]
+        );
+
+        // Fresh click on the left quarter of painted 'A' types before 'A'.
+        let mut m_click = Model::new(crate::geometry::svg::svg_to_document(mid_svg), None);
+        let mut t_click = TypeOnPathTool::new();
+        t_click.on_press(&mut m_click, first_left + 1.0, path_y, false, false);
+        t_click.on_release(&mut m_click, first_left + 1.0, path_y, false, false);
+        t_click.on_key_event(&mut m_click, "!", KeyMods::default());
+        let Element::TextPath(after_a) = m_click.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        assert_eq!(after_a.content(), "!ABCD", "click on painted 'A' must insert at 0");
+
+        // 2. End-anchored at 50%: caret(0) at painted 'A', caret(4) at path midpoint.
+        let end_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-anchor="end" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60" startOffset="50%">ABCD</textPath></text></g></svg>"#;
+        let end_doc = crate::geometry::svg::svg_to_document(end_svg);
+        let Element::TextPath(end_tp) = end_doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!() };
+        let end_drawn = along_path(&end_tp, &|f| Some(crate::text_measure::face_measurer(f))).unwrap();
+        let mid_pt_x = path_point_at_offset(&end_tp.d, 0.5).0;
+        let mut end_model = Model::new(end_doc, None);
+        let mut end_tool = TypeOnPathTool::new();
+        end_tool.begin_session_existing(&mut end_model, vec![0, 0], &end_tp, 0);
+        let (ec0, _, _) = end_tool.caret_pos(&end_model).unwrap();
+        assert!((ec0 - (end_drawn[0].x - end_drawn[0].width / 2.0)).abs() < 1e-3, "end caret(0)={ec0}");
+        end_tool.session.as_mut().unwrap().set_insertion(4, false);
+        let (ec4, _, _) = end_tool.caret_pos(&end_model).unwrap();
+        assert!((ec4 - mid_pt_x).abs() < 1e-3, "end caret(4)={ec4}, want {mid_pt_x}");
+
+        // 3. Centred at 0%: starts before the path (`start_arc < 0`), so 'A' & 'B' are clipped
+        //    and painted 'C' begins at path start; caret(2) and click on 'C' must sit there (no 0..1 clamp).
+        let neg_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-anchor="middle" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60" startOffset="0%">ABCD</textPath></text></g></svg>"#;
+        let neg_doc = crate::geometry::svg::svg_to_document(neg_svg);
+        let Element::TextPath(neg_tp) = neg_doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!() };
+        let neg_drawn = along_path(&neg_tp, &|f| Some(crate::text_measure::face_measurer(f))).unwrap();
+        assert_eq!(neg_drawn.len(), 2, "only 'C' and 'D' fall on the path");
+        let path_start_x = path_point_at_offset(&neg_tp.d, 0.0).0;
+        let c_left = neg_drawn[0].x - neg_drawn[0].width / 2.0;
+        assert!((c_left - path_start_x).abs() < 1e-3, "painted 'C' starts at {path_start_x}, got {c_left}");
+        let mut neg_model = Model::new(neg_doc, None);
+        let mut neg_tool = TypeOnPathTool::new();
+        neg_tool.begin_session_existing(&mut neg_model, vec![0, 0], &neg_tp, 2);
+        let (nc2, _, _) = neg_tool.caret_pos(&neg_model).unwrap();
+        assert!(
+            (nc2 - c_left).abs() < 1e-3,
+            "middle startOffset=0% caret(2) must stand at painted 'C' left edge ({c_left}), got {nc2}"
+        );
+        // All four are selected, and only the two that are drawn are lit.
+        neg_tool.session.as_mut().unwrap().set_insertion(0, false);
+        neg_tool.session.as_mut().unwrap().set_insertion(4, true);
+        let mut lit = RecordingPainter::new();
+        let mut ctx = OverlayCtx::new(&mut lit);
+        neg_tool.draw_overlay(&neg_model, &mut ctx);
+        ctx.finish();
+        assert_eq!(lit.commands().iter().filter(|c| matches!(c, Command::FillRect { .. })).count(), 2);
+        let mut neg_click_model = Model::new(crate::geometry::svg::svg_to_document(neg_svg), None);
+        let mut neg_click_tool = TypeOnPathTool::new();
+        neg_click_tool.on_press(&mut neg_click_model, c_left + 1.0, path_y, false, false);
+        neg_click_tool.on_release(&mut neg_click_model, c_left + 1.0, path_y, false, false);
+        neg_click_tool.on_key_event(&mut neg_click_model, "!", KeyMods::default());
+        let Element::TextPath(after_c) = neg_click_model.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        assert_eq!(after_c.content(), "AB!CD", "click on painted 'C' must insert before 'C'");
     }
 }

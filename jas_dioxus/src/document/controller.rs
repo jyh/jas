@@ -4218,33 +4218,17 @@ pub fn selection_effective_strokes(doc: &Document) -> (Vec<Option<Stroke>>, bool
 /// The strokes one painted leaf wears, added to `out`: a text has one for every
 /// range that is not empty.
 fn collect_leaf(leaf: &Element, out: &mut Vec<Option<Stroke>>, has_text: &mut bool) {
+    let mut ranges = |tspans: &[crate::geometry::tspan::Tspan], own: &Option<Stroke>| {
+        *has_text = true;
+        let before = out.len();
+        out.extend(tspans.iter().filter(|ts| !ts.content.is_empty()).map(|ts| ts.effective_stroke(own)));
+        if out.len() == before {
+            out.push(*own);
+        }
+    };
     match leaf {
-        Element::Text(t) => {
-            *has_text = true;
-            let mut saw_non_empty = false;
-            for ts in &t.tspans {
-                if !ts.content.is_empty() {
-                    saw_non_empty = true;
-                    out.push(ts.effective_stroke(&t.stroke));
-                }
-            }
-            if !saw_non_empty {
-                out.push(t.stroke);
-            }
-        }
-        Element::TextPath(tp) => {
-            *has_text = true;
-            let mut saw_non_empty = false;
-            for ts in &tp.tspans {
-                if !ts.content.is_empty() {
-                    saw_non_empty = true;
-                    out.push(ts.effective_stroke(&tp.stroke));
-                }
-            }
-            if !saw_non_empty {
-                out.push(tp.stroke);
-            }
-        }
+        Element::Text(t) => ranges(&t.tspans, &t.stroke),
+        Element::TextPath(tp) => ranges(&tp.tspans, &tp.stroke),
         Element::Live(crate::geometry::live::LiveVariant::Transformed(tr)) => {
             crate::geometry::element::for_each_paintable(&tr.child, &mut |inner| {
                 collect_leaf(inner, out, has_text);

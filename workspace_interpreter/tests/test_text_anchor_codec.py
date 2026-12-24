@@ -5,7 +5,7 @@ plus a canonical ``test_json`` round trip: ``middle`` and ``end`` are read and
 written back, ``start`` / absent / unknown normalise to the empty default and
 are omitted from both SVG and canonical JSON so every existing golden stays
 byte-identical, point-text bounds shift by ``anchor_shift(width)``, and text on
-a path carries no anchor field.
+a path carries its own ``text_anchor`` field (row 770).
 """
 
 from __future__ import annotations
@@ -118,7 +118,7 @@ def test_canonical_json_carries_only_a_set_anchor():
         assert child.text_anchor == anchor
 
 
-def test_text_on_a_path_carries_no_anchor_field():
+def test_text_on_a_path_carries_anchor_field():
     svg = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
@@ -128,8 +128,17 @@ def test_text_on_a_path_carries_no_anchor_field():
     doc = svg_to_document(svg)
     tp = doc.layers[0].children[0]
     assert isinstance(tp, TextPath)
-    assert not hasattr(tp, "text_anchor")
-    assert "text_anchor" not in document_to_test_json(doc)
+    assert tp.text_anchor == "end"
+    assert '"text_anchor":"end"' in document_to_test_json(doc)
+
+    plain = svg_to_document(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<text font-size="12" text-anchor="start">'
+        '<textPath path="M0,50 L100,50">D</textPath></text></svg>'
+    )
+    assert plain.layers[0].children[0].text_anchor == ""
+    assert "text_anchor" not in document_to_test_json(plain)
 
 
 @contextmanager

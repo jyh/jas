@@ -57,8 +57,12 @@ class PathTextLayout:
         for ce in c_ends:
             if cs >= len(self.glyphs) or ce <= cs:
                 break
+            hi = min(ce, len(self.glyphs))
+            if all(g.overflow for g in self.glyphs[cs:hi]):  # not drawn, so not clicked
+                cs = ce
+                continue
             g_first = self.glyphs[cs]
-            g_last = self.glyphs[min(ce, len(self.glyphs)) - 1]
+            g_last = self.glyphs[hi - 1]
             half_b = g_first.width / 2.0
             bx = g_first.cx - math.cos(g_first.angle) * half_b
             by = g_first.cy - math.sin(g_first.angle) * half_b
@@ -88,11 +92,11 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
     if total <= 0.0 or not pts:
         return PathTextLayout(glyphs=glyphs, total_length=total,
                               font_size=font_size, char_count=n, cluster_ends=c_ends)
-    start_arc = max(0.0, min(1.0, start_offset)) * total
+    start_arc = start_offset * total
     cur_arc = start_arc
     for i, cw in enumerate(letter_widths(content, measure)):
         center_arc = cur_arc + cw / 2.0
-        overflow = center_arc > total
+        overflow = center_arc < 0.0 or center_arc > total
         cx, cy, angle = _sample_at_arc(pts, lengths, min(center_arc, total))
         glyphs.append(PathGlyph(idx=i, offset=cur_arc, width=cw,
                                 cx=cx, cy=cy, angle=angle, overflow=overflow))

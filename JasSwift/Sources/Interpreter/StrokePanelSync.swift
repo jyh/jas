@@ -403,7 +403,8 @@ public func strokePanelLiveOverrides(model: Model) -> [String: Any] {
     }
     let selected = selectionStrokeForPanel(doc)
     let s = selected ?? model.defaultStroke
-    var out: [String: Any] = ["weight": s?.width ?? 1.0]
+    // With no default stroke either, the weight is what the panel was given.
+    var out: [String: Any] = ["weight": s?.width ?? strokePanelNumber(model.stateStore, "weight") ?? 1.0]
     // The miter limit, the alignment and the dash family are the SELECTED
     // stroke's; with none they are the panel's own, not the default stroke's.
     if let selected {

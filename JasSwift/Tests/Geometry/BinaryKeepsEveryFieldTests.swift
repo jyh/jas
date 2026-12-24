@@ -78,7 +78,7 @@ private func wornElements() -> [Element] {
                            fontVariant: "small-caps", baselineShift: "super", lineHeight: "14.4pt",
                            letterSpacing: "0.2em", xmlLang: "fr", aaMode: "Sharp", rotate: "15",
                            horizontalScale: "150", verticalScale: "80", kerning: "0.025em",
-                           fill: fill, stroke: stroke, opacity: 0.5, transform: turn, locked: true,
+                           textAnchor: "middle", fill: fill, stroke: stroke, opacity: 0.5, transform: turn, locked: true,
                            visibility: .outline, blendMode: .multiply, mask: mask, name: "a name",
                            id: "an id")),
         .live(.compoundShape(CompoundShape(
@@ -180,12 +180,12 @@ private func packed(_ word: String) -> [UInt8] { [0xa0 | UInt8(word.utf8.count)]
 private func packed(_ words: [[UInt8]]) -> [UInt8] { [0x90 | UInt8(words.count)] + words.joined() }
 
 @Test func textSettingsThatAreNoWordsReadAsNone() throws {
-    let said = ["", "", "", "", "0.2em", "", "", "", "", "", "0.1em"].map(packed)
+    let said = ["", "", "", "", "0.2em", "", "", "", "", "", "0.1em", ""].map(packed)
     for (n, spaced) in texts(tracking: "0.2em", kerning: "0.1em").enumerated() {
         let doc = Document(layers: [Layer(children: [spaced])], selectedLayer: 0)
         let blob = Data(documentToBinary(doc, compress: false))
-        // A text's list also ends with its anchor.
-        let slot = Data(packed(n == 0 ? said + [packed("")] : said))
+        // Both Text and TextPath carry all twelve settings (ending with textAnchor).
+        let slot = Data(packed(said))
         let found = try #require(blob.range(of: slot), "the settings are not in the bytes")
         #expect(blob.range(of: slot, in: found.upperBound..<blob.endIndex) == nil)
         func read(_ bytes: [UInt8], in blob: Data = blob) throws -> Element {
@@ -212,6 +212,6 @@ private func packed(_ words: [[UInt8]]) -> [UInt8] { [0x90 | UInt8(words.count)]
         oneBad[4] = [7]
         #expect(try read(packed(oneBad)) == with("", "0.1em"))
         // A longer one, from a later release, gives what this one knows.
-        #expect(try read(packed(said + [packed(""), packed("more"), packed("x")])) == spaced)
+        #expect(try read(packed(said + [packed("more"), packed("x")])) == spaced)
     }
 }
