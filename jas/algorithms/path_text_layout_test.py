@@ -135,3 +135,37 @@ def test_letters_off_the_path_are_hidden_and_take_no_click():
     accent = at("e\u0301a", 0.88)
     assert [g.overflow for g in accent.glyphs] == [False, True, True]
     assert [accent.hit_test(x, 0.0) for x in (80.0, 120.0)] == [0, 2]
+
+
+def test_the_shared_layout_cases():
+    """`algorithms/path_text_layout.json`, which both apps read, in the reference."""
+    import json
+    import os
+    from geometry.element import ClosePath, CurveTo
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+    with open(os.path.join(root, "test_fixtures", "algorithms", "path_text_layout.json")) as f:
+        cases = json.load(f)["vectors"]
+    assert len(cases) >= 18
+    kinds = {
+        "M": lambda c: MoveTo(c["x"], c["y"]), "L": lambda c: LineTo(c["x"], c["y"]), "Z": lambda c: ClosePath(),
+        "C": lambda c: CurveTo(c["x1"], c["y1"], c["x2"], c["y2"], c["x"], c["y"]),
+    }
+    asked = 0
+    for case in cases:
+        if "pairs" in case or not case["content"]:
+            continue  # a pair's own width needs the apps' measurer; an empty layout has no caret here
+        d = tuple(kinds[c["cmd"]](c) for c in case["path"])
+        got = layout_path_text(d, case["content"], case["start_offset"], case["font_size"],
+                               fixed(case["char_width"]), case.get("letter_spacing", 0.0))
+        want = case["expected"]
+        assert approx(got.total_length, want["total_length"], 1e-4), case["name"]
+        assert len(got.glyphs) == len(want["glyphs"]), case["name"]
+        for g, w in zip(got.glyphs, want["glyphs"]):
+            assert g.overflow == w["overflow"], (case["name"], g)
+            for a, b in ((g.cx, w["cx"]), (g.cy, w["cy"]), (g.angle, w["angle"])):
+                assert approx(a, b, 1e-4), (case["name"], g)
+        if want["caret"] is not None:
+            for a, b in zip(got.cursor_pos(0), (want["caret"][k] for k in ("x", "y", "angle"))):
+                assert approx(a, b, 1e-4), case["name"]
+        asked += 1
+    assert asked >= 14

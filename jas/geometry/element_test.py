@@ -15,7 +15,7 @@ from geometry.element import (
     MoveTo, LineTo, CurveTo, SmoothCurveTo, QuadTo, SmoothQuadTo, ArcTo, ClosePath,
     flatten_path_commands,
     Line, Rect, Circle, Ellipse, Polyline, Polygon, Path, Text, TextPath, Group, Layer,
-    path_point_at_offset, path_closest_offset, path_distance_to_point,
+    path_point_at_offset, path_closest_offset, path_distance_to_point, path_length,
     clear_ids, CompoundShape, CompoundOperation,
     with_fill, with_stroke,
     Gradient, GradientStop, GradientNode, GradientType, GradientMethod, StrokeSubMode,
@@ -558,6 +558,29 @@ class ColorConversionTest(absltest.TestCase):
         c = CmykColor(0.0, 0.0, 0.0, 0.0)
         with self.assertRaises(AttributeError):
             c.c = 1.0
+
+
+class PathInPiecesTest(absltest.TestCase):
+    """Row 821: a move draws nothing, so the jump between two pieces is 0 long and no part of the path."""
+
+    TWO = (MoveTo(15, 30), LineTo(60, 30), MoveTo(15, 80), LineTo(60, 80))
+
+    def test_its_length_is_that_of_its_pieces(self):
+        self.assertAlmostEqual(path_length(self.TWO), 90.0)
+        self.assertAlmostEqual(path_length((MoveTo(200, 5),) + self.TWO + (MoveTo(0, 0),)), 90.0)
+        self.assertEqual(path_length((MoveTo(1, 1), MoveTo(9, 9))), 0.0)
+        self.assertEqual(path_length(()), 0.0)
+
+    def test_a_share_of_it_is_a_point_of_a_piece(self):
+        for t, want in ((0.0, (15, 30)), (0.25, (37.5, 30)), (0.5, (60, 30)), (0.75, (37.5, 80)), (1.0, (60, 80))):
+            for d in (self.TWO, (MoveTo(200, 5),) + self.TWO + (MoveTo(0, 0),)):
+                x, y = path_point_at_offset(d, t)
+                self.assertAlmostEqual(x, want[0]); self.assertAlmostEqual(y, want[1])
+
+    def test_no_point_of_the_jump_is_near(self):
+        self.assertAlmostEqual(path_closest_offset(self.TWO, 38, 52), 23 / 90)
+        self.assertAlmostEqual(path_closest_offset(self.TWO, 38, 58), 68 / 90)
+        self.assertAlmostEqual(path_distance_to_point(self.TWO, 37.5, 55), 25.0)
 
 
 class PathOffsetTest(absltest.TestCase):

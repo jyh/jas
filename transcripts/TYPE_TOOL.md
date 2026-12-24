@@ -55,6 +55,11 @@ Three gestures:
 
 `start_offset` holds where on the path the text begins
 (0 = start of d, 1 = end).
+A path of several pieces is as long as its pieces together. A move draws
+nothing: the jump to the next piece is 0 long, no letter stands on it, and
+no press or start handle takes to it. A letter whose middle is past the end
+of a piece stands on the next one, and one whose middle is that end stands
+on the piece that ends there.
 
 Each letter stands with its middle at its place along the path, turned as
 the path is there. A range is in its own face and size, in its case, and

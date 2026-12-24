@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 import dataclasses
 from dataclasses import dataclass
 from enum import Enum
@@ -3310,13 +3311,20 @@ def control_points(elem: Element) -> list[tuple[float, float]]:
 
 def flatten_path_commands(d: tuple) -> list[tuple[float, float]]:
     """Flatten path commands into a polyline by evaluating Bezier curves."""
+    return _flatten_with_moves(d)[0]
+
+
+def _flatten_with_moves(d: tuple) -> tuple[list[tuple[float, float]], set[int]]:
+    """The flattened points of `d`, and which of them a move put there."""
     pts: list[tuple[float, float]] = []
+    moves: set[int] = set()
     cx, cy = 0.0, 0.0
     sx, sy = 0.0, 0.0  # current subpath start (reset on each MoveTo)
     steps = FLATTEN_STEPS
     for cmd in d:
         match cmd:
             case MoveTo(x, y):
+                moves.add(len(pts))
                 pts.append((x, y))
                 cx, cy = x, y
                 sx, sy = x, y
@@ -3350,59 +3358,66 @@ def flatten_path_commands(d: tuple) -> list[tuple[float, float]]:
                 if hasattr(cmd, 'x') and hasattr(cmd, 'y'):
                     pts.append((cmd.x, cmd.y))
                     cx, cy = cmd.x, cmd.y
-    return pts
+    return pts, moves
 
 
-def _arc_lengths(pts: list[tuple[float, float]]) -> list[float]:
-    """Compute cumulative arc lengths for a polyline."""
-    lengths = [0.0]
-    for i in range(1, len(pts)):
-        dx = pts[i][0] - pts[i - 1][0]
-        dy = pts[i][1] - pts[i - 1][1]
-        lengths.append(lengths[-1] + math.sqrt(dx * dx + dy * dy))
-    return lengths
+class PathWalk:
+    """A path as a line to walk: its flattened points, and how far along the path
+    each one stands. A move draws nothing, so the jump from one piece to the next is
+    0 long and no part of the path (row 821; SVG 2, 9.6.1, the length of a path)."""
+
+    def __init__(self, d: tuple):
+        self.pts, moves = _flatten_with_moves(d)
+        self.lengths = [0.0]
+        for i in range(1, len(self.pts)):
+            (ax, ay), (bx, by) = self.pts[i - 1], self.pts[i]
+            step = 0.0 if i in moves else math.sqrt((bx - ax) ** 2 + (by - ay) ** 2)
+            self.lengths.append(self.lengths[-1] + step)
+        self.total = self.lengths[-1]
+
+    def parts(self) -> Iterator[int]:
+        """The parts that are drawn, each by the number of the point it ends at."""
+        return (i for i in range(1, len(self.pts)) if self.lengths[i] > self.lengths[i - 1])
+
+    def at(self, arc: float) -> tuple[float, float, float]:
+        """The point `arc` along the path, held to its two ends, and how the path is
+        turned there. The end of a piece is on that piece, not on the next one."""
+        part = None
+        for part in self.parts():
+            if self.lengths[part] >= arc:
+                break
+        if part is None:
+            x, y = self.pts[0] if self.pts else (0.0, 0.0)
+            return (x, y, 0.0)
+        (ax, ay), (bx, by) = self.pts[part - 1], self.pts[part]
+        begins = self.lengths[part - 1]
+        t = max(0.0, min(1.0, (arc - begins) / (self.lengths[part] - begins)))
+        return (ax + t * (bx - ax), ay + t * (by - ay), math.atan2(by - ay, bx - ax))
+
+
+def path_length(d: tuple) -> float:
+    """How long a path is, along its flattened line."""
+    return PathWalk(d).total
 
 
 def path_point_at_offset(d: tuple, t: float) -> tuple[float, float]:
     """Return the (x, y) point at fraction t (0..1) along the path."""
-    pts = flatten_path_commands(d)
-    if len(pts) < 2:
-        return pts[0] if pts else (0.0, 0.0)
-    lengths = _arc_lengths(pts)
-    total = lengths[-1]
-    if total == 0:
-        return pts[0]
-    target = max(0.0, min(1.0, t)) * total
-    for i in range(1, len(lengths)):
-        if lengths[i] >= target:
-            seg_len = lengths[i] - lengths[i - 1]
-            if seg_len == 0:
-                return pts[i]
-            frac = (target - lengths[i - 1]) / seg_len
-            x = pts[i - 1][0] + frac * (pts[i][0] - pts[i - 1][0])
-            y = pts[i - 1][1] + frac * (pts[i][1] - pts[i - 1][1])
-            return (x, y)
-    return pts[-1]
+    walk = PathWalk(d)
+    x, y, _ = walk.at(max(0.0, min(1.0, t)) * walk.total)
+    return (x, y)
 
 
 def path_closest_offset(d: tuple, px: float, py: float) -> float:
     """Return the offset (0..1) of the closest point on the path to (px, py)."""
-    pts = flatten_path_commands(d)
-    if len(pts) < 2:
-        return 0.0
-    lengths = _arc_lengths(pts)
-    total = lengths[-1]
-    if total == 0:
-        return 0.0
+    walk = PathWalk(d)
+    pts, lengths, total = walk.pts, walk.lengths, walk.total
     best_dist = float('inf')
     best_offset = 0.0
-    for i in range(1, len(pts)):
+    for i in walk.parts():
         ax, ay = pts[i - 1]
         bx, by = pts[i]
         dx, dy = bx - ax, by - ay
         seg_len_sq = dx * dx + dy * dy
-        if seg_len_sq == 0:
-            continue
         t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len_sq))
         qx = ax + t * dx
         qy = ay + t * dy
@@ -3416,19 +3431,18 @@ def path_closest_offset(d: tuple, px: float, py: float) -> float:
 
 def path_distance_to_point(d: tuple, px: float, py: float) -> float:
     """Return the minimum distance from point (px, py) to the path curve."""
-    pts = flatten_path_commands(d)
+    walk = PathWalk(d)
+    pts = walk.pts
     if len(pts) < 2:
         if pts:
             return math.sqrt((px - pts[0][0]) ** 2 + (py - pts[0][1]) ** 2)
         return float('inf')
     best_dist = float('inf')
-    for i in range(1, len(pts)):
+    for i in walk.parts():
         ax, ay = pts[i - 1]
         bx, by = pts[i]
         dx, dy = bx - ax, by - ay
         seg_len_sq = dx * dx + dy * dy
-        if seg_len_sq == 0:
-            continue
         t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len_sq))
         qx = ax + t * dx
         qy = ay + t * dy

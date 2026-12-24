@@ -209,6 +209,108 @@
         ],
         "caret": {"x": 12.0, "y": 0.0, "angle": 0.0}
       }
+    },
+    {
+      "name": "two_pieces_no_letter_on_the_jump",
+      "path": [{"cmd": "M", "x": 15.0, "y": 30.0}, {"cmd": "L", "x": 60.0, "y": 30.0}, {"cmd": "M", "x": 15.0, "y": 80.0}, {"cmd": "L", "x": 60.0, "y": 80.0}],
+      "content": "abc",
+      "start_offset": 0.4,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 90.0,
+        "char_count": 3,
+        "glyphs": [
+          {"idx": 0, "cx": 56.0, "cy": 30.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 21.0, "cy": 80.0, "angle": 0.0, "overflow": false},
+          {"idx": 2, "cx": 31.0, "cy": 80.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 51.0, "y": 30.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_move_before_the_first_piece",
+      "path": [{"cmd": "M", "x": 200.0, "y": 5.0}, {"cmd": "M", "x": 15.0, "y": 40.0}, {"cmd": "L", "x": 105.0, "y": 40.0}],
+      "content": "ab",
+      "start_offset": 0.0,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 90.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 20.0, "cy": 40.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 30.0, "cy": 40.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 15.0, "y": 40.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_move_after_the_last_piece",
+      "path": [{"cmd": "M", "x": 15.0, "y": 40.0}, {"cmd": "L", "x": 105.0, "y": 40.0}, {"cmd": "M", "x": 20.0, "y": 100.0}],
+      "content": "ab",
+      "start_offset": 0.9,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 90.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 101.0, "cy": 40.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 105.0, "cy": 40.0, "angle": 0.0, "overflow": true}
+        ],
+        "caret": {"x": 96.0, "y": 40.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_closed_piece_then_another",
+      "path": [{"cmd": "M", "x": 10.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 40.0}, {"cmd": "Z"}, {"cmd": "M", "x": 60.0, "y": 60.0}, {"cmd": "L", "x": 90.0, "y": 60.0}],
+      "content": "ab",
+      "start_offset": 0.75,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 132.42640687119285,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 61.89339828220179, "cy": 60.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 71.89339828220179, "cy": 60.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 56.89339828220179, "y": 60.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_middle_at_the_end_of_a_piece_stays_on_it",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 50.0, "y": 0.0}, {"cmd": "M", "x": 0.0, "y": 50.0}, {"cmd": "L", "x": 0.0, "y": 100.0}],
+      "content": "ab",
+      "start_offset": 0.45,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 100.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 50.0, "cy": 0.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 0.0, "cy": 60.0, "angle": 1.5707963267948966, "overflow": false}
+        ],
+        "caret": {"x": 45.0, "y": 0.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_part_of_no_length_turns_nothing",
+      "path": [{"cmd": "M", "x": 15.0, "y": 30.0}, {"cmd": "L", "x": 15.0, "y": 30.0}, {"cmd": "L", "x": 15.0, "y": 80.0}],
+      "content": "a",
+      "start_offset": -0.1,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "expected": {
+        "total_length": 50.0,
+        "char_count": 1,
+        "glyphs": [
+          {"idx": 0, "cx": 15.0, "cy": 30.0, "angle": 1.5707963267948966, "overflow": false}
+        ],
+        "caret": {"x": 15.0, "y": 25.0, "angle": 1.5707963267948966}
+      }
     }
 ]
 }

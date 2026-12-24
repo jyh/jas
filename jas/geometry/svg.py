@@ -16,7 +16,7 @@ from geometry.normalize import dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, ArrowAlign, Arrowhead, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
-    CompoundShape, CurveTo, Element, clear_ids, flatten_path_commands, _arc_lengths, _path_bounds,
+    CompoundShape, CurveTo, Element, clear_ids, path_length, _path_bounds,
     Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
@@ -4486,8 +4486,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                             return None
                         start_offset = 0.0
                     elif raw_pl is not None and pl is not None and pl > 0.0:
-                        pts = flatten_path_commands(d)
-                        total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
+                        total = path_length(d)
                         if total > 0.0:
                             start_offset = along_u / pl
                             if not math.isfinite(start_offset):
@@ -4496,8 +4495,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                             start_offset = 0.0
                     else:
                         along = _pt(along_u)
-                        pts = flatten_path_commands(d)
-                        total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
+                        total = path_length(d)
                         start_offset = (along / total) if total > 0.0 else 0.0
                 tp = TextPath(
                     d=d, content=tp_content, start_offset=start_offset,
