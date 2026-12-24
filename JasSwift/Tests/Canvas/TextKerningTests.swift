@@ -105,10 +105,10 @@ private func font(_ family: String, _ size: Double, bold: Bool = false) -> NSFon
 @Test func theWidthsOfAPathAreItsLetters() {
     let path = TextPath(d: [.moveTo(0, 50), .lineTo(400, 50)], tspans: [Tspan(id: 0, content: "av"), Tspan(id: 1, content: "to", fontSize: 30)],
                         fontFamily: "Arial", fontSize: 20, textTransform: "uppercase", letterSpacing: "0.1em", fill: black)
-    let widths = textPerCharWidths(path.tspans, element: path)
+    let widths = pathLetterWidths(path)
     let small = places([("AV", font("Arial", 20))]), large = places([("TO", font("Arial", 30))])
-    let want = [small[1], small[2] - small[1], large[1], large[2] - large[1]].map { $0 + 2 }
-    #expect(zip(widths, want).allSatisfy { abs($0 - $1) < 0.01 }, "\(widths) \(want)")
+    let want = [small[1], small[2] - small[1], large[1], large[2] - large[1]]
+    #expect(zip(widths, want).allSatisfy { abs($0.width - $1) < 0.01 && abs($0.after - 2) < 0.01 }, "\(widths) \(want)")
 }
 
 /// An element as it is drawn, at four pixels a point, 300 points by 50.
@@ -145,7 +145,7 @@ private func inkRight(_ elem: Element) -> Double {
     }
     for t in [one, two] {
         #expect(abs(text(t, 6) - text(t, 0) - 18) < 1e-9, "three letters of a text, \(t.count) ranges")
-        let on = { textPerCharWidths(t, element: path(t, $0)).reduce(0, +) }
+        let on = { pathLetterWidths(path(t, $0)).reduce(0) { $0 + $1.width + $1.after } }
         #expect(abs(on("0.3em") - on("") - 18) < 1e-9, "three letters on a path, \(t.count) ranges")
         // As it is drawn: the last letter stands two spacings on.
         let far = inkRight(.textPath(path(t, "0.3em"))) - inkRight(.textPath(path(t, "")))

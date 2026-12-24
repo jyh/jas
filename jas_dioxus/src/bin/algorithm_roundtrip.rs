@@ -19,7 +19,7 @@ use jas_dioxus::algorithms::boolean_normalize::normalize;
 use jas_dioxus::algorithms::corpus_text_measure::fixed_char_width_measure;
 use jas_dioxus::algorithms::fit_curve::fit_curve;
 use jas_dioxus::algorithms::hit_test;
-use jas_dioxus::algorithms::path_text_layout::layout_path_text;
+use jas_dioxus::algorithms::path_text_layout::layout_spaced_path_text;
 use jas_dioxus::algorithms::planar::{FaceId, PlanarGraph};
 use jas_dioxus::algorithms::shape_recognize::{recognize, RecognizeConfig, RecognizedShape};
 use jas_dioxus::algorithms::text_layout;
@@ -1251,8 +1251,9 @@ fn run_path_text_layout(vectors: &[Value]) -> Vec<Value> {
             let char_width = tc["char_width"].as_f64().unwrap();
 
             let measure = fixed_char_width_measure(char_width, pairs_of(tc));
+            let spacing = tc["letter_spacing"].as_f64().unwrap_or(0.0);
             let layout =
-                layout_path_text(&path_cmds, content, start_offset, font_size, &measure);
+                layout_spaced_path_text(&path_cmds, content, start_offset, font_size, spacing, &measure);
 
             let glyphs: Vec<Value> = layout
                 .glyphs

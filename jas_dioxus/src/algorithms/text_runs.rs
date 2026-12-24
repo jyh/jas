@@ -222,30 +222,24 @@ pub fn path_shown_content(e: &crate::geometry::element::TextPathElem) -> String 
     e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect()
 }
 
-/// How far along its path each letter of `e` stands from the one before it, as
+/// How wide each letter of `e` is along its path, and the spacing after it, as
 /// [`along_path`] draws them.
 pub fn path_letter_widths(
     e: &crate::geometry::element::TextPathElem,
     measurer: &dyn Fn(&RunFace) -> Box<dyn Fn(&str) -> f64>,
-) -> Vec<f64> {
+) -> Vec<(f64, f64)> {
     let base = RunFace { family: &e.font_family, size: e.font_size, weight: &e.font_weight, style: &e.font_style };
     let spacing = path_spacing(e);
     let shown: Vec<String> = e.tspans.iter().map(|t| in_case(&e.text_transform, &e.font_variant, t)).collect();
     let parts: Vec<(&str, Box<dyn Fn(&str) -> f64>)> = e.tspans.iter().zip(&shown).map(|(t, text)| {
         (text.as_str(), measurer(&over(base.clone(), t)))
     }).collect();
-    let mut widths: Vec<f64> = parts.iter().flat_map(|(text, m)| letter_widths(text, m.as_ref())).collect();
-    if spacing != 0.0 {
-        let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = parts
-            .iter()
-            .map(|(text, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
-            .collect();
-        let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing);
-        for (w, sp) in widths.iter_mut().zip(after) {
-            *w += sp;
-        }
-    }
-    widths
+    let run_refs: Vec<(&str, &crate::algorithms::text_layout::Measurer<'_>)> = parts
+        .iter()
+        .map(|(text, m)| (*text, m.as_ref() as &crate::algorithms::text_layout::Measurer<'_>))
+        .collect();
+    let after = crate::algorithms::text_layout::shaped_spacing_after_runs(&run_refs, spacing);
+    parts.iter().flat_map(|(text, m)| letter_widths(text, m.as_ref())).zip(after).collect()
 }
 
 /// An element baseline shift as `(size_scale, y_shift)`, the flat path's
@@ -1149,11 +1143,12 @@ mod tests {
         let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else { panic!("a text on a path") };
         let drawn = along_path(&e, &|f| Some(kerning_measurer("", f.size))).unwrap();
         let widths = path_letter_widths(&e, &|f| kerning_measurer("", f.size));
-        let edges: Vec<f64> = widths.iter().scan(0.0, |at, w| { *at += w; Some(*at - w) }).collect();
+        let edges: Vec<f64> = widths.iter().scan(0.0, |at, (w, after)| { let left = *at; *at += w + after; Some(left) }).collect();
         assert_eq!((drawn.len(), drawn[0].text.as_str()), (5, "A"));
         for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
+        assert_eq!(drawn.iter().map(|l| (l.width, l.spacing)).collect::<Vec<_>>(), widths);
         // 15 and 22.5 pt: A is 0.65 - 0.05 of the size, and 0.1 of the text's own after it.
-        assert!((widths[0] - (0.6 * 15.0 + 1.5)).abs() < 1e-9 && (widths[4] - (0.65 * 22.5 + 1.5)).abs() < 1e-9, "{widths:?}");
+        for (i, w) in [(0, 0.6 * 15.0), (4, 0.65 * 22.5)] { assert!((widths[i].0 - w).abs() < 1e-9 && (widths[i].1 - 1.5).abs() < 1e-9, "{widths:?}"); }
     }
 
     /// A mark that begins a range is still part of the letter before it: the letter is
@@ -1165,7 +1160,7 @@ mod tests {
         let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else { panic!("a text on a path") };
         let drawn = along_path(&e, &|f| Some(fixed(f.size))).unwrap();
         let widths = path_letter_widths(&e, &|f| fixed(f.size));
-        let edges: Vec<f64> = widths.iter().scan(0.0, |at, w| { *at += w; Some(*at - w) }).collect();
+        let edges: Vec<f64> = widths.iter().scan(0.0, |at, (w, after)| { let left = *at; *at += w + after; Some(left) }).collect();
         assert_eq!(drawn.iter().map(|l| l.spacing).collect::<Vec<_>>(), [0.0, 7.5, 7.5, 7.5], "once after each letter, to the bit");
         for (l, edge) in drawn.iter().zip(&edges) { assert!((l.x - l.width / 2.0 - edge).abs() < 1e-9, "{l:?} {edge}"); }
     }

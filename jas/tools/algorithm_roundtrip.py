@@ -467,7 +467,7 @@ def run_path_text_layout(vectors):
         start_offset = tc["start_offset"]
         font_size = tc["font_size"]
         measure = corpus_measure(tc)
-        lay = layout_path_text(path_cmds, content, start_offset, font_size, measure)
+        lay = layout_path_text(path_cmds, content, start_offset, font_size, measure, tc.get("letter_spacing", 0.0))
         glyphs = [{"angle": g.angle, "cx": g.cx, "cy": g.cy,
                     "idx": g.idx, "overflow": g.overflow}
                   for g in lay.glyphs]

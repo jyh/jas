@@ -343,8 +343,11 @@ mod tests {
         assert!(panel_is_checked(PanelKind::Color, "set_color_panel_mode:cmyk", &state));
         assert!(!panel_is_checked(PanelKind::Color, "set_color_panel_mode:rgb", &state));
 
-        state.stroke_panel.cap = "round".to_string();
-        state.stroke_panel.join = "bevel".to_string();
+        // The Stroke panel shows the stroke in hand with nothing selected, and
+        // its menu checks what it shows (row 793), not the slot alone.
+        let line = state.app_default_stroke.as_mut().unwrap();
+        line.linecap = crate::geometry::element::LineCap::Round;
+        line.linejoin = crate::geometry::element::LineJoin::Bevel;
         assert!(panel_is_checked(PanelKind::Stroke, "set_stroke_cap:round", &state));
         assert!(!panel_is_checked(PanelKind::Stroke, "set_stroke_cap:butt", &state));
         assert!(panel_is_checked(PanelKind::Stroke, "set_stroke_join:bevel", &state));

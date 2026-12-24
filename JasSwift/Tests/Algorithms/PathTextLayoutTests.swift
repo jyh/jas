@@ -87,6 +87,11 @@ private func fixedMeasure(_ w: Double) -> (String) -> Double {
     #expect([94.0, 96.0, 1000.0].map { at("abcdefghijkl", 0.0).hitTest($0, 0.0) } == [9, 10, 10])
     // None is shown.
     #expect([-50.0, 50.0].map { at("abcd", -1.0).hitTest($0, 0.0) } == [0, 0])
+    // Row 788: the caret after the last letter stands past its spacing, and a click
+    // goes by the half of the letter and its spacing, as on a line.
+    let spaced = layoutPathText(straight(), content: "ab", startOffset: 0.1, fontSize: 16.0, spacing: 6.0, measure: fixedMeasure(10.0))
+    #expect([0, 1, 2].map { spaced.cursorPos($0)!.0.rounded() } == [10, 26, 42])
+    #expect([14.0, 17.0, 19.0, 25.0, 33.0, 35.0, 41.0].map { spaced.hitTest($0, 0.0) } == [0, 0, 1, 1, 1, 2, 2])
     // An empty line's caret stands where the path begins.
     let caret = try #require(at("", -0.5).cursorPos(0))
     #expect(caret == (0.0, 0.0, 0.0))

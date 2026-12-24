@@ -401,20 +401,9 @@ public func panelMenuContext(_ contentId: String, layout: WorkspaceLayout,
     }
     for (k, v) in layoutHeldPanelState(contentId, layout: layout) { panel[k] = v }
     for (k, v) in modelHeldPanelState(contentId, model: model) { panel[k] = v }
-    // The Character panel's fields describe the SELECTION, as the body shows
-    // them (``DockPanelView.buildPanelCtx``). A toggle writes one store key and
-    // never clears its sibling, so the store checked All Caps beside Small
-    // Caps (STATUS-flask §944). The web's `live_panel_state` reads the same.
-    if contentId == "character_panel_content", let m = model,
-       let live = characterPanelLiveOverrides(model: m) {
-        for (k, v) in live { panel[k] = v }
-    }
-    // The Paragraph panel's fields describe the selection too: the store holds
-    // what the last write left, so after a selection change the Hanging
-    // Punctuation check showed the previous paragraph's flag (row 181).
-    if contentId == "paragraph_panel_content", let m = model {
-        for (k, v) in paragraphPanelLiveOverrides(model: m) { panel[k] = v }
-    }
+    // A menu asks what its body shows (``shownPanelState``), or it checks All
+    // Caps beside Small Caps and the last paragraph's Hanging Punctuation.
+    for (k, v) in shownPanelState(contentId, model: model) { panel[k] = v }
     var ctx: [String: Any] = ["panel": panel]
     // The data namespace, read from the store the library effects write, so an
     // `items_from` source such as `keys(data.brush_libraries)` lists what is
@@ -561,6 +550,34 @@ func modelHeldPanelState(_ contentId: String,
         return ["isolation_stack": m.layersIsolationStack]
     default:
         return [:]
+    }
+}
+
+/// The `panel.*` fields that show the selection, or the paint in hand, and not
+/// what the panel holds of its own: ``buildPanelBodyContext`` and
+/// ``panelMenuContext`` both lay them over the stored panel, so a menu's checks
+/// and its dimmed rows go by what the body draws (row 793: the Stroke menu
+/// checked the panel's own cap beside a selected line with another, and the
+/// Gradient menu offered Reverse Gradient on a solid fill). For display alone:
+/// nothing here is written to the store or to the selection. The Rust apps'
+/// twins are `build_live_panel_overrides` and `panel_scope::engine_scope`.
+func shownPanelState(_ contentId: String, model: Model?) -> [String: Any] {
+    guard let model else { return [:] }
+    switch contentId {
+    // The selected text's attributes; none, and the stored panel stands.
+    case "character_panel_content": return characterPanelLiveOverrides(model: model) ?? [:]
+    // `text_selected` and `area_text_selected` always, so that the `disabled`
+    // binds of paragraph.yaml never read its declared `true`.
+    case "paragraph_panel_content": return paragraphPanelLiveOverrides(model: model)
+    // The active colour, so the sliders follow the selection.
+    case "color_panel_content": return colorPanelLiveOverrides(model: model) ?? [:]
+    case "stroke_panel_content": return strokePanelLiveOverrides(model: model)
+    // `grad_dither_checkbox` negates what it reads (W2b-7), so over the stored
+    // panel, as the web's dock and the engine lay it.
+    case "gradient_panel_content": return gradientPanelLiveOverrides(model: model)
+    // The box round the selection, in the document's space.
+    case "properties_panel_content": return propertiesPanelLiveOverrides(model: model)
+    default: return [:]
     }
 }
 
