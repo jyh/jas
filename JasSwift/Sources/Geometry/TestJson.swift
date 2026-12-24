@@ -1442,7 +1442,8 @@ private func parseTspan(_ d: [String: Any]) -> Tspan {
 /// Swift's `Text.textDecoration: String` field stores.
 private func parseTextDecorationField(_ v: Any?) -> String {
     if let arr = v as? [String] {
-        return arr.joined(separator: " ")
+        // An empty list is the word that Rust and the reference read.
+        return arr.isEmpty ? "none" : arr.joined(separator: " ")
     }
     if let s = v as? String { return s }
     return "none"

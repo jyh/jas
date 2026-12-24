@@ -323,6 +323,36 @@
       "require": [
         "<tspan stroke=\"rgb(204,0,0)\" stroke-dasharray=\"1,2,3,4,5,6\">N</tspan>"
       ]
+    },
+    {
+      "name": "a_link_escapes_a_percent_that_would_be_read",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 40\" width=\"100\" height=\"40\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\" id=\"a%20b\"/><use href=\"#a%2520b\" transform=\"matrix(1.0,0.0,0.0,1.0,60,0)\"/></g></svg>",
+      "forbid": [],
+      "require": ["<use href=\"#a%2520b\""]
+    },
+    {
+      "name": "a_link_escapes_a_percent_beside_another",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 40\" width=\"100\" height=\"40\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\" id=\"%%4a\"/><use href=\"#%%254a\" transform=\"matrix(1.0,0.0,0.0,1.0,60,0)\"/></g></svg>",
+      "forbid": [],
+      "require": ["<use href=\"#%%254a\""]
+    },
+    {
+      "name": "a_link_keeps_the_space_at_its_end",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 40\" width=\"100\" height=\"40\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\" id=\"a \"/><use href=\"#a%20\" transform=\"matrix(1.0,0.0,0.0,1.0,60,0)\"/></g></svg>",
+      "forbid": [],
+      "require": ["<use href=\"#a%20\""]
+    },
+    {
+      "name": "a_link_leaves_every_other_id_alone",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 40\" width=\"100\" height=\"40\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\" id=\" é b%zz%4\"/><use href=\"# é b%zz%4\" transform=\"matrix(1.0,0.0,0.0,1.0,60,0)\"/></g></svg>",
+      "forbid": [],
+      "require": ["<use href=\"# é b%zz%4\""]
+    },
+    {
+      "name": "a_link_is_written_as_xml",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 40\" width=\"100\" height=\"40\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\" id=\"a&amp;b&lt;c&quot;\"/><use href=\"#a&amp;b&lt;c&quot;\" transform=\"matrix(1.0,0.0,0.0,1.0,60,0)\"/></g></svg>",
+      "forbid": [],
+      "require": ["<use href=\"#a&amp;b&lt;c&quot;\""]
     }
   ]
 }

@@ -2986,6 +2986,7 @@ public func notifyPanelStateChanged(
         // apply is field-scoped, and guessing which control changed is
         // exactly what clobbered the element's width.
         if let edited {
+            StrokePanelDashes.becomeOwn(store, edited: edited)
             applyStrokePanelToSelection(store: store,
                                         controller: Controller(model: model),
                                         edited: edited)

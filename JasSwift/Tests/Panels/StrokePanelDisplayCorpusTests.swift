@@ -1,0 +1,259 @@
+import Foundation
+import Testing
+@testable import JasLib
+
+// What the Stroke panel SHOWS of the selected element, and what an edit made
+// beside it leaves (transcripts/STROKE.md, "The display side has its own
+// rule"): test_fixtures/stroke_apply/panel_display.json, which the reference,
+// the Rust app and the engine read too.
+//
+// The doors are the app's: what is shown is the scope the dock draws the body
+// from (`buildPanelBodyContext`), and every edit is a shipped widget's event
+// (`PanelWidgetEvents`).
+
+private let strokePanel = "stroke_panel_content"
+private let lengthFields = ["dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3"]
+
+private struct DisplayCorpusError: Error, CustomStringConvertible { let description: String }
+
+private func displayCorpus() throws -> [String: Any] {
+    var dir = URL(fileURLWithPath: #filePath)
+    for _ in 0..<4 { dir.deleteLastPathComponent() }
+    let url = dir.appendingPathComponent("test_fixtures")
+        .appendingPathComponent("stroke_apply/panel_display.json")
+    guard let dict = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+    else { throw DisplayCorpusError(description: "\(url.path) is no object") }
+    return dict
+}
+
+private func rows(_ corpus: [String: Any], _ part: String, floor: Int) throws -> [[String: Any]] {
+    let rows = try #require(corpus[part] as? [[String: Any]], "\(part)")
+    #expect(rows.count >= floor, "\(part): \(rows.count) rows")
+    return rows
+}
+
+private func map(_ v: Any?) throws -> [String: Any] {
+    try #require(v as? [String: Any], "an object, not \(String(describing: v))")
+}
+
+private func strokeOf(_ spec: [String: Any]) throws -> Stroke {
+    var miter = 10.0, align = StrokeAlign.center, dash: [Double] = [], anchors = false
+    for (k, v) in spec {
+        switch k {
+        case "miter_limit": miter = try #require(v as? Double)
+        case "align":
+            switch v as? String {
+            case "inside": align = .inside
+            case "outside": align = .outside
+            default: throw DisplayCorpusError(description: "align \(v)")
+            }
+        case "dash": dash = try #require(v as? [Double])
+        case "dash_align_anchors": anchors = try #require(v as? Bool)
+        default: throw DisplayCorpusError(description: "an unknown stroke key: \(k)")
+        }
+    }
+    return Stroke(color: Color(r: 1, g: 0, b: 0), width: 2, miterLimit: miter, align: align,
+                  dashPattern: dash, dashAlignAnchors: anchors)
+}
+
+/// A value as the corpus writes it: `3` and `3.0` are one length, a tick is a
+/// tick and never a 1, and an absent value is a blank.
+/// Selected before each mixed selection, and what a text wears that none of its
+/// letters does: nothing of it may be shown.
+private let before: [String: Any] = ["miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
+                                     "dash_align_anchors": true]
+
+/// An entry of `strokes`: a rect, a text of a letter a stroke, or a group.
+private func elementOf(_ spec: [String: Any]) throws -> Element {
+    if let members = spec["group"] as? [[String: Any]] {
+        return .group(Group(children: try members.map(elementOf)))
+    }
+    if let letters = spec["text"] as? [[String: Any]] {
+        let spans = try letters.enumerated().map { i, s in
+            Tspan(id: UInt32(i), content: "A", stroke: .paint(try strokeOf(s)))
+        }
+        return .text(Text(x: 0, y: 0, tspans: spans, stroke: try strokeOf(before)))
+    }
+    return .rect(Rect(x: 0, y: 0, width: 9, height: 9, stroke: try strokeOf(spec)))
+}
+
+private func said(_ v: Any?) -> String {
+    guard let v, !(v is NSNull) else { return "blank" }
+    if let s = v as? String { return s }
+    guard let n = v as? NSNumber else { return "\(v)" }
+    return CFGetTypeID(n) == CFBooleanGetTypeID() ? "\(n.boolValue)" : "\(n.doubleValue)"
+}
+
+/// One Stroke panel beside one document of rects.
+private struct DisplayRig {
+    let ws: WorkspaceData
+    let model = Model()
+
+    /// `own` is what the panel holds, and nothing is selected. The app's store
+    /// has no `stroke_*` global until something writes one; `globals` gives it
+    /// the panel's values there too, as it is once every field was edited.
+    init(own: [String: Any], strokes: [[String: Any]], globals: Bool) throws {
+        ws = try #require(WorkspaceData.load(), "the workspace bundle loads")
+        let elements = try strokes.map(elementOf)
+        model.setDocumentForTest(Document(layers: [Layer(children: elements)], selectedLayer: 0, selection: []))
+        let store = model.stateStore
+        store.initPanel(strokePanel, defaults: ws.panelStateDefaults(strokePanel))
+        for (field, value) in own {
+            store.setPanel(strokePanel, field, value)
+            if globals { store.set(global(field), value) }
+        }
+    }
+
+    func global(_ field: String) -> String { field == "align_stroke" ? "stroke_align" : "stroke_\(field)" }
+
+    func select(_ at: Int...) { select(at) }
+
+    /// Selected in the order of `at`.
+    func select(_ at: [Int]) {
+        let doc = model.document
+        model.setDocumentForTest(Document(layers: doc.layers, selectedLayer: 0,
+                                          selection: at.map { ElementSelection.all([0, $0]) }))
+    }
+
+    private var scope: [String: Any] {
+        buildPanelBodyContext(ws: ws, model: model, contentId: strokePanel, opacityPanel: OpacityPanelState())
+    }
+
+    func differs(_ want: [String: Any], _ when: String) throws -> [String] {
+        let shown = try map(scope["panel"])
+        return want.keys.sorted().filter { said(shown[$0]) != said(want[$0]) }
+            .map { "\(when): \($0) shows \(said(shown[$0])), not \(said(want[$0]))" }
+    }
+
+    /// The person's edit of `field`, by the control that makes it.
+    func commit(_ step: Any?, _ when: String) throws -> [String] {
+        let pair = try #require(step as? [Any], "\(when): a commit is [field, value]")
+        let field = try #require(pair[0] as? String), value = pair[1]
+        let id = field == "dash_align_anchors" && value as? Bool == false ? "stk_dash_preserve" : "stk_\(field)"
+        let widget = try #require(WidgetEvent.findWidget(in: ws.panel(strokePanel)?["content"], id: id), "\(id)")
+        let route = PanelWidgetEvents(model: model, panelId: strokePanel, scope: scope)
+        let result: WidgetEvent.Result
+        switch field {
+        case "dashed": result = route.press(widget)
+        case "dash_align_anchors": result = route.click(widget)
+        default: result = route.commit(widget, text: value is NSNull ? "" : said(value))
+        }
+        let own = said(model.stateStore.getPanel(strokePanel, field))
+        let shared = said(model.stateStore.get(global(field)))
+        var bad: [String] = []
+        if result.outcome != "committed" { bad.append("\(when): \(id) was \(result.outcome) \(result.reason ?? "")") }
+        if own != said(value) { bad.append("\(when): the panel's own \(field) is \(own), not \(said(value))") }
+        if shared != own { bad.append("\(when): the global of \(field) is \(shared), the panel's own \(own)") }
+        return bad
+    }
+
+    func stroke(_ at: Int) throws -> Stroke {
+        try #require(model.document.layers[0].children[at].stroke, "element \(at) has a stroke")
+    }
+
+    /// The strokes of the element at `at`: a text has one for each letter.
+    func strokes(_ at: Int) throws -> [Stroke] {
+        func of(_ elem: Element) throws -> [Stroke] {
+            switch elem {
+            case .group(let g): return try g.children.flatMap(of)
+            case .text(let t):
+                return try t.tspans.flatMap { span in
+                    Array(repeating: try #require(span.effectiveStroke(t.stroke)), count: span.content.count)
+                }
+            default: return [try #require(elem.stroke, "element \(at) has a stroke")]
+            }
+        }
+        return try of(model.document.layers[0].children[at])
+    }
+}
+
+// Two declarations, not one with arguments: `check_swift_suite_ran.py` reads
+// each case back by its name, and one that expands has no single name.
+@Test func theStrokePanelShowsAndEditsTheSelectionsDashes() throws {
+    try everyCaseOfTheDisplayCorpus(globals: false)
+}
+
+@Test func theStrokePanelShowsAndEditsTheSelectionsDashesOverTheGlobals() throws {
+    try everyCaseOfTheDisplayCorpus(globals: true)
+}
+
+private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
+    let corpus = try displayCorpus()
+    let own = try map(corpus["own"])
+    var bad: [String] = []
+
+    for c in try rows(corpus, "cases", floor: 11) {
+        let name = try #require(c["name"] as? String)
+        let rig = try DisplayRig(own: own, strokes: [try map(c["stroke"]), [:]], globals: globals)
+        bad += try rig.differs(own, "\(name), nothing selected")
+        rig.select(0)
+        bad += try rig.differs(own.merging(try map(c["shows"])) { $1 }, name)
+        rig.select(1)
+        bad += try rig.differs(own, "\(name), then a plain element")
+        rig.select()
+        bad += try rig.differs(own, "\(name), then nothing")
+    }
+
+    for c in try rows(corpus, "edits", floor: 6) {
+        let name = try #require(c["name"] as? String)
+        let rig = try DisplayRig(own: own, strokes: [try map(c["stroke"])], globals: globals)
+        rig.select(0)
+        bad += try rig.commit(c["commit"], name)
+        let s = try rig.stroke(0)
+        let want = try #require(c["dash"] as? [Double]), anchors = try #require(c["dash_align_anchors"] as? Bool)
+        if s.dashPattern != want || s.dashAlignAnchors != anchors {
+            bad.append("\(name): the element is dashed \(s.dashPattern) \(s.dashAlignAnchors), not \(want) \(anchors)")
+        }
+    }
+
+    for c in try rows(corpus, "typed", floor: 10) {
+        let name = try #require(c["name"] as? String)
+        let strokes = try #require(c["strokes"] as? [[String: Any]])
+        let rig = try DisplayRig(own: own.merging(try map(c["own"])) { $1 }, strokes: strokes, globals: globals)
+        var at = 0
+        rig.select(at)
+        for (i, step) in try #require(c["steps"] as? [[String: Any]]).enumerated() {
+            if let next = step["select"] as? Int {
+                at = next
+                rig.select(at)
+                continue
+            }
+            bad += try rig.commit(step["commit"], "\(name), step \(i)")
+            let want = try #require(step["dash"] as? [Double]), got = try rig.strokes(at).map(\.dashPattern)
+            if got.contains(where: { $0 != want }) { bad.append("\(name), step \(i): the element is dashed \(got), not \(want)") }
+            let lengths = try #require(step["lengths"] as? [Any])
+            #expect(lengths.count == lengthFields.count, "\(name), step \(i)")
+            bad += try rig.differs(Dictionary(uniqueKeysWithValues: zip(lengthFields, lengths)), "\(name), step \(i)")
+        }
+    }
+    for c in try rows(corpus, "mixed", floor: 12) {
+        let name = try #require(c["name"] as? String), own = own.merging(try map(c["own"])) { $1 }
+        let strokes = try #require(c["strokes"] as? [[String: Any]])
+        let rig = try DisplayRig(own: own, strokes: strokes + [before], globals: globals)
+        let all = Array(strokes.indices)
+        rig.select(all.count)
+        rig.select(all)
+        bad += try rig.differs(own.merging(try map(c["shows"])) { $1 }, name)
+        bad += try rig.commit(c["commit"], name)
+        let after = try all.flatMap { try rig.strokes($0) }
+        let dashes = try #require(c["dashes"] as? [[Double]]), anchors = try #require(c["anchors"] as? [Bool])
+        if after.map(\.dashPattern) != dashes || after.map(\.dashAlignAnchors) != anchors {
+            bad.append("\(name): the strokes are dashed \(after.map(\.dashPattern)) "
+                + "\(after.map(\.dashAlignAnchors)), not \(dashes) \(anchors)")
+        }
+    }
+    #expect(bad.isEmpty, "\(bad.count) differences:\n\(bad.joined(separator: "\n"))")
+}
+
+/// `reset_fill_stroke` writes the globals and no panel field: an apply after
+/// one of them must not put the panel's lengths back over it.
+@Test func theStrokePanelShowsAndEditsNothingOverAWriteToTheGlobalAlone() throws {
+    let rig = try DisplayRig(own: try map(displayCorpus()["own"]), strokes: [["dash": [3.0, 1.0]]], globals: true)
+    rig.select(0)
+    let store = rig.model.stateStore
+    for (key, value) in [("stroke_dash_1", 9.0), ("stroke_gap_1", 8.0)] {
+        store.set(key, value)
+        notifyPanelStateChanged(strokePanel, store: store, model: rig.model, edited: key)
+    }
+    #expect([said(store.get("stroke_dash_1")), said(store.get("stroke_gap_1"))] == ["9.0", "8.0"])
+}

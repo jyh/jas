@@ -99,7 +99,9 @@ const FILL_RULE_EVEN_ODD: i64 = 1;
 //
 // NOTE 2026-07-28: the SUBSET claim above was true when written and is NOT true
 // now -- canonical test-JSON was extended to carry all twelve formerly-dropped
-// fields, so it drops NOTHING and binary drops only the two gradients. The
+// fields, so it drops NOTHING. Binary dropped the two gradients until
+// 2026-11-12 and twelve settings of a text until 2026-12-23; the test
+// `every_field_of_every_element_comes_back` asks that of the structs now. The
 // oracle got STRONGER. This gate stays: BYTE-level, not string-level.
 
 /// Offset of `common.mode` within a tag's extension block.
@@ -659,10 +661,58 @@ fn pack_element(elem: &Element) -> Value {
     if let Element::Layer(LayerElem { color: Some(c), .. }) = elem {
         slots.push(vstr(c));
     }
+    slots.extend(text_settings_slot(elem));
     if let Element::Live(v) = elem {
         slots.extend(live_slots(v));
     }
     Value::Array(slots)
+}
+
+/// The settings of a text that its base slots never held, in the order of the
+/// struct, by reference or (with `mut`) to be written.
+macro_rules! text_settings {
+    ($t:expr $(, $m:tt)?) => {
+        vec![
+            &$($m)? $t.text_transform, &$($m)? $t.font_variant, &$($m)? $t.baseline_shift,
+            &$($m)? $t.line_height, &$($m)? $t.letter_spacing, &$($m)? $t.xml_lang,
+            &$($m)? $t.aa_mode, &$($m)? $t.rotate, &$($m)? $t.horizontal_scale,
+            &$($m)? $t.vertical_scale, &$($m)? $t.kerning, &$($m)? $t.text_anchor,
+        ]
+    };
+}
+
+/// The [`text_settings`] ride one array AFTER the gradient pair, and only when
+/// one of them says something: a text without them packs exactly the slots it
+/// did before, an older reader ignores the trailing slot, and a session saved
+/// before it opens as it did. Session restore is binary in both apps, so before
+/// this slot a reload took a text's tracking, kerning, caps and glyph scales
+/// away. Both `Text` and `TextPath` carry all twelve settings (`text_anchor`
+/// is the twelfth). Mirrors the reference's `_TEXT_SETTINGS` and JasSwift's
+/// `textSettingsSlot`.
+fn text_settings_slot(elem: &Element) -> Option<Value> {
+    let words = match elem {
+        Element::Text(t) => text_settings!(t),
+        Element::TextPath(t) => text_settings!(t),
+        _ => return None,
+    };
+    words.iter().any(|w| !w.is_empty()).then(|| Value::Array(words.iter().map(|w| vstr(w)).collect()))
+}
+
+/// The inverse of [`text_settings_slot`]: absent or not an array is no
+/// settings, and each word is read by itself, so what is not a string says
+/// nothing.
+fn with_text_settings(elem: &mut Element, slot: Option<&Value>) {
+    let Some(Value::Array(said)) = slot else { return };
+    let words = match elem {
+        Element::Text(t) => text_settings!(t, mut),
+        Element::TextPath(t) => text_settings!(t, mut),
+        _ => return,
+    };
+    for (word, v) in words.into_iter().zip(said) {
+        if let Some(s) = v.as_str() {
+            *word = s.to_string();
+        }
+    }
 }
 
 /// What a live kind's array means (its schema version), then the paint the
@@ -758,6 +808,7 @@ fn with_gradient_slots(elem: Element, arr: &[Value], tag: i64) -> Element {
     if let Element::Live(v) = &mut out {
         with_live_slots(v, arr, gi + 2);
     }
+    with_text_settings(&mut out, arr.get(gi + 2));
     out
 }
 
@@ -2307,6 +2358,252 @@ mod tests {
         }
     }
 
+    /// One element of every kind, each field at a value of its own. The
+    /// literals name every field and end in no `..`, so a field that is added to
+    /// a struct does not compile here until it has a value, and then
+    /// [`every_field_of_every_element_comes_back`] asks for its place in the
+    /// format. Mirrors `BinaryKeepsEveryFieldTest` in jas/geometry/binary_test.py
+    /// and `everyFieldOfEveryElementComesBack` in JasSwift.
+    fn worn_elements() -> Vec<Element> {
+        use crate::document::op_log::PrimitiveOp;
+        use crate::geometry::live::*;
+        let s = |v: &str| v.to_string();
+        let turn = Transform { a: 2.0, b: 0.5, c: 0.25, d: 3.0, e: 5.0, f: 7.0 };
+        let kid = Rc::new(Element::Rect(RectElem {
+            x: 1.0, y: 2.0, width: 3.0, height: 4.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps { id: Some(s("kid")), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        }));
+        let common = CommonProps {
+            opacity: 0.5, mode: BlendMode::Multiply, transform: Some(turn), locked: true,
+            visibility: Visibility::Outline,
+            mask: Some(Box::new(Mask {
+                subtree: Box::new((*kid).clone()), clip: false, invert: true, disabled: true,
+                linked: false, unlink_transform: Some(turn),
+            })),
+            tool_origin: Some(s("blob_brush")), name: Some(s("a name")), id: Some(s("an id")),
+        };
+        let fill = Some(Fill { color: Color::Hsb { h: 120.0, s: 0.5, b: 0.75, a: 0.5 }, opacity: 0.5 });
+        let stroke = Some(Stroke {
+            color: Color::Cmyk { c: 0.5, m: 0.25, y: 0.125, k: 0.75, a: 0.5 }, width: 4.5,
+            linecap: LineCap::Round, linejoin: LineJoin::Bevel, miter_limit: 7.5,
+            align: StrokeAlign::Inside, dash_pattern: [3.0, 1.5, 0.0, 0.0, 0.0, 0.0], dash_len: 2,
+            dash_offset: 2.5, dash_align_anchors: true, start_arrow: Arrowhead::ClosedArrow,
+            end_arrow: Arrowhead::Circle, start_arrow_scale: 150.0, end_arrow_scale: 75.0,
+            arrow_align: ArrowAlign::CenterAtEnd, opacity: 0.75,
+        });
+        let (fill_gradient, stroke_gradient) = i1b_gradients();
+        let (fill_gradient, stroke_gradient) = (Some(fill_gradient), Some(stroke_gradient));
+        let width_points = vec![StrokeWidthPoint { t: 0.0, width_left: 1.0, width_right: 2.0 },
+                                StrokeWidthPoint { t: 1.0, width_left: 3.0, width_right: 4.0 }];
+        let points = vec![(0.5, 0.0), (10.0, 1.0), (2.0, 20.0)];
+        let d = vec![PathCommand::MoveTo { x: 1.0, y: 2.0 }, PathCommand::LineTo { x: 10.0, y: 20.0 }];
+        let (matrix, tspans) = (turn, vec![saturated_tspan()]);
+        vec![
+            Element::Layer(LayerElem {
+                children: vec![kid.clone()], common: common.clone(), isolated_blending: true,
+                knockout_group: true, color: Some(s("#4a90d9")),
+            }),
+            Element::Group(GroupElem {
+                children: vec![kid.clone()], common: common.clone(), isolated_blending: true,
+                knockout_group: true,
+            }),
+            Element::Line(LineElem {
+                x1: 1.0, y1: 2.0, x2: 3.0, y2: 4.0, stroke, width_points: width_points.clone(),
+                common: common.clone(), stroke_gradient: stroke_gradient.clone(),
+            }),
+            Element::Rect(RectElem {
+                x: 1.0, y: 2.0, width: 30.0, height: 40.0, rx: 5.0, ry: 6.0, fill, stroke,
+                common: common.clone(), fill_gradient: fill_gradient.clone(),
+                stroke_gradient: stroke_gradient.clone(),
+            }),
+            Element::Ellipse(EllipseElem {
+                cx: 7.0, cy: 8.0, rx: 5.0, ry: 6.0, fill, stroke, common: common.clone(),
+                fill_gradient: fill_gradient.clone(), stroke_gradient: stroke_gradient.clone(),
+            }),
+            Element::Polyline(PolylineElem {
+                points: points.clone(), fill, stroke, common: common.clone(),
+                fill_gradient: fill_gradient.clone(), stroke_gradient: stroke_gradient.clone(),
+            }),
+            Element::Polygon(PolygonElem {
+                points, fill, stroke, common: common.clone(),
+                fill_gradient: fill_gradient.clone(), stroke_gradient: stroke_gradient.clone(),
+            }),
+            Element::Path(PathElem {
+                d: d.clone(), fill, stroke, width_points, common: common.clone(),
+                fill_gradient, stroke_gradient, fill_rule: FillRule::EvenOdd,
+                stroke_brush: Some(s("basic/calligraphic_5")),
+                stroke_brush_overrides: Some(s("{\"angle\":30}")),
+            }),
+            Element::Text(TextElem {
+                x: 11.0, y: 12.0, tspans: tspans.clone(), font_family: s("Georgia"), font_size: 13.5,
+                font_weight: s("bold"), font_style: s("italic"), text_decoration: s("underline"),
+                text_transform: s("uppercase"), font_variant: s("small-caps"),
+                baseline_shift: s("super"), line_height: s("14.4pt"), letter_spacing: s("0.2em"),
+                xml_lang: s("fr"), aa_mode: s("Sharp"), rotate: s("15"),
+                horizontal_scale: s("150"), vertical_scale: s("80"), kerning: s("0.025em"),
+                text_anchor: s("middle"), width: 30.0, height: 40.0, fill, stroke,
+                common: common.clone(),
+            }),
+            Element::TextPath(TextPathElem {
+                d: d.clone(), tspans, start_offset: 9.0, font_family: s("Georgia"),
+                font_size: 13.5, font_weight: s("bold"), font_style: s("italic"),
+                text_decoration: s("underline"), text_transform: s("uppercase"),
+                font_variant: s("small-caps"), baseline_shift: s("super"),
+                line_height: s("14.4pt"), letter_spacing: s("0.2em"), xml_lang: s("fr"),
+                aa_mode: s("Sharp"), rotate: s("15"), horizontal_scale: s("150"),
+                vertical_scale: s("80"), kerning: s("0.025em"), text_anchor: s("middle"), fill, stroke,
+                common: common.clone(),
+            }),
+            Element::Live(LiveVariant::CompoundShape(CompoundShape {
+                operation: CompoundOperation::Exclude, operands: vec![kid.clone()], fill, stroke,
+                common: common.clone(),
+            })),
+            Element::Live(LiveVariant::Reference(ReferenceElem {
+                target: ElementRef(s("kid")), transform: Some(turn), fill, stroke,
+                common: common.clone(),
+            })),
+            Element::Live(LiveVariant::Recorded(RecordedElem {
+                ops: vec![PrimitiveOp {
+                    op: s("copy"), params: serde_json::json!({"dx": 1}), targets: vec![s("kid")],
+                }],
+                inputs: vec![ElementRef(s("kid"))], fill, stroke, common: common.clone(),
+            })),
+            Element::Live(LiveVariant::Generated(GeneratedElem {
+                concept_id: s("gear"), params: serde_json::json!({"turns": 3}), fill, stroke,
+                common: common.clone(),
+            })),
+            Element::Live(LiveVariant::Transformed(TransformedElem {
+                child: kid, matrix, scale_strokes: true, common,
+            })),
+        ]
+    }
+
+    /// The names and values of an element's fields, the shared ones too, as the
+    /// structs themselves say them.
+    fn fields_of(e: &Element) -> std::collections::BTreeMap<String, serde_json::Value> {
+        fn walk(at: &str, v: serde_json::Value, out: &mut std::collections::BTreeMap<String, serde_json::Value>) {
+            let serde_json::Value::Object(o) = v else { panic!("a struct: {v}") };
+            for (k, v) in o {
+                match k.as_str() {
+                    // A variant's name around its struct; the live kinds' tag.
+                    _ if k.starts_with(char::is_uppercase) => walk(at, v, out),
+                    "kind" => {}
+                    "common" => walk("common.", v, out),
+                    _ => { out.insert(format!("{at}{k}"), v); }
+                }
+            }
+        }
+        let mut out = Default::default();
+        walk("", serde_json::to_value(e).expect("an element is data"), &mut out);
+        out
+    }
+
+    #[test]
+    fn every_field_of_every_element_comes_back() {
+        let mut lost: Vec<String> = Vec::new();
+        for worn in worn_elements() {
+            let doc = if matches!(worn, Element::Layer(_)) {
+                Document { layers: vec![worn.clone()], ..doc_with(worn.clone()) }
+            } else {
+                doc_with(worn.clone())
+            };
+            let back = binary_to_document(&document_to_binary(&doc, true)).expect("decode");
+            let back = if matches!(worn, Element::Layer(_)) { back.layers[0].clone() } else { first_child(&back) };
+            let (was, is) = (fields_of(&worn), fields_of(&back));
+            lost.extend(was.iter().filter(|(k, v)| is.get(*k) != Some(*v)).map(|(k, _)| format!("{}.{k}", element_tag_label(&worn))));
+            // What a field-by-field reading could miss.
+            assert!(was != is || back == worn, "{worn:?} came back as {back:?}");
+        }
+        assert_eq!(lost, Vec::<String>::new(), "a saved session loses these");
+    }
+
+    /// The question above has no answer where a value asked with IS the default.
+    #[test]
+    fn the_values_asked_with_are_no_defaults() {
+        let label = |e: &Element| match e {
+            Element::Live(v) => format!("{:?}", std::mem::discriminant(v)),
+            _ => element_tag_label(e).to_string(),
+        };
+        let mut plain = every_tag_elements(&CommonProps::default());
+        plain.push(Element::Layer(LayerElem::default()));
+        let mut kinds = std::collections::BTreeSet::new();
+        let mut defaults: Vec<String> = Vec::new();
+        for worn in worn_elements() {
+            let was = fields_of(plain.iter().find(|p| label(p) == label(&worn)).expect("a plain one"));
+            defaults.extend(fields_of(&worn).iter().filter(|(k, v)| was.get(*k) == Some(*v))
+                .map(|(k, _)| format!("{}.{k}", element_tag_label(&worn))));
+            kinds.insert(label(&worn));
+        }
+        let all: std::collections::BTreeSet<String> = plain.iter().map(label).collect();
+        assert_eq!(kinds, all, "a kind that nobody asks");
+        assert_eq!(defaults, Vec::<String>::new(), "these are asked with their defaults");
+    }
+
+    /// The two kinds that have the settings slot, each saying `letter_spacing`
+    /// and `kerning` alone.
+    fn spaced_texts() -> Vec<Element> {
+        let mut out: Vec<Element> = every_tag_elements(&CommonProps::default()).into_iter()
+            .filter(|e| matches!(e, Element::Text(_) | Element::TextPath(_))).collect();
+        for e in &mut out { set_spacing(e, "0.2em", "0.1em"); }
+        assert_eq!(out.len(), 2);
+        out
+    }
+
+    fn set_spacing(e: &mut Element, tracking: &str, kern: &str) {
+        let (l, k) = match e {
+            Element::Text(t) => (&mut t.letter_spacing, &mut t.kerning),
+            Element::TextPath(t) => (&mut t.letter_spacing, &mut t.kerning),
+            other => panic!("a text: {other:?}"),
+        };
+        (*l, *k) = (tracking.to_string(), kern.to_string());
+    }
+
+    #[test]
+    fn text_settings_have_a_slot_only_when_one_says_something() {
+        for (spaced, plain_len) in spaced_texts().into_iter().zip([25, 23]) {
+            assert_eq!(packed_element_slot_count(&spaced), plain_len + 1);
+            let mut plain = spaced;
+            set_spacing(&mut plain, "", "");
+            assert_eq!(packed_element_slot_count(&plain), plain_len);
+        }
+    }
+
+    #[test]
+    fn text_settings_that_are_no_words_read_as_none() {
+        for spaced in spaced_texts() {
+            let Value::Array(arr) = pack_element(&spaced) else { panic!("an array") };
+            let (said, rest) = arr.split_last().unwrap();
+            let Value::Array(words) = said else { panic!("the settings: {said:?}") };
+            let read = |slot: Option<Value>| {
+                let mut a = rest.to_vec();
+                a.extend(slot);
+                unpack_element(&Value::Array(a)).expect("tolerant")
+            };
+            let with = |tracking: &str, kern: &str| {
+                let mut e = spaced.clone();
+                set_spacing(&mut e, tracking, kern);
+                e
+            };
+            // A session saved before the slot opens as it did.
+            assert_eq!(read(None), with("", ""));
+            for bad in [Value::Nil, Value::from(5), Value::from("0.2em"), Value::Array(vec![]),
+                        Value::Array(vec![Value::Nil; 12]), Value::Array(vec![Value::from(1); 12]),
+                        Value::Map(vec![(Value::from("a"), Value::from(1))])] {
+                assert_eq!(read(Some(bad.clone())), with("", ""), "{bad:?}");
+            }
+            // Each is read by itself: a short array, or one bad word in it.
+            assert_eq!(read(Some(Value::Array(words[..5].to_vec()))), with("0.2em", ""));
+            let mut one_bad = words.clone();
+            one_bad[4] = Value::from(7);
+            assert_eq!(read(Some(Value::Array(one_bad))), with("", "0.1em"));
+            // A longer one, from a later release, gives what this one knows.
+            let mut longer = words.clone();
+            longer.extend([Value::from("more"), Value::from("x")]);
+            assert_eq!(read(Some(Value::Array(longer))), spaced);
+        }
+    }
+
     /// A blob written BEFORE the extension existed has only the tag's base
     /// arity, and must still load -- the same tolerant-read contract the
     /// fill_rule slot earned, applied to five more slots at once.
@@ -2415,8 +2712,26 @@ mod tests {
     /// ports drifting apart at this payload again in the other direction.
     #[test]
     fn binary_round_trips_a_saturated_tspan() {
-        use crate::geometry::tspan::Tspan;
-        let before = Tspan {
+        let before = saturated_tspan();
+        let mut text = TextElem::from_string(
+            1.0, 2.0, "hi", "Arial", 12.0, "normal", "normal", "none", 0.0, 0.0,
+            None, None, CommonProps::default());
+        text.tspans = vec![before.clone()];
+        let doc = doc_with(Element::Text(text));
+        let back = binary_to_document(&document_to_binary(&doc, true)).expect("decode");
+        let t = match first_child(&back) {
+            Element::Text(t) => t,
+            other => panic!("expected Text, got {other:?}"),
+        };
+        assert_eq!(t.tspans.len(), 1);
+        assert_eq!(t.tspans[0], before, "binary dropped at least one tspan field");
+        // Geometry, so a whole-struct comparison is not the only statement.
+        assert_eq!(t.x, 1.0);
+        assert_eq!(t.y, 2.0);
+    }
+
+    fn saturated_tspan() -> crate::geometry::tspan::Tspan {
+        crate::geometry::tspan::Tspan {
             id: 7,
             content: "hi".to_string(),
             baseline_shift: Some(1.5), dx: Some(2.5),
@@ -2475,22 +2790,7 @@ mod tests {
             text_transform: Some("uppercase".to_string()),
             transform: Some(Transform { a: 2.0, b: 0.0, c: 0.0, d: 3.0, e: 5.0, f: 7.0 }),
             xml_lang: Some("fr".to_string()),
-        };
-        let mut text = TextElem::from_string(
-            1.0, 2.0, "hi", "Arial", 12.0, "normal", "normal", "none", 0.0, 0.0,
-            None, None, CommonProps::default());
-        text.tspans = vec![before.clone()];
-        let doc = doc_with(Element::Text(text));
-        let back = binary_to_document(&document_to_binary(&doc, true)).expect("decode");
-        let t = match first_child(&back) {
-            Element::Text(t) => t,
-            other => panic!("expected Text, got {other:?}"),
-        };
-        assert_eq!(t.tspans.len(), 1);
-        assert_eq!(t.tspans[0], before, "binary dropped at least one tspan field");
-        // Geometry, so a whole-struct comparison is not the only statement.
-        assert_eq!(t.x, 1.0);
-        assert_eq!(t.y, 2.0);
+        }
     }
 
     #[test]

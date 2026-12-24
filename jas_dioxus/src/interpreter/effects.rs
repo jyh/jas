@@ -166,6 +166,16 @@ pub trait EffectHost {
     /// engine's lent layout), so the batch acts once. The default holds none.
     fn rewind(&mut self) {}
 
+    /// A person's event is about to run its batch on `store` beside `model`
+    /// (the pre-flight's copies, then the real ones). A host whose panel SHOWS
+    /// values that the store does not hold puts them there, for the batch's
+    /// expressions read the panel from the store. The default does nothing.
+    fn batch_starts(&mut self, _store: &mut StateStore, _model: &Model) {}
+
+    /// That batch has run: take back what [`EffectHost::batch_starts`] lent it
+    /// and no write made its own. The default does nothing.
+    fn batch_ends(&mut self, _store: &mut StateStore) {}
+
     /// Run one verb of the layout-op runtime, from a `layout: {op, ...}`
     /// effect whose fields the runner has already evaluated (`op` literal,
     /// every other string an expression). `Some(None)`: the host ran it.

@@ -581,6 +581,11 @@ class StateStore:
         self._state[key] = value
         self._notify(key, value)
 
+    def adopt(self, values: dict) -> None:
+        """Write globals and tell no subscriber: values that a write already
+        being told of brought with it, so telling would run it again."""
+        self._state.update(values)
+
     def get_all(self) -> dict:
         return dict(self._state)
 

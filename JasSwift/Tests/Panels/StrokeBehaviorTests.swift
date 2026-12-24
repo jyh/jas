@@ -316,7 +316,8 @@ private func syncModel(_ stroke: Stroke) -> Model {
 
 // MARK: - Dashed-Line checkbox toggles both ways (DASHFIX)
 
-/// The Dashed-Line checkbox fires the canonical paired toggle:
+/// The Dashed-Line checkbox fired a paired toggle (one `let` for both writes
+/// since row 766; other widgets still pair theirs):
 ///   set_panel_state { dashed:       "not panel.dashed" }   (panel scope)
 ///   set            { stroke_dashed: "not state.stroke_dashed" } (global)
 /// `set_panel_state` toggles the PANEL scope (the checkbox's `checked`

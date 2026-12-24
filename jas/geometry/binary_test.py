@@ -1,5 +1,6 @@
 """Tests for binary document serialization (MessagePack + deflate)."""
 
+import dataclasses
 import os
 import struct
 
@@ -363,6 +364,210 @@ class BinaryCompressionTest(absltest.TestCase):
         doc2 = binary_to_document(data)
         actual = document_to_test_json(doc2)
         self.assertEqual(actual, expected)
+
+
+class BinaryKeepsEveryFieldTest(absltest.TestCase):
+    """A saved session gives every element back as it was: both apps keep
+    their open documents in this format, so a field with no place in it is a
+    setting that a reload takes away (row 778: tracking, caps, kerning and
+    nine more settings of a text).
+
+    The kinds are the subclasses of `Element` and the fields are the
+    dataclass's own, so a new kind or a new field is asked for here by itself.
+    Mirrors `every_field_of_every_element_comes_back` in jas_dioxus and
+    `everyFieldOfEveryElementComesBack` in JasSwift."""
+
+    @staticmethod
+    def _kinds():
+        import inspect
+        from geometry.element import Element
+        out, todo = [], [Element]
+        while todo:
+            for c in todo.pop().__subclasses__():
+                todo.append(c)
+                if not inspect.isabstract(c) and c.__module__ == "geometry.element":
+                    out.append(c)
+        # Read and no longer written: the model has one round kind.
+        out.remove(Circle)
+        return sorted(out, key=lambda c: c.__name__)
+
+    @staticmethod
+    def _worn():
+        """A value for every field, never the field's default. A key of
+        `Kind.field` is for that kind alone."""
+        from document.op_log import PrimitiveOp
+        from geometry.element import (
+            ArrowAlign, Arrowhead, BlendMode, CompoundOperation, FillRule,
+            Gradient, GradientMethod, GradientNode, GradientStop,
+            GradientType, Mask, SpreadMethod, StrokeAlign, StrokeSubMode,
+            StrokeWidthPoint)
+        from geometry.tspan import Tspan
+        turn = Transform(2.0, 0.5, 0.25, 3.0, 5.0, 7.0)
+        red = Fill(HsbColor(120.0, 0.5, 0.75, 0.5), 0.5)
+        line = Stroke(
+            CmykColor(0.5, 0.25, 0.125, 0.75, 0.5), width=4.5,
+            linecap=LineCap.ROUND, linejoin=LineJoin.BEVEL, opacity=0.75,
+            miter_limit=7.5, align=StrokeAlign.INSIDE, dash_pattern=(3.0, 1.5),
+            dash_align_anchors=True, start_arrow=Arrowhead.CLOSED_ARROW,
+            end_arrow=Arrowhead.CIRCLE, start_arrow_scale=150.0,
+            end_arrow_scale=75.0, arrow_align=ArrowAlign.CENTER_AT_END,
+            dash_offset=2.5)
+        ramp = Gradient(
+            type=GradientType.RADIAL, angle=45.0, aspect_ratio=200.0,
+            method=GradientMethod.SMOOTH, dither=True,
+            stroke_sub_mode=StrokeSubMode.ALONG,
+            stops=(GradientStop("#ff0000", 0.0, 50.0, 25.0),
+                   GradientStop("#0000ff", 100.0, 75.0, 30.0)),
+            nodes=(GradientNode(1.0, 2.0, "#00ff00", 50.0, 10.0),),
+            radius=50.0, center_x=0.25, center_y=0.75, focus_x=0.125,
+            focus_y=0.375, spread_method=SpreadMethod.REFLECT)
+        words = {}
+        for f in dataclasses.fields(Tspan):
+            kind = str(f.type)
+            words[f.name] = (
+                True if "bool" in kind else 1.5 if "float" in kind
+                else f"a {f.name}")
+        words |= dict(id=3, content="hi", fill=red, stroke=line, transform=turn,
+                      text_decoration=("underline",))
+        path = (MoveTo(0.0, 0.0), LineToCmd(10.0, 10.0), ClosePath())
+        kid = Rect(x=1.0, y=2.0, width=3.0, height=4.0, id="kid")
+        worn = dict(
+            # what every kind wears
+            id="an id", name="a name", opacity=0.5, transform=turn, locked=True,
+            visibility=Visibility.OUTLINE, blend_mode=BlendMode.MULTIPLY,
+            mask=Mask(subtree=kid, clip=False, invert=True, disabled=True,
+                      linked=False, unlink_transform=turn),
+            fill=red, stroke=line, fill_gradient=ramp, stroke_gradient=ramp,
+            width_points=(StrokeWidthPoint(0.0, 1.0, 2.0),
+                          StrokeWidthPoint(1.0, 3.0, 4.0)),
+            # the shapes
+            x=1.0, y=2.0, width=30.0, height=40.0, rx=5.0, ry=6.0, cx=7.0,
+            cy=8.0, x1=1.0, y1=2.0, x2=3.0, y2=4.0, d=path,
+            points=((0.0, 0.0), (1.0, 1.0), (2.0, 0.0)),
+            fill_rule=FillRule.EVENODD, tool_origin="blob_brush",
+            stroke_brush="basic/calligraphic_5",
+            stroke_brush_overrides='{"angle":30}',
+            # the containers
+            children=(kid,), isolated_blending=True, knockout_group=True,
+            color="#4a90d9",
+            # a text
+            content="hi", tspans=(Tspan(**words),), start_offset=9.0,
+            font_family="Arial", font_size=12.0, font_weight="bold",
+            font_style="italic", text_decoration="underline",
+            text_transform="uppercase", font_variant="small-caps",
+            baseline_shift="super", line_height="14.4pt",
+            letter_spacing="0.2em", xml_lang="fr", aa_mode="Sharp",
+            rotate="15", horizontal_scale="150", vertical_scale="80",
+            kerning="0.025em", text_anchor="middle",
+            # the live kinds
+            operation=CompoundOperation.EXCLUDE, operands=(kid,),
+            target="kid", instance_transform=turn, inputs=("kid",),
+            ops=(PrimitiveOp(op="copy", params={"dx": 1}, targets=["kid"]),),
+            concept_id="spiral", params={"turns": 3}, child=kid, matrix=turn,
+            scale_strokes=True)
+        return worn
+
+    def _unworn(self, value, at):
+        """The fields of `value`, and of what it holds, that say no more than
+        their default: a loss of one of them could not be seen."""
+        if isinstance(value, (tuple, list)):
+            return [u for i, v in enumerate(value) for u in self._unworn(v, f"{at}[{i}]")]
+        if not dataclasses.is_dataclass(value) or value == self._worn()["child"]:
+            return []
+        out = []
+        for f in dataclasses.fields(value):
+            v = getattr(value, f.name)
+            default = f.default if f.default is not dataclasses.MISSING else (
+                f.default_factory() if f.default_factory is not dataclasses.MISSING
+                else dataclasses.MISSING)
+            here = f"{at}.{f.name}"
+            out += [here] if default is not dataclasses.MISSING and v == default else self._unworn(v, here)
+        return out
+
+    def _element(self, kind):
+        worn = self._worn()
+        names = [f.name for f in dataclasses.fields(kind) if f.init]
+        missing = [n for n in names if f"{kind.__name__}.{n}" not in worn and n not in worn]
+        self.assertEqual(missing, [], f"{kind.__name__} has fields that this test gives no value: "
+                                      "say one in _worn, and give each a place in the format")
+        return kind(**{n: worn.get(f"{kind.__name__}.{n}", worn.get(n)) for n in names})
+
+    def test_every_kind_is_asked(self):
+        self.assertEqual([k.__name__ for k in self._kinds()], [
+            "CompoundShape", "Ellipse", "GeneratedElem", "Group", "Layer",
+            "Line", "Path", "Polygon", "Polyline", "RecordedElem", "Rect",
+            "ReferenceElem", "Text", "TextPath", "TransformedElem"])
+
+    def test_the_values_asked_with_are_no_defaults(self):
+        for kind in self._kinds():
+            self.assertEqual(self._unworn(self._element(kind), kind.__name__), [])
+        # The question has an answer when a value IS the default.
+        plain = dataclasses.replace(self._element(Text), kerning="")
+        self.assertEqual(self._unworn(plain, "Text"), ["Text.kerning"])
+
+    def test_every_field_of_every_element_comes_back(self):
+        lost = []
+        for kind in self._kinds():
+            worn = self._element(kind)
+            top = worn if kind is Layer else Layer(children=(worn,))
+            try:
+                back = binary_to_document(document_to_binary(Document(layers=(top,)))).layers[0]
+            except (TypeError, ValueError) as e:
+                lost.append(f"{kind.__name__}: {e}")
+                continue
+            back = back if kind is Layer else back.children[0]
+            self.assertIs(type(back), kind)
+            lost += [f"{kind.__name__}.{f.name}: {getattr(back, f.name)!r}"
+                     for f in dataclasses.fields(kind)
+                     if getattr(back, f.name) != getattr(worn, f.name)]
+        self.assertEqual(lost, [])
+
+
+class BinaryTextSettingsTest(absltest.TestCase):
+    """The slot of a text's settings: after the gradient pair, only when one
+    of them says something. Twin of `text_settings_*` in jas_dioxus's
+    binary.rs and `textSettings*` in JasSwift."""
+
+    def _texts(self, **kw):
+        return (Text(x=1, y=2, content="hi", **kw),
+                TextPath(d=(MoveTo(0, 0), LineToCmd(1, 1)), content="hi", **kw))
+
+    def test_a_text_without_settings_has_no_slot_for_them(self):
+        from geometry.binary import _pack_element
+        self.assertEqual([len(_pack_element(e)) for e in self._texts()], [25, 23])
+        self.assertEqual([len(_pack_element(e)) for e in self._texts(kerning="0.1em")], [26, 24])
+        self.assertEqual([len(_pack_element(e)) for e in self._texts(text_anchor="middle")], [26, 24])
+
+    def test_a_session_saved_before_the_slot_opens_as_it_did(self):
+        # What the last release wrote: the same array without its last slot.
+        from geometry.binary import _pack_element, _unpack_element
+        from geometry.element import BlendMode
+        for worn in self._texts(letter_spacing="0.2em", blend_mode=BlendMode.HUE):
+            back = _unpack_element(_pack_element(worn)[:-1])
+            self.assertEqual(back, dataclasses.replace(worn, letter_spacing=""))
+
+    def test_settings_that_are_no_words_read_as_none(self):
+        from geometry.binary import _pack_element, _unpack_element
+        for worn in self._texts(letter_spacing="0.2em", kerning="0.1em"):
+            plain = dataclasses.replace(worn, letter_spacing="", kerning="")
+            arr = _pack_element(worn)
+            for bad in (None, 5, "0.2em", [], [None] * 12, [1] * 12, {"a": 1}):
+                self.assertEqual(_unpack_element(arr[:-1] + [bad]), plain, bad)
+            # Each is read by itself: a short array, or one bad word in it.
+            self.assertEqual(_unpack_element(arr[:-1] + [arr[-1][:5]]),
+                             dataclasses.replace(worn, kerning=""))
+            self.assertEqual(_unpack_element(arr[:-1] + [arr[-1][:4] + [7] + arr[-1][5:]]),
+                             dataclasses.replace(worn, letter_spacing=""))
+            # A longer one, from a later release, gives what this one knows.
+            self.assertEqual(_unpack_element(arr[:-1] + [arr[-1] + ["more", "x"]]), worn)
+
+    def test_a_transformed_element_without_a_matrix_is_refused(self):
+        from geometry.binary import _pack_element, _unpack_element
+        from geometry.element import TransformedElem
+        arr = _pack_element(TransformedElem(child=Rect(x=0, y=0, width=1, height=1)))
+        for bad in ([None, True], [[1.0, 0.0, 0.0, 1.0, 0.0, 0.0], None]):
+            with self.assertRaises(ValueError):
+                _unpack_element(arr[:9] + [bad] + arr[10:])
 
 
 class BinaryCommonExtensionTest(absltest.TestCase):

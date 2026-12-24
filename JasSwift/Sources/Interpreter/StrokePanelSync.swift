@@ -9,7 +9,8 @@
 ///
 /// Display-only — the override is merged into the panel's render scope
 /// (DockPanelView.buildPanelCtx), never written to the selection, so it
-/// cannot clobber other stroke props. Always returns a `weight`, so a
+/// cannot clobber other stroke props. The dash family alone is also what an
+/// edit starts from (``StrokePanelDashes``). Always returns a `weight`, so a
 /// deselect shows the default rather than a stale selection value.
 
 import Foundation
@@ -18,13 +19,18 @@ private func capName(_ c: LineCap) -> String {
     switch c { case .butt: return "butt"; case .round: return "round"; case .square: return "square" }
 }
 
+private func alignName(_ a: StrokeAlign) -> String {
+    switch a { case .center: return "center"; case .inside: return "inside"; case .outside: return "outside" }
+}
+
 private func joinName(_ j: LineJoin) -> String {
     switch j { case .miter: return "miter"; case .round: return "round"; case .bevel: return "bevel" }
 }
 
 /// Live `state.stroke_*` values the Stroke panel's paired toggles read in
-/// their `set: { stroke_X: "not state.stroke_X" }` effects — the Dashed-Line
-/// checkbox, the Link-scales button, and the Flip-profile button. The dock's
+/// their `set: { stroke_X: "not state.stroke_X" }` effects — the Link-scales
+/// button and the Flip-profile button, and the Dashed-Line checkbox until row
+/// 766 gave its two writes one answer. The dock's
 /// panel eval-context (DockPanelView.buildPanelCtx) otherwise seeds `state`
 /// from the STATIC workspace defaults, which then shadow the live store globals
 /// inside StateStore.evalContext. Without this overlay `not state.stroke_dashed`
@@ -201,6 +207,98 @@ public func strokePanelNumber(_ store: StateStore, _ field: String) -> Double? {
     jsonNumber(strokePanelField(store, field))
 }
 
+/// The Stroke panel's dash family as one value: the box, the anchors and the
+/// six lengths in the order of the pattern, a blank one nil. A dash edit writes
+/// the WHOLE pattern, so it starts from these as the panel SHOWS them beside
+/// the selection (transcripts/STROKE.md, "The display side has its own rule").
+/// The corpus is `test_fixtures/stroke_apply/panel_display.json`. Mirrors Rust
+/// `StrokePanelState::shown` (`interpreter/stroke_host.rs`).
+struct StrokePanelDashes {
+    static let lengthKeys = ["dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3"]
+
+    var dashed: Bool
+    var alignAnchors: Bool
+    /// The first pair is never blank.
+    var lengths: [Double?]
+
+    /// The panel's own.
+    init(_ store: StateStore) {
+        dashed = jsonBool(strokePanelField(store, "dashed")) ?? false
+        alignAnchors = jsonBool(strokePanelField(store, "dash_align_anchors")) ?? false
+        lengths = Self.lengthKeys.map { strokePanelNumber(store, $0) }
+        for i in 0..<2 where lengths[i] == nil { lengths[i] = 12.0 }
+    }
+
+    /// The pattern these lengths paint once the box is ticked. A blank pair
+    /// ends it, as the reference's loop breaks (`stroke_law.py`,
+    /// `_panel_dash`): pair 3 counts only after a whole pair 2.
+    var painted: [Double] {
+        var pattern: [Double] = []
+        for i in stride(from: 0, to: lengths.count, by: 2) {
+            guard let dash = lengths[i], let gap = lengths[i + 1] else { break }
+            pattern += [dash, gap]
+        }
+        return pattern
+    }
+
+    /// These beside the selection of `doc`: its stroke's, and their own with no
+    /// stroke selected. A text of two strokes gives what its ranges share.
+    func shown(_ doc: Document) -> StrokePanelDashes {
+        if selectionPanelStrokes(doc).rangesDiffer {
+            return sharing(selectionStrokePanelSummary(doc))
+        }
+        return selectionStrokeForPanel(doc).map(showing) ?? self
+    }
+
+    /// These beside a text whose ranges share `ps`. A box or an anchors button
+    /// that is blank for them starts an edit as an unpressed one does, and with
+    /// two patterns the panel's own lengths stand.
+    func sharing(_ ps: StrokePanelSummary) -> StrokePanelDashes {
+        with(dashed: ps.dashed == true, alignAnchors: ps.dashAlignAnchors == true, given: ps.dashPattern ?? [])
+    }
+
+    /// These beside the stroke `s`.
+    func showing(_ s: Stroke) -> StrokePanelDashes {
+        with(dashed: !s.dashPattern.isEmpty, alignAnchors: s.dashAlignAnchors, given: s.dashPattern)
+    }
+
+    /// Without a pattern the lengths stay the panel's own, which are what
+    /// ticking the box gives. An odd pattern goes round twice, as it is
+    /// painted, and a length behind the pattern is blank, but for what is typed
+    /// and not painted yet: while the panel's own painted lengths ARE this
+    /// pattern, its others stay shown.
+    private func with(dashed: Bool, alignAnchors: Bool, given: [Double]) -> StrokePanelDashes {
+        var out = self
+        out.dashed = dashed
+        out.alignAnchors = alignAnchors
+        guard !given.isEmpty else { return out }
+        let round = given.count % 2 == 1 ? given + given : given
+        let pattern = Array(round.prefix(lengths.count))
+        let typed = painted == pattern ? lengths : lengths.map { _ in nil }
+        out.lengths = pattern + typed[pattern.count...]
+        return out
+    }
+
+    /// The panel's fields, a blank length as null.
+    var fields: [String: Any] {
+        var out: [String: Any] = ["dashed": dashed, "dash_align_anchors": alignAnchors]
+        for (key, length) in zip(Self.lengthKeys, lengths) { out[key] = length ?? NSNull() }
+        return out
+    }
+
+    /// A dash field of the panel was edited: the fields as shown are the
+    /// panel's own from here on, and in their globals too, for a blank one
+    /// would be filled from there (``strokePanelField(_:_:)``). `edited` is
+    /// the PANEL's key; a write to the global alone leaves both as they are.
+    static func becomeOwn(_ store: StateStore, edited: String) {
+        guard edited == strokeFieldName(edited), StrokeEditGroup.fromField(edited) == .dash else { return }
+        store.keepLent("stroke_panel_content")
+        for key in lengthKeys + ["dashed", "dash_align_anchors"] {
+            store.set(strokePanelGlobalKey(key), store.getPanel("stroke_panel_content", key))
+        }
+    }
+}
+
 /// Overwrite `base`'s `group` attributes from the Stroke panel state,
 /// leaving every other attribute of `base` untouched. `committedWidth` is
 /// the weight input's committed value and is read only for `.width`.
@@ -245,22 +343,9 @@ public func strokeWithGroup(
         default: align = .center
         }
     case .dash:
-        let dashed = jsonBool(strokePanelField(store, "dashed")) ?? false
-        var pattern: [Double] = []
-        if dashed {
-            pattern = [strokePanelNumber(store, "dash_1") ?? 12.0,
-                       strokePanelNumber(store, "gap_1") ?? 12.0]
-            // A blank pair ends the pattern, as the reference's loop breaks
-            // (`stroke_law.py`, `_panel_dash`): pair 3 counts only after a
-            // whole pair 2.
-            for (dk, gk) in [("dash_2", "gap_2"), ("dash_3", "gap_3")] {
-                guard let d = strokePanelNumber(store, dk),
-                      let g = strokePanelNumber(store, gk) else { break }
-                pattern.append(contentsOf: [d, g])
-            }
-        }
-        dashPattern = pattern
-        dashAlignAnchors = jsonBool(strokePanelField(store, "dash_align_anchors")) ?? false
+        let dashes = StrokePanelDashes(store)
+        dashPattern = dashes.dashed ? dashes.painted : []
+        dashAlignAnchors = dashes.alignAnchors
     case .startArrow:
         startArrow = Arrowhead(
             fromString: strokePanelField(store, "start_arrowhead") as? String ?? "none")
@@ -290,32 +375,35 @@ public func strokeWithGroup(
 
 public func strokePanelLiveOverrides(model: Model) -> [String: Any] {
     let doc = model.document
-    let (_, hasText) = selectionEffectiveStrokes(doc)
-    if hasText, case .mixed = selectionStrokeSummary(doc) {
+    if selectionPanelStrokes(doc).rangesDiffer {
         let ps = selectionStrokePanelSummary(doc)
-        let out: [String: Any] = [
+        var out: [String: Any] = [
             "weight": ps.width ?? NSNull(),
             "cap": ps.linecap.map(capName) ?? "",
             "join": ps.linejoin.map(joinName) ?? "",
             "miter_limit": ps.miterLimit ?? NSNull(),
-            "align_stroke": ps.align.map { a -> String in
-                switch a {
-                case .center: return "center"
-                case .inside: return "inside"
-                case .outside: return "outside"
-                }
-            } ?? "",
-            "dashed": ps.dashed ?? NSNull(),
+            "align_stroke": ps.align.map(alignName) ?? "",
             "start_arrowhead": ps.startArrow?.name ?? "",
             "end_arrowhead": ps.endArrow?.name ?? "",
             "start_arrowhead_scale": ps.startArrowScale ?? NSNull(),
             "end_arrowhead_scale": ps.endArrowScale ?? NSNull(),
             "arrow_align": ps.arrowAlign.map { $0 == .centerAtEnd ? "center_at_end" : "tip_at_end" } ?? "",
         ]
+        out.merge(StrokePanelDashes(model.stateStore).sharing(ps).fields) { $1 }
+        out["dashed"] = ps.dashed ?? NSNull()
+        out["dash_align_anchors"] = ps.dashAlignAnchors ?? NSNull()
         return out
     }
-    let s = selectionStrokeForPanel(doc) ?? model.defaultStroke
+    let selected = selectionStrokeForPanel(doc)
+    let s = selected ?? model.defaultStroke
     var out: [String: Any] = ["weight": s?.width ?? 1.0]
+    // The miter limit, the alignment and the dash family are the SELECTED
+    // stroke's; with none they are the panel's own, not the default stroke's.
+    if let selected {
+        out["miter_limit"] = selected.miterLimit
+        out["align_stroke"] = alignName(selected.align)
+        out.merge(StrokePanelDashes(model.stateStore).showing(selected).fields) { $1 }
+    }
     // Also mirror the selection's cap / join (matches the Rust dock), so
     // those widgets reflect the selection. Display-only.
     if let s = s {

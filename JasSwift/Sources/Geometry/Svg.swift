@@ -257,6 +257,30 @@ func strokeProfileAttrs(_ widthPoints: [StrokeWidthPoint],
     return s
 }
 
+/// The `#id` of a saved link, such that ``linkFragmentId(_:)`` (and a browser)
+/// reads the id back: a `%` before two hex digits would be decoded, and a space
+/// at the end would be trimmed. Every other id is written as it is. It goes by
+/// bytes, for a `%` with a combining mark after it is one letter to Swift.
+/// Mirrors Rust's `link_to`.
+func linkTo(_ target: String) -> String {
+    let id = Array(target.utf8)
+    func isHex(_ i: Int) -> Bool {
+        guard i < id.count else { return false }
+        return (48...57).contains(id[i]) || (65...70).contains(id[i]) || (97...102).contains(id[i])
+    }
+    var link: [UInt8] = []
+    for (i, b) in id.enumerated() {
+        link.append(b)
+        if b == 0x25, isHex(i + 1), isHex(i + 2) { link += Array("25".utf8) }
+    }
+    // XML reads a tab or a line end in an id as a space.
+    if let last = link.last, [0x20, 0x09, 0x0A, 0x0D].contains(last) {
+        link.removeLast()
+        link += Array("%20".utf8)
+    }
+    return "#" + escapeXml(String(decoding: link, as: UTF8.self))
+}
+
 func escapeXml(_ s: String) -> String {
     s.replacingOccurrences(of: "&", with: "&amp;")
      .replacingOccurrences(of: "<", with: "&lt;")
@@ -882,11 +906,7 @@ let stdGradientInherited = [
 /// target ends the walk. Mirrors Rust's `resolve_std_gradient_hrefs`.
 func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     func hrefOf(_ d: StdGradientDef) -> String? {
-        (d.attrs["href"] ?? d.attrs["xlink:href"]).map {
-            var s = trimSvgWs($0)
-            while s.hasPrefix("#") { s.removeFirst() }
-            return s
-        }
+        (d.attrs["href"] ?? d.attrs["xlink:href"]).flatMap(linkFragmentId)
     }
     var resolved: [String: StdGradientDef] = [:]
     for (id, own) in found {
@@ -974,12 +994,60 @@ func splitPaintUrl(_ v: String) -> (head: String, rawUrl: String, rest: String)?
     return (text(t[..<end]), trimSvgWs(text(out[...])), trimSvgWs(text(t[end...])))
 }
 
+/// Decode a same-document SVG/CSS link URL (`#id`) to its target element id.
+///
+/// Mirrors WHATWG URL fragment parsing + Blink's `DecodeURLEscapeSequences`
+/// (Row 768): ASCII tabs and newlines (`\t`, `\n`, `\r`) are stripped from the
+/// URL, leading/trailing SVG whitespace is trimmed, one leading `#` is removed,
+/// valid `%XX` hex escapes are percent-decoded on UTF-8 bytes (broken `%`
+/// sequences stay literal), and the byte buffer is decoded as strict UTF-8 with
+/// ISO-8859-1 fallback. Returns `nil` when there is no leading `#` or the
+/// fragment is empty. Operates purely on UTF-8 bytes (never Swift graphemes).
+internal func linkFragmentId(_ raw: String) -> String? {
+    var cleaned: [UInt8] = []
+    cleaned.reserveCapacity(raw.utf8.count)
+    for b in raw.utf8 where b != 0x09 && b != 0x0A && b != 0x0D {
+        cleaned.append(b)
+    }
+    var lo = 0
+    var hi = cleaned.count
+    while lo < hi && (cleaned[lo] == 0x20 || cleaned[lo] == 0x0C) { lo += 1 }
+    while hi > lo && (cleaned[hi - 1] == 0x20 || cleaned[hi - 1] == 0x0C) { hi -= 1 }
+    guard hi - lo >= 2, cleaned[lo] == 0x23 else { return nil } // '#'
+    func hexVal(_ b: UInt8) -> UInt8? {
+        if b >= 48 && b <= 57 { return b - 48 }
+        if b >= 65 && b <= 70 { return b - 55 }
+        if b >= 97 && b <= 102 { return b - 87 }
+        return nil
+    }
+    var out: [UInt8] = []
+    out.reserveCapacity(hi - lo - 1)
+    var i = lo + 1
+    while i < hi {
+        if cleaned[i] == 0x25, i + 2 < hi,
+           let h1 = hexVal(cleaned[i + 1]), let h2 = hexVal(cleaned[i + 2]) {
+            out.append((h1 << 4) | h2)
+            i += 3
+            continue
+        }
+        out.append(cleaned[i])
+        i += 1
+    }
+    // Not `String(bytes:encoding:)`, which drops a byte order mark at the start.
+    let decoded = String(decoding: out, as: UTF8.self)
+    if decoded.utf8.elementsEqual(out) { return decoded }
+    var scalars = String.UnicodeScalarView()
+    scalars.reserveCapacity(out.count)
+    for b in out {
+        scalars.append(Unicode.Scalar(b))
+    }
+    return String(scalars)
+}
+
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
 private func paintUrlId(_ v: String) -> String? {
     guard let sp = splitPaintUrl(v) else { return nil }
-    let bytes = Array(sp.rawUrl.utf8)
-    guard bytes.first == UInt8(ascii: "#") else { return nil }
-    return String(decoding: bytes.dropFirst(), as: UTF8.self)
+    return linkFragmentId(sp.rawUrl)
 }
 
 /// What follows `url(#id)` in a paint value: SVG's fallback paint.
@@ -1875,7 +1943,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             // byte-identical.
             let common = "\(opacityAttr(r.opacity))\(transformAttr(r.transform))\(idLockAttrs(r.id, locked: r.locked))\(nameAttr(r.name))"
             return paintedCopySvg(r, common: common, indent: indent)
-                ?? "\(indent)<use href=\"#\(escapeXml(r.target.id))\"\(common)\(instanceTransformAttr(r.instanceTransform))/>"
+                ?? "\(indent)<use href=\"\(linkTo(r.target.id))\"\(common)\(instanceTransformAttr(r.instanceTransform))/>"
         case .recorded(let rec):
             return recordedSvg(rec, common: "\(opacityAttr(rec.opacity))\(transformAttr(rec.transform))\(idLockAttrs(rec.id, locked: rec.locked))\(nameAttr(rec.name))", indent: indent)
         case .generated(let gen):
@@ -4591,7 +4659,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
         // element above; href (minus the leading '#') is the target.
         let href = elem.attribute(forName: "href")?.stringValue
                 ?? elem.attribute(forName: "xlink:href")?.stringValue ?? ""
-        let target = href.hasPrefix("#") ? String(href.dropFirst()) : href
+        let target = linkFragmentId(href) ?? ""
         // Symbols P4: the instance `transform` field rides
         // data-jas-instance-transform (same matrix format as the render CTM
         // attr; e/f are px on the wire, pt in the model). Distinct from
@@ -5024,9 +5092,8 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         )
 
         if local == "use" {
-            let href = trimSvgWs(elem.said("href") ?? elem.said("xlink:href") ?? "")
-            if href.hasPrefix("#"), href.count > 1 {
-                useTargets.insert(String(href.dropFirst()))
+            if let tid = linkFragmentId(elem.said("href") ?? elem.said("xlink:href") ?? "") {
+                useTargets.insert(tid)
             }
         }
         let origKids = elem.children ?? []
@@ -5514,6 +5581,33 @@ private struct CssDecl {
     let important: Bool
 }
 
+private final class CssSelectorListBox {
+    let arms: [[CssStep]]
+    init(_ arms: [[CssStep]]) { self.arms = arms }
+}
+
+private final class CssScopeChainBox {
+    let scopes: [CssScope]
+    let hasEndPrefix: [Bool]
+    init(_ scopes: [CssScope]) {
+        self.scopes = scopes
+        var prefix: [Bool] = []
+        prefix.reserveCapacity(scopes.count)
+        var anyEnd = false
+        for sc in scopes {
+            if sc.endArms != nil { anyEnd = true }
+            prefix.append(anyEnd)
+        }
+        self.hasEndPrefix = prefix
+    }
+}
+
+private struct CssScope {
+    let implicitNid: Int?
+    let startArms: [[CssStep]]?
+    let endArms: [[CssStep]]?
+}
+
 /// One selector with its rule's declarations; `order` is the rule's position in
 /// the concatenated sheet.
 private struct CssRule {
@@ -5522,6 +5616,8 @@ private struct CssRule {
     let weight: Int
     let decls: [CssDecl]
     let order: Int
+    let layerId: Int
+    let scopeChain: CssScopeChainBox
 }
 
 private enum CssComb {
@@ -5589,6 +5685,8 @@ private struct CssAttrMatcher {
 
 private indirect enum CssPseudo {
     case root
+    case scope
+    case whereScope
     case neverMatch
     case empty
     case firstChild
@@ -5601,8 +5699,8 @@ private indirect enum CssPseudo {
     case nthLastChild(Int, Int, Int, [[CssStep]]?)
     case nthOfType(Int, Int)
     case nthLastOfType(Int, Int)
-    case not([[CssStep]])
-    case isAny([[CssStep]])
+    case not(CssSelectorListBox)
+    case isAny(CssSelectorListBox)
     case has(Int, [(CssComb, [CssStep])])
     case lang([String])
 }
@@ -5650,17 +5748,35 @@ private final class CssNode {
 private struct CssOfCacheKey: Hashable {
     let parent: Int
     let pseudoId: Int
+    let scopeRoot: Int
 }
 
 private struct CssHasCacheKey: Hashable {
     let parent: Int
     let pseudoId: Int
     let armIdx: Int
+    let scopeRoot: Int
+}
+
+private struct CssIsCacheKey: Hashable {
+    let boxId: ObjectIdentifier
+    let nid: Int
+    let scopeRoot: Int
+}
+
+private struct CssScopeInCacheKey: Hashable {
+    let chainId: ObjectIdentifier
+    let idx: Int
+    let r: Int
+    let target: Int
 }
 
 private final class CssMatchCache {
     var ofMap: [CssOfCacheKey: [Int: (Int, Int)]] = [:]
     var hasTilde: [CssHasCacheKey: Int] = [:]
+    var isMap: [CssIsCacheKey: Bool] = [:]
+    var notMap: [CssIsCacheKey: Bool] = [:]
+    var scopeIn: [CssScopeInCacheKey: Bool] = [:]
 }
 
 private func cssAsciiLower(_ s: String) -> String {
@@ -5735,7 +5851,13 @@ private func cssPrevSibling(_ dom: [CssNode], _ nid: Int) -> Int? {
     return idx > 0 ? dom[p].children[idx - 1] : nil
 }
 
-private func cssStepMatchesDom(_ step: CssStep, _ dom: [CssNode], _ nid: Int, _ cache: CssMatchCache) -> Bool {
+private func cssStepMatchesDom(
+    _ step: CssStep,
+    _ dom: [CssNode],
+    _ nid: Int,
+    _ cache: CssMatchCache,
+    _ scopeRoot: Int? = nil
+) -> Bool {
     let node = dom[nid]
     switch step.ns {
     case .any: break
@@ -5753,6 +5875,12 @@ private func cssStepMatchesDom(_ step: CssStep, _ dom: [CssNode], _ nid: Int, _ 
     for ps in step.pseudos {
         switch ps {
         case .root: if node.parent != nil { return false }
+        case .scope, .whereScope:
+            if let sr = scopeRoot {
+                if nid != sr { return false }
+            } else {
+                if node.parent != nil { return false }
+            }
         case .neverMatch: return false
         case .empty: if !node.children.isEmpty || node.hasNonEmptyText { return false }
         case .firstChild: if siblings().1 != 0 { return false }
@@ -5773,14 +5901,14 @@ private func cssStepMatchesDom(_ step: CssStep, _ dom: [CssNode], _ nid: Int, _ 
             if case .nthLastChild = ps { isLast = true } else { isLast = false }
             let (sibs, idx) = siblings()
             if let sels = ofSels {
-                let ck = CssOfCacheKey(parent: node.parent ?? -1, pseudoId: pid)
+                let ck = CssOfCacheKey(parent: node.parent ?? -1, pseudoId: pid, scopeRoot: scopeRoot ?? -1)
                 let map: [Int: (Int, Int)]
                 if let cached = cache.ofMap[ck] {
                     map = cached
                 } else {
                     var matched: [Int] = []
                     for sib in sibs {
-                        if sels.contains(where: { cssSelectsDom($0, dom, sib, nil, cache) }) {
+                        if sels.contains(where: { cssSelectsDom($0, dom, sib, nil, cache, scopeRoot) }) {
                             matched.append(sib)
                         }
                     }
@@ -5800,12 +5928,28 @@ private func cssStepMatchesDom(_ step: CssStep, _ dom: [CssNode], _ nid: Int, _ 
                 let pos1 = isLast ? (sibs.count - idx) : (idx + 1)
                 if !cssAnPlusBMatches(a, b, pos1) { return false }
             }
-        case .not(let arms):
-            if arms.contains(where: { cssSelectsDom($0, dom, nid, nil, cache) }) { return false }
-        case .isAny(let arms):
-            if !arms.contains(where: { cssSelectsDom($0, dom, nid, nil, cache) }) { return false }
+        case .not(let box):
+            let ck = CssIsCacheKey(boxId: ObjectIdentifier(box), nid: nid, scopeRoot: scopeRoot ?? -1)
+            let hit: Bool
+            if let cached = cache.notMap[ck] {
+                hit = cached
+            } else {
+                hit = box.arms.contains(where: { cssSelectsDom($0, dom, nid, nil, cache, scopeRoot) })
+                cache.notMap[ck] = hit
+            }
+            if hit { return false }
+        case .isAny(let box):
+            let ck = CssIsCacheKey(boxId: ObjectIdentifier(box), nid: nid, scopeRoot: scopeRoot ?? -1)
+            let hit: Bool
+            if let cached = cache.isMap[ck] {
+                hit = cached
+            } else {
+                hit = box.arms.contains(where: { cssSelectsDom($0, dom, nid, nil, cache, scopeRoot) })
+                cache.isMap[ck] = hit
+            }
+            if !hit { return false }
         case .has(let pid, let relList):
-            if !cssHasMatchesDom(pid, relList, dom, nid, cache) { return false }
+            if !cssHasMatchesDom(pid, relList, dom, nid, cache, scopeRoot) { return false }
         case .lang(let langs):
             guard let lang = node.lang else { return false }
             let ll = Array(cssAsciiLower(lang).unicodeScalars)
@@ -5827,11 +5971,12 @@ private func cssSelectsDom(
     _ dom: [CssNode],
     _ nid: Int,
     _ anchor: (CssComb, Int)?,
-    _ cache: CssMatchCache
+    _ cache: CssMatchCache,
+    _ scopeRoot: Int? = nil
 ) -> Bool {
     if steps.isEmpty { return true }
     let lastIdx = steps.count - 1
-    if !cssStepMatchesDom(steps[lastIdx], dom, nid, cache) { return false }
+    if !cssStepMatchesDom(steps[lastIdx], dom, nid, cache, scopeRoot) { return false }
     var curSet: [Int] = [nid]
     if lastIdx > 0 {
         for stepIdx in stride(from: lastIdx, through: 1, by: -1) {
@@ -5843,7 +5988,7 @@ private func cssSelectsDom(
             case .child:
                 for cur in curSet {
                     if let p = dom[cur].parent, visited.insert(p).inserted,
-                       cssStepMatchesDom(prevStep, dom, p, cache) {
+                       cssStepMatchesDom(prevStep, dom, p, cache, scopeRoot) {
                         nextSet.append(p)
                     }
                 }
@@ -5852,7 +5997,7 @@ private func cssSelectsDom(
                     var p = dom[cur].parent
                     while let pid = p {
                         if !visited.insert(pid).inserted { break }
-                        if cssStepMatchesDom(prevStep, dom, pid, cache) {
+                        if cssStepMatchesDom(prevStep, dom, pid, cache, scopeRoot) {
                             nextSet.append(pid)
                         }
                         p = dom[pid].parent
@@ -5861,7 +6006,7 @@ private func cssSelectsDom(
             case .adjacent:
                 for cur in curSet {
                     if let prev = cssPrevSibling(dom, cur), visited.insert(prev).inserted,
-                       cssStepMatchesDom(prevStep, dom, prev, cache) {
+                       cssStepMatchesDom(prevStep, dom, prev, cache, scopeRoot) {
                         nextSet.append(prev)
                     }
                 }
@@ -5870,7 +6015,7 @@ private func cssSelectsDom(
                     var prev = cssPrevSibling(dom, cur)
                     while let sid = prev {
                         if !visited.insert(sid).inserted { break }
-                        if cssStepMatchesDom(prevStep, dom, sid, cache) {
+                        if cssStepMatchesDom(prevStep, dom, sid, cache, scopeRoot) {
                             nextSet.append(sid)
                         }
                         prev = cssPrevSibling(dom, sid)
@@ -5917,19 +6062,20 @@ private func cssHasMatchesDom(
     _ relList: [(CssComb, [CssStep])],
     _ dom: [CssNode],
     _ anchorNid: Int,
-    _ cache: CssMatchCache
+    _ cache: CssMatchCache,
+    _ scopeRoot: Int? = nil
 ) -> Bool {
     for (armIdx, (lead, steps)) in relList.enumerated() {
         if steps.isEmpty { continue }
         switch lead {
         case .child where steps.count == 1:
-            if dom[anchorNid].children.contains(where: { cssSelectsDom(steps, dom, $0, (lead, anchorNid), cache) }) {
+            if dom[anchorNid].children.contains(where: { cssSelectsDom(steps, dom, $0, (lead, anchorNid), cache, scopeRoot) }) {
                 return true
             }
         case .descendant, .child:
             var stk = Array(dom[anchorNid].children.reversed())
             while let cand = stk.popLast() {
-                if cssSelectsDom(steps, dom, cand, (lead, anchorNid), cache) { return true }
+                if cssSelectsDom(steps, dom, cand, (lead, anchorNid), cache, scopeRoot) { return true }
                 stk.append(contentsOf: dom[cand].children.reversed())
             }
         case .adjacent, .generalSibling:
@@ -5939,16 +6085,16 @@ private func cssHasMatchesDom(
             if idx + 1 >= sibs.count { continue }
             if steps.count == 1 {
                 if lead == .adjacent {
-                    if cssSelectsDom(steps, dom, sibs[idx + 1], (lead, anchorNid), cache) { return true }
+                    if cssSelectsDom(steps, dom, sibs[idx + 1], (lead, anchorNid), cache, scopeRoot) { return true }
                 } else {
-                    let ck = CssHasCacheKey(parent: p, pseudoId: pseudoId, armIdx: armIdx)
+                    let ck = CssHasCacheKey(parent: p, pseudoId: pseudoId, armIdx: armIdx, scopeRoot: scopeRoot ?? -1)
                     let maxIdx: Int
                     if let cached = cache.hasTilde[ck] {
                         maxIdx = cached
                     } else {
                         var found = -1
                         for si in stride(from: sibs.count - 1, through: 0, by: -1) {
-                            if cssStepMatchesDom(steps[0], dom, sibs[si], cache) {
+                            if cssStepMatchesDom(steps[0], dom, sibs[si], cache, scopeRoot) {
                                 found = si
                                 break
                             }
@@ -5961,7 +6107,7 @@ private func cssHasMatchesDom(
             } else {
                 var stk = Array(sibs[(idx + 1)...].reversed())
                 while let cand = stk.popLast() {
-                    if cssSelectsDom(steps, dom, cand, (lead, anchorNid), cache) { return true }
+                    if cssSelectsDom(steps, dom, cand, (lead, anchorNid), cache, scopeRoot) { return true }
                     stk.append(contentsOf: dom[cand].children.reversed())
                 }
             }
@@ -6106,6 +6252,19 @@ private func isAsciiAlnumOrUs(_ c: Unicode.Scalar) -> Bool {
     return (v >= 48 && v <= 57) || (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || v == 95
 }
 
+private func isCssTokSepScalar(_ c: Unicode.Scalar) -> Bool {
+    isSvgWsScalar(c) || c == "\u{01}"
+}
+
+private func trimCssTokSep(_ s: String) -> String {
+    let scalars = Array(s.unicodeScalars)
+    var lo = 0
+    var hi = scalars.count
+    while lo < hi && isCssTokSepScalar(scalars[lo]) { lo += 1 }
+    while hi > lo && isCssTokSepScalar(scalars[hi - 1]) { hi -= 1 }
+    return String(String.UnicodeScalarView(scalars[lo..<hi]))
+}
+
 private func stripCssComments(_ s: String) -> String {
     let scalars = Array(s.unicodeScalars)
     let n = scalars.count
@@ -6119,7 +6278,7 @@ private func stripCssComments(_ s: String) -> String {
             out.append(contentsOf: scalars[i..<end])
             i = end
         } else if c == "/" && i + 1 < n && scalars[i + 1] == "*" {
-            let prevOk = i > 0 && isAsciiAlnumOrUs(scalars[i - 1])
+            let prevOk = i > 0 && (isAsciiAlnumOrUs(scalars[i - 1]) || scalars[i - 1] == "-" || scalars[i - 1].value >= 0x80)
             i += 2
             var closed = false
             while i + 1 < n {
@@ -6131,7 +6290,7 @@ private func stripCssComments(_ s: String) -> String {
                 i += 1
             }
             if !closed { break }
-            if prevOk && i < n && (isAsciiAlnumOrUs(scalars[i]) || scalars[i] == "\\") {
+            if prevOk && i < n && (isAsciiAlnumOrUs(scalars[i]) || scalars[i] == "-" || scalars[i] == "\\" || scalars[i] == "(" || scalars[i].value >= 0x80) {
                 out.append("\u{01}")
             }
         } else {
@@ -6649,6 +6808,12 @@ private func isStaticFalseCssPseudoClass(_ s: String) -> Bool {
     }
 }
 
+private final class CssSelectorFlags {
+    var hasAmp: Bool = false
+    var hasScope: Bool = false
+    var hasExplicitLead: Bool = false
+}
+
 /// A selector's steps, its specificity weight, and its leading combinator (for `:has()`).
 /// Mirrors Rust `parse_selector_ext`.
 private func parseSelectorExt(
@@ -6659,7 +6824,11 @@ private func parseSelectorExt(
     depth: Int = 0,
     inHas: Bool = false,
     inIsOrHas: Bool = false,
-    forbidPseudoElem: Bool = false
+    forbidPseudoElem: Bool = false,
+    parentSteps: CssSelectorListBox? = nil,
+    parentWeight: Int = 0,
+    flags: CssSelectorFlags? = nil,
+    forgiving: Bool = true
 ) -> (steps: [CssStep], weight: Int, lead: CssComb)? {
     if depth > 16 { return nil }
     let s = trimSvgWs(sel)
@@ -6670,6 +6839,7 @@ private func parseSelectorExt(
     var leadComb: CssComb = .descendant
     if allowLeadingCombinator && (scalars[i] == ">" || scalars[i] == "+" || scalars[i] == "~") {
         leadComb = scalars[i] == ">" ? .child : (scalars[i] == "+" ? .adjacent : .generalSibling)
+        flags?.hasExplicitLead = true
         i += 1
         while i < n && isSvgWsScalar(scalars[i]) { i += 1 }
         if i >= n { return nil }
@@ -6679,6 +6849,7 @@ private func parseSelectorExt(
     while true {
         var step = CssStep()
         if !inIsOrHas, let u = namespaces[""] { step.ns = .uri(u) }
+        var explicitTypeOrNs = false
         if !steps.isEmpty && (scalars[i] == ">" || scalars[i] == "+" || scalars[i] == "~") {
             step.comb = scalars[i] == ">" ? .child : (scalars[i] == "+" ? .adjacent : .generalSibling)
             i += 1
@@ -6688,6 +6859,7 @@ private func parseSelectorExt(
         let startI = i
         if i < n && scalars[i] == "|" {
             step.ns = .none
+            explicitTypeOrNs = true
             i += 1
             if i < n && scalars[i] == "*" {
                 i += 1
@@ -6697,6 +6869,7 @@ private func parseSelectorExt(
             }
         } else if i + 1 < n && scalars[i] == "*" && scalars[i + 1] == "|" {
             step.ns = .any
+            explicitTypeOrNs = true
             i += 2
             if i < n && scalars[i] == "*" {
                 i += 1
@@ -6706,8 +6879,10 @@ private func parseSelectorExt(
             }
         } else if i < n && scalars[i] == "*" {
             if let u = namespaces[""] { step.ns = .uri(u) }
+            explicitTypeOrNs = true
             i += 1
         } else if let (ident, nxt) = cssParseIdentAt(scalars, i) {
+            explicitTypeOrNs = true
             if nxt < n && scalars[nxt] == "|" {
                 guard let uri = namespaces[ident] else { return nil }
                 step.ns = .uri(uri)
@@ -6744,7 +6919,17 @@ private func parseSelectorExt(
                 }
                 return nil
             }
-            if c == "." {
+            if c == "&" {
+                if !explicitTypeOrNs { step.ns = .any }
+                i += 1
+                flags?.hasAmp = true
+                if let pSteps = parentSteps {
+                    step.pseudos.append(.isAny(pSteps))
+                    weight += parentWeight
+                } else {
+                    step.pseudos.append(.whereScope)
+                }
+            } else if c == "." {
                 guard let (cls, nxt) = cssParseIdentAt(scalars, i + 1) else { return nil }
                 step.classes.append(cls); weight += 1_000; i = nxt
             } else if c == "#" {
@@ -6784,40 +6969,43 @@ private func parseSelectorExt(
                         var arms: [[CssStep]] = []
                         var maxW = 0
                         for arm in splitCssSelectorList(arg) {
-                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: inIsOrHas, forbidPseudoElem: true) else { return nil }
+                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: inIsOrHas, forbidPseudoElem: true, parentSteps: parentSteps, parentWeight: parentWeight, flags: flags, forgiving: forgiving) else { return nil }
                             arms.append(p.steps)
                             if p.weight > maxW { maxW = p.weight }
                         }
                         if arms.isEmpty { return nil }
-                        step.pseudos.append(.not(arms))
+                        step.pseudos.append(.not(CssSelectorListBox(arms)))
                         weight += maxW
                     case "is", "where":
                         var arms: [[CssStep]] = []
                         var maxW = 0
                         for arm in splitCssSelectorList(arg) {
-                            if let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: true, forbidPseudoElem: true) {
+                            if let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: true, forbidPseudoElem: true, parentSteps: parentSteps, parentWeight: parentWeight, flags: flags, forgiving: forgiving) {
                                 arms.append(p.steps)
                                 if p.weight > maxW { maxW = p.weight }
+                            } else if !forgiving {
+                                return nil
                             }
                         }
-                        step.pseudos.append(.isAny(arms))
+                        if !forgiving && arms.isEmpty { return nil }
+                        step.pseudos.append(.isAny(CssSelectorListBox(arms)))
                         if plow == "is" { weight += maxW }
                     case "-webkit-any":
                         var arms: [[CssStep]] = []
                         for arm in splitCssSelectorList(arg) {
-                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: true, inIsOrHas: inIsOrHas, forbidPseudoElem: true),
+                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: true, inIsOrHas: inIsOrHas, forbidPseudoElem: true, parentSteps: parentSteps, parentWeight: parentWeight, flags: flags, forgiving: forgiving),
                                   p.steps.count == 1 else { return nil }
                             arms.append(p.steps)
                         }
                         if arms.isEmpty { return nil }
-                        step.pseudos.append(.isAny(arms))
+                        step.pseudos.append(.isAny(CssSelectorListBox(arms)))
                         weight += 1_000
                     case "has":
                         if inHas { return nil }
                         var rel: [(CssComb, [CssStep])] = []
                         var maxW = 0
                         for arm in splitCssSelectorList(arg) {
-                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, allowLeadingCombinator: true, depth: depth + 1, inHas: true, inIsOrHas: true, forbidPseudoElem: true) else { return nil }
+                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, allowLeadingCombinator: true, depth: depth + 1, inHas: true, inIsOrHas: true, forbidPseudoElem: true, parentSteps: parentSteps, parentWeight: parentWeight, flags: flags, forgiving: forgiving) else { return nil }
                             rel.append((p.lead, p.steps))
                             if p.weight > maxW { maxW = p.weight }
                         }
@@ -6833,7 +7021,7 @@ private func parseSelectorExt(
                         if let ofS = ofRaw {
                             var list: [[CssStep]] = []
                             for arm in splitCssSelectorList(ofS) {
-                                guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: inIsOrHas, forbidPseudoElem: forbidPseudoElem) else { return nil }
+                                guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: inHas, inIsOrHas: inIsOrHas, forbidPseudoElem: forbidPseudoElem, parentSteps: parentSteps, parentWeight: parentWeight, flags: flags, forgiving: forgiving) else { return nil }
                                 list.append(p.steps)
                                 if p.weight > ofW { ofW = p.weight }
                             }
@@ -6868,7 +7056,7 @@ private func parseSelectorExt(
                         }
                         weight += 1_000
                     case "host", "host-context":
-                        guard let p = parseSelectorExt(arg, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: true, inIsOrHas: inIsOrHas, forbidPseudoElem: true),
+                        guard let p = parseSelectorExt(arg, namespaces: namespaces, nextPseudoId: &nextPseudoId, depth: depth + 1, inHas: true, inIsOrHas: inIsOrHas, forbidPseudoElem: true, parentSteps: parentSteps, parentWeight: parentWeight, flags: flags, forgiving: forgiving),
                               p.steps.count == 1 else { return nil }
                         step.pseudos.append(.neverMatch)
                         weight += 1_000 + p.weight
@@ -6885,8 +7073,11 @@ private func parseSelectorExt(
                 } else {
                     i = nxt
                     switch plow {
-                    case "root", "scope":
+                    case "root":
                         step.pseudos.append(.root); weight += 1_000
+                    case "scope":
+                        step.pseudos.append(.scope); weight += 1_000
+                        flags?.hasScope = true
                     case "defined":
                         weight += 1_000
                     case "empty": step.pseudos.append(.empty); weight += 1_000
@@ -6925,7 +7116,7 @@ private func parseSelectorExt(
 private func parseNamespaceAtRule(_ scalars: [Unicode.Scalar], _ start: Int) -> ((String, String)?, Int) {
     let n = scalars.count
     var i = start + 10
-    while i < n && isSvgWsScalar(scalars[i]) { i += 1 }
+    while i < n && isCssTokSepScalar(scalars[i]) { i += 1 }
     func isUrl(_ p: Int) -> Bool {
         p + 4 <= n && cssAsciiLower(String(String.UnicodeScalarView(scalars[p..<(p + 4)]))) == "url("
     }
@@ -6936,7 +7127,7 @@ private func parseNamespaceAtRule(_ scalars: [Unicode.Scalar], _ start: Int) -> 
         }
         prefix = pfx
         i = nxt
-        while i < n && isSvgWsScalar(scalars[i]) { i += 1 }
+        while i < n && isCssTokSepScalar(scalars[i]) { i += 1 }
     }
     var uri: String? = nil
     if i < n && (scalars[i] == "'" || scalars[i] == "\"") {
@@ -6945,7 +7136,7 @@ private func parseNamespaceAtRule(_ scalars: [Unicode.Scalar], _ start: Int) -> 
         }
     } else if isUrl(i) {
         if let closeP = findCssMatchingParen(scalars, i + 3) {
-            let inner = trimSvgWs(String(String.UnicodeScalarView(scalars[(i + 4)..<closeP])))
+            let inner = trimCssTokSep(String(String.UnicodeScalarView(scalars[(i + 4)..<closeP])))
             let isc = Array(inner.unicodeScalars)
             if !isc.isEmpty && (isc[0] == "'" || isc[0] == "\"") {
                 if let (u, end) = cssParseStringAt(isc, 0), end == isc.count { uri = u }
@@ -6955,7 +7146,7 @@ private func parseNamespaceAtRule(_ scalars: [Unicode.Scalar], _ start: Int) -> 
             i = closeP + 1
         }
     }
-    while i < n && isSvgWsScalar(scalars[i]) { i += 1 }
+    while i < n && isCssTokSepScalar(scalars[i]) { i += 1 }
     if let u = uri, i < n && scalars[i] == ";" {
         return ((prefix, u), i + 1)
     }
@@ -7072,97 +7263,1342 @@ private func isBlockAtRuleForbiddingLateNs(_ name: String) -> Bool {
     }
 }
 
-private func parseStyleSheetInto(_ text: String, rules: inout [CssRule], order: inout Int) {
-    let stripped = stripCssComments(text)
-    let scalars = Array(stripped.unicodeScalars)
+private enum CssTri {
+    case yes
+    case no
+    case unknown
+}
+
+private func triNot(_ v: CssTri) -> CssTri {
+    switch v {
+    case .yes: return .no
+    case .no: return .yes
+    case .unknown: return .unknown
+    }
+}
+
+private func triAnd(_ a: CssTri, _ b: CssTri) -> CssTri {
+    if a == .no || b == .no { return .no }
+    if a == .yes && b == .yes { return .yes }
+    return .unknown
+}
+
+private func triOr(_ a: CssTri, _ b: CssTri) -> CssTri {
+    if a == .yes || b == .yes { return .yes }
+    if a == .no && b == .no { return .no }
+    return .unknown
+}
+
+private func splitCssTopLevel(_ s: String, sep: Unicode.Scalar) -> [String] {
+    let sc = Array(s.unicodeScalars)
+    let n = sc.count
+    var out: [String] = []
+    var start = 0
+    var i = 0
+    var paren = 0
+    var bracket = 0
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(sc, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(sc, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }; i += 1
+        } else if c == "[" {
+            bracket += 1; i += 1
+        } else if c == "]" {
+            if bracket > 0 { bracket -= 1 }; i += 1
+        } else if c == sep && paren == 0 && bracket == 0 {
+            out.append(String(String.UnicodeScalarView(sc[start..<i])))
+            start = i + 1; i += 1
+        } else {
+            i += 1
+        }
+    }
+    out.append(String(String.UnicodeScalarView(sc[start..<n])))
+    return out
+}
+
+private func cssMediaParseLength(_ raw: String, _ rootVw: Double, _ rootVh: Double) -> Double? {
+    let s = trimCssTokSep(raw)
+    if s.isEmpty { return nil }
+    if let bare = parseSvgNumberStrict(s) {
+        return bare == 0.0 ? 0.0 : nil
+    }
+    if s.unicodeScalars.contains("%") { return nil }
+    return lengthVp(s, .nan, 16.0, 16.0, rootVw, rootVh, clampNonNeg: false)
+}
+
+private func cssMediaParseRatio(_ raw: String) -> Double? {
+    let s = trimCssTokSep(raw)
+    if s.isEmpty { return nil }
+    let parts = splitCssTopLevel(s, sep: "/")
+    if parts.count == 1 {
+        guard let v = parseSvgNumberStrict(trimCssTokSep(parts[0])), v >= 0.0 else { return nil }
+        return v
+    }
+    if parts.count == 2 {
+        guard let a = parseSvgNumberStrict(trimCssTokSep(parts[0])),
+              let b = parseSvgNumberStrict(trimCssTokSep(parts[1])),
+              a >= 0.0, b >= 0.0 else { return nil }
+        if b == 0.0 {
+            return a > 0.0 ? Double.infinity : nil
+        }
+        return a / b
+    }
+    return nil
+}
+
+private func cssMediaParseResolutionDpi(_ raw: String) -> Double? {
+    let s = cssAsciiLower(trimCssTokSep(raw))
+    for (unit, scale) in [("dppx", 96.0), ("dpcm", 2.54), ("dpi", 1.0), ("x", 96.0)] {
+        if s.hasSuffix(unit) {
+            let numS = String(s.dropLast(unit.count))
+            guard let num = parseSvgNumberStrict(numS), num >= 0.0 else { return nil }
+            return num * scale
+        }
+    }
+    return nil
+}
+
+private func cssMediaParseInt(_ raw: String) -> Double? {
+    var s = trimCssTokSep(raw)
+    if s.isEmpty { return nil }
+    var sign = 1.0
+    if s.hasPrefix("+") {
+        s = String(s.dropFirst())
+    } else if s.hasPrefix("-") {
+        sign = -1.0
+        s = String(s.dropFirst())
+    }
+    if s.isEmpty || !s.unicodeScalars.allSatisfy({ $0.value >= 48 && $0.value <= 57 }) { return nil }
+    return UInt64(s).map { sign * Double($0) }
+}
+
+private func cssMediaParseBoolInt(_ raw: String) -> Double? {
+    guard let v = cssMediaParseInt(raw) else { return nil }
+    if v == 0.0 { return 0.0 }
+    if v == 1.0 { return 1.0 }
+    return nil
+}
+
+private func cssMediaParseNonnegNum(_ raw: String) -> Double? {
+    guard let v = parseSvgNumberStrict(trimCssTokSep(raw)), v >= 0.0 else { return nil }
+    return v
+}
+
+private func cssMediaCompare(_ lhs: Double, _ op: String, _ rhs: Double) -> Bool {
+    if lhs.isInfinite || rhs.isInfinite {
+        switch op {
+        case "=": return lhs == rhs
+        case "<": return lhs < rhs
+        case "<=": return lhs <= rhs
+        case ">": return lhs > rhs
+        case ">=": return lhs >= rhs
+        default: return false
+        }
+    }
+    let eps = 1e-9
+    switch op {
+    case "=": return abs(lhs - rhs) <= eps
+    case "<": return lhs < rhs - eps
+    case "<=": return lhs <= rhs + eps
+    case ">": return lhs > rhs + eps
+    case ">=": return lhs >= rhs - eps
+    default: return false
+    }
+}
+
+private func cssMediaFeatureValue(_ fname: String, _ rootVw: Double, _ rootVh: Double) -> (Double, Int)? {
+    switch fname {
+    case "width", "device-width": return (rootVw, 0)
+    case "height", "device-height": return (rootVh, 0)
+    case "aspect-ratio", "device-aspect-ratio": return (rootVh > 0.0 ? (rootVw / rootVh) : Double.infinity, 1)
+    case "resolution": return (96.0, 2)
+    case "color": return (8.0, 3)
+    case "monochrome", "color-index": return (0.0, 3)
+    case "horizontal-viewport-segments", "vertical-viewport-segments": return (1.0, 3)
+    default: return nil
+    }
+}
+
+private func cssMediaParseFeatRhs(_ kind: Int, _ raw: String, _ rootVw: Double, _ rootVh: Double) -> Double? {
+    switch kind {
+    case 0: return cssMediaParseLength(raw, rootVw, rootVh)
+    case 1: return cssMediaParseRatio(raw)
+    case 2: return cssMediaParseResolutionDpi(raw)
+    case 3: return cssMediaParseInt(raw)
+    default: return nil
+    }
+}
+
+private func cssMediaEvalFeature(_ inner: String, _ rootVw: Double, _ rootVh: Double) -> CssTri {
+    let s = trimCssTokSep(inner)
+    if s.isEmpty { return .no }
+    let sc = Array(s.unicodeScalars)
+    let n = sc.count
+    // 1. Plain `name : value`
+    var colon: Int? = nil
+    var i = 0
+    var paren = 0
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(sc, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(sc, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }; i += 1
+        } else if c == ":" && paren == 0 {
+            colon = i; break
+        } else {
+            i += 1
+        }
+    }
+    if let cidx = colon {
+        let rawName = trimCssTokSep(String(String.UnicodeScalarView(sc[0..<cidx])))
+        let rawVal = trimCssTokSep(String(String.UnicodeScalarView(sc[(cidx + 1)..<n])))
+        let nsc = Array(rawName.unicodeScalars)
+        guard let (ident, end) = cssParseIdentAt(nsc, 0), end == nsc.count, !rawVal.isEmpty else { return .no }
+        let fname = cssAsciiLower(ident)
+        if fname == "-webkit-device-pixel-ratio" || fname == "-webkit-min-device-pixel-ratio" || fname == "-webkit-max-device-pixel-ratio" {
+            let op = fname == "-webkit-min-device-pixel-ratio" ? ">=" : (fname == "-webkit-max-device-pixel-ratio" ? "<=" : "=")
+            guard let rhs = cssMediaParseNonnegNum(rawVal) else { return .no }
+            return cssMediaCompare(1.0, op, rhs) ? .yes : .no
+        }
+        let op: String
+        let base: String
+        if fname.hasPrefix("min-") {
+            op = ">="; base = String(fname.dropFirst(4))
+        } else if fname.hasPrefix("max-") {
+            op = "<="; base = String(fname.dropFirst(4))
+        } else {
+            op = "="; base = fname
+        }
+        if let (actual, kind) = cssMediaFeatureValue(base, rootVw, rootVh) {
+            guard let rhs = cssMediaParseFeatRhs(kind, rawVal, rootVw, rootVh) else { return .no }
+            return cssMediaCompare(actual, op, rhs) ? .yes : .no
+        }
+        if op != "=" { return .unknown }
+        if fname == "grid" {
+            return cssMediaParseBoolInt(rawVal) == 0.0 ? .yes : .no
+        }
+        if fname == "-webkit-transform-3d" {
+            return cssMediaParseBoolInt(rawVal) == 1.0 ? .yes : .no
+        }
+        let vlow = cssAsciiLower(rawVal)
+        switch fname {
+        case "orientation":
+            if vlow == "portrait" { return rootVh >= rootVw ? .yes : .no }
+            if vlow == "landscape" { return rootVw > rootVh ? .yes : .no }
+            return .no
+        case "prefers-color-scheme": return vlow == "light" ? .yes : .no
+        case "prefers-reduced-motion", "prefers-contrast", "prefers-reduced-transparency":
+            return vlow == "no-preference" ? .yes : .no
+        case "forced-colors": return vlow == "none" ? .yes : .no
+        case "color-gamut": return vlow == "srgb" ? .yes : .no
+        case "dynamic-range": return vlow == "standard" ? .yes : .no
+        case "scripting": return vlow == "enabled" ? .yes : .no
+        case "update": return vlow == "fast" ? .yes : .no
+        case "overflow-block", "overflow-inline": return vlow == "scroll" ? .yes : .no
+        case "display-mode": return vlow == "browser" ? .yes : .no
+        case "device-posture": return vlow == "continuous" ? .yes : .no
+        default:
+            return .unknown
+        }
+    }
+
+    // 2. Range `a op b` or `a op1 b op2 c`
+    var ops: [(Int, Int, String)] = []
+    i = 0
+    paren = 0
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(sc, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(sc, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }; i += 1
+        } else if paren == 0 && (c == "<" || c == ">" || c == "=") {
+            if (c == "<" || c == ">") && i + 1 < n && sc[i + 1] == "=" {
+                ops.append((i, i + 2, String(String.UnicodeScalarView(sc[i..<(i + 2)]))))
+                i += 2
+            } else {
+                ops.append((i, i + 1, String(c)))
+                i += 1
+            }
+        } else {
+            i += 1
+        }
+    }
+    if !ops.isEmpty {
+        if ops.count == 1 {
+            let (o0, o1, op) = ops[0]
+            let lhsS = trimCssTokSep(String(String.UnicodeScalarView(sc[0..<o0])))
+            let rhsS = trimCssTokSep(String(String.UnicodeScalarView(sc[o1..<n])))
+            if lhsS.isEmpty || rhsS.isEmpty { return .no }
+            let lsc = Array(lhsS.unicodeScalars)
+            if let (ident, end) = cssParseIdentAt(lsc, 0), end == lsc.count {
+                guard let (actual, kind) = cssMediaFeatureValue(cssAsciiLower(ident), rootVw, rootVh) else { return .unknown }
+                guard let rhs = cssMediaParseFeatRhs(kind, rhsS, rootVw, rootVh) else { return .no }
+                return cssMediaCompare(actual, op, rhs) ? .yes : .no
+            }
+            let rsc = Array(rhsS.unicodeScalars)
+            if let (ident, end) = cssParseIdentAt(rsc, 0), end == rsc.count {
+                guard let (actual, kind) = cssMediaFeatureValue(cssAsciiLower(ident), rootVw, rootVh) else { return .unknown }
+                guard let lhs = cssMediaParseFeatRhs(kind, lhsS, rootVw, rootVh) else { return .no }
+                return cssMediaCompare(lhs, op, actual) ? .yes : .no
+            }
+            return .no
+        }
+        if ops.count == 2 {
+            let (a0, a1, op1) = ops[0]
+            let (b0, b1, op2) = ops[1]
+            let dirOk = ((op1 == "<" || op1 == "<=") && (op2 == "<" || op2 == "<="))
+                || ((op1 == ">" || op1 == ">=") && (op2 == ">" || op2 == ">="))
+            if !dirOk { return .no }
+            let v1S = trimCssTokSep(String(String.UnicodeScalarView(sc[0..<a0])))
+            let midS = trimCssTokSep(String(String.UnicodeScalarView(sc[a1..<b0])))
+            let v2S = trimCssTokSep(String(String.UnicodeScalarView(sc[b1..<n])))
+            let msc = Array(midS.unicodeScalars)
+            guard let (ident, end) = cssParseIdentAt(msc, 0), end == msc.count else { return .no }
+            guard let (actual, kind) = cssMediaFeatureValue(cssAsciiLower(ident), rootVw, rootVh) else { return .unknown }
+            guard let v1 = cssMediaParseFeatRhs(kind, v1S, rootVw, rootVh),
+                  let v2 = cssMediaParseFeatRhs(kind, v2S, rootVw, rootVh) else { return .no }
+            return (cssMediaCompare(v1, op1, actual) && cssMediaCompare(actual, op2, v2)) ? .yes : .no
+        }
+        return .no
+    }
+
+    // 3. Boolean feature
+    guard let (ident, end) = cssParseIdentAt(sc, 0), end == n else { return .no }
+    switch cssAsciiLower(ident) {
+    case "width", "device-width": return rootVw > 0.0 ? .yes : .no
+    case "height", "device-height": return rootVh > 0.0 ? .yes : .no
+    case "aspect-ratio", "device-aspect-ratio": return (rootVw > 0.0 && rootVh > 0.0) ? .yes : .no
+    case "orientation", "resolution", "prefers-color-scheme",
+         "color", "-webkit-device-pixel-ratio", "-webkit-transform-3d",
+         "color-gamut", "dynamic-range", "scripting", "update",
+         "overflow-block", "overflow-inline", "display-mode",
+         "horizontal-viewport-segments", "vertical-viewport-segments", "device-posture":
+        return .yes
+    case "monochrome", "prefers-reduced-motion", "color-index", "grid",
+         "prefers-contrast", "prefers-reduced-transparency", "forced-colors":
+        return .no
+    default: return .unknown
+    }
+}
+
+private func cssHasTopLevelLogicKw(_ s: String) -> Bool {
+    let sc = Array(s.unicodeScalars)
+    let n = sc.count
+    var i = 0
+    var paren = 0
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(sc, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(sc, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }; i += 1
+        } else if paren == 0 && !isCssTokSepScalar(c) {
+            if let (kw, nxt) = cssParseIdentAt(sc, i) {
+                let kl = cssAsciiLower(kw)
+                if kl == "and" || kl == "or" {
+                    let beforeOk = i == 0 || isCssTokSepScalar(sc[i - 1]) || sc[i - 1] == ")"
+                    let afterOk = nxt < n && isCssTokSepScalar(sc[nxt])
+                    if beforeOk && afterOk { return true }
+                }
+                i = nxt
+            } else {
+                i += 1
+            }
+        } else {
+            i += 1
+        }
+    }
+    return false
+}
+
+private func cssMediaEvalInParens(_ sc: [Unicode.Scalar], _ open: Int, _ rootVw: Double, _ rootVh: Double, _ depth: Int) -> (CssTri, Int)? {
+    let n = sc.count
+    if open >= n { return nil }
+    if sc[open] == "(" {
+        guard let close = findCssMatchingParen(sc, open) else { return nil }
+        let inner = trimCssTokSep(String(String.UnicodeScalarView(sc[(open + 1)..<close])))
+        if inner.isEmpty { return (.no, close + 1) }
+        let isc = Array(inner.unicodeScalars)
+        var isCond = isc[0] == "(" || cssHasTopLevelLogicKw(inner)
+        if !isCond, let (kw, nxt) = cssParseIdentAt(isc, 0), nxt < isc.count {
+            if cssAsciiLower(kw) == "not" && isCssTokSepScalar(isc[nxt]) {
+                isCond = true
+            } else if isc[nxt] == "(" {
+                isCond = true
+            }
+        }
+        let val = isCond
+            ? cssMediaEvalCondition(inner, rootVw, rootVh, allowOr: true, depth: depth + 1)
+            : cssMediaEvalFeature(inner, rootVw, rootVh)
+        return (val, close + 1)
+    }
+    if let (_, nxt) = cssParseIdentAt(sc, open), nxt < n, sc[nxt] == "(" {
+        guard let close = findCssMatchingParen(sc, nxt) else { return nil }
+        return (.unknown, close + 1)
+    }
+    return nil
+}
+
+private func cssMediaEvalCondition(_ s: String, _ rootVw: Double, _ rootVh: Double, allowOr: Bool, depth: Int = 0) -> CssTri {
+    if depth > 32 { return .no }
+    let t = trimCssTokSep(s)
+    if t.isEmpty { return .no }
+    let sc = Array(t.unicodeScalars)
+    let n = sc.count
+    if let (kw, nxt) = cssParseIdentAt(sc, 0), cssAsciiLower(kw) == "not", nxt < n, isCssTokSepScalar(sc[nxt]) {
+        var j = nxt
+        while j < n && isCssTokSepScalar(sc[j]) { j += 1 }
+        guard let (val, end) = cssMediaEvalInParens(sc, j, rootVw, rootVh, depth) else { return .no }
+        if !trimCssTokSep(String(String.UnicodeScalarView(sc[end..<n]))).isEmpty { return .no }
+        return triNot(val)
+    }
+    guard let (firstVal, firstPos) = cssMediaEvalInParens(sc, 0, rootVw, rootVh, depth) else { return .no }
+    var acc = firstVal
+    var pos = firstPos
+    var opKind: Bool? = nil
+    while true {
+        while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+        if pos >= n { return acc }
+        guard let (kw, nxt) = cssParseIdentAt(sc, pos) else { return .no }
+        let kl = cssAsciiLower(kw)
+        let isAnd: Bool
+        if kl == "and" {
+            isAnd = true
+        } else if kl == "or" {
+            if !allowOr { return .no }
+            isAnd = false
+        } else {
+            return .no
+        }
+        if let prev = opKind, prev != isAnd { return .no }
+        opKind = isAnd
+        pos = nxt
+        if pos >= n || !isCssTokSepScalar(sc[pos]) { return .no }
+        while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+        guard let (v2, end) = cssMediaEvalInParens(sc, pos, rootVw, rootVh, depth) else { return .no }
+        pos = end
+        acc = isAnd ? triAnd(acc, v2) : triOr(acc, v2)
+    }
+}
+
+private func cssMediaEvalSingleQuery(_ q: String, _ rootVw: Double, _ rootVh: Double) -> CssTri {
+    let t = trimCssTokSep(q)
+    if t.isEmpty { return .no }
+    let sc = Array(t.unicodeScalars)
+    let n = sc.count
+    if sc[0] == "(" { return cssMediaEvalCondition(t, rootVw, rootVh, allowOr: true, depth: 0) }
+    guard let (w1, p1) = cssParseIdentAt(sc, 0) else { return .no }
+    if p1 < n && sc[p1] == "(" { return cssMediaEvalCondition(t, rootVw, rootVh, allowOr: true, depth: 0) }
+    let w1Low = cssAsciiLower(w1)
+    var pos = p1
+    var isNot = false
+    let mtype: String
+    if w1Low == "not" {
+        var j = pos
+        while j < n && isCssTokSepScalar(sc[j]) { j += 1 }
+        if j == pos || j >= n { return .no }
+        if sc[j] == "(" {
+            return cssMediaEvalCondition(t, rootVw, rootVh, allowOr: true, depth: 0)
+        }
+        guard let (w2, nxt) = cssParseIdentAt(sc, j) else { return .no }
+        if nxt < n && sc[nxt] == "(" {
+            return cssMediaEvalCondition(t, rootVw, rootVh, allowOr: true, depth: 0)
+        }
+        isNot = true
+        pos = nxt; mtype = cssAsciiLower(w2)
+    } else if w1Low == "only" {
+        var j = pos
+        while j < n && isCssTokSepScalar(sc[j]) { j += 1 }
+        if j == pos || j >= n { return .no }
+        guard let (w2, nxt) = cssParseIdentAt(sc, j) else { return .no }
+        pos = nxt; mtype = cssAsciiLower(w2)
+    } else {
+        mtype = w1Low
+    }
+    if mtype == "only" || mtype == "not" || mtype == "and" || mtype == "or" || mtype == "layer" { return .no }
+    var res: CssTri = (mtype == "all" || mtype == "screen") ? .yes : .no
+    let sepStart = pos
+    while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+    if pos < n {
+        if pos == sepStart { return .no }
+        guard let (kw, nxt) = cssParseIdentAt(sc, pos), cssAsciiLower(kw) == "and" else { return .no }
+        var j = nxt
+        if j >= n || !isCssTokSepScalar(sc[j]) { return .no }
+        while j < n && isCssTokSepScalar(sc[j]) { j += 1 }
+        if j >= n { return .no }
+        let cond = cssMediaEvalCondition(String(String.UnicodeScalarView(sc[j..<n])), rootVw, rootVh, allowOr: false, depth: 0)
+        res = triAnd(res, cond)
+    }
+    return isNot ? triNot(res) : res
+}
+
+private func evalCssMediaQueryList(_ text: String, _ rootVw: Double, _ rootVh: Double) -> Bool {
+    let s = trimCssTokSep(stripCssComments(text))
+    if s.isEmpty { return true }
+    return splitCssTopLevel(s, sep: ",").contains { cssMediaEvalSingleQuery($0, rootVw, rootVh) == .yes }
+}
+
+private func cssCustomPropValueValid(_ val: String) -> Bool {
+    let sc = Array(val.unicodeScalars)
+    let n = sc.count
+    var i = 0
+    var paren = 0, bracket = 0, brace = 0
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(sc, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(sc, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren == 0 { return false }; paren -= 1; i += 1
+        } else if c == "[" {
+            bracket += 1; i += 1
+        } else if c == "]" {
+            if bracket == 0 { return false }; bracket -= 1; i += 1
+        } else if c == "{" {
+            brace += 1; i += 1
+        } else if c == "}" {
+            if brace == 0 { return false }; brace -= 1; i += 1
+        } else if (c == ";" || c == "!") && paren == 0 && bracket == 0 && brace == 0 {
+            return false
+        } else {
+            i += 1
+        }
+    }
+    return paren == 0 && bracket == 0 && brace == 0
+}
+
+private let cssSupportsUnitRequiredLengthProps: Set<String> = [
+    "width", "height", "font-size", "letter-spacing", "word-spacing",
+]
+
+private let cssSupportsExtraProperties: Set<String> = [
+    "margin", "margin-top", "margin-right", "margin-bottom", "margin-left",
+    "padding", "padding-top", "padding-right", "padding-bottom", "padding-left",
+    "border", "border-width", "border-style", "border-color", "border-radius",
+    "background", "background-color", "background-image", "background-position", "background-size",
+    "position", "top", "right", "bottom", "left", "inset", "z-index",
+    "gap", "row-gap", "column-gap", "grid", "grid-template-columns", "grid-template-rows",
+    "flex", "flex-direction", "flex-wrap", "align-items", "justify-content",
+    "overflow", "overflow-x", "overflow-y", "box-sizing", "box-shadow", "outline",
+    "animation", "animation-name", "animation-duration", "transition",
+    "font", "line-height", "text-align", "white-space", "cursor", "pointer-events", "user-select",
+    "paint-order", "vector-effect", "shape-rendering", "text-rendering", "image-rendering",
+    "color-interpolation", "color-interpolation-filters",
+    "mask", "clip-path", "filter", "backdrop-filter", "isolation", "will-change", "contain",
+    "aspect-ratio", "container", "container-type", "container-name", "content",
+    "appearance", "accent-color", "color-scheme",
+    "-webkit-transform", "-webkit-filter", "-webkit-clip-path", "-webkit-mask", "-webkit-appearance",
+]
+
+private let cssSupportsFontTechs: Set<String> = [
+    "features-opentype", "features-aat", "features-graphite",
+    "color-colrv0", "color-colrv1", "color-svg", "color-sbix", "color-cbdt",
+    "variations", "palettes", "incremental",
+]
+
+private let cssSupportsFontFormats: Set<String> = [
+    "collection", "opentype", "truetype", "woff", "woff2",
+]
+
+private let cssSupportsAtRules: Set<String> = [
+    "media", "supports", "layer", "scope", "namespace", "keyframes", "-webkit-keyframes",
+    "font-face", "page", "container", "property", "counter-style", "starting-style",
+    "font-palette-values", "font-feature-values", "view-transition", "position-try",
+    "import", "charset",
+]
+
+private func cssValueHasValidVar(_ val: String) -> Bool {
+    if !cssCustomPropValueValid(val) { return false }
+    let sc = Array(val.unicodeScalars)
+    let n = sc.count
+    var i = 0
+    var found = false
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(sc, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(sc, i)
+        } else if i + 4 <= n,
+                  cssAsciiLower(String(String.UnicodeScalarView(sc[i..<(i + 4)]))) == "var(",
+                  (i == 0 || (!isCssIdentScalar(sc[i - 1]) && sc[i - 1] != "\\")) {
+            guard let closeP = findCssMatchingParen(sc, i + 3) else { return false }
+            let inner = Array(sc[(i + 4)..<closeP])
+            let m = inner.count
+            var j = 0
+            while j < m && isCssTokSepScalar(inner[j]) { j += 1 }
+            guard let (ident, nxt) = cssParseIdentAt(inner, j),
+                  ident.hasPrefix("--"), ident.unicodeScalars.count > 2 else { return false }
+            var k = nxt
+            while k < m && isCssTokSepScalar(inner[k]) { k += 1 }
+            if k < m && inner[k] != "," { return false }
+            found = true
+            i = closeP + 1
+        } else {
+            i += 1
+        }
+    }
+    return found
+}
+
+private func evalCssSupportsDecl(_ inner: String) -> Bool {
+    let sc = Array(inner.unicodeScalars)
+    let n = sc.count
+    var colon: Int? = nil
+    var i = 0
+    var paren = 0, bracket = 0
+    while i < n {
+        let c = sc[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(sc, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(sc, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }; i += 1
+        } else if c == "[" {
+            bracket += 1; i += 1
+        } else if c == "]" {
+            if bracket > 0 { bracket -= 1 }; i += 1
+        } else if c == ":" && paren == 0 && bracket == 0 {
+            colon = i; break
+        } else {
+            i += 1
+        }
+    }
+    guard let cidx = colon else { return false }
+    let rawProp = trimCssTokSep(String(String.UnicodeScalarView(sc[0..<cidx])))
+    if rawProp.isEmpty { return false }
+    let psc = Array(rawProp.unicodeScalars)
+    guard let (propIdent, end) = cssParseIdentAt(psc, 0), end == psc.count else { return false }
+    let rawVal = String(String.UnicodeScalarView(sc[(cidx + 1)..<n]))
+    let (val, _) = stripTopLevelImportant(trimCssTokSep(rawVal))
+    if propIdent.hasPrefix("--") {
+        return propIdent.unicodeScalars.count > 2 && cssCustomPropValueValid(val)
+    }
+    if val.isEmpty { return false }
+    let prop = cssAsciiLower(propIdent)
+    let vlow = cssAsciiLower(val)
+    let isWide = vlow == "inherit" || vlow == "initial" || vlow == "unset" || vlow == "revert" || vlow == "revert-layer"
+    if prop == "all" { return isWide || cssValueHasValidVar(val) }
+    let isGeom = geometryProperties.contains(prop)
+    let isPres = presentationProperties.contains(prop)
+    let isExtra = cssSupportsExtraProperties.contains(prop)
+    if !isGeom && !isPres && !isExtra { return false }
+    if isWide || cssValueHasValidVar(val) { return true }
+    if cssSupportsUnitRequiredLengthProps.contains(prop),
+       let bare = parseSvgNumberStrict(val), bare != 0.0 {
+        return false
+    }
+    if isGeom {
+        return resolveCssGeometryValue(prop, val, [:]) != nil
+    }
+    if isExtra {
+        if prop == "-webkit-transform" { return isValidCssTransform(val) }
+        return cssCustomPropValueValid(val)
+    }
+    switch prop {
+    case "transform": return isValidCssTransform(val)
+    case "transform-origin": return isValidCssTransformOrigin(val)
+    case "transform-box": return isValidCssTransformBox(val)
+    case "translate": return isValidCssTranslate(val)
+    case "rotate": return isValidCssRotate(val)
+    case "scale": return isValidCssScale(val)
+    default: return normalizeCssPresentationValue(prop, val, allowCssWide: true, isCss: true) != nil
+    }
+}
+
+private func cssSupportsEvalInParens(_ sc: [Unicode.Scalar], _ pos: Int, _ namespaces: [String: String], _ depth: Int) -> (Bool, Int)? {
+    let n = sc.count
+    if pos >= n { return nil }
+    if sc[pos] == "(" {
+        guard let close = findCssMatchingParen(sc, pos) else { return nil }
+        let inner = trimCssTokSep(String(String.UnicodeScalarView(sc[(pos + 1)..<close])))
+        if inner.isEmpty { return (false, close + 1) }
+        let isc = Array(inner.unicodeScalars)
+        var isCond = isc[0] == "(" || cssHasTopLevelLogicKw(inner)
+        if !isCond, let (kw, nxt) = cssParseIdentAt(isc, 0), nxt < isc.count {
+            let kl = cssAsciiLower(kw)
+            if kl == "not" && isCssTokSepScalar(isc[nxt]) {
+                isCond = true
+            } else if isc[nxt] == "(" {
+                isCond = true
+            }
+        }
+        let val = isCond
+            ? evalCssSupportsCondition(inner, namespaces, depth: depth + 1)
+            : evalCssSupportsDecl(inner)
+        return (val, close + 1)
+    }
+    if let (kw, nxt) = cssParseIdentAt(sc, pos), nxt < n, sc[nxt] == "(" {
+        guard let close = findCssMatchingParen(sc, nxt) else { return nil }
+        let rawArg = String(String.UnicodeScalarView(sc[(nxt + 1)..<close]))
+        let arg = trimCssTokSep(rawArg)
+        let fnLow = cssAsciiLower(kw)
+        let ok: Bool
+        switch fnLow {
+        case "selector":
+            var dummyId = 0
+            ok = parseSelectorExt(rawArg, namespaces: namespaces, nextPseudoId: &dummyId, forgiving: false) != nil
+        case "font-tech":
+            ok = cssSupportsFontTechs.contains(cssAsciiLower(arg))
+        case "font-format":
+            let asc = Array(arg.unicodeScalars)
+            if !asc.isEmpty && (asc[0] == "'" || asc[0] == "\"") {
+                if let (fmt, end) = cssParseStringAt(asc, 0),
+                   trimCssTokSep(String(String.UnicodeScalarView(asc[end..<asc.count]))).isEmpty {
+                    ok = cssSupportsFontFormats.contains(cssAsciiLower(fmt))
+                } else {
+                    ok = false
+                }
+            } else {
+                ok = cssSupportsFontFormats.contains(cssAsciiLower(arg))
+            }
+        case "at-rule":
+            let asc = Array(arg.unicodeScalars)
+            if !asc.isEmpty && asc[0] == "@",
+               let (nm, end) = cssParseIdentAt(asc, 1), end == asc.count {
+                ok = cssSupportsAtRules.contains(cssAsciiLower(nm))
+            } else {
+                ok = false
+            }
+        default:
+            ok = false
+        }
+        return (ok, close + 1)
+    }
+    return nil
+}
+
+private func evalCssSupportsCondition(_ text: String, _ namespaces: [String: String], depth: Int = 0) -> Bool {
+    if depth > 32 { return false }
+    let t = trimCssTokSep(text)
+    if t.isEmpty { return false }
+    let sc = Array(t.unicodeScalars)
+    let n = sc.count
+    if let (kw, nxt) = cssParseIdentAt(sc, 0), cssAsciiLower(kw) == "not", nxt < n, isCssTokSepScalar(sc[nxt]) {
+        var j = nxt
+        while j < n && isCssTokSepScalar(sc[j]) { j += 1 }
+        guard let (val, end) = cssSupportsEvalInParens(sc, j, namespaces, depth) else { return false }
+        if !trimCssTokSep(String(String.UnicodeScalarView(sc[end..<n]))).isEmpty { return false }
+        return !val
+    }
+    guard let (firstVal, firstPos) = cssSupportsEvalInParens(sc, 0, namespaces, depth) else { return false }
+    var acc = firstVal
+    var pos = firstPos
+    var opKind: Bool? = nil
+    while true {
+        while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+        if pos >= n { return acc }
+        guard let (kw, nxt) = cssParseIdentAt(sc, pos) else { return false }
+        let kl = cssAsciiLower(kw)
+        let isAnd: Bool
+        if kl == "and" { isAnd = true }
+        else if kl == "or" { isAnd = false }
+        else { return false }
+        if let prev = opKind, prev != isAnd { return false }
+        opKind = isAnd
+        pos = nxt
+        if pos >= n || !isCssTokSepScalar(sc[pos]) { return false }
+        while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+        guard let (v2, end) = cssSupportsEvalInParens(sc, pos, namespaces, depth) else { return false }
+        pos = end
+        acc = isAnd ? (acc && v2) : (acc || v2)
+    }
+}
+
+private final class CssLayerTree {
+    var children: [[Int]] = [[]]
+    var named: [[CssWord: Int]] = [[:]]
+
+    func ensurePath(_ parentId: Int, _ parts: [String]) -> Int {
+        var cur = parentId
+        for p in parts {
+            let key = CssWord(text: p)
+            if let nxt = named[cur][key] {
+                cur = nxt
+            } else {
+                let nxt = children.count
+                children.append([])
+                named.append([:])
+                children[cur].append(nxt)
+                named[cur][key] = nxt
+                cur = nxt
+            }
+        }
+        return cur
+    }
+
+    func newAnon(_ parentId: Int) -> Int {
+        let nid = children.count
+        children.append([])
+        named.append([:])
+        children[parentId].append(nid)
+        return nid
+    }
+
+    func computeRanks() -> [Int] {
+        var ranks = Array(repeating: 0, count: children.count)
+        var nextRank = 0
+        var stack: [(Int, Bool)] = [(0, false)]
+        while let (node, expanded) = stack.popLast() {
+            if expanded {
+                ranks[node] = nextRank
+                nextRank += 1
+            } else {
+                stack.append((node, true))
+                for ch in children[node].reversed() {
+                    stack.append((ch, false))
+                }
+            }
+        }
+        return ranks
+    }
+}
+
+private func parseCssLayerName(_ raw: String) -> [String]? {
+    let s = trimCssTokSep(raw)
+    if s.isEmpty { return nil }
+    let sc = Array(s.unicodeScalars)
+    let n = sc.count
+    var parts: [String] = []
+    var i = 0
+    while true {
+        guard let (ident, nxt) = cssParseIdentAt(sc, i) else { return nil }
+        parts.append(ident)
+        i = nxt
+        if i >= n { return parts }
+        if sc[i] != "." { return nil }
+        i += 1
+    }
+}
+
+private func makeCssWhereScopeStep(_ comb: CssComb = .descendant) -> CssStep {
+    CssStep(comb: comb, ns: .any, tag: nil, ids: [], classes: [], attrs: [], pseudos: [.whereScope])
+}
+
+private func makeCssIsParentStep(_ parentSteps: CssSelectorListBox, _ comb: CssComb = .descendant) -> CssStep {
+    CssStep(comb: comb, ns: .any, tag: nil, ids: [], classes: [], attrs: [], pseudos: [.isAny(parentSteps)])
+}
+
+private func parseCssScopePrelude(
+    _ prelude: String,
+    namespaces: [String: String],
+    nextPseudoId: inout Int,
+    parentArms: [([CssStep], Int)]?,
+    inScopeCtx: Bool,
+    styleParentNid: Int?
+) -> CssScope? {
+    let s = trimCssTokSep(prelude)
+    let sc = Array(s.unicodeScalars)
+    let n = sc.count
+    var i = 0
+    var implicitNid: Int? = nil
+    var startArms: [[CssStep]]? = nil
+    if i < n && sc[i] == "(" {
+        guard let closeP = findCssMatchingParen(sc, i) else { return nil }
+        let startRaw = String(String.UnicodeScalarView(sc[(i + 1)..<closeP]))
+        guard let parsedStart = parseCssSelectorListInCtx(
+            startRaw, namespaces: namespaces, nextPseudoId: &nextPseudoId,
+            parentArms: parentArms, inScopeCtx: inScopeCtx
+        ) else { return nil }
+        startArms = parsedStart.map { $0.0 }
+        i = closeP + 1
+        while i < n && isCssTokSepScalar(sc[i]) { i += 1 }
+    } else {
+        implicitNid = styleParentNid ?? 0
+    }
+
+    var endArms: [[CssStep]]? = nil
+    if i < n {
+        guard let (kw, nxt) = cssParseIdentAt(sc, i), cssAsciiLower(kw) == "to" else { return nil }
+        i = nxt
+        if i >= n || !isCssTokSepScalar(sc[i]) { return nil }
+        while i < n && isCssTokSepScalar(sc[i]) { i += 1 }
+        if i >= n || sc[i] != "(" { return nil }
+        guard let closeP = findCssMatchingParen(sc, i) else { return nil }
+        let endRaw = String(String.UnicodeScalarView(sc[(i + 1)..<closeP]))
+        i = closeP + 1
+        if !trimCssTokSep(String(String.UnicodeScalarView(sc[i..<n]))).isEmpty { return nil }
+        var eArms: [[CssStep]] = []
+        for arm in splitCssSelectorList(endRaw) {
+            let fl = CssSelectorFlags()
+            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, allowLeadingCombinator: true, flags: fl) else { return nil }
+            var st = p.steps
+            if fl.hasExplicitLead {
+                st[0].comb = p.lead
+                st.insert(makeCssWhereScopeStep(.descendant), at: 0)
+            } else if !fl.hasAmp && !fl.hasScope {
+                st[0].comb = .descendant
+                st.insert(makeCssWhereScopeStep(.descendant), at: 0)
+            }
+            eArms.append(st)
+        }
+        if eArms.isEmpty { return nil }
+        endArms = eArms
+    }
+    return CssScope(implicitNid: implicitNid, startArms: startArms, endArms: endArms)
+}
+
+private func cssScopeRootMatchesStart(
+    _ scope: CssScope,
+    _ dom: [CssNode],
+    _ rootNid: Int,
+    _ outerScopeRoot: Int?,
+    _ cache: CssMatchCache
+) -> Bool {
+    if let startArms = scope.startArms {
+        return startArms.contains(where: { cssSelectsDom($0, dom, rootNid, nil, cache, outerScopeRoot) })
+    }
+    return scope.implicitNid == rootNid
+}
+
+private func cssScopeNotLimited(
+    _ scope: CssScope,
+    _ dom: [CssNode],
+    _ targetNid: Int,
+    _ rootNid: Int,
+    _ cache: CssMatchCache
+) -> Bool {
+    guard let endArms = scope.endArms else { return true }
+    var cur: Int? = targetNid
+    while let c = cur {
+        for eArm in endArms {
+            if cssSelectsDom(eArm, dom, c, nil, cache, rootNid) { return false }
+        }
+        if c == rootNid { break }
+        cur = dom[c].parent
+    }
+    return true
+}
+
+private func cssInScopeChainAt(
+    _ chain: CssScopeChainBox,
+    _ idx: Int,
+    _ dom: [CssNode],
+    _ target: Int,
+    _ r: Int,
+    _ cache: CssMatchCache
+) -> Bool {
+    let tKey = chain.hasEndPrefix[idx] ? target : -1
+    let ck = CssScopeInCacheKey(chainId: ObjectIdentifier(chain), idx: idx, r: r, target: tKey)
+    if let cached = cache.scopeIn[ck] { return cached }
+    let sc = chain.scopes[idx]
+    var ok = false
+    if cssScopeNotLimited(sc, dom, target, r, cache) {
+        if idx == 0 {
+            ok = cssScopeRootMatchesStart(sc, dom, r, nil, cache)
+        } else {
+            var outerR: Int? = r
+            while let orNid = outerR {
+                if cssScopeRootMatchesStart(sc, dom, r, orNid, cache)
+                    && cssInScopeChainAt(chain, idx - 1, dom, target, orNid, cache) {
+                    ok = true
+                    break
+                }
+                outerR = dom[orNid].parent
+            }
+        }
+    }
+    cache.scopeIn[ck] = ok
+    return ok
+}
+
+private func cssMatchScopedRule(
+    _ steps: [CssStep],
+    _ scopeChain: CssScopeChainBox,
+    _ dom: [CssNode],
+    _ nid: Int,
+    _ cache: CssMatchCache
+) -> Int? {
+    let lastIdx = scopeChain.scopes.count - 1
+    var r: Int? = nid
+    var dist = 0
+    while let rn = r {
+        if cssInScopeChainAt(scopeChain, lastIdx, dom, nid, rn, cache),
+           cssSelectsDom(steps, dom, nid, nil, cache, rn) {
+            return dist
+        }
+        r = dom[rn].parent
+        dist += 1
+    }
+    return nil
+}
+
+private func parseCssSelectorListInCtx(
+    _ selectors: String,
+    namespaces: [String: String],
+    nextPseudoId: inout Int,
+    parentArms: [([CssStep], Int)]?,
+    inScopeCtx: Bool
+) -> [([CssStep], Int)]? {
+    let pBox = parentArms.map { CssSelectorListBox($0.map { $0.0 }) }
+    let pWeight = parentArms?.map { $0.1 }.max() ?? 0
+    let allowLead = (parentArms != nil) || inScopeCtx
+    var parsedArms: [([CssStep], Int)] = []
+    for sel in splitCssSelectorList(selectors) {
+        let fl = CssSelectorFlags()
+        guard let p = parseSelectorExt(
+            sel, namespaces: namespaces, nextPseudoId: &nextPseudoId,
+            allowLeadingCombinator: allowLead, parentSteps: pBox, parentWeight: pWeight, flags: fl
+        ) else { return nil }
+        var steps = p.steps
+        var weight = p.weight
+        if let pSt = pBox {
+            if fl.hasExplicitLead {
+                steps[0].comb = p.lead
+                steps.insert(makeCssIsParentStep(pSt, .descendant), at: 0)
+                weight += pWeight
+            } else if !fl.hasAmp {
+                steps[0].comb = .descendant
+                steps.insert(makeCssIsParentStep(pSt, .descendant), at: 0)
+                weight += pWeight
+            }
+        } else if inScopeCtx {
+            if fl.hasExplicitLead {
+                steps[0].comb = p.lead
+                steps.insert(makeCssWhereScopeStep(.descendant), at: 0)
+            } else if !fl.hasAmp && !fl.hasScope {
+                steps[0].comb = .descendant
+                steps.insert(makeCssWhereScopeStep(.descendant), at: 0)
+            }
+        }
+        parsedArms.append((steps, weight))
+    }
+    return parsedArms.isEmpty ? nil : parsedArms
+}
+
+private func scanCssAtRule(_ scalars: [Unicode.Scalar], _ start: Int) -> (String, Int, String, (Int, Int)?, Bool) {
     let n = scalars.count
-    var namespaces: [String: String] = [:]
-    var sawValidRule = false
-    var nextPseudoId = 0
+    guard let (atId, p0) = cssParseIdentAt(scalars, start + 1) else {
+        return ("", n, "", nil, false)
+    }
+    let atName = cssAsciiLower(atId)
+    var i = p0
+    let preludeStart = i
+    var paren = 0, bracket = 0
+    while i < n {
+        if let uEnd = cssUnquotedUrlEnd(scalars, i) { i = uEnd; continue }
+        let c = scalars[i]
+        if c == "\\" {
+            i = skipCssEscapeScalars(scalars, i)
+        } else if c == "'" || c == "\"" {
+            i = cssStringEnd(scalars, i)
+        } else if c == "(" {
+            paren += 1; i += 1
+        } else if c == ")" {
+            if paren > 0 { paren -= 1 }; i += 1
+        } else if c == "[" {
+            bracket += 1; i += 1
+        } else if c == "]" {
+            if bracket > 0 { bracket -= 1 }; i += 1
+        } else if c == ";" && paren == 0 && bracket == 0 {
+            let prel = String(String.UnicodeScalarView(scalars[preludeStart..<i]))
+            return (atName, i + 1, prel, nil, false)
+        } else if c == "{" && paren == 0 && bracket == 0 {
+            let prel = String(String.UnicodeScalarView(scalars[preludeStart..<i]))
+            let (closeIdx, nxt) = findCssBlockEnd(scalars, i)
+            return (atName, nxt, prel, (i, closeIdx), true)
+        } else {
+            i += 1
+        }
+    }
+    let prel = String(String.UnicodeScalarView(scalars[preludeStart..<n]))
+    return (atName, n, prel, nil, false)
+}
+
+private func parseCssBlock(
+    _ scalars: [Unicode.Scalar],
+    rules: inout [CssRule],
+    order: inout Int,
+    nextPseudoId: inout Int,
+    layers: CssLayerTree,
+    namespaces: inout [String: String],
+    rootVw: Double,
+    rootVh: Double,
+    styleParentNid: Int?,
+    isTopLevel: Bool,
+    parentArms: [([CssStep], Int)]?,
+    inScopeCtx: Bool,
+    allowDecls: Bool,
+    layerId: Int,
+    scopeChain: CssScopeChainBox,
+    depth: Int
+) {
+    if depth > 32 { return }
+    let n = scalars.count
     var pos = 0
+    var sawValidRule = false
+    var pendingDecls: [CssDecl] = []
+    let inDeclBlock = allowDecls
+
+    func flushPending() {
+        if pendingDecls.isEmpty { return }
+        let decls = pendingDecls
+        pendingDecls = []
+        if let pArms = parentArms {
+            for (steps, weight) in pArms {
+                rules.append(CssRule(steps: steps, weight: weight, decls: decls, order: order, layerId: layerId, scopeChain: scopeChain))
+            }
+        } else if inScopeCtx {
+            rules.append(CssRule(steps: [makeCssWhereScopeStep(.descendant)], weight: 0, decls: decls, order: order, layerId: layerId, scopeChain: scopeChain))
+        }
+        order += 1
+    }
+
     while pos < n {
         while pos < n {
-            while pos < n && isSvgWsScalar(scalars[pos]) { pos += 1 }
-            if pos + 4 <= n && scalars[pos] == "<" && scalars[pos + 1] == "!" && scalars[pos + 2] == "-" && scalars[pos + 3] == "-" {
+            while pos < n && isCssTokSepScalar(scalars[pos]) { pos += 1 }
+            if isTopLevel && pos + 4 <= n && scalars[pos] == "<" && scalars[pos + 1] == "!" && scalars[pos + 2] == "-" && scalars[pos + 3] == "-" {
                 pos += 4
-            } else if pos + 3 <= n && scalars[pos] == "-" && scalars[pos + 1] == "-" && scalars[pos + 2] == ">" {
+            } else if isTopLevel && pos + 3 <= n && scalars[pos] == "-" && scalars[pos + 1] == "-" && scalars[pos + 2] == ">" {
                 pos += 3
+            } else if inDeclBlock && pos < n && scalars[pos] == ";" {
+                pos += 1
             } else {
                 break
             }
         }
         if pos >= n { break }
         if scalars[pos] == "@", let (atId, _) = cssParseIdentAt(scalars, pos + 1) {
-            let atName = cssAsciiLower(atId)
-            if atName == "namespace"
+            let atNamePeek = cssAsciiLower(atId)
+            if isTopLevel
+                && atNamePeek == "namespace"
                 && pos + 10 <= n
                 && cssAsciiLower(String(String.UnicodeScalarView(scalars[pos..<(pos + 10)]))) == "@namespace"
-                && (pos + 10 == n || isSvgWsScalar(scalars[pos + 10]) || scalars[pos + 10] == "'" || scalars[pos + 10] == "\"") {
+                && (pos + 10 == n || isCssTokSepScalar(scalars[pos + 10]) || scalars[pos + 10] == "'" || scalars[pos + 10] == "\"") {
                 let (entry, nextPos) = parseNamespaceAtRule(scalars, pos)
                 if let (pfx, uri) = entry, !sawValidRule { namespaces[pfx] = uri }
                 pos = nextPos
-            } else {
-                let (nextPos, hadBlock) = skipAtRule(scalars, pos)
-                if hadBlock && isBlockAtRuleForbiddingLateNs(atName) {
-                    sawValidRule = true
-                }
-                pos = nextPos
-            }
-            continue
-        }
-        var open: Int? = nil
-        var i = pos
-        var paren = 0
-        var bracket = 0
-        while i < n {
-            if let uEnd = cssUnquotedUrlEnd(scalars, i) {
-                i = uEnd
                 continue
             }
-            let c = scalars[i]
-            if c == "\\" {
-                i = skipCssEscapeScalars(scalars, i)
-            } else if c == "'" || c == "\"" {
-                i = cssStringEnd(scalars, i)
-            } else if c == "(" {
-                paren += 1; i += 1
-            } else if c == ")" {
-                if paren > 0 { paren -= 1 }; i += 1
-            } else if c == "[" {
-                bracket += 1; i += 1
-            } else if c == "]" {
-                if bracket > 0 { bracket -= 1 }; i += 1
-            } else if c == "{" && paren == 0 && bracket == 0 {
-                open = i
-                break
-            } else {
-                i += 1
+            let (atName, nextPos, prelude, spanOpt, hadBlock) = scanCssAtRule(scalars, pos)
+            if !hadBlock {
+                if atName == "layer" {
+                    let rawNames = splitCssTopLevel(prelude, sep: ",")
+                    var parsed: [[String]] = []
+                    var allOk = !rawNames.isEmpty
+                    for rn in rawNames {
+                        if let pn = parseCssLayerName(rn) { parsed.append(pn) }
+                        else { allOk = false; break }
+                    }
+                    if allOk {
+                        for pn in parsed { _ = layers.ensurePath(layerId, pn) }
+                    }
+                }
+                pos = nextPos
+                continue
             }
+            flushPending()
+            if isTopLevel && isBlockAtRuleForbiddingLateNs(atName) {
+                sawValidRule = true
+            }
+            let (openIdx, closeIdx) = spanOpt!
+            let innerScalars = Array(scalars[(openIdx + 1)..<closeIdx])
+            switch atName {
+            case "media":
+                if evalCssMediaQueryList(prelude, rootVw, rootVh) {
+                    parseCssBlock(
+                        innerScalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+                        layers: layers, namespaces: &namespaces, rootVw: rootVw, rootVh: rootVh,
+                        styleParentNid: styleParentNid, isTopLevel: false,
+                        parentArms: parentArms, inScopeCtx: inScopeCtx, allowDecls: parentArms != nil,
+                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1
+                    )
+                }
+            case "supports":
+                if evalCssSupportsCondition(prelude, namespaces, depth: 0) {
+                    parseCssBlock(
+                        innerScalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+                        layers: layers, namespaces: &namespaces, rootVw: rootVw, rootVh: rootVh,
+                        styleParentNid: styleParentNid, isTopLevel: false,
+                        parentArms: parentArms, inScopeCtx: inScopeCtx, allowDecls: parentArms != nil,
+                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1
+                    )
+                }
+            case "layer":
+                let tp = trimCssTokSep(prelude)
+                var subLayer: Int? = nil
+                if tp.isEmpty {
+                    subLayer = layers.newAnon(layerId)
+                } else if !tp.unicodeScalars.contains(",") {
+                    if let pn = parseCssLayerName(tp) { subLayer = layers.ensurePath(layerId, pn) }
+                }
+                if let sl = subLayer {
+                    parseCssBlock(
+                        innerScalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+                        layers: layers, namespaces: &namespaces, rootVw: rootVw, rootVh: rootVh,
+                        styleParentNid: styleParentNid, isTopLevel: false,
+                        parentArms: parentArms, inScopeCtx: inScopeCtx, allowDecls: parentArms != nil,
+                        layerId: sl, scopeChain: scopeChain, depth: depth + 1
+                    )
+                }
+            case "scope":
+                let scParentArms = scopeChain.scopes.isEmpty ? parentArms : nil
+                let scInScope = !scopeChain.scopes.isEmpty || inScopeCtx
+                if let sc = parseCssScopePrelude(prelude, namespaces: namespaces, nextPseudoId: &nextPseudoId, parentArms: scParentArms, inScopeCtx: scInScope, styleParentNid: styleParentNid) {
+                    parseCssBlock(
+                        innerScalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+                        layers: layers, namespaces: &namespaces, rootVw: rootVw, rootVh: rootVh,
+                        styleParentNid: styleParentNid, isTopLevel: false,
+                        parentArms: nil, inScopeCtx: true, allowDecls: true,
+                        layerId: layerId, scopeChain: CssScopeChainBox(scopeChain.scopes + [sc]), depth: depth + 1
+                    )
+                }
+            default:
+                break
+            }
+            pos = nextPos
+            continue
+        }
+
+        if inDeclBlock {
+            if pos + 2 <= n && scalars[pos] == "-" && scalars[pos + 1] == "-",
+               let (_, p1) = cssParseIdentAt(scalars, pos) {
+                var j = p1
+                while j < n && isSvgWsScalar(scalars[j]) { j += 1 }
+                if j < n && scalars[j] == ":" {
+                    var i = j + 1
+                    var paren = 0, bracket = 0, brace = 0
+                    while i < n {
+                        let c = scalars[i]
+                        if c == "\\" { i = skipCssEscapeScalars(scalars, i) }
+                        else if c == "'" || c == "\"" { i = cssStringEnd(scalars, i) }
+                        else if c == "(" { paren += 1; i += 1 }
+                        else if c == ")" { if paren > 0 { paren -= 1 }; i += 1 }
+                        else if c == "[" { bracket += 1; i += 1 }
+                        else if c == "]" { if bracket > 0 { bracket -= 1 }; i += 1 }
+                        else if c == "{" { brace += 1; i += 1 }
+                        else if c == "}" { if brace > 0 { brace -= 1 }; i += 1 }
+                        else if c == ";" && paren == 0 && bracket == 0 && brace == 0 { i += 1; break }
+                        else { i += 1 }
+                    }
+                    pos = i
+                    continue
+                }
+            }
+            var i = pos
+            var paren = 0, bracket = 0
+            var hitOpen: Int? = nil
+            var hitSemi: Int? = nil
+            while i < n {
+                if let uEnd = cssUnquotedUrlEnd(scalars, i) { i = uEnd; continue }
+                let c = scalars[i]
+                if c == "\\" { i = skipCssEscapeScalars(scalars, i) }
+                else if c == "'" || c == "\"" { i = cssStringEnd(scalars, i) }
+                else if c == "(" { paren += 1; i += 1 }
+                else if c == ")" { if paren > 0 { paren -= 1 }; i += 1 }
+                else if c == "[" { bracket += 1; i += 1 }
+                else if c == "]" { if bracket > 0 { bracket -= 1 }; i += 1 }
+                else if c == ";" && paren == 0 && bracket == 0 { hitSemi = i; break }
+                else if c == "{" && paren == 0 && bracket == 0 { hitOpen = i; break }
+                else { i += 1 }
+            }
+            if let openIdx = hitOpen {
+                flushPending()
+                let (closeIdx, nextPos) = findCssBlockEnd(scalars, openIdx)
+                let selStr = String(String.UnicodeScalarView(scalars[pos..<openIdx]))
+                let bodyScalars = Array(scalars[(openIdx + 1)..<closeIdx])
+                if let nestedArms = parseCssSelectorListInCtx(selStr, namespaces: namespaces, nextPseudoId: &nextPseudoId, parentArms: parentArms, inScopeCtx: inScopeCtx) {
+                    parseCssBlock(
+                        bodyScalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+                        layers: layers, namespaces: &namespaces, rootVw: rootVw, rootVh: rootVh,
+                        styleParentNid: styleParentNid, isTopLevel: false,
+                        parentArms: nestedArms, inScopeCtx: false, allowDecls: true,
+                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1
+                    )
+                }
+                pos = nextPos
+                continue
+            }
+            let declEnd = hitSemi ?? n
+            let rawDecl = String(String.UnicodeScalarView(scalars[pos..<declEnd]))
+            pendingDecls.append(contentsOf: parseCssDeclarations(rawDecl))
+            pos = hitSemi.map { $0 + 1 } ?? n
+            continue
+        }
+
+        var open: Int? = nil
+        var i = pos
+        var paren = 0, bracket = 0
+        while i < n {
+            if let uEnd = cssUnquotedUrlEnd(scalars, i) { i = uEnd; continue }
+            let c = scalars[i]
+            if c == "\\" { i = skipCssEscapeScalars(scalars, i) }
+            else if c == "'" || c == "\"" { i = cssStringEnd(scalars, i) }
+            else if c == "(" { paren += 1; i += 1 }
+            else if c == ")" { if paren > 0 { paren -= 1 }; i += 1 }
+            else if c == "[" { bracket += 1; i += 1 }
+            else if c == "]" { if bracket > 0 { bracket -= 1 }; i += 1 }
+            else if c == "{" && paren == 0 && bracket == 0 { open = i; break }
+            else { i += 1 }
         }
         guard let openIdx = open else { break }
         let (closeIdx, nextPos) = findCssBlockEnd(scalars, openIdx)
         let selStr = String(String.UnicodeScalarView(scalars[pos..<openIdx]))
-        let bodyStr = String(String.UnicodeScalarView(scalars[(openIdx + 1)..<closeIdx]))
-        let decls = parseCssDeclarations(bodyStr)
-        var parsedArms: [([CssStep], Int)] = []
-        var validList = true
-        for sel in splitCssSelectorList(selStr) {
-            if let parsed = parseSelectorExt(sel, namespaces: namespaces, nextPseudoId: &nextPseudoId) {
-                parsedArms.append((parsed.steps, parsed.weight))
-            } else {
-                validList = false
-                break
-            }
-        }
-        if validList {
-            for (steps, weight) in parsedArms {
-                rules.append(CssRule(steps: steps, weight: weight, decls: decls, order: order))
-            }
+        let bodyScalars = Array(scalars[(openIdx + 1)..<closeIdx])
+        if let parsedArms = parseCssSelectorListInCtx(selStr, namespaces: namespaces, nextPseudoId: &nextPseudoId, parentArms: nil, inScopeCtx: inScopeCtx) {
             sawValidRule = true
+            parseCssBlock(
+                bodyScalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+                layers: layers, namespaces: &namespaces, rootVw: rootVw, rootVh: rootVh,
+                styleParentNid: styleParentNid, isTopLevel: false,
+                parentArms: parsedArms, inScopeCtx: false, allowDecls: true,
+                layerId: layerId, scopeChain: scopeChain, depth: depth + 1
+            )
+        } else {
+            order += 1
         }
-        order += 1
         pos = nextPos
     }
+
+    flushPending()
+}
+
+private func parseStyleSheetInto(
+    _ text: String,
+    rules: inout [CssRule],
+    order: inout Int,
+    nextPseudoId: inout Int,
+    layers: CssLayerTree,
+    rootVw: Double,
+    rootVh: Double,
+    styleParentNid: Int?
+) {
+    let stripped = stripCssComments(text)
+    let scalars = Array(stripped.unicodeScalars)
+    var namespaces: [String: String] = [:]
+    let emptyScopes = CssScopeChainBox([])
+    parseCssBlock(
+        scalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+        layers: layers, namespaces: &namespaces, rootVw: rootVw, rootVh: rootVh,
+        styleParentNid: styleParentNid, isTopLevel: true,
+        parentArms: nil, inScopeCtx: false, allowDecls: false, layerId: 0, scopeChain: emptyScopes, depth: 0
+    )
 }
 
 func isSvgWsScalar(_ c: Unicode.Scalar) -> Bool {
@@ -7597,17 +9033,31 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
 
 private let svgNs = "http://www.w3.org/2000/svg"
 
-private func collectStyleSheets(_ root: XMLElement, into out: inout [String]) {
+private func collectStyleSheets(
+    _ root: XMLElement,
+    _ rootVw: Double,
+    _ rootVh: Double,
+    into out: inout [(String, Int?)]
+) {
     // A page's own `<style>` counts in a drawing too, as in a browser.
     let read = [root.uri ?? "", svgNs, xhtmlNs]
-    var stack: [XMLElement] = [root]
-    while let node = stack.popLast() {
-        if node.localName == "style", read.contains(where: { cssSame(node.uri ?? "", $0) }) {
-            out.append(node.stringValue ?? "")
+    var stack: [(XMLElement, Int?)] = [(root, nil)]
+    var nidCounter = 0
+    while let (node, parentNid) = stack.popLast() {
+        let curNid = nidCounter
+        nidCounter += 1
+        if cssSame(node.localName ?? "", "style"), read.contains(where: { cssSame(node.uri ?? "", $0) }) {
+            let stType = node.said("type")
+            let typeOk = (stType == nil || stType!.isEmpty || cssSame(cssAsciiLower(stType!), "text/css"))
+            let stMedia = node.said("media")
+            let mediaOk = (stMedia == nil || trimSvgWs(stMedia!).isEmpty || evalCssMediaQueryList(stMedia!, rootVw, rootVh))
+            if typeOk && mediaOk {
+                out.append((node.stringValue ?? "", parentNid))
+            }
         }
         if let kids = node.children {
             for child in kids.reversed() {
-                if let e = child as? XMLElement { stack.append(e) }
+                if let e = child as? XMLElement { stack.append((e, curNid)) }
             }
         }
     }
@@ -7670,22 +9120,92 @@ private func setAsideUndrawn(_ root: XMLElement) {
     root.insertChild(holder, at: 0)
 }
 
-/// (tier, specificity, rule order, declaration index): the largest wins.
-private typealias CssKey = (Int, Int, Int, Int)
+/// (tier, layerKey, specificity, negProximity, rule order, declaration index): the largest wins.
+private typealias CssKey = (Int, Int, Int, Int, Int, Int)
 
 private func cssKeyGreater(_ a: CssKey, _ b: CssKey) -> Bool {
     if a.0 != b.0 { return a.0 > b.0 }
     if a.1 != b.1 { return a.1 > b.1 }
     if a.2 != b.2 { return a.2 > b.2 }
-    return a.3 > b.3
+    if a.3 != b.3 { return a.3 > b.3 }
+    if a.4 != b.4 { return a.4 > b.4 }
+    return a.5 > b.5
 }
 
-private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
+private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int]) {
     enum Step {
         case enter(XMLElement)
         case exit
     }
-    let dom = rules.isEmpty ? [] : buildCssDom(root)
+    struct PreCssDecl {
+        let prop: String
+        let norm: String
+        let tier: Int
+        let lKey: Int
+        let idx: Int
+        let needsParentGeom: Bool
+    }
+    struct PreCssRule {
+        let steps: [CssStep]
+        let weight: Int
+        let decls: [PreCssDecl]
+        let order: Int
+        let scopeChain: CssScopeChainBox
+    }
+    func prenormalizeRuleDecl(_ prop: String, _ value: String) -> (String, String, Bool)? {
+        let trimmed = trimSvgWs(value)
+        if cssAsciiLower(trimmed) == "revert-layer" {
+            let dest = prop == "text-decoration-line" ? "text-decoration" : prop
+            return (dest, "revert-layer", false)
+        }
+        if geometryProperties.contains(prop) {
+            if cssAsciiLower(trimmed) == "inherit" {
+                return (prop, value, true)
+            }
+            guard let norm = resolveCssGeometryValue(prop, value, [:]) else { return nil }
+            return (prop, norm, false)
+        }
+        switch prop {
+        case "transform": return isValidCssTransform(value) ? (prop, value, false) : nil
+        case "transform-origin": return isValidCssTransformOrigin(value) ? (prop, value, false) : nil
+        case "transform-box": return isValidCssTransformBox(value) ? (prop, trimmed.lowercased(), false) : nil
+        case "translate": return isValidCssTranslate(value) ? (prop, value, false) : nil
+        case "rotate": return isValidCssRotate(value) ? (prop, value, false) : nil
+        case "scale": return isValidCssScale(value) ? (prop, value, false) : nil
+        case "text-decoration-line":
+            guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
+            return ("text-decoration", n, false)
+        default:
+            guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
+            return (prop, n, false)
+        }
+    }
+
+    let maxLayerRank = layerRanks.first ?? 0
+    var anyDocRevertLayer = false
+    var rulesByTag: [CssWord: [PreCssRule]] = [:]
+    var universalRules: [PreCssRule] = []
+    var hasActiveRules = false
+    for rule in rules {
+        let lRank = layerRanks[rule.layerId]
+        var preDecls: [PreCssDecl] = []
+        for (idx, d) in rule.decls.enumerated() {
+            guard let (dest, norm, needsPg) = prenormalizeRuleDecl(d.prop, d.value) else { continue }
+            if norm == "revert-layer" { anyDocRevertLayer = true }
+            let tier = d.important ? 3 : 1
+            let lKey = d.important ? (maxLayerRank - lRank) : lRank
+            preDecls.append(PreCssDecl(prop: dest, norm: norm, tier: tier, lKey: lKey, idx: idx, needsParentGeom: needsPg))
+        }
+        if preDecls.isEmpty { continue }
+        hasActiveRules = true
+        let entry = PreCssRule(steps: rule.steps, weight: rule.weight, decls: preDecls, order: rule.order, scopeChain: rule.scopeChain)
+        if let lastTag = rule.steps.last?.tag {
+            rulesByTag[CssWord(text: lastTag), default: []].append(entry)
+        } else {
+            universalRules.append(entry)
+        }
+    }
+    let dom = hasActiveRules ? buildCssDom(root) : []
     let cssCache = CssMatchCache()
     var domCursor = 0
     var (rootVw, rootVh) = rootViewportSize(root, 16.0)
@@ -7705,55 +9225,104 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
             let outermost = (node === root)
             let parentGeom = geomStack.last ?? [:]
             let parentFont = fontStack.last ?? 16.0
+            let rawStyle = node.said("style")
+            let elemRl = anyDocRevertLayer || (rawStyle.map { cssAsciiLower($0).contains("revert-layer") } ?? false)
             var winners: [String: (CssKey, String)] = [:]
-            func offer(_ prop: String, _ key: CssKey, _ value: String) {
-                if geometryProperties.contains(prop) {
-                    guard let norm = resolveCssGeometryValue(prop, value, parentGeom) else { return }
+            var candidates: [String: [(CssKey, String)]] = [:]
+            func record(_ prop: String, _ key: CssKey, _ norm: String) {
+                if elemRl {
+                    candidates[prop, default: []].append((key, norm))
+                } else {
                     if let (k, _) = winners[prop], !cssKeyGreater(key, k) { return }
                     winners[prop] = (key, norm)
-                    return
                 }
-                var winnerProp = prop
-                let norm: String
-                if prop == "transform" {
-                    guard isValidCssTransform(value) else { return }
-                    norm = value
-                } else if prop == "transform-origin" {
-                    guard isValidCssTransformOrigin(value) else { return }
-                    norm = value
-                } else if prop == "transform-box" {
-                    guard isValidCssTransformBox(value) else { return }
-                    norm = trimSvgWs(value).lowercased()
-                } else if prop == "translate" {
-                    guard isValidCssTranslate(value) else { return }
-                    norm = value
-                } else if prop == "rotate" {
-                    guard isValidCssRotate(value) else { return }
-                    norm = value
-                } else if prop == "scale" {
-                    guard isValidCssScale(value) else { return }
-                    norm = value
-                } else if prop == "text-decoration-line" {
-                    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return }
-                    winnerProp = "text-decoration"
-                    norm = n
-                } else {
-                    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return }
-                    norm = n
-                }
-                if let (k, _) = winners[winnerProp], !cssKeyGreater(key, k) { return }
-                winners[winnerProp] = (key, norm)
             }
-            if !rules.isEmpty {
-                for rule in rules where cssSelectsDom(rule.steps, dom, nid, nil, cssCache) {
-                    for (i, d) in rule.decls.enumerated() {
-                        offer(d.prop, (d.important ? 3 : 1, rule.weight, rule.order, i), d.value)
+            func offer(_ prop: String, _ key: CssKey, _ value: String) {
+                guard let (dest, norm, needsPg) = prenormalizeRuleDecl(prop, value) else { return }
+                let normUse: String
+                if needsPg {
+                    guard let resolved = resolveCssGeometryValue(dest, norm, parentGeom) else { return }
+                    normUse = resolved
+                } else {
+                    normUse = norm
+                }
+                record(dest, key, normUse)
+            }
+            if hasActiveRules {
+                let tagBucket = rulesByTag[CssWord(text: tag)] ?? []
+                for bucket in [tagBucket, universalRules] {
+                    for rule in bucket {
+                        let negProx: Int
+                        if !rule.scopeChain.scopes.isEmpty {
+                            guard let prox = cssMatchScopedRule(rule.steps, rule.scopeChain, dom, nid, cssCache) else { continue }
+                            negProx = max(0, 1_000_000_000 - prox)
+                        } else {
+                            if !cssSelectsDom(rule.steps, dom, nid, nil, cssCache, nil) { continue }
+                            negProx = 0
+                        }
+                        for d in rule.decls {
+                            let key: CssKey = (d.tier, d.lKey, rule.weight, negProx, rule.order, d.idx)
+                            if elemRl {
+                                let valUse: String
+                                if d.needsParentGeom {
+                                    guard let r = resolveCssGeometryValue(d.prop, d.norm, parentGeom) else { continue }
+                                    valUse = r
+                                } else {
+                                    valUse = d.norm
+                                }
+                                candidates[d.prop, default: []].append((key, valUse))
+                            } else {
+                                if let (k, _) = winners[d.prop], !cssKeyGreater(key, k) { continue }
+                                let valUse: String
+                                if d.needsParentGeom {
+                                    guard let r = resolveCssGeometryValue(d.prop, d.norm, parentGeom) else { continue }
+                                    valUse = r
+                                } else {
+                                    valUse = d.norm
+                                }
+                                winners[d.prop] = (key, valUse)
+                            }
+                        }
                     }
                 }
             }
-            if let style = node.said("style") {
+            if let style = rawStyle {
                 for (i, d) in parseCssDeclarations(style).enumerated() {
-                    offer(d.prop, (d.important ? 4 : 2, 0, 0, i), d.value)
+                    offer(d.prop, (d.important ? 4 : 2, 0, 0, 0, 0, i), d.value)
+                }
+            }
+            if elemRl {
+                for (prop, var cands) in candidates {
+                    cands.sort { cssKeyGreater($0.0, $1.0) }
+                    var skipTier4 = false
+                    var skipTier3All = false
+                    var skipTier2 = false
+                    var maxTier1Rank: Int? = nil
+                    for (k, v) in cands {
+                        let (tier, lKey) = (k.0, k.1)
+                        if tier == 4 && skipTier4 { continue }
+                        if tier == 3 && skipTier3All { continue }
+                        if tier == 2 && skipTier2 { continue }
+                        if tier == 1, let mr = maxTier1Rank, lKey >= mr { continue }
+                        if v == "revert-layer" {
+                            if tier == 4 {
+                                skipTier4 = true
+                                skipTier2 = true
+                            } else if tier == 3 {
+                                let lRank = maxLayerRank - lKey
+                                skipTier3All = true
+                                skipTier2 = true
+                                maxTier1Rank = maxTier1Rank.map { min($0, lRank) } ?? lRank
+                            } else if tier == 2 {
+                                skipTier2 = true
+                            } else {
+                                maxTier1Rank = maxTier1Rank.map { min($0, lKey) } ?? lKey
+                            }
+                            continue
+                        }
+                        winners[prop] = (k, v)
+                        break
+                    }
                 }
             }
             // Compute this element's font-size so font-relative geometry lengths
@@ -7833,14 +9402,21 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule]) {
 /// Run the CSS cascade iteratively over the whole tree before flattening so
 /// `class` rules are materialized before any deep container is opened.
 private func applyCssOnly(_ root: XMLElement) {
-    var sheets: [String] = []
-    collectStyleSheets(root, into: &sheets)
+    let (rootVw, rootVh) = rootViewportSize(root, 16.0)
+    var sheets: [(String, Int?)] = []
+    collectStyleSheets(root, rootVw, rootVh, into: &sheets)
+    let layers = CssLayerTree()
     var rules: [CssRule] = []
     var order = 0
-    for sheet in sheets where !trimSvgWs(sheet).isEmpty {
-        parseStyleSheetInto(sheet, rules: &rules, order: &order)
+    var nextPseudoId = 0
+    for (sheet, styleParentNid) in sheets where !trimSvgWs(sheet).isEmpty {
+        parseStyleSheetInto(
+            sheet, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+            layers: layers, rootVw: rootVw, rootVh: rootVh, styleParentNid: styleParentNid
+        )
     }
-    applyCss(root, rules)
+    let layerRanks = layers.computeRanks()
+    applyCss(root, rules, layerRanks)
 }
 
 /// The import proper, run with the root's user unit bound (`svgToDocument`).
@@ -8292,8 +9868,7 @@ private func unreadExtractUrlId(_ val: String) -> String? {
     guard let r = lower.range(of: "url(") else { return nil }
     let urlStart = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.lowerBound))
     if let sp = splitPaintUrl(String(trimmed[urlStart...])) {
-        let bytes = Array(sp.rawUrl.utf8)
-        return bytes.first == UInt8(ascii: "#") ? String(decoding: bytes.dropFirst(), as: UTF8.self) : nil
+        return linkFragmentId(sp.rawUrl)
     }
     let startIdx = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.upperBound))
     let rest = trimmed[startIdx...]
@@ -8302,8 +9877,7 @@ private func unreadExtractUrlId(_ val: String) -> String? {
         trimSvgWs(String(rest[..<closeIdx]))
             .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
     )
-    guard inner.hasPrefix("#") else { return nil }
-    return String(inner.dropFirst())
+    return linkFragmentId(inner)
 }
 
 private func unreadHasUrl(_ val: String?) -> Bool {
@@ -8385,9 +9959,7 @@ private func unreadScanIterative(
             }
         }
         if tag == "use" {
-            let href = trimSvgWs(attr("href") ?? attr("xlink:href") ?? "")
-            if href.hasPrefix("#") {
-                let tid = String(href.dropFirst())
+            if let tid = linkFragmentId(attr("href") ?? attr("xlink:href") ?? "") {
                 if let target = byId[tid], visitedRefs.insert(tid).inserted {
                     worklist.append((target, true))
                 }
