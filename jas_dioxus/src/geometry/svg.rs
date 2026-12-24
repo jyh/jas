@@ -18351,8 +18351,16 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/live_uses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid live_uses.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 79);
+        assert!(cases.len() >= 95);
         each_twin(cases);
+        // Two sides that both lost their copy are alike: the name says where one lives.
+        for c in cases {
+            let read = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
+            let read: serde_json::Value = serde_json::from_str(&read).expect("a document");
+            let name = c["name"].as_str().unwrap();
+            let named = name.contains("stays_live") || name.contains("stay_live") || name.ends_with("where_it_lands");
+            assert_eq!(read["layers"].to_string().contains(r#""type":"live""#), named, "{name}");
+        }
     }
 
     #[test]

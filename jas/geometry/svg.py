@@ -12179,6 +12179,11 @@ def _settle_leaf_takes(node: ET.Element, tag: str, said: int) -> int:
     return takes & ~said
 
 
+def _settle_use_sizes(use: ET.Element, target: ET.Element) -> bool:
+    """Whether `use` says how large the drawing `target` is; a live copy of one can not say it."""
+    return _strip_ns(target.tag) == "svg" and ("width" in use.attrib or "height" in use.attrib)
+
+
 _SETTLE_LETTER_UNITS = frozenset({"em", "ex", "ch"})
 
 
@@ -12724,7 +12729,10 @@ def _open_uses(root: ET.Element) -> bool:
                     t_node, t_held = tgt
                     if t_held and depth < _USE_LIVE_LIMIT:
                         sub = target_painted(t_node, depth + 1)
-                        if sub is None or _settle_parts(sub[2], stands_in(nd), stands_in(parent_of.get(id(t_node)))):
+                        if (
+                            sub is None or _settle_use_sizes(nd, t_node)
+                            or _settle_parts(sub[2], stands_in(nd), stands_in(parent_of.get(id(t_node))))
+                        ):
                             return None
                         takes |= sub[2] & ~(said | (_TAKES_SIZE if said & 0b1000 else 0))
                         total_hops = sub[0] + 1
@@ -12941,7 +12949,7 @@ def _open_uses(root: ET.Element) -> bool:
                 tp_res = target_painted(t_node, 0) if t_held else None
                 if (
                     t_held and tp_res is not None and cur_groups + tp_res[1] <= _MAX_GROUP_DEPTH
-                    and stays_live(child, t_node, tp_res[2])
+                    and not _settle_use_sizes(child, t_node) and stays_live(child, t_node, tp_res[2])
                 ):
                     finish_node(child)
                     break

@@ -933,6 +933,11 @@ private func stand(_ node: XMLElement, _ here: inout Above, root: Bool = false, 
     if node.said("data-jas-live") != nil { here.named.removeAll() }
 }
 
+/// Whether `use` says how large the drawing `target` is; a live copy of one can not say it.
+private func useSizes(_ use: XMLElement, _ target: XMLElement) -> Bool {
+    target.tag == "svg" && (use.said("width") != nil || use.said("height") != nil)
+}
+
 /// Whether what a drawing takes from above, `takes`, is one thing `here` and another
 /// `there`, its own place.
 private func parts(_ takes: UInt32, _ here: Above, _ there: Above) -> Bool {
@@ -1104,7 +1109,7 @@ private final class Opening {
                         }
                         // Its place waits for the walk, which knows what a percentage is of.
                         if held, let (_, tg, takes) = targetPainted(target, 0), curGroups + tg <= maxGroupDepth,
-                           staysLive(cur, target, takes, standsHere()) { break }
+                           !useSizes(cur, target), staysLive(cur, target, takes, standsHere()) { break }
                         let id = target.said("id") ?? ""
                         guard inside.count < deepest, !inside.contains(id), takeRoom(target) else {
                             become(cur, nil)
@@ -1279,7 +1284,7 @@ private final class Opening {
                     continue
                 }
                 guard t.held, depth < liveDepth, let (subHops, subG, takes) = targetPainted(t.node, depth + 1),
-                      !parts(takes, standsIn(node), standsIn(parentOf[ObjectIdentifier(t.node)])) else {
+                      !useSizes(node, t.node), !parts(takes, standsIn(node), standsIn(parentOf[ObjectIdentifier(t.node)])) else {
                     return nil
                 }
                 taken |= takes & ~(said | (said & 0b1000 != 0 ? takesSize : 0))

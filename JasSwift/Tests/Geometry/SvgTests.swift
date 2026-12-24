@@ -3355,12 +3355,17 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_symbols/live_uses.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 79)
+    #expect(cases.count >= 95)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): differs from its twin")
+        // Two sides that both lost their copy are alike: the name says where one lives.
+        let read = try #require(try JSONSerialization.jsonObject(with: Data(got.utf8)) as? [String: Any])
+        let layers = String(decoding: try JSONSerialization.data(withJSONObject: try #require(read["layers"])), as: UTF8.self)
+        let named = name.contains("stays_live") || name.contains("stay_live") || name.hasSuffix("where_it_lands")
+        #expect(layers.contains("\"type\":\"live\"") == named, "\(name)")
     }
 }
 

@@ -136,7 +136,9 @@ store is non-empty (mirroring `print_preferences`):
   same as in the target's own place, whether the use says it, something round the
   use, or something round the target; where it is not, it is opened. Said again in
   other words (`stroke-width="1"`), or of what the target does not have (a width
-  where there is no stroke), it stays live. Pinned by
+  where there is no stroke), it stays live. A `<use>` that says how large a `<svg>` is
+  (its `width` or its `height`) is opened too: a live copy has the size of its target.
+  Pinned by
   `test_fixtures/svg_symbols/live_uses.json`. A target that takes its paint from each use, a
   `<symbol>`, or one in a `<defs>` below the root is opened at import as the
   shapes it draws, each wearing what its use wears; a definition only such uses

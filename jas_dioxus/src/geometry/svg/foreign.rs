@@ -955,6 +955,11 @@ fn stand(node: &XmlNode, here: &mut Above, is_root: bool, sized: bool) {
     if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
 }
 
+/// Whether `node`, a use, says how large the drawing `target` is; a live copy of one can not say it.
+fn use_sizes(node: &XmlNode, target: &XmlNode) -> bool {
+    strip_ns(&target.tag) == "svg" && (node.attrs.contains_key("width") || node.attrs.contains_key("height"))
+}
+
 /// Whether what a drawing takes from above, `takes`, is one thing `here` and another
 /// `there`, its own place.
 fn parts(takes: u32, here: &Above, there: &Above) -> bool {
@@ -1133,6 +1138,7 @@ impl<'a> Opening<'a> {
                             if held
                                 && let Some((_, tg, takes)) = self.target_painted(target, 0)
                                 && cur_groups + tg <= super::MAX_GROUP_DEPTH
+                                && !use_sizes(&child, target)
                                 && self.stays_live(&child, target, takes, &stands_here(&mut stack))
                             {
                                 finish_node(child, &mut stack, &mut self.inside);
@@ -1365,7 +1371,7 @@ impl<'a> Opening<'a> {
                     Some((t, held)) if held && depth < LIVE => {
                         let (sub_hops, sub_g, takes) = self.target_painted(t, depth + 1)?;
                         let (here, there) = (self.stands_in(Some(node)), self.stands_in(self.parent(t)));
-                        if parts(takes, &here, &there) { return None; }
+                        if use_sizes(node, t) || parts(takes, &here, &there) { return None; }
                         taken |= takes & !(said | if said & 0b1000 != 0 { TAKES_SIZE } else { 0 });
                         let total_hops = sub_hops + 1;
                         let total_g = g + sub_g;
