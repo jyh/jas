@@ -1251,14 +1251,6 @@
       "census": "5.1"
     },
     {
-      "id": "flatten-wrong-flattener",
-      "title": "The flatten family gates flatten_path_commands; the flattener the boolean pipeline calls is in neither roundtrip binary",
-      "evidence": "Both harnesses call flatten_path_commands / flattenPathCommands (jas_dioxus/src/bin/algorithm_roundtrip.rs and JasSwift/ToolsAlgorithm/AlgorithmRoundtrip.swift). flatten_path_to_rings / flattenPathToRings have 6 references each across the two ports' sources and zero in either harness.",
-      "blocks": "A family-name audit reports flatten as covered while the subdivision the boolean pipeline depends on is uncovered.",
-      "unblock": "Either drive flatten_path_to_rings from a family of its own, or state in the manifest row that flatten covers the command-level flattener only.",
-      "census": "5.1"
-    },
-    {
       "id": "flatten-no-arcs",
       "title": "flatten.json has no arc command, so the A-degrades-to-a-line branch of the flattener is ungated",
       "evidence": "Re-counted mechanically over the parsed fixture on this commit: 18 vectors, with 8 of them carrying a C and 4 a Q (8 C commands and 4 Q commands in total), and ZERO A commands. The census row this replaces said 3 vectors and no curve command at all -- true when it was written, and closed since by the cubic/quadratic vectors; the arc leg is what survives of it.",

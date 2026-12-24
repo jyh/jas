@@ -23,7 +23,7 @@ use jas_dioxus::algorithms::path_text_layout::layout_spaced_path_text;
 use jas_dioxus::algorithms::planar::{FaceId, PlanarGraph};
 use jas_dioxus::algorithms::shape_recognize::{recognize, RecognizeConfig, RecognizedShape};
 use jas_dioxus::algorithms::text_layout;
-use jas_dioxus::geometry::element::{PathCommand, Element, flatten_path_commands};
+use jas_dioxus::geometry::element::{PathCommand, Element, flatten_path_commands, flatten_path_to_rings};
 use jas_dioxus::interpreter::length;
 
 use serde_json::{json, Value};
@@ -288,8 +288,11 @@ fn run_flatten(vectors: &[Value]) -> Vec<Value> {
                 Element::Path(e) => e.d.clone(),
                 _ => Vec::new(),
             };
-            let pts = flatten_path_commands(&d);
-            let result: Vec<Value> = pts.iter().map(|(x, y)| json!([x, y])).collect();
+            // `rings` is what a boolean reads: one ring for each piece.
+            let result = match tc["function"].as_str() {
+                Some("rings") => json!(flatten_path_to_rings(&d)),
+                _ => json!(flatten_path_commands(&d)),
+            };
             json!({"name": name, "result": result})
         })
         .collect()

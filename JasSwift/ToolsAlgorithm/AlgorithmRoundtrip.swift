@@ -132,6 +132,10 @@ func runFlatten(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let elem = parseElement(tc["element"]!)
         var d: [PathCommand] = []
         if case .path(let p) = elem { d = p.d }
+        // `rings` is what a boolean reads: one ring for each piece.
+        if tc["function"] as? String == "rings" {
+            return ["name": name, "result": flattenPathToRings(d).map { $0.map { [$0.0, $0.1] } }]
+        }
         let pts = flattenPathCommands(d)
         let result = pts.map { [$0.0, $0.1] }
         return ["name": name, "result": result]

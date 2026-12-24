@@ -22,6 +22,20 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A compound shape has every piece of its paths (web, Mac and Windows)
+
+**Affects:** a live compound shape, a boolean operation and the Blob Brush, where a
+path has something drawn right after a close with no move between them
+(`M10 10H40V40ZL50 20V50Z`, as another program may write it).
+
+**Before:** the piece after the close was measured without its first point: three
+corners became two, and the piece was left out of the shape, or it bent from the
+wrong place.
+
+**Now:** the piece begins where the closed one began, as the canvas already drew it.
+
+**Pinned by** the six `rings_…` cases of `test_fixtures/algorithms/flatten.json`.
+
 ## 2026-12-24 — A percentage in a gradient's, a mask's or a clip's lengths, and along a path (every app)
 
 **Affects:** how an SVG file from another program is opened, where
