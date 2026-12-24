@@ -4177,7 +4177,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         };
                         gather(&mut child, None, &tp_here, false, &mut tp_place, &mut tp_runs, true);
                         let end_pt = textpath_end_user_units(&child, here.unit);
-                        if !seen_letters && end_pt.is_some() && tp_runs.iter().any(&run_has_letters) {
+                        if tp_runs.iter().any(&run_has_letters) { // drawn or not
                             seen_letters = true;
                         }
                         segments.push(TextSeg::TextPath {

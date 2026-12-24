@@ -3799,7 +3799,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     var tpPlace = seenLetters ? Place() : Place(x: nil, y: nil, dx: rawStartDx, dy: rawStartDy)
                     gather(e, nil, tpHere, false, &tpPlace, &tpRuns, replaceDeltas: true)
                     let endPt = textPathEndUserUnits(e, here.unit)
-                    if !seenLetters && endPt != nil && tpRuns.contains(where: runHasLetters) {
+                    if tpRuns.contains(where: runHasLetters) {  // drawn or not
                         seenLetters = true
                     }
                     segments.append(.textPath(node: e, here: tpHere, runs: tpRuns, endPt: endPt, tpX: tpX, tpShiftUp: tpShiftUp))

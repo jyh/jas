@@ -14722,7 +14722,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         tp_place = _SettlePlace(None, None, raw_start_dx, raw_start_dy)
                     _settle_gather_runs(child, tp_here, False, tp_place, tp_runs, tp_kept, replace_deltas=True)
                     end_pt = _textpath_end_user_units(child, here.unit)
-                    if not seen_letters and end_pt is not None and any(_run_has_letters(r) for r in tp_runs):
+                    if any(_run_has_letters(r) for r in tp_runs):  # drawn or not
                         seen_letters = True
                     segments.append(["tp", child, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up])
                     if end_pt is not None:

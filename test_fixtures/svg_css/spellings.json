@@ -2065,6 +2065,11 @@
       "name": "visibility_hidden_text_in_our_own_form_and_a_hidden_span_with_its_own_look",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"200\"><g visibility=\"hidden\"><text x=\"10\" y=\"20\" fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"Helvetica\" font-size=\"14\">AB</text></g><text x=\"10\" y=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"Helvetica\" font-size=\"14\" visibility=\"hidden\">AB</text><text x=\"10\" y=\"60\" fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"Helvetica\" font-size=\"14\">CD</text><text x=\"10\" y=\"90\" font-family=\"Helvetica\" font-size=\"14\">A<tspan visibility=\"hidden\" fill=\"#c00\" fill-opacity=\"0.5\" stroke=\"#00c\" stroke-width=\"2\" text-decoration=\"underline\">B</tspan>C</text></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"200\"><g><text x=\"10\" y=\"20\" fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"Helvetica\" font-size=\"14\" display=\"none\">AB</text></g><text x=\"10\" y=\"40\" fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"Helvetica\" font-size=\"14\" display=\"none\">AB</text><text x=\"10\" y=\"60\" fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"Helvetica\" font-size=\"14\">CD</text><text x=\"10\" y=\"90\" font-family=\"Helvetica\" font-size=\"14\"><tspan>A</tspan><tspan fill=\"none\" stroke=\"none\">B</tspan><tspan>C</tspan></text></svg>"
+    },
+    {
+      "name": "textpath_x_is_spent_on_a_first_path_that_is_not_drawn",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"140\"><text font-family=\"Helvetica\" font-size=\"14\" x=\"30\"><textPath href=\"#nope\">AB</textPath><textPath path=\"M15 40 L115 40\">HIL</textPath></text><text font-family=\"Helvetica\" font-size=\"14\" dx=\"20\"><textPath path=\"\">AB</textPath><textPath path=\"M15 80 L115 80\">HIL</textPath></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"140\"><text font-family=\"Helvetica\" font-size=\"14\"><textPath href=\"#nope\">AB</textPath><textPath path=\"M15 40 L115 40\">HIL</textPath></text><text font-family=\"Helvetica\" font-size=\"14\"><textPath path=\"\">AB</textPath><textPath path=\"M15 80 L115 80\">HIL</textPath></text></svg>"
     }
   ]
 }
