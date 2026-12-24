@@ -11,6 +11,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from document.controller import Controller
+from document.document import ElementSelection, Selection
 from document.model import Model
 from geometry.element import TransformedElem
 from geometry.svg import svg_to_document
@@ -147,6 +148,24 @@ class SwapPaintTest(unittest.TestCase):
             ctrl.select_element((0, ids.index(eid)))
             self.assertFalse(ctrl.swap_selection_paint(), eid)
         self.assertFalse(model.can_undo)
+
+    def test_a_group_named_with_its_own_member_changes_that_member_once(self):
+        # A selection holds no element beside its own ancestor, but
+        # doc.set_selection can still write one. Rust and Swift read each
+        # element from the document as it was, so the member changes once.
+        with open(FIXTURE, encoding="utf-8") as f:
+            doc = svg_to_document(f.read())
+        group = next(i for i, e in enumerate(doc.layers[0].children) if hasattr(e, "children"))
+        whole, member = ElementSelection.all((0, group)), ElementSelection.all((0, group, 0))
+        edits = (Controller.swap_selection_paint, lambda c: c.edit_selection_color("invert", True))
+        for edit in edits:
+            left = []
+            for selection in ((whole,), (whole, member), (member, whole)):
+                model = Model(document=dataclasses.replace(doc, selection=Selection(selection)))
+                self.assertTrue(edit(Controller(model=model)))
+                left.append(model.document.layers)
+            self.assertNotEqual(left[0], doc.layers)
+            self.assertEqual(left[1:], [left[0]] * 2)
 
 
 if __name__ == "__main__":

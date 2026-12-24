@@ -1997,7 +1997,7 @@ class Controller:
         from geometry.element import map_element_strokes
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = doc.get_element(es.path)  # as it was: a member named beside its group changes once
             if fill_on_top:
                 new_elem = map_paintable(
                     elem, lambda e: map_element_fills(e, _edit_fill))
@@ -2019,7 +2019,7 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = doc.get_element(es.path)
             new_elem = map_paintable(elem, swap_paint)
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)

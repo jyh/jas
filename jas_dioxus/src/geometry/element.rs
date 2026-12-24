@@ -4106,12 +4106,6 @@ pub fn with_stroke_gradient(elem: &Element, gradient: Option<Box<Gradient>>) -> 
     }
 }
 
-/// Return a copy of the element with its fill replaced.
-/// Elements that do not support fill (Line, Group, Layer) are returned unchanged.
-///
-/// For Text and TextPath (TSPAN.md, Row 623): a fill chosen for a whole text
-/// applies to every letter, so per-tspan fill overrides are cleared to inherit
-/// (`None`) and adjacent equal tspans are merged.
 /// The two colours exchanged. Every other setting stays on its side, the
 /// opacities too; a paint that comes to an empty side brings its opacity, and
 /// a new stroke is as wide as `like` (plain when there is none).
@@ -4178,6 +4172,12 @@ pub fn swap_paint(elem: &Element) -> Element {
     }
 }
 
+/// Return a copy of the element with its fill replaced.
+/// Elements that do not support fill (Line, Group, Layer) are returned unchanged.
+///
+/// For Text and TextPath (TSPAN.md, Row 623): a fill chosen for a whole text
+/// applies to every letter, so per-tspan fill overrides are cleared to inherit
+/// (`None`) and adjacent equal tspans are merged.
 pub fn with_fill(elem: &Element, fill: Option<Fill>) -> Element {
     match elem {
         Element::Rect(e) => Element::Rect(RectElem { fill, ..e.clone() }),
