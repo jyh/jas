@@ -179,3 +179,32 @@ private func sameJSON(_ a: Any?, _ b: Any?) -> Bool {
         #expect(evaluate("\(b)(panel.stops, panel.stops)", context: ctx) == .null, "\(b)(a, b)")
     }
 }
+
+// Row 793: gradient_stop/menu_rows.json, which rows of the Gradient menu can
+// be pressed. They go by the gradient the panel SHOWS, the selection's, and
+// not by what the panel holds of its own.
+@Test func gradientMenuRowsCorpus() throws {
+    let rows = ["gradient_reverse", "gradient_distribute_stops", "gradient_reset_midpoints"]
+    let pid = "gradient_panel_content"
+    let ws = try #require(WorkspaceData.load())
+    let vectors = gradientStopCorpus("gradient_stop/menu_rows.json")
+    #expect(vectors.count >= 10)
+    for c in vectors {
+        let name = try #require(c["name"] as? String)
+        let read = svgToDocument(try #require(c["svg"] as? String))
+        let model = Model(document: Document(layers: read.layers, selectedLayer: 0,
+                                             selection: try #require(c["select"] as? [Int]).map { ElementSelection.all([0, $0]) }))
+        let store = model.stateStore
+        store.set("fill_on_top", try #require(c["fill_on_top"] as? Bool))
+        store.initPanel(pid, defaults: ws.panelStateDefaults(pid))
+        for (k, v) in try #require(c["own"] as? [String: Any]) { store.setPanel(pid, k, v) }
+        let body = buildPanelBodyContext(ws: ws, model: model, contentId: pid, opacityPanel: OpacityPanelState())
+        let shown = try #require(body["panel"] as? [String: Any])
+        let got: [String: Any] = ["preview_state": shown["preview_state"] ?? NSNull(), "type": shown["type"] ?? NSNull(),
+                                  "stops": (shown["stops"] as? [Any])?.count ?? -1]
+        #expect(NSDictionary(dictionary: got) == NSDictionary(dictionary: try #require(c["shows"] as? [String: Any])),
+                "\(name) shows \(got)")
+        let can = rows.filter { panelIsEnabled(.gradient, cmd: $0, layout: .defaultLayout(), model: model) }
+        #expect(can == c["enabled"] as? [String], "\(name): \(can) can be pressed")
+    }
+}

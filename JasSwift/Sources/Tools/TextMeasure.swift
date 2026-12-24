@@ -56,7 +56,7 @@ private func bucketRangeWidths(
     widths: [[Double]],
     spacing: Double,
     measurers: [((String) -> Double)]
-) -> [Double] {
+) -> [(width: Double, after: Double)] {
     let whole = texts.joined()
     let owners = wholeLetterOwners(whole)
     var out = Array(repeating: 0.0, count: whole.count)
@@ -69,11 +69,10 @@ private func bucketRangeWidths(
             scalarPos += ch.unicodeScalars.count
         }
     }
-    guard spacing != 0.0 else { return out }
     // Whole-text letter spacing less interior ends of face-joined virama pieces
     // (row 719 + row 710): one shared helper `shapedSpacingAfterRuns`.
     let sp = shapedSpacingAfterRuns(texts, measurers, spacing: spacing)
-    return zip(out, sp).map(+)
+    return Array(zip(out, sp))
 }
 
 /// Compute one width per visible character, walking the element's
@@ -106,12 +105,13 @@ public func textPerCharWidths(_ tspans: [Tspan], element: Text, sizeScale: Doubl
     let texts = runs.map(\.text)
     let measurers = runs.map { $0.face.measurer(ligatures: spacing == 0) }
     let raw = zip(texts, measurers).map { letterWidths($0, $1) }
-    return bucketRangeWidths(texts, widths: raw, spacing: spacing, measurers: measurers)
+    return bucketRangeWidths(texts, widths: raw, spacing: spacing, measurers: measurers).map { $0.width + $0.after }
 }
 
-/// How far on each letter of a type on a path stands from the one before it, as the
+/// How wide each letter of a type on a path is, and the spacing after it, as the
 /// canvas draws them. Mirrors Rust `path_letter_widths`.
-public func textPerCharWidths(_ tspans: [Tspan], element: TextPath) -> [Double] {
+public func pathLetterWidths(_ element: TextPath) -> [(width: Double, after: Double)] {
+    let tspans = element.tspans
     let spacing = letterSpacingPx(element.letterSpacing, element.kerning, fontSize: element.fontSize)
     let shown = tspans.map { applyTextTransform($0.textTransform ?? element.textTransform, $0.fontVariant ?? element.fontVariant, $0.content) }
     let measurers = tspans.map { RangeFace($0, family: element.fontFamily, size: element.fontSize, weight: element.fontWeight, style: element.fontStyle).measurer() }

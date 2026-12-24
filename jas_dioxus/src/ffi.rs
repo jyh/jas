@@ -11288,6 +11288,15 @@ mod tests {
             fn shown(&self, field: &str) -> Value {
                 engine_scope_of(engine_of(self.0), STROKE)["panel"][field].clone()
             }
+            fn checked(&self) -> Vec<String> {
+                panel_menu(self.0, STROKE).0.iter().filter(|r| r["checked"] == true)
+                    .map(|r| r["label"].as_str().unwrap().to_string()).collect()
+            }
+            fn choose(&mut self, label: &str) {
+                let at = panel_menu(self.0, STROKE).0.iter().position(|r| r["label"] == label).expect(label);
+                let (reply, err) = dispatch(self.0, &json!({"panel": STROKE, "menu_index": at}).to_string());
+                assert!(!reply.is_empty(), "{label}: {err}");
+            }
             fn global(&self, field: &str) -> Option<Value> {
                 Some(engine_of(self.0).store.borrow().get(&corpus::global_of(field)).clone())
             }
@@ -11329,6 +11338,38 @@ mod tests {
         let _counters = crate::ffi_instr::test_lock::lock();
         corpus::run::<Engine>();
     }
+
+    /// Row 793, the engine's half of `gradient_stop/menu_rows.json`: the
+    /// Gradient menu's rows go by what the panel shows, the selection's.
+    #[test]
+    fn the_gradient_menus_rows_go_by_the_gradient_shown() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let raw = include_str!(concat!("../../test_fixtures/", "gradient_stop/menu_rows.json"));
+        let corpus: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let panel = crate::interpreter::gradient_host::GRADIENT_PANEL;
+        for c in corpus["vectors"].as_array().unwrap() {
+            let e = jas_engine_new();
+            let mut doc = crate::geometry::svg::svg_to_document(c["svg"].as_str().unwrap());
+            doc.selection = c["select"].as_array().unwrap().iter()
+                .map(|i| crate::document::document::ElementSelection::all(vec![0, i.as_u64().unwrap() as usize])).collect();
+            engine_of(e).replace_document(doc);
+            engine_of(e).panel.borrow_mut().fill_on_top = c["fill_on_top"].as_bool().unwrap();
+            panel_ctx(engine_of(e), &Workspace::load().unwrap(), panel);
+            for (k, v) in c["own"].as_object().unwrap() {
+                engine_of(e).store.borrow_mut().set_panel(panel, k, v.clone());
+            }
+            let shown = engine_scope_of(engine_of(e), panel)["panel"].clone();
+            let can: Vec<_> = panel_menu(e, panel).0.iter().filter(|r| r["enabled"] == true)
+                .map(|r| r["action"].clone()).filter(|a| a.as_str().is_some_and(|a| GRADIENT_ROWS.contains(&a))).collect();
+            assert_eq!(serde_json::json!([{"preview_state": shown["preview_state"], "type": shown["type"],
+                                           "stops": shown["stops"].as_array().unwrap().len()}, can]),
+                       serde_json::json!([c["shows"], c["enabled"]]), "{}", c["name"]);
+            unsafe { jas_engine_free(e) };
+        }
+    }
+
+    /// The rows of the Gradient menu that change the stops.
+    const GRADIENT_ROWS: [&str; 3] = ["gradient_reverse", "gradient_distribute_stops", "gradient_reset_midpoints"];
 
     /// The control: a Stroke click whose global is not a render key (the
     /// link-scales chain) moves the panel and not the artwork.

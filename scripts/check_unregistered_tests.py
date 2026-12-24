@@ -28,6 +28,8 @@ import subprocess
 import sys
 
 FN = re.compile(r'^\s*(?:async\s+)?fn\s+(\w+)\s*\(')
+# What follows the `(` of a method: its receiver, on that line or the next.
+RECEIVER = re.compile(r"\s*(?:&(?:'\w+\s+)?)?(?:mut\s+)?self\b")
 # ⛔ THE ALTERNATION IS ANCHORED AT `#[`, so an attribute whose name merely
 # CONTAINS `test` does not match — `#[wasm_bindgen_test]` was flagged as
 # unregistered the first time the wasm harness landed, by this gate, on its
@@ -64,7 +66,7 @@ def scan_source(src: str) -> list[tuple[int, str]]:
         if in_test and td is not None and depth <= td:
             in_test, td = False, None
         m = FN.match(ln)
-        if not (in_test and m):
+        if not (in_test and m) or RECEIVER.match("\n".join(lines[i:i + 2]), m.end()):
             continue
         name = m.group(1)
         # ⛔ WALK BACK ONLY OVER CONTIGUOUS ATTRIBUTES AND COMMENTS. A fixed
@@ -213,6 +215,27 @@ mod tests {
 }"""
     if scan_source(helper):
         failures.append("a CALLED helper must not be flagged")
+    # A METHOD IS NEVER A TEST: rustc refuses `#[test]` on it. A shared corpus
+    # names a trait that each app implements, and calls it from another file,
+    # so its name stands once here. The free functions beside it still count,
+    # one whose parameter only begins with those letters too.
+    methods = """#[cfg(test)]
+mod tests {
+    impl corpus::Panel for Engine {
+        fn choose(&mut self, label: &str) { assert!(!label.is_empty()); }
+        fn wrapped(
+            self: &Self,
+            label: &str,
+        ) { assert!(!label.is_empty()); }
+        async fn borrowed(&'a self) { assert!(true); }
+        fn owned(mut self) { assert!(true); }
+    }
+    fn never_runs(selfish: bool) { assert!(selfish); }
+    fn nor_this() { assert!(true); }
+}"""
+    got = [n for _, n in scan_source(methods)]
+    if got != ["never_runs", "nor_this"]:
+        failures.append(f"a method can not carry #[test], a free function can: got {got}")
     no_assert = """#[cfg(test)]
 mod tests {
     fn build() -> u8 { 7 }

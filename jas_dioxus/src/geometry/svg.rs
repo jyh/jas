@@ -18351,7 +18351,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/live_uses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid live_uses.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 96);
+        assert!(cases.len() >= 104);
         each_twin(cases);
         // Two sides that both lost their copy are alike: the name says where one lives.
         for c in cases {

@@ -12666,6 +12666,20 @@ mod tests {
             fn shown(&self, field: &str) -> Value {
                 dock::build_live_panel_overrides(&self.0)[field].clone()
             }
+            fn checked(&self) -> Vec<String> {
+                crate::panels::panel_menu::menu_items_from_yaml(STROKE_PANEL).iter()
+                    .filter(|i| i.command().is_some_and(|c| crate::panels::panel_is_checked(PanelKind::Stroke, c, &self.0)))
+                    .map(|i| i.label().unwrap().to_string()).collect()
+            }
+            fn choose(&mut self, label: &str) {
+                let addr = crate::workspace::workspace::PanelAddr {
+                    group: crate::workspace::workspace::GroupAddr { dock_id: crate::workspace::workspace::DockId(0), group_idx: 0 },
+                    panel_idx: 0,
+                };
+                let items = crate::panels::panel_menu::menu_items_from_yaml(STROKE_PANEL);
+                let command = items.iter().find(|i| i.label() == Some(label)).and_then(|i| i.command()).expect(label);
+                crate::panels::panel_dispatch(PanelKind::Stroke, command, addr, &mut self.0);
+            }
             fn commit(&mut self, field: &str, value: &Value) {
                 if !value.is_boolean() {
                     return commit_panel_field(&mut self.0, Some(PanelKind::Stroke), field, value);

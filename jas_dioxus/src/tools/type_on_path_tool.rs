@@ -267,8 +267,8 @@ impl TypeOnPathTool {
 
 }
 
-/// Each letter's width as it is drawn, by this platform's font.
-pub(crate) fn letter_widths(tp: &TextPathElem) -> Vec<f64> {
+/// Each letter's width as it is drawn, by this platform's font, and the spacing after it.
+pub(crate) fn letter_widths(tp: &TextPathElem) -> Vec<(f64, f64)> {
     crate::algorithms::text_runs::path_letter_widths(tp, &crate::text_measure::face_measurer)
 }
 
@@ -768,7 +768,7 @@ impl CanvasTool for TypeOnPathTool {
                 // frames only at the end, so each letter would sit on the last.
                 ctx.translate(g.cx, g.cy);
                 ctx.rotate(g.angle);
-                ctx.fill_rect(-g.width / 2.0, -tp.font_size * 0.8, g.width, tp.font_size);
+                ctx.fill_rect(-g.width / 2.0, -tp.font_size * 0.8, g.width + g.after, tp.font_size);
                 ctx.restore();
                 ctx.restore();
             }
@@ -1311,6 +1311,60 @@ mod tests {
             (caret_x - end_x).abs() < 1e-3,
             "drawn path caret at source index 6 must sit at end of 'STRASSE' ({end_x}), got {caret_x}"
         );
+    }
+
+    /// Row 788: a letter is on the path where its own middle is, the spacing
+    /// after it aside, for the painter (`text_runs::along_path`) and for the
+    /// tool: a line moved step by step over both ends of its path has the same
+    /// letters lit and clicked as drawn, each at its own place, and the caret at
+    /// its left edge.
+    #[test]
+    fn a_spaced_letter_is_lit_and_clicked_where_it_is_drawn() {
+        use crate::algorithms::text_runs::along_path;
+        use crate::geometry::element::Transform;
+        use crate::painter::recording::{Command, RecordingPainter};
+        let (mut some, mut wrong) = (0, vec![]);
+        for path in ["M20,60 L380,60", "M20,200 A180,180 0 0 1 380,200"] {
+            for (spacing, anchor) in [0, 30, -6].into_iter().flat_map(|s| ["start", "middle", "end"].map(|a| (s, a))) {
+                for start in (-140..=600).step_by(7) {
+                    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" letter-spacing="{spacing}" text-anchor="{anchor}"><textPath path="{path}" startOffset="{start}">ABCD</textPath></text></g></svg>"#);
+                    let doc = crate::geometry::svg::svg_to_document(&svg);
+                    let Element::TextPath(tp) = doc.get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text on a path") };
+                    let drawn = along_path(&tp, &|f| Some(crate::text_measure::face_measurer(f))).unwrap();
+                    let mut model = Model::new(doc, None);
+                    let mut tool = TypeOnPathTool::new();
+                    tool.begin_session_existing(&mut model, vec![0, 0], &tp, 0);
+                    tool.session.as_mut().unwrap().set_insertion(4, true);
+                    let mut rec = RecordingPainter::new();
+                    let mut ctx = OverlayCtx::new(&mut rec);
+                    tool.draw_overlay(&model, &mut ctx);
+                    ctx.finish();
+                    let (mut stack, mut lit) = (vec![Transform::IDENTITY], vec![]);
+                    for c in rec.commands() {
+                        match c {
+                            Command::PushState { transform } => stack.push(stack.last().unwrap().multiply(transform)),
+                            Command::PopState => { stack.pop(); }
+                            Command::FillRect { rect, .. } => lit.push((stack.last().unwrap().apply_point(0.0, 0.0), rect.x, rect.w)),
+                            _ => {}
+                        }
+                    }
+                    let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
+                    let (_, lay) = tool.build_layout(&model).unwrap();
+                    let same = lit.len() == drawn.len() && drawn.iter().zip(&lit).all(|(d, ((x, y), left, wide))| {
+                        let i = "ABCD".find(d.text.as_str()).unwrap();
+                        let (cx, cy, angle) = lay.cursor_pos(i).unwrap();
+                        let (dx, dy) = (angle.cos(), angle.sin());
+                        near(d.x, *x) && near(d.y, *y) && near(*left, -d.width / 2.0) && near(*wide, d.width + d.spacing)
+                            && near(cx, d.x - dx * d.width / 2.0) && near(cy, d.y - dy * d.width / 2.0)
+                            && lay.hit_test(cx + dx, cy + dy) == i
+                    });
+                    some += drawn.len();
+                    if !same { wrong.push(format!("{path} spacing {spacing} {anchor} {start}: drawn {:?} lit {}", drawn.iter().map(|d| &d.text).collect::<Vec<_>>(), lit.len())); }
+                }
+            }
+        }
+        assert!(some > 2000, "{some} letters");
+        assert!(wrong.is_empty(), "{} lines, the first: {:#?}", wrong.len(), &wrong[..wrong.len().min(6)]);
     }
 
     /// Row 770 v2: on a `text-anchor="middle"` or `"end"` path text (including

@@ -29,7 +29,14 @@ private func displayCorpus() throws -> [String: Any] {
 private func rows(_ corpus: [String: Any], _ part: String, floor: Int) throws -> [[String: Any]] {
     let rows = try #require(corpus[part] as? [[String: Any]], "\(part)")
     #expect(rows.count >= floor, "\(part): \(rows.count) rows")
-    return rows
+    // Each row, and each with a text once more with the text along a path.
+    return try rows.flatMap { row -> [[String: Any]] in
+        let said = String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self)
+        guard said.contains("\"text\":") else { return [row] }
+        var twin = try map(JSONSerialization.jsonObject(with: Data(said.replacingOccurrences(of: "\"text\":", with: "\"on_path\":").utf8)))
+        twin["name"] = "\(twin["name"] ?? ""), on a path"
+        return [row, twin]
+    }
 }
 
 private func map(_ v: Any?) throws -> [String: Any] {
@@ -92,13 +99,14 @@ private func elementOf(_ spec: [String: Any]) throws -> Element {
     if let members = spec["group"] as? [[String: Any]] {
         return .group(Group(children: try members.map(elementOf)))
     }
-    if let letters = spec["text"] as? [[String: Any]] {
+    if let letters = (spec["text"] ?? spec["on_path"]) as? [[String: Any]] {
         let spans = try letters.enumerated().map { i, s in
             Tspan(id: UInt32(i), content: s["empty"] == nil ? "A" : "",
                   stroke: try strokeOf(s).map { .paint($0) } ?? .noStroke)
         }
-        return .text(Text(x: 0, y: 0, tspans: spans,
-                          stroke: try strokeOf(spec["wears"] as? [String: Any] ?? before)))
+        let own = try strokeOf(spec["wears"] as? [String: Any] ?? before)
+        return spec["text"] != nil ? .text(Text(x: 0, y: 0, tspans: spans, stroke: own))
+            : .textPath(TextPath(d: [.moveTo(0, 0), .lineTo(90, 0)], tspans: spans, stroke: own))
     }
     return .rect(Rect(x: 0, y: 0, width: 9, height: 9, stroke: try strokeOf(spec)))
 }
@@ -152,10 +160,29 @@ private struct DisplayRig {
         buildPanelBodyContext(ws: ws, model: model, contentId: strokePanel, opacityPanel: OpacityPanelState())
     }
 
+    /// Where the panel shows not `want`, or its menu checks not the cap and the join shown.
     func differs(_ want: [String: Any], _ when: String) throws -> [String] {
         let shown = try map(scope["panel"])
-        return want.keys.sorted().filter { said(shown[$0]) != said(want[$0]) }
+        let menu = try map(try displayCorpus()["menu"])
+        let rows = try ["cap", "join"].compactMap { try map(menu[$0])[said(shown[$0])] as? String }
+        let checked = StrokePanel.menuItems().compactMap { item -> String? in
+            guard case .radio(let label, let command, _) = item else { return nil }
+            return panelIsChecked(.stroke, cmd: command, layout: .defaultLayout(), model: model) ? label : nil
+        }
+        return (checked == rows ? [] : ["\(when): the menu checks \(checked), not \(rows)"]) + want.keys.sorted().filter { said(shown[$0]) != said(want[$0]) }
             .map { "\(when): \($0) shows \(said(shown[$0])), not \(said(want[$0]))" }
+    }
+
+    /// The person's choice of the menu's row `label`.
+    func choose(_ label: String) throws {
+        let commands = StrokePanel.menuItems().compactMap { item -> String? in
+            if case .radio(label, let command, _) = item { return command }
+            return nil
+        }
+        var layout = WorkspaceLayout.defaultLayout()
+        panelDispatch(.stroke, cmd: try #require(commands.first, "\(label)"),
+                      addr: PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0),
+                      layout: &layout, model: model)
     }
 
     func globalsSaid() -> [String: String] {
@@ -212,12 +239,13 @@ private struct DisplayRig {
     /// The strokes of the element at `at`: a text has one for each letter.
     func strokes(_ at: Int) -> [Stroke?] {
         func of(_ elem: Element) -> [Stroke?] {
+            func letters(_ tspans: [Tspan], _ own: Stroke?) -> [Stroke?] {
+                tspans.flatMap { Array(repeating: $0.effectiveStroke(own), count: $0.content.count) }
+            }
             switch elem {
             case .group(let g): return g.children.flatMap(of)
-            case .text(let t):
-                return t.tspans.flatMap { span in
-                    Array(repeating: span.effectiveStroke(t.stroke), count: span.content.count)
-                }
+            case .text(let t): return letters(t.tspans, t.stroke)
+            case .textPath(let t): return letters(t.tspans, t.stroke)
             default: return [elem.stroke]
             }
         }
@@ -250,6 +278,17 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         bad += try rig.differs(own, "\(name), then a plain element")
         rig.select()
         bad += try rig.differs(own, "\(name), then nothing")
+    }
+
+    for at in [[0], []] {
+        let rig = try DisplayRig(own: own, strokes: [[:]], globals: globals)
+        rig.select(at)
+        for field in ["cap", "join"] {
+            for (value, label) in try map(try map(corpus["menu"])[field]).sorted(by: { $0.key > $1.key }) {
+                try rig.choose("\(label)")
+                bad += try rig.differs([field: value], "\(label) chosen with \(at) selected")
+            }
+        }
     }
 
     for c in try rows(corpus, "edits", floor: 7) {

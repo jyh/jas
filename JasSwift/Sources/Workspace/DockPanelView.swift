@@ -1089,42 +1089,8 @@ func buildPanelBodyContext(ws: WorkspaceData, model: Model?, contentId: String,
     if contentId == "opacity_panel_content" {
         for (k, v) in opacityHeldPanelState(opacityPanel) { panelMap[k] = v }
     }
-    // Selection-driven overrides: when a Text / TextPath is
-    // selected, the Character panel reflects its attributes rather
-    // than the stored panel defaults. Mirrors the Rust dock
-    // `build_live_panel_overrides` block.
-    if contentId == "character_panel_content", let m = model,
-       let overrides = characterPanelLiveOverrides(model: m) {
-        for (k, v) in overrides { panelMap[k] = v }
-    }
-    // Paragraph panel — Phase 3a text-kind gating. Always emits
-    // text_selected / area_text_selected (even false / false for
-    // an empty selection) so the bind.disabled expressions in
-    // paragraph.yaml resolve to the live values rather than the
-    // YAML defaults of true.
-    if contentId == "paragraph_panel_content", let m = model {
-        let overrides = paragraphPanelLiveOverrides(model: m)
-        for (k, v) in overrides { panelMap[k] = v }
-    }
-    // Color panel — sliders / hex must reflect the active color
-    // (selection's fill/stroke or tab default), not the stored
-    // panel state. Without this, switching to a differently-
-    // coloured selection leaves the sliders stuck on the YAML
-    // init values from first open. Mirrors the Rust dock's
-    // build_live_panel_overrides color block.
-    if contentId == "color_panel_content", let m = model,
-       let overrides = colorPanelLiveOverrides(model: m) {
-        for (k, v) in overrides { panelMap[k] = v }
-    }
-    // Stroke panel — the Weight field must reflect the selection's
-    // stroke width (its baked / effective width after the scale
-    // counter-scale work), not the stored panel default. Mirrors the
-    // color block above and the Rust dock build_live_panel_overrides
-    // stroke block. Display-only: merged into the render scope, never
-    // written to the selection, so it can't clobber other stroke props.
+    for (k, v) in shownPanelState(contentId, model: model) { panelMap[k] = v }
     if contentId == "stroke_panel_content", let m = model {
-        let overrides = strokePanelLiveOverrides(model: m)
-        for (k, v) in overrides { panelMap[k] = v }
         // Overlay the live `state.stroke_*` toggle values so the
         // Dashed-Line / Link-scales / Flip-profile toggles'
         // `set: { stroke_X: "not state.stroke_X" }` effects read the
@@ -1134,22 +1100,6 @@ func buildPanelBodyContext(ws: WorkspaceData, model: Model?, contentId: String,
         for (k, v) in strokePanelStateOverrides(store: m.stateStore) {
             stateMap[k] = v
         }
-    }
-    // Gradient panel — type, angle, stops and the rest reflect the
-    // selection's active attribute (flask STATUS 495: the slider drew the
-    // YAML's black→white over a selected blue radial). Over the stored panel,
-    // as the Rust dock and the engine lay it, because `grad_dither_checkbox`
-    // negates what it reads (W2b-7).
-    if contentId == "gradient_panel_content", let m = model {
-        for (k, v) in gradientPanelLiveOverrides(model: m) { panelMap[k] = v }
-    }
-    // Properties panel — X/Y/W/H reflect the selection's evaluated
-    // bounding box (document space, post-transform), decision-5 Part B.1.
-    // Display-only merge into the render scope; never written to the
-    // selection. prop_-prefixed keys match properties.yaml.
-    if contentId == "properties_panel_content", let m = model {
-        let overrides = propertiesPanelLiveOverrides(model: m)
-        for (k, v) in overrides { panelMap[k] = v }
     }
     // Render-time layers-panel selection, through the ONE reader the
     // panel-menu context uses (`layersPanelSelection(model:)`): the store
