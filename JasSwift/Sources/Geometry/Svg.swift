@@ -6340,7 +6340,8 @@ private func cssCloseOpenEof(_ s: String) -> String {
     var dropTrailingBs = false
     var unclosedUrl = false
     var i = 0
-    while i < n {
+    // Swift's plain `break` in a `switch` leaves the `switch` alone.
+    scan: while i < n {
         let c = sc[i]
         if c == "\\" {
             i = skipCssEscapeScalars(sc, i)
@@ -6422,7 +6423,7 @@ private func cssCloseOpenEof(_ s: String) -> String {
                 case .valid(let ue):
                     if ue == n && sc[n - 1] != ")" {
                         unclosedUrl = true
-                        break
+                        break scan
                     }
                     i = ue
                     continue
@@ -10326,7 +10327,8 @@ private func cssEvalCustomProps(
             }
             var childToPush: Int? = nil
             let rvSc = rawScalars[u]
-            while let (lo, hi, curDepth) = callSt[fIdx].spans.popLast() {
+            // One name at a time: the rest of the value waits until this one is settled.
+            names: while let (lo, hi, curDepth) = callSt[fIdx].spans.popLast() {
                 guard let (_, lparen, kind) = cssFindSubstOpen(rvSc, lo, hi) else { continue }
                 guard let closeP = findCssMatchingParen(rvSc, lparen), closeP < hi else { continue }
                 if closeP + 1 < hi {
@@ -10352,7 +10354,7 @@ private func cssEvalCustomProps(
                             onStack[w] = true
                             callSt[fIdx].waiting = (w, fb, curDepth + 1)
                             childToPush = w
-                            break
+                            break names
                         } else if onStack[w] {
                             if indexArr[w] < lowlink[u] { lowlink[u] = indexArr[w] }
                         } else if let (fl, fh) = fb, curDepth < 64, resolved[names[w]]?.stringValue == nil {
