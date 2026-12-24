@@ -321,6 +321,8 @@ pub(crate) fn run_action_case_deferred(
     // inherits state from a previous document (the test runner's
     // `set_document_for_test` is `#[cfg(test)]`-only by design).
     st.tabs[st.active_tab] = TabState::with_model(Model::new(doc, None));
+    // It is in front, so it holds the paint in hand, as any in the app does.
+    st.show_tab(st.active_tab);
     // Optional non-identity view seed (VIEWSEED) — must precede the
     // dispatch loop, since a view action reads the live zoom/pan.
     seed_case_view(&mut st.tabs[st.active_tab].model, tc);

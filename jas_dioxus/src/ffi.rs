@@ -4578,10 +4578,11 @@ mod tests {
 
     const LEFT: &str = r#"{"widget":"align_left_button","event":"click"}"#;
 
-    /// An engine whose document is `model`.
+    /// An engine with `model` in front, as the app puts a document there: it
+    /// holds the paint in hand (a test of another paint sets it after this).
     fn engine_with(model: Model) -> *mut JasEngine {
         let e = jas_engine_new();
-        unsafe { e.as_ref() }.unwrap().with_model_mut(|m| *m = model);
+        unsafe { e.as_ref() }.unwrap().put_in_front(model);
         e
     }
 
@@ -13128,12 +13129,10 @@ mod tests {
         assert_eq!(hex(e)["bind.disabled"], "true", "a selected unfilled shape reads none");
         unsafe { jas_engine_free(e) };
 
-        // A document that carries its OWN new-element default shows it when
-        // nothing is selected, ahead of the panel's own colour (the web's
-        // tab-then-app order).
-        let mut m = model_with(vec![filled(Some("0000ff"))], &[]);
-        m.default_fill = Some(Fill::new(Color::from_hex("ff0000").unwrap()));
-        let e = engine_with(m);
+        // With nothing selected the panel shows the document's new-element
+        // default, ahead of the panel's own colour.
+        let e = engine_with(model_with(vec![filled(Some("0000ff"))], &[]));
+        engine_of(e).model.borrow_mut().default_fill = Some(Fill::new(Color::from_hex("ff0000").unwrap()));
         assert_eq!(hex(e)["bind.value"], "ff0000", "the document's default comes before the panel's own");
         unsafe { jas_engine_free(e) };
 
@@ -13160,8 +13159,8 @@ mod tests {
                    "the selection's blue leaked into the panel's own colour");
         unsafe { jas_engine_free(e) };
 
-        // A MIXED selection, and NO selection, fall back to the panel's own
-        // colour (no document default has been set on a fresh model).
+        // A MIXED selection, and NO selection, show the paint in hand, which on
+        // a first launch is the panel's own colour.
         for (what, sel) in [("mixed", &[0usize, 1][..]), ("empty", &[][..])] {
             let e = engine_with(model_with(vec![filled(Some("0000ff")), filled(Some("ff0000"))], sel));
             let own = engine_of(e).panel.borrow().state_keys()["fill_color"].clone();
@@ -13308,6 +13307,36 @@ mod tests {
                 assert_eq!(paint(e), held, "{said}: the same tick again");
                 unsafe { jas_engine_free(e) };
             }
+        }
+    }
+
+    /// None in hand is shown as none, whatever colour the panel's own slice was
+    /// left with: a commit of the colour a selected shape has already changes
+    /// nothing, and with nothing selected again the panel shows the paint in
+    /// hand, which the next shape takes (COLOR.md, "So a None clears").
+    #[test]
+    fn a_none_in_hand_is_not_covered_by_the_panels_own_colour() {
+        use crate::document::test_fixture::{model_with, rect};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let id = crate::panel_scope::COLOUR_PANEL;
+        for (key, fill_on_top) in [("fill_color", true), ("stroke_color", false)] {
+            let e = engine_with(model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[]));
+            engine_of(e).panel.borrow_mut().fill_on_top = fill_on_top;
+            let shown = || engine_of(e).panel.borrow().effective(&engine_of(e).model.borrow()).state_keys()[key].clone();
+            let (_, err) = dispatch(e, r#"{"action":"set_active_color_none"}"#);
+            assert!(err.is_empty(), "{key}: {err}");
+            assert_eq!(shown(), serde_json::Value::Null, "{key}: none is in hand");
+            let select = |paths: &[usize]| engine_of(e).with_model_mut(|m| crate::document::controller::Controller::set_selection(
+                m, paths.iter().map(|i| crate::document::document::ElementSelection::all(vec![0, *i])).collect()));
+            select(&[0]);
+            assert_eq!(shown(), "#000000", "{key}: the shape's colour");
+            let (_, err) = behave(e, id, r#"{"widget":"cp_hex","event":"commit","value":"000000"}"#);
+            assert!(err.contains("Unchanged"), "{key}: the colour it has already: {err}");
+            select(&[]);
+            assert_eq!(shown(), serde_json::Value::Null, "{key}: none is still in hand");
+            let next = engine_of(e).with_model(|m| (m.default_fill.is_none(), m.default_stroke.is_none()));
+            assert_eq!(if fill_on_top { next.0 } else { next.1 }, true, "{key}: and the next shape takes none");
+            unsafe { jas_engine_free(e) };
         }
     }
 
@@ -13723,8 +13752,11 @@ mod tests {
             let panel = c["panel"].as_str().unwrap();
             let e = jas_engine_new();
             // The corpus is a store without a document, so the Stroke panel
-            // has no default stroke to show and shows its own values.
+            // has no default stroke to show and shows its own values. The
+            // store's copy of the colours says so before the case begins.
             engine_of(e).model.borrow_mut().default_stroke = None;
+            crate::panel_scope::sync_colour_state(
+                &mut engine_of(e).store.borrow_mut(), &engine_of(e).panel.borrow().effective(&engine_of(e).model.borrow()));
             {
                 let mut store = engine_of(e).store.borrow_mut();
                 for (k, v) in c["before"]["state"].as_object().unwrap() {

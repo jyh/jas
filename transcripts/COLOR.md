@@ -250,6 +250,21 @@ Where the DEFAULT colours live is settled too: fill and stroke defaults
 are WORKSPACE state, not document state, so File > New carries the
 colour the user is mid-flow with rather than reseeding.
 
+**The document in front holds the paint in hand.** The fill and the stroke of
+the next shape are the app's: the colours, and every field of the stroke (its
+weight, ends, corners, dashes, arrowheads). The tools read them off the
+document, so a document takes them when it is made or opened and each time it
+comes to the front: File > New, Open, a click on its tab, a close that leaves
+it in front, a restored session. An edit of the paint writes the document in
+front and the app together. So the next shape has the paint that the panels
+show, in every document, and on a first launch a closed shape is drawn with the
+white fill and the black stroke of 1 pt that the panels show there. A None is a
+paint in hand like any other. A line of the Pencil takes no fill whatever is in
+hand (PENCIL_TOOL.md). One function an app does it: `AppState::show_tab` (web),
+`WorkspaceState.giveTheFrontThePaint` (Mac) and `JasEngine::put_in_front` (the
+engine, which keeps one document). Pinned by
+`test_fixtures/stroke_apply/paint_in_hand.json`, which all three read.
+
 The tiers are selection → document default → app default. Which readers
 resolve all three is listed below rather than counted: four rounds of this
 wave shipped a count, and each one was wrong in a different way (a "six"
@@ -307,22 +322,22 @@ function per port owns it (`color_util::panel_channels`,
 runs the action of the workspace now: the Mac toolbar's Color and None buttons
 (since 2026-11-30), the web's None buttons (its toolbar and its panels draw the
 `fill_stroke_widget` template), and the swap by the X key (since 2026-12-23).
-So a None clears the document tier and the app tier. The document tier can
-still be none beside an app tier with a colour: give one document None, then
-another document a colour, and go back to the first. An edit in the Stroke
-panel of the first starts from the document's own default, never from the app
-tier (STROKE.md; `test_fixtures/stroke_apply/panel_display.json`, the cases
-with `elsewhere`).
+So a None clears the document tier and the app tier, and the engine's Color
+panel shows it as none whatever colour the panel itself was left with. The two
+tiers of the document in front agree, but for a colour that is being dragged:
+the drag writes the document alone until its release. A document BEHIND keeps
+the paint it had, which nothing draws with. An edit in the Stroke panel starts
+from the document's own default, never from the app tier (STROKE.md;
+`test_fixtures/stroke_apply/panel_display.json`, the cases with `elsewhere`).
 
-**Read ONE tier in BOTH ports, symmetrically, so they are not parity
-breaks — but they are single-tier readers and the wave's premise says to
-say so:** newly drawn elements take their paint from the document tier
-alone (`buildElement` / `makePathFromCommands` in Swift, the same
-`model.default_*` reads in `yaml_tool.rs`), with no app fallback, so after
-File > New the panel shows a colour while a new rect draws with no fill.
-It is banked in COLOR_TESTS.md. The defaults' RESET and SWAP were two more
-until 2026-12-23 (rows 783 and 786): they are the actions `reset_fill_stroke`
-and `swap_fill_stroke` everywhere now, which write both tiers.
+**Read the document tier alone, rightly:** newly drawn elements
+(`buildElement` / `makePathFromCommands` in Swift, the same `model.default_*`
+reads in `yaml_tool.rs`). The document in front holds the paint in hand, so
+there is no second tier to ask. Until 2026-12-24 (row 787) it did not, and
+after File > New the panel showed a colour while a new rect was drawn with no
+fill. The defaults' RESET and SWAP are the actions `reset_fill_stroke` and
+`swap_fill_stroke` everywhere since 2026-12-23 (rows 783 and 786), which write
+both tiers.
 
 `AppState::active_color()` used to belong to that last group and no longer
 does: it carries `.or_else(app_default_*)`, so Invert and Complement stay

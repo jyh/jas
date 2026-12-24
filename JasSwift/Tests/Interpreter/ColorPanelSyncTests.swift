@@ -48,8 +48,8 @@ private func selectedRect(fill: Fill?, stroke: Stroke?) -> Model {
 
     let second = fileNewModel()
     workspace.addCanvas(second)
-    #expect(second.defaultFill == nil,
-            "the fresh canvas's OWN tier is empty — only the tier above answers")
+    #expect(second.defaultFill?.color.toHex() == "ff0000",
+            "the canvas in front holds the colour in hand (COLOR.md)")
 
     let overrides = try? #require(colorPanelLiveOverrides(model: second))
     #expect(overrides?["hex"] as? String == "ff0000",
@@ -61,6 +61,21 @@ private func selectedRect(fill: Fill?, stroke: Stroke?) -> Model {
     #expect(overrides?["r"] as? Int == 255)
     #expect(overrides?["g"] as? Int == 0)
     #expect(overrides?["bl"] as? Int == 0)
+}
+
+/// The panel's BODY draws the active colour over the stored panel, so its
+/// sliders and hex field follow the selection (`shownPanelState`). The tests
+/// above ask the reader alone; this asks what the body is handed.
+@Test func theColorPanelsBodyShowsTheSelectionsColour() throws {
+    let ws = try #require(WorkspaceData.load())
+    let model = selectedRect(fill: Fill(color: Color(r: 0, g: 0, b: 1)), stroke: Stroke(color: .black))
+    seedColorPanelDefaults(model)
+    #expect(model.stateStore.getPanel("color_panel_content", "hex") as? String != "0000ff", "the stored panel says another colour")
+    let ctx = buildPanelBodyContext(ws: ws, model: model, contentId: "color_panel_content", opacityPanel: OpacityPanelState())
+    let panel = try #require(ctx["panel"] as? [String: Any])
+    #expect(panel["hex"] as? String == "0000ff")
+    #expect(panel["bl"] as? Int == 255)
+    #expect(panel["mode"] as? String == "hsb", "and the panel's own fields stand")
 }
 
 /// The swatch and the sliders are two readers of ONE fact, so they must not be
@@ -186,7 +201,7 @@ private func panelNum(_ model: Model, _ key: String) -> Double? {
     let second = fileNewModel()
     workspace.addCanvas(second)
     seedColorPanelDefaults(second)
-    #expect(second.defaultFill == nil, "the fresh canvas's own tier is empty")
+    #expect(second.defaultFill?.color.toHex() == "ff0000", "the canvas in front holds the colour in hand")
 
     second.stateStore.setPanel("color_panel_content", "b", 50.0)
     notifyPanelStateChanged("color_panel_content", store: second.stateStore,
@@ -282,7 +297,7 @@ private func panelNum(_ model: Model, _ key: String) -> Double? {
         "set_active_color", model: first, params: ["color": "#ff0000"])
     let second = fileNewModel()
     workspace.addCanvas(second)
-    #expect(second.defaultFill == nil, "the fresh canvas's own tier is empty")
+    #expect(second.defaultFill?.color.toHex() == "ff0000", "the canvas in front holds the colour in hand")
 
     #expect(panelIsEnabled(.color, cmd: "invert_active_color",
                            layout: WorkspaceLayout.defaultLayout(), model: second),
@@ -446,7 +461,7 @@ private func panelNum(_ model: Model, _ key: String) -> Double? {
     let second = fileNewModel()
     workspace.addCanvas(second)
     seedColorPanelDefaults(second)
-    #expect(second.defaultFill == nil, "the fresh canvas's own tier is empty")
+    #expect(second.defaultFill?.color.toHex() == "ff0000", "the canvas in front holds the colour in hand")
 
     var layout = WorkspaceLayout.defaultLayout()
     let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0),

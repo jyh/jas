@@ -71,6 +71,18 @@ private func rectT(_ x: Double, _ y: Double, _ w: Double, _ h: Double,
     #expect((o["prop_h"] as? Double) == 80)
 }
 
+/// The panel's BODY draws the box over the stored panel (`shownPanelState`):
+/// the test above asks the reader alone, this what the body is handed.
+@Test func thePropertiesPanelsBodyShowsTheSelectionsBox() throws {
+    let ws = try #require(WorkspaceData.load()), pid = "properties_panel_content"
+    let model = propModel([rectT(10, 20, 30, 40)], selected: [[0, 0]])
+    model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
+    let ctx = buildPanelBodyContext(ws: ws, model: model, contentId: pid, opacityPanel: OpacityPanelState())
+    let panel = try #require(ctx["panel"] as? [String: Any])
+    #expect((panel["prop_x"] as? Double) == 10)
+    #expect((panel["prop_h"] as? Double) == 40)
+}
+
 // MARK: - Part B.3: rotation / opacity / blend (first selected element)
 
 @Test func propertiesAttrsFromFirstSelected() {

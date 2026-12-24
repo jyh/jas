@@ -433,18 +433,21 @@ route it through `panelChannels` so the fourth copy is at least the same
 arithmetic. Repair 4 did neither, on the charter's fix-only-what-is-listed
 rule.
 
-### Banked, NOT fixed (repair 4): new elements take paint from one tier
+### FIXED 2026-12-24 (row 787): new elements take the paint in hand
 
-A newly drawn element reads `model.defaultFill` / `defaultStroke` alone,
-with no app fallback — `buildElement` and `makePathFromCommands` in Swift,
-the same reads in Rust's `interpreter/effects.rs` (`model.default_fill` at 977, 1036, 1157, into `build_element_from_spec`/`resolve_fill_field` at 2623-2722; `tools/yaml_tool.rs` carries only a historical comment). So after File > New the Color
-panel shows the colour held above the canvases while a new rect draws with
-NO fill. **Both ports do this identically**, so it is not a parity break
-and repair 4 left it alone. But it is the largest remaining single-tier
-reader of the active paint, and the wave's own premise — one fact, one
-answer — implies it should be counted. **Ruling needed:** does "the active
-paint" govern what a new element is drawn with, or is the document tier
-deliberately the only seed for new geometry?
+Repair 4 banked this as a question: a newly drawn element read the document's
+defaults alone, so after File > New the Color panel showed the colour held above
+the canvases while a new rect was drawn with NO fill, in both ports alike. The
+ruling of 2026-07-26 answers it ("set a red, hit File > New, and you expect
+red"): the paint in hand governs what is drawn next. The tools still read the
+document, and the document in front holds the paint in hand (COLOR.md, "Where
+the DEFAULT colours live"). A first launch draws a closed shape with the white
+fill its panels show; it drew none before. Two readers were wrong once the
+document's fill was no longer empty, and are cured with it: a tick of a colour
+slider moved the panel of the engine and not the document, and a line of the
+Pencil took the fill in hand. A third was wrong before too: the engine's Color
+panel showed its own old colour where None was in hand, once a selected shape's
+colour had been typed again.
 
 ### FIXED 2026-12-23 (row 786): two swap paths, two tiers, inside Rust
 
