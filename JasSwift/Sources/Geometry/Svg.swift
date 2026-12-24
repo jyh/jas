@@ -257,6 +257,30 @@ func strokeProfileAttrs(_ widthPoints: [StrokeWidthPoint],
     return s
 }
 
+/// The `#id` of a saved link, such that ``linkFragmentId(_:)`` (and a browser)
+/// reads the id back: a `%` before two hex digits would be decoded, and a space
+/// at the end would be trimmed. Every other id is written as it is. It goes by
+/// bytes, for a `%` with a combining mark after it is one letter to Swift.
+/// Mirrors Rust's `link_to`.
+func linkTo(_ target: String) -> String {
+    let id = Array(target.utf8)
+    func isHex(_ i: Int) -> Bool {
+        guard i < id.count else { return false }
+        return (48...57).contains(id[i]) || (65...70).contains(id[i]) || (97...102).contains(id[i])
+    }
+    var link: [UInt8] = []
+    for (i, b) in id.enumerated() {
+        link.append(b)
+        if b == 0x25, isHex(i + 1), isHex(i + 2) { link += Array("25".utf8) }
+    }
+    // XML reads a tab or a line end in an id as a space.
+    if let last = link.last, [0x20, 0x09, 0x0A, 0x0D].contains(last) {
+        link.removeLast()
+        link += Array("%20".utf8)
+    }
+    return "#" + escapeXml(String(decoding: link, as: UTF8.self))
+}
+
 func escapeXml(_ s: String) -> String {
     s.replacingOccurrences(of: "&", with: "&amp;")
      .replacingOccurrences(of: "<", with: "&lt;")
@@ -882,11 +906,7 @@ let stdGradientInherited = [
 /// target ends the walk. Mirrors Rust's `resolve_std_gradient_hrefs`.
 func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     func hrefOf(_ d: StdGradientDef) -> String? {
-        (d.attrs["href"] ?? d.attrs["xlink:href"]).map {
-            var s = trimSvgWs($0)
-            while s.hasPrefix("#") { s.removeFirst() }
-            return s
-        }
+        (d.attrs["href"] ?? d.attrs["xlink:href"]).flatMap(linkFragmentId)
     }
     var resolved: [String: StdGradientDef] = [:]
     for (id, own) in found {
@@ -974,12 +994,60 @@ func splitPaintUrl(_ v: String) -> (head: String, rawUrl: String, rest: String)?
     return (text(t[..<end]), trimSvgWs(text(out[...])), trimSvgWs(text(t[end...])))
 }
 
+/// Decode a same-document SVG/CSS link URL (`#id`) to its target element id.
+///
+/// Mirrors WHATWG URL fragment parsing + Blink's `DecodeURLEscapeSequences`
+/// (Row 768): ASCII tabs and newlines (`\t`, `\n`, `\r`) are stripped from the
+/// URL, leading/trailing SVG whitespace is trimmed, one leading `#` is removed,
+/// valid `%XX` hex escapes are percent-decoded on UTF-8 bytes (broken `%`
+/// sequences stay literal), and the byte buffer is decoded as strict UTF-8 with
+/// ISO-8859-1 fallback. Returns `nil` when there is no leading `#` or the
+/// fragment is empty. Operates purely on UTF-8 bytes (never Swift graphemes).
+internal func linkFragmentId(_ raw: String) -> String? {
+    var cleaned: [UInt8] = []
+    cleaned.reserveCapacity(raw.utf8.count)
+    for b in raw.utf8 where b != 0x09 && b != 0x0A && b != 0x0D {
+        cleaned.append(b)
+    }
+    var lo = 0
+    var hi = cleaned.count
+    while lo < hi && (cleaned[lo] == 0x20 || cleaned[lo] == 0x0C) { lo += 1 }
+    while hi > lo && (cleaned[hi - 1] == 0x20 || cleaned[hi - 1] == 0x0C) { hi -= 1 }
+    guard hi - lo >= 2, cleaned[lo] == 0x23 else { return nil } // '#'
+    func hexVal(_ b: UInt8) -> UInt8? {
+        if b >= 48 && b <= 57 { return b - 48 }
+        if b >= 65 && b <= 70 { return b - 55 }
+        if b >= 97 && b <= 102 { return b - 87 }
+        return nil
+    }
+    var out: [UInt8] = []
+    out.reserveCapacity(hi - lo - 1)
+    var i = lo + 1
+    while i < hi {
+        if cleaned[i] == 0x25, i + 2 < hi,
+           let h1 = hexVal(cleaned[i + 1]), let h2 = hexVal(cleaned[i + 2]) {
+            out.append((h1 << 4) | h2)
+            i += 3
+            continue
+        }
+        out.append(cleaned[i])
+        i += 1
+    }
+    // Not `String(bytes:encoding:)`, which drops a byte order mark at the start.
+    let decoded = String(decoding: out, as: UTF8.self)
+    if decoded.utf8.elementsEqual(out) { return decoded }
+    var scalars = String.UnicodeScalarView()
+    scalars.reserveCapacity(out.count)
+    for b in out {
+        scalars.append(Unicode.Scalar(b))
+    }
+    return String(scalars)
+}
+
 /// The `id` in a paint value of the form `url(#id)` or `url(#id) <fallback>`.
 private func paintUrlId(_ v: String) -> String? {
     guard let sp = splitPaintUrl(v) else { return nil }
-    let bytes = Array(sp.rawUrl.utf8)
-    guard bytes.first == UInt8(ascii: "#") else { return nil }
-    return String(decoding: bytes.dropFirst(), as: UTF8.self)
+    return linkFragmentId(sp.rawUrl)
 }
 
 /// What follows `url(#id)` in a paint value: SVG's fallback paint.
@@ -1875,7 +1943,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             // byte-identical.
             let common = "\(opacityAttr(r.opacity))\(transformAttr(r.transform))\(idLockAttrs(r.id, locked: r.locked))\(nameAttr(r.name))"
             return paintedCopySvg(r, common: common, indent: indent)
-                ?? "\(indent)<use href=\"#\(escapeXml(r.target.id))\"\(common)\(instanceTransformAttr(r.instanceTransform))/>"
+                ?? "\(indent)<use href=\"\(linkTo(r.target.id))\"\(common)\(instanceTransformAttr(r.instanceTransform))/>"
         case .recorded(let rec):
             return recordedSvg(rec, common: "\(opacityAttr(rec.opacity))\(transformAttr(rec.transform))\(idLockAttrs(rec.id, locked: rec.locked))\(nameAttr(rec.name))", indent: indent)
         case .generated(let gen):
@@ -4580,7 +4648,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
         // element above; href (minus the leading '#') is the target.
         let href = elem.attribute(forName: "href")?.stringValue
                 ?? elem.attribute(forName: "xlink:href")?.stringValue ?? ""
-        let target = href.hasPrefix("#") ? String(href.dropFirst()) : href
+        let target = linkFragmentId(href) ?? ""
         // Symbols P4: the instance `transform` field rides
         // data-jas-instance-transform (same matrix format as the render CTM
         // attr; e/f are px on the wire, pt in the model). Distinct from
@@ -5013,9 +5081,8 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         )
 
         if local == "use" {
-            let href = trimSvgWs(elem.said("href") ?? elem.said("xlink:href") ?? "")
-            if href.hasPrefix("#"), href.count > 1 {
-                useTargets.insert(String(href.dropFirst()))
+            if let tid = linkFragmentId(elem.said("href") ?? elem.said("xlink:href") ?? "") {
+                useTargets.insert(tid)
             }
         }
         let origKids = elem.children ?? []
@@ -9790,8 +9857,7 @@ private func unreadExtractUrlId(_ val: String) -> String? {
     guard let r = lower.range(of: "url(") else { return nil }
     let urlStart = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.lowerBound))
     if let sp = splitPaintUrl(String(trimmed[urlStart...])) {
-        let bytes = Array(sp.rawUrl.utf8)
-        return bytes.first == UInt8(ascii: "#") ? String(decoding: bytes.dropFirst(), as: UTF8.self) : nil
+        return linkFragmentId(sp.rawUrl)
     }
     let startIdx = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.upperBound))
     let rest = trimmed[startIdx...]
@@ -9800,8 +9866,7 @@ private func unreadExtractUrlId(_ val: String) -> String? {
         trimSvgWs(String(rest[..<closeIdx]))
             .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
     )
-    guard inner.hasPrefix("#") else { return nil }
-    return String(inner.dropFirst())
+    return linkFragmentId(inner)
 }
 
 private func unreadHasUrl(_ val: String?) -> Bool {
@@ -9883,9 +9948,7 @@ private func unreadScanIterative(
             }
         }
         if tag == "use" {
-            let href = trimSvgWs(attr("href") ?? attr("xlink:href") ?? "")
-            if href.hasPrefix("#") {
-                let tid = String(href.dropFirst())
+            if let tid = linkFragmentId(attr("href") ?? attr("xlink:href") ?? "") {
                 if let target = byId[tid], visitedRefs.insert(tid).inserted {
                     worklist.append((target, true))
                 }

@@ -224,6 +224,17 @@ def _layer_color_attr(color: str | None) -> str:
 _QUOTE = {'"': "&quot;"}
 
 
+def _link_to(target: str) -> str:
+    """The `#id` of a saved link, such that :func:`_link_fragment_id` (and a
+    browser) reads the id back: a `%` before two hex digits would be decoded,
+    and a space at the end would be trimmed. Every other id is written as it is.
+    Mirrors Rust ``link_to``."""
+    link = re.sub(r"%(?=[0-9A-Fa-f]{2})", "%25", target)
+    if link.endswith((" ", "\t", "\n", "\r")):
+        link = link[:-1] + "%20"  # XML reads a tab or a line end in an id as a space
+    return "#" + _escape_xml(link)
+
+
 def _escape_xml(s: str) -> str:
     """Escape XML special characters including double quotes, matching Rust
     ``escape_xml``. Used for every string emitted into XML by this serializer."""
@@ -1136,7 +1147,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                         _EXPORT_ORIGINALS.inside.pop()
                     return f'{head}\n{child_svg}\n{indent}</g>'
                 return f'{head}</g>'
-            return f'{indent}<use href="#{_escape_xml(target)}"{attrs}/>'
+            return f'{indent}<use href="{_link_to(target)}"{attrs}/>'
 
         case RecordedElem(inputs=inputs, opacity=opacity,
                           transform=transform, id=eid):
@@ -2264,12 +2275,53 @@ def _root_viewport_pt(root: ET.Element) -> tuple[float, float]:
     return (vw * _PX_TO_PT, vh * _PX_TO_PT)
 
 
+def _link_fragment_id(raw: str) -> str | None:
+    """Decode a same-document SVG/CSS link URL (`#id`) to its target element id.
+
+    Mirrors WHATWG URL fragment parsing + Blink's `DecodeURLEscapeSequences`
+    (Row 768): ASCII tabs and newlines (`\\t`, `\\n`, `\\r`) are stripped from the
+    URL, leading/trailing SVG whitespace is trimmed, one leading `#` is removed,
+    valid `%XX` hex escapes are percent-decoded on UTF-8 bytes (broken `%`
+    sequences stay literal), and the byte buffer is decoded as strict UTF-8 with
+    ISO-8859-1 fallback. Returns `None` when there is no leading `#` or the
+    fragment is empty.
+    """
+    cleaned = raw.replace("\t", "").replace("\n", "").replace("\r", "")
+    s = _trim_svg_ws(cleaned)
+    if len(s) < 2 or not s.startswith("#"):
+        return None
+    bs = s[1:].encode("utf-8")
+    n = len(bs)
+    out = bytearray()
+    i = 0
+    while i < n:
+        if bs[i] == 0x25 and i + 2 < n:  # '%'
+            b1, b2 = bs[i + 1], bs[i + 2]
+            h1 = (
+                b1 - 48 if 48 <= b1 <= 57
+                else (b1 - 55 if 65 <= b1 <= 70 else (b1 - 87 if 97 <= b1 <= 102 else -1))
+            )
+            h2 = (
+                b2 - 48 if 48 <= b2 <= 57
+                else (b2 - 55 if 65 <= b2 <= 70 else (b2 - 87 if 97 <= b2 <= 102 else -1))
+            )
+            if h1 >= 0 and h2 >= 0:
+                out.append((h1 << 4) | h2)
+                i += 3
+                continue
+        out.append(bs[i])
+        i += 1
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError:
+        return out.decode("latin-1")
+
+
 def _paint_url_id(v: str) -> str | None:
     sp = _split_paint_url(v)
     if sp is None:
         return None
-    raw_url = sp[1]
-    return raw_url[1:] if raw_url.startswith("#") else None
+    return _link_fragment_id(sp[1])
 
 
 def _paint_fallback(v: str) -> str:
@@ -2438,7 +2490,7 @@ def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
         h = d["attrs"].get("href") or d["attrs"].get("xlink:href")
         if h is None:
             return None
-        return _trim_svg_ws(h).lstrip("#")
+        return _link_fragment_id(h)
 
     resolved: dict[str, dict] = {}
     for gid, own in found.items():
@@ -4576,7 +4628,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 or node.get(f"{{{_XLINK_NS}}}href")
                 or node.get("xlink:href")
                 or "")
-        target = href[1:] if href.startswith("#") else href
+        target = _link_fragment_id(href) or ""
         # Symbols P4: the instance transform field rides
         # data-jas-instance-transform (same matrix format as the render CTM
         # attr; e/f are px on the wire, pt in the model). SYMBOLS.md §4 / F2.
@@ -10932,8 +10984,7 @@ def _use_href_id(node: ET.Element) -> str | None:
     )
     if not href:
         return None
-    s = _trim_svg_ws(href)
-    return s[1:] if s.startswith("#") else None
+    return _link_fragment_id(href)
 
 
 def _use_inkscape_groupmode(node: ET.Element) -> str | None:
@@ -13098,14 +13149,15 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
             or svg_needs_use_font
         )
         if local == "use":
-            href = _trim_svg_ws(
+            href = (
                 node.attrib.get("href")
                 or node.attrib.get(f"{{{_XLINK_NS}}}href")
                 or node.attrib.get("xlink:href")
                 or ""
             )
-            if href.startswith("#") and len(href) > 1:
-                use_targets.add(href[1:])
+            tid = _link_fragment_id(href)
+            if tid is not None:
+                use_targets.add(tid)
 
         kids = list(node)
         if local == "switch":
@@ -13578,15 +13630,13 @@ def _unread_extract_url_id(val: str) -> str | None:
         return None
     sp = _split_paint_url(low[idx:])
     if sp is not None:
-        return sp[1][1:] if sp[1].startswith("#") else None
+        return _link_fragment_id(sp[1])
     rest = low[idx + 4:]
     end = rest.find(")")
     if end < 0:
         return None
     inner = _trim_svg_ws(_trim_svg_ws(rest[:end]).strip("\"'"))
-    if inner.startswith("#"):
-        return inner[1:]
-    return None
+    return _link_fragment_id(inner)
 
 
 def _unread_has_url(val: str | None) -> bool:
@@ -13715,9 +13765,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         for child in reversed(children):
             worklist.append((child, False))
         if tag == "use":
-            href = _trim_svg_ws(attrs.get("href", ""))
-            if href.startswith("#"):
-                tid = href[1:]
+            tid = _link_fragment_id(attrs.get("href", ""))
+            if tid is not None:
                 if tid in by_id and tid not in visited_refs:
                     visited_refs.add(tid)
                     worklist.append((by_id[tid], True))

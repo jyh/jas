@@ -89,7 +89,7 @@ def _shown(store):
 
 def test_the_corpus_is_whole():
     assert len(CORPUS["cases"]) >= 11 and len(CORPUS["edits"]) >= 6
-    assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 12
+    assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 22
 
 
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
@@ -187,12 +187,17 @@ def test_a_selection_of_several_strokes(case):
     assert _shown(store) == {**CORPUS["own"], **case["own"], **case["shows"]}
     field, value = case["commit"]
     store.set_panel(PANEL, field, value)
+    store.set(GLOBAL.get(field, "stroke_" + field), value)
     apply_stroke_panel_to_selection(store, Controller(model), field)
     got = []
     for i in range(count):
         got += _strokes_of(model.document.get_element((0, i)))
     assert [list(s.dash_pattern) for s in got] == case["dashes"]
     assert [s.dash_align_anchors for s in got] == case["anchors"]
+    model._document = dataclasses.replace(model.document, selection=frozenset())
+    sync_stroke_panel_from_selection(store, model)
+    assert _shown(store) == {**CORPUS["own"], **case["own"], **case["then"]}
+    assert {f: store.get(GLOBAL.get(f, "stroke_" + f)) for f in CORPUS["own"]} == _shown(store)
 
 
 def _strokes_of(elem):

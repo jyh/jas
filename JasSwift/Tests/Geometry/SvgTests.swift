@@ -3231,13 +3231,49 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 354)
+    #expect(cases.count >= 360)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 768: shared URL fragment decoding edge cases + unread-parts traversal.
+@Test func linkFragmentIdEdgeCases() {
+    #expect(linkFragmentId("") == nil)
+    #expect(linkFragmentId("#") == nil)
+    #expect(linkFragmentId("g") == nil)
+    #expect(linkFragmentId("#g") == "g")
+    #expect(linkFragmentId("  #g  ") == "g")
+    #expect(linkFragmentId("##h") == "#h")
+    #expect(linkFragmentId("#a%20b") == "a b")
+    #expect(linkFragmentId("#a%2520b") == "a%20b")
+    #expect(linkFragmentId("#%67") == "g")
+    #expect(linkFragmentId("#%C3%A9") == "é")
+    #expect(linkFragmentId("#%c3%a9") == "é")
+    #expect(linkFragmentId("#é%20a") == "é a")
+    #expect(linkFragmentId("#a%b") == "a%b")
+    #expect(linkFragmentId("#a%") == "a%")
+    #expect(linkFragmentId("#a%2") == "a%2")
+    #expect(linkFragmentId("#a%2z") == "a%2z")
+    #expect(linkFragmentId("#a+b") == "a+b")
+    #expect(linkFragmentId("#g\nh") == "gh")
+    #expect(linkFragmentId("#g\th") == "gh")
+    #expect(linkFragmentId("#g\rh") == "gh")
+    #expect(linkFragmentId("#a%\t20b") == "a b")
+    #expect(linkFragmentId("#g%09h") == "g\th")
+    #expect(linkFragmentId("# g") == " g")
+    #expect(linkFragmentId("#g ") == "g")
+    #expect(linkFragmentId("#g%20") == "g ")
+    #expect(linkFragmentId("#%FF") == "\u{00ff}")
+    #expect(linkFragmentId("#%C3%20") == "\u{00c3} ")
+    // An id that ends in a tab is read back from its own attribute with a space there.
+    #expect(linkTo("a\t") == "#a%20" && linkTo("a\tb") == "#a\tb")
+    #expect(linkFragmentId("#%EF%BB%BFa").map { Array($0.unicodeScalars) } == Array("\u{feff}a".unicodeScalars))
+    let svg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##
+    #expect(svgUnreadParts(svg).contains("pattern"))
 }
 
 /// Row 707, `svg_css/family_names.json`: a name CSS cannot take bare is saved in

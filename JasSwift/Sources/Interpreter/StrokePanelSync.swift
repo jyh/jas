@@ -95,7 +95,9 @@ public func mirrorStrokeScaleCommitToGlobal(
 /// other attribute from the element (see `applyStrokePanelToSelection`).
 /// Fields that move together stay in one group, and only where that is
 /// forced: the dash inputs and the dashed toggle are one pattern because a
-/// dash array cannot be written a slot at a time.
+/// dash array cannot be written a slot at a time. The anchors flag is no length
+/// and stands alone: in the dash group a press of it wrote one pattern to every
+/// stroke selected.
 ///
 /// The two arrowhead scales are NOT one group. They used to be, on the
 /// reasoning that the link-scales button moves them together — but the
@@ -114,6 +116,7 @@ public enum StrokeEditGroup {
     case miterLimit
     case align
     case dash
+    case dashAnchors
     case startArrow
     case endArrow
     case startArrowScale
@@ -135,7 +138,8 @@ public enum StrokeEditGroup {
         case "miter_limit": return .miterLimit
         case "align_stroke", "align": return .align
         case "dashed", "dash_1", "gap_1", "dash_2", "gap_2", "dash_3",
-             "gap_3", "dash_align_anchors": return .dash
+             "gap_3": return .dash
+        case "dash_align_anchors": return .dashAnchors
         case "start_arrowhead": return .startArrow
         case "end_arrowhead": return .endArrow
         case "start_arrowhead_scale": return .startArrowScale
@@ -286,14 +290,16 @@ struct StrokePanelDashes {
         return out
     }
 
-    /// A dash field of the panel was edited: the fields as shown are the
-    /// panel's own from here on, and in their globals too, for a blank one
-    /// would be filled from there (``strokePanelField(_:_:)``). `edited` is
+    /// A dash field of the panel was edited: the fields of its group as shown
+    /// are the panel's own from here on, and in their globals too, for a blank
+    /// one would be filled from there (``strokePanelField(_:_:)``). `edited` is
     /// the PANEL's key; a write to the global alone leaves both as they are.
     static func becomeOwn(_ store: StateStore, edited: String) {
-        guard edited == strokeFieldName(edited), StrokeEditGroup.fromField(edited) == .dash else { return }
-        store.keepLent("stroke_panel_content")
-        for key in lengthKeys + ["dashed", "dash_align_anchors"] {
+        let group = StrokeEditGroup.fromField(edited)
+        guard edited == strokeFieldName(edited), group == .dash || group == .dashAnchors else { return }
+        let keys = (lengthKeys + ["dashed", "dash_align_anchors"]).filter { StrokeEditGroup.fromField($0) == group }
+        store.keepLent("stroke_panel_content", keys)
+        for key in keys {
             store.set(strokePanelGlobalKey(key), store.getPanel("stroke_panel_content", key))
         }
     }
@@ -345,7 +351,8 @@ public func strokeWithGroup(
     case .dash:
         let dashes = StrokePanelDashes(store)
         dashPattern = dashes.dashed ? dashes.painted : []
-        dashAlignAnchors = dashes.alignAnchors
+    case .dashAnchors:
+        dashAlignAnchors = StrokePanelDashes(store).alignAnchors
     case .startArrow:
         startArrow = Arrowhead(
             fromString: strokePanelField(store, "start_arrowhead") as? String ?? "none")

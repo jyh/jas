@@ -11284,6 +11284,9 @@ mod tests {
             fn shown(&self, field: &str) -> Value {
                 engine_scope_of(engine_of(self.0), STROKE)["panel"][field].clone()
             }
+            fn global(&self, field: &str) -> Option<Value> {
+                Some(engine_of(self.0).store.borrow().get(&corpus::global_of(field)).clone())
+            }
             fn commit(&mut self, field: &str, value: &Value) {
                 let event = match (field, value) {
                     ("dashed", _) => json!({"widget": "stk_dashed", "event": "click"}),

@@ -359,7 +359,8 @@ impl EffectHost for EngineHost {
 
     /// The Stroke panel's dash fields as SHOWN beside the selection. A dash
     /// edit writes the whole pattern, and the Dashed box writes the opposite
-    /// of what it shows, so both start from these.
+    /// of what it shows, so both start from these. A write of one keeps those
+    /// of its group (`panel_written`); the batch's end takes the rest back.
     fn batch_starts(&mut self, store: &mut StateStore, model: &Model) {
         self.own_dashes = store.panel_scope(STROKE_PANEL).map(|own| {
             StrokePanelState::DASH_FIELDS.into_iter()
@@ -643,14 +644,19 @@ impl EffectHost for EngineHost {
     /// opened as `global_written` opens it.
     fn panel_written(&mut self, panel_id: &str, key: &str, store: &mut StateStore,
                      model: Option<&mut Model>) {
-        // A dash edit: the fields as shown are the panel's own from here on,
-        // in its globals too, for a blank one would be filled from there
-        // (`StrokePanelState::from_store`). The global's own write, which
-        // follows, applies them (`global_written`).
+        // A dash edit: the fields of its group as shown are the panel's own
+        // from here on, in its globals too, for a blank one would be filled
+        // from there (`StrokePanelState::from_store`). The global's own write,
+        // which follows, applies them (`global_written`).
         if panel_id == STROKE_PANEL && StrokePanelState::DASH_FIELDS.contains(&key) {
-            self.own_dashes = None;
+            let group = stroke_host::StrokeEditGroup::from_field(key);
+            let written = |f: &str| stroke_host::StrokeEditGroup::from_field(f) == group;
+            if let Some(own) = &mut self.own_dashes {
+                own.retain(|(f, _)| !written(f));
+            }
             let held: Vec<_> = store.panel_scope(STROKE_PANEL).into_iter()
                 .flat_map(|own| StrokePanelState::DASH_FIELDS.into_iter()
+                    .filter(|f| written(f))
                     .filter_map(|f| own.get(f).map(|v| (format!("stroke_{f}"), v.clone()))))
                 .collect();
             store.adopt(held);

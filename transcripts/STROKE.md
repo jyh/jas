@@ -438,6 +438,11 @@ dashes away. So:
   lengths last edited are what ticking gives the next plain element.
 - When the stroke is not dashed, the box is unticked and the six fields
   keep the panel's own lengths. Those are what ticking the box gives.
+- **The anchors are no part of the pattern.** A press of an anchors button
+  writes the flag to every stroke selected and leaves each its own dashes:
+  strokes dashed `3 1` and `5 2` stay so, and a plain one stays plain and
+  keeps the flag for the dashes it may get. A dash edit leaves each stroke
+  its own flag, and the panel its own.
 - **Several elements with different strokes** show the first one's, in every
   field, and a dash edit gives each of them the whole pattern. A group shows
   its first painted member that has a stroke. Where the first is a text, the
@@ -474,7 +479,8 @@ owns, and is a single attribute except where that is impossible:
 | `join` | the line join |
 | `miter_limit` | the miter limit |
 | `align_stroke` | the stroke alignment |
-| `dashed`, `dash_1`, `gap_1`, `dash_2`, `gap_2`, `dash_3`, `gap_3`, `dash_align_anchors` | the whole dash pattern **and** the anchor-alignment flag. Necessarily wide: a dash array cannot be written a slot at a time, so any dash-family edit re-derives the pattern from the panel's dash fields (empty when the `dashed` toggle is off). |
+| `dashed`, `dash_1`, `gap_1`, `dash_2`, `gap_2`, `dash_3`, `gap_3` | the whole dash pattern. Necessarily wide: a dash array cannot be written a slot at a time, so an edit of any of them re-derives the pattern from the panel's dash fields (empty when the `dashed` toggle is off). |
+| `dash_align_anchors` | the anchor-alignment flag, and **only** the flag |
 | `start_arrowhead` | the start arrowhead shape |
 | `end_arrowhead` | the end arrowhead shape |
 | `start_arrowhead_scale` | the start arrowhead scale, and **only** the start scale |

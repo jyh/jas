@@ -128,7 +128,49 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 354)
+    _each_twin(SPELLINGS_PATH, 359)
+
+
+def test_link_fragment_id_edge_cases():
+    from geometry.svg import _link_fragment_id, _link_to, svg_unread_parts
+    assert _link_fragment_id("") is None
+    assert _link_fragment_id("#") is None
+    assert _link_fragment_id("g") is None
+    assert _link_fragment_id("#g") == "g"
+    assert _link_fragment_id("  #g  ") == "g"
+    assert _link_fragment_id("##h") == "#h"
+    assert _link_fragment_id("#a%20b") == "a b"
+    assert _link_fragment_id("#a%2520b") == "a%20b"
+    assert _link_fragment_id("#%67") == "g"
+    assert _link_fragment_id("#%C3%A9") == "é"
+    assert _link_fragment_id("#%c3%a9") == "é"
+    assert _link_fragment_id("#é%20a") == "é a"
+    assert _link_fragment_id("#a%b") == "a%b"
+    assert _link_fragment_id("#a%") == "a%"
+    assert _link_fragment_id("#a%2") == "a%2"
+    assert _link_fragment_id("#a%2z") == "a%2z"
+    assert _link_fragment_id("#a+b") == "a+b"
+    assert _link_fragment_id("#g\nh") == "gh"
+    assert _link_fragment_id("#g\th") == "gh"
+    assert _link_fragment_id("#g\rh") == "gh"
+    assert _link_fragment_id("#a%\t20b") == "a b"
+    assert _link_fragment_id("#g%09h") == "g\th"
+    assert _link_fragment_id("# g") == " g"
+    assert _link_fragment_id("#g ") == "g"
+    assert _link_fragment_id("#g%20") == "g "
+    assert _link_fragment_id("#%FF") == "\u00ff"
+    assert _link_fragment_id("#%C3%20") == "\u00c3 "
+    assert _link_fragment_id("#%EF%BB%BFa") == "\ufeffa"
+    # An id that ends in a tab is read back from its own attribute with a space there.
+    assert _link_to("a\t") == "#a%20" and _link_to("a\tb") == "#a\tb"
+    # Unread-parts traversal follows percent-decoded <use> and pattern url()
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<defs><pattern id="p 1" width="4" height="4"/>'
+        '<g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs>'
+        '<use href="#u%201"/></svg>'
+    )
+    assert "pattern" in svg_unread_parts(svg)
 
 
 def test_color_from_hex_rejects_short_and_multi_hash():

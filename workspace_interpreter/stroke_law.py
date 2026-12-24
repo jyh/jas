@@ -83,6 +83,7 @@ JOIN = "join"
 MITER_LIMIT = "miter_limit"
 ALIGN = "align"
 DASH = "dash"
+DASH_ANCHORS = "dash_align_anchors"
 START_ARROW = "start_arrow"
 END_ARROW = "end_arrow"
 START_ARROW_SCALE = "start_arrow_scale"
@@ -97,20 +98,23 @@ PROFILE = "profile"
 #: to the document.
 #:
 #: The grouping is stated HERE, explicitly, because the reference is the
-#: contract: the ports mirror this table rather than the reverse. Only two
-#: groups are wider than a single attribute, and both are forced:
+#: contract: the ports mirror this table rather than the reverse. Two of
+#: them take more than one key, and both are forced:
 #:
 #: * the dash inputs and the ``dashed`` toggle are ONE pattern — a dash
-#:   array cannot be written a slot at a time, so any dash-family edit
-#:   rewrites the whole pattern (and the anchor-alignment flag with it);
+#:   array cannot be written a slot at a time, so an edit of any of them
+#:   rewrites the whole pattern;
 #: * ``align_stroke`` is spelled ``align`` in the flat global scope, so
 #:   both spellings map to the align group.
 #:
-#: Notably NOT wide: the two arrowhead scales are separate groups. The
-#: link-scales chain mirrors one onto the other by COMMITTING the sibling
-#: field, which applies through that field's own group, so the wide group
-#: bought nothing and cost an unlinked scale edit stamping the panel's
-#: sibling scale onto the element.
+#: Notably NOT wide: the anchor-alignment flag is a group of its own. It is
+#: no length, and in the dash group a press of it wrote one pattern to every
+#: stroke selected: two rects dashed ``3 1`` and ``5 2`` came out alike.
+#:
+#: Nor are the two arrowhead scales one group. The link-scales chain mirrors
+#: one onto the other by COMMITTING the sibling field, which applies through
+#: that field's own group, so the wide group bought nothing and cost an
+#: unlinked scale edit stamping the panel's sibling scale onto the element.
 #:
 #: ``link_arrowhead_scale`` is deliberately absent: it is a UI-only flag,
 #: and toggling it must not push an undo step that changes nothing.
@@ -128,7 +132,7 @@ STROKE_EDIT_GROUPS: dict[str, str] = {
     "gap_2": DASH,
     "dash_3": DASH,
     "gap_3": DASH,
-    "dash_align_anchors": DASH,
+    "dash_align_anchors": DASH_ANCHORS,
     "start_arrowhead": START_ARROW,
     "end_arrowhead": END_ARROW,
     "start_arrowhead_scale": START_ARROW_SCALE,
@@ -225,6 +229,7 @@ def stroke_with_group(
         s["align"] = al if al in ("inside", "outside") else "center"
     elif group == DASH:
         s["dash"] = _panel_dash(panel)
+    elif group == DASH_ANCHORS:
         s["dash_align_anchors"] = bool(panel.get("dash_align_anchors"))
     elif group == START_ARROW:
         s["start_arrow"] = panel.get("start_arrowhead") or "none"
