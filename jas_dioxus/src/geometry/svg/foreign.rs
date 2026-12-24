@@ -744,7 +744,7 @@ pub(super) const VP_CLIP: &str = "data-jas-vp-clip";
 /// coordinate space before the `<use>`'s transform/clip/mask are laid on it and
 /// promotes it to `<svg>` (clipped inner drawing) only when its drawing crosses
 /// `[0, 0, wide, tall]` (capped at depth 8).
-const SOFT_VP_CLIP: &str = "data-jas-soft-vp-clip";
+pub(super) const SOFT_VP_CLIP: &str = "data-jas-soft-vp-clip";
 
 /// An element a `<use>` can name.
 struct Named<'a> {

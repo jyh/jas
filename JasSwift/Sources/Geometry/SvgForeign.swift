@@ -3329,7 +3329,7 @@ let undrawnTag = "jas-undrawn"
 let undrawnAttr = "data-jas-undrawn"
 
 let svgVpClipAttr = "data-jas-vp-clip"
-private let svgSoftVpClipAttr = "data-jas-soft-vp-clip"
+let svgSoftVpClipAttr = "data-jas-soft-vp-clip"
 
 func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double, rootFont: Double = 16, rootVw: Double = 300.0, rootVh: Double = 150.0) -> (tf: String?, childW: Double, childH: Double, clip: [Double]?) {
     func side(_ p: String, _ whole: Double, _ or: Double) -> Double {
