@@ -920,14 +920,11 @@ private func stand(_ node: XMLElement, _ here: inout Above, root: Bool = false, 
     takeNamed(node, &here)
     if root { return }
     let parentTf = nodeInheritedTransformValue(node, here.font, here.parentTf)
-    func byBox(_ p: String) -> Bool { node.said(p).map { cssSame(trimSvgWs($0), "objectBoundingBox") } ?? false }
     if !sized {
         (here.wide, here.tall) = (.nan, .nan)
     } else if node.tag == "svg" {
         let (_, wide, tall, _) = innerSvgViewport(node, parentW: here.wide, parentH: here.tall, font: here.font, rootFont: here.rootFont, rootVw: here.rootVw, rootVh: here.rootVh)
         (here.wide, here.tall) = (wide, tall)
-    } else if (node.tag == "clipPath" && byBox("clipPathUnits")) || (node.tag == "mask" && byBox("maskContentUnits")) {
-        (here.wide, here.tall) = (1, 1)
     }
     here.parentTf = parentTf
     if node.said("data-jas-live") != nil { here.named.removeAll() }
@@ -1197,7 +1194,11 @@ private final class Opening {
         node.say(textPathTransformAttr, nil)
         node.say(textPathPathLengthAttr, nil)
         node.say(textPathExtraOffsetAttr, nil)
-        if node.said("path") != nil || node.said("d") != nil { return }
+        if let rawP = node.said("path") {
+            if trimSvgWs(rawP).isEmpty || !parsePathD(rawP).isEmpty { return }
+        } else if node.said("d") != nil {
+            return
+        }
         if let path = target(node)?.node, let d = path.said("d") {
             node.say("path", d)
             if let tf = settlePathTransform(path) {
@@ -2816,20 +2817,9 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 default: break
                 }
                 if !settledLeaf {
-                    if tag == "linearGradient" || tag == "radialGradient" {
-                        settlePlace(node, ["x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"], here)
-                    } else if tag == "mask" {
-                        settlePlace(node, ["x", "y", "width", "height"], here)
-                    }
-                    // Inside an `objectBoundingBox` `<clipPath>` or `<mask>`, percentage
-                    // lengths resolve against the [0, 1] unit square rather than the outer
-                    // SVG viewport (SVG 1.1 §14.3.5 / §14.4). Mirrors Rust `foreign::settle_node`.
-                    if (tag == "clipPath" && node.said("clipPathUnits") == "objectBoundingBox")
-                        || (tag == "mask" && node.said("maskContentUnits") == "objectBoundingBox")
-                    {
-                        here.wide = 1.0
-                        here.tall = 1.0
-                    }
+                    let placed = tag == "linearGradient" || tag == "radialGradient"
+                        || (tag == "mask" && ["x", "y", "width", "height"].contains { node.said($0) != nil })
+                    if placed { settlePlace(node, tag, here) }
                     // A live shape's paint is its wrapper's and goes no further.
                     if node.said("data-jas-live") != nil { here.named = [:] }
                     here.parentTf = nextParentTf
@@ -3093,17 +3083,66 @@ private func plainSize(_ node: XMLElement, _ parent: Double, _ rootFont: Double,
     return v
 }
 
-/// Make one attribute a number; a word in its place leaves the default.
-/// The lengths that place a gradient, a mask or a text on its path, as numbers: a unit is
-/// a unit on the box too (`.5px` is half of it). A percentage is left to who knows what it
-/// is a part of, and a word that is no length to who refuses it. Mirrors Rust `settle_place`.
-private func settlePlace(_ node: XMLElement, _ props: [String], _ here: Above) {
-    for p in props {
-        if let t = node.said(p).map(trimSvgWs), !t.contains("%"),
-           let v = lengthVp(t, 0, here.font, here.rootFont, here.rootVw, here.rootVh) {
-            node.say(p, fmtFull(v))
-        }
+/// Where a gradient or a mask stands, all of it, as numbers: parts of the box, or lengths
+/// on the page it is written in, where a percentage is a part of that page. A unit is a
+/// unit on the box too (`.5px` is half of it). What can not be read is as if it were not
+/// said. Mirrors Rust `settle_place`.
+private func settlePlace(_ node: XMLElement, _ tag: String, _ here: Above) {
+    let byPage = node.said(tag == "mask" ? "maskUnits" : "gradientUnits") == "userSpaceOnUse"
+    let wide = byPage ? here.wide : 1, tall = byPage ? here.tall : 1
+    let round = ((wide * wide + tall * tall) / 2).squareRoot()
+    let places: [(String, Double, String)]
+    switch tag {
+    case "mask":
+        places = [("x", wide, "-10%"), ("y", tall, "-10%"), ("width", wide, "120%"), ("height", tall, "120%")]
+    case "linearGradient":
+        places = [("x1", wide, "0%"), ("y1", tall, "0%"), ("x2", wide, "100%"), ("y2", tall, "0%")]
+    default:
+        places = [("cx", wide, "50%"), ("cy", tall, "50%"), ("r", round, "50%"),
+                  ("fx", wide, "50%"), ("fy", tall, "50%"), ("fr", round, "0%")]
     }
+    for (p, whole, unsaid) in places {
+        let said = node.said(p)
+        // The focus is at the middle of the circle unless it is said.
+        if said == nil && p.utf8.first == 102 { continue }
+        func read(_ s: String) -> Double? { lengthVp(s, whole, here.font, here.rootFont, here.rootVw, here.rootVh) }
+        node.say(p, fmtFull(said.flatMap(read) ?? read(unsaid) ?? 0))
+    }
+}
+
+/// How far along its path a text begins: a length as a number, and a sum with a percentage
+/// in it as a percentage, for here both its path and its units are known. With a
+/// `pathLength` a length is a part of that. Where no length can be told (a `pathLength` of
+/// 0, or none that can be read) the sum is a percentage only if it has no length in it.
+/// Mirrors Rust `settle_start_offset`.
+private func settleStartOffset(_ tp: XMLElement, _ here: Above) {
+    guard let raw = tp.said("startOffset") else { return }
+    func read(_ whole: Double) -> Double? { lengthVp(raw, whole, here.font, here.rootFont, here.rootVw, here.rootVh) }
+    if !raw.utf8.contains(37) {
+        if let v = read(0) { tp.say("startOffset", fmtFull(v)) }
+        return
+    }
+    guard isCssCalc(raw) else { return }
+    var whole = tp.said(textPathPathLengthAttr).map { parseSvgNumberStrict(trimSvgWs($0)) ?? 0 } ?? -1
+    if whole < 0 { whole = pathLength(textPathCommands(tp)) / here.unit }
+    if !(whole > 0 && whole.isFinite) {
+        if let v = read(0), v != 0 {
+            tp.say("startOffset", fmtFull(v))
+            return
+        }
+        whole = 1
+    }
+    guard let v = read(whole) else { return }
+    let share = v / whole * 100
+    tp.say("startOffset", share.isFinite ? fmtFull(share) + "%" : fmtFull(v))
+}
+
+/// The path that a `<textPath>` runs along, with the `transform` of the path it names.
+func textPathCommands(_ node: XMLElement) -> [PathCommand] {
+    let d = parsePathD(node.said("path") ?? node.said("d") ?? "")
+    guard !d.isEmpty, let tf = node.said(textPathTransformAttr).flatMap({ parseTransformString($0, scaleLengths: true) }),
+          [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f].allSatisfy(\.isFinite) else { return d }
+    return mapPathCommands(d, tf)
 }
 
 /// Give each gradient what its `href` hands down while an `em` is still an `em`: it goes by
@@ -3615,7 +3654,7 @@ private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: 
         let px = parseSvgNumber(v).map { $0 * here.font } ?? lengthVp(v, here.font, here.font, here.rootFont, here.rootVw, here.rootVh)
         here.named["line-height"] = px.map { points($0, here) } ?? ""
     }
-    settlePlace(path, ["startOffset"], here)
+    settleStartOffset(path, here)
     if ours { return 0.0 }
     // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
     let domB = named.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? textDomB
@@ -3670,14 +3709,8 @@ private func applyTextPathRunsOffsets(_ tpNode: XMLElement, _ tpRuns: inout [Run
 /// SVG user units: where SVG places words that follow `</textPath>` without
 /// `x`/`y`.
 private func textPathEndUserUnits(_ tp: XMLElement, _ unit: Double) -> (Double, Double)? {
-    let dStr = tp.said("path") ?? tp.said("d") ?? ""
-    var cmds = parsePathD(dStr)
+    var cmds = textPathCommands(tp)
     if cmds.isEmpty { return nil }
-    if let tfStr = tp.said(textPathTransformAttr),
-       let tf = parseTransformString(tfStr, scaleLengths: true),
-       tf.a.isFinite, tf.b.isFinite, tf.c.isFinite, tf.d.isFinite, tf.e.isFinite, tf.f.isFinite {
-        cmds = mapPathCommands(cmds, tf)
-    }
     if let side = tp.said("side"), side.utf8.elementsEqual("right".utf8) {
         cmds = reversePathCommands(cmds)
     }

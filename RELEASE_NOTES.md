@@ -22,6 +22,20 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A percentage in a gradient's, a mask's or a clip's lengths, and along a path (every app)
+
+**Affects:** how an SVG file from another program is opened, where
+
+- a gradient or a mask is placed by a sum with a percentage in it (`x2="calc(60% + 10px)"`), or by a percentage inside a nested `<svg>`;
+- a shape inside a `<clipPath>` or a `<mask>` in parts of the shape (`objectBoundingBox`) has a length in percent;
+- a text begins along its path at a sum with a percentage in it (`startOffset="calc(50% + 10px)"`);
+- `path=""` stands beside `d`, `href=""` beside `xlink:href`, or a `path` that can not be read beside an `href`;
+- `maskUnits`, `maskContentUnits`, `clipPathUnits` or `gradientUnits` has a space round its word.
+
+**What changed.** A sum with a percentage in it was not read: the gradient, the mask or the text stood at its default place, or at the sum without its percentage. It is read. A percentage of a gradient or a mask in `userSpaceOnUse` was of the outer page; it is of the page the gradient or the mask is written in. A percentage inside a clip or a mask in parts of the shape was a part of the shape; it is of the page, as SVG 2 says (8.10). A `path` that can not be read gives way to the `href`; an empty one draws nothing. A units word with a space round it is as if it were not said, as in a browser. A drawing that is open, or saved by this app, does not change.
+
+**Pinned by:** 14 shared pairs in `test_fixtures/svg_css/spellings.json`, from `textpath_startoffset_calc_pct_and_length` on, and two live copies in `test_fixtures/svg_symbols/live_uses.json`, read by the reference, Rust and Swift. The nine from `mask_place_by_a_sum_with_a_percentage` on were each drawn beside its twin in Chrome 159, 0 px apart.
+
 ## 2026-12-24 — A line under a text stays there when a word in it has another, or none (every app)
 
 **Affects:** how an SVG file from another program is opened, where a group, a `<use>`, a `<text>`, its `<textPath>`, a link or a `<tspan>` has a `text-decoration` and something inside it has one too, `none` included.

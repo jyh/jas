@@ -818,12 +818,10 @@ struct StdGradientDef {
     let rawColors: [Color]
 }
 
-/// The standard gradients of the import in progress, by `id`, plus the root
-/// SVG viewport `(vw, vh)` in pt for `%` lengths in `userSpaceOnUse` gradients;
-/// bound only for the duration of `svgToDocument`, exactly as `SvgImportUnit` is.
+/// The standard gradients of the import in progress, by `id`; bound only for the
+/// duration of `svgToDocument`, exactly as `SvgImportUnit` is.
 private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
-    @TaskLocal static var viewportPt: (Double, Double) = (300.0 * pxToPt, 150.0 * pxToPt)
 }
 
 private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?) -> (Color, Double)? {
@@ -1192,24 +1190,13 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
         if let (c, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .solid(c, a) }
         return .empty
     }
-    let (vpW, vpH) = SvgStdGradients.viewportPt
     // The exact word, as in a browser: anything else is a pad.
     let spread = def.attrs["spreadMethod"].flatMap(SpreadMethod.init(rawValue:)) ?? .pad
-    func numObb(_ k: String, _ d: Double) -> Double {
-        guard let raw = def.attrs[k], let v = parseSvgNumberOrPct(raw) else { return d }
-        return v
+    // `settlePlace` made each one a number.
+    func said(_ k: String) -> Double? {
+        def.attrs[k].flatMap(parseSvgNumberStrict).map { def.userSpace ? toPt($0) : $0 }
     }
-    func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
-        guard let raw = def.attrs[k] else {
-            return defaultFrac * refPt
-        }
-        let v = trimSvgWs(raw)
-        if v.hasSuffix("%") {
-            return parseSvgNumberStrict(String(v.dropLast()))
-                .map { ($0 / 100) * refPt } ?? (defaultFrac * refPt)
-        }
-        return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
-    }
+    func at(_ k: String) -> Double { said(k) ?? 0 }
     func degenerateSolid() -> StdGradientPaint {
         if spread == .pad {
             let rawLast = def.rawColors.count == def.stops.count ? def.rawColors.last : nil
@@ -1221,9 +1208,7 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
         return .empty
     }
     if !def.radial {
-        let (gx0, gy0, gx1, gy1): (Double, Double, Double, Double) = def.userSpace
-            ? (lenUsu("x1", 0, vpW), lenUsu("y1", 0, vpH), lenUsu("x2", 1, vpW), lenUsu("y2", 0, vpH))
-            : (numObb("x1", 0), numObb("y1", 0), numObb("x2", 1), numObb("y2", 0))
+        let (gx0, gy0, gx1, gy1) = (at("x1"), at("y1"), at("x2"), at("y2"))
         let vx = gx1 - gx0
         let vy = gy1 - gy0
         if vx * vx + vy * vy <= 0 { return degenerateSolid() }
@@ -1287,16 +1272,8 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
     }
     // The file's circle; `m` below lays it on the page: a gradient's own
     // transform, and the shape's box where the circle is said in parts of it.
-    let c: (Double, Double), f: (Double, Double), r: Double
-    if def.userSpace {
-        c = (lenUsu("cx", 0.5, vpW), lenUsu("cy", 0.5, vpH))
-        r = lenUsu("r", 0.5, hypot(vpW, vpH) / 2.0.squareRoot())
-        f = (def.attrs["fx"] == nil ? c.0 : lenUsu("fx", 0.5, vpW), def.attrs["fy"] == nil ? c.1 : lenUsu("fy", 0.5, vpH))
-    } else {
-        c = (numObb("cx", 0.5), numObb("cy", 0.5))
-        r = numObb("r", 0.5)
-        f = (numObb("fx", c.0), numObb("fy", c.1))
-    }
+    let c = (at("cx"), at("cy")), r = at("r")
+    let f = (said("fx") ?? c.0, said("fy") ?? c.1)
     if r <= 0 { return degenerateSolid() }
     guard let (bx, by, bw, bh) = bbox else {
         if let (col, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .firstStop(col, a) }
@@ -2547,21 +2524,6 @@ private func rootUserUnitPt(_ root: XMLElement) -> Double {
     case (nil, nil): pxPerUnit = 1
     }
     return pxPerUnit.isFinite && pxPerUnit > 0 ? pxPerUnit * pxToPt : pxToPt
-}
-
-/// Viewport size `(vw, vh)` in pt for resolving `%` lengths in
-/// `gradientUnits="userSpaceOnUse"` (SVG 1.1 §7.10, §13.2.2). Mirrors Rust's
-/// `root_viewport_pt`.
-private func rootViewportPt(_ root: XMLElement) -> (Double, Double) {
-    if let vbRaw = root.attribute(forName: "viewBox")?.stringValue,
-       let vb = parseViewBox(vbRaw) {
-        return (toPt(vb[2]), toPt(vb[3]))
-    }
-    let w = root.attribute(forName: "width")?.stringValue.flatMap(absoluteLengthPx)
-        .flatMap { $0 > 0 ? $0 : nil } ?? 300.0
-    let h = root.attribute(forName: "height")?.stringValue.flatMap(absoluteLengthPx)
-        .flatMap { $0 > 0 ? $0 : nil } ?? 150.0
-    return (w * pxToPt, h * pxToPt)
 }
 
 private let namedColors: [String: (Int, Int, Int)] = [
@@ -4136,38 +4098,16 @@ private func maskHasAlphaType(_ node: XMLElement) -> Bool {
 private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Double, Double, Double, Double)? {
     let hasExplicit = ["x", "y", "width", "height"].contains { mNode.attribute(forName: $0) != nil }
     guard hasExplicit else { return nil }
-    let usu = mNode.attribute(forName: "maskUnits")?.stringValue.map(trimSvgWs) == "userSpaceOnUse"
-    let (vpW, vpH) = SvgStdGradients.viewportPt
-
-    func numFrac(_ k: String, _ d: Double) -> Double {
-        guard let raw = mNode.attribute(forName: k)?.stringValue,
-              let v = parseSvgNumberOrPct(raw) else { return d }
-        return v
-    }
-    func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
-        guard let raw = mNode.attribute(forName: k)?.stringValue else {
-            return defaultFrac * refPt
-        }
-        let v = trimSvgWs(raw)
-        if v.hasSuffix("%") {
-            return parseSvgNumberStrict(String(v.dropLast()))
-                .map { ($0 / 100.0) * refPt } ?? (defaultFrac * refPt)
-        }
-        return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
-    }
-
+    let usu = mNode.attribute(forName: "maskUnits")?.stringValue == "userSpaceOnUse"
+    // `settlePlace` made each one a number.
+    func at(_ k: String) -> Double { mNode.attribute(forName: k)?.stringValue.flatMap(parseSvgNumberStrict) ?? 0 }
+    let x = at("x"), y = at("y"), w = at("width"), h = at("height")
     let (rx, ry, rw, rh): (Double, Double, Double, Double)
     if usu {
-        rx = lenUsu("x", -0.1, vpW)
-        ry = lenUsu("y", -0.1, vpH)
-        rw = lenUsu("width", 1.2, vpW)
-        rh = lenUsu("height", 1.2, vpH)
+        (rx, ry, rw, rh) = (toPt(x), toPt(y), toPt(w), toPt(h))
     } else {
         let (bx, by, bw, bh) = gradientBBox(target)
-        rx = bx + numFrac("x", -0.1) * bw
-        ry = by + numFrac("y", -0.1) * bh
-        rw = numFrac("width", 1.2) * bw
-        rh = numFrac("height", 1.2) * bh
+        (rx, ry, rw, rh) = (bx + x * bw, by + y * bh, w * bw, h * bh)
     }
     return (rw >= 0 && rh >= 0) ? (rx, ry, rw, rh) : nil
 }
@@ -4217,7 +4157,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     // External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified in
     // Chrome), `<mask>` itself does not take a `transform` attribute; child
     // elements inside `<mask>` carry their own transforms.
-    let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue.map(trimSvgWs) == "objectBoundingBox"
+    let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue == "objectBoundingBox"
     let combinedTransform: Transform?
     if isObb {
         let (bx, by, bw, bh) = gradientBBox(target)
@@ -4644,15 +4584,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
         if let children = elem.children {
             for child in children {
                 guard let tpElem = child as? XMLElement, tpElem.localName == "textPath" else { continue }
-                let dStr = tpElem.attribute(forName: "path")?.stringValue
-                        ?? tpElem.attribute(forName: "d")?.stringValue ?? ""
-                var d = parsePathD(dStr)
-                if let tfStr = tpElem.attribute(forName: textPathTransformAttr)?.stringValue,
-                   !d.isEmpty,
-                   let tf = parseTransformString(tfStr, scaleLengths: true),
-                   tf.a.isFinite && tf.b.isFinite && tf.c.isFinite && tf.d.isFinite && tf.e.isFinite && tf.f.isFinite {
-                    d = mapPathCommands(d, tf)
-                }
+                var d = textPathCommands(tpElem)
                 if let side = tpElem.attribute(forName: "side")?.stringValue,
                    side.utf8.elementsEqual("right".utf8), !d.isEmpty {
                     d = reversePathCommands(d)
@@ -5516,10 +5448,8 @@ public func svgToDocument(_ svg: String) -> Document {
     return SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
-                SvgStdGradients.$viewportPt.withValue(rootViewportPt(root)) {
-                    SvgMaskDefs.$state.withValue(maskDefs) {
-                        svgRootToDocument(root)
-                    }
+                SvgMaskDefs.$state.withValue(maskDefs) {
+                    svgRootToDocument(root)
                 }
             }
         }

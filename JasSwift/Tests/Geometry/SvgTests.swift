@@ -3246,13 +3246,24 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 413)
+    #expect(cases.count >= 436)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 798: `path="" href="#p"` stays empty (SVG 2), and `href="" xlink:href="#r"` does not report pattern unread.
+@Test func textPathEmptyPathStaysEmptyAndEmptyHrefUnread() {
+    let emptyPathSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="p" d="M10 60 H110"/></defs><text font-size="14"><textPath path="" href="#p">HI</textPath></text></svg>"##
+    let doc = svgToDocument(emptyPathSvg)
+    guard case .textPath(let tp) = doc.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(tp.d.isEmpty)
+
+    let unreadSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"><defs><pattern id="pat" width="10" height="10"><rect width="10" height="10"/></pattern><rect id="r" width="20" height="20" fill="url(#pat)"/></defs><use href="" xlink:href="#r"/></svg>"##
+    #expect(svgUnreadParts(unreadSvg).isEmpty)
 }
 
 /// Row 818: negative startOffset round-trips and spoofed `_jas_tp_offset_px` is ignored.

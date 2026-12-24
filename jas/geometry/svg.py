@@ -2259,7 +2259,6 @@ _STD_GRADIENT_INHERITED = (
 )
 
 _ACTIVE_STD_GRADIENTS: dict[str, dict] = {}
-_ACTIVE_VIEWPORT_PT: tuple[float, float] = (300.0 * _PX_TO_PT, 150.0 * _PX_TO_PT)
 
 
 def _absolute_length_px(s: str) -> float | None:
@@ -2313,19 +2312,6 @@ def _root_user_unit_pt(root: ET.Element) -> float:
     else:
         px_per_unit = 1.0
     return px_per_unit * _PX_TO_PT if (math.isfinite(px_per_unit) and px_per_unit > 0.0) else _PX_TO_PT
-
-
-def _root_viewport_pt(root: ET.Element) -> tuple[float, float]:
-    vb = _parse_view_box(root.get("viewBox"))
-    if vb is not None:
-        return (_pt(vb[2]), _pt(vb[3]))
-    w_raw = root.get("width")
-    h_raw = root.get("height")
-    w = _absolute_length_px(w_raw) if w_raw else None
-    h = _absolute_length_px(h_raw) if h_raw else None
-    vw = w if (w is not None and w > 0.0) else 300.0
-    vh = h if (h is not None and h > 0.0) else 150.0
-    return (vw * _PX_TO_PT, vh * _PX_TO_PT)
 
 
 def _link_fragment_id(raw: str) -> str | None:
@@ -2540,7 +2526,7 @@ def _collect_std_gradients(
 
 def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
     def _href_of(d: dict) -> str | None:
-        h = d["attrs"].get("href") or d["attrs"].get("xlink:href")
+        h = d["attrs"]["href"] if "href" in d["attrs"] else d["attrs"].get("xlink:href")
         if h is None:
             return None
         return _link_fragment_id(h)
@@ -2804,26 +2790,12 @@ def _resolve_std_gradient(
         sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
         return ("solid", sol) if sol is not None else ("empty", None)
 
-    vp_w, vp_h = _ACTIVE_VIEWPORT_PT
     spread = next((m for m in SpreadMethod if m.value == attrs.get("spreadMethod")), SpreadMethod.PAD)
 
-    def _num_obb(k: str, d: float) -> float:
-        raw = attrs.get(k)
-        if raw is None:
-            return d
-        v = _parse_svg_number_or_pct(raw)
-        return v if v is not None else d
-
-    def _len_usu(k: str, default_frac: float, ref_pt: float) -> float:
-        raw = attrs.get(k)
-        if raw is None:
-            return default_frac * ref_pt
-        t = _trim_svg_ws(raw)
-        if t.endswith("%"):
-            v = _parse_svg_number_strict(t[:-1])
-            return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
-        px = _absolute_length_px(t)
-        return _pt(px) if px is not None else default_frac * ref_pt
+    def _at(k: str, default: float = 0.0) -> float:
+        # `_settle_place` made each one a number.
+        v = _parse_svg_number_strict(attrs.get(k, ""))
+        return default if v is None else _pt(v) if user_space else v
 
     def _degenerate_solid() -> tuple[str, object]:
         sol = (
@@ -2834,16 +2806,7 @@ def _resolve_std_gradient(
         return ("solid", sol) if sol is not None else ("empty", None)
 
     if not defn["radial"]:
-        if user_space:
-            gx0 = _len_usu("x1", 0.0, vp_w)
-            gy0 = _len_usu("y1", 0.0, vp_h)
-            gx1 = _len_usu("x2", 1.0, vp_w)
-            gy1 = _len_usu("y2", 0.0, vp_h)
-        else:
-            gx0 = _num_obb("x1", 0.0)
-            gy0 = _num_obb("y1", 0.0)
-            gx1 = _num_obb("x2", 1.0)
-            gy1 = _num_obb("y2", 0.0)
+        gx0, gy0, gx1, gy1 = _at("x1"), _at("y1"), _at("x2"), _at("y2")
         vx = gx1 - gx0
         vy = gy1 - gy0
         if vx * vx + vy * vy <= 0.0:
@@ -2897,15 +2860,9 @@ def _resolve_std_gradient(
 
     # The file's circle; `m` below lays it on the page: a gradient's own
     # transform, and the shape's box where the circle is said in parts of it.
-    if user_space:
-        c = (_len_usu("cx", 0.5, vp_w), _len_usu("cy", 0.5, vp_h))
-        r = _len_usu("r", 0.5, math.hypot(vp_w, vp_h) / math.sqrt(2.0))
-        f = (_len_usu("fx", 0.5, vp_w) if "fx" in attrs else c[0],
-             _len_usu("fy", 0.5, vp_h) if "fy" in attrs else c[1])
-    else:
-        c = (_num_obb("cx", 0.5), _num_obb("cy", 0.5))
-        r = _num_obb("r", 0.5)
-        f = (_num_obb("fx", c[0]), _num_obb("fy", c[1]))
+    c = (_at("cx"), _at("cy"))
+    r = _at("r")
+    f = (_at("fx", c[0]), _at("fy", c[1]))
     if r <= 0.0:
         return _degenerate_solid()
     if bbox is None:
@@ -4105,40 +4062,14 @@ def _recolor_alpha_mask_element(elem: Element) -> Element:
 def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float, float, float, float] | None:
     if not any(m_node.get(k) is not None for k in ("x", "y", "width", "height")):
         return None
-    usu = _trim_svg_ws(m_node.get("maskUnits") or "") == "userSpaceOnUse"
-    vp_w, vp_h = _ACTIVE_VIEWPORT_PT
-
-    def num_frac(k: str, default: float) -> float:
-        raw = m_node.get(k)
-        if raw is None:
-            return default
-        v = _parse_svg_number_or_pct(raw)
-        return v if v is not None else default
-
-    def len_usu(k: str, default_frac: float, ref_pt: float) -> float:
-        raw = m_node.get(k)
-        if raw is None:
-            return default_frac * ref_pt
-        t = _trim_svg_ws(raw)
-        if t.endswith("%"):
-            v = _parse_svg_number_strict(t[:-1])
-            return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
-        v = _absolute_length_px(t)
-        if v is not None:
-            return _pt(v)
-        return default_frac * ref_pt
-
+    usu = m_node.get("maskUnits") == "userSpaceOnUse"
+    # `_settle_place` made each one a number.
+    x, y, w, h = (_parse_svg_number_strict(m_node.get(k) or "") or 0.0 for k in ("x", "y", "width", "height"))
     if usu:
-        rx = len_usu("x", -0.1, vp_w)
-        ry = len_usu("y", -0.1, vp_h)
-        rw = len_usu("width", 1.2, vp_w)
-        rh = len_usu("height", 1.2, vp_h)
+        rx, ry, rw, rh = _pt(x), _pt(y), _pt(w), _pt(h)
     else:
         bx, by, bw, bh = _gradient_bbox(target)
-        rx = bx + num_frac("x", -0.1) * bw
-        ry = by + num_frac("y", -0.1) * bh
-        rw = num_frac("width", 1.2) * bw
-        rh = num_frac("height", 1.2) * bh
+        rx, ry, rw, rh = bx + x * bw, by + y * bh, w * bw, h * bh
     return (rx, ry, rw, rh) if (rw >= 0.0 and rh >= 0.0) else None
 
 
@@ -4189,7 +4120,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         # External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified
         # in Chrome), `<mask>` itself does not take a `transform` attribute;
         # child elements inside `<mask>` carry their own transforms.
-        is_obb = _trim_svg_ws(m_node.get("maskContentUnits") or "") == "objectBoundingBox"
+        is_obb = m_node.get("maskContentUnits") == "objectBoundingBox"
         if is_obb:
             bx, by, bw, bh = _gradient_bbox(target)
             if not (bw > 0.0 and bh > 0.0):
@@ -4330,6 +4261,20 @@ def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) ->
     if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
         elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
     return _apply_clip_and_mask_attrs(node, elem)
+
+
+def _text_path_commands(node: ET.Element) -> tuple[PathCommand, ...]:
+    """The path that a `<textPath>` runs along, with the `transform` of the path it names."""
+    d = _parse_path_d(node.attrib["path"] if "path" in node.attrib else node.attrib.get("d", ""))
+    path_tf_str = node.get(_TEXTPATH_TRANSFORM_ATTR)
+    if path_tf_str and d:
+        path_tf = _parse_transform_str(path_tf_str, scale_lengths=True)
+        if path_tf is not None and all(
+            math.isfinite(v)
+            for v in (path_tf.a, path_tf.b, path_tf.c, path_tf.d, path_tf.e, path_tf.f)
+        ):
+            d = map_path_commands(d, path_tf)
+    return d
 
 
 def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
@@ -4483,16 +4428,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         for child in node:
             ctag = _strip_ns(child.tag)
             if ctag == "textPath":
-                d_str = child.get("path") or child.get("d") or ""
-                d = _parse_path_d(d_str)
-                path_tf_str = child.get(_TEXTPATH_TRANSFORM_ATTR)
-                if path_tf_str and d:
-                    path_tf = _parse_transform_str(path_tf_str, scale_lengths=True)
-                    if path_tf is not None and all(
-                        math.isfinite(v)
-                        for v in (path_tf.a, path_tf.b, path_tf.c, path_tf.d, path_tf.e, path_tf.f)
-                    ):
-                        d = map_path_commands(d, path_tf)
+                d = _text_path_commands(child)
                 if child.get("side") == "right" and d:
                     d = _reverse_path_commands(d)
                 # Prefer <tspan> children inside the <textPath>; fall
@@ -4714,10 +4650,12 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         # (F-svg-use: any <use> becomes a reference). The reference's
         # own id/opacity/transform came from the common attrs above;
         # href (xlink:href fallback) names the target, '#' stripped.
-        href = (node.get("href")
-                or node.get(f"{{{_XLINK_NS}}}href")
-                or node.get("xlink:href")
-                or "")
+        if "href" in node.attrib:
+            href = node.attrib["href"]
+        elif f"{{{_XLINK_NS}}}href" in node.attrib:
+            href = node.attrib[f"{{{_XLINK_NS}}}href"]
+        else:
+            href = node.attrib.get("xlink:href", "")
         target = _link_fragment_id(href) or ""
         # Symbols P4: the instance transform field rides
         # data-jas-instance-transform (same matrix format as the render CTM
@@ -12674,11 +12612,6 @@ def _settle_stand(node: ET.Element, here: "_SettleAbove", is_root: bool, sized: 
     elif local == "svg":
         _, here.wide, here.tall, _ = _flatten_inner_svg_viewport(
             node.attrib, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
-    elif (
-        (local == "clipPath" and _trim_svg_ws(node.attrib.get("clipPathUnits") or "") == "objectBoundingBox")
-        or (local == "mask" and _trim_svg_ws(node.attrib.get("maskContentUnits") or "") == "objectBoundingBox")
-    ):
-        here.wide, here.tall = 1.0, 1.0
     here.parent_tf = next_parent_tf
     if "data-jas-live" in node.attrib:
         here.named.clear()
@@ -12743,11 +12676,12 @@ def _settle_size_goes_by_above(raw: str) -> bool:
 
 
 def _use_href_id(node: ET.Element) -> str | None:
-    href = (
-        node.attrib.get("href")
-        or node.attrib.get(f"{{{_XLINK_NS}}}href")
-        or node.attrib.get("xlink:href")
-    )
+    if "href" in node.attrib:
+        href = node.attrib["href"]
+    elif f"{{{_XLINK_NS}}}href" in node.attrib:
+        href = node.attrib[f"{{{_XLINK_NS}}}href"]
+    else:
+        href = node.attrib.get("xlink:href")
     if not href:
         return None
     return _link_fragment_id(href)
@@ -12846,16 +12780,67 @@ def _settle_plain_size(
     return v
 
 
-def _settle_place(node: ET.Element, props: tuple[str, ...], here: "_SettleAbove") -> None:
-    """The lengths that place a gradient, a mask or a text on its path, as numbers: a unit
-    is a unit on the box too (`.5px` is half of it). A percentage is left to who knows
-    what it is a part of, and a word that is no length to who refuses it."""
-    for p in props:
-        raw = node.attrib.get(p)
-        if raw is not None and not _trim_svg_ws(raw).endswith("%"):
-            v = _flatten_svg_length_px(raw, 0.0, here.font, here.root_font, here.root_vw, here.root_vh)
-            if v is not None:
-                node.attrib[p] = repr(v)
+# Where a gradient or a mask stands when it does not say.
+_PLACE_DEFAULTS = {
+    "linearGradient": {"x1": "0%", "y1": "0%", "x2": "100%", "y2": "0%"},
+    "radialGradient": {"cx": "50%", "cy": "50%", "r": "50%"},
+    "mask": {"x": "-10%", "y": "-10%", "width": "120%", "height": "120%"},
+}
+
+
+def _settle_place(node: ET.Element, local: str, here: "_SettleAbove") -> None:
+    """Where a gradient or a mask stands, all of it, as numbers: parts of the box, or
+    lengths on the page it is written in, where a percentage is a part of that page. A unit
+    is a unit on the box too (`.5px` is half of it). What cannot be read is as if it were
+    not said."""
+    units = node.attrib.get("maskUnits" if local == "mask" else "gradientUnits")
+    wide, tall = (here.wide, here.tall) if units == "userSpaceOnUse" else (1.0, 1.0)
+    wholes = {"x": wide, "y": tall, "r": math.sqrt((wide * wide + tall * tall) / 2.0)}
+
+    def read(p: str, raw: str | None) -> float | None:
+        # `x1`, `cx`, `fx` go by the width; `width` and `height` by themselves.
+        side = "x" if p == "width" else "y" if p == "height" else p.strip("cf12")
+        return _flatten_svg_length_px(raw, wholes[side], here.font, here.root_font, here.root_vw, here.root_vh)
+
+    # The focus is at the middle of the circle unless it is said.
+    said = {"fx": "50%", "fy": "50%", "fr": "0%"} if local == "radialGradient" else {}
+    for p, default in (_PLACE_DEFAULTS[local] | {k: v for k, v in said.items() if k in node.attrib}).items():
+        v = read(p, node.attrib.get(p))
+        node.attrib[p] = repr(v if v is not None else read(p, default) or 0.0)
+
+
+def _settle_start_offset(text_path: ET.Element, here: "_SettleAbove") -> None:
+    """How far along its path a text begins: a length as a number, and a sum with a
+    percentage in it as a percentage, for here both its path and its units are known. With a
+    `pathLength` a length is a part of that. Where no length can be told (a `pathLength` of
+    0, or none that can be read) the sum is a percentage only if it has no length in it."""
+    raw = text_path.attrib.get("startOffset")
+    t = _trim_svg_ws(raw or "")
+
+    def read(whole: float) -> float | None:
+        return _flatten_svg_length_px(t, whole, here.font, here.root_font, here.root_vw, here.root_vh)
+
+    if "%" not in t:
+        v = read(0.0)
+        if v is not None:
+            text_path.attrib["startOffset"] = repr(v)
+        return
+    if not _is_css_calc(t):
+        return
+    said = text_path.attrib.get(_TEXTPATH_PATH_LENGTH_ATTR)
+    whole = _parse_svg_number_strict(_trim_svg_ws(said)) or 0.0 if said is not None else -1.0
+    if whole < 0.0:
+        whole = path_length(_text_path_commands(text_path)) / _USER_UNIT_SCALE
+    if not (whole > 0.0 and math.isfinite(whole)):
+        v = read(0.0)
+        if v:
+            text_path.attrib["startOffset"] = repr(v)
+            return
+        whole = 1.0
+    v = read(whole)
+    if v is not None:
+        share = v / whole * 100.0
+        text_path.attrib["startOffset"] = f"{share!r}%" if math.isfinite(share) else repr(v)
 
 
 def _settle_gradient_hrefs(root: ET.Element) -> None:
@@ -13432,7 +13417,11 @@ def _open_uses(root: ET.Element) -> bool:
         tp_node.attrib.pop(_TEXTPATH_TRANSFORM_ATTR, None)
         tp_node.attrib.pop(_TEXTPATH_PATH_LENGTH_ATTR, None)
         tp_node.attrib.pop(_TEXTPATH_EXTRA_OFFSET_ATTR, None)
-        if "path" in tp_node.attrib or "d" in tp_node.attrib:
+        if "path" in tp_node.attrib:
+            raw_p = tp_node.attrib["path"]
+            if _trim_svg_ws(raw_p) == "" or _parse_path_d(raw_p):
+                return
+        elif "d" in tp_node.attrib:
             return
         tgt = lookup_target(tp_node)
         if tgt is not None and "d" in tgt[0].attrib:
@@ -14582,7 +14571,7 @@ def _settle_apply_textpath_here(
         else:
             lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
         here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
-    _settle_place(text_path, ("startOffset",), here)
+    _settle_start_offset(text_path, here)
     if ours:
         return 0.0
     # `auto` is the outer `<text>`'s baseline, whatever a link between them says.
@@ -14631,18 +14620,9 @@ def _textpath_end_user_units(text_path: ET.Element, unit: float) -> tuple[float,
     """End point of a `<textPath>`'s path (after its own transform and `side`)
     in SVG user units: where SVG places words that follow `</textPath>` without
     `x`/`y`."""
-    d_str = text_path.attrib["path"] if "path" in text_path.attrib else (text_path.attrib.get("d") or "")
-    cmds = _parse_path_d(d_str)
+    cmds = _text_path_commands(text_path)
     if not cmds:
         return None
-    tf_str = text_path.attrib.get(_TEXTPATH_TRANSFORM_ATTR)
-    if tf_str:
-        path_tf = _parse_transform_str(tf_str, scale_lengths=True)
-        if path_tf is not None and all(
-            math.isfinite(v)
-            for v in (path_tf.a, path_tf.b, path_tf.c, path_tf.d, path_tf.e, path_tf.f)
-        ):
-            cmds = map_path_commands(cmds, path_tf)
     if text_path.attrib.get("side") == "right":
         cmds = _reverse_path_commands(cmds)
     cur: tuple[float, float] | None = None
@@ -15114,14 +15094,11 @@ def _settle_node(
                         node.attrib[_VP_CLIP_ATTR] = "empty"
                 else:
                     node.attrib.pop(_VP_CLIP_ATTR, None)
-            elif local == "clipPath" and _trim_svg_ws(node.attrib.get("clipPathUnits") or "") == "objectBoundingBox":
-                here.wide, here.tall = 1.0, 1.0
             elif local in ("linearGradient", "radialGradient"):
-                _settle_place(node, ("x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"), here)
+                _settle_place(node, local, here)
             elif local == "mask":
-                _settle_place(node, ("x", "y", "width", "height"), here)
-                if _trim_svg_ws(node.attrib.get("maskContentUnits") or "") == "objectBoundingBox":
-                    here.wide, here.tall = 1.0, 1.0
+                if any(k in node.attrib for k in ("x", "y", "width", "height")):
+                    _settle_place(node, local, here)
             elif local == "image":
                 _settle_remake(node, "x", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh))
                 _settle_remake(node, "width", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh, clamp_non_neg=True))
@@ -15528,12 +15505,12 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
             or svg_needs_use_font
         )
         if local == "use":
-            href = (
-                node.attrib.get("href")
-                or node.attrib.get(f"{{{_XLINK_NS}}}href")
-                or node.attrib.get("xlink:href")
-                or ""
-            )
+            if "href" in node.attrib:
+                href = node.attrib["href"]
+            elif f"{{{_XLINK_NS}}}href" in node.attrib:
+                href = node.attrib[f"{{{_XLINK_NS}}}href"]
+            else:
+                href = node.attrib.get("xlink:href", "")
             tid = _link_fragment_id(href)
             if tid is not None:
                 use_targets.add(tid)
@@ -15892,11 +15869,10 @@ def svg_to_document(svg: str) -> Document:
     if not _defer_flatten:
         _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
-    global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
+    global _ACTIVE_STD_GRADIENTS, _DEFAULT_MITER_LIMIT
     global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
     prev_unit_scale = _USER_UNIT_SCALE
     prev_grads = _ACTIVE_STD_GRADIENTS
-    prev_vp = _ACTIVE_VIEWPORT_PT
     prev_miter = _DEFAULT_MITER_LIMIT
     prev_clips = _ACTIVE_CLIP_PATHS
     prev_masks = _ACTIVE_SAVED_MASKS
@@ -15918,7 +15894,6 @@ def svg_to_document(svg: str) -> Document:
         _collect_std_gradients(root, None, found_grads)
         _resolve_std_gradient_hrefs(found_grads)
         _ACTIVE_STD_GRADIENTS = found_grads
-        _ACTIVE_VIEWPORT_PT = _root_viewport_pt(root)
         _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
         _VISITING_CLIPS = set()
         _VISITING_MASKS = set()
@@ -15979,7 +15954,6 @@ def svg_to_document(svg: str) -> Document:
     finally:
         _USER_UNIT_SCALE = prev_unit_scale
         _ACTIVE_STD_GRADIENTS = prev_grads
-        _ACTIVE_VIEWPORT_PT = prev_vp
         _DEFAULT_MITER_LIMIT = prev_miter
         _ACTIVE_CLIP_PATHS = prev_clips
         _ACTIVE_SAVED_MASKS = prev_masks
@@ -16150,7 +16124,13 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         for child in reversed(children):
             worklist.append((child, False))
         if tag == "use":
-            tid = _link_fragment_id(attrs.get("href", ""))
+            if "href" in node.attrib:
+                u_href = node.attrib["href"]
+            elif f"{{{_XLINK_NS}}}href" in node.attrib:
+                u_href = node.attrib[f"{{{_XLINK_NS}}}href"]
+            else:
+                u_href = node.attrib.get("xlink:href", "")
+            tid = _link_fragment_id(u_href)
             if tid is not None:
                 if tid in by_id and tid not in visited_refs:
                     visited_refs.add(tid)
