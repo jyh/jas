@@ -1253,7 +1253,8 @@ private final class Opening {
                 said = none ? said | no : said & ~no
             }
             for (i, p) in fromAbove.enumerated() {
-                if let v = node.said(p.name), !takesFromAbove(p.name, v) { said |= 1 << UInt32(i + paintAndFont.count) }
+                // A text that says a line has those of what stands round it too.
+                if p.name != lineName, let v = node.said(p.name), !takesFromAbove(p.name, v) { said |= 1 << UInt32(i + paintAndFont.count) }
             }
             let tag = node.tag
             let lengths = lengthNames.compactMap { node.said($0) }
@@ -1392,6 +1393,9 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     openFont(only)
     for p in paintNames + fontNames + ["color", "visibility"] {
         if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
+    }
+    if let a = node.said(lineName), let b = only.said(lineName) {
+        only.say(lineName, addLines(linesSaid(a), linesSaid(b)))
     }
     _ = plainSize(only, here.font, here.rootFont, here.rootVw, here.rootVh)
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
@@ -2850,6 +2854,32 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
 
 private let black = "rgb(0,0,0)"
 
+private let lineName = "text-decoration"
+
+/// The line words of `own` drawn over those of `above`: a line that an element says
+/// stays under every letter inside it, whatever is said there (CSS Text Decoration 3,
+/// 2.1: "propagated"), so `none` takes nothing away. Twin of Rust's `add_lines`.
+private func addLines(_ above: String?, _ own: String) -> String {
+    func words(_ s: String) -> [String] { s.split(separator: " ").map(String.init).filter { $0 != "none" } }
+    let has = words(above ?? ""), says = words(own)
+    if has.isEmpty { return own }
+    if says.allSatisfy(has.contains) { return has.joined(separator: " ") }
+    return Set(has + says).sorted().joined(separator: " ")
+}
+
+/// The lines this value says, `none` where it says none or nothing readable.
+private func linesSaid(_ raw: String?) -> String {
+    raw.flatMap { normalizeCssPresentationValue(lineName, trimSvgWs($0), allowCssWide: false, isCss: false) } ?? "none"
+}
+
+/// What a range of another program's text says of a line, as a range says it here, in
+/// place of the text's: its own with all of those round it, or nothing. Twin of Rust's
+/// `say_lines`.
+private func sayLines(_ says: inout [String: String], _ here: Above) {
+    guard let own = says.removeValue(forKey: lineName), linesSaid(own) != "none" else { return }
+    says[lineName] = here.named[lineName]
+}
+
 /// Take what this node says over what is above it, each value made plain.
 private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     if let v = plainSize(node, here.font, here.rootFont, here.rootVw, here.rootVh) { here.font = v }
@@ -2930,12 +2960,12 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         let low = v.lowercased()
         switch low {
         case "inherit", "unset", "revert": break
-        case "initial": here.named[p] = nil
+        case "initial": if p != lineName { here.named[p] = nil }
         default:
             if p == "color" {
                 if low != "currentcolor", isValidSvgColorValue(v) { here.named[p] = v }
             } else if let norm = normalizeCssPresentationValue(p, v, allowCssWide: false, isCss: false) {
-                here.named[p] = norm
+                here.named[p] = p == lineName ? addLines(here.named[p], norm) : norm
             }
         }
     }
@@ -3679,6 +3709,41 @@ private enum TextSegment {
     case textPath(node: XMLElement, here: Above, runs: [Run], endPt: (Double, Double)?, tpX: Double?, tpShiftUp: Double)
 }
 
+/// The line of a whole text that the writer said round the ranges with none of
+/// their own (`joinRanges`) is the text's again, and those ranges stand beside the
+/// others. Anything else is left as it is: a letter outside the ranges, a range that
+/// says nothing of a line, two different lines, or a line from outside. Mirrors Rust
+/// `take_line_up`.
+private func takeLineUp(_ node: XMLElement, _ here: inout Above) {
+    let property = lineName
+    func hasLetters(_ e: XMLElement) -> Bool {
+        (e.children ?? []).contains {
+            $0.kind == .text && !($0.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "").isEmpty
+        }
+    }
+    let only = elements(node)
+    let holder = only.count == 1 && only[0].tag == "textPath" && !hasLetters(node) ? only[0] : node
+    if hasLetters(holder) || trimSvgWs(here.named[property] ?? "none") != "none" { return }
+    var line: String?
+    var kids: [XMLElement] = []
+    for c in elements(holder) {
+        guard c.tag == "tspan", let said = c.said(property) else { return }
+        let inner = elements(c)
+        if inner.isEmpty || (c.attributes?.count ?? 0) > 1 {
+            kids.append(c)
+            continue
+        }
+        guard !hasLetters(c), line == nil || line == said,
+              inner.allSatisfy({ $0.tag == "tspan" && $0.said(property) == nil }) else { return }
+        line = said
+        kids += inner
+    }
+    guard let line else { return }
+    for k in kids { k.detach() }
+    holder.setChildren(kids)
+    here.named[property] = line
+}
+
 private func settleText(_ node: XMLElement, _ above: Above) {
     var here = above
     // Under this app's mark the places are its own and the words the model's,
@@ -3686,6 +3751,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let placed = node.said(svgLinesMark) != nil
     node.say(svgLinesMark, nil)
     if placed { takePlacesAway(node) }
+    takeLineUp(node, &here)
     let linksWithTp = textPathLinksSet(node)
     let hasTp = linksWithTp.contains(ObjectIdentifier(node))
     // It gives letters a place only there.
@@ -3818,6 +3884,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                             }
                         }
                     }
+                    sayLines(&says, inner)
                     let linkHasLooks = !says.isEmpty
                     for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
                     let nextOuter = (linkHasLooks || outer != nil) ? says : nil
@@ -4405,6 +4472,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             } else {
                 for a in e.attributes ?? [] { if let n = a.name { says[n] = a.stringValue ?? "" } }
             }
+            if !ours { sayLines(&says, inner) }
             let linkHasLooks = link && !says.isEmpty
             for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
             let nextOuter = (!link || linkHasLooks || outer != nil) ? says : nil

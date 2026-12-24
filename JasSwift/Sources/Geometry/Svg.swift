@@ -612,6 +612,30 @@ private func tspanStrokeAttrs(_ stroke: TspanStroke?, _ parentStroke: Stroke?) -
 
 func tspanSvg(_ t: Tspan) -> String { tspanSvg(t, around: escapeXml(t.content), parentStroke: nil) }
 
+/// Whether the line of a whole text is said round its ranges and not by the text
+/// (TSPAN.md): SVG draws a text's line under every letter, also under a range that
+/// says another or none. Mirrors Rust `says_line_in_ranges`.
+private func saysLineInRanges(_ line: String, _ tspans: [Tspan]) -> Bool {
+    line != "none" && !line.isEmpty && tspans.contains { $0.textDecoration != nil }
+}
+
+/// The ranges as `write` writes each. Where the text's `line` is said in them, each
+/// row of them that says none of its own is in one tspan with that line, which so
+/// keeps the text's colour. `takeLineUp` gives it back to the text. Mirrors Rust
+/// `join_ranges`.
+private func joinRanges(_ line: String, _ tspans: [Tspan], _ write: (Tspan) -> String) -> String {
+    let said = saysLineInRanges(line, tspans)
+    var out = "", inside = false
+    for t in tspans {
+        if said, (t.textDecoration == nil) != inside {
+            inside.toggle()
+            out += inside ? "<tspan text-decoration=\"\(line)\">" : "</tspan>"
+        }
+        out += write(t)
+    }
+    return inside ? out + "</tspan>" : out
+}
+
 /// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
 /// run of them to one, drops those at either end, and has no tab.
 private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") || s.contains("\t") }
@@ -1829,7 +1853,8 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             : ""
         let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
-        let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty)
+        let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
+                      && !saysLineInRanges(v.textDecoration, v.tspans))
             ? " text-decoration=\"\(v.textDecoration)\"" : ""
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
@@ -1847,7 +1872,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         var placed = SvgPlacedLines(v, baseline: svgY)
         func words(_ t: Tspan) -> String { placed?.write(t.content) ?? escapeXml(t.content) }
         let parentTranslucent = hasFillOpacity(v.fill)
-        let body = isFlat ? words(v.tspans[0]) : v.tspans.map { tspanSvg($0, around: words($0), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
+        let body = isFlat ? words(v.tspans[0]) : joinRanges(v.textDecoration, v.tspans) { tspanSvg($0, around: words($0), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }
         // Spaces a reader would fold are kept by saying so.
         let spaceAttr = (!isFlat || placed != nil || folds(v.content) ? " xml:space=\"preserve\"" : "")
             + (placed != nil ? " \(svgLinesMark)=\"placed\"" : "")
@@ -1863,7 +1888,8 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let d = pathData(v.d)
         let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
-        let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty)
+        let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
+                      && !saysLineInRanges(v.textDecoration, v.tspans))
             ? " text-decoration=\"\(v.textDecoration)\"" : ""
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
@@ -1880,7 +1906,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             tpBody = escapeXml(v.content)
             tpSpaceAttr = folds(v.content) ? " xml:space=\"preserve\"" : ""
         } else {
-            tpBody = v.tspans.map { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
+            tpBody = joinRanges(v.textDecoration, v.tspans) { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }
             tpSpaceAttr = " xml:space=\"preserve\""
         }
         let offsetPct = fmt(v.startOffset * 100)

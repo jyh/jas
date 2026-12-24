@@ -273,6 +273,24 @@ so round-trips are byte-stable:
   the same line, a browser draws the text's line under the word's whereas here
   the word's replaces it, which differs only when the word's fill is non-opaque
   or its size differs). The same holds for text on a path.
+- **The line of a whole text beside a range that says its own.** SVG draws a
+  `<text>`'s line under every letter, also under those of a `<tspan>` that says
+  `none` or another line; here the range's word stands in place of the text's.
+  So where any tspan has a `text_decoration`, a writer leaves the line off the
+  `<text>` and puts each row of tspans that have none in one
+  `<tspan text-decoration="…">` that says nothing else, which draws it in the
+  text's colour. A reader gives the line back to the element and takes that tspan
+  away, if every range is in such a tspan or says its own, all of them say the
+  same line, and none comes from outside the text. A text whose tspans say
+  nothing of a line says it itself, as before.
+- **The lines of another program's text add up.** In a file this app did not
+  write, a line that a group, a `<use>`, the `<text>`, its `<textPath>`, a link
+  or a `<tspan>` says stays under every letter inside it, and `none` or
+  `initial` takes nothing away. So on import the element has the lines of all
+  that stands round it with its own, and a range that says a line has that one
+  and all of those round it; a range that says none says nothing. All of them
+  are painted in one colour, as above, where a browser paints each in the fill
+  of the element that says it.
 - **Per-range `stroke` is three-state**, as `fill` is (unset / inherit ·
   explicit `none` · a whole `Stroke`): `"stroke": null`, `"stroke": "none"`,
   or the object an element's stroke is in canonical JSON. A range's stroke is

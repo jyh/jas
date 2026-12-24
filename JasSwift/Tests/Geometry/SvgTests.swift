@@ -1899,6 +1899,21 @@ private func spelledMultiplier(_ v: Double) -> String {
     }
 }
 
+/// Twin of Rust's `an_empty_word_for_the_line_of_a_text_is_no_line`: the panel's
+/// word for no line is empty; no SVG holds it, so no case of the corpus above can.
+@Test func anEmptyWordForTheLineOfATextIsNoLine() {
+    let tspans = [Tspan(id: 0, content: "AB"), Tspan(id: 1, content: "CD", textDecoration: ["underline"])]
+    let texts: [Element] = [
+        .text(Text(x: 10, y: 50, tspans: tspans, textDecoration: "")),
+        .textPath(TextPath(d: [.moveTo(10, 50), .lineTo(200, 50)], tspans: tspans, textDecoration: "")),
+    ]
+    for text in texts {
+        let saved = documentToSvg(Document(layers: [Layer(children: [text])]))
+        #expect(saved.contains("<tspan>AB</tspan><tspan text-decoration=\"underline\">CD</tspan>"), "saved:\n\(saved)")
+        #expect(saved.components(separatedBy: "text-decoration").count == 2, "saved:\n\(saved)")
+    }
+}
+
 // MARK: - BRUSHSAVE: the save format must not drop the stroke profile
 
 /// Twin of Rust's `roundtrip_path_keeps_its_stroke_brush_and_width_profile`.

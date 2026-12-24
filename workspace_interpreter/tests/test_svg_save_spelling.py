@@ -65,3 +65,19 @@ def test_default_attrs_idempotence_corpus():
         if saved1 != saved2:
             failures.append(f"{case['name']}: save2 != save1:\nSAVE1:\n{saved1}\nSAVE2:\n{saved2}")
     assert not failures, f"{len(failures)} failure(s):\n" + "\n".join(failures)
+
+
+def test_an_empty_word_for_the_line_of_a_text_is_no_line():
+    """The panel's word for no line is empty; no SVG holds it, so no case above can."""
+    import dataclasses
+
+    look = 'font-family="sans-serif" font-size="16"'
+    ranges = '<tspan>AB</tspan><tspan text-decoration="underline">CD</tspan>'
+    for text in (f'<text x="10" y="50" {look} xml:space="preserve">{ranges}</text>',
+                 f'<text {look}><textPath path="M10,50 L200,50" xml:space="preserve">{ranges}</textPath></text>'):
+        doc = svg_to_document(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">{text}</svg>')
+        layer = doc.layers[0]
+        bare = dataclasses.replace(layer.children[0], text_decoration="")
+        saved = document_to_svg(dataclasses.replace(doc, layers=(dataclasses.replace(layer, children=(bare,)),)))
+        assert ranges in saved, saved
+        assert saved.count("text-decoration") == 1, saved

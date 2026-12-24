@@ -2093,7 +2093,8 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let fst_attr = if e.font_style != "normal" {
                 format!(" font-style=\"{}\"", e.font_style)
             } else { String::new() };
-            let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty() {
+            let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
+                && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
                 format!(" text-decoration=\"{}\"", e.text_decoration)
             } else { String::new() };
             let tt_attr = if !e.text_transform.is_empty() {
@@ -2146,7 +2147,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let body = if is_flat {
                 words(&e.tspans[0])
             } else {
-                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w, parent_translucent, e.stroke.as_ref()) }).collect()
+                join_ranges(&e.text_decoration, &e.tspans, |t| { let w = words(t); tspan_svg_around(t, &w, parent_translucent, e.stroke.as_ref()) })
             };
             // Spaces a reader would fold are kept by saying so.
             let mut space_attr = String::new();
@@ -2177,7 +2178,8 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let fst_attr = if e.font_style != "normal" {
                 format!(" font-style=\"{}\"", e.font_style)
             } else { String::new() };
-            let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty() {
+            let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
+                && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
                 format!(" text-decoration=\"{}\"", e.text_decoration)
             } else { String::new() };
             let tt_attr = if !e.text_transform.is_empty() {
@@ -2227,7 +2229,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             } else {
                 (
                     " xml:space=\"preserve\"".to_string(),
-                    e.tspans.iter().map(|t| tspan_svg_in(t, parent_translucent, e.stroke.as_ref())).collect::<String>(),
+                    join_ranges(&e.text_decoration, &e.tspans, |t| tspan_svg_in(t, parent_translucent, e.stroke.as_ref())),
                 )
             };
             format!(
@@ -3928,6 +3930,30 @@ fn tspan_stroke_attrs(
 /// Only overridden attributes are emitted (inherited values are absent).
 fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
     tspan_svg_in(t, false, None)
+}
+
+/// Whether the line of a whole text is said round its ranges and not by the text
+/// (TSPAN.md): SVG draws a text's line under every letter, also under a range that
+/// says another or none.
+fn says_line_in_ranges(line: &str, tspans: &[crate::geometry::tspan::Tspan]) -> bool {
+    line != "none" && !line.is_empty() && tspans.iter().any(|t| t.text_decoration.is_some())
+}
+
+/// The ranges as `write` writes each. Where the text's `line` is said in them, each
+/// row of them that says none of its own is in one tspan with that line, which so
+/// keeps the text's colour. [`foreign`] gives it back to the text.
+fn join_ranges(line: &str, tspans: &[crate::geometry::tspan::Tspan], mut write: impl FnMut(&crate::geometry::tspan::Tspan) -> String) -> String {
+    let said = says_line_in_ranges(line, tspans);
+    let (mut out, mut inside) = (String::new(), false);
+    for t in tspans {
+        if said && t.text_decoration.is_none() != inside {
+            inside = !inside;
+            out.push_str(&if inside { format!("<tspan text-decoration=\"{line}\">") } else { "</tspan>".to_string() });
+        }
+        out.push_str(&write(t));
+    }
+    if inside { out.push_str("</tspan>"); }
+    out
 }
 
 /// [`tspan_svg`] inside its text: whether the parent `<text>` emits a non-1
@@ -19782,6 +19808,29 @@ mod clip_path_and_mask_save_tests {
             if c.get("expect_subtree_has_no_transform").and_then(|v| v.as_bool()) == Some(true) {
                 assert!(mask.subtree.common().transform.is_none(), "{name}: subtree must not absorb undo transform");
             }
+        }
+    }
+
+    /// The panel's word for no line is empty; no SVG holds it, so no case of the
+    /// shared corpus can.
+    #[test]
+    fn an_empty_word_for_the_line_of_a_text_is_no_line() {
+        let ranges = r#"<tspan>AB</tspan><tspan text-decoration="underline">CD</tspan>"#;
+        let look = r#"font-family="sans-serif" font-size="16""#;
+        for text in [
+            format!(r#"<text x="10" y="50" {look} xml:space="preserve">{ranges}</text>"#),
+            format!(r#"<text {look}><textPath path="M10,50 L200,50" xml:space="preserve">{ranges}</textPath></text>"#),
+        ] {
+            let mut doc = svg_to_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">{text}</svg>"#));
+            let Element::Layer(layer) = &mut doc.layers[0] else { panic!("expected a layer") };
+            match std::rc::Rc::make_mut(&mut layer.children[0]) {
+                Element::Text(t) => t.text_decoration = String::new(),
+                Element::TextPath(t) => t.text_decoration = String::new(),
+                _ => panic!("expected a text"),
+            }
+            let saved = document_to_svg(&doc);
+            assert!(saved.contains(ranges), "saved:\n{saved}");
+            assert_eq!(saved.matches("text-decoration").count(), 1, "saved:\n{saved}");
         }
     }
 
