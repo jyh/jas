@@ -5,11 +5,12 @@ import Testing
 // Space lends the Hand tool and gives the tool before it back (HAND_TOOL.md, "Spacebar
 // pass-through"; row 838: the tool came back only if the canvas heard Space let go).
 
-private func space(_ type: NSEvent.EventType) throws -> NSEvent {
+private func key(_ c: String, _ code: UInt16, _ type: NSEvent.EventType, _ mods: NSEvent.ModifierFlags = []) throws -> NSEvent {
     try #require(NSEvent.keyEvent(
-        with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
-        context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        with: type, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: 0,
+        context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code))
 }
+private func space(_ type: NSEvent.EventType) throws -> NSEvent { try key(" ", 49, type) }
 
 /// A canvas with the keys in a window of its own, as the app joins them: the tool a key
 /// asks for is the canvas's tool from then on.
@@ -96,4 +97,31 @@ private func space(_ type: NSEvent.EventType) throws -> NSEvent {
     #expect(hand.asked() == nil)
     NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: hand.window)
     #expect(hand.asked() == nil, "the Hand was chosen, so it stays")
+}
+
+/// Row 840, HAND_TOOL.md "Edge cases": while Space lends the Hand, another tool's key does
+/// nothing. The web's twin is `row840_another_tools_key_does_nothing_while_space_lends_the_hand`.
+@MainActor @Test func anotherToolsKeyDoesNothingWhileSpaceLendsTheHand() throws {
+    let c = Canvas(.pen)
+    c.view.keyDown(with: try key("z", 6, .keyDown))
+    #expect(c.asked() == .zoom, "control: with no Space the key takes its tool")
+    c.view.currentTool = .pen
+    for (k, code, mods) in [("z", 6, []), ("V", 9, .shift), ("h", 4, [])] as [(String, UInt16, NSEvent.ModifierFlags)] {
+        c.view.keyDown(with: try space(.keyDown))
+        #expect(c.asked() == .hand, "control: Space lends the Hand")
+        c.view.keyDown(with: try key(k, code, .keyDown, mods))
+        #expect(c.asked() == nil, "\(k): the Hand stays")
+        c.view.keyUp(with: try key(k, code, .keyUp, mods))
+        #expect(c.asked() == nil, "\(k): its release says nothing")
+        c.view.keyUp(with: try space(.keyUp))
+        #expect(c.asked() == .pen, "\(k): the tool before Space comes back")
+    }
+    c.view.keyDown(with: try key("z", 6, .keyDown))
+    #expect(c.asked() == .zoom, "after Space the key takes its tool again")
+    // The Hand by its own key is lent by nobody.
+    c.view.keyDown(with: try key("h", 4, .keyDown))
+    #expect(c.asked() == .hand)
+    c.view.keyDown(with: try space(.keyDown))
+    c.view.keyDown(with: try key("p", 35, .keyDown))
+    #expect(c.asked() == .pen)
 }

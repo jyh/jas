@@ -26,11 +26,11 @@ here.*
 
 **Affects:** the Hand tool while Space is held.
 
-**Before:** if Space was let go in another application or window, or on the Mac after a press in a text field, the Hand stayed. The next Space then lent no Hand, and letting it go brought back the tool of the first time and not the one chosen since.
+**Before:** if Space was let go in another application or window, or on the Mac after a press in a text field, the Hand stayed. The next Space then lent no Hand, and letting it go brought back the tool of the first time and not the one chosen since. Another tool's key, pressed while Space was held, took the Hand away.
 
-**Now:** the tool before the Hand comes back as soon as the canvas can no longer hear Space.
+**Now:** the tool before the Hand comes back as soon as the canvas can no longer hear Space. A tool's key does nothing while Space is held.
 
-**Pinned by** `SpaceHandTests.swift` and, in a browser, `row838_the_tool_comes_back_when_the_window_loses_the_keys`. The rule is in `transcripts/HAND_TOOL.md`, "Spacebar pass-through".
+**Pinned by** `SpaceHandTests.swift`, `row840_another_tools_key_does_nothing_while_space_lends_the_hand` and, in a browser, `row838_the_tool_comes_back_when_the_window_loses_the_keys`. The rule is in `transcripts/HAND_TOOL.md`, "Spacebar pass-through".
 
 ## 2026-12-24 — Smooth and the Paintbrush's edit keep to one piece of a path (web, Mac and Windows)
 

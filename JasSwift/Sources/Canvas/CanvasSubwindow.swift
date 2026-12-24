@@ -4524,7 +4524,9 @@ class CanvasNSView: NSView {
                         // but does not reliably re-render the sibling toolbar.
                         // Fall back to onToolChange only when no document model
                         // is present (no store to observe).
-                        selectToolByYamlId(toolStr, fallback: tool)
+                        // Space has lent the Hand: a tool's key does nothing until it is
+                        // let go (HAND_TOOL.md, "Edge cases").
+                        if priorToolForSpacebar == nil { selectToolByYamlId(toolStr, fallback: tool) }
                         return
                     }
                 }
