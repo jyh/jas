@@ -1038,7 +1038,7 @@ pub fn App() -> Element {
                 onclick: move |_| {
                     let act = act.clone();
                     (act.borrow_mut())(Box::new(move |st: &mut AppState| {
-                        st.active_tab = idx;
+                        st.show_tab(idx);
                     }));
                 },
                 span { "{display_name}" }

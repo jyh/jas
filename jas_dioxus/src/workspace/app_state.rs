@@ -757,7 +757,7 @@ impl AppState {
                 (vec![], 0)
             };
 
-        Self {
+        let mut st = Self {
             tabs,
             active_tab,
             active_tool: ToolKind::Selection,
@@ -799,7 +799,10 @@ impl AppState {
             concepts_selected: None,
             panel_state: std::collections::HashMap::new(),
             menu_panel: None,
-        }
+        };
+        // The restored document in front takes the paint in hand, as any does.
+        st.show_tab(active_tab);
+        st
     }
 
     /// Load app config from localStorage, or return default.
@@ -1119,7 +1122,22 @@ impl AppState {
 
     pub(crate) fn add_tab(&mut self, tab: TabState) {
         self.tabs.push(tab);
-        self.active_tab = self.tabs.len() - 1;
+        self.show_tab(self.tabs.len() - 1);
+    }
+
+    /// Bring the document at `index` to the front (File > New and Open, a click
+    /// on a tab, a close that leaves another in front). The document in front
+    /// holds the paint in hand (COLOR.md, "Where the DEFAULT colours live"): the
+    /// fill and the stroke of the next shape are the app's, and the tools read
+    /// them off the model, so it takes them here. Every change of the front
+    /// document goes through this. Twin: JasSwift
+    /// `WorkspaceState.giveTheFrontThePaint`.
+    pub(crate) fn show_tab(&mut self, index: usize) {
+        self.active_tab = index;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.model.default_fill = self.app_default_fill;
+            tab.model.default_stroke = self.app_default_stroke;
+        }
     }
 
     pub(crate) fn close_tab(&mut self, index: usize) {
@@ -1130,13 +1148,10 @@ impl AppState {
         // `remove_tab` (actions.yaml): the tab to the LEFT of the one
         // removed, else the new first tab. A tab after the shown one keeps
         // it shown; a tab before it shifts its index down by one.
-        if self.tabs.is_empty() {
-            self.active_tab = 0;
-        } else if self.active_tab == index {
-            self.active_tab = index.saturating_sub(1);
-        } else if self.active_tab > index {
-            self.active_tab -= 1;
-        }
+        let shown = if self.active_tab == index { index.saturating_sub(1) }
+            else if self.active_tab > index { self.active_tab - 1 }
+            else { self.active_tab };
+        self.show_tab(shown);
     }
 
     pub(crate) fn set_tool(&mut self, kind: ToolKind) {
@@ -1346,6 +1361,7 @@ impl AppState {
         if self.fill_on_top && self.apply_fill_to_edit_session(None, false) {
             return;
         }
+        if self.fill_on_top { self.app_default_fill = None } else { self.app_default_stroke = None }
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             if self.fill_on_top {
                 tab.model.default_fill = None;
@@ -1676,12 +1692,8 @@ impl AppState {
     /// reads the selection's colour first and falls back to these same two
     /// default tiers, matching JasSwift (row 399) and `color_actions.json`.
     ///
-    /// A None still reaches here through the YAML None route, which clears BOTH
-    /// tiers (`set_app_state_field`'s `fill_color` null arm), so an explicit
-    /// none resolves to None. `set_active_to_none` clears only the tab tier, so
-    /// after it this answers the app tier, as `build_live_state_map` does; only
-    /// the two native views call it (`fill_stroke_widget`, `color_panel_view`),
-    /// and nothing draws them.
+    /// A None reaches here as None: the YAML None route and
+    /// `set_active_to_none` each clear BOTH tiers.
     pub(crate) fn active_color(&self) -> Option<Color> {
         self.tab()
             .and_then(|tab| {
@@ -6420,5 +6432,89 @@ mod wasm_appearance_tests {
             let _ = s.remove_item(AppConfig::STORAGE_KEY);
         }
         let _ = js_sys::eval("applyAppearance('dark_gray')");
+    }
+}
+
+/// Row 787: the paint in hand is the app's, and the document in front holds it
+/// (`stroke_apply/paint_in_hand.json`; COLOR.md, "Where the DEFAULT colours
+/// live"). The engine asks the same file in `ffi.rs`, the Mac in
+/// `PaintInHandCorpusTests.swift`.
+#[cfg(test)]
+mod paint_in_hand {
+    use super::*;
+    use crate::interpreter::renderer::dispatch_action;
+    use crate::workspace::dock_panel::{build_live_panel_overrides, build_live_state_map};
+    use serde_json::Value;
+
+    fn front(st: &mut AppState, name: &Value) -> usize {
+        let name = name.as_str().unwrap();
+        st.tabs.iter().position(|t| t.model.filename == name).unwrap_or_else(|| panic!("no document {name}"))
+    }
+
+    fn draw(st: &mut AppState) {
+        let tab = st.tab_mut().unwrap();
+        let tool = tab.tools.get_mut(&ToolKind::Rect).unwrap();
+        tool.on_press(&mut tab.model, 300.0, 300.0, false, false);
+        tool.on_move(&mut tab.model, 350.0, 340.0, false, false, true);
+        tool.on_release(&mut tab.model, 350.0, 340.0, false, false);
+    }
+
+    #[test]
+    fn the_document_in_front_holds_the_paint_in_hand() {
+        let corpus: Value = serde_json::from_str(include_str!(
+            "../../../test_fixtures/stroke_apply/paint_in_hand.json")).unwrap();
+        let svg = corpus["svg"].as_str().unwrap();
+        let (mut bad, mut asked, mut shown) = (Vec::new(), 0, 0);
+        for case in corpus["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let mut st = AppState::new();
+            st.tabs.clear();
+            st.active_tab = 0;
+            for step in case["steps"].as_array().unwrap() {
+                let (what, arg) = step.as_object().unwrap().iter().find(|(k, _)| *k != "params").unwrap();
+                match what.as_str() {
+                    "new" => {
+                        st.add_tab(TabState::new());
+                        st.tab_mut().unwrap().model.filename = arg.as_str().unwrap().into();
+                    }
+                    "open" => crate::workspace::test_hook::open(&mut st, svg, arg.as_str().unwrap()),
+                    "front" => { let i = front(&mut st, arg); st.show_tab(i); }
+                    "close" => {
+                        let i = front(&mut st, arg);
+                        let model = &mut st.tabs[i].model;
+                        model.mark_saved();
+                        assert!(crate::interpreter::renderer::request_close_tab(&mut st, i).is_empty(), "{name}: it asked to save");
+                    }
+                    "do" => {
+                        let params = step.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
+                        dispatch_action(arg.as_str().unwrap(), &params, &mut st);
+                    }
+                    "commit" => st.commit_stroke_field(arg[0].as_str().unwrap(), &arg[1]),
+                    "draw" => {
+                        if st.tab().unwrap().model.document().selection.is_empty() {
+                            let (state, panel) = (build_live_state_map(&st), build_live_panel_overrides(&st));
+                            for (key, want) in [("fill_color", &arg["fill"]), ("stroke_color", &arg["stroke"])] {
+                                if state[key] != *want { bad.push(format!("{name}: {key} shows {}, not {want}", state[key])); }
+                            }
+                            if let Some(w) = arg["width"].as_f64() && panel["weight"].as_f64() != Some(w) {
+                                bad.push(format!("{name}: the panel shows a weight of {}, not {w}", panel["weight"]));
+                            }
+                            shown += 1;
+                        }
+                        let before = st.tab().unwrap().model.document().layers[0].children().unwrap().len();
+                        draw(&mut st);
+                        let layer = st.tab().unwrap().model.document().layers[0].clone();
+                        let children = layer.children().unwrap();
+                        assert_eq!(children.len(), before + 1, "{name}: one shape is drawn");
+                        let got = crate::interpreter::stroke_host::paint_drawn(children.last().unwrap(), arg);
+                        if got != *arg { bad.push(format!("{name}: it draws {got}, not {arg}")); }
+                        asked += 1;
+                    }
+                    _ => panic!("{name}: no step {what}"),
+                }
+            }
+        }
+        assert!(asked >= 19 && shown >= 18, "{asked} shapes drawn, {shown} times beside the panels");
+        assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
     }
 }

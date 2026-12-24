@@ -126,12 +126,23 @@ fn capture_setup(model: &Model) -> Setup {
     Setup { svg, violations }
 }
 
+/// The fill and the stroke in hand, as the canonical test JSON writes them: a
+/// recorded case states them (`paint`), because its replay starts from a bare
+/// model and the app's documents do not (COLOR.md).
+fn paint_in_hand(model: &Model) -> Value {
+    use crate::geometry::test_json::{fill_json, stroke_json};
+    let read = |s: String| serde_json::from_str::<Value>(&s).unwrap_or(Value::Null);
+    json!({"fill": read(fill_json(&model.default_fill)), "stroke": read(stroke_json(&model.default_stroke))})
+}
+
 /// One gesture case being accumulated (the `gestures/` corpus shape).
 #[derive(Debug, Clone)]
 struct GestureCase {
     tool: String,
     setup: Setup,
     app_state: Map<String, Value>,
+    /// The paint in hand at the press, which a new shape takes.
+    paint: Value,
     events: Vec<PointerEvent>,
     /// Canonical doc test-JSON at case close — the fidelity oracle.
     live_end_json: Option<String>,
@@ -244,9 +255,10 @@ impl Recorder {
                 // Segmentation: tool switch or app-state change ends the
                 // case (close_open_case also clears any stale in-flight
                 // state, so the flag is set AFTER segmentation).
+                let paint = paint_in_hand(model);
                 let needs_new_case = match &self.open_case {
                     None => true,
-                    Some(c) => c.tool != tool_id || &c.app_state != app_state,
+                    Some(c) => c.tool != tool_id || &c.app_state != app_state || c.paint != paint,
                 };
                 if needs_new_case {
                     self.close_open_case(model);
@@ -254,6 +266,7 @@ impl Recorder {
                         tool: tool_id.to_string(),
                         setup: capture_setup(model),
                         app_state: app_state.clone(),
+                        paint,
                         events: Vec::new(),
                         live_end_json: None,
                     });
@@ -438,6 +451,7 @@ impl Recorder {
                             "app_state".into(),
                             Value::Object(c.app_state.clone()),
                         );
+                        o.insert("paint".into(), c.paint.clone());
                         o.insert(
                             "events".into(),
                             Value::Array(c.events.iter().map(|e| e.to_json()).collect()),

@@ -438,7 +438,7 @@ pub(crate) fn request_close_tab(st: &mut crate::workspace::app_state::AppState, 
     if index >= st.tabs.len() {
         return Vec::new();
     }
-    st.active_tab = index;
+    st.show_tab(index);
     let mut params = serde_json::Map::new();
     params.insert("index".into(), serde_json::json!(index));
     dispatch_action("close_tab", &params, st)
@@ -19205,9 +19205,8 @@ mod tests {
         // File > New (menu_bar.rs's "new" arm, verbatim).
         st.add_tab(TabState::new());
         assert_eq!(st.tabs.len(), 2, "the new document is its own tab");
-        assert!(st.tab().unwrap().model.default_fill.is_none(),
-                "the fresh tab's own tier starts empty — the answer below can \
-                 only come from the tier ABOVE the tabs");
+        assert_eq!(st.tab().unwrap().model.default_fill, st.app_default_fill,
+                   "the document in front holds the paint in hand");
         assert_eq!(build_live_state_map(&st)["fill_color"], serde_json::json!("#ff0000"),
                    "the fill/stroke defaults are WORKSPACE state: a new document \
                     inherits the colour the user is mid-flow with");
@@ -19234,8 +19233,8 @@ mod tests {
         params.insert("color".into(), serde_json::json!("#ff0000"));
         dispatch_action("set_active_color", &params, &mut st);
         st.add_tab(TabState::new());
-        assert!(st.tab().unwrap().model.default_fill.is_none(),
-                "the fresh tab's own tier is empty — only the tier above answers");
+        // Asked of the tier above alone: the document's own is taken away.
+        st.tab_mut().unwrap().model.default_fill = None;
         let overrides = build_live_panel_overrides(&st);
         assert_eq!(overrides["hex"], serde_json::json!("ff0000"),
                    "the sliders read the app tier, exactly as the swatch does");
@@ -19301,8 +19300,8 @@ mod tests {
         params.insert("color".into(), serde_json::json!("#ff0000"));
         dispatch_action("set_active_color", &params, &mut st);
         st.add_tab(TabState::new());
-        assert!(st.tab().unwrap().model.default_fill.is_none(),
-                "the fresh tab's own tier is empty");
+        // Asked of the tier above alone: the document's own is taken away.
+        st.tab_mut().unwrap().model.default_fill = None;
         assert_eq!(st.active_color().map(|c| c.to_hex()),
                    Some("ff0000".to_string()),
                    "falls back to the app tier, matching the default tiers the \

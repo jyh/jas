@@ -421,8 +421,19 @@ impl JasEngine {
         Ok(())
     }
 
+    /// Put `next` in front. The document in front holds the paint in hand
+    /// (COLOR.md, "Where the DEFAULT colours live"): this engine keeps one
+    /// document, so the next one takes the fill and the stroke of the one
+    /// before it, open or closed. The web's `AppState::show_tab`.
+    fn put_in_front(&self, mut next: Model) {
+        let mut model = self.model.borrow_mut();
+        next.default_fill = model.default_fill;
+        next.default_stroke = model.default_stroke;
+        *model = next;
+    }
+
     pub(crate) fn replace_document(&self, doc: crate::document::document::Document) {
-        *self.model.borrow_mut() = Model::new(doc, None);
+        self.put_in_front(Model::new(doc, None));
         self.document_open.set(true);
         *self.saved_svg.borrow_mut() = None;
     }
@@ -451,7 +462,7 @@ impl JasEngine {
                 detail: "new_document: this engine holds one document, and one is open; close its tab first".into(),
             });
         }
-        *self.model.borrow_mut() = Model::default();
+        self.put_in_front(Model::default());
         self.document_open.set(true);
         *self.saved_svg.borrow_mut() = None;
         Ok(crate::panel_behavior::Ran { doc_changed: true, state_changed: true })
@@ -473,8 +484,13 @@ impl JasEngine {
         panel.adopt_store_state(&store, None);
         crate::panel_scope::sync_colour_state(&mut store, &panel);
         crate::panel_scope::seed_library_data(&mut store);
+        // The first document's paint in hand is the spec's, which the panels show.
+        let mut model = Model::default();
+        for key in crate::interpreter::colour_host::ACTIVE_COLOUR_KEYS {
+            crate::interpreter::colour_host::apply_active_colour(&mut model, key, store.get(key));
+        }
         JasEngine {
-            model: RefCell::new(Model::default()),
+            model: RefCell::new(model),
             layers_reveal_seen: RefCell::new(None),
             document_open: std::cell::Cell::new(true),
             saved_svg: RefCell::new(None),
@@ -11337,6 +11353,88 @@ mod tests {
         }
         let _counters = crate::ffi_instr::test_lock::lock();
         corpus::run::<Engine>();
+    }
+
+    /// Row 787, the engine's half of `stroke_apply/paint_in_hand.json`: the paint
+    /// in hand is the app's, and the document in front holds it. This engine
+    /// holds one document, so a `new` or an `open` closes the open one first, and
+    /// a case that keeps two is not asked here.
+    #[test]
+    fn the_next_document_takes_the_paint_in_hand() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, selectable_index, KIND_MOVE, KIND_PRESS, KIND_RELEASE, MOD_DRAGGING};
+        use serde_json::{json, Value};
+        const STROKE: &str = "stroke_panel_content";
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let corpus: Value = serde_json::from_str(include_str!(
+            concat!("../../test_fixtures/", "stroke_apply/paint_in_hand.json"))).unwrap();
+        let svg = corpus["svg"].as_str().unwrap();
+        let (mut bad, mut asked, mut shown, mut two) = (Vec::new(), 0, 0, 0);
+        'cases: for case in corpus["cases"].as_array().unwrap() {
+            let (name, steps) = (case["name"].as_str().unwrap(), case["steps"].as_array().unwrap());
+            let mut open: Vec<&str> = Vec::new();
+            for step in steps {
+                match (step["new"].as_str().or(step["open"].as_str()), step["close"].as_str()) {
+                    (Some(n), _) => open.push(n),
+                    (_, Some(n)) if open == [n] => open.clear(),
+                    (_, Some(_)) => { two += 1; continue 'cases }
+                    _ if step.get("front").is_some() => { two += 1; continue 'cases }
+                    _ => {}
+                }
+            }
+            let e = jas_engine_new();
+            let run = |request: Value| {
+                let (reply, err) = dispatch(e, &request.to_string());
+                assert!(!reply.is_empty(), "{name}: {request}: {err}");
+            };
+            unsafe { jas_document_close(e) };
+            panel_ctx(engine_of(e), &Workspace::load().unwrap(), STROKE);
+            for step in steps {
+                let (what, arg) = step.as_object().unwrap().iter().find(|(k, _)| *k != "params").unwrap();
+                match what.as_str() {
+                    "new" => { unsafe { jas_document_close(e) }; run(json!({"action": "new_document"})); }
+                    "open" => { unsafe { jas_document_close(e) }; assert!(engine_of(e).open_svg(svg), "{name}"); }
+                    "close" => { unsafe { jas_document_close(e) }; }
+                    "do" => run(json!({"action": arg, "params": step.get("params").cloned().unwrap_or(json!({}))})),
+                    "commit" => {
+                        let value = arg[1].as_str().map_or_else(|| arg[1].to_string(), str::to_string);
+                        let event = json!({"widget": format!("stk_{}", arg[0].as_str().unwrap()), "event": "commit", "value": value});
+                        let (reply, err) = behave(e, STROKE, &event.to_string());
+                        assert!(!reply.is_empty(), "{name}: {event}: {err}");
+                    }
+                    "draw" => {
+                        let doc = || engine_of(e).model.borrow().document().clone();
+                        if doc().selection.is_empty() {
+                            let scope = engine_scope_of(engine_of(e), STROKE);
+                            for (key, want) in [("fill_color", &arg["fill"]), ("stroke_color", &arg["stroke"])] {
+                                if scope["state"][key] != *want { bad.push(format!("{name}: {key} shows {}, not {want}", scope["state"][key])); }
+                            }
+                            if let Some(w) = arg["width"].as_f64() && scope["panel"]["weight"].as_f64() != Some(w) {
+                                bad.push(format!("{name}: the panel shows a weight of {}, not {w}", scope["panel"]["weight"]));
+                            }
+                            shown += 1;
+                        }
+                        let before = doc().layers[0].children().unwrap().len();
+                        unsafe {
+                            jas_set_tool(e, selectable_index("rect").unwrap());
+                            jas_pointer_event(e, KIND_PRESS, 300.0, 300.0, 0);
+                            jas_pointer_event(e, KIND_MOVE, 350.0, 340.0, MOD_DRAGGING);
+                            jas_pointer_event(e, KIND_RELEASE, 350.0, 340.0, 0);
+                        }
+                        let layer = doc().layers[0].clone();
+                        let children = layer.children().unwrap();
+                        assert_eq!(children.len(), before + 1, "{name}: one shape is drawn");
+                        let got = crate::interpreter::stroke_host::paint_drawn(children.last().unwrap(), arg);
+                        if got != *arg { bad.push(format!("{name}: it draws {got}, not {arg}")); }
+                        asked += 1;
+                    }
+                    _ => panic!("{name}: no step {what}"),
+                }
+            }
+            unsafe { jas_engine_free(e) };
+        }
+        assert_eq!(two, 5, "the cases that keep two documents");
+        assert!(asked >= 13 && shown >= 12, "{asked} shapes drawn, {shown} times beside the panels");
+        assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
     }
 
     /// Row 793, the engine's half of `gradient_stop/menu_rows.json`: the

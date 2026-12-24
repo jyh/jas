@@ -79,6 +79,18 @@ fn seed_case_view(model: &mut Model, tc: &Value) {
 }
 
 #[cfg(feature = "web")]
+/// Seed the case's optional `paint`, the fill and the stroke in hand (each as
+/// the canonical test JSON writes it, null for none). Without the key a case
+/// starts from a bare model: no fill, a black stroke of 1. Mirrors Swift's
+/// `seedCasePaint`.
+fn seed_case_paint(model: &mut Model, tc: &Value) {
+    use crate::geometry::test_json::{parse_fill, parse_stroke};
+    let Some(paint) = tc.get("paint") else { return };
+    model.default_fill = parse_fill(&paint["fill"]);
+    model.default_stroke = parse_stroke(&paint["stroke"]);
+}
+
+#[cfg(feature = "web")]
 /// Seed the case's optional `selection` (a list of element paths, each
 /// selected whole) before the tool activates. A tool that acts ON a
 /// selection (rotate, scale, shear, smooth, the anchor tools) does
@@ -127,6 +139,7 @@ pub fn run_gesture_case_on(tc: &Value, doc: crate::document::document::Document)
     let mut model = Model::new(doc, None);
     // Before `activate`: a tool's on_enter may snapshot the view.
     seed_case_view(&mut model, tc);
+    seed_case_paint(&mut model, tc);
     seed_case_selection(&mut model, tc);
 
     let tool_id = tc["tool"].as_str().unwrap();

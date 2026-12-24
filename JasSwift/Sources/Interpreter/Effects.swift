@@ -1157,9 +1157,12 @@ func applyStrokePanelToSelection(
     // The new-element default takes the SAME field-scoped edit, built on
     // the default stroke — never on the selected element, whose width /
     // colour must not leak into what the next element gets.
-    controller.model.defaultStroke = strokeWithGroup(
+    // It is the app's too, as a colour is: the next document takes it.
+    let next = strokeWithGroup(
         defaultStroke ?? fallback, store: store, group: group,
         committedWidth: committedWidth)
+    controller.model.defaultStroke = next
+    controller.model.appDefaultStroke = next
 }
 
 /// Sync stroke panel state from the first selected element's stroke.
