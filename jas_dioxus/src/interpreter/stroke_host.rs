@@ -543,27 +543,21 @@ pub fn apply_stroke_panel_to_selection(
         // profile scales by THAT (per leaf, in the setter).
         let width_override = (group == StrokeEditGroup::Width).then_some(committed_width);
         let fallback_width = sel_stroke.map(|s| s.width).unwrap_or(committed_width);
-        // Join a transaction the caller already opened (the engine's batch),
-        // or bracket this edit as its own undo step. Not `with_txn`: it
-        // commits unconditionally, so inside an open transaction it would
-        // close the CALLER's, and the rest of the batch would land outside it.
-        let opened = !model.in_txn();
-        model.begin_txn();
-        Controller::map_selection_stroke(model, |el_stroke| {
-            let base = el_stroke.unwrap_or(fallback);
-            Some(stroke_with_group(base, sp, group, committed_width))
-        });
-        if profile_edit {
-            Controller::set_selection_width_profile(model, |leaf| {
-                let w = width_override
-                    .or_else(|| leaf.stroke().map(|s| s.width))
-                    .unwrap_or(fallback_width);
-                crate::geometry::element::profile_to_width_points(&sp.profile, w, sp.profile_flipped)
+        // One undo step, or a part of the caller's (an action's batch).
+        model.with_txn(|model| {
+            Controller::map_selection_stroke(model, |el_stroke| {
+                let base = el_stroke.unwrap_or(fallback);
+                Some(stroke_with_group(base, sp, group, committed_width))
             });
-        }
-        if opened {
-            model.commit_txn();
-        }
+            if profile_edit {
+                Controller::set_selection_width_profile(model, |leaf| {
+                    let w = width_override
+                        .or_else(|| leaf.stroke().map(|s| s.width))
+                        .unwrap_or(fallback_width);
+                    crate::geometry::element::profile_to_width_points(&sp.profile, w, sp.profile_flipped)
+                });
+            }
+        });
     }
     // The new-element default takes the SAME field-scoped edit, built on the
     // default stroke — never on the selected element, whose width / colour

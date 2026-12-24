@@ -601,7 +601,7 @@ written down here so the decision does not live only in a commit message:
   only one of the two — a Line has no fill, and swapping its stroke away
   to nothing is not what the arrow promises. Revisit with the
   multi-selection story, not before.
-- **`reset_fill_stroke_defaults` still replaces whole attributes.** Reset
+- **`reset_fill_stroke` still replaces whole attributes.** Reset
   is the one action that legitimately does; `workspace/actions.yaml`
   enumerates exactly what it resets. Left as intended semantics, not an
   oversight — if it ever grows a "reset colours only" mode, that is a new

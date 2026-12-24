@@ -533,8 +533,8 @@ public class Model: ObservableObject {
     /// ``ColorPanel/setActiveColor(_:model:)``, which writes this tier on every
     /// terminal commit exactly as Rust's `set_active_color` does — while the
     /// LIVE arm leaves it alone, as `set_active_color_live` does. Rust's NATIVE
-    /// widget paths (`set_active_to_none`, `reset_fill_stroke_defaults`,
-    /// `swap_fill_stroke`) write only their tab tier, and so do this port's, so
+    /// widget paths (`set_active_to_none`, `swap_fill_stroke`) write only
+    /// their tab tier, and so do this port's, so
     /// the two ports agree there as well — and a none from one of those is a
     /// HALF none, invisible to every reader here, which is banked in
     /// COLOR_TESTS.md.

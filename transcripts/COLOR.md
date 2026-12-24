@@ -320,9 +320,9 @@ alone (`buildElement` / `makePathFromCommands` in Swift, the same
 `model.default_*` reads in `yaml_tool.rs`), with no app fallback, so after
 File > New the panel shows a colour while a new rect draws with no fill;
 the fill/stroke swap (`Controller.swapFillStrokeColors`,
-`AppState::swap_fill_stroke`); the defaults RESET
-(`reset_fill_stroke_defaults` and its `CanvasSubwindow` / `ContentView`
-twins). All banked in COLOR_TESTS.md.
+`AppState::swap_fill_stroke`). Both are banked in COLOR_TESTS.md. The defaults
+RESET was a third until 2026-12-23 (row 783): it is the action
+`reset_fill_stroke` everywhere now, which writes both tiers.
 
 `AppState::active_color()` used to belong to that last group and no longer
 does: it carries `.or_else(app_default_*)`, so Invert and Complement stay
