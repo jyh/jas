@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — A reopened session keeps a text's tracking, kerning, caps and scales (every app)
+
+**Affects:** Any text, or text on a path, that was open when the web page was loaded again or the Mac app was quit and started again. SVG files were never affected.
+
+**What changed.** Both apps keep the open documents in their own compact format between two runs, and twelve settings of a text had no place in it: capitals (`text-transform`), small capitals, baseline shift, leading, tracking, language, anti-aliasing, character rotation, the horizontal and the vertical scale, kerning, and the alignment of a point text (`text-anchor`). They came back at their defaults, so a line of tracked capitals was drawn as plain letters. They have a place now. A session that an older version saved still opens, without the settings it never held.
+
+**Pinned by:** `test_fixtures/expected/binary_wire.json` (`text_settings`, the same bytes in the reference, Rust and Swift), and in each of the three a test that asks every field of every kind of element for its place: `BinaryKeepsEveryFieldTest`, `every_field_of_every_element_comes_back`, `everyFieldOfEveryElementComesBack`.
+
 ## 2026-12-23 — SVG case-insensitive `URL(...)`, quoted `)` in `url('#id')`, and `stop-opacity`/`stop-color="inherit"` (every app)
 
 **Affects:** Saved SVG drawings using uppercase or mixed-case `URL(#id)` references in `fill`, `stroke`, `clip-path`, or `mask`; quoted `url('#a)b')` / `url("#a)b")` fragment identifiers containing a closing parenthesis; or gradient `<stop>` elements with `stop-opacity="inherit"` / `stop-color="inherit"`.
@@ -53,6 +61,15 @@ A `<text>` that says its paint and font in the form this app saves (`fill="none"
 A range of a type on a path is painted in its own fill; it was painted in the text's, though the file kept its colour. An underline stands under its letters, which shows where it is stroked or translucent.
 
 **Pinned by:** `test_fixtures/paint/stroked_text.json` (`tspan_own_stroke_in_unstroked_text`, `tspan_stroke_none_in_stroked_text`, `tspan_two_runs_distinct_strokes`, `tspan_stroke_only_hollow`, `tspan_two_runs_overlap_second_over_first`, `underline_under_its_letters`, `strike_through_over_its_letters`, `text_path_range_fill`, `text_path_range_fill_in_a_hollow_text`), `test_fixtures/svg_css/spellings.json` (`tspan_stroke_property_inheritance_and_resets`, `tspan_stroke_uniform_lifts_across_differing_fills`, `tspan_stroke_width_without_paint_is_unset_and_nested_inherits`), and `test_fixtures/svg_save/default_attrs_idempotence.json` (`tspan_stroke_*`) across Python, Rust, and Swift. And `a_range_in_a_text_said_in_our_own_form_is_read_as_any_other` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-23 — SVG stylesheets: `@media`, `@supports`, `@layer`, `@scope`, CSS Nesting, and `<style media/type>` (every app)
+
+**Affects:** Saved SVG drawings using `<style media="...">`, `<style type="...">`, `@media`, `@supports`, `@layer` (with sublayers, reversed `!important` layer ordering, and `revert-layer`), `@scope` (explicit, donut `to (...)`, implicit, and scope proximity), or CSS Nesting (including `&`, implicit descendant/leading combinators, mixed declaration/rule ordering, and nested at-rules).
+
+**What changed.** Previously, `@media`, `@supports`, `@layer`, `@scope`, and nested CSS rules were skipped whole, and `<style media="print">` or non-CSS `<style type="text/x">` sheets were applied unconditionally. All three SVG readers (Python, Rust, and Swift) now filter `<style>` by exact ASCII `type` (`""`/`text/css`) and `media` query list, evaluate `@media` (types, Kleene 3-valued logic, range and plain features against the SVG viewport with 16 px initial `em`/`rem`, and fixed screen-device features), `@supports` (declarations, custom properties, `var()`, `and`/`or`/`not`, `font-tech()`, `font-format()`, `at-rule()`, and strict `selector()`), `@layer` (document-wide layer order, sublayers, reversed `!important` precedence, and `revert-layer` across normal and `!important` tiers), `@scope` (start/limit matching, nested `@scope` chains, `:scope`/`&`, implicit parent scope, and cascade proximity), and CSS Nesting matching Chrome 159. `@import` remains unsupported (skipped, since SVG imports do not fetch external stylesheets).
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r742_style_media_and_type_attrs`, `r742_at_media_types_features_ranges_logic`, `r742_at_media_viewport_vs_viewbox`, `r742_at_supports_decls_logic_and_selector`, `r742_at_layer_ordering_sublayers_important_and_revert`, `r742_css_nesting_selectors_specificity_and_order`, `r742_css_nesting_with_at_rules`, `r742_at_scope_donut_implicit_and_proximity`, `r742v2_nested_scope_start_selector`, `r742v2_logic_keywords_no_space_function_token`, `r742v2_important_revert_layer_rollback`, `r742v2_bare_decl_in_at_rule_inside_scope`, `r742v2_css_comment_word_separator`, `r742v2_unknown_fn_strict_selector_screen_media_and_supports_props`) and timed deep-nesting/layer tests (`test_css_nesting_and_layers_cost_bounded` / `css_nesting_and_layers_cost_bounded` / `cssNestingAndLayersCostBounded`) across Python, Rust, and Swift.
+
 
 ## 2026-12-23 — CSS/SVG ASCII whitespace trimming across all SVG readers (every app)
 
