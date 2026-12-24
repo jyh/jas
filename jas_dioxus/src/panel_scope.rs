@@ -98,10 +98,11 @@ impl PanelState {
     /// The slice as the panel SHOWS it: the web's `live_fill_stroke_values`
     /// law (`dock_panel.rs`). Per side, the SELECTION decides first: a uniform
     /// colour shows that colour, a uniform none shows none. A mixed or empty
-    /// selection falls back to the document's new-element default, and then
-    /// to the slice's own colour (the app's tier). Until 2026-10-12 the panel
-    /// showed only its own colour, so selecting a blue shape left it white and
-    /// an Undo left it on the undone colour (flask §238).
+    /// selection shows the document's new-element default, which is the paint
+    /// in hand (`JasEngine::put_in_front`), a None too: the slice's own colour
+    /// is what an edit starts from and never shows through it. Until 2026-10-12
+    /// the panel showed only its own colour, so selecting a blue shape left it
+    /// white and an Undo left it on the undone colour (flask §238).
     pub fn effective(&self, model: &Model) -> PanelState {
         use crate::document::controller::{
             selection_fill_summary, selection_stroke_summary, FillSummary, StrokeSummary,
@@ -111,12 +112,12 @@ impl PanelState {
         let fill = match selection_fill_summary(doc) {
             FillSummary::Uniform(Some(f)) => Some(rgb(f.color)),
             FillSummary::Uniform(None) => None,
-            _ => model.default_fill.map(|f| rgb(f.color)).or(self.fill),
+            _ => model.default_fill.map(|f| rgb(f.color)),
         };
         let stroke = match selection_stroke_summary(doc) {
             StrokeSummary::Uniform(Some(s)) => Some(rgb(s.color)),
             StrokeSummary::Uniform(None) => None,
-            _ => model.default_stroke.map(|s| rgb(s.color)).or(self.stroke),
+            _ => model.default_stroke.map(|s| rgb(s.color)),
         };
         PanelState { fill, stroke, ..self.clone() }
     }

@@ -1,7 +1,7 @@
 {
     "item":  "star.draw",
     "surface":  "2379x1333",
-    "frame_hash":  "f023768272db3a1ff0eb128eafb787224def7048de3b5ca6fea11b81ddfdf413",
+    "frame_hash":  "a37c740f728ec2770624cf925f14bcb6681ae323f6863db31b9eeff26d4c34b1",
     "plan_panel":  "align_panel_content",
     "plan_sha":  "12a4ce6dd0b49733",
     "tab":  "[0,0]=on:\"circle_basic.svg *\"",

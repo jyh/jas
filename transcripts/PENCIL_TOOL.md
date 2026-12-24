@@ -45,9 +45,10 @@ which filter out stray clicks.
 
 The committed Path picks up `state.stroke_color` and no fill
 (pencil strokes are open paths where a fill would generally
-not apply). A Path with `fill=None` and `stroke=<default>` is
-what the YAML's `add_path_from_buffer` produces when no
-explicit `fill:` / `stroke:` fields are set.
+not apply), whatever fill is in hand. The YAML says so with
+`fill_new_strokes: "false"`: without it `add_path_from_buffer`
+gives the path the document's default fill, which is the fill in
+hand (COLOR.md). The stroke is the document's default stroke.
 
 ## Overlay
 

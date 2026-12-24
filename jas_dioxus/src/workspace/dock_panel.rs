@@ -2225,8 +2225,8 @@ mod stroke_panel_override_tests {
         assert_eq!(shown, next, "a new document");
         st.commit_stroke_field("weight", &serde_json::json!(3.0));
         assert_eq!(both(&st), (Some(3.0), Some(3.0)), "a weight typed there");
-        st.active_tab = 0;
-        assert_eq!(both(&st), (Some(5.0), Some(5.0)), "the first document again");
+        st.show_tab(0);
+        assert_eq!(both(&st), (Some(3.0), Some(3.0)), "the first document again: the weight in hand");
         st.reset_fill_stroke_defaults();
         assert_eq!(both(&st), (Some(1.0), Some(1.0)), "after a reset");
         // Without a default stroke the field keeps the weight last given to

@@ -17,8 +17,11 @@ actions:
       drawing surface. The host adds the document to the open documents
       (workspace.open_documents), so the canvas tab bar shows its tab,
       labeled "Untitled-N"; no effect here adds the tab. The new tab becomes
-      active immediately. The tab's close button dispatches close_tab (which
-      checks for unsaved changes).
+      active immediately. The fill and the stroke in hand go with it: its next
+      shape is drawn with the colours, the weight and the other stroke options
+      that the panels showed before, whatever document they were set in. The
+      tab's close button dispatches close_tab (which checks for unsaved
+      changes).
     category: file
     effects:
       - set: { active_tab: "state.tab_count" }

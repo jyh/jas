@@ -593,6 +593,12 @@ struct JasBytes jas_bind_values(struct JasEngine *e, const uint8_t *panel_id, ui
  * `{"h":210}` would be naming the engine's model, and one that sent a hex
  * would be doing the arithmetic. `key` defaults to `bind.value`.
  *
+ * A tick of a colour is LIVE: the document in front takes it as its paint in
+ * hand and on what is selected, with no undo step and no recent colour, as the
+ * colour bar's `change` does (`colour_host::apply_active_colour_live`). The
+ * reply has the rows alone, so a shell that ticks with something selected
+ * paints the canvas again itself.
+ *
  * Returns the changed rows, each tagged with its `panel`. An empty array is a
  * well-formed answer meaning *nothing moved* — and is exactly what gate ④
  * exists to stop being read as a cheap tick, so [`jas_last_error_json`] carries

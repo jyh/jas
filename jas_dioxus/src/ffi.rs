@@ -421,8 +421,19 @@ impl JasEngine {
         Ok(())
     }
 
+    /// Put `next` in front. The document in front holds the paint in hand
+    /// (COLOR.md, "Where the DEFAULT colours live"): this engine keeps one
+    /// document, so the next one takes the fill and the stroke of the one
+    /// before it, open or closed. The web's `AppState::show_tab`.
+    fn put_in_front(&self, mut next: Model) {
+        let mut model = self.model.borrow_mut();
+        next.default_fill = model.default_fill;
+        next.default_stroke = model.default_stroke;
+        *model = next;
+    }
+
     pub(crate) fn replace_document(&self, doc: crate::document::document::Document) {
-        *self.model.borrow_mut() = Model::new(doc, None);
+        self.put_in_front(Model::new(doc, None));
         self.document_open.set(true);
         *self.saved_svg.borrow_mut() = None;
     }
@@ -451,7 +462,7 @@ impl JasEngine {
                 detail: "new_document: this engine holds one document, and one is open; close its tab first".into(),
             });
         }
-        *self.model.borrow_mut() = Model::default();
+        self.put_in_front(Model::default());
         self.document_open.set(true);
         *self.saved_svg.borrow_mut() = None;
         Ok(crate::panel_behavior::Ran { doc_changed: true, state_changed: true })
@@ -473,8 +484,13 @@ impl JasEngine {
         panel.adopt_store_state(&store, None);
         crate::panel_scope::sync_colour_state(&mut store, &panel);
         crate::panel_scope::seed_library_data(&mut store);
+        // The first document's paint in hand is the spec's, which the panels show.
+        let mut model = Model::default();
+        for key in crate::interpreter::colour_host::ACTIVE_COLOUR_KEYS {
+            crate::interpreter::colour_host::apply_active_colour(&mut model, key, store.get(key));
+        }
         JasEngine {
-            model: RefCell::new(Model::default()),
+            model: RefCell::new(model),
             layers_reveal_seen: RefCell::new(None),
             document_open: std::cell::Cell::new(true),
             saved_svg: RefCell::new(None),
@@ -946,6 +962,12 @@ pub unsafe extern "C" fn jas_bind_values(
 /// `{"h":210}` would be naming the engine's model, and one that sent a hex
 /// would be doing the arithmetic. `key` defaults to `bind.value`.
 ///
+/// A tick of a colour is LIVE: the document in front takes it as its paint in
+/// hand and on what is selected, with no undo step and no recent colour, as the
+/// colour bar's `change` does (`colour_host::apply_active_colour_live`). The
+/// reply has the rows alone, so a shell that ticks with something selected
+/// paints the canvas again itself.
+///
 /// Returns the changed rows, each tagged with its `panel`. An empty array is a
 /// well-formed answer meaning *nothing moved* — and is exactly what gate ④
 /// exists to stop being read as a cheap tick, so [`jas_last_error_json`] carries
@@ -999,6 +1021,18 @@ pub unsafe extern "C" fn jas_panel_event(
     if outcome == EditOutcome::NoSuchTarget {
         set_panel_event_error(engine, "BadParamType", &target);
         return JasBytes::empty();
+    }
+    // A tick is a LIVE edit, as the colour bar's `change` is: the colour goes to
+    // the document in front, whose paint in hand the panel shows. A tick that
+    // moved the slice alone would show nothing (row 815). Every widget that
+    // reaches here is bound to a colour, so each tick paints, one that says the
+    // colour in hand too: the selected shapes may have others.
+    {
+        let panel = engine.panel.borrow();
+        if let Some((r, g, b)) = if panel.fill_on_top { panel.fill } else { panel.stroke } {
+            crate::interpreter::colour_host::apply_active_colour_live(
+                &mut engine.model.borrow_mut(), panel.fill_on_top, crate::geometry::element::Color::rgb(r, g, b));
+        }
     }
     crate::panel_scope::sync_colour_state(&mut engine.store.borrow_mut(), &engine.panel.borrow());
 
@@ -4541,10 +4575,11 @@ mod tests {
 
     const LEFT: &str = r#"{"widget":"align_left_button","event":"click"}"#;
 
-    /// An engine whose document is `model`.
+    /// An engine with `model` in front, as the app puts a document there: it
+    /// holds the paint in hand (a test of another paint sets it after this).
     fn engine_with(model: Model) -> *mut JasEngine {
         let e = jas_engine_new();
-        unsafe { e.as_ref() }.unwrap().with_model_mut(|m| *m = model);
+        unsafe { e.as_ref() }.unwrap().put_in_front(model);
         e
     }
 
@@ -11339,6 +11374,88 @@ mod tests {
         corpus::run::<Engine>();
     }
 
+    /// Row 787, the engine's half of `stroke_apply/paint_in_hand.json`: the paint
+    /// in hand is the app's, and the document in front holds it. This engine
+    /// holds one document, so a `new` or an `open` closes the open one first, and
+    /// a case that keeps two is not asked here.
+    #[test]
+    fn the_next_document_takes_the_paint_in_hand() {
+        use crate::ffi_pointer::{jas_pointer_event, jas_set_tool, selectable_index, KIND_MOVE, KIND_PRESS, KIND_RELEASE, MOD_DRAGGING};
+        use serde_json::{json, Value};
+        const STROKE: &str = "stroke_panel_content";
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let corpus: Value = serde_json::from_str(include_str!(
+            concat!("../../test_fixtures/", "stroke_apply/paint_in_hand.json"))).unwrap();
+        let svg = corpus["svg"].as_str().unwrap();
+        let (mut bad, mut asked, mut shown, mut two) = (Vec::new(), 0, 0, 0);
+        'cases: for case in corpus["cases"].as_array().unwrap() {
+            let (name, steps) = (case["name"].as_str().unwrap(), case["steps"].as_array().unwrap());
+            let mut open: Vec<&str> = Vec::new();
+            for step in steps {
+                match (step["new"].as_str().or(step["open"].as_str()), step["close"].as_str()) {
+                    (Some(n), _) => open.push(n),
+                    (_, Some(n)) if open == [n] => open.clear(),
+                    (_, Some(_)) => { two += 1; continue 'cases }
+                    _ if step.get("front").is_some() => { two += 1; continue 'cases }
+                    _ => {}
+                }
+            }
+            let e = jas_engine_new();
+            let run = |request: Value| {
+                let (reply, err) = dispatch(e, &request.to_string());
+                assert!(!reply.is_empty(), "{name}: {request}: {err}");
+            };
+            unsafe { jas_document_close(e) };
+            panel_ctx(engine_of(e), &Workspace::load().unwrap(), STROKE);
+            for step in steps {
+                let (what, arg) = step.as_object().unwrap().iter().find(|(k, _)| *k != "params").unwrap();
+                match what.as_str() {
+                    "new" => { unsafe { jas_document_close(e) }; run(json!({"action": "new_document"})); }
+                    "open" => { unsafe { jas_document_close(e) }; assert!(engine_of(e).open_svg(svg), "{name}"); }
+                    "close" => { unsafe { jas_document_close(e) }; }
+                    "do" => run(json!({"action": arg, "params": step.get("params").cloned().unwrap_or(json!({}))})),
+                    "commit" => {
+                        let value = arg[1].as_str().map_or_else(|| arg[1].to_string(), str::to_string);
+                        let event = json!({"widget": format!("stk_{}", arg[0].as_str().unwrap()), "event": "commit", "value": value});
+                        let (reply, err) = behave(e, STROKE, &event.to_string());
+                        assert!(!reply.is_empty(), "{name}: {event}: {err}");
+                    }
+                    "draw" => {
+                        let doc = || engine_of(e).model.borrow().document().clone();
+                        if doc().selection.is_empty() {
+                            let scope = engine_scope_of(engine_of(e), STROKE);
+                            for (key, want) in [("fill_color", &arg["fill"]), ("stroke_color", &arg["stroke"])] {
+                                if scope["state"][key] != *want { bad.push(format!("{name}: {key} shows {}, not {want}", scope["state"][key])); }
+                            }
+                            if let Some(w) = arg["width"].as_f64() && scope["panel"]["weight"].as_f64() != Some(w) {
+                                bad.push(format!("{name}: the panel shows a weight of {}, not {w}", scope["panel"]["weight"]));
+                            }
+                            shown += 1;
+                        }
+                        let before = doc().layers[0].children().unwrap().len();
+                        unsafe {
+                            jas_set_tool(e, selectable_index("rect").unwrap());
+                            jas_pointer_event(e, KIND_PRESS, 300.0, 300.0, 0);
+                            jas_pointer_event(e, KIND_MOVE, 350.0, 340.0, MOD_DRAGGING);
+                            jas_pointer_event(e, KIND_RELEASE, 350.0, 340.0, 0);
+                        }
+                        let layer = doc().layers[0].clone();
+                        let children = layer.children().unwrap();
+                        assert_eq!(children.len(), before + 1, "{name}: one shape is drawn");
+                        let got = crate::interpreter::stroke_host::paint_drawn(children.last().unwrap(), arg);
+                        if got != *arg { bad.push(format!("{name}: it draws {got}, not {arg}")); }
+                        asked += 1;
+                    }
+                    _ => panic!("{name}: no step {what}"),
+                }
+            }
+            unsafe { jas_engine_free(e) };
+        }
+        assert_eq!(two, 5, "the cases that keep two documents");
+        assert!(asked >= 13 && shown >= 12, "{asked} shapes drawn, {shown} times beside the panels");
+        assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
+    }
+
     /// Row 793, the engine's half of `gradient_stop/menu_rows.json`: the
     /// Gradient menu's rows go by what the panel shows, the selection's.
     #[test]
@@ -13009,12 +13126,10 @@ mod tests {
         assert_eq!(hex(e)["bind.disabled"], "true", "a selected unfilled shape reads none");
         unsafe { jas_engine_free(e) };
 
-        // A document that carries its OWN new-element default shows it when
-        // nothing is selected, ahead of the panel's own colour (the web's
-        // tab-then-app order).
-        let mut m = model_with(vec![filled(Some("0000ff"))], &[]);
-        m.default_fill = Some(Fill::new(Color::from_hex("ff0000").unwrap()));
-        let e = engine_with(m);
+        // With nothing selected the panel shows the document's new-element
+        // default, ahead of the panel's own colour.
+        let e = engine_with(model_with(vec![filled(Some("0000ff"))], &[]));
+        engine_of(e).model.borrow_mut().default_fill = Some(Fill::new(Color::from_hex("ff0000").unwrap()));
         assert_eq!(hex(e)["bind.value"], "ff0000", "the document's default comes before the panel's own");
         unsafe { jas_engine_free(e) };
 
@@ -13041,8 +13156,8 @@ mod tests {
                    "the selection's blue leaked into the panel's own colour");
         unsafe { jas_engine_free(e) };
 
-        // A MIXED selection, and NO selection, fall back to the panel's own
-        // colour (no document default has been set on a fresh model).
+        // A MIXED selection, and NO selection, show the paint in hand, which on
+        // a first launch is the panel's own colour.
         for (what, sel) in [("mixed", &[0usize, 1][..]), ("empty", &[][..])] {
             let e = engine_with(model_with(vec![filled(Some("0000ff")), filled(Some("ff0000"))], sel));
             let own = engine_of(e).panel.borrow().state_keys()["fill_color"].clone();
@@ -13147,6 +13262,124 @@ mod tests {
         engine_of(e).store.borrow_mut().set("fill_color", serde_json::json!("#000000"));
         assert_eq!(bind_rows(e, id), slice_rows(e), "the store's copy leaked into the colour rows");
         unsafe { jas_engine_free(e) };
+    }
+
+    /// Row 815: a tick is a live edit of the paint in hand. After a commit, with
+    /// the fill or the stroke on top, the panel, the document's default and the
+    /// selected shape all follow the tick; no undo step and no recent colour is
+    /// taken.
+    #[test]
+    fn a_colour_tick_moves_the_document_and_not_the_panel_alone() {
+        use crate::panel_behavior::test_fixture::misaligned;
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let id = crate::panel_scope::COLOUR_PANEL;
+        for fill_side in [true, false] {
+            for selected in [vec![], vec![0]] {
+                let said = format!("fill on top {fill_side}, selected {selected:?}");
+                let mut model = misaligned(&selected);
+                if !selected.is_empty() {
+                    let ink = crate::geometry::element::Stroke::new(crate::geometry::element::Color::BLACK, 1.0);
+                    crate::document::controller::Controller::set_selection_stroke(&mut model, Some(ink));
+                }
+                let e = engine_with(model);
+                engine_of(e).panel.borrow_mut().fill_on_top = fill_side;
+                let (_, err) = behave(e, id, r#"{"widget":"cp_hex","event":"commit","value":"ff0000"}"#);
+                assert!(err.is_empty(), "{said}: {err}");
+                let paint = |e| engine_of(e).with_model(|m| {
+                    let hex = |c: Option<crate::geometry::element::Color>| c.map(|c| c.to_hex());
+                    let shape = m.document().get_element(&vec![0, 0]).unwrap().clone();
+                    if fill_side { (hex(m.default_fill.map(|f| f.color)), hex(shape.fill().map(|f| f.color))) }
+                    else { (hex(m.default_stroke.map(|s| s.color)), hex(shape.stroke().map(|s| s.color))) }
+                });
+                let untouched = paint(e).1;
+                let steps = |e| engine_of(e).with_model(|m| (m.can_undo(), m.recent_colors.clone()));
+                let before = steps(e);
+                colour_tick(e, "cp_hex", serde_json::json!("12ab34"));
+                assert!(bind_rows(e, id).contains(r#""12ab34""#), "{said}: the panel shows the tick");
+                let want = if selected.is_empty() { untouched } else { Some("12ab34".to_string()) };
+                assert_eq!(paint(e), (Some("12ab34".into()), want), "{said}");
+                assert_eq!(steps(e), before, "{said}: a live tick takes no step and keeps no recent colour");
+                let held = paint(e);
+                colour_tick(e, "cp_hex", serde_json::json!("12ab34"));
+                assert_eq!(paint(e), held, "{said}: the same tick again");
+                unsafe { jas_engine_free(e) };
+            }
+        }
+    }
+
+    /// A tick paints every selected shape, where it says the colour in hand too:
+    /// beside shapes of two colours the panel shows the paint in hand, and a
+    /// slider that lands on it has still been moved. So do the web's
+    /// `set_active_color_live` and the Mac's `setActiveColorLive`.
+    #[test]
+    fn a_tick_of_the_colour_in_hand_paints_a_mixed_selection() {
+        use crate::document::controller::Controller;
+        use crate::document::test_fixture::{model_with, rect};
+        use crate::geometry::element::{Color, Fill, Stroke};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        for fill_side in [true, false] {
+            let mut m = model_with(vec![rect(10.0, 20.0, 30.0, 40.0), rect(60.0, 20.0, 30.0, 40.0)], &[]);
+            for (i, hex) in ["0000ff", "ff0000"].into_iter().enumerate() {
+                let colour = Color::from_hex(hex).unwrap();
+                Controller::set_selection(&mut m, vec![crate::document::document::ElementSelection::all(vec![0, i])]);
+                Controller::set_selection_fill(&mut m, Some(Fill::new(colour)));
+                Controller::set_selection_stroke(&mut m, Some(Stroke::new(colour, 2.0)));
+            }
+            Controller::set_selection(&mut m, (0..2).map(|i| crate::document::document::ElementSelection::all(vec![0, i])).collect());
+            let e = engine_with(m);
+            engine_of(e).panel.borrow_mut().fill_on_top = fill_side;
+            let painted = || engine_of(e).with_model(|m| [0, 1].map(|i| {
+                let shape = m.document().get_element(&vec![0, i]).unwrap().clone();
+                if fill_side { shape.fill().unwrap().color.to_hex() } else { shape.stroke().unwrap().color.to_hex() }
+            }));
+            assert_eq!(painted(), ["0000ff", "ff0000"], "fixture: two colours");
+            let in_hand = if fill_side { "ffffff" } else { "000000" };
+            assert!(bind_rows(e, crate::panel_scope::COLOUR_PANEL).contains(&format!("\"{in_hand}\"")), "fixture: the panel shows the paint in hand");
+            colour_tick(e, "cp_hex", serde_json::json!(in_hand));
+            assert_eq!(painted(), [in_hand, in_hand], "fill on top {fill_side}");
+            unsafe { jas_engine_free(e) };
+        }
+        // The door paints at every tick it takes, so every widget that reaches
+        // it has to be bound to a colour: none is bound to the mode or the side.
+        let spec = Workspace::load().unwrap().panel(crate::panel_scope::COLOUR_PANEL).unwrap().to_string();
+        for bound in ["panel.mode", "state.fill_on_top"] {
+            assert!(!spec.contains(&format!("\"value\":\"{bound}\"")), "a widget of the Color panel is bound to {bound}");
+        }
+        assert!(spec.contains("\"value\":\"panel.hex\""), "fixture: how a bound widget is written");
+    }
+
+    /// None in hand is shown as none, whatever colour the panel's own slice was
+    /// left with: a commit of the colour a selected shape has already changes
+    /// nothing, and with nothing selected again the panel shows the paint in
+    /// hand, which the next shape takes (COLOR.md, "So a None clears").
+    #[test]
+    fn a_none_in_hand_is_not_covered_by_the_panels_own_colour() {
+        use crate::document::test_fixture::{model_with, rect};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let id = crate::panel_scope::COLOUR_PANEL;
+        for (key, fill_on_top) in [("fill_color", true), ("stroke_color", false)] {
+            let mut m = model_with(vec![rect(10.0, 20.0, 30.0, 40.0)], &[0]);
+            crate::document::controller::Controller::set_selection_stroke(
+                &mut m, Some(crate::geometry::element::Stroke::new(crate::geometry::element::Color::BLACK, 1.0)));
+            crate::document::controller::Controller::set_selection(&mut m, vec![]);
+            let e = engine_with(m);
+            engine_of(e).panel.borrow_mut().fill_on_top = fill_on_top;
+            let shown = || engine_of(e).panel.borrow().effective(&engine_of(e).model.borrow()).state_keys()[key].clone();
+            let (_, err) = dispatch(e, r#"{"action":"set_active_color_none"}"#);
+            assert!(err.is_empty(), "{key}: {err}");
+            assert_eq!(shown(), serde_json::Value::Null, "{key}: none is in hand");
+            let select = |paths: &[usize]| engine_of(e).with_model_mut(|m| crate::document::controller::Controller::set_selection(
+                m, paths.iter().map(|i| crate::document::document::ElementSelection::all(vec![0, *i])).collect()));
+            select(&[0]);
+            assert_eq!(shown(), "#000000", "{key}: the shape's colour");
+            let (_, err) = behave(e, id, r#"{"widget":"cp_hex","event":"commit","value":"000000"}"#);
+            assert!(err.contains("Unchanged"), "{key}: the colour it has already: {err}");
+            select(&[]);
+            assert_eq!(shown(), serde_json::Value::Null, "{key}: none is still in hand");
+            let next = engine_of(e).with_model(|m| (m.default_fill.is_none(), m.default_stroke.is_none()));
+            assert_eq!(if fill_on_top { next.0 } else { next.1 }, true, "{key}: and the next shape takes none");
+            unsafe { jas_engine_free(e) };
+        }
     }
 
     /// The store holds a copy of the slice's three `state.*` keys, and the
@@ -13561,8 +13794,11 @@ mod tests {
             let panel = c["panel"].as_str().unwrap();
             let e = jas_engine_new();
             // The corpus is a store without a document, so the Stroke panel
-            // has no default stroke to show and shows its own values.
+            // has no default stroke to show and shows its own values. The
+            // store's copy of the colours says so before the case begins.
             engine_of(e).model.borrow_mut().default_stroke = None;
+            crate::panel_scope::sync_colour_state(
+                &mut engine_of(e).store.borrow_mut(), &engine_of(e).panel.borrow().effective(&engine_of(e).model.borrow()));
             {
                 let mut store = engine_of(e).store.borrow_mut();
                 for (k, v) in c["before"]["state"].as_object().unwrap() {
@@ -13575,6 +13811,10 @@ mod tests {
             let colour = panel == crate::panel_scope::COLOUR_PANEL;
             if colour {
                 let en = engine_of(e);
+                for key in crate::interpreter::colour_host::ACTIVE_COLOUR_KEYS {
+                    let value = en.store.borrow().get(key).clone();
+                    crate::interpreter::colour_host::apply_active_colour(&mut en.model.borrow_mut(), key, &value);
+                }
                 en.panel.borrow_mut().adopt_store_state(&en.store.borrow(), None);
                 if let Some(m) = c["before"]["panel"]["mode"].as_str() {
                     en.panel.borrow_mut().mode = m.to_string();

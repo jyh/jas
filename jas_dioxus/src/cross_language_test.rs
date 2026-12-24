@@ -2033,6 +2033,7 @@ pub(crate) mod tests {
         // YAML coverage census, NOT_YET_BUILT tools (2026-10-10): the first
         // gesture case for five tools that need no prior selection.
         "pencil_drag.json",
+        "paint_in_hand.json",
         "lasso_around_rect.json",
         "magic_wand_click.json",
         "partial_selection_marquee_corner.json",
@@ -2874,8 +2875,19 @@ pub(crate) mod tests {
         serde_json::json!({
             "name": item, "setup_svg": script["setup_svg"], "tool": script["tool"],
             "app_state": script.get("app_state").cloned().unwrap_or(serde_json::json!({})),
-            "events": events,
+            // A script is driven in a fresh app, whose document holds the paint
+            // its panels show (COLOR.md); a gesture case states its own.
+            "paint": fresh_paint(), "events": events,
         })
+    }
+
+    #[cfg(feature = "web")]
+    /// The fill and the stroke in hand in an app just started.
+    fn fresh_paint() -> serde_json::Value {
+        use crate::geometry::test_json::{fill_json, stroke_json};
+        let st = crate::workspace::app_state::AppState::new();
+        let read = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+        serde_json::json!({"fill": read(fill_json(&st.app_default_fill)), "stroke": read(stroke_json(&st.app_default_stroke))})
     }
 
     #[cfg(feature = "web")]
