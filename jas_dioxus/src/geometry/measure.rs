@@ -264,6 +264,11 @@ mod tests {
                      PathCommand::SmoothCurveTo { x2: 9.0, y2: 9.0, x: 30.0, y: 40.0 }, PathCommand::SmoothQuadTo { x: 0.0, y: 40.0 }];
         assert_eq!(path_length(&short), 100.0);
         assert_eq!(path_length(&short[2..]), 30.0);
+        // Row 828: a curve right after a close begins where the closed piece began, as it is drawn.
+        let on = [PathCommand::MoveTo { x: 0.0, y: 0.0 }, PathCommand::LineTo { x: 30.0, y: 0.0 }, PathCommand::LineTo { x: 30.0, y: 40.0 }, PathCommand::ClosePath,
+                  PathCommand::QuadTo { x1: 0.0, y1: -20.0, x: 0.0, y: -40.0 }, PathCommand::ClosePath,
+                  PathCommand::CurveTo { x1: 10.0, y1: 0.0, x2: 20.0, y2: 0.0, x: 30.0, y: 0.0 }];
+        assert!((path_length(&on) - 230.0).abs() < 1e-9);
     }
 
     #[test]

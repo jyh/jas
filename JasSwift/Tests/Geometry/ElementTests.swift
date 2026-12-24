@@ -480,6 +480,14 @@ private let twoPieces: [PathCommand] = [.moveTo(15, 30), .lineTo(60, 30), .moveT
     for share in [0, 0.3, 1] { #expect(abs(turn(still, share).angle - atan2(40, 30)) < 1e-9, "\(share)") }
 }
 
+/// Row 828: a curve right after a close, with no move between them, begins where the closed
+/// piece began, as it is drawn.
+@Test func aCurveRightAfterACloseBeginsWhereItsPieceBegan() {
+    let d: [PathCommand] = [.moveTo(0, 0), .lineTo(30, 0), .lineTo(30, 40), .closePath, .quadTo(x1: 0, y1: -20, x: 0, y: -40),
+                            .closePath, .curveTo(x1: 10, y1: 0, x2: 20, y2: 0, x: 30, y: 0)]
+    #expect(abs(pathLength(d) - 230) < 1e-9)
+}
+
 @Test func noPointOfTheJumpIsNear() {
     #expect(abs(pathClosestOffset(twoPieces, px: 38, py: 52) - 23.0 / 90) < 1e-9)
     #expect(abs(pathClosestOffset(twoPieces, px: 38, py: 58) - 68.0 / 90) < 1e-9)

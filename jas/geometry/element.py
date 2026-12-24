@@ -3369,6 +3369,7 @@ def _flatten_with_turns(d: tuple) -> tuple[list[tuple[float, float]], list]:
                 # glyphs-with-holes, boolean outputs). Matches OCaml/Swift.
                 if pts:
                     line(sx, sy)
+                    cx, cy = sx, sy  # a curve right after the close begins there too (row 828)
             case _:
                 # SmoothCurveTo, SmoothQuadTo, ArcTo — approximate as line
                 if hasattr(cmd, 'x') and hasattr(cmd, 'y'):

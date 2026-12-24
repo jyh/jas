@@ -2655,6 +2655,9 @@ pub(crate) fn flatten_with_turns(d: &[PathCommand]) -> (Vec<(f64, f64)>, Vec<Opt
                 // glyphs-with-holes, boolean outputs). Matches OCaml/Swift.
                 if !pts.is_empty() {
                     line(&mut pts, &mut turns, sx, sy);
+                    // A curve right after the close begins there too (row 828).
+                    cx = sx;
+                    cy = sy;
                 }
             }
             // Approximated as a line.

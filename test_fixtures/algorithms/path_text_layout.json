@@ -402,6 +402,23 @@
         ],
         "caret": {"x": 5.0, "y": 5.0, "angle": 0.0}
       }
+    },
+    {
+      "name": "a_curve_right_after_a_close_begins_where_its_piece_began",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 30.0, "y": 0.0}, {"cmd": "L", "x": 30.0, "y": 40.0}, {"cmd": "Z"}, {"cmd": "Q", "x1": 0.0, "y1": -20.0, "x": 0.0, "y": -40.0}, {"cmd": "Z"}, {"cmd": "C", "x1": 10.0, "y1": 0.0, "x2": 20.0, "y2": 0.0, "x": 30.0, "y": 0.0}],
+      "content": "ab",
+      "start_offset": 0.3695652173913043,
+      "font_size": 100.0,
+      "char_width": 80.0,
+      "expected": {
+        "total_length": 230.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 0.0, "cy": -5.0, "angle": -1.5707963267948966, "overflow": false},
+          {"idx": 1, "cx": 5.0, "cy": 0.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 0.0, "y": 35.0, "angle": -1.5707963267948966}
+      }
     }
 ]
 }

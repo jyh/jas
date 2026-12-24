@@ -4958,6 +4958,8 @@ private func flattenWithTurns(_ d: [PathCommand]) -> (pts: [(Double, Double)], t
             // subpath start, so a close after a point still returns to the
             // MoveTo -- the guard is on emptiness, nothing else.
             if !pts.isEmpty { line(firstPt.0, firstPt.1) }
+            // A curve right after the close begins there too (row 828).
+            (cx, cy) = firstPt
         default:
             if let ep = cmd.endpoint {
                 line(ep.0, ep.1)
