@@ -45,6 +45,19 @@ private func drawRect(_ model: Model) throws {
         func scope() -> [String: Any] {
             buildPanelBodyContext(ws: ws, model: app.dockModel, contentId: strokePanel, opacityPanel: OpacityPanelState())
         }
+        /// What the panels show, a document open or none.
+        func looks(_ want: [String: Any]) throws {
+            let scope = scope(), state = try map(scope["state"]), panel = try map(scope["panel"])
+            for (key, field) in [("fill_color", "fill"), ("stroke_color", "stroke")] {
+                let says = state[key] as? String ?? "none", value = want[field] as? String ?? "none"
+                if says != value { bad.append("\(name): \(key) shows \(says), not \(value)") }
+            }
+            let weight = (panel["weight"] as? NSNumber)?.doubleValue
+            if let width = (want["width"] as? NSNumber)?.doubleValue, weight != width {
+                bad.append("\(name): the panel shows a weight of \(String(describing: weight)), not \(width)")
+            }
+            shown += 1
+        }
         for step in try #require(c["steps"] as? [[String: Any]]) {
             if let n = step["new"] as? String {
                 app.addCanvas(Model(document: Document.newEmptyDocument(), filename: n))
@@ -54,6 +67,8 @@ private func drawRect(_ model: Model) throws {
                 app.selectedTab = try canvas(step["front"])
             } else if step["close"] != nil {
                 app.removeCanvas(try canvas(step["close"]))
+            } else if step["show"] != nil {
+                try looks(map(step["show"]))
             } else if let action = step["do"] as? String {
                 LayersPanel.dispatchYamlAction(action, model: app.dockModel, params: step["params"] as? [String: Any] ?? [:])
             } else if let pair = step["commit"] as? [Any] {
@@ -66,16 +81,7 @@ private func drawRect(_ model: Model) throws {
                 let want = try map(step["draw"]), model = try #require(app.activeModel, "\(name): no document")
                 let fill = want["fill"] as? String ?? "none", stroke = want["stroke"] as? String ?? "none"
                 let width = (want["width"] as? NSNumber)?.doubleValue
-                if model.document.selection.isEmpty {
-                    let scope = scope(), state = try map(scope["state"]), panel = try map(scope["panel"])
-                    for (key, value) in [("fill_color", fill), ("stroke_color", stroke)] {
-                        let says = state[key] as? String ?? "none"
-                        if says != value { bad.append("\(name): \(key) shows \(says), not \(value)") }
-                    }
-                    let weight = (panel["weight"] as? NSNumber)?.doubleValue
-                    if let width, weight != width { bad.append("\(name): the panel shows a weight of \(String(describing: weight)), not \(width)") }
-                    shown += 1
-                }
+                if model.document.selection.isEmpty { try looks(want) }
                 let before = model.document.layers[0].children.count
                 try drawRect(model)
                 let made = try #require(model.document.layers[0].children.last)
@@ -90,6 +96,6 @@ private func drawRect(_ model: Model) throws {
             }
         }
     }
-    #expect(asked >= 19 && shown >= 18, "\(asked) shapes drawn, \(shown) times beside the panels")
+    #expect(asked >= 22 && shown >= 28, "\(asked) shapes drawn, \(shown) times beside the panels")
     #expect(bad.isEmpty, "\(bad.count) apart:\n\(bad.joined(separator: "\n"))")
 }

@@ -244,8 +244,9 @@ In this order, on every kind of shape:
 4. **The arrowheads**, in the stroke's colour, at the ends of a line, a polyline and a
    path.
 
-A brush takes the place of all four (BRUSHES.md, Stroke styling interaction). Either
-way the stroke is on top of the fill.
+A brush takes the place of all four (BRUSHES.md, Stroke styling interaction), and
+where there is no stroke there is no brush either. Either way the stroke is on top of
+the fill.
 
 `test_fixtures/paint/strokes.json` holds a shape for each of these, beside the same
 picture made of plain strokes and fills; the web, the Mac and Windows compare the two

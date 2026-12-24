@@ -1080,7 +1080,7 @@ pub fn active_document_view(
         // both dialogs' `init:` read (`paragraph_host::paragraph_dialog_values`).
         m.insert("paragraph_wrappers".to_string(), serde_json::Value::Object(
             crate::interpreter::paragraph_host::paragraph_dialog_values(model.document())));
-        m.insert("has_filename".to_string(), serde_json::json!(!model.filename.starts_with("Untitled-")));
+        m.insert("has_filename".to_string(), serde_json::json!(model.has_filename()));
         m.insert("filename".to_string(), serde_json::json!(model.filename));
     }
     view
