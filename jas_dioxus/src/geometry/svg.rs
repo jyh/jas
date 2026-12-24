@@ -19811,6 +19811,29 @@ mod clip_path_and_mask_save_tests {
         }
     }
 
+    /// The panel's word for no line is empty; no SVG holds it, so no case of the
+    /// shared corpus can.
+    #[test]
+    fn an_empty_word_for_the_line_of_a_text_is_no_line() {
+        let ranges = r#"<tspan>AB</tspan><tspan text-decoration="underline">CD</tspan>"#;
+        let look = r#"font-family="sans-serif" font-size="16""#;
+        for text in [
+            format!(r#"<text x="10" y="50" {look} xml:space="preserve">{ranges}</text>"#),
+            format!(r#"<text {look}><textPath path="M10,50 L200,50" xml:space="preserve">{ranges}</textPath></text>"#),
+        ] {
+            let mut doc = svg_to_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">{text}</svg>"#));
+            let Element::Layer(layer) = &mut doc.layers[0] else { panic!("expected a layer") };
+            match std::rc::Rc::make_mut(&mut layer.children[0]) {
+                Element::Text(t) => t.text_decoration = String::new(),
+                Element::TextPath(t) => t.text_decoration = String::new(),
+                _ => panic!("expected a text"),
+            }
+            let saved = document_to_svg(&doc);
+            assert!(saved.contains(ranges), "saved:\n{saved}");
+            assert_eq!(saved.matches("text-decoration").count(), 1, "saved:\n{saved}");
+        }
+    }
+
     #[test]
     fn tspan_text_decoration_none_preserved_on_save() {
         let svg = concat!(
