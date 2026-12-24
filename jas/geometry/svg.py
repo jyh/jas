@@ -7189,7 +7189,37 @@ def _is_ascii_alnum_or_us(c: str) -> bool:
     return (48 <= o <= 57) or (65 <= o <= 90) or (97 <= o <= 122) or o == 95
 
 
+def _css_unquoted_url_end(s: str, i: int) -> int | None:
+    """If `s[i:]` starts an unquoted `url(...)` token (not preceded by an ident/escape/`#`/`@`
+    char and not followed by optional whitespace + quote), return index past its closing `)`
+    (consuming any bad-url remnants including quotes without starting a CSS string); else `None`."""
+    n = len(s)
+    if i + 4 > n or s[i + 3] != "(" or _ascii_lower(s[i:i + 3]) != "url":
+        return None
+    if i > 0 and (_is_css_ident_char(s[i - 1]) or s[i - 1] in ("\\", "#", "@")):
+        return None
+    j = i + 4
+    while j < n and s[j] in _SVG_WS:
+        j += 1
+    if j < n and s[j] in ("'", '"'):
+        return None
+    while j < n:
+        ch = s[j]
+        if ch == "\\":
+            j = _skip_css_escape(s, j)
+        elif ch == ")":
+            return j + 1
+        else:
+            j += 1
+    return n
+
+
 _CSS_TOK_SEP: str = _SVG_WS + "\x01"
+_CSS_BLOCK_TOK_RE = re.compile(r"""[\\'"()\[\]{}]|[uU][rR][lL]\(""")
+_CSS_DECL_SPLIT_TOK_RE = re.compile(r"""[\\'"()\[\]{};]|[uU][rR][lL]\(""")
+_CSS_CUSTOM_VALID_SPECIAL_RE = re.compile(r"""[\\'"()\[\]{};!<]|[uU][rR][lL]\(|[vV][aA][rR]\(|[eE][nN][vV]\(|[aA][tT][tT][rR]\(""")
+_CSS_MAYBE_SUBST_RE = re.compile(r"""\\|[vV][aA][rR]\(|[eE][nN][vV]\(|[aA][tT][tT][rR]\(""")
+_CSS_PLAIN_CUSTOM_NAME_RE = re.compile(r"^--[A-Za-z0-9_-]+$")
 
 
 def _trim_css_tok_sep(s: str) -> str:
@@ -7197,9 +7227,11 @@ def _trim_css_tok_sep(s: str) -> str:
 
 
 def _strip_css_comments(s: str) -> str:
-    """Strip CSS `/*...*/` comments outside quoted strings (CSS Syntax 3 §4.3.2),
-    preserving a non-whitespace token boundary `\\x01` where two tokens would
-    otherwise merge (e.g. `2/**/n`, `@media/**/screen`, `not/**/(width)`)."""
+    """Strip CSS `/*...*/` comments outside quoted strings and unquoted `url(...)`
+    (CSS Syntax 3 §4.3.2/§4.3.6), preserving a non-whitespace token boundary `\\x01`
+    where two tokens would otherwise merge (e.g. `2/**/n`, `@media/**/screen`, `@property/**/--p`)."""
+    if "/*" not in s:
+        return s
     out: list[str] = []
     i = 0
     n = len(s)
@@ -7209,6 +7241,14 @@ def _strip_css_comments(s: str) -> str:
             end = _css_string_end(s, i)
             out.append(s[i:end])
             i = end
+        elif c in ("u", "U"):
+            u_end = _css_unquoted_url_end(s, i)
+            if u_end is not None:
+                out.append(s[i:u_end])
+                i = u_end
+            else:
+                out.append(c)
+                i += 1
         elif c == "/" and i + 1 < n and s[i + 1] == "*":
             prev_ch = s[i - 1] if i > 0 else ""
             end = s.find("*/", i + 2)
@@ -7236,19 +7276,29 @@ def _skip_css_escape(s: str, i: int) -> int:
 
 
 def _split_css_declarations(body: str) -> list[str]:
-    """Split a CSS declaration list on `;` outside quoted strings, escapes, and parentheses."""
+    """Split a CSS declaration list on `;` outside quoted strings, escapes, and balanced delimiters."""
     clean = _strip_css_comments(body)
     items: list[str] = []
     start = 0
     i = 0
     n = len(clean)
     paren = 0
+    bracket = 0
+    brace = 0
+    search = _CSS_DECL_SPLIT_TOK_RE.search
     while i < n:
+        m = search(clean, i)
+        if m is None:
+            break
+        i = m.start()
         c = clean[i]
         if c == "\\":
             i = _skip_css_escape(clean, i)
         elif c in ("'", '"'):
             i = _css_string_end(clean, i)
+        elif c in ("u", "U"):
+            u_end = _css_unquoted_url_end(clean, i)
+            i = u_end if u_end is not None else i + 4
         elif c == "(":
             paren += 1
             i += 1
@@ -7256,7 +7306,21 @@ def _split_css_declarations(body: str) -> list[str]:
             if paren > 0:
                 paren -= 1
             i += 1
-        elif c == ";" and paren == 0:
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket > 0:
+                bracket -= 1
+            i += 1
+        elif c == "{":
+            brace += 1
+            i += 1
+        elif c == "}":
+            if brace > 0:
+                brace -= 1
+            i += 1
+        elif c == ";" and paren == 0 and bracket == 0 and brace == 0:
             items.append(clean[start:i])
             start = i + 1
             i += 1
@@ -7268,10 +7332,14 @@ def _split_css_declarations(body: str) -> list[str]:
 
 def _strip_top_level_important(value: str) -> tuple[str, bool]:
     """Strip trailing `!important` only when `!` is at top level (outside quotes,
-    escapes, and `(...)`)."""
+    escapes, CDO tokens, and balanced delimiters)."""
+    if "!" not in value:
+        return (value, False)
     i = 0
     n = len(value)
     paren = 0
+    bracket = 0
+    brace = 0
     last_bang = -1
     while i < n:
         c = value[i]
@@ -7279,6 +7347,11 @@ def _strip_top_level_important(value: str) -> tuple[str, bool]:
             i = _skip_css_escape(value, i)
         elif c in ("'", '"'):
             i = _css_string_end(value, i)
+        elif c in ("u", "U"):
+            u_end = _css_unquoted_url_end(value, i)
+            i = u_end if u_end is not None else i + 1
+        elif c == "<" and i + 4 <= n and value[i:i + 4] == "<!--":
+            i += 4
         elif c == "(":
             paren += 1
             i += 1
@@ -7286,7 +7359,21 @@ def _strip_top_level_important(value: str) -> tuple[str, bool]:
             if paren > 0:
                 paren -= 1
             i += 1
-        elif c == "!" and paren == 0:
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket > 0:
+                bracket -= 1
+            i += 1
+        elif c == "{":
+            brace += 1
+            i += 1
+        elif c == "}":
+            if brace > 0:
+                brace -= 1
+            i += 1
+        elif c == "!" and paren == 0 and bracket == 0 and brace == 0:
             last_bang = i
             i += 1
         else:
@@ -7406,24 +7493,172 @@ def _css_parse_string_at(s: str, pos: int) -> tuple[str, int] | None:
     return ("".join(out), n)
 
 
-def _css_unescape_prop_name(raw: str) -> str:
+def _css_unescape_ident_preserve_case(raw: str) -> str:
     s = _trim_svg_ws(raw)
     if "\\" not in s:
-        return s.lower()
+        return s
     parsed = _css_parse_ident_at(s, 0)
     if parsed is not None and parsed[1] == len(s):
-        return parsed[0].lower()
-    return s.lower()
+        return parsed[0]
+    return s
+
+
+def _css_unescape_prop_name(raw: str) -> str:
+    return _ascii_lower(_css_unescape_ident_preserve_case(raw))
+
+
+def _css_scan_unquoted_url(val: str, lparen_idx: int) -> int:
+    """Validate an unquoted `url(...)` token starting at `lparen_idx` (`'('`).
+    Returns the index past `')'` (or `len(val)` on EOF), `-1` if quoted `url('...')`
+    (so caller handles as normal parens), or `-2` if `<bad-url-token>`."""
+    n = len(val)
+    j = lparen_idx + 1
+    while j < n and val[j] in _SVG_WS:
+        j += 1
+    if j < n and val[j] in ("'", '"'):
+        return -1
+    while j < n and val[j] != ")" and val[j] not in _SVG_WS:
+        ch = val[j]
+        o = ord(ch)
+        if ch in ("'", '"', "(") or o <= 0x08 or o == 0x0B or (0x0E <= o <= 0x1F) or o == 0x7F:
+            return -2
+        if ch == "\\":
+            if j + 1 >= n or val[j + 1] in ("\n", "\r", "\x0c"):
+                return -2
+            j = _skip_css_escape(val, j)
+        else:
+            j += 1
+    while j < n and val[j] in _SVG_WS:
+        j += 1
+    if j < n and val[j] != ")":
+        return -2
+    return j + 1 if j < n else n
+
+
+def _css_custom_prop_value_valid(val: str) -> bool:
+    if _CSS_CUSTOM_VALID_SPECIAL_RE.search(val) is None:
+        return True
+    paren = 0
+    bracket = 0
+    brace = 0
+    i = 0
+    n = len(val)
+    search = _CSS_CUSTOM_VALID_SPECIAL_RE.search
+    while i < n:
+        m = search(val, i)
+        if m is None:
+            break
+        i = m.start()
+        c = val[i]
+        if c == "\\":
+            if i + 1 < n and val[i + 1] not in ("\n", "\r", "\x0c"):
+                prev_ok = i == 0 or (not _is_css_ident_char(val[i - 1]) and val[i - 1] not in ("\\", "#", "@"))
+                if prev_ok:
+                    pi = _css_parse_ident_at(val, i)
+                    if pi is not None and pi[1] < n and val[pi[1]] == "(" and _ascii_lower(pi[0]) == "url":
+                        u_end = _css_scan_unquoted_url(val, pi[1])
+                        if u_end == -2:
+                            return False
+                        if u_end >= 0:
+                            i = u_end
+                            continue
+            i = _skip_css_escape(val, i)
+        elif c in ("'", '"'):
+            q = c
+            j = i + 1
+            while j < n:
+                ch = val[j]
+                if ch == "\\":
+                    j = _skip_css_escape(val, j)
+                elif ch == q:
+                    j += 1
+                    break
+                elif ch in ("\n", "\r", "\x0c"):
+                    return False
+                else:
+                    j += 1
+            i = j
+        elif c == "<":
+            if i + 4 <= n and val[i:i + 4] == "<!--":
+                i += 4
+            else:
+                i += 1
+        elif (c == "u" or c == "U") and i + 4 <= n and val[i + 3] == "(" and _ascii_lower(val[i:i + 3]) == "url":
+            prev_ok = i == 0 or (not _is_css_ident_char(val[i - 1]) and val[i - 1] not in ("\\", "#", "@"))
+            if prev_ok:
+                u_end = _css_scan_unquoted_url(val, i + 3)
+                if u_end == -2:
+                    return False
+                if u_end >= 0:
+                    i = u_end
+                    continue
+            paren += 1
+            i += 4
+        elif (c in ("v", "V", "e", "E", "a", "A")) and m.end() > i + 1:
+            # `var(`, `env(`, `attr(` matched by regex — advance to `(` so paren count updates.
+            paren += 1
+            i = m.end()
+        elif c == "(":
+            paren += 1
+            i += 1
+        elif c == ")":
+            if paren == 0:
+                return False
+            paren -= 1
+            i += 1
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket == 0:
+                return False
+            bracket -= 1
+            i += 1
+        elif c == "{":
+            brace += 1
+            i += 1
+        elif c == "}":
+            if brace == 0:
+                return False
+            brace -= 1
+            i += 1
+        elif c in (";", "!") and paren == 0 and bracket == 0 and brace == 0:
+            return False
+        else:
+            i += 1
+    return paren == 0 and bracket == 0 and brace == 0
+
+
+def _css_is_valid_custom_prop_name(raw: str) -> str | None:
+    s = raw.strip(_CSS_TOK_SEP)
+    if len(s) <= 2:
+        return None
+    if "\\" not in s and _CSS_PLAIN_CUSTOM_NAME_RE.match(s) is not None:
+        return s
+    parsed = _css_parse_ident_at(s, 0)
+    if parsed is None or parsed[1] != len(s):
+        return None
+    ident = parsed[0]
+    if ident.startswith("--") and len(ident) > 2:
+        return ident
+    return None
 
 
 def _parse_css_declarations(body: str) -> list[tuple[str, str, bool]]:
-    """Parse `prop: value [!important]; ...`, keeping only presentation properties."""
+    """Parse `prop: value [!important]; ...`, keeping presentation, geometry, and custom properties."""
     out: list[tuple[str, str, bool]] = []
     for item in _split_css_declarations(body):
         colon = item.find(":")
         if colon < 0:
             continue
-        prop = _css_unescape_prop_name(item[:colon])
+        raw_prop = item[:colon]
+        custom_name = _css_is_valid_custom_prop_name(raw_prop)
+        if custom_name is not None:
+            value, important = _strip_top_level_important(item[colon + 1:].strip(" \t\n\r\f"))
+            if _css_validate_var_syntax(value):
+                out.append((custom_name, value, important))
+            continue
+        prop = _css_unescape_prop_name(raw_prop)
         value, important = _strip_top_level_important(_trim_svg_ws(item[colon + 1:]))
         if not value or (prop not in _CSS_PRESENTATION_PROPERTIES and prop not in _CSS_GEOMETRY_PROPERTIES):
             continue
@@ -7439,6 +7674,8 @@ def _strip_presentation_from_style(style: str) -> str:
             continue
         colon = s.find(":")
         if colon < 0:
+            continue
+        if _css_is_valid_custom_prop_name(s[:colon]) is not None:
             continue
         prop = _css_unescape_prop_name(s[:colon])
         if prop in _CSS_PRESENTATION_PROPERTIES or prop in _CSS_GEOMETRY_PROPERTIES:
@@ -8554,12 +8791,20 @@ def _find_css_block_end(s: str, open_idx: int) -> tuple[int, int]:
     bracket = 0
     i = open_idx + 1
     n = len(s)
+    search = _CSS_BLOCK_TOK_RE.search
     while i < n:
+        m = search(s, i)
+        if m is None:
+            break
+        i = m.start()
         c = s[i]
         if c == "\\":
             i = _skip_css_escape(s, i)
         elif c in ("'", '"'):
             i = _css_string_end(s, i)
+        elif c in ("u", "U"):
+            u_end = _css_unquoted_url_end(s, i)
+            i = u_end if u_end is not None else i + 4
         elif c == "(":
             paren += 1
             i += 1
@@ -8585,31 +8830,6 @@ def _find_css_block_end(s: str, open_idx: int) -> tuple[int, int]:
         else:
             i += 1
     return (n, n)
-
-
-def _css_unquoted_url_end(s: str, i: int) -> int | None:
-    """If `s[i:]` starts an unquoted CSS `url(...)` token (not preceded by an
-    ident char and not immediately followed by a quote), consume through the
-    first unescaped `)` (or EOF) per CSS Syntax 3 `<url-token>`/`<bad-url-token>`."""
-    n = len(s)
-    if i + 4 > n or s[i:i + 4].lower() != "url(":
-        return None
-    if i > 0 and (_is_css_ident_char(s[i - 1]) or s[i - 1] == "\\"):
-        return None
-    j = i + 4
-    while j < n and s[j] in _SVG_WS:
-        j += 1
-    if j < n and s[j] in ("'", '"'):
-        return None
-    while j < n:
-        c = s[j]
-        if c == "\\":
-            j = _skip_css_escape(s, j)
-        elif c == ")":
-            return j + 1
-        else:
-            j += 1
-    return n
 
 
 def _skip_css_at_rule(s: str) -> tuple[str, bool]:
@@ -8658,6 +8878,683 @@ _CSS_BLOCK_AT_RULES_FORBIDDING_LATE_NS: frozenset[str] = frozenset({
     "page", "container", "scope", "starting-style", "property",
     "counter-style", "font-feature-values", "font-palette-values", "layer",
 })
+
+_CSS_VAR_MAX_BYTES = 65536
+
+
+_CSS_REL_LEN_UNITS: frozenset[str] = frozenset({
+    "em", "rem", "ex", "rex", "cap", "rcap", "ch", "rch", "ic", "ric", "lh", "rlh",
+    "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+})
+
+_CSS_PROPERTY_TYPES: frozenset[str] = frozenset({
+    "<length>", "<number>", "<percentage>", "<length-percentage>",
+    "<color>", "<image>", "<url>", "<integer>", "<angle>", "<time>",
+    "<resolution>", "<transform-list>", "<transform-function>", "<custom-ident>",
+})
+
+
+_CSS_WIDE_KW_ALL: frozenset[str] = frozenset({
+    "initial", "inherit", "unset", "revert", "revert-layer",
+})
+
+
+def _css_wide_keyword(val: str) -> str | None:
+    """If `val` is a single CSS-wide keyword identifier (including escapes like `\\69nherit`),
+    return its lowercased canonical name; otherwise `None`."""
+    if not val or len(val) > 128:
+        return None
+    s = val.strip(" \t\n\r\f")
+    if not s or len(s) > 128:
+        return None
+    if "\\" not in s:
+        if len(s) > 12 or not s.isascii():
+            return None
+        low = s.lower()
+        return low if low in _CSS_WIDE_KW_ALL else None
+    pi = _css_parse_ident_at(s, 0)
+    if pi is None or pi[1] != len(s):
+        return None
+    low = _ascii_lower(pi[0])
+    return low if low in _CSS_WIDE_KW_ALL else None
+
+
+def _css_has_relative_length_unit(s: str) -> bool:
+    """True when `s` contains any font- or viewport/container-relative length unit."""
+    n = len(s)
+    i = 0
+    while i < n:
+        c = s[i]
+        if "0" <= c <= "9" or (c == "." and i + 1 < n and "0" <= s[i + 1] <= "9"):
+            while i < n and ("0" <= s[i] <= "9" or s[i] == "."):
+                i += 1
+            if i < n and s[i] in ("e", "E"):
+                j = i + 1
+                if j < n and s[j] in ("+", "-"):
+                    j += 1
+                if j < n and "0" <= s[j] <= "9":
+                    i = j
+                    while i < n and "0" <= s[i] <= "9":
+                        i += 1
+            u_start = i
+            while i < n and (("a" <= s[i] <= "z") or ("A" <= s[i] <= "Z")):
+                i += 1
+            if i > u_start and _ascii_lower(s[u_start:i]) in _CSS_REL_LEN_UNITS:
+                return True
+        else:
+            i += 1
+    return False
+
+
+def _css_token_glue_char(c: str) -> bool:
+    o = ord(c)
+    return (
+        (48 <= o <= 57) or (65 <= o <= 90) or (97 <= o <= 122)
+        or c in ("_", "-", "#", ".", "+", "%") or o >= 0x80
+    )
+
+
+def _css_find_subst_open(s: str, start: int = 0, end: int | None = None) -> tuple[int, int, str] | None:
+    """Find next arbitrary substitution function (`var(`, `env(`, `attr(`, including CSS escapes
+    like `v\\61r(`) outside strings/escapes/unquoted `url(...)`.
+    Returns `(tok_start, lparen_idx, kind)` or `None`."""
+    n = len(s) if end is None else end
+    i = start
+    while i < n:
+        c = s[i]
+        if c in ("'", '"'):
+            i = _css_string_end(s, i)
+            continue
+        prev_ok = i == start or (not _is_css_ident_char(s[i - 1]) and s[i - 1] not in ("\\", "#", "@"))
+        if prev_ok:
+            # Fast path for plain ASCII `var(`, `env(`, `attr(`, `url(` without backslash escapes.
+            if (c == "v" or c == "V") and i + 4 <= n and s[i + 3] == "(" and _ascii_lower(s[i:i + 3]) == "var":
+                return (i, i + 3, "var")
+            if (c == "e" or c == "E") and i + 4 <= n and s[i + 3] == "(" and _ascii_lower(s[i:i + 3]) == "env":
+                return (i, i + 3, "env")
+            if (c == "a" or c == "A") and i + 5 <= n and s[i + 4] == "(" and _ascii_lower(s[i:i + 4]) == "attr":
+                return (i, i + 4, "attr")
+            if (c == "u" or c == "U") and i + 4 <= n and s[i + 3] == "(" and _ascii_lower(s[i:i + 3]) == "url":
+                j = i + 4
+                while j < n and s[j] in _SVG_WS:
+                    j += 1
+                if j < n and s[j] not in ("'", '"'):
+                    close_u = _find_css_matching_paren(s, i + 3)
+                    i = (close_u + 1) if (close_u >= 0 and close_u < n) else n
+                    continue
+                i += 4
+                continue
+            # Escaped identifier path (e.g. `v\61r(`, `\75rl(`).
+            if c == "\\" or _is_css_ident_start(c):
+                # Quick check: only parse if there is a `\` in the identifier prefix.
+                j = i
+                has_esc = False
+                while j < n:
+                    ch = s[j]
+                    if ch == "\\":
+                        has_esc = True
+                        j = _skip_css_escape(s, j)
+                    elif _is_css_ident_char(ch):
+                        j += 1
+                    else:
+                        break
+                if has_esc and j < n and s[j] == "(":
+                    pi = _css_parse_ident_at(s, i)
+                    if pi is not None and pi[1] == j:
+                        fn = _ascii_lower(pi[0])
+                        if fn in ("var", "env", "attr"):
+                            return (i, j, fn)
+                        if fn == "url":
+                            k = j + 1
+                            while k < n and s[k] in _SVG_WS:
+                                k += 1
+                            if k < n and s[k] not in ("'", '"'):
+                                close_u = _find_css_matching_paren(s, j)
+                                i = (close_u + 1) if (close_u >= 0 and close_u < n) else n
+                                continue
+                i = max(j, i + 1)
+                continue
+        if c == "\\":
+            i = _skip_css_escape(s, i)
+        else:
+            i += 1
+    return None
+
+
+def _css_has_var(s: str) -> bool:
+    if _CSS_MAYBE_SUBST_RE.search(s) is None:
+        return False
+    return _css_find_subst_open(s, 0) is not None
+
+
+def _css_split_var_args(inner: str) -> tuple[str, str | None]:
+    """Split `var(name [, fallback])` inner text on the first top-level comma."""
+    n = len(inner)
+    i = 0
+    paren = 0
+    bracket = 0
+    brace = 0
+    while i < n:
+        c = inner[i]
+        if c == "\\":
+            i = _skip_css_escape(inner, i)
+        elif c in ("'", '"'):
+            i = _css_string_end(inner, i)
+        elif c == "(":
+            paren += 1
+            i += 1
+        elif c == ")":
+            if paren > 0:
+                paren -= 1
+            i += 1
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket > 0:
+                bracket -= 1
+            i += 1
+        elif c == "{":
+            brace += 1
+            i += 1
+        elif c == "}":
+            if brace > 0:
+                brace -= 1
+            i += 1
+        elif c == "," and paren == 0 and bracket == 0 and brace == 0:
+            return (inner[:i], inner[i + 1:])
+        else:
+            i += 1
+    return (inner, None)
+
+
+def _css_find_top_level_comma(s: str, lo: int, hi: int) -> int:
+    """Return index of first top-level comma in `s[lo:hi]`, or `-1`."""
+    i = lo
+    paren = 0
+    bracket = 0
+    brace = 0
+    while i < hi:
+        c = s[i]
+        if c == "\\":
+            i = _skip_css_escape(s, i)
+        elif c in ("'", '"'):
+            i = _css_string_end(s, i)
+        elif c == "(":
+            paren += 1
+            i += 1
+        elif c == ")":
+            if paren > 0:
+                paren -= 1
+            i += 1
+        elif c == "[":
+            bracket += 1
+            i += 1
+        elif c == "]":
+            if bracket > 0:
+                bracket -= 1
+            i += 1
+        elif c == "{":
+            brace += 1
+            i += 1
+        elif c == "}":
+            if brace > 0:
+                brace -= 1
+            i += 1
+        elif c == "," and paren == 0 and bracket == 0 and brace == 0:
+            return i
+        else:
+            i += 1
+    return -1
+
+
+def _css_validate_var_syntax(s: str, check_valid: bool = True) -> bool:
+    """Single-pass O(n) iterative validator for CSS custom property values and
+    every nested `var(...)`/`env(...)`/`attr(...)` call (including top-level
+    `;`/`!` rejection inside fallbacks, bad strings, bad unquoted URLs, and
+    balanced delimiters)."""
+    if not s:
+        return True
+    if _CSS_CUSTOM_VALID_SPECIAL_RE.search(s) is None:
+        return True
+    # Context stack entries:
+    #   (kind, start_idx) where kind in:
+    #   "(" | "[" | "{" | "var_name" | "env_name" | "attr" | "fb"
+    ctx: list[tuple[str, int]] = []
+    i = 0
+    n = len(s)
+    search = _CSS_CUSTOM_VALID_SPECIAL_RE.search
+    while i < n:
+        c = s[i]
+        # Inside `var_name` / `env_name`, only commas/delimiters/escapes matter,
+        # and at top-level or inside `fb`, jump to next interesting character via regex
+        # EXCEPT when we need to detect `,` inside `var_name`/`env_name` or escaped idents.
+        top_kind = ctx[-1][0] if ctx else ""
+        if c == "," and top_kind in ("var_name", "env_name"):
+            name_start = ctx[-1][1]
+            raw_name = s[name_start:i]
+            if top_kind == "var_name":
+                if _css_is_valid_custom_prop_name(raw_name) is None:
+                    return False
+            else:
+                t = _trim_svg_ws(raw_name)
+                pi = _css_parse_ident_at(t, 0) if t else None
+                if pi is None or pi[1] != len(t):
+                    return False
+            ctx[-1] = ("fb", i + 1)
+            i += 1
+            continue
+        if c == "\\":
+            prev_ok = i == 0 or (not _is_css_ident_char(s[i - 1]) and s[i - 1] not in ("\\", "#", "@"))
+            if prev_ok and i + 1 < n and s[i + 1] not in ("\n", "\r", "\x0c"):
+                pi = _css_parse_ident_at(s, i)
+                if pi is not None and pi[1] < n and s[pi[1]] == "(":
+                    fn = _ascii_lower(pi[0])
+                    lp = pi[1]
+                    if fn == "url":
+                        u_end = _css_scan_unquoted_url(s, lp)
+                        if u_end == -2:
+                            return False
+                        if u_end >= 0:
+                            i = u_end
+                            continue
+                    elif fn in ("var", "env", "attr") and top_kind not in ("var_name", "env_name"):
+                        ctx.append((f"{fn}_name" if fn != "attr" else "attr", lp + 1))
+                        i = lp + 1
+                        continue
+            i = _skip_css_escape(s, i)
+            continue
+        if c in ("'", '"'):
+            q = c
+            j = i + 1
+            while j < n:
+                ch = s[j]
+                if ch == "\\":
+                    j = _skip_css_escape(s, j)
+                elif ch == q:
+                    j += 1
+                    break
+                elif ch in ("\n", "\r", "\x0c"):
+                    return False
+                else:
+                    j += 1
+            i = j
+            continue
+        if c == "<" and i + 4 <= n and s[i:i + 4] == "<!--":
+            i += 4
+            continue
+        if (c == "u" or c == "U") and i + 4 <= n and s[i + 3] == "(" and _ascii_lower(s[i:i + 3]) == "url":
+            prev_ok = i == 0 or (not _is_css_ident_char(s[i - 1]) and s[i - 1] not in ("\\", "#", "@"))
+            if prev_ok:
+                u_end = _css_scan_unquoted_url(s, i + 3)
+                if u_end == -2:
+                    return False
+                if u_end >= 0:
+                    i = u_end
+                    continue
+            ctx.append(("(", i + 3))
+            i += 4
+            continue
+        if top_kind not in ("var_name", "env_name"):
+            prev_ok = i == 0 or (not _is_css_ident_char(s[i - 1]) and s[i - 1] not in ("\\", "#", "@"))
+            if prev_ok:
+                if (c == "v" or c == "V") and i + 4 <= n and s[i + 3] == "(" and _ascii_lower(s[i:i + 3]) == "var":
+                    ctx.append(("var_name", i + 4))
+                    i += 4
+                    continue
+                if (c == "e" or c == "E") and i + 4 <= n and s[i + 3] == "(" and _ascii_lower(s[i:i + 3]) == "env":
+                    ctx.append(("env_name", i + 4))
+                    i += 4
+                    continue
+                if (c == "a" or c == "A") and i + 5 <= n and s[i + 4] == "(" and _ascii_lower(s[i:i + 4]) == "attr":
+                    ctx.append(("attr", i + 5))
+                    i += 5
+                    continue
+                # Escaped identifier starting with ASCII letter (e.g. `v\61r(`)
+                if _is_css_ident_start(c):
+                    j = i + 1
+                    has_esc = False
+                    while j < n:
+                        ch = s[j]
+                        if ch == "\\":
+                            has_esc = True
+                            j = _skip_css_escape(s, j)
+                        elif _is_css_ident_char(ch):
+                            j += 1
+                        else:
+                            break
+                    if has_esc and j < n and s[j] == "(":
+                        pi = _css_parse_ident_at(s, i)
+                        if pi is not None and pi[1] == j:
+                            fn = _ascii_lower(pi[0])
+                            if fn == "url":
+                                u_end = _css_scan_unquoted_url(s, j)
+                                if u_end == -2:
+                                    return False
+                                if u_end >= 0:
+                                    i = u_end
+                                    continue
+                            elif fn in ("var", "env", "attr"):
+                                ctx.append((f"{fn}_name" if fn != "attr" else "attr", j + 1))
+                                i = j + 1
+                                continue
+                    i = j
+                    continue
+        if c == "(":
+            ctx.append(("(", i))
+            i += 1
+        elif c == ")":
+            if not ctx or top_kind in ("[", "{"):
+                return False
+            _, st_idx = ctx.pop()
+            if top_kind == "var_name":
+                if _css_is_valid_custom_prop_name(s[st_idx:i]) is None:
+                    return False
+            elif top_kind == "env_name":
+                t = _trim_svg_ws(s[st_idx:i])
+                pi = _css_parse_ident_at(t, 0) if t else None
+                if pi is None or pi[1] != len(t):
+                    return False
+            elif top_kind == "attr":
+                if not _trim_svg_ws(s[st_idx:i]):
+                    return False
+            i += 1
+        elif c == "[":
+            ctx.append(("[", i))
+            i += 1
+        elif c == "]":
+            if not ctx or top_kind != "[":
+                return False
+            ctx.pop()
+            i += 1
+        elif c == "{":
+            ctx.append(("{", i))
+            i += 1
+        elif c == "}":
+            if not ctx or top_kind != "{":
+                return False
+            ctx.pop()
+            i += 1
+        elif c in (";", "!") and (not ctx or top_kind == "fb"):
+            return False
+        else:
+            if top_kind not in ("var_name", "env_name"):
+                m = search(s, i + 1)
+                if m is None:
+                    break
+                # Step back to start of ident if regex hit `\` inside an ident like `v\61r(`
+                nxt = m.start()
+                if s[nxt] == "\\" and nxt > i + 1 and _is_css_ident_char(s[nxt - 1]):
+                    while nxt > i + 1 and _is_css_ident_char(s[nxt - 1]):
+                        nxt -= 1
+                i = nxt
+            else:
+                i += 1
+    return not ctx
+
+
+def _css_is_valid_property_syntax(syntax: str) -> bool:
+    """Validate a `@property` `syntax` string per CSS Properties & Values API §2.2."""
+    syn = _trim_svg_ws(syntax)
+    if not syn:
+        return False
+    if syn == "*":
+        return True
+    for alt_raw in syn.split("|"):
+        alt = _trim_svg_ws(alt_raw)
+        if not alt:
+            return False
+        if alt[-1] in ("+", "#"):
+            base = alt[:-1]
+            if not base or base[-1] in ("+", "#") or base[-1] in _SVG_WS:
+                return False
+            if base == "<transform-list>":
+                return False
+        else:
+            base = alt
+        if base.startswith("<") and base.endswith(">"):
+            if base not in _CSS_PROPERTY_TYPES:
+                return False
+        else:
+            pi = _css_parse_ident_at(base, 0)
+            if pi is None or pi[1] != len(base):
+                return False
+            low = _ascii_lower(pi[0])
+            if low in ("initial", "inherit", "unset", "revert", "revert-layer", "default"):
+                return False
+    return True
+
+
+def _css_property_atom_matches(item: str, comp: str, initial: bool = False) -> bool:
+    s = _trim_svg_ws(item)
+    if not s:
+        return False
+    if _css_wide_keyword(s) is not None:
+        return False
+    low = _ascii_lower(s)
+    if comp == "<color>":
+        return _is_valid_color_value(s)
+    if comp == "<length>":
+        if initial and _css_has_relative_length_unit(s):
+            return False
+        if "%" in s:
+            return False
+        if not _is_css_calc(s):
+            parsed = _split_css_number_and_unit(s)
+            if parsed is None:
+                return False
+            if parsed[1] == "" and parsed[0] != 0.0:
+                return False
+        return _is_valid_css_geometry_length(s, False, False)
+    if comp == "<length-percentage>":
+        if initial and _css_has_relative_length_unit(s):
+            return False
+        if not _is_css_calc(s):
+            parsed = _split_css_number_and_unit(s)
+            if parsed is None:
+                return False
+            if parsed[1] == "" and parsed[0] != 0.0:
+                return False
+        return _is_valid_css_geometry_length(s, False, False)
+    if comp == "<percentage>":
+        return s.endswith("%") and _parse_svg_number_strict(s[:-1]) is not None
+    if comp == "<number>":
+        return _parse_svg_number_strict(s) is not None
+    if comp == "<integer>":
+        t = s[1:] if s[:1] in ("+", "-") else s
+        return bool(t) and all("0" <= ch <= "9" for ch in t)
+    if comp == "<angle>":
+        if not _is_css_calc(s):
+            parsed = _split_css_number_and_unit(s)
+            if parsed is None or parsed[1] == "":
+                return False
+        return _parse_css_angle_deg(s) is not None
+    if comp == "<string>":
+        return len(s) >= 2 and s[0] in ("'", '"') and _css_string_end(s, 0) == len(s)
+    if comp == "<url>":
+        return _ascii_lower(s[:4]) == "url(" and _find_css_matching_paren(s, 3) == len(s) - 1
+    if comp == "<transform-list>":
+        return low != "none" and _is_valid_css_transform(s)
+    if comp == "<transform-function>":
+        if low == "none" or not _is_valid_css_transform(s):
+            return False
+        open_p = s.find("(")
+        return open_p > 0 and _find_css_matching_paren(s, open_p) == len(s) - 1
+    if comp == "<custom-ident>":
+        pi = _css_parse_ident_at(s, 0)
+        return pi is not None and pi[1] == len(s) and low != "default"
+    return s == comp
+
+
+def _css_property_value_matches_syntax(val: str, syntax: str, initial: bool = False) -> bool:
+    syn = _trim_svg_ws(syntax)
+    if not syn:
+        return False
+    if syn == "*":
+        return True
+    s = _trim_svg_ws(val)
+    if not s:
+        return False
+    for alt_raw in syn.split("|"):
+        alt = _trim_svg_ws(alt_raw)
+        if not alt:
+            continue
+        if alt.endswith("+"):
+            base = alt[:-1]
+            parts = _split_svg_ws(s)
+            if parts and all(_css_property_atom_matches(p, base, initial) for p in parts):
+                return True
+        elif alt.endswith("#"):
+            base = alt[:-1]
+            parts = _split_css_selector_list(s)
+            if parts and all(_css_property_atom_matches(p, base, initial) for p in parts):
+                return True
+        elif _css_property_atom_matches(s, alt, initial):
+            return True
+    return False
+
+
+def _css_absolutize_registered_length(
+    val: str,
+    syntax: str,
+    my_font: float,
+    root_font: float,
+    root_vw: float,
+    root_vh: float,
+) -> str:
+    """Compute font-relative `<length>` values on a registered `@property` at its declarer."""
+    if "<length" not in syntax:
+        return val
+    s = _trim_svg_ws(val)
+    if not s or not _css_has_relative_length_unit(s) or "%" in s:
+        return val
+    if _css_property_atom_matches(s, "<length>", False):
+        px = _flatten_svg_length_px(s, math.nan, my_font, root_font, root_vw, root_vh)
+        if px is not None:
+            return f"{px!r}px"
+    return val
+
+
+def _parse_css_property_rule_body(prelude: str, body: str) -> tuple[str, str, bool, str | None] | None:
+    """Parse `@property <prelude> { <body> }` -> `(prop_name, syntax, inherits, initial_value)` or `None`."""
+    prop_name = _css_is_valid_custom_prop_name(prelude)
+    if prop_name is None:
+        return None
+    syntax: str | None = None
+    inherits: bool | None = None
+    initial_value: str | None = None
+    for item in _split_css_declarations(body):
+        colon = item.find(":")
+        if colon < 0:
+            continue
+        dname = _css_unescape_prop_name(item[:colon])
+        raw_dval = _trim_svg_ws(item[colon + 1:])
+        dval, imp = _strip_top_level_important(raw_dval)
+        if imp:
+            continue
+        if dname == "syntax":
+            if dval and dval[0] in ("'", '"'):
+                ps = _css_parse_string_at(dval, 0)
+                if ps is not None and ps[1] == len(dval):
+                    syntax = _trim_svg_ws(ps[0])
+        elif dname == "inherits":
+            dl = _ascii_lower(dval)
+            if dl == "true":
+                inherits = True
+            elif dl == "false":
+                inherits = False
+        elif dname == "initial-value":
+            if _css_custom_prop_value_valid(dval) and not _css_has_var(dval):
+                initial_value = dval
+    if syntax is None or not _css_is_valid_property_syntax(syntax) or inherits is None:
+        return None
+    if initial_value is not None and _css_wide_keyword(initial_value) is not None:
+        return None
+    if syntax != "*":
+        if initial_value is None or not _css_property_value_matches_syntax(initial_value, syntax, initial=True):
+            return None
+    return (prop_name, syntax, inherits, initial_value)
+
+
+def _css_substitute_vars(
+    raw: str,
+    lookup,
+    depth: int = 0,
+    budget: list[int] | None = None,
+) -> str | None:
+    """Substitute all `var(...)`/`env(...)`/`attr(...)` occurrences in `raw` via `lookup(name) -> str | None`."""
+    if depth > 64:
+        return None
+    if budget is None:
+        budget = [_CSS_VAR_MAX_BYTES]
+    out: list[str] = []
+    last_char = ""
+    after_var = False
+
+    def append_piece(piece: str, separate: bool) -> bool:
+        nonlocal last_char
+        if not piece:
+            return True
+        if separate and last_char and _css_token_glue_char(last_char) and _css_token_glue_char(piece[0]):
+            budget[0] -= 1
+            if budget[0] < 0:
+                return False
+            out.append(" ")
+        budget[0] -= len(piece)
+        if budget[0] < 0:
+            return False
+        out.append(piece)
+        last_char = piece[-1]
+        return True
+
+    pos = 0
+    n = len(raw)
+    while pos < n:
+        hit = _css_find_subst_open(raw, pos, n)
+        if hit is None:
+            if not append_piece(raw[pos:], after_var):
+                return None
+            break
+        v_idx, lparen, kind = hit
+        if v_idx > pos:
+            if not append_piece(raw[pos:v_idx], after_var):
+                return None
+        close_p = _find_css_matching_paren(raw, lparen)
+        if close_p < 0:
+            return None
+        inner = raw[lparen + 1:close_p]
+        if kind == "attr":
+            return None
+        if kind == "env":
+            _, fallback = _css_split_var_args(inner)
+            if fallback is None:
+                return None
+            sub = _css_substitute_vars(fallback, lookup, depth + 1, budget)
+            if sub is None:
+                return None
+            if not append_piece(sub, True):
+                return None
+        else:
+            raw_name, fallback = _css_split_var_args(inner)
+            cname = _css_is_valid_custom_prop_name(raw_name)
+            if cname is None:
+                return None
+            val = lookup(cname)
+            if val is None:
+                if fallback is None:
+                    return None
+                sub = _css_substitute_vars(fallback, lookup, depth + 1, budget)
+                if sub is None:
+                    return None
+                if not append_piece(sub, True):
+                    return None
+            else:
+                if not append_piece(val, True):
+                    return None
+        after_var = True
+        pos = close_p + 1
+    return "".join(out)
+
 
 _TRI_TRUE = 1
 _TRI_FALSE = 0
@@ -9261,49 +10158,6 @@ def _eval_css_media_query_list(text: str, root_vw: float, root_vh: float) -> boo
         if _css_media_eval_single_query(arm, root_vw, root_vh) == _TRI_TRUE:
             return True
     return False
-
-
-def _css_custom_prop_value_valid(val: str) -> bool:
-    paren = 0
-    bracket = 0
-    brace = 0
-    i = 0
-    n = len(val)
-    while i < n:
-        c = val[i]
-        if c == "\\":
-            i = _skip_css_escape(val, i)
-        elif c in ("'", '"'):
-            i = _css_string_end(val, i)
-        elif c == "(":
-            paren += 1
-            i += 1
-        elif c == ")":
-            if paren == 0:
-                return False
-            paren -= 1
-            i += 1
-        elif c == "[":
-            bracket += 1
-            i += 1
-        elif c == "]":
-            if bracket == 0:
-                return False
-            bracket -= 1
-            i += 1
-        elif c == "{":
-            brace += 1
-            i += 1
-        elif c == "}":
-            if brace == 0:
-                return False
-            brace -= 1
-            i += 1
-        elif c in (";", "!") and paren == 0 and bracket == 0 and brace == 0:
-            return False
-        else:
-            i += 1
-    return paren == 0 and bracket == 0 and brace == 0
 
 
 _CSS_SUPPORTS_UNIT_REQUIRED_LENGTH_PROPS: frozenset[str] = frozenset({
@@ -9922,6 +10776,7 @@ def _parse_css_block(
     layer_id: int,
     scope_chain: tuple,
     depth: int,
+    prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] | None = None,
 ) -> None:
     if depth > 32:
         return
@@ -9981,13 +10836,20 @@ def _parse_css_block(
                 if is_top_level and at_name in _CSS_BLOCK_AT_RULES_FORBIDDING_LATE_NS:
                     saw_valid_rule = True
                 inner_body = s[open_idx + 1:close_idx]
-                if at_name == "media":
+                if at_name == "property":
+                    if parent_arms is None and prop_defs_raw is not None:
+                        p_entry = _parse_css_property_rule_body(prelude, inner_body)
+                        if p_entry is not None:
+                            prop_defs_raw.append((p_entry[0], p_entry[1], p_entry[2], p_entry[3], layer_id, order_ref[0]))
+                            order_ref[0] += 1
+                elif at_name == "media":
                     if _eval_css_media_query_list(prelude, root_vw, root_vh):
                         _parse_css_block(
                             inner_body, rules, order_ref, layers, namespaces, root_vw, root_vh, style_parent_nid,
                             is_top_level=False, parent_arms=parent_arms, in_scope_ctx=in_scope_ctx,
                             allow_decls=(parent_arms is not None),
                             layer_id=layer_id, scope_chain=scope_chain, depth=depth + 1,
+                            prop_defs_raw=prop_defs_raw,
                         )
                 elif at_name == "supports":
                     if _eval_css_supports_condition(prelude, namespaces):
@@ -9996,6 +10858,7 @@ def _parse_css_block(
                             is_top_level=False, parent_arms=parent_arms, in_scope_ctx=in_scope_ctx,
                             allow_decls=(parent_arms is not None),
                             layer_id=layer_id, scope_chain=scope_chain, depth=depth + 1,
+                            prop_defs_raw=prop_defs_raw,
                         )
                 elif at_name == "layer":
                     tp = _trim_css_tok_sep(prelude)
@@ -10012,6 +10875,7 @@ def _parse_css_block(
                             is_top_level=False, parent_arms=parent_arms, in_scope_ctx=in_scope_ctx,
                             allow_decls=(parent_arms is not None),
                             layer_id=sub_layer, scope_chain=scope_chain, depth=depth + 1,
+                            prop_defs_raw=prop_defs_raw,
                         )
                 elif at_name == "scope":
                     sc_parent_arms = None if scope_chain else parent_arms
@@ -10023,24 +10887,30 @@ def _parse_css_block(
                             is_top_level=False, parent_arms=None, in_scope_ctx=True,
                             allow_decls=True,
                             layer_id=layer_id, scope_chain=scope_chain + (sc,), depth=depth + 1,
+                            prop_defs_raw=prop_defs_raw,
                         )
                 pos = next_pos
                 continue
 
         if in_decl_block:
             # Custom property declaration `--name: ...;` can contain `{...}` in value.
-            if s.startswith("--", pos):
+            if s.startswith("--", pos) or s[pos] == "\\":
                 pi = _css_parse_ident_at(s, pos)
-                if pi is not None:
+                if pi is not None and pi[0].startswith("--") and len(pi[0]) > 2:
                     j = pi[1]
-                    while j < n and s[j] in _SVG_WS:
+                    while j < n and s[j] in _CSS_TOK_SEP:
                         j += 1
                     if j < n and s[j] == ":":
                         i = j + 1
                         paren = 0
                         bracket = 0
                         brace = 0
+                        decl_end = n
                         while i < n:
+                            u_end = _css_unquoted_url_end(s, i)
+                            if u_end is not None:
+                                i = u_end
+                                continue
                             c = s[i]
                             if c == "\\":
                                 i = _skip_css_escape(s, i)
@@ -10068,10 +10938,12 @@ def _parse_css_block(
                                     brace -= 1
                                 i += 1
                             elif c == ";" and paren == 0 and bracket == 0 and brace == 0:
+                                decl_end = i
                                 i += 1
                                 break
                             else:
                                 i += 1
+                        pending_decls.extend(_parse_css_declarations(s[pos:decl_end]))
                         pos = i
                         continue
             # Scan until top-level `;` or `{` or EOF
@@ -10124,6 +10996,7 @@ def _parse_css_block(
                         is_top_level=False, parent_arms=nested_arms, in_scope_ctx=False,
                         allow_decls=True,
                         layer_id=layer_id, scope_chain=scope_chain, depth=depth + 1,
+                        prop_defs_raw=prop_defs_raw,
                     )
                 pos = next_pos
                 continue
@@ -10179,6 +11052,7 @@ def _parse_css_block(
                 is_top_level=False, parent_arms=parsed_arms, in_scope_ctx=False,
                 allow_decls=True,
                 layer_id=layer_id, scope_chain=scope_chain, depth=depth + 1,
+                prop_defs_raw=prop_defs_raw,
             )
         else:
             order_ref[0] += 1
@@ -10194,6 +11068,7 @@ def _parse_css_stylesheet(
     root_vw: float = 0.0,
     root_vh: float = 0.0,
     style_parent_nid: int | None = None,
+    prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] | None = None,
 ) -> tuple[list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]], int]:
     stripped = _strip_css_comments(text)
     rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]] = []
@@ -10203,7 +11078,7 @@ def _parse_css_stylesheet(
     _parse_css_block(
         stripped, rules, order_ref, layer_tree, namespaces, root_vw, root_vh, style_parent_nid,
         is_top_level=True, parent_arms=None, in_scope_ctx=False, allow_decls=False,
-        layer_id=0, scope_chain=(), depth=0,
+        layer_id=0, scope_chain=(), depth=0, prop_defs_raw=prop_defs_raw,
     )
     return rules, order_ref[0]
 
@@ -10672,43 +11547,309 @@ def _collect_css_style_sheets(
     return sheets
 
 
-def _prenormalize_css_rule_decl(prop: str, value: str) -> tuple[str, str, bool] | None:
+_CSS_USE_DATA_ATTR = "_css_use_id"
+_CSS_USE_ENV_ATTR = "_css_use_env"
+_CSS_USE_VARS_ATTR = "_css_use_vars"
+
+
+def _css_validate_std_prop(prop: str, value: str, parent_geom: dict[str, str]) -> tuple[str, str] | None:
+    if prop in _CSS_GEOMETRY_PROPERTIES:
+        norm = _resolve_css_geometry_value(prop, value, parent_geom)
+        return (prop, norm) if norm is not None else None
+    if prop == "transform":
+        return (prop, value) if _is_valid_css_transform(value) else None
+    if prop == "transform-origin":
+        return (prop, value) if _is_valid_css_transform_origin(value) else None
+    if prop == "transform-box":
+        return (prop, _trim_svg_ws(value).lower()) if _is_valid_css_transform_box(value) else None
+    if prop == "translate":
+        return (prop, value) if _is_valid_css_translate(value) else None
+    if prop == "rotate":
+        return (prop, value) if _is_valid_css_rotate(value) else None
+    if prop == "scale":
+        return (prop, value) if _is_valid_css_scale(value) else None
+    if prop == "text-decoration-line":
+        norm = _normalize_css_presentation_value(prop, value, allow_css_wide=True, is_css=True)
+        return ("text-decoration", norm) if norm is not None else None
+    norm = _normalize_css_presentation_value(prop, value, allow_css_wide=True, is_css=True)
+    return (prop, norm) if norm is not None else None
+
+
+def _css_iacvt_value(prop: str) -> str:
+    if prop in _CSS_GEOMETRY_PROPERTIES:
+        return _css_geometry_initial(prop)
+    if prop in ("transform", "translate", "rotate", "scale"):
+        return "none"
+    if prop == "transform-origin":
+        return "0 0"
+    if prop == "transform-box":
+        return "view-box"
+    return "unset"
+
+
+def _css_env_get_computed(env, k: str, non_inheriting: frozenset[str], prop_initials: dict[str, str]) -> str | None:
+    cur = env
+    while cur is not None:
+        own = cur[1]
+        if k in own:
+            return own[k]
+        if k in non_inheriting:
+            return prop_initials.get(k)
+        cur = cur[0]
+    return prop_initials.get(k)
+
+
+def _css_env_inherited_or_initial(parent_env, k: str, non_inheriting: frozenset[str], prop_initials: dict[str, str]) -> str | None:
+    if k in non_inheriting or parent_env is None:
+        return prop_initials.get(k)
+    return _css_env_get_computed(parent_env, k, non_inheriting, prop_initials)
+
+
+def _css_push_custom_env(parent_custom, own_resolved: dict[str, str | None] | None, non_inheriting: frozenset[str]):
+    if own_resolved is None:
+        return parent_custom
+    p_depth = parent_custom[2] if parent_custom is not None else -1
+    if p_depth >= 31:
+        flat: dict[str, str | None] = {}
+        chain = []
+        cur = parent_custom
+        while cur is not None:
+            chain.append(cur[1])
+            cur = cur[0]
+        for layer_d in reversed(chain):
+            for ck, cv in layer_d.items():
+                if ck not in non_inheriting:
+                    flat[ck] = cv
+        flat.update(own_resolved)
+        return (None, flat, 0)
+    return (parent_custom, own_resolved, p_depth + 1)
+
+
+def _css_eval_custom_props(
+    names: list[str],
+    raw_vals: list[str],
+    parent_custom,
+    prop_defs: dict[str, tuple[str, bool, str | None]],
+    prop_initials: dict[str, str],
+    non_inheriting: frozenset[str],
+) -> dict[str, str | None]:
+    """Compute an element's own custom properties iteratively via demand-driven Tarjan SCC."""
+    v_count = len(names)
+    idx_of = {nm: idx for idx, nm in enumerate(names)}
+    wide_kws: list[str | None] = [_css_wide_keyword(rv) for rv in raw_vals]
+    has_subst: list[bool] = [
+        (wide_kws[u] is None and _css_has_var(raw_vals[u])) for u in range(v_count)
+    ]
+    own_resolved: dict[str, str | None] = {}
+
+    def lookup_dep(k: str) -> str | None:
+        if k in own_resolved:
+            return own_resolved[k]
+        return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
+
+    def eval_acyclic_node(u: int) -> None:
+        cname = names[u]
+        raw_v = raw_vals[u]
+        wk = wide_kws[u]
+        pdef = prop_defs.get(cname)
+        out_v: str | None
+        if wk == "initial":
+            out_v = pdef[2] if pdef is not None else None
+        elif wk == "inherit":
+            out_v = _css_env_get_computed(parent_custom, cname, non_inheriting, prop_initials)
+        elif wk in ("unset", "revert", "revert-layer"):
+            out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
+        elif has_subst[u]:
+            sub = _css_substitute_vars(raw_v, lookup_dep)
+            if sub is None:
+                if pdef is not None and pdef[0] != "*":
+                    out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
+                else:
+                    out_v = None
+            elif pdef is not None and not _css_property_value_matches_syntax(sub, pdef[0]):
+                out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
+            else:
+                out_v = sub
+        else:
+            if pdef is not None and not _css_property_value_matches_syntax(raw_v, pdef[0]):
+                out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
+            else:
+                out_v = raw_v
+        own_resolved[cname] = out_v
+
+    index_arr = [-1] * v_count
+    lowlink = [0] * v_count
+    on_stack = [False] * v_count
+    self_loop = [False] * v_count
+    t_stack: list[int] = []
+    next_index = 0
+
+    for start_u in range(v_count):
+        if index_arr[start_u] != -1:
+            continue
+        index_arr[start_u] = next_index
+        lowlink[start_u] = next_index
+        next_index += 1
+        t_stack.append(start_u)
+        on_stack[start_u] = True
+        init_spans = [(0, len(raw_vals[start_u]), 0)] if has_subst[start_u] else []
+        call_st: list = [[start_u, init_spans, None]]
+        while call_st:
+            frame = call_st[-1]
+            u = frame[0]
+            spans = frame[1]
+            waiting = frame[2]
+            if waiting is not None:
+                frame[2] = None
+                w, fb_lo, fb_hi, fb_depth = waiting
+                if lowlink[w] < lowlink[u]:
+                    lowlink[u] = lowlink[w]
+                if fb_lo >= 0 and fb_depth <= 64 and (on_stack[w] or own_resolved.get(names[w]) is None):
+                    spans.append((fb_lo, fb_hi, fb_depth))
+            pushed_child = False
+            rv = raw_vals[u]
+            while spans and not pushed_child:
+                lo, hi, cur_depth = spans.pop()
+                hit = _css_find_subst_open(rv, lo, hi)
+                if hit is None:
+                    continue
+                _, lparen, kind = hit
+                close_p = _find_css_matching_paren(rv, lparen)
+                if close_p < 0 or close_p >= hi:
+                    continue
+                if close_p + 1 < hi:
+                    spans.append((close_p + 1, hi, cur_depth))
+                inner_lo = lparen + 1
+                if kind == "var":
+                    comma = _css_find_top_level_comma(rv, inner_lo, close_p)
+                    raw_name = rv[inner_lo:comma] if comma >= 0 else rv[inner_lo:close_p]
+                    fb_lo = comma + 1 if comma >= 0 else -1
+                    fb_hi = close_p if comma >= 0 else -1
+                    dep = _css_is_valid_custom_prop_name(raw_name)
+                    if dep is None:
+                        continue
+                    w = idx_of.get(dep)
+                    if w is not None:
+                        if w == u:
+                            self_loop[u] = True
+                            if fb_lo >= 0 and cur_depth < 64:
+                                spans.append((fb_lo, fb_hi, cur_depth + 1))
+                        elif index_arr[w] == -1:
+                            index_arr[w] = next_index
+                            lowlink[w] = next_index
+                            next_index += 1
+                            t_stack.append(w)
+                            on_stack[w] = True
+                            frame[2] = (w, fb_lo, fb_hi, cur_depth + 1)
+                            w_spans = [(0, len(raw_vals[w]), 0)] if has_subst[w] else []
+                            call_st.append([w, w_spans, None])
+                            pushed_child = True
+                        elif on_stack[w]:
+                            if index_arr[w] < lowlink[u]:
+                                lowlink[u] = index_arr[w]
+                            if fb_lo >= 0 and cur_depth < 64:
+                                spans.append((fb_lo, fb_hi, cur_depth + 1))
+                        else:
+                            if fb_lo >= 0 and cur_depth < 64 and own_resolved.get(names[w]) is None:
+                                spans.append((fb_lo, fb_hi, cur_depth + 1))
+                    else:
+                        if fb_lo >= 0 and cur_depth < 64 and _css_env_inherited_or_initial(parent_custom, dep, non_inheriting, prop_initials) is None:
+                            spans.append((fb_lo, fb_hi, cur_depth + 1))
+                elif kind == "env":
+                    comma = _css_find_top_level_comma(rv, inner_lo, close_p)
+                    if comma >= 0 and cur_depth < 64:
+                        spans.append((comma + 1, close_p, cur_depth + 1))
+            if not pushed_child:
+                call_st.pop()
+                if lowlink[u] == index_arr[u]:
+                    comp: list[int] = []
+                    while True:
+                        w = t_stack.pop()
+                        on_stack[w] = False
+                        comp.append(w)
+                        if w == u:
+                            break
+                    if len(comp) > 1 or self_loop[u]:
+                        for cu in comp:
+                            cname = names[cu]
+                            pdef = prop_defs.get(cname)
+                            if pdef is not None and pdef[0] != "*":
+                                own_resolved[cname] = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
+                            else:
+                                own_resolved[cname] = None
+                    else:
+                        eval_acyclic_node(u)
+    return own_resolved
+
+
+def _css_write_prop_attr(node: ET.Element, tag: str, is_root_node: bool, prop: str, val: str) -> None:
+    if prop == "transform":
+        node.attrib[_CSS_TRANSFORM_ATTR] = val
+    elif prop == "transform-origin":
+        node.attrib[_CSS_TRANSFORM_ORIGIN_ATTR] = val
+    elif prop == "transform-box":
+        node.attrib[_CSS_TRANSFORM_BOX_ATTR] = val
+    elif prop == "translate":
+        node.attrib[_CSS_TRANSLATE_ATTR] = val
+    elif prop == "rotate":
+        node.attrib[_CSS_ROTATE_ATTR] = val
+    elif prop == "scale":
+        node.attrib[_CSS_SCALE_ATTR] = val
+    elif prop in _CSS_GEOMETRY_PROPERTIES:
+        if _css_geometry_applies(tag, prop, is_root_node):
+            node.attrib[prop] = val
+    else:
+        node.attrib[prop] = val
+
+
+def _prenormalize_css_rule_decl(prop: str, value: str) -> tuple[str, str, bool, bool, bool] | None:
     """Validate and normalize one stylesheet declaration once per rule.
-    Returns `(dest_prop, norm_value, needs_parent_geom)` or `None` if invalid."""
+    Returns `(dest_prop, norm_value, needs_parent_geom, is_custom, is_var)` or `None` if invalid."""
+    if prop.startswith("--"):
+        return (prop, value, False, True, False)
+    if _css_has_var(value):
+        if not _css_validate_var_syntax(value):
+            return None
+        dest = "text-decoration" if prop == "text-decoration-line" else prop
+        return (dest, value, False, False, True)
     vlow = _ascii_lower(_trim_svg_ws(value))
     if vlow == "revert-layer":
         dest = "text-decoration" if prop == "text-decoration-line" else prop
-        return (dest, "revert-layer", False)
+        return (dest, "revert-layer", False, False, False)
     if prop in _CSS_GEOMETRY_PROPERTIES:
         if vlow == "inherit":
-            return (prop, value, True)
+            return (prop, value, True, False, False)
         norm = _resolve_css_geometry_value(prop, value, None)
-        return (prop, norm, False) if norm is not None else None
+        return (prop, norm, False, False, False) if norm is not None else None
     if prop == "transform":
-        return (prop, value, False) if _is_valid_css_transform(value) else None
+        return (prop, value, False, False, False) if _is_valid_css_transform(value) else None
     if prop == "transform-origin":
-        return (prop, value, False) if _is_valid_css_transform_origin(value) else None
+        return (prop, value, False, False, False) if _is_valid_css_transform_origin(value) else None
     if prop == "transform-box":
-        return (prop, _trim_svg_ws(value).lower(), False) if _is_valid_css_transform_box(value) else None
+        return (prop, _trim_svg_ws(value).lower(), False, False, False) if _is_valid_css_transform_box(value) else None
     if prop == "translate":
-        return (prop, value, False) if _is_valid_css_translate(value) else None
+        return (prop, value, False, False, False) if _is_valid_css_translate(value) else None
     if prop == "rotate":
-        return (prop, value, False) if _is_valid_css_rotate(value) else None
+        return (prop, value, False, False, False) if _is_valid_css_rotate(value) else None
     if prop == "scale":
-        return (prop, value, False) if _is_valid_css_scale(value) else None
+        return (prop, value, False, False, False) if _is_valid_css_scale(value) else None
     if prop == "text-decoration-line":
         norm = _normalize_css_presentation_value(prop, value, allow_css_wide=True, is_css=True)
-        return ("text-decoration", norm, False) if norm is not None else None
+        return ("text-decoration", norm, False, False, False) if norm is not None else None
     norm = _normalize_css_presentation_value(prop, value, allow_css_wide=True, is_css=True)
-    return (prop, norm, False) if norm is not None else None
+    return (prop, norm, False, False, False) if norm is not None else None
 
 
-def _apply_css_only(root: ET.Element) -> None:
+def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | None:
     """Apply `<style>` rules and inline `style` attributes iteratively,
-    matching Rust `apply_css_only` and Swift `applyCssOnly` (Row 619)."""
+    matching Rust `apply_css_only` and Swift `applyCssOnly` (Row 619).
+    When `record_use_vars` is True and the document contains `<use>` elements
+    plus custom properties/`var()`, returns a context for re-resolving opened
+    `<use>` subtrees after `_open_uses` (Row 777)."""
     root_vp_ref: list[float] = list(_root_viewport_size(root.attrib, 16.0))
     layers = _CssLayerTree()
     rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]] = []
+    prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] = []
     order = 0
     for sheet, style_parent_nid in _collect_css_style_sheets(root, root_vp_ref[0], root_vp_ref[1]):
         if _trim_svg_ws(sheet):
@@ -10716,10 +11857,20 @@ def _apply_css_only(root: ET.Element) -> None:
                 sheet, order, layers=layers,
                 root_vw=root_vp_ref[0], root_vh=root_vp_ref[1],
                 style_parent_nid=style_parent_nid,
+                prop_defs_raw=prop_defs_raw,
             )
             rules.extend(sheet_rules)
     layer_ranks = layers.compute_ranks()
     max_layer_rank = layer_ranks[0] if layer_ranks else 0
+    prop_defs: dict[str, tuple[str, bool, str | None]] = {}
+    if prop_defs_raw:
+        prop_best: dict[str, tuple[int, int]] = {}
+        for pname, syntax, inherits, initial_val, lid, p_order in prop_defs_raw:
+            pkey = (layer_ranks[lid], p_order)
+            prev_k = prop_best.get(pname)
+            if prev_k is None or pkey > prev_k:
+                prop_best[pname] = pkey
+                prop_defs[pname] = (syntax, inherits, initial_val)
     any_doc_revert_layer = False
 
     # Pre-normalize stylesheet declarations once per rule and bucket rules by
@@ -10729,13 +11880,17 @@ def _apply_css_only(root: ET.Element) -> None:
     has_active_rules = False
     for steps, weight, decls, r_order, lid, scope_chain in rules:
         l_rank = layer_ranks[lid]
-        pre_decls: list[tuple[str, str, int, int, int, bool]] = []
+        pre_decls: list[tuple[str, str, int, int, int, bool, bool, bool]] = []
         for idx, (prop, val, important) in enumerate(decls):
             pn = _prenormalize_css_rule_decl(prop, val)
             if pn is None:
                 continue
-            dest, norm, needs_pg = pn
-            if norm == "revert-layer":
+            dest, norm, needs_pg, is_custom, is_var = pn
+            if (
+                (not is_custom and not is_var and norm == "revert-layer")
+                or (is_custom and _css_wide_keyword(norm) == "revert-layer")
+                or (is_var and ("revert-layer" in _ascii_lower(norm) or "\\" in norm))
+            ):
                 any_doc_revert_layer = True
             if important:
                 tier = 3
@@ -10743,7 +11898,7 @@ def _apply_css_only(root: ET.Element) -> None:
             else:
                 tier = 1
                 l_key = l_rank
-            pre_decls.append((dest, norm, tier, l_key, idx, needs_pg))
+            pre_decls.append((dest, norm, tier, l_key, idx, needs_pg, is_custom, is_var))
         if not pre_decls:
             continue
         has_active_rules = True
@@ -10754,14 +11909,33 @@ def _apply_css_only(root: ET.Element) -> None:
         else:
             universal_rules.append(entry)
 
+    # Precompute @property lookup tables once per stylesheet (O(1) per element).
+    prop_initials: dict[str, str] = {pk: pdef[2] for pk, pdef in prop_defs.items() if pdef[2] is not None}
+    non_inheriting: frozenset[str] = frozenset(pk for pk, pdef in prop_defs.items() if not pdef[1])
+
+    has_use = False
+    if record_use_vars:
+        scan_st: list[ET.Element] = [root]
+        while scan_st:
+            sn = scan_st.pop()
+            if _strip_ns(sn.tag) == "use":
+                has_use = True
+                break
+            scan_st.extend(sn)
+
+    use_records: list[tuple[list[str], list[str], list[tuple[str, str]]]] = []
+    use_envs: list[tuple] = []
+    use_env_nodes: list[ET.Element] = []
+
     # Iterative DFS maintaining ancestor list `above` (outermost first),
-    # computed geometry properties `geom_stack`, and `font_stack` so
+    # computed geometry properties `geom_stack`, `font_stack`, and `custom_stack` so
     # arbitrarily deep SVG trees never overflow Python's recursion limit.
     dom = _build_css_dom(root) if has_active_rules else []
     css_cache: dict = {}
     dom_cursor = [0]
     geom_stack: list[dict[str, str]] = []
     font_stack: list[float] = []
+    custom_stack: list = []
     root_font_ref: list[float] = [16.0]
     # Stack entries: (node, entering)
     stack: list[tuple[ET.Element, bool]] = [(root, True)]
@@ -10770,37 +11944,67 @@ def _apply_css_only(root: ET.Element) -> None:
         if not entering:
             geom_stack.pop()
             font_stack.pop()
+            custom_stack.pop()
             continue
+        node.attrib.pop(_CSS_USE_DATA_ATTR, None)
+        node.attrib.pop(_CSS_USE_ENV_ATTR, None)
+        node.attrib.pop(_CSS_USE_VARS_ATTR, None)
         tag = _strip_ns(node.tag)
         nid = dom_cursor[0]
         if dom:
             dom_cursor[0] += 1
         parent_geom = geom_stack[-1] if geom_stack else {}
         parent_font = font_stack[-1] if font_stack else 16.0
+        parent_custom = custom_stack[-1] if custom_stack else None
         raw_style = node.attrib.get("style")
-        elem_rl = any_doc_revert_layer or (raw_style is not None and "revert-layer" in _ascii_lower(raw_style))
+        elem_rl = any_doc_revert_layer or (
+            raw_style is not None and ("revert-layer" in _ascii_lower(raw_style) or "\\" in raw_style)
+        )
         winners: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
-        candidates: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]] = {}
+        custom_raw: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
+        pending_vars: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
+        candidates: dict[str, list[tuple[tuple[int, int, int, int, int, int], str, bool]]] = {}
+        custom_cands: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]] = {}
 
-        def record(prop: str, key: tuple[int, int, int, int, int, int], norm: str) -> None:
+        def record_std(dest: str, key: tuple[int, int, int, int, int, int], val: str, is_var: bool) -> None:
             if elem_rl:
-                candidates.setdefault(prop, []).append((key, norm))
-            else:
-                prev = winners.get(prop)
-                if prev is None or key > prev[0]:
-                    winners[prop] = (key, norm)
+                candidates.setdefault(dest, []).append((key, val, is_var))
+                return
+            prev_w = winners.get(dest)
+            prev_v = pending_vars.get(dest)
+            best = prev_w[0] if prev_w is not None else None
+            if prev_v is not None and (best is None or prev_v[0] > best):
+                best = prev_v[0]
+            if best is None or key > best:
+                if is_var:
+                    winners.pop(dest, None)
+                    pending_vars[dest] = (key, val)
+                else:
+                    pending_vars.pop(dest, None)
+                    winners[dest] = (key, val)
+
+        def record_custom(prop: str, key: tuple[int, int, int, int, int, int], val: str) -> None:
+            if elem_rl:
+                custom_cands.setdefault(prop, []).append((key, val))
+                return
+            prev_c = custom_raw.get(prop)
+            if prev_c is None or key > prev_c[0]:
+                custom_raw[prop] = (key, val)
 
         def offer(prop: str, key: tuple[int, int, int, int, int, int], value: str) -> None:
             pn = _prenormalize_css_rule_decl(prop, value)
             if pn is None:
                 return
-            dest, norm, needs_pg = pn
+            dest, norm, needs_pg, is_custom, is_var = pn
+            if is_custom:
+                record_custom(dest, key, norm)
+                return
             if needs_pg:
                 norm2 = _resolve_css_geometry_value(dest, norm, parent_geom)
                 if norm2 is None:
                     return
                 norm = norm2
-            record(dest, key, norm)
+            record_std(dest, key, norm, is_var)
 
         if has_active_rules:
             tag_bucket = rules_by_tag.get(tag)
@@ -10816,18 +12020,14 @@ def _apply_css_only(root: ET.Element) -> None:
                         if not _css_selects_dom(steps, dom, nid, None, css_cache):
                             continue
                         neg_prox = 0
-                    for dest, norm, tier, l_key, idx, needs_pg in pre_decls:
+                    for dest, norm, tier, l_key, idx, needs_pg, is_custom, is_var in pre_decls:
                         key = (tier, l_key, weight, neg_prox, r_order, idx)
-                        if elem_rl:
+                        if is_custom:
+                            record_custom(dest, key, norm)
+                        else:
                             val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
                             if val_use is not None:
-                                candidates.setdefault(dest, []).append((key, val_use))
-                        else:
-                            prev = winners.get(dest)
-                            if prev is None or key > prev[0]:
-                                val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
-                                if val_use is not None:
-                                    winners[dest] = (key, val_use)
+                                record_std(dest, key, val_use, is_var)
 
         if raw_style is not None:
             if _strip_ns(node.tag) == "text" and not _is_our_text_style(raw_style):
@@ -10843,8 +12043,8 @@ def _apply_css_only(root: ET.Element) -> None:
             else:
                 node.attrib.pop("style", None)
 
-        if elem_rl:
-            for prop, cands in candidates.items():
+        if elem_rl and custom_cands:
+            for prop, cands in custom_cands.items():
                 cands.sort(key=lambda item: item[0], reverse=True)
                 skip_tier4 = False
                 skip_tier3_all = False
@@ -10860,7 +12060,7 @@ def _apply_css_only(root: ET.Element) -> None:
                         continue
                     if tier == 1 and max_tier1_rank is not None and l_key >= max_tier1_rank:
                         continue
-                    if v == "revert-layer":
+                    if _css_wide_keyword(v) == "revert-layer":
                         if tier == 4:
                             skip_tier4 = True
                             skip_tier2 = True
@@ -10876,11 +12076,127 @@ def _apply_css_only(root: ET.Element) -> None:
                             if max_tier1_rank is None or l_key < max_tier1_rank:
                                 max_tier1_rank = l_key
                         continue
-                    winners[prop] = (k, v)
+                    custom_raw[prop] = (k, v)
                     break
 
-        # Compute this element's font-size so font-relative geometry lengths
-        # inherited by children resolve against the parent's font-size (Chrome 159).
+        saved_pending: list[tuple[str, str]] = (
+            [(dest, raw_v) for dest, (_, raw_v) in pending_vars.items()]
+            if has_use and pending_vars else []
+        )
+
+        # Compute this element's custom properties iteratively via demand-driven Tarjan SCC:
+        # no recursion across custom properties, unused fallbacks do not create false cycles,
+        # and every participant in an active cycle is marked invalid (or inherited/initial for @property).
+        own_resolved: dict[str, str | None] | None = None
+        c_names: list[str] = []
+        c_raw_vals: list[str] = []
+        if custom_raw:
+            c_names = list(custom_raw.keys())
+            c_raw_vals = [custom_raw[nm][1] for nm in c_names]
+            own_resolved = _css_eval_custom_props(
+                c_names, c_raw_vals, parent_custom, prop_defs, prop_initials, non_inheriting
+            )
+
+        def my_custom_get(k: str) -> str | None:
+            if own_resolved is not None and k in own_resolved:
+                return own_resolved[k]
+            return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
+
+        def resolve_std_cands(prop: str, cands: list[tuple[tuple[int, int, int, int, int, int], str, bool]]) -> None:
+            cands.sort(key=lambda item: item[0], reverse=True)
+            skip_tier4 = False
+            skip_tier3_all = False
+            skip_tier2 = False
+            max_tier1_rank: int | None = None
+            for k, v, is_var in cands:
+                tier, l_key = k[0], k[1]
+                if tier == 4 and skip_tier4:
+                    continue
+                if tier == 3 and skip_tier3_all:
+                    continue
+                if tier == 2 and skip_tier2:
+                    continue
+                if tier == 1 and max_tier1_rank is not None and l_key >= max_tier1_rank:
+                    continue
+                if is_var:
+                    sub = _css_substitute_vars(v, my_custom_get)
+                    if sub is not None and _css_wide_keyword(sub) == "revert-layer":
+                        if tier == 4:
+                            skip_tier4 = True
+                            skip_tier2 = True
+                        elif tier == 3:
+                            l_rank = max_layer_rank - l_key
+                            skip_tier3_all = True
+                            skip_tier2 = True
+                            if max_tier1_rank is None or l_rank < max_tier1_rank:
+                                max_tier1_rank = l_rank
+                        elif tier == 2:
+                            skip_tier2 = True
+                        else:
+                            if max_tier1_rank is None or l_key < max_tier1_rank:
+                                max_tier1_rank = l_key
+                        continue
+                    if has_use:
+                        saved_pending.append((prop, v))
+                    if sub is None:
+                        winners[prop] = (k, _css_iacvt_value(prop))
+                    else:
+                        res = _css_validate_std_prop(prop, sub, parent_geom)
+                        if res is None:
+                            winners[prop] = (k, _css_iacvt_value(prop))
+                        else:
+                            winners[res[0]] = (k, res[1])
+                    break
+                if v == "revert-layer":
+                    if tier == 4:
+                        skip_tier4 = True
+                        skip_tier2 = True
+                    elif tier == 3:
+                        l_rank = max_layer_rank - l_key
+                        skip_tier3_all = True
+                        skip_tier2 = True
+                        if max_tier1_rank is None or l_rank < max_tier1_rank:
+                            max_tier1_rank = l_rank
+                    elif tier == 2:
+                        skip_tier2 = True
+                    else:
+                        if max_tier1_rank is None or l_key < max_tier1_rank:
+                            max_tier1_rank = l_key
+                    continue
+                winners[prop] = (k, v)
+                break
+
+        # Resolve `font-size` first so registered `<length>` custom properties declared on
+        # this element compute font-relative lengths against this element's computed font-size.
+        if elem_rl:
+            fs_cands = candidates.pop("font-size", None)
+            if fs_cands is not None:
+                resolve_std_cands("font-size", fs_cands)
+        if "font-size" in pending_vars:
+            fs_key, fs_raw_v = pending_vars.pop("font-size")
+            fs_sub = _css_substitute_vars(fs_raw_v, my_custom_get)
+            if fs_sub is None:
+                winners["font-size"] = (fs_key, _css_iacvt_value("font-size"))
+            else:
+                fs_res = _css_validate_std_prop("font-size", fs_sub, parent_geom)
+                if fs_res is None:
+                    winners["font-size"] = (fs_key, _css_iacvt_value("font-size"))
+                else:
+                    winners[fs_res[0]] = (fs_key, fs_res[1])
+        if "font-size" not in winners and "font-size" in node.attrib:
+            attr_fs = _strip_css_comments(node.attrib["font-size"])
+            if _css_has_var(attr_fs) and _css_validate_var_syntax(attr_fs):
+                if has_use:
+                    saved_pending.append(("font-size", attr_fs))
+                fs_sub = _css_substitute_vars(attr_fs, my_custom_get)
+                if fs_sub is None:
+                    node.attrib["font-size"] = _css_iacvt_value("font-size")
+                else:
+                    fs_res = _css_validate_std_prop("font-size", fs_sub, parent_geom)
+                    node.attrib["font-size"] = fs_res[1] if fs_res is not None else _css_iacvt_value("font-size")
+
+        # Compute this element's font-size so font-relative geometry lengths and registered
+        # `<length>` custom properties resolve against the declarer's font-size (Chrome 159).
         fs_raw = winners["font-size"][1] if "font-size" in winners else node.attrib.get("font-size")
         if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
             fs_val = _settle_font_size(fs_raw, parent_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
@@ -10889,6 +12205,53 @@ def _apply_css_only(root: ET.Element) -> None:
             my_font = parent_font
         if node is root:
             root_font_ref[0] = my_font
+
+        # Absolutize font-relative `<length>` values on registered `@property` declarations
+        # made on this element so children inherit the declarer's computed px length.
+        if own_resolved is not None and prop_defs:
+            for cname, cval in list(own_resolved.items()):
+                if cval is not None:
+                    pdef = prop_defs.get(cname)
+                    if pdef is not None and "<length" in pdef[0]:
+                        own_resolved[cname] = _css_absolutize_registered_length(
+                            cval, pdef[0], my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
+                        )
+
+        # Resolve any remaining winning CSS properties (either via `elem_rl` candidates or `pending_vars`).
+        if elem_rl and candidates:
+            for dest, cands in candidates.items():
+                resolve_std_cands(dest, cands)
+        if pending_vars:
+            for dest, (key, raw_v) in pending_vars.items():
+                sub = _css_substitute_vars(raw_v, my_custom_get)
+                if sub is None:
+                    winners[dest] = (key, _css_iacvt_value(dest))
+                else:
+                    res = _css_validate_std_prop(dest, sub, parent_geom)
+                    if res is None:
+                        winners[dest] = (key, _css_iacvt_value(dest))
+                    else:
+                        winners[res[0]] = (key, res[1])
+
+        # Resolve `var(...)` in SVG presentation / geometry attributes not overridden by CSS.
+        # SVG `d="..."` attribute takes raw path data only, not CSS `var(...)` (Chrome 159).
+        for attr_k in list(node.attrib.keys()):
+            if attr_k == "d" or attr_k in winners or (attr_k not in _CSS_PRESENTATION_PROPERTIES and attr_k not in _CSS_GEOMETRY_PROPERTIES):
+                continue
+            attr_v = _strip_css_comments(node.attrib[attr_k])
+            if not _css_has_var(attr_v) or not _css_validate_var_syntax(attr_v):
+                continue
+            if has_use:
+                saved_pending.append((attr_k, attr_v))
+            sub = _css_substitute_vars(attr_v, my_custom_get)
+            if sub is None:
+                node.attrib[attr_k] = _css_iacvt_value(attr_k)
+            else:
+                res = _css_validate_std_prop(attr_k, sub, parent_geom)
+                if res is None:
+                    node.attrib[attr_k] = _css_iacvt_value(attr_k)
+                else:
+                    node.attrib[res[0]] = res[1]
 
         def handed_down(prop: str, val: str) -> str:
             # A length that goes by the letters goes by those of the element that says it.
@@ -10911,24 +12274,9 @@ def _apply_css_only(root: ET.Element) -> None:
                 my_geom[gprop] = handed_down(gprop, node.attrib[gprop])
 
         for prop, (_, val) in winners.items():
-            if prop == "transform":
-                node.attrib[_CSS_TRANSFORM_ATTR] = val
-            elif prop == "transform-origin":
-                node.attrib[_CSS_TRANSFORM_ORIGIN_ATTR] = val
-            elif prop == "transform-box":
-                node.attrib[_CSS_TRANSFORM_BOX_ATTR] = val
-            elif prop == "translate":
-                node.attrib[_CSS_TRANSLATE_ATTR] = val
-            elif prop == "rotate":
-                node.attrib[_CSS_ROTATE_ATTR] = val
-            elif prop == "scale":
-                node.attrib[_CSS_SCALE_ATTR] = val
-            elif prop in _CSS_GEOMETRY_PROPERTIES:
+            if prop in _CSS_GEOMETRY_PROPERTIES:
                 my_geom[prop] = handed_down(prop, val)
-                if _css_geometry_applies(tag, prop, is_root_node):
-                    node.attrib[prop] = val
-            else:
-                node.attrib[prop] = val
+            _css_write_prop_attr(node, tag, is_root_node, prop, val)
         if is_root_node:
             rvw, rvh = _root_viewport_size(node.attrib, root_font_ref[0])
             root_vp_ref[0] = rvw
@@ -10938,13 +12286,193 @@ def _apply_css_only(root: ET.Element) -> None:
             if prop in node.attrib:
                 node.attrib[prop] = node.attrib[prop].lower()
 
+        if has_use and (c_names or saved_pending):
+            rid = len(use_records)
+            use_records.append((c_names, c_raw_vals, saved_pending))
+            node.attrib[_CSS_USE_DATA_ATTR] = str(rid)
+            if saved_pending:
+                has_disp = any(p == "display" for p, _ in saved_pending)
+                node.attrib[_CSS_USE_VARS_ATTR] = "d" if has_disp else "1"
+
         kids = list(node)
+        my_custom_env = None
+        if kids or (has_use and tag == "use"):
+            my_custom_env = _css_push_custom_env(parent_custom, own_resolved, non_inheriting)
+        if has_use and tag == "use":
+            eid = len(use_envs)
+            use_envs.append((my_custom_env, my_font, my_geom))
+            node.attrib[_CSS_USE_ENV_ATTR] = str(eid)
+            use_env_nodes.append(node)
         if kids:
             geom_stack.append(my_geom)
             font_stack.append(my_font)
+            custom_stack.append(my_custom_env)
             stack.append((node, False))
             for child in reversed(kids):
                 stack.append((child, True))
+
+    if has_use and use_records:
+        return {
+            "prop_defs": prop_defs,
+            "prop_initials": prop_initials,
+            "non_inheriting": non_inheriting,
+            "root_font": root_font_ref[0],
+            "root_vp": (root_vp_ref[0], root_vp_ref[1]),
+            "records": use_records,
+            "use_envs": use_envs,
+        }
+    for un in use_env_nodes:
+        un.attrib.pop(_CSS_USE_ENV_ATTR, None)
+    return None
+
+
+def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
+    """Re-resolve custom properties and `var(...)` inside opened `<use>` shadow
+    subtrees using each `<use>` element's own inherited custom property
+    environment (Row 777), and strip all temporary `_css_use_*` attributes."""
+    prop_defs = ctx["prop_defs"]
+    prop_initials = ctx["prop_initials"]
+    non_inheriting = ctx["non_inheriting"]
+    root_font = ctx["root_font"]
+    root_vw, root_vh = ctx["root_vp"]
+    records = ctx["records"]
+    use_envs = ctx["use_envs"]
+
+    # Stack frames: (node, entering, pushed_ctx)
+    stack: list[tuple[ET.Element, bool, bool]] = [(root, True, False)]
+    geom_stack: list[dict[str, str]] = []
+    font_stack: list[float] = []
+    custom_stack: list = []
+    while stack:
+        node, entering, pushed = stack.pop()
+        if not entering:
+            if pushed:
+                geom_stack.pop()
+                font_stack.pop()
+                custom_stack.pop()
+            continue
+        env_id_s = node.attrib.pop(_CSS_USE_ENV_ATTR, None)
+        data_id_s = node.attrib.pop(_CSS_USE_DATA_ATTR, None)
+        node.attrib.pop(_CSS_USE_VARS_ATTR, None)
+        kids = list(node)
+
+        if not custom_stack:
+            # Outside any opened `<use>` subtree: enter one when we hit a
+            # top-level opened `<use>` carrying its saved environment.
+            if _USE_OPENED_ATTR in node.attrib and env_id_s is not None:
+                use_custom, use_font, use_geom = use_envs[int(env_id_s)]
+                if kids:
+                    geom_stack.append(use_geom)
+                    font_stack.append(use_font)
+                    custom_stack.append(use_custom)
+                    stack.append((node, False, True))
+                    for c in reversed(kids):
+                        stack.append((c, True, False))
+                continue
+            if kids:
+                for c in reversed(kids):
+                    stack.append((c, True, False))
+            continue
+
+        # Inside an opened `<use>` subtree: re-evaluate this node's own
+        # custom properties and `var(...)` declarations against the inherited
+        # environment from `<use>`.
+        parent_geom = geom_stack[-1]
+        parent_font = font_stack[-1]
+        parent_custom = custom_stack[-1]
+        tag = _strip_ns(node.tag)
+        geom_tag = "use" if _USE_OPENED_ATTR in node.attrib else tag
+
+        own_resolved: dict[str, str | None] | None = None
+        pending_list: list[tuple[str, str]] = []
+        if data_id_s is not None:
+            c_names, c_raw_vals, pending_list = records[int(data_id_s)]
+            if c_names:
+                own_resolved = _css_eval_custom_props(
+                    c_names, c_raw_vals, parent_custom, prop_defs, prop_initials, non_inheriting
+                )
+
+        def my_custom_get(k: str) -> str | None:
+            if own_resolved is not None and k in own_resolved:
+                return own_resolved[k]
+            return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
+
+        # Resolve `font-size` first if present in pending vars.
+        fs_pending: str | None = None
+        rest_pending: list[tuple[str, str]] = []
+        for dest, raw_v in pending_list:
+            if dest == "font-size":
+                fs_pending = raw_v
+            else:
+                rest_pending.append((dest, raw_v))
+        if fs_pending is not None:
+            fs_sub = _css_substitute_vars(fs_pending, my_custom_get)
+            if fs_sub is None:
+                node.attrib["font-size"] = _css_iacvt_value("font-size")
+            else:
+                fs_res = _css_validate_std_prop("font-size", fs_sub, parent_geom)
+                node.attrib["font-size"] = fs_res[1] if fs_res is not None else _css_iacvt_value("font-size")
+
+        fs_raw = node.attrib.get("font-size")
+        if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
+            fs_val = _settle_font_size(fs_raw, parent_font, root_font, root_vw, root_vh)
+            my_font = fs_val if fs_val is not None else parent_font
+        else:
+            my_font = parent_font
+
+        if own_resolved is not None and prop_defs:
+            for cname, cval in list(own_resolved.items()):
+                if cval is not None:
+                    pdef = prop_defs.get(cname)
+                    if pdef is not None and "<length" in pdef[0]:
+                        own_resolved[cname] = _css_absolutize_registered_length(
+                            cval, pdef[0], my_font, root_font, root_vw, root_vh
+                        )
+
+        def handed_down(prop: str, val: str) -> str:
+            if prop != "d" and val != "auto" and any(u in val.lower() for u in ("em", "ex", "ch")):
+                px = _flatten_svg_length_px(
+                    val, math.nan, my_font, root_font, root_vw, root_vh,
+                    clamp_non_neg=prop in ("width", "height", "r", "rx", "ry"),
+                )
+                if px is not None:
+                    return repr(px)
+            return val
+
+        my_geom: dict[str, str] = {}
+        for gprop in _CSS_GEOMETRY_PROPERTIES:
+            applies = _css_geometry_applies(geom_tag, gprop, False) or (geom_tag == "svg" and gprop in ("x", "y"))
+            if applies and gprop in node.attrib:
+                my_geom[gprop] = handed_down(gprop, node.attrib[gprop])
+
+        for dest, raw_v in rest_pending:
+            sub = _css_substitute_vars(raw_v, my_custom_get)
+            if sub is None:
+                val = _css_iacvt_value(dest)
+                out_prop = dest
+            else:
+                res = _css_validate_std_prop(dest, sub, parent_geom)
+                if res is None:
+                    val = _css_iacvt_value(dest)
+                    out_prop = dest
+                else:
+                    out_prop, val = res
+            if out_prop in _CSS_GEOMETRY_PROPERTIES:
+                my_geom[out_prop] = handed_down(out_prop, val)
+            _css_write_prop_attr(node, geom_tag, False, out_prop, val)
+
+        for prop in ("display", "visibility", "mix-blend-mode"):
+            if prop in node.attrib:
+                node.attrib[prop] = node.attrib[prop].lower()
+
+        if kids:
+            my_custom_env = _css_push_custom_env(parent_custom, own_resolved, non_inheriting)
+            geom_stack.append(my_geom)
+            font_stack.append(my_font)
+            custom_stack.append(my_custom_env)
+            stack.append((node, False, True))
+            for c in reversed(kids):
+                stack.append((c, True, False))
 
 
 _SETTLE_PAINT_PROPS = (
@@ -11449,6 +12977,8 @@ def _open_uses(root: ET.Element) -> bool:
         max_groups = 0
         while st:
             nd, above, rel_groups = st.pop()
+            if _CSS_USE_VARS_ATTR in nd.attrib:
+                return None
             vis = nd.attrib.get("visibility")
             if vis is not None and _trim_svg_ws(vis) not in _SETTLE_TAKES:
                 return None
@@ -11541,7 +13071,7 @@ def _open_uses(root: ET.Element) -> bool:
         if room[0] <= 0:
             return None
         room[0] -= 1
-        root_attrs = {k: v for k, v in src_node.attrib.items() if k != "id"}
+        root_attrs = {k: v for k, v in src_node.attrib.items() if k not in ("id", _CSS_USE_ENV_ATTR)}
         root_copy = ET.Element(src_node.tag, root_attrs)
         root_copy.text = src_node.text
         st: list[tuple[ET.Element, ET.Element]] = [(src_node, root_copy)]
@@ -11551,7 +13081,7 @@ def _open_uses(root: ET.Element) -> bool:
                 if room[0] <= 0:
                     return None
                 room[0] -= 1
-                c_attrs = {k: v for k, v in c.attrib.items() if k != "id"}
+                c_attrs = {k: v for k, v in c.attrib.items() if k not in ("id", _CSS_USE_ENV_ATTR)}
                 c_copy = ET.Element(c.tag, c_attrs)
                 c_copy.text = c.text
                 c_copy.tail = c.tail
@@ -11712,7 +13242,7 @@ def _open_uses(root: ET.Element) -> bool:
                 if _UNDRAWN_ATTR in t_node.attrib:
                     finish_node(None)
                     break
-                if _trim_svg_ws(t_node.attrib.get("display", "")) == "none":
+                if _trim_svg_ws(t_node.attrib.get("display", "")) == "none" and t_node.attrib.get(_CSS_USE_VARS_ATTR) != "d":
                     child.attrib["display"] = "none"
                 tp_res = target_painted(t_node, 0) if t_held else None
                 if t_held and tp_res is not None and cur_groups + tp_res[1] <= _MAX_GROUP_DEPTH:
@@ -13538,7 +15068,7 @@ def svg_to_document(svg: str) -> Document:
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(name="Layer", children=()),))
-    _apply_css_only(root)
+    use_css_ctx = _apply_css_only(root, record_use_vars=True)
     _set_aside_undrawn(root)
     _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
@@ -13556,6 +15086,8 @@ def svg_to_document(svg: str) -> Document:
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
     try:
         _opened_uses = _open_uses(root)
+        if use_css_ctx is not None:
+            _reapply_css_vars_in_opened_uses(root, use_css_ctx)
         _drop_undrawn(root)
         _settle_containers(root)
         if _opened_uses:

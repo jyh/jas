@@ -722,7 +722,7 @@ private let deepest = 100
 private let liveDepth = 32
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
-private let openedMark = "data-jas-opened"
+let openedMark = "data-jas-opened"
 
 private func elements(_ e: XMLElement) -> [XMLElement] { (e.children ?? []).compactMap { $0 as? XMLElement } }
 
@@ -751,7 +751,7 @@ private func cloneXmlElement(_ root: XMLElement, stripIds: Bool = false) -> XMLE
         if let attrs = src.attributes {
             for a in attrs {
                 let n = a.name ?? ""
-                if stripIds && n == "id" { continue }
+                if stripIds && (n == "id" || n == cssUseEnvAttr) { continue }
                 if let attrNode = XMLNode.attribute(withName: n, stringValue: a.stringValue ?? "") as? XMLNode {
                     dst.addAttribute(attrNode)
                 }
@@ -977,7 +977,9 @@ private final class Opening {
                             break
                         }
                         // A use of a hidden element draws nothing; a live copy of one is drawn.
-                        if target.said("display").map(trimmed) == "none" { cur.say("display", "none") }
+                        if target.said("display").map(trimmed) == "none", target.said(cssUseVarsAttr) != "d" {
+                            cur.say("display", "none")
+                        }
                         // Its place waits for the walk, which knows what a percentage is of.
                         if held, let (_, tg) = targetPainted(target, 0), curGroups + tg <= maxGroupDepth { break }
                         let id = target.said("id") ?? ""
@@ -1106,6 +1108,7 @@ private final class Opening {
         var maxHops = 0
         var maxGroups = 0
         while let (node, above, relGroups) = stack.popLast() {
+            if node.said(cssUseVarsAttr) != nil { return nil }
             func says(_ p: String) -> Bool {
                 node.said(p).map {
                     !takes($0)
@@ -1291,7 +1294,7 @@ private struct Above {
 }
 
 /// Settle a whole file, its style sheet already applied.
-func settleForeignSvg(_ root: XMLElement, unit: Double) {
+func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext? = nil) {
     openFont(root)
     let initVp = rootViewportSize(root, 16.0)
     let rootFont = plainSize(root, 16, 16, initVp.0, initVp.1) ?? 16
@@ -1304,6 +1307,9 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
         here.tall = root.said("height").flatMap { lengthVp($0, 150, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 150
     }
     openUses(root, here)
+    if let ctx = useCssCtx {
+        reapplyCssVarsInOpenedUses(root, ctx)
+    }
     for child in elements(root) where child.tag == undrawnTag { child.detach() }
     settleGradientHrefs(root)
     settleNode(root, here, root: true)
