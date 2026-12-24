@@ -34,7 +34,7 @@ here.*
 
 **What changed.** A sum with a percentage in it was not read: the gradient, the mask or the text stood at its default place, or at the sum without its percentage. It is read. A percentage of a gradient or a mask in `userSpaceOnUse` was of the outer page; it is of the page the gradient or the mask is written in. A percentage inside a clip or a mask in parts of the shape was a part of the shape; it is of the page, as SVG 2 says (8.10). A `path` that can not be read gives way to the `href`; an empty one draws nothing. A units word with a space round it is as if it were not said, as in a browser. A drawing that is open, or saved by this app, does not change.
 
-**Pinned by:** 12 shared pairs in `test_fixtures/svg_css/spellings.json`, from `textpath_startoffset_calc_pct_and_length` to `a_units_word_with_a_space_round_it_is_not_the_word`, and two live copies in `test_fixtures/svg_symbols/live_uses.json`, read by the reference, Rust and Swift. The seven from `mask_place_by_a_sum_with_a_percentage` on were each drawn beside its twin in Chrome 159, 0 px apart.
+**Pinned by:** 14 shared pairs in `test_fixtures/svg_css/spellings.json`, from `textpath_startoffset_calc_pct_and_length` on, and two live copies in `test_fixtures/svg_symbols/live_uses.json`, read by the reference, Rust and Swift. The nine from `mask_place_by_a_sum_with_a_percentage` on were each drawn beside its twin in Chrome 159, 0 px apart.
 
 ## 2026-12-24 — A line under a text stays there when a word in it has another, or none (every app)
 

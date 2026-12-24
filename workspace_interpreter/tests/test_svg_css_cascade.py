@@ -137,7 +137,7 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 434)
+    _each_twin(SPELLINGS_PATH, 436)
 
 
 def test_textpath_empty_path_stays_empty_and_empty_href_unread():
