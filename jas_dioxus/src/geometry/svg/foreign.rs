@@ -894,7 +894,8 @@ struct Opening<'a> {
 impl<'a> Opening<'a> {
     fn target(&self, node: &XmlNode) -> Option<(&'a XmlNode, bool)> {
         let href = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
-        self.named.get(trim_svg_ws(href).strip_prefix('#')?).map(|n| (n.node, n.held))
+        let tid = super::link_fragment_id(href)?;
+        self.named.get(tid.as_str()).map(|n| (n.node, n.held))
     }
 
     /// The document will not hold `node`, nor what is in it.
