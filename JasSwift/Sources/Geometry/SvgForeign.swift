@@ -1205,6 +1205,16 @@ private func moveToPlace(_ node: XMLElement, _ here: Above) {
     }
 }
 
+/// Whether an inherited attribute says nothing of its own: a word that hands down,
+/// the colour above by its name, or a value outside the grammar.
+private func takesFromAbove(_ prop: String, _ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    let low = cssAsciiLower(s)
+    if cssSame(low, "initial") { return false }
+    return takes(low) || (cssSame(prop, "color") && cssSame(low, "currentcolor"))
+        || normalizeCssPresentationValue(prop, s, allowCssWide: false, isCss: false) == nil
+}
+
 /// Whether `node` declares `transform: inherit`.
 private func inheritsTransform(_ node: XMLElement) -> Bool {
     node.said(cssTransformAttr).map { trimmed($0).lowercased() } == "inherit"
@@ -1234,7 +1244,9 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
-    for p in paintNames + fontNames + ["color", "visibility"] where only.said(p).map(takes) ?? false { only.say(p, nil) }
+    for p in paintNames + fontNames + ["color", "visibility"] {
+        if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
+    }
     _ = plainSize(only, here.font, here.rootFont, here.rootVw, here.rootVh)
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
     only.say("transform", moved.isEmpty ? nil : moved.joined(separator: " "))

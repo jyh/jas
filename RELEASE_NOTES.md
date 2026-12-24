@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — A colour made of several custom properties, and custom properties in their rarer forms (every app)
+
+**Affects:** How an SVG file is opened that uses CSS custom properties: `--name`, `var()`, `@property`.
+
+**What changed.** **The Mac app could open a colour made of several custom properties, such as `rgb(var(--r), var(--g), var(--b))`, as black, in one opening and not in the next;** it now reads every one of them, every time. In every app: a custom property whose value comes out as a word like `inherit`, `initial` or `revert-layer` takes the meaning of that word, and one that goes back to a lower layer gives its lower value to the others that name it. A stylesheet, a `style` or a `var()` that ends inside a bracket, a quote or a `url(` is read as if it were closed there. An `@property` rule keeps its last well-formed `initial-value` and `syntax`, and is no rule if that `initial-value` has a `var()` in it. A shape shown by `<use>` whose own attribute is not valid (a `stroke-width` of `nope`, a `fill` whose `var()` finds nothing) takes the value of its `<use>`.
+
+**Pinned by:** fifteen drawings of `test_fixtures/svg_css/css_cascade.json`, from `r789a_custom_prop_var_css_wide_keywords` to `open_text_is_closed_in_its_rarer_forms`, each drawn by Chrome 159 as its twin without a stylesheet and read by Python, Rust and Swift.
+
 ## 2026-12-23 — The swap of the fill and the stroke gives each element its own two colours (every app)
 
 **Affects:** What Shift+X, the arrow beside the two squares and the Color panel's arrow do to a selection, and what the D key and the Default button do. A saved drawing opens as it did.
