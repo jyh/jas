@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A path without a stroke draws no brush (every app)
+
+**Affects:** drawings with a path that has a brush and whose stroke is None.
+
+**What changed.** Such a path drew its brush in black, 1 pt wide, while the Stroke panel showed no stroke. It draws no brush now. It keeps the brush, so a stroke given to it is drawn with it again. A brush put on a path without a stroke, from the Brushes panel or with the Eyedropper, gives it a black stroke of 1 pt, so a new brush looks as it did.
+
+**Pinned by:** the four cases named `…_without_a_stroke` of `test_fixtures/paint/strokes.json`, and `test_fixtures/operations/set_attr_on_selection.json`. The rule is in `BRUSHES.md`, "Stroke styling interaction".
+
 ## 2026-12-24 — A copy of a shape in an SVG file wears what is said on it (every app)
 
 **Affects:** How an SVG file is opened that draws a shape again with `<use>`.
