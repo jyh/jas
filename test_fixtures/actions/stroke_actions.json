@@ -97,5 +97,30 @@
     },
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "name": "reset_fill_stroke_makes_the_selection_plain",
+    "setup_svg": "rect_with_stroke.svg",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "set_stroke_align",
+        "params": {
+          "align": "inside"
+        }
+      },
+      {
+        "action": "reset_fill_stroke",
+        "params": {}
+      }
+    ],
+    "expected_json": "reset_fill_stroke_makes_the_selection_plain_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]

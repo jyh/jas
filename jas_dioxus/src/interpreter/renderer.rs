@@ -753,6 +753,31 @@ fn apply_set_effects(
     set_map: &serde_json::Map<String, serde_json::Value>,
     st: &mut crate::workspace::app_state::AppState,
 ) {
+    as_one_step(st, |st| apply_set_writes(set_map, st));
+}
+
+/// Run `f`, which may write several global keys, as ONE undo step of the active
+/// document: each key's own bracket joins this one. A transaction already open
+/// is the caller's, and stays open.
+fn as_one_step(
+    st: &mut crate::workspace::app_state::AppState,
+    f: impl FnOnce(&mut crate::workspace::app_state::AppState),
+) {
+    let opened = st.tab().is_some_and(|tab| !tab.model.in_txn());
+    if let (true, Some(tab)) = (opened, st.tab_mut()) {
+        tab.model.begin_txn();
+    }
+    f(st);
+    if let (true, Some(tab)) = (opened, st.tab_mut()) {
+        tab.model.commit_txn();
+    }
+}
+
+/// The writes of one `set:`, for [`apply_set_effects`].
+fn apply_set_writes(
+    set_map: &serde_json::Map<String, serde_json::Value>,
+    st: &mut crate::workspace::app_state::AppState,
+) {
     use super::schema::{set_key_home, SetKeyHome, coerce_value, Diagnostic};
 
     let mut pending: Vec<(String, serde_json::Value)> = Vec::new();
@@ -814,6 +839,8 @@ fn apply_set_effects(
     }
     let gradient_keys: Vec<String> = pending.iter()
         .filter(|(key, _)| key.starts_with("gradient_")).map(|(key, _)| key.clone()).collect();
+    let stroke_keys: Vec<String> = pending.iter().map(|(key, _)| key.clone())
+        .filter(|key| crate::interpreter::stroke_host::is_render_key(key)).collect();
     for (key, val) in pending {
         set_app_state_field(key.as_str(), &val, st);
     }
@@ -827,6 +854,11 @@ fn apply_set_effects(
     // (`AppState::apply_gradient_panel_keys`).
     if !gradient_keys.is_empty() {
         st.apply_gradient_panel_keys(&gradient_keys.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+    // A stroke global reaches the selection and both defaults, one field each,
+    // as in the engine (`EffectHost::global_written`) and the reference.
+    for key in stroke_keys {
+        st.apply_stroke_panel_to_selection(&key);
     }
 }
 
@@ -3169,8 +3201,10 @@ fn run_yaml_effect(
             let b = keys[1].as_str().unwrap_or("").to_string();
             let a_val = read_state(&a, st);
             let b_val = read_state(&b, st);
-            set_app_state_field(&a, &b_val, st);
-            set_app_state_field(&b, &a_val, st);
+            as_one_step(st, |st| {
+                set_app_state_field(&a, &b_val, st);
+                set_app_state_field(&b, &a_val, st);
+            });
         }
         return deferred;
     }

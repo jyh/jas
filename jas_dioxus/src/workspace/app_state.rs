@@ -1194,19 +1194,11 @@ impl AppState {
         }
     }
 
-    /// Reset defaults to No Fill + Black Stroke.
+    /// The D key, the toolbar's reset and the Color panel's: the action
+    /// `reset_fill_stroke` (`workspace/actions.yaml`), which the engine runs too.
     pub(crate) fn reset_fill_stroke_defaults(&mut self) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            tab.model.default_fill = None;
-            tab.model.default_stroke = Some(Stroke::new(Color::BLACK, 1.0));
-            // Apply to selection
-            if !tab.model.document().selection.is_empty() {
-                tab.model.with_txn(|m| {
-                    Controller::set_selection_fill(m, None);
-                    Controller::set_selection_stroke(m, Some(Stroke::new(Color::BLACK, 1.0)));
-                });
-            }
-        }
+        crate::interpreter::renderer::dispatch_action(
+            "reset_fill_stroke", &serde_json::Map::new(), self);
     }
 
     /// Fill summary for the Color panel and fill/stroke widget (TSPAN.md,
@@ -5909,6 +5901,50 @@ mod stroke_panel_field_scope_tests {
             .fill().cloned().expect("fill");
         assert_eq!(f.color, BLUE);
         assert_eq!(f.opacity, 0.25, "fill opacity must survive a colour pick");
+    }
+
+    /// The D key, the toolbar's reset and the Color panel's (row 783) are the
+    /// action `reset_fill_stroke`, as `workspace/shortcuts.yaml` says: the
+    /// selection, both defaults and the panel, as ONE step.
+    #[test]
+    fn a_reset_is_the_yaml_action() {
+        use crate::geometry::element::Fill;
+        let mut st = state_with(rich_stroke());
+        for (f, v) in [("cap", serde_json::json!("round")), ("join", serde_json::json!("bevel")),
+                       ("dash_1", serde_json::json!(3.0)), ("dashed", serde_json::json!(true)),
+                       ("weight", serde_json::json!(5.0))] {
+            st.commit_stroke_field(f, &v);
+        }
+        st.fill_on_top = false;
+        let before = st.tab().unwrap().model.document().clone();
+        st.reset_fill_stroke_defaults();
+        let plain = Stroke::new(Color::BLACK, 1.0);
+        // The action names no opacity and no dash alignment, so a line keeps
+        // its own of both.
+        let own = rich_stroke();
+        assert_eq!(stroke_at(&st, 0),
+                   Stroke { dash_pattern: stroke_at(&st, 0).dash_pattern, opacity: own.opacity,
+                            dash_align_anchors: own.dash_align_anchors, ..plain },
+                   "the selected line");
+        assert_eq!(stroke_at(&st, 0).dash_array(), &[] as &[f64], "without dashes");
+        for (whose, d) in [("the document's", st.tab().unwrap().model.default_stroke), ("the app's", st.app_default_stroke)] {
+            let d = d.expect(whose);
+            assert_eq!(d.dash_array(), &[] as &[f64], "{whose}");
+            assert_eq!(Stroke { dash_pattern: plain.dash_pattern, ..d }, plain, "{whose}");
+        }
+        assert_eq!(st.tab().unwrap().model.default_fill, Some(Fill::new(Color::WHITE)));
+        assert_eq!(st.app_default_fill, Some(Fill::new(Color::WHITE)));
+        let sp = &st.stroke_panel;
+        assert_eq!((sp.cap.as_str(), sp.join.as_str(), sp.dashed, sp.dash_1, sp.weight),
+                   ("butt", "miter", false, 12.0, 1.0), "the panel's own");
+        assert!(st.fill_on_top, "the fill is in front");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(st.tab().unwrap().model.document().layers, before.layers, "one step");
+        // So is a swap by its action, of a fill and a stroke.
+        crate::interpreter::renderer::dispatch_action("swap_fill_stroke", &serde_json::Map::new(), &mut st);
+        assert_ne!(st.tab().unwrap().model.document().layers, before.layers, "the swap writes");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(st.tab().unwrap().model.document().layers, before.layers, "the swap is one step");
     }
 
     // One panel edit = one undo step.

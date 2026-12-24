@@ -159,8 +159,10 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     // derivation so the web dock and engine always agree key-for-key (including
     // property-by-property empty fields on mixed per-tspan text strokes).
     let sp = &st.stroke_panel;
-    m.insert("weight".into(), serde_json::json!(
-        st.app_default_stroke.map_or(sp.weight, |s| s.width)));
+    // The next element's width: the document's default stroke, as the tools read
+    // it, or the app's with no document open.
+    let default_stroke = st.tab().map_or(st.app_default_stroke, |t| t.model.default_stroke);
+    m.insert("weight".into(), serde_json::json!(default_stroke.map_or(sp.weight, |s| s.width)));
     m.insert("cap".into(), J::String(sp.cap.clone()));
     m.insert("join".into(), J::String(sp.join.clone()));
     m.insert("start_arrowhead".into(), J::String(sp.start_arrowhead.clone()));
@@ -2199,6 +2201,43 @@ mod stroke_panel_override_tests {
         let m = build_live_panel_overrides(&st);
         assert_eq!(m.get("cap").and_then(|v| v.as_str()), Some("round"));
         assert_eq!(m.get("join").and_then(|v| v.as_str()), Some("bevel"));
+    }
+
+    /// With nothing selected the Weight field shows the width that the next
+    /// element of THIS document takes, whichever tab a weight was typed in and
+    /// whatever wrote the default since (row 783).
+    #[test]
+    fn the_weight_shown_is_the_next_elements() {
+        fn both(st: &AppState) -> (Option<f64>, Option<f64>) {
+            (build_live_panel_overrides(st).get("weight").and_then(|v| v.as_f64()),
+             st.tab().and_then(|t| t.model.default_stroke).map(|s| s.width))
+        }
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.add_tab(TabState::new());
+        st.commit_stroke_field("weight", &serde_json::json!(5.0));
+        assert_eq!(both(&st), (Some(5.0), Some(5.0)), "a typed weight");
+        st.add_tab(TabState::new());
+        let (shown, next) = both(&st);
+        assert_eq!(shown, next, "a new document");
+        st.commit_stroke_field("weight", &serde_json::json!(3.0));
+        assert_eq!(both(&st), (Some(3.0), Some(3.0)), "a weight typed there");
+        st.active_tab = 0;
+        assert_eq!(both(&st), (Some(5.0), Some(5.0)), "the first document again");
+        st.reset_fill_stroke_defaults();
+        assert_eq!(both(&st), (Some(1.0), Some(1.0)), "after a reset");
+        // Without a default stroke the field keeps the weight last given to
+        // the panel, not another document's (STROKE.md).
+        st.commit_stroke_field("weight", &serde_json::json!(4.0));
+        st.fill_on_top = false;
+        st.set_active_to_none();
+        assert_eq!(both(&st), (Some(4.0), None), "no stroke");
+        st.app_default_stroke = Some(Stroke::new(Color::BLACK, 9.0));
+        assert_eq!(both(&st).0, Some(4.0), "no stroke here, one elsewhere");
+        // With no document open the app's default is the next one's.
+        st.tabs.clear();
+        st.active_tab = 0;
+        assert_eq!(both(&st), (Some(9.0), None), "no document");
     }
 
     #[test]
