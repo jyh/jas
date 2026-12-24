@@ -44,6 +44,12 @@ private func space(_ type: NSEvent.EventType) throws -> NSEvent {
     #expect(c.asked() == .pen)
     c.view.keyUp(with: try space(.keyUp))
     #expect(c.asked() == nil, "nothing is lent")
+    c.view.keyDown(with: try space(.keyDown))
+    #expect(c.asked() == .hand)
+    c.view.currentTool = .rect
+    c.view.keyDown(with: try space(.keyDown))
+    c.view.keyUp(with: try space(.keyUp))
+    #expect(c.asked() == .pen, "another tool chosen while Space is down is not the one before it")
 }
 
 /// Every way the canvas can lose the keys with Space down: Space is let go where it does not hear.

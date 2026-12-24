@@ -3166,6 +3166,11 @@ mod align_panel_state_tests {
         st.lend_hand_to_space();
         assert!(st.give_back_space_tool());
         assert_eq!(st.active_tool, ToolKind::Rect, "the tool of now, not the one of then");
+        st.lend_hand_to_space();
+        st.set_tool(ToolKind::Pen);
+        st.lend_hand_to_space();
+        assert!(st.give_back_space_tool());
+        assert_eq!(st.active_tool, ToolKind::Rect, "another tool chosen while Space is down is not the one before it");
         st.set_tool(ToolKind::Hand);
         st.lend_hand_to_space();
         assert!(!st.give_back_space_tool(), "the Hand was chosen, so it stays");
