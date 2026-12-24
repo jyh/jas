@@ -3398,14 +3398,14 @@ private func visName(_ v: Visibility) -> String {
 }
 
 /// Row 619: `svg_css/css_cascade.json` — `<style>` cascade parity across ports.
-@Test func svgCssCascadeCorpus() throws {
+@Test @MainActor func svgCssCascadeCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 112)
+    #expect(cases.count >= 236)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))

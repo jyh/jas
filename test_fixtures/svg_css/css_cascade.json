@@ -560,6 +560,626 @@
       "name": "open_text_is_closed_in_its_rarer_forms",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 60\" width=\"120\" height=\"60\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#00aa00\"/><stop offset=\"1\" stop-color=\"#0000cc\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" style=\"fill:#00aa00;--x:url(a(b {);fill:#0000cc\"/><rect x=\"20\" y=\"0\" width=\"16\" height=\"16\" style=\"fill:url(&quot;#g\\&#13;&#10;\\\"/><g style=\"--x:{#url(xurl(a b-url(\"><rect x=\"40\" y=\"0\" width=\"16\" height=\"16\" style=\"fill:var(--x,#00aa00)\"/></g><rect x=\"60\" y=\"0\" width=\"16\" height=\"16\" fill=\"var(--no,url(&quot;#g\\&#10;\\&quot;\\ \"/><rect x=\"80\" y=\"0\" width=\"16\" height=\"16\" style=\"fill:uRl(#g)\"/><rect x=\"100\" y=\"0\" width=\"16\" height=\"16\" style=\"fill:url(&#x27;#\\67\"/><style>.t6{--x:'a\nb;fill:#0000cc</style><rect x=\"0\" y=\"20\" width=\"16\" height=\"16\" class=\"t6\"/><g style=\"--x:a\\![\"><rect x=\"20\" y=\"20\" width=\"16\" height=\"16\" style=\"fill:var(--x,#00aa00)\"/></g><rect x=\"40\" y=\"20\" width=\"16\" height=\"16\" style=\"fill:url(&quot;#\\000067\\\"/><rect x=\"60\" y=\"20\" width=\"16\" height=\"16\" style=\"fill:#00aa00;--x:;[];fill:#0000cc\"/><g style=\"--x:{}\"><rect x=\"80\" y=\"20\" width=\"16\" height=\"16\" style=\"fill:var(--x,#00aa00)\"/></g><g style=\"--x:url(\"><rect x=\"100\" y=\"20\" width=\"16\" height=\"16\" style=\"fill:var(--x,#00aa00)\"/></g><rect x=\"0\" y=\"40\" width=\"16\" height=\"16\" style=\"fill:URL(&#x27;#\\67 &#x27;\"/><rect x=\"20\" y=\"40\" width=\"16\" height=\"16\" style=\"fill:URL(&#x27;#g\\&#13;&#10;\"/><rect x=\"40\" y=\"40\" width=\"16\" height=\"16\" style=\"fill:url(&#10;&#x27;#\\000067&#13;&#10;\"/><rect x=\"60\" y=\"40\" width=\"16\" height=\"16\" style=\"fill:#00aa00;--x:)url(a(b\\;fill:#0000cc\"/><g style=\"--x:@url(([\"><rect x=\"80\" y=\"40\" width=\"16\" height=\"16\" style=\"fill:var(--x,#00aa00)\"/></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 60\" width=\"120\" height=\"60\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#00aa00\"/><stop offset=\"1\" stop-color=\"#0000cc\"/></linearGradient></defs><rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"#0000cc\"/><rect x=\"20\" y=\"0\" width=\"16\" height=\"16\" fill=\"url(#g)\"/><g><rect x=\"40\" y=\"0\" width=\"16\" height=\"16\"/></g><rect x=\"60\" y=\"0\" width=\"16\" height=\"16\" fill=\"none\"/><rect x=\"80\" y=\"0\" width=\"16\" height=\"16\" fill=\"url(#g)\"/><rect x=\"100\" y=\"0\" width=\"16\" height=\"16\" fill=\"url(#g)\"/><rect x=\"0\" y=\"20\" width=\"16\" height=\"16\" fill=\"#0000cc\"/><g><rect x=\"20\" y=\"20\" width=\"16\" height=\"16\"/></g><rect x=\"40\" y=\"20\" width=\"16\" height=\"16\" fill=\"url(#g)\"/><rect x=\"60\" y=\"20\" width=\"16\" height=\"16\" fill=\"#0000cc\"/><g><rect x=\"80\" y=\"20\" width=\"16\" height=\"16\"/></g><g><rect x=\"100\" y=\"20\" width=\"16\" height=\"16\" fill=\"none\"/></g><rect x=\"0\" y=\"40\" width=\"16\" height=\"16\" fill=\"url(#g)\"/><rect x=\"20\" y=\"40\" width=\"16\" height=\"16\" fill=\"url(#g)\"/><rect x=\"40\" y=\"40\" width=\"16\" height=\"16\" fill=\"url(#g)\"/><rect x=\"60\" y=\"40\" width=\"16\" height=\"16\" fill=\"#00aa00\"/><g><rect x=\"80\" y=\"40\" width=\"16\" height=\"16\"/></g></svg>"
+    },
+    {
+      "name": "r791_r11_patom_wide_kw_in_list",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --ci { syntax: \"&lt;custom-ident>+\"; inherits: false; initial-value: round; }.r { --ci: round initial; stroke-linecap: var(--ci); stroke: #00aa00; stroke-width: 8; fill: none; }</style><path class=\"r\" d=\"M20 40h60\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"16 36 68 8\" width=\"68\" height=\"8\">\n  <g inkscape:groupmode=\"layer\">\n    <path d=\"M20,40 L80,40\" fill=\"none\" stroke=\"rgb(0,170,0)\" stroke-width=\"8\" stroke-linecap=\"round\" stroke-miterlimit=\"4\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r6_use_svg_xy_var_rem_vw_vh_ok",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.s{x:var(--sx);y:var(--sy)}.r{x:var(--no,inherit);y:var(--no,inherit);fill:#0a0}</style><defs><svg id=\"a\" class=\"s\" font-size=\"15px\" width=\"160\" height=\"80\"><rect class=\"r\" width=\"30\" height=\"30\"/></svg></defs><use href=\"#a\" style=\"--sx:calc(1em + 1rem + 5vw);--sy:calc(1em + 10vh)\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"49 25 30 30\" width=\"30\" height=\"30\">\n  <defs>\n    <mask id=\"jas-m1\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"160\" height=\"80\">\n      <rect x=\"0\" y=\"0\" width=\"160\" height=\"80\" fill=\"rgb(255,255,255)\" stroke=\"none\"/>\n    </mask>\n  </defs>\n  <g mask=\"url(#jas-m1)\" inkscape:groupmode=\"layer\">\n    <rect x=\"49\" y=\"25\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r7_surl_esc_nl_cr_del_eof",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" style=\"--c:#00aa00;--c:url(a\\&#10;b);fill:var(--c)\"/><rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" style=\"--c:#00aa00;--c:url(a\\&#13;b);fill:var(--c)\"/><rect x=\"70\" y=\"10\" width=\"20\" height=\"20\" style=\"--c:#00aa00;--c:url(a&#127;b);fill:var(--c)\"/><rect x=\"100\" y=\"10\" width=\"20\" height=\"20\" style=\"--c:#00aa00;--c:url(a\\\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 110 20\" width=\"110\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"70\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"100\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_url_bad",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;url>\";inherits:true;initial-value:url(#g1)}.r{--p:url(#g2) extra;fill:var(--p)}</style><defs><linearGradient id=\"g1\"><stop stop-color=\"#0a0\"/></linearGradient><linearGradient id=\"g2\"><stop stop-color=\"#00c\"/></linearGradient></defs><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_int_empty_sign",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;integer>\";inherits:true;initial-value:0}.r{--p:+;opacity:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\" opacity=\"0\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_subst_esc_attr_empty",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0;--n:--c;}.r{fill:#00c;fill:\\61ttr()}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r3_glue_us_prop",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"a_b | &lt;color>\";inherits:true;initial-value:#0a0}.r{--a:a_;--b:b;--p:var(--a)var(--b);fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_deep_env_flatten_35",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --ni{syntax:\"&lt;color>\";inherits:false;initial-value:#0a0}.top{--inh:#00c;--ni:#c00}.r{fill:var(--inh);stroke:var(--ni);stroke-width:6}</style><g class=\"top\"><g style=\"--g0:0\"><g style=\"--g1:1\"><g style=\"--g2:2\"><g style=\"--g3:3\"><g style=\"--g4:4\"><g style=\"--g5:5\"><g style=\"--g6:6\"><g style=\"--g7:7\"><g style=\"--g8:8\"><g style=\"--g9:9\"><g style=\"--g10:10\"><g style=\"--g11:11\"><g style=\"--g12:12\"><g style=\"--g13:13\"><g style=\"--g14:14\"><g style=\"--g15:15\"><g style=\"--g16:16\"><g style=\"--g17:17\"><g style=\"--g18:18\"><g style=\"--g19:19\"><g style=\"--g20:20\"><g style=\"--g21:21\"><g style=\"--g22:22\"><g style=\"--g23:23\"><g style=\"--g24:24\"><g style=\"--g25:25\"><g style=\"--g26:26\"><g style=\"--g27:27\"><g style=\"--g28:28\"><g style=\"--g29:29\"><g style=\"--g30:30\"><g style=\"--g31:31\"><g style=\"--g32:32\"><g style=\"--g33:33\"><g style=\"--g34:34\"><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"7 7 46 46\" width=\"46\" height=\"46\">\n  <g inkscape:groupmode=\"layer\">\n    <g>\n      <g>\n        <g>\n          <g>\n            <g>\n              <g>\n                <g>\n                  <g>\n                    <g>\n                      <g>\n                        <g>\n                          <g>\n                            <g>\n                              <g>\n                                <g>\n                                  <g>\n                                    <g>\n                                      <g>\n                                        <g>\n                                          <g>\n                                            <g>\n                                              <g>\n                                                <g>\n                                                  <g>\n                                                    <g>\n                                                      <g>\n                                                        <g>\n                                                          <g>\n                                                            <g>\n                                                              <g>\n                                                                <g>\n                                                                  <g>\n                                                                    <g>\n                                                                      <g>\n                                                                        <g>\n                                                                          <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"rgb(0,170,0)\" stroke-width=\"6\" stroke-miterlimit=\"4\"/>\n                                                                        </g>\n                                                                      </g>\n                                                                    </g>\n                                                                  </g>\n                                                                </g>\n                                                              </g>\n                                                            </g>\n                                                          </g>\n                                                        </g>\n                                                      </g>\n                                                    </g>\n                                                  </g>\n                                                </g>\n                                              </g>\n                                            </g>\n                                          </g>\n                                        </g>\n                                      </g>\n                                    </g>\n                                  </g>\n                                </g>\n                              </g>\n                            </g>\n                          </g>\n                        </g>\n                      </g>\n                    </g>\n                  </g>\n                </g>\n              </g>\n            </g>\n          </g>\n        </g>\n      </g>\n    </g>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_val_env_two_nocomma",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{fill:#0a0;fill:env(a b)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_eval_parent_no_fb_and_resolved_fb",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.g{--p:#00aa00}.a{--x:var(--p,var(--y));--y:var(--x);fill:var(--x)}.b{--m:var(--no);--n:var(--m,var(--k));--k:#00aa00;fill:var(--n)}</style><g class=\"g\"><rect class=\"a\" x=\"10\" y=\"10\" width=\"30\" height=\"30\"/></g><rect class=\"b\" x=\"50\" y=\"10\" width=\"30\" height=\"30\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 70 30\" width=\"70\" height=\"30\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_use_fs_attr_var_prop",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --len{syntax:\"&lt;length>\";inherits:true;initial-value:10px}.p{--len:2em}.r{font-size:40px;width:var(--len);fill:#0a0}</style><defs><g id=\"a\" class=\"p\" font-size=\"var(--fs)\"><rect class=\"r\" x=\"10\" y=\"10\" height=\"20\"/></g></defs><use href=\"#a\" style=\"--fs:25px\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 50 20\" width=\"50\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"50\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r10_patom_hash_empty_and_tfn_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --c{syntax:\"&lt;color>#\";inherits:false;initial-value:#00aa00}@property --tf{syntax:\"&lt;transform-function>\";inherits:false;initial-value:translate(10px)}.a{--c:#cc0000, ;fill:var(--c)}.b{--c:initial;fill:var(--c)}.c{--tf:none;transform:var(--tf);fill:#00aa00}</style><rect class=\"a\" x=\"0\" y=\"10\" width=\"20\" height=\"20\"/><rect class=\"b\" x=\"30\" y=\"10\" width=\"20\" height=\"20\"/><rect class=\"c\" x=\"60\" y=\"10\" width=\"20\" height=\"20\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 10 90 20\" width=\"90\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"30\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"60\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\" transform=\"matrix(1.0,0.0,0.0,1.0,10,0)\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_pct_bad_num",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;percentage>\";inherits:true;initial-value:20%}.r{--p:80;fill-opacity:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" fill-opacity=\"0.2\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r7_eval_3cycle_scc_rgb_env",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.a{--x:var(--y);--y:var(--z);--z:var(--x);fill:var(--x,#00aa00)}.b{--r:0;--g:170;--b:0;--c:rgb(var(--r),var(--g),var(--b));fill:var(--c)}.c{--e:env(x,var(--d));--d:#00aa00;fill:var(--e)}.d{--e:env(x,var(--d));--d:var(--e);fill:var(--e,#00aa00)}</style><rect class=\"a\" x=\"10\" y=\"10\" width=\"20\" height=\"20\"/><rect class=\"b\" x=\"40\" y=\"10\" width=\"20\" height=\"20\"/><rect class=\"c\" x=\"70\" y=\"10\" width=\"20\" height=\"20\"/><rect class=\"d\" x=\"100\" y=\"10\" width=\"20\" height=\"20\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 110 20\" width=\"110\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"70\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"100\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_use_live_hidden_display_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><defs><rect id=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#00aa00\" stroke=\"#000000\" font-family=\"sans-serif\" font-size=\"12\" display=\"none\"/></defs><use href=\"#r\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"9.5 9.5 41 41\" width=\"41\" height=\"41\">\n  <defs>\n    <rect display=\"none\" x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\" stroke-miterlimit=\"4\" id=\"r\"/>\n  </defs>\n  <g inkscape:groupmode=\"layer\">\n    <g display=\"none\" data-jas-live=\"reference\" data-jas-target=\"r\">\n      <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\" stroke-miterlimit=\"4\"/>\n    </g>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_tlist_bad",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;transform-list>\";inherits:true;initial-value:scale(1.5)}.r{--p:bogus(1);transform:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"15 15 60 60\" width=\"60\" height=\"60\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\" transform=\"matrix(1.5,0.0,0.0,1.5,0,0)\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r8_val_bad_str_nl_cr_first",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" style=\"fill:var(--c);--c:#00aa00;--c:'a&#10;b'\"/><rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" style=\"fill:var(--c);--c:#00aa00;--c:'a&#13;b'\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 70 30\" width=\"70\" height=\"30\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_fs_attr_var_prop_ok",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --len{syntax:\"&lt;length>\";inherits:true;initial-value:10px}:root{--fs:25px}.p{--len:2em}.r{font-size:40px;width:var(--len);fill:#0a0}</style><g class=\"p\" font-size=\"var(--fs)\"><rect class=\"r\" x=\"10\" y=\"10\" height=\"20\"/></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 50 20\" width=\"50\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"50\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r6_use_svg_xy_attr_rem_vw_vh_ok",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{x:var(--no,inherit);y:var(--no,inherit);fill:#0a0}</style><defs><svg id=\"a\" font-size=\"15px\" x=\"calc(1em + 1rem + 5vw)\" y=\"calc(1em + 10vh)\" width=\"160\" height=\"80\"><rect class=\"r\" width=\"30\" height=\"30\"/></svg></defs><use href=\"#a\" style=\"--z:1\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"98 50 30 30\" width=\"30\" height=\"30\">\n  <defs>\n    <mask id=\"jas-m1\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"160\" height=\"80\">\n      <rect x=\"0\" y=\"0\" width=\"160\" height=\"80\" fill=\"rgb(255,255,255)\" stroke=\"none\"/>\n    </mask>\n  </defs>\n  <g mask=\"url(#jas-m1)\" inkscape:groupmode=\"layer\" transform=\"matrix(1.0,0.0,0.0,1.0,49,25)\">\n    <rect x=\"49\" y=\"25\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_424_property_number",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;number>\";inherits:true;initial-value:.5}.r{opacity:var(--p)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\" opacity=\"0.5\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_423_property_percent_of_a_length",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;length>\";inherits:true;initial-value:9px}.r{--p:5%;width:var(--p)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 9 40\" width=\"9\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"9\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_use_prop_abs_calc_rem",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;length>\";inherits:true;initial-value:10px}.g{font-size:12px;--p:calc(1rem + 10vw)}.u{font-size:36px;width:var(--p);fill:#0a0}</style><defs><g id=\"a\" class=\"g\"><rect class=\"u\" y=\"10\" height=\"20\"/></g></defs><use href=\"#a\" style=\"--x:1\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 10 44 20\" width=\"44\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"10\" width=\"44\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_val_nested_env_attr_in_name",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" style=\"fill:var(--c);--c:#00aa00;--c:var(attr(x),#cc0000)\"/><rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" style=\"fill:var(--c);--c:#00aa00;--c:env(attr(x),#cc0000)\"/><rect x=\"70\" y=\"10\" width=\"20\" height=\"20\" style=\"fill:var(--c);--c:#00aa00;--c:var(env(x),#cc0000)\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 80 20\" width=\"80\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"70\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r7_use_rl_upper_vis_disp_blend",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><defs><rect id=\"r1\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00aa00\" visibility=\"HIDDEN\" style=\"visibility:var(--no,revert-layer)\"/><rect id=\"r2\" x=\"40\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00aa00\" display=\"NONE\" style=\"display:var(--no,revert-layer)\"/><rect id=\"r3\" x=\"70\" y=\"10\" width=\"20\" height=\"20\" fill=\"#00aa00\" mix-blend-mode=\"MULTIPLY\" style=\"mix-blend-mode:var(--no,revert-layer)\"/></defs><use href=\"#r1\"/><use href=\"#r2\"/><use href=\"#r3\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 80 20\" width=\"80\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect display=\"none\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect display=\"none\" x=\"40\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect style=\"mix-blend-mode: multiply\" x=\"70\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_fb_val_top_semi",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0}.r{fill:#00c;fill:var(--no,a;b)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_eval_cycle_wait_fb_nested",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--inh:#0a0}.r{--a:var(--b,var(--c));--b:var(--no);--c:#0a0;fill:var(--a,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r8_use_display_attr_var_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><defs><rect id=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#00aa00\" display=\"var(--d,none)\"/></defs><use href=\"#r\" style=\"--d:inline\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_prule_star_no_init_ok",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"*\";inherits:true}.r{--p:#0a0;fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_int_plus",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;integer>\";inherits:true;initial-value:0}.r{--p:+1;opacity:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r7_use_nested_use_x_var",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><defs><rect id=\"r\" x=\"0\" y=\"10\" width=\"30\" height=\"30\" fill=\"#00aa00\"/><use id=\"u1\" href=\"#r\" x=\"var(--dx)\"/></defs><use href=\"#u1\" style=\"--dx:20px\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"20 10 30 30\" width=\"30\" height=\"30\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"10\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\" transform=\"matrix(1.0,0.0,0.0,1.0,20,0)\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r3_prop_star_cycle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"*\";inherits:true;initial-value:#0a0}.r{--p:var(--p);fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r5_blk_esc_custom_brace_obs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{\\2d-a:{x};fill:var(--a,#0a0)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_fb_val_env_upper",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0}.r{fill:#00c;fill:var(--no,ENV(x))}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_fb_val_url_esc_sp",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0}.r{fill:#00c;fill:var(--no,url(a\\ b))}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"none\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_421_property_0_for_a_length",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;length>\";inherits:true;initial-value:9px}.r{--p:0;width:var(--p)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 0 40\" width=\"0\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"0\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_405_property_inherits_quoted",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;color>\";inherits:\"true\";initial-value:#0a0}.r{fill:var(--p,#888)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(136,136,136)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r5_cmt_url_protects",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{--u:url(a/*);--c:#0a0;--v:*/);fill:var(--c,#888)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_135_inline_c_0a0_c_revert",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><g style=\"--c:#00c\"><rect width=\"40\" height=\"40\" style=\"--c:#0a0;--c:revert;fill:var(--c,#888)\"/></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r6_inl_brace_ok",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" style=\"--u:{a};--c:#0a0;fill:var(--c,#888)\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r12_cname_len2_in_var",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" style=\"fill:var(--c);--c:#00aa00;--c:var(--)\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_u_decl_env_esc_start_in_fb",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{fill:var(--no,\\65nv(zz,#0a0))}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_subst_str_dq_var",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0;--n:--c;}.r{fill:#00c;fill:\"var(--c)\"}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_fb_val_url_dq",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0}.r{fill:#00c;fill:var(--no,url(\"a b\"))}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"none\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_esc_comma_miss",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>:root{--a:#c00}.r{fill:var(--a\\,b,#0a0)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_395_property_important",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;color>\"!important;inherits:true;initial-value:#0a0}.r{fill:var(--p,#888)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(136,136,136)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r3_uend_esc_rp",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{--u:url(a\\)b\"c);--c:#0a0;fill:var(--c,#888)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_wide_unset_plain",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>.p{--c:#0a0}.r{--c:#00c;--c:unset;fill:var(--c,#888)}</style><g class=\"p\"><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r5_sub_attr_custom_name",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>:root{--c:#0a0}.r{fill:#00c;fill:var(--no,attr(--c))}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_lit_case_bad",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"red | lime\";inherits:true;initial-value:lime}.r{--p:RED;fill:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,255,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_prule_nocolon_init_val",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --c{syntax:\"&lt;color>\";inherits:false;initial-value:#00aa00;initial-value_}.r{fill:var(--c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_tfn_bad",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;transform-function>\";inherits:true;initial-value:scale(1.5)}.r{--p:bogus(1);transform:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"15 15 60 60\" width=\"60\" height=\"60\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\" transform=\"matrix(1.5,0.0,0.0,1.5,0,0)\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_val_url_brack_brace",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" style=\"fill:var(--u,#cc0000);--u:url(a[b)\"/><rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" style=\"fill:var(--v,#cc0000);--v:url(a{b)\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 70 30\" width=\"70\" height=\"30\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"none\" stroke=\"none\"/>\n    <rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" fill=\"none\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r6_patom_cident_esc",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;custom-ident> | &lt;color>\";inherits:true;initial-value:#0a0}.r{--p:\\66oo;fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_cident_def_bad",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;custom-ident>\";inherits:true;initial-value:round}.r{--p:default;stroke:#0a0;stroke-width:6;stroke-linejoin:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"7 7 46 46\" width=\"46\" height=\"46\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"rgb(0,170,0)\" stroke-width=\"6\" stroke-linejoin=\"round\" stroke-miterlimit=\"4\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r11_iacvt_rx_and_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"10\" ry=\"10\" style=\"rx:var(--no)\" fill=\"#00aa00\"/><rect x=\"70\" y=\"10\" width=\"40\" height=\"40\" opacity=\"0.2\" style=\"opacity:var(--no)\" fill=\"#00aa00\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 100 40\" width=\"100\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" rx=\"10\" ry=\"10\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"70\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r7_eof_extra_close_then_open",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" style=\"--c:);fill:var(--c,#00aa00\"/><rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" style=\"--c:];fill:var(--c,#00aa00\"/><rect x=\"70\" y=\"10\" width=\"20\" height=\"20\" style=\"--c:};fill:var(--c,#00aa00\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 80 20\" width=\"80\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"40\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"70\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r12_non_inh_mid_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --x{syntax:\"&lt;color>\";inherits:false;initial-value:#00aa00}.outer{--x:#cc0000}.mid{--other:1}.r{--x:inherit;fill:var(--x)}</style><g class=\"outer\"><g class=\"mid\"><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></g></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <g>\n      <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    </g>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_013_value_var_c_red",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>:root{--c:#0a0;--e:;--e:;--r:0,170,0;--r2:0 170;--h:.5;--hx:0a0;--hash:#;--deg:120;--important:#0a0!important;--sp:   #0a0   ;--com:/*x*/#0a0/*y*/;--n:--c;--1:#0a0;--é:#0a0;---x:#0a0;---:#0a0;--wide:initial;}.r{fill:#00c;fill:var(c,red)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r5_use_prop_abs_calc_vh",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;length>\";inherits:true;initial-value:10px}.g{font-size:12px;--p:calc(1em + 10vh)}.u{font-size:36px;width:var(--p);fill:#0a0}</style><defs><g id=\"a\" class=\"g\"><rect class=\"u\" y=\"10\" height=\"20\"/></g></defs><use href=\"#a\" style=\"--z:1\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 10 22 20\" width=\"22\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"10\" width=\"22\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_use_fs_attr_var_and_rl_fs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><defs><rect id=\"r1\" x=\"10\" y=\"10\" width=\"2em\" height=\"20\" fill=\"#00aa00\" font-size=\"var(--fs)\"/><rect id=\"r2\" x=\"80\" y=\"10\" width=\"2em\" height=\"20\" fill=\"#0000cc\" font-size=\"15px\" style=\"font-size:var(--no,revert-layer)\"/></defs><use href=\"#r1\" style=\"--fs:20px\"/><use href=\"#r2\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 100 20\" width=\"100\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"80\" y=\"10\" width=\"30\" height=\"20\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_337_attribute_points",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>:root{--a:40;--b:20;--p:0 0 40 0 0 40;--d:path(\"M0 0h40v40z\")}</style><polygon points=\"var(--p)\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 0 0\" width=\"0\" height=\"0\">\n  <g inkscape:groupmode=\"layer\">\n    <polygon points=\"\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_171_cycle_through_an_unused_fallback",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>:root{}.r{--a:var(--b,var(--a));--b:#00c;fill:var(--a,#0a0)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_378_property_no_initial",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;color>\";inherits:true}.r{fill:var(--p,#888)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(136,136,136)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r11_val_cdo_with_color",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" style=\"--c:&lt;!-- #00aa00;fill:var(--c,#cc0000)\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_val_env_empty_nocomma",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{fill:#0a0;fill:env( )}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_sup_custom_mismatch_cb",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@supports (--a: {]) { .r { fill: #0a0; } }</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_sup_custom_str_dq_semi",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@supports (--a: \"a;b\") { .r { fill: #0a0; } }</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_fb_val_str_sq_esc",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0}.r{fill:#00c;fill:var(--no,'a\\'b')}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_fb_val_url_bad_sq",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0}.r{fill:#00c;fill:var(--no,url(a'b))}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_fb_val_url_bad_lp",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0}.r{fill:#00c;fill:var(--no,url(a(b))}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_glue_minus_num",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--a:-;--b:5px}.r{fill:#00c;x:var(--a)var(--b)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_glue_plus_num",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--a:+;--b:20px}.r{fill:#00c;x:var(--a)var(--b)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_subst_str_sq_var",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0;--n:--c;}.r{fill:#00c;fill:'var(--c)'}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_subst_env_empty_comma",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--c:#0a0;--n:--c;}.r{fill:#00c;fill:env(,#0a0)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_glue_hash_hex",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--a:#;--b:0a0}.r{fill:#00c;fill:var(--a)var(--b)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_glue_dot_num",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>:root{--a:.;--b:5}.r{fill:#00c;opacity:var(--a)var(--b)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_425_property_integer_1_0",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;integer>\";inherits:true;initial-value:1}.r{--p:.4;opacity:var(--p)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r5_sub_env_fb_none_after_lit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{fill:#00c;fill:#0a0 env(zz,var(--no))}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_416_property_empty_on_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;color>\";inherits:true;initial-value:#0a0}.r{--p:}.r{fill:var(--p,#888)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_402_property_image",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;image>|&lt;color>\";inherits:true;initial-value:#0a0}.r{fill:var(--p,#888)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_439_property_initial_2ex",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;length-percentage>\";inherits:true;initial-value:2ex}.r{width:var(--p,30px)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 30 40\" width=\"30\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"30\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_uend_quoted_sq_dq",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" style=\"--u:url('a;b');--v:url(&quot;a;b&quot;);--c:#00aa00;fill:var(--c)\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 30 30\" width=\"30\" height=\"30\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_435_property_initial_2rem",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;length-percentage>\";inherits:true;initial-value:2rem}.r{width:var(--p,30px)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 30 40\" width=\"30\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"30\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r7_imp_unclosed_url",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>rect{--c:#00aa00;fill:var(--c);--c:url(!important</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"none\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_val_url_sq_lparen",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@supports (--a: url('a(b')) { .r { fill: #0a0; } }</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r5_cmt_url_protects_2",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{--u:URL(a/*);--c:#0a0;--v:*/);fill:var(--c,#888)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_scc_already_ok_unused_fb_cycle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{--x:#0a0;--a:var(--x,var(--a));fill:var(--a,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_wide_ident_trailing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>.p{--c:#0a0}.r{--c:#00c;--c:\\69nherit x;fill:var(--c,#888)}</style><g class=\"p\"><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_uend_url_sp_paren2",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.r{--u:url (a\"b);--c:#c00;--d:\");--c:#0a0;fill:var(--c,#888)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r3_glue_pct",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>:root{--a:50;--b:%}.r{fill:#00c;fill-opacity:var(--a)var(--b);fill:#0a0}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r8_eval_3cycle_fb",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.a{--x:var(--y,#cc0000);--y:var(--z);--z:var(--x);fill:var(--x,#00aa00)}</style><rect class=\"a\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_prop_relunit_ch",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;length>\";inherits:true;initial-value:2ch}.r{width:var(--p,30px)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 30 40\" width=\"30\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"30\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_int_minus",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;integer>\";inherits:true;initial-value:1}.r{--p:-0;opacity:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\" opacity=\"0\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_pdesc_syntax_trailing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;color>\" extra;inherits:true;initial-value:#0a0}.r{fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_len_bad",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;length>\";inherits:true;initial-value:25px}.r{--p:notlen;width:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 25 40\" width=\"25\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"25\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_pct_bad_str",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;percentage>\";inherits:true;initial-value:20%}.r{--p:ab%;fill-opacity:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" fill-opacity=\"0.2\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_patom_ang_calc",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;angle>\";inherits:true;initial-value:10deg}.r{--p:calc(15deg + 15deg);rotate:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"-16.3397 13.6603 54.641 54.641\" width=\"54.641\" height=\"54.641\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"none\" transform=\"matrix(0.8660254037844387,0.49999999999999994,-0.49999999999999994,0.8660254037844387,0,0)\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_psyn_kw_unset",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"unset | &lt;color>\";inherits:true;initial-value:#0a0}.r{fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_psyn_kw_revert",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"revert | &lt;color>\";inherits:true;initial-value:#0a0}.r{fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_psyn_kw_initial",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"initial | &lt;color>\";inherits:true;initial-value:#0a0}.r{fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r8_eval_plain_rl_to_var",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@layer l1,l2;@layer l1{.r{--p:var(--q);--q:#00aa00}}@layer l2{.r{--p:revert-layer}}.r{fill:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r3_ptype_time",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;time> | &lt;color>\";inherits:true;initial-value:#0a0}.r{fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_plen_len_neg",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;length>\";inherits:true;initial-value:25px}.r{--p:-10px;x:var(--p);fill:#0a0}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"-10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"-10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r7_use_svg_width_attr_var",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><defs><svg id=\"s\" width=\"var(--w)\" height=\"40\"><rect x=\"10\" y=\"10\" width=\"inherit\" height=\"30\" fill=\"#00aa00\"/></svg></defs><use href=\"#s\" style=\"--w:2em\" font-size=\"15\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 0 30\" width=\"0\" height=\"30\">\n  <defs>\n    <mask id=\"jas-m1\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"200\" height=\"40\">\n      <rect x=\"0\" y=\"0\" width=\"200\" height=\"40\" fill=\"rgb(255,255,255)\" stroke=\"none\"/>\n    </mask>\n  </defs>\n  <g mask=\"url(#jas-m1)\" inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"0\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_441_property_the_last_one_wins",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>@property --p{syntax:\"&lt;color>\";inherits:true;initial-value:#0a0}@property --p{syntax:\"&lt;color>\";inherits:true;initial-value:#00c}.r{fill:var(--p,#888)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_psyn_kw_rl",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"revert-layer | &lt;color>\";inherits:true;initial-value:#0a0}.r{fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r6_patom_pct_1digit",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;percentage>\";inherits:true;initial-value:5%}.r{fill:#0a0;fill-opacity:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" fill-opacity=\"0.05\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r3_ptype_resolution",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;resolution> | &lt;color>\";inherits:true;initial-value:#0a0}.r{fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_pint_nine",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;integer>\";inherits:true;initial-value:1}.r{--p:9;stroke:#0a0;stroke-width:var(--p)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"5.5 5.5 49 49\" width=\"49\" height=\"49\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(204,0,204)\" stroke=\"rgb(0,170,0)\" stroke-width=\"9\" stroke-miterlimit=\"4\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_patom_ang_bad_ident",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;angle> | &lt;color>\";inherits:true;initial-value:#0a0}.r{--p:foo;fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_use_use_nested_svg_geom",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" viewBox=\"0 0 160 120\" fill=\"#c0c\"><style>.s{x:var(--x);width:var(--w)}.u{fill:#0a0}</style><defs><svg id=\"a\" class=\"s\" height=\"40\"><rect class=\"u\" width=\"100%\" height=\"100%\"/></svg></defs><use href=\"#a\" style=\"--x:20px;--w:50px\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 160 40\" width=\"160\" height=\"40\">\n  <defs>\n    <mask id=\"jas-m1\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"160\" height=\"40\">\n      <rect x=\"0\" y=\"0\" width=\"160\" height=\"40\" fill=\"rgb(255,255,255)\" stroke=\"none\"/>\n    </mask>\n  </defs>\n  <g mask=\"url(#jas-m1)\" inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"160\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_patom_url_nonurl",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;url> | &lt;color>\";inherits:true;initial-value:#0a0}.r{--p:foo(a);fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_use_live_blocked_by_var",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><defs><rect id=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"var(--c,#00aa00)\" stroke=\"#000000\" font-family=\"sans-serif\" font-size=\"12\"/></defs><use href=\"#r\" style=\"--c:#0000cc\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"9.5 9.5 41 41\" width=\"41\" height=\"41\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"rgb(0,0,0)\" stroke-width=\"1\" stroke-miterlimit=\"4\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_patom_cident_trail",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;custom-ident> | &lt;color>\";inherits:true;initial-value:#0a0}.r{--p:foo(1);fill:var(--p,#00c)}</style><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r7_abs_reg_len_pct_and_nonrel",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --lp{syntax:\"&lt;length-percentage>\";inherits:true;initial-value:10px}.g{font-size:20px;--lp:50%}.r{width:var(--lp);fill:#00aa00}</style><g class=\"g\"><rect class=\"r\" x=\"10\" y=\"10\" height=\"30\"/></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 100 30\" width=\"100\" height=\"30\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"100\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r2_prop_abs_calc_rem",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --p{syntax:\"&lt;length>\";inherits:true;initial-value:10px}.g{font-size:12px;--p:calc(1rem + 10vw)}.r{font-size:36px;width:var(--p);fill:#0a0}</style><g class=\"g\"><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 44 40\" width=\"44\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"44\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_010_value_var_c_red",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>:root{--c:#0a0;--e:;--e:;--r:0,170,0;--r2:0 170;--h:.5;--hx:0a0;--hash:#;--deg:120;--important:#0a0!important;--sp:   #0a0   ;--com:/*x*/#0a0/*y*/;--n:--c;--1:#0a0;--é:#0a0;---x:#0a0;---:#0a0;--wide:initial;}.r{fill:#00c;fill:var(--c red)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,0,204)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_047_value_env_c_red",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"160\" height=\"120\" fill=\"#c0c\"><style>:root{--c:#0a0;--e:;--e:;--r:0,170,0;--r2:0 170;--h:.5;--hx:0a0;--hash:#;--deg:120;--important:#0a0!important;--sp:   #0a0   ;--com:/*x*/#0a0/*y*/;--n:--c;--1:#0a0;--é:#0a0;---x:#0a0;---:#0a0;--wide:initial;}.r{fill:#00c;fill:env(--c,red)}</style><rect class=\"r\" width=\"40\" height=\"40\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_use_fs_vw_prop",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --len{syntax:\"&lt;length>\";inherits:true;initial-value:10px}.p{font-size:15vw;--len:1em}.r{font-size:40px;width:var(--len);fill:#0a0}</style><defs><g id=\"a\" class=\"p\"><rect class=\"r\" x=\"10\" y=\"10\" height=\"20\"/></g></defs><use href=\"#a\" style=\"--z:1\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 30 20\" width=\"30\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"30\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_use_fs_vh_prop",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --len{syntax:\"&lt;length>\";inherits:true;initial-value:10px}.p{font-size:20vh;--len:1em}.r{font-size:40px;width:var(--len);fill:#0a0}</style><defs><g id=\"a\" class=\"p\"><rect class=\"r\" x=\"10\" y=\"10\" height=\"20\"/></g></defs><use href=\"#a\" style=\"--z:1\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 20 20\" width=\"20\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_eof_url_closed_vs_bad",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><defs><linearGradient id=\"g1\"><stop offset=\"0\" stop-color=\"#00aa00\"/></linearGradient></defs><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" style=\"fill:var(--u,#cc0000);--u:var(--no,url(#g1))\"/><rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" style=\"fill:var(--u,#00aa00);--u:var(--no,url(a b\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 70 30\" width=\"70\" height=\"30\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n    <rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r4_use_fs_rem_prop",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --len{syntax:\"&lt;length>\";inherits:true;initial-value:10px}.p{font-size:2rem;--len:1em}.r{font-size:40px;width:var(--len);fill:#0a0}</style><defs><g id=\"a\" class=\"p\"><rect class=\"r\" x=\"10\" y=\"10\" height=\"20\"/></g></defs><g font-size=\"10px\"><use href=\"#a\" style=\"--z:1\"/></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"10 10 48 20\" width=\"48\" height=\"20\">\n  <g inkscape:groupmode=\"layer\">\n    <rect x=\"10\" y=\"10\" width=\"48\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r9_subst_token_glue_sep",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>.a{--x:10;--y:20;stroke-dasharray:var(--x)var(--y);stroke:#00aa00;stroke-width:6;fill:none}.b{--x:translate(10px);--y:translate(20px);transform:var(--x)var(--y);fill:#00aa00}.c{--x:10px;--y:20px;stroke-dasharray:var(--x)var(--y);stroke:#0000cc;stroke-width:6;fill:none}</style><path class=\"a\" d=\"M10 20h60\"/><rect class=\"b\" x=\"10\" y=\"40\" width=\"20\" height=\"20\"/><path class=\"c\" d=\"M90 20h60\"/></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"7 17 146 43\" width=\"146\" height=\"43\">\n  <g inkscape:groupmode=\"layer\">\n    <path d=\"M10,20 L70,20\" fill=\"none\" stroke=\"rgb(0,170,0)\" stroke-width=\"6\" stroke-dasharray=\"10,20\" stroke-miterlimit=\"4\"/>\n    <rect x=\"10\" y=\"40\" width=\"20\" height=\"20\" fill=\"rgb(0,170,0)\" stroke=\"none\" transform=\"matrix(1.0,0.0,0.0,1.0,30,0)\"/>\n    <path d=\"M90,20 L150,20\" fill=\"none\" stroke=\"rgb(0,0,204)\" stroke-width=\"6\" stroke-dasharray=\"10,20\" stroke-miterlimit=\"4\"/>\n  </g>\n</svg>"
+    },
+    {
+      "name": "r791_r5_deep_env_at_32",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\" fill=\"#c0c\" font-size=\"24px\"><style>@property --ni{syntax:\"&lt;color>\";inherits:false;initial-value:#00c}.top{--inh:#c00;--ni:#f00}.r{fill:var(--inh);stroke:var(--ni);stroke-width:6}</style><g class=\"top\"><g style=\"--g0:0\"><g style=\"--g1:1\"><g style=\"--g2:2\"><g style=\"--g3:3\"><g style=\"--g4:4\"><g style=\"--g5:5\"><g style=\"--g6:6\"><g style=\"--g7:7\"><g style=\"--g8:8\"><g style=\"--g9:9\"><g style=\"--g10:10\"><g style=\"--g11:11\"><g style=\"--g12:12\"><g style=\"--g13:13\"><g style=\"--g14:14\"><g style=\"--g15:15\"><g style=\"--g16:16\"><g style=\"--g17:17\"><g style=\"--g18:18\"><g style=\"--g19:19\"><g style=\"--g20:20\"><g style=\"--g21:21\"><g style=\"--g22:22\"><g style=\"--g23:23\"><g style=\"--g24:24\"><g style=\"--g25:25\"><g style=\"--g26:26\"><g style=\"--g27:27\"><g style=\"--g28:28\"><g style=\"--g29:29\"><g style=\"--g30:30\"><g style=\"--inh:#0a0;--ni:#ff0\"><rect class=\"r\" x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></g></svg>",
+      "twin": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"7 7 46 46\" width=\"46\" height=\"46\">\n  <g inkscape:groupmode=\"layer\">\n    <g>\n      <g>\n        <g>\n          <g>\n            <g>\n              <g>\n                <g>\n                  <g>\n                    <g>\n                      <g>\n                        <g>\n                          <g>\n                            <g>\n                              <g>\n                                <g>\n                                  <g>\n                                    <g>\n                                      <g>\n                                        <g>\n                                          <g>\n                                            <g>\n                                              <g>\n                                                <g>\n                                                  <g>\n                                                    <g>\n                                                      <g>\n                                                        <g>\n                                                          <g>\n                                                            <g>\n                                                              <g>\n                                                                <g>\n                                                                  <g>\n                                                                    <rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"rgb(0,0,204)\" stroke-width=\"6\" stroke-miterlimit=\"4\"/>\n                                                                  </g>\n                                                                </g>\n                                                              </g>\n                                                            </g>\n                                                          </g>\n                                                        </g>\n                                                      </g>\n                                                    </g>\n                                                  </g>\n                                                </g>\n                                              </g>\n                                            </g>\n                                          </g>\n                                        </g>\n                                      </g>\n                                    </g>\n                                  </g>\n                                </g>\n                              </g>\n                            </g>\n                          </g>\n                        </g>\n                      </g>\n                    </g>\n                  </g>\n                </g>\n              </g>\n            </g>\n          </g>\n        </g>\n      </g>\n    </g>\n  </g>\n</svg>"
     }
   ]
 }
