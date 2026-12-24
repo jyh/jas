@@ -543,9 +543,20 @@ func dispatchPanelAction(
         LayersPanel.runEffectsInScope(actionName: name, effects: effects, ctx: ctxWithParams,
                                       model: model, actions: actions, dialogs: dialogs)
     } else {
-        runEffects(effects, ctx: ctxWithParams, store: store,
-                   actions: actions, dialogs: dialogs,
-                   platformEffects: platformEffects)
+        let run = {
+            runEffects(effects, ctx: ctxWithParams, store: store,
+                       actions: actions, dialogs: dialogs,
+                       platformEffects: platformEffects)
+        }
+        // `snapshot` says that the action is one undo step. In Align's table it
+        // does nothing, for each handler there brackets its own write, so an
+        // action of several writes was a step for each: Swap Arrowheads was
+        // four. The brackets inside join this one, and a run that changed
+        // nothing leaves no step (``Model/commitTxn()``).
+        let oneStep = effects.contains {
+            $0 as? String == "snapshot" || ($0 as? [String: Any])?["snapshot"] != nil
+        }
+        if oneStep { model.withTxn(run) } else { run() }
     }
     // Bridge a store-level dialog transition to the SwiftUI
     // overlay — without this, open_dialog effects from widget

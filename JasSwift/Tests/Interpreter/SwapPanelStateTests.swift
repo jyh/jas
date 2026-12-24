@@ -77,6 +77,8 @@ private func findWidget(_ node: Any, _ id: String) -> [String: Any]? {
             ?? behavior["effects"] as? [Any])
     let s = strokeStore()
     run(effects, s)
-    #expect(panel(s) == ["none", "simple_arrow", "150.0", "100.0"])
+    #expect(Array(panel(s).prefix(2)) == ["none", "simple_arrow"])
+    // A scale that went through an expression may be the whole number 150.
+    #expect(["start_arrowhead_scale", "end_arrowhead_scale"].map { jsonNumber(s.getPanel("stroke", $0)) } == [150, 100])
     #expect(s.get("stroke_start_arrowhead") as? String == "none")
 }
