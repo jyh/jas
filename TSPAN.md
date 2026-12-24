@@ -283,6 +283,14 @@ so round-trips are byte-stable:
   away, if every range is in such a tspan or says its own, all of them say the
   same line, and none comes from outside the text. A text whose tspans say
   nothing of a line says it itself, as before.
+- **The lines of another program's text add up.** In a file this app did not
+  write, a line that a group, a `<use>`, the `<text>`, its `<textPath>`, a link
+  or a `<tspan>` says stays under every letter inside it, and `none` or
+  `initial` takes nothing away. So on import the element has the lines of all
+  that stands round it with its own, and a range that says a line has that one
+  and all of those round it; a range that says none says nothing. All of them
+  are painted in one colour, as above, where a browser paints each in the fill
+  of the element that says it.
 - **Per-range `stroke` is three-state**, as `fill` is (unset / inherit ·
   explicit `none` · a whole `Stroke`): `"stroke": null`, `"stroke": "none"`,
   or the object an element's stroke is in canonical JSON. A range's stroke is

@@ -421,10 +421,10 @@
       "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"underline\">AB</tspan><tspan text-decoration=\"line-through\">CD</tspan>"]
     },
     {
-      "name": "a_line_inside_a_line_round_it_is_its_own",
+      "name": "a_line_inside_a_line_round_it_has_both",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline\"><tspan>AB</tspan><tspan text-decoration=\"line-through\">CD</tspan></tspan></text></svg>",
       "forbid": ["text-decoration=\"underline\"><tspan>"],
-      "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline\">AB</tspan><tspan text-decoration=\"line-through\">CD</tspan>"]
+      "require": ["font-size=\"16\" fill=", "<tspan>AB</tspan><tspan text-decoration=\"underline\">AB</tspan><tspan text-decoration=\"line-through underline\">CD</tspan>"]
     },
     {
       "name": "a_line_beside_a_range_that_says_nothing_is_its_own",
@@ -436,7 +436,7 @@
       "name": "a_line_on_a_path_beside_letters_before_it_is_its_own",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"sans-serif\" font-size=\"16\">AB<textPath path=\"M10,50 L200,50\" xml:space=\"preserve\"><tspan text-decoration=\"underline\"><tspan>CD</tspan></tspan><tspan text-decoration=\"none\">AB</tspan></textPath></text></svg>",
       "forbid": ["font-size=\"16\" text-decoration"],
-      "require": ["<tspan text-decoration=\"underline\">CD</tspan><tspan text-decoration=\"none\">AB</tspan>"]
+      "require": ["<tspan text-decoration=\"underline\">CD</tspan><tspan>AB</tspan>"]
     },
     {
       "name": "a_text_with_no_line_says_none_round_no_range",

@@ -1334,7 +1334,8 @@ impl<'a> Opening<'a> {
                 }
             }
             for (i, (p, _)) in FROM_ABOVE.iter().enumerate() {
-                if node.attrs.get(*p).is_some_and(|v| !takes_from_above(p, v)) { said |= 1 << (i + FOUR.len()); }
+                // A text that says a line has those of what stands round it too.
+                if *p != LINE && node.attrs.get(*p).is_some_and(|v| !takes_from_above(p, v)) { said |= 1 << (i + FOUR.len()); }
             }
             let tag = strip_ns(&node.tag);
             let lengths = || LENGTHS.iter().chain(CSS_TRANSFORM_PENDING_ATTRS).filter_map(|p| node.attrs.get(*p));
@@ -1514,6 +1515,10 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     only.attrs.retain(|p, v| {
         !PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p) || !takes_from_above(p, v)
     });
+    if let (Some(a), Some(b)) = (node.attrs.get(LINE), only.attrs.get(LINE)) {
+        let both = add_lines(Some(&lines_said(Some(a))), lines_said(Some(b)));
+        only.attrs.insert(LINE.into(), both);
+    }
     plain_size(&mut only, here.font, here.root_font, here.root_vw, here.root_vh);
     let moved = match (node.attrs.remove("transform"), only.attrs.remove("transform")) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
@@ -3091,6 +3096,36 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
 
 const BLACK: &str = "rgb(0,0,0)";
 
+const LINE: &str = "text-decoration";
+
+/// The line words of `own` drawn over those of `above`: a line that an element says
+/// stays under every letter inside it, whatever is said there (CSS Text Decoration 3,
+/// 2.1: "propagated"), so `none` takes nothing away.
+fn add_lines(above: Option<&String>, own: String) -> String {
+    let words = |s: &str| s.split_ascii_whitespace().filter(|w| *w != "none").map(str::to_string).collect::<Vec<_>>();
+    let (mut all, says) = (above.map(|a| words(a)).unwrap_or_default(), words(&own));
+    if all.is_empty() { return own; }
+    if says.iter().any(|w| !all.contains(w)) {
+        all.extend(says);
+        all.sort_unstable();
+        all.dedup();
+    }
+    all.join(" ")
+}
+
+/// The lines these attributes say, `none` where they say none or nothing readable.
+fn lines_said(raw: Option<&String>) -> String {
+    raw.and_then(|v| super::normalize_css_presentation_value(LINE, super::trim_svg_ws(v), false, false)).unwrap_or_else(|| "none".into())
+}
+
+/// What a range of another program's text says of a line, as a range says it here, in
+/// place of the text's: its own with all of those round it, or nothing.
+fn say_lines(says: &mut HashMap<String, String>, here: &Above) {
+    if let Some(own) = says.remove(LINE) && lines_said(Some(&own)) != "none" {
+        says.extend(here.named.get(LINE).map(|all| (LINE.to_string(), all.clone())));
+    }
+}
+
 /// Take what this node says over what is above it, each value made plain.
 fn take_named(node: &mut XmlNode, here: &mut Above) {
     if let Some(v) = plain_size(node, here.font, here.root_font, here.root_vw, here.root_vh) { here.font = v; }
@@ -3185,7 +3220,7 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
         let low = v.to_ascii_lowercase();
         match low.as_str() {
             "inherit" | "unset" | "revert" => {}
-            "initial" => { here.named.remove(p); }
+            "initial" => { if p != LINE { here.named.remove(p); } }
             _ if p == "color" => {
                 if low != "currentcolor" && is_valid_color_value(v) {
                     here.named.insert(p, v.to_string());
@@ -3193,6 +3228,7 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             }
             _ => {
                 let Some(norm) = super::normalize_css_presentation_value(p, v, false, false) else { continue };
+                let norm = if p == LINE { add_lines(here.named.get(p), norm) } else { norm };
                 here.named.insert(p, norm);
             }
         }
@@ -4077,7 +4113,6 @@ enum TextSeg {
 /// others. Anything else is left as it is: a letter outside the ranges, a range that
 /// says nothing of a line, two different lines, or a line from outside.
 fn take_line_up(node: &mut XmlNode, here: &mut Above) {
-    const LINE: &str = "text-decoration";
     let on_a_path = node.children.len() == 1 && strip_ns(&node.children[0].tag) == "textPath";
     let holder = if on_a_path { &mut node.children[0] } else { node };
     if here.named.get(LINE).is_some_and(|l| trim_svg_ws(l) != "none") {
@@ -4237,6 +4272,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                                 })
                                 .map(|(k, v)| (k.clone(), v.clone()))
                                 .collect();
+                            say_lines(&mut says, &inner);
                             let link_has_looks = !says.is_empty();
                             if let Some(parent_outer) = &top.outer {
                                 for (p, v) in parent_outer {
@@ -4918,6 +4954,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                     } else {
                         child.attrs.clone()
                     };
+                    if !ours { say_lines(&mut says, &inner); }
                     let link_has_looks = link && !says.is_empty();
                     if let Some(parent_outer) = &top.outer {
                         for (p, v) in parent_outer {

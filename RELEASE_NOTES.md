@@ -22,13 +22,21 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A line under a text stays there when a word in it has another, or none (every app)
+
+**Affects:** how an SVG file from another program is opened, where a group, a `<use>`, a `<text>`, its `<textPath>`, a link or a `<tspan>` has a `text-decoration` and something inside it has one too, `none` included.
+
+**What changed.** We drew the innermost line alone: an underlined text with a struck-through word had no line under that word, and `none` on a word or on the text took away the line of what stood round it. SVG draws the line of each of them under all its letters, so such a word now has both lines and `none` takes nothing away, as in a browser. Files saved by our own apps mean what they meant.
+
+**Pinned by:** 8 shared pairs (`a_line_under_a_text_stays_under_a_range_that_says_another_or_none` through `a_line_under_letters_that_are_not_drawn_and_a_range_that_is`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift.
+
 ## 2026-12-24 — A word left out of an underline is left out in other programs too (every app)
 
 **Affects:** drawings we save, with a text that is underlined or struck through as a whole but for some of its words, or with another line on some of them.
 
 **What changed.** SVG draws the line of a whole text under all its letters, so in a browser or another program such a drawing showed the line under the words that have none in our apps, and two lines on a word with a line of its own. The file now says the line round the words that have it, in the colour it had. It opens in our apps as it was saved. An older file still opens as before; **save it once more to mend it** for other programs.
 
-**Pinned by:** 14 cases (`a_line_under_a_text_but_for_a_word` through `a_line_on_a_path_beside_letters_before_it_is_its_own`) in `test_fixtures/svg_save/default_attrs_idempotence.json`, read by Python, Rust, and Swift.
+**Pinned by:** 25 cases (`a_line_under_a_text_but_for_a_word` through `letters_after_a_range_inside_a_line_are_kept`) in `test_fixtures/svg_save/default_attrs_idempotence.json`, read by Python, Rust, and Swift.
 
 ## 2026-12-24 — Place, baseline, side, and visibility of text on a path (every app)
 

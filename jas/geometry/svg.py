@@ -13049,6 +13049,8 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
     for p in list(only.attrib.keys()):
         if p in _SETTLE_INHERITED_PROPS and _takes_from_above(p, only.attrib[p]):
             del only.attrib[p]
+    if "text-decoration" in node.attrib and "text-decoration" in only.attrib:
+        only.attrib["text-decoration"] = _add_lines(_lines_said(node), _lines_said(only))
     _settle_plain_size(only, font, root_font, root_vw, root_vh)
     outer_tf = node.attrib.pop("transform", None)
     inner_tf = only.attrib.pop("transform", None)
@@ -13251,7 +13253,8 @@ def _open_uses(root: ET.Element) -> bool:
                             said = said | no if v_s.lower() == "none" else said & ~no
             for bit_idx, prop in enumerate(_SETTLE_FROM_ABOVE, len(_SETTLE_FOUR)):
                 val = nd.attrib.get(prop)
-                if val is not None and not _takes_from_above(prop, val):
+                # A text that says a line has those of what stands round it too.
+                if val is not None and prop != "text-decoration" and not _takes_from_above(prop, val):
                     said |= 1 << bit_idx
             tag = _strip_ns(nd.tag)
             lengths = [nd.attrib[p] for p in _SETTLE_LENGTHS if p in nd.attrib]
@@ -13835,6 +13838,35 @@ def _settle_remake_keep_pct(
     )
 
 
+def _add_lines(above: str | None, own: str) -> str:
+    """The line words of ``own`` drawn over those of ``above``: a line that an
+    element says stays under every letter inside it, whatever is said there (CSS
+    Text Decoration 3, 2.1: "propagated"), so `none` takes nothing away.
+    Mirrors Rust `foreign::add_lines`."""
+    has = [w for w in (above or "").split() if w != "none"]
+    says = [w for w in own.split() if w != "none"]
+    if not has:
+        return own
+    if all(w in has for w in says):
+        return " ".join(has)
+    return " ".join(sorted({*has, *says}))
+
+
+def _lines_said(node: ET.Element) -> str:
+    """The lines ``node`` says itself, `none` where it says none or nothing readable."""
+    said = _normalize_css_presentation_value("text-decoration", node.attrib.get("text-decoration", ""), allow_css_wide=False, is_css=False)
+    return "none" if said is None else said
+
+
+def _settle_say_lines(says: dict[str, str], here: _SettleAbove) -> None:
+    """What a range of another program's text says of a line, as a range says it
+    here, in place of the text's: its own with all of those round it, or nothing.
+    Mirrors Rust `foreign::say_lines`."""
+    own = _normalize_css_presentation_value("text-decoration", says.pop("text-decoration", ""), allow_css_wide=False, is_css=False)
+    if own is not None and own != "none":
+        says["text-decoration"] = here.named["text-decoration"]
+
+
 def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     """Mirror Rust `foreign::take_named`: update font, space preservation,
     visibility, length-valued paint/stroke attrs, and inherited named props."""
@@ -13922,7 +13954,8 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
         if low in _SETTLE_TAKES:
             continue
         if low == "initial":
-            here.named.pop(p, None)
+            if p != "text-decoration":
+                here.named.pop(p, None)
         elif p == "color":
             if low != "currentcolor" and _is_valid_color_value(vs):
                 here.named["color"] = vs
@@ -13930,7 +13963,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
             norm = _normalize_css_presentation_value(p, vs, allow_css_wide=False, is_css=False)
             if norm is None:
                 continue
-            here.named[p] = norm
+            here.named[p] = _add_lines(here.named.get(p), norm) if p == "text-decoration" else norm
     raw_ls = node.attrib.get("letter-spacing")
     if raw_ls is not None:
         ls_s = _trim_svg_ws(raw_ls)
@@ -14153,6 +14186,8 @@ def _settle_gather_runs(
                         }
                     else:
                         says = dict(child.attrib)
+                    if not ours:
+                        _settle_say_lines(says, inner)
                     link_has_looks = link and bool(says)
                     parent_outer = top[0]
                     if parent_outer is not None:
@@ -14799,6 +14834,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         k: v for k, v in child.attrib.items()
                         if k in _SETTLE_LINK_LOOKS and _trim_svg_ws(v).lower() not in _SETTLE_TAKES
                     }
+                    _settle_say_lines(says, inner)
                     parent_outer = top[0]
                     if parent_outer is not None:
                         for p, v in parent_outer.items():
