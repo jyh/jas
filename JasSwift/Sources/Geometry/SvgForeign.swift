@@ -722,7 +722,7 @@ private let deepest = 100
 private let liveDepth = 32
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
-private let openedMark = "data-jas-opened"
+let openedMark = "data-jas-opened"
 
 private func elements(_ e: XMLElement) -> [XMLElement] { (e.children ?? []).compactMap { $0 as? XMLElement } }
 
@@ -751,7 +751,7 @@ private func cloneXmlElement(_ root: XMLElement, stripIds: Bool = false) -> XMLE
         if let attrs = src.attributes {
             for a in attrs {
                 let n = a.name ?? ""
-                if stripIds && n == "id" { continue }
+                if stripIds && (n == "id" || n == cssUseEnvAttr) { continue }
                 if let attrNode = XMLNode.attribute(withName: n, stringValue: a.stringValue ?? "") as? XMLNode {
                     dst.addAttribute(attrNode)
                 }
@@ -908,8 +908,9 @@ private final class Opening {
     }
 
     func target(_ node: XMLElement) -> (node: XMLElement, held: Bool)? {
-        guard let href = (node.said("href") ?? node.said("xlink:href")).map(trimmed), href.hasPrefix("#") else { return nil }
-        return named[String(href.dropFirst())]
+        guard let raw = node.said("href") ?? node.said("xlink:href"),
+              let id = linkFragmentId(raw) else { return nil }
+        return named[id]
     }
 
     func walk(_ root: XMLElement) {
@@ -976,7 +977,9 @@ private final class Opening {
                             break
                         }
                         // A use of a hidden element draws nothing; a live copy of one is drawn.
-                        if target.said("display").map(trimmed) == "none" { cur.say("display", "none") }
+                        if target.said("display").map(trimmed) == "none", target.said(cssUseVarsAttr) != "d" {
+                            cur.say("display", "none")
+                        }
                         // Its place waits for the walk, which knows what a percentage is of.
                         if held, let (_, tg) = targetPainted(target, 0), curGroups + tg <= maxGroupDepth { break }
                         let id = target.said("id") ?? ""
@@ -1070,11 +1073,15 @@ private final class Opening {
     /// Text on a path may name the path instead of holding it.
     func bringPath(_ node: XMLElement) {
         node.say(textPathTransformAttr, nil)
+        node.say(textPathPathLengthAttr, nil)
         if node.said("path") != nil || node.said("d") != nil { return }
         if let path = target(node)?.node, let d = path.said("d") {
             node.say("path", d)
             if let tf = settlePathTransform(path) {
                 node.say(textPathTransformAttr, tf)
+            }
+            if let rawPl = path.said("pathLength") {
+                node.say(textPathPathLengthAttr, rawPl)
             }
         }
     }
@@ -1101,6 +1108,7 @@ private final class Opening {
         var maxHops = 0
         var maxGroups = 0
         while let (node, above, relGroups) = stack.popLast() {
+            if node.said(cssUseVarsAttr) != nil { return nil }
             func says(_ p: String) -> Bool {
                 node.said(p).map {
                     !takes($0)
@@ -1197,6 +1205,16 @@ private func moveToPlace(_ node: XMLElement, _ here: Above) {
     }
 }
 
+/// Whether an inherited attribute says nothing of its own: a word that hands down,
+/// the colour above by its name, or a value outside the grammar.
+private func takesFromAbove(_ prop: String, _ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    let low = cssAsciiLower(s)
+    if cssSame(low, "initial") { return false }
+    return takes(low) || (cssSame(prop, "color") && cssSame(low, "currentcolor"))
+        || normalizeCssPresentationValue(prop, s, allowCssWide: false, isCss: false) == nil
+}
+
 /// Whether `node` declares `transform: inherit`.
 private func inheritsTransform(_ node: XMLElement) -> Bool {
     node.said(cssTransformAttr).map { trimmed($0).lowercased() } == "inherit"
@@ -1226,7 +1244,9 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
-    for p in paintNames + fontNames + ["color", "visibility"] where only.said(p).map(takes) ?? false { only.say(p, nil) }
+    for p in paintNames + fontNames + ["color", "visibility"] {
+        if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
+    }
     _ = plainSize(only, here.font, here.rootFont, here.rootVw, here.rootVh)
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
     only.say("transform", moved.isEmpty ? nil : moved.joined(separator: " "))
@@ -1286,7 +1306,7 @@ private struct Above {
 }
 
 /// Settle a whole file, its style sheet already applied.
-func settleForeignSvg(_ root: XMLElement, unit: Double) {
+func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext? = nil) {
     openFont(root)
     let initVp = rootViewportSize(root, 16.0)
     let rootFont = plainSize(root, 16, 16, initVp.0, initVp.1) ?? 16
@@ -1299,6 +1319,9 @@ func settleForeignSvg(_ root: XMLElement, unit: Double) {
         here.tall = root.said("height").flatMap { lengthVp($0, 150, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 150
     }
     openUses(root, here)
+    if let ctx = useCssCtx {
+        reapplyCssVarsInOpenedUses(root, ctx)
+    }
     for child in elements(root) where child.tag == undrawnTag { child.detach() }
     settleGradientHrefs(root)
     settleNode(root, here, root: true)
@@ -1324,6 +1347,7 @@ private let cssTransformPendingAttrs = [
     "transform-origin",
 ]
 let textPathTransformAttr = "_jas_path_tf"
+let textPathPathLengthAttr = "_jas_path_len"
 
 private func isAsciiOnly(_ s: String) -> Bool {
     s.utf8.allSatisfy { $0 < 128 }

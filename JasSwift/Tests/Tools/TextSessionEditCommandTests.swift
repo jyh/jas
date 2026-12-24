@@ -1432,3 +1432,95 @@ private func pathLetters() -> Double {
     #expect(cuts == words.map { 1 << ($0.unicodeScalars.count - 1) }.reduce(0, +) && cuts > 100, "every cut was driven: \(cuts)")
     #expect(wrong.isEmpty, "\(wrong.count) wrong: \(wrong.prefix(8))")
 }
+
+/// Row 770 v2: on a `text-anchor="middle"` or `"end"` path text (including
+/// a centred line beginning before the path at `startOffset="0%"`), the caret,
+/// selection highlight, and click hit-testing match the painter's own shifted
+/// letters (`drawElement`).
+@Test func row770PathCaretSelectionAndClickMatchAnchoredLetters() throws {
+    let isBlackInk: (Int, Int, Int, Int) -> Bool = { r, g, b, a in a > 128 && r < 40 && g < 40 && b < 40 }
+
+    // 1. Centred at 50%: caret span, selection overlay, and clicks match painted ink.
+    let midSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-anchor="middle" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60" startOffset="50%">ABCD</textPath></text></g></svg>"#
+    let midDoc = svgToDocument(midSvg)
+    let midElem = midDoc.getElement([0, 0])
+    guard case .textPath(let midTp) = midElem else { Issue.record("no textPath"); return }
+    let widths = textPerCharWidths(midTp.tspans, element: midTp)
+    let totalAdv = widths.reduce(0, +)
+    let (midPtX, pathY) = pathPointAtOffset(midTp.d, t: 0.5)
+    let wantStart = midPtX - totalAdv / 2.0
+    let wantEnd = wantStart + totalAdv
+    let inkBox = try #require(try pictureBox({ drawElement($0, midElem) }, isBlackInk))
+    // Painted ink sits inside [wantStart, wantEnd], centred around midPtX (not starting at midPtX).
+    #expect(abs(Double(inkBox.midX) - midPtX) <= 3.0, "painted ink must be centred around x=\(midPtX), got \(inkBox)")
+    #expect(Double(inkBox.minX) >= wantStart - 2.0 && Double(inkBox.maxX) <= wantEnd + 2.0,
+            "painted ink \(inkBox) must lie within anchored span [\(wantStart), \(wantEnd)]")
+
+    let midModel = Model(document: midDoc), midCtx = context(midModel)
+    let midTool = TypeOnPathTool()
+    click(midTool, midCtx, (Double(inkBox.minX) + 1.0, pathY))
+    let midS = try #require(midTool.currentSession)
+    #expect(midS.insertion == 0, "click on left edge of painted 'A' must land at cursor 0, got \(midS.insertion)")
+    let c0 = try #require(midTool.caretPos(midCtx))
+    #expect(abs(c0.0 - wantStart) < 1e-3 && abs(c0.1 - pathY) < 1e-3,
+            "middle caret(0) must stand at painted 'A' left edge (\(wantStart), \(pathY)), got \(c0)")
+    midS.setInsertion(4, extend: false)
+    let c4 = try #require(midTool.caretPos(midCtx))
+    #expect(abs(c4.0 - wantEnd) < 1e-3, "middle caret(4) must stand at painted 'D' right edge (\(wantEnd)), got \(c4)")
+
+    // Selection highlight for all 4 chars covers [wantStart, wantEnd] around painted ink.
+    midS.setInsertion(0, extend: false)
+    midS.setInsertion(4, extend: true)
+    let selBox = try #require(try drawnBox(midTool, midCtx, isHighlight))
+    #expect(abs(Double(selBox.minX) - wantStart) <= 2.5 && abs(Double(selBox.maxX) - wantEnd) <= 2.5,
+            "middle selection must span [\(wantStart), \(wantEnd)], got \(selBox)")
+
+    // Typing after clicking left edge inserts before 'A'.
+    midS.setInsertion(0, extend: false)
+    _ = midTool.onKeyEvent(midCtx, "!", KeyMods())
+    if case .textPath(let afterMid) = midModel.document.getElement([0, 0]) {
+        #expect(afterMid.content == "!ABCD")
+    }
+
+    // 2. End-anchored at 50%: caret(0) at midPtX - totalAdv, caret(4) at midPtX.
+    let endSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-anchor="end" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60" startOffset="50%">ABCD</textPath></text></g></svg>"#
+    let endDoc = svgToDocument(endSvg)
+    let endModel = Model(document: endDoc), endCtx = context(endModel)
+    let endTool = TypeOnPathTool()
+    click(endTool, endCtx, (midPtX - 1.0, pathY))
+    let endS = try #require(endTool.currentSession)
+    endS.setInsertion(0, extend: false)
+    let ec0 = try #require(endTool.caretPos(endCtx))
+    #expect(abs(ec0.0 - (midPtX - totalAdv)) < 1e-3, "end caret(0)=\(ec0.0), want \(midPtX - totalAdv)")
+    endS.setInsertion(4, extend: false)
+    let ec4 = try #require(endTool.caretPos(endCtx))
+    #expect(abs(ec4.0 - midPtX) < 1e-3, "end caret(4)=\(ec4.0), want \(midPtX)")
+
+    // 3. Centred at 0%: starts before the path (startArc < 0), so 'A' & 'B' are clipped
+    //    and painted 'C' starts at pathStartX; caret(2) and click on 'C' must sit there.
+    let negSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-anchor="middle" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60" startOffset="0%">ABCD</textPath></text></g></svg>"#
+    let negDoc = svgToDocument(negSvg)
+    let negElem = negDoc.getElement([0, 0])
+    guard case .textPath(let negTp) = negElem else { Issue.record("no neg textPath"); return }
+    let pathStartX = pathPointAtOffset(negTp.d, t: 0.0).0
+    let negInk = try #require(try pictureBox({ drawElement($0, negElem) }, isBlackInk))
+    #expect(Double(negInk.minX) >= pathStartX - 2.0 && Double(negInk.maxX) <= pathStartX + totalAdv / 2.0 + 3.0,
+            "painted 'CD' must start at x=\(pathStartX) and span half advance, got \(negInk)")
+    let negModel = Model(document: negDoc), negCtx = context(negModel)
+    let negTool = TypeOnPathTool()
+    click(negTool, negCtx, (pathStartX + 1.0, pathY))
+    let negS = try #require(negTool.currentSession)
+    #expect(negS.insertion == 2, "click on painted 'C' at x=\(pathStartX + 1.0) must land at cursor 2, got \(negS.insertion)")
+    let nc2 = try #require(negTool.caretPos(negCtx))
+    #expect(abs(nc2.0 - pathStartX) < 1e-3, "middle startOffset=0% caret(2) must stand at x=\(pathStartX), got \(nc2.0)")
+    // All four are selected, and only the two that are drawn are lit.
+    negS.setInsertion(0, extend: false)
+    negS.setInsertion(4, extend: true)
+    let lit = try #require(try drawnBox(negTool, negCtx, isHighlight))
+    #expect(abs(Double(lit.minX) - pathStartX) <= 2.5, "the light begins with the path, got \(lit)")
+    negS.setInsertion(2, extend: false)
+    _ = negTool.onKeyEvent(negCtx, "!", KeyMods())
+    if case .textPath(let afterNeg) = negModel.document.getElement([0, 0]) {
+        #expect(afterNeg.content == "AB!CD")
+    }
+}

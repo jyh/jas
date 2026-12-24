@@ -45,6 +45,7 @@ const CSS_TRANSFORM_PENDING_ATTRS: &[&str] = &[
     "transform-origin",
 ];
 pub(super) const TEXTPATH_TRANSFORM_ATTR: &str = "_jas_path_tf";
+pub(super) const TEXTPATH_PATH_LENGTH_ATTR: &str = "_jas_path_len";
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
 const PAINT: &[&str] = &[
@@ -730,7 +731,7 @@ const DEEPEST: usize = 100;
 const LIVE: u8 = 32;
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
-const OPENED: &str = "data-jas-opened";
+pub(super) const OPENED: &str = "data-jas-opened";
 /// Internal transient attribute carrying a nested `<svg>` (or boxed `<symbol>`)
 /// viewport clip rect in post-viewBox local user units (`cx cy cw ch`, or
 /// `"empty"` when `width <= 0 || height <= 0`), consumed by
@@ -894,7 +895,8 @@ struct Opening<'a> {
 impl<'a> Opening<'a> {
     fn target(&self, node: &XmlNode) -> Option<(&'a XmlNode, bool)> {
         let href = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
-        self.named.get(trim_svg_ws(href).strip_prefix('#')?).map(|n| (n.node, n.held))
+        let tid = super::link_fragment_id(href)?;
+        self.named.get(tid.as_str()).map(|n| (n.node, n.held))
     }
 
     /// The document will not hold `node`, nor what is in it.
@@ -996,7 +998,9 @@ impl<'a> Opening<'a> {
                                 break;
                             }
                             // A use of a hidden element draws nothing; a live copy of one is drawn.
-                            if target.attrs.get("display").is_some_and(|d| trim_svg_ws(d) == "none") {
+                            if target.attrs.get("display").is_some_and(|d| trim_svg_ws(d) == "none")
+                                && target.attrs.get(super::CSS_USE_VARS_ATTR).map(String::as_str) != Some("d")
+                            {
                                 child.attrs.insert("display".into(), "none".into());
                             }
                             if held
@@ -1149,11 +1153,15 @@ impl<'a> Opening<'a> {
     /// Text on a path may name the path instead of holding it.
     fn bring_path(&self, node: &mut XmlNode) {
         node.attrs.remove(TEXTPATH_TRANSFORM_ATTR);
+        node.attrs.remove(TEXTPATH_PATH_LENGTH_ATTR);
         if node.attrs.contains_key("path") || node.attrs.contains_key("d") { return; }
         if let Some((path, _)) = self.target(node) && let Some(d) = path.attrs.get("d") {
             node.attrs.insert("path".into(), d.clone());
             if let Some(tf) = self.settle_path_transform(path) {
                 node.attrs.insert(TEXTPATH_TRANSFORM_ATTR.into(), tf);
+            }
+            if let Some(raw_pl) = path.attrs.get("pathLength") {
+                node.attrs.insert(TEXTPATH_PATH_LENGTH_ATTR.into(), raw_pl.clone());
             }
         }
     }
@@ -1182,6 +1190,9 @@ impl<'a> Opening<'a> {
         let mut max_hops: u8 = 0;
         let mut max_groups: usize = 0;
         while let Some((node, above, rel_groups)) = stack.pop() {
+            if node.attrs.contains_key(super::CSS_USE_VARS_ATTR) {
+                return None;
+            }
             let says = |p: &str| node.attrs.get(p).is_some_and(|v| {
                 !takes(v)
                     && !paint_uses_current_color(v)
@@ -1249,6 +1260,7 @@ impl<'a> Opening<'a> {
         self.room = self.room.checked_sub(1)?;
         let mut root_attrs = root.attrs.clone();
         root_attrs.remove("id");
+        root_attrs.remove(super::CSS_USE_ENV_ATTR);
         let mut stack = vec![CFrame {
             tag: root.tag.clone(),
             attrs: root_attrs,
@@ -1261,6 +1273,7 @@ impl<'a> Opening<'a> {
                 self.room = self.room.checked_sub(1)?;
                 let mut attrs = c.attrs.clone();
                 attrs.remove("id");
+                attrs.remove(super::CSS_USE_ENV_ATTR);
                 stack.push(CFrame {
                     tag: c.tag.clone(),
                     attrs,
@@ -1305,6 +1318,17 @@ fn nothing() -> XmlNode {
 /// A value that is no more than the one above it.
 fn takes(v: &str) -> bool { matches!(trim_svg_ws(v), "inherit" | "unset" | "revert") }
 
+/// Whether an inherited attribute says nothing of its own: a word that hands down,
+/// the colour above by its name, or a value outside the grammar.
+fn takes_from_above(prop: &str, raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    let low = s.to_ascii_lowercase();
+    low != "initial"
+        && (takes(&low)
+            || (prop == "color" && low == "currentcolor")
+            || super::normalize_css_presentation_value(prop, s, false, false).is_none())
+}
+
 /// Whether `node` declares `transform: inherit`.
 fn inherits_transform(node: &XmlNode) -> bool {
     node.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit"))
@@ -1339,7 +1363,9 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
     open_font(&mut only);
-    only.attrs.retain(|p, v| !(takes(v) && PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p)));
+    only.attrs.retain(|p, v| {
+        !PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p) || !takes_from_above(p, v)
+    });
     plain_size(&mut only, here.font, here.root_font, here.root_vw, here.root_vh);
     let moved = match (node.attrs.remove("transform"), only.attrs.remove("transform")) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
@@ -1406,7 +1432,7 @@ struct Above {
 }
 
 /// Settle a whole file, its style sheet already applied.
-pub(super) fn settle(root: &mut XmlNode, unit: f64) {
+pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::CssUseContext>) {
     open_font(root);
     let (init_vw, init_vh) = root_viewport_size(&root.attrs, 16.0);
     let root_font = plain_size(root, 16.0, 16.0, init_vw, init_vh).unwrap_or(16.0);
@@ -1438,6 +1464,9 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64) {
         ls: LetterSpacing::Normal,
     };
     open_uses_in(root, &root_above);
+    if let Some(ctx) = use_css_ctx {
+        super::reapply_css_vars_in_opened_uses(root, ctx);
+    }
     root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
     settle_gradient_hrefs(root);
     settle_node(root, &root_above, true, 0);
@@ -4224,7 +4253,7 @@ mod tests {
             let (mut before, mut after) = (Vec::new(), Vec::new());
             let mut tree = parse_xml(&saved).unwrap();
             nodes(&tree, &mut before);
-            settle(&mut tree, 0.75);
+            settle(&mut tree, 0.75, None);
             nodes(&tree, &mut after);
             assert_eq!(after, before, "{}", f.display());
             seen += before.len();
@@ -4234,7 +4263,7 @@ mod tests {
         let mut tree = parse_xml(&std::fs::read_to_string(format!("{dir}/foreign_text.svg")).unwrap()).unwrap();
         let (mut before, mut after) = (Vec::new(), Vec::new());
         nodes(&tree, &mut before);
-        settle(&mut tree, 0.75);
+        settle(&mut tree, 0.75, None);
         nodes(&tree, &mut after);
         assert_ne!(after, before);
     }

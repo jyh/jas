@@ -746,6 +746,9 @@ package func elementJson(_ elem: Element) -> String {
         o.num("start_offset", e.startOffset)
         o.raw("stroke", strokeJson(e.stroke))
         o.null("style_name")
+        if !e.textAnchor.isEmpty {
+            o.str("text_anchor", e.textAnchor)
+        }
         o.raw("text_decoration", textDecorationJson(e.textDecoration))
         o.null("text_rendering")
         o.emptyAsNull("text_transform", e.textTransform)
@@ -1439,7 +1442,8 @@ private func parseTspan(_ d: [String: Any]) -> Tspan {
 /// Swift's `Text.textDecoration: String` field stores.
 private func parseTextDecorationField(_ v: Any?) -> String {
     if let arr = v as? [String] {
-        return arr.joined(separator: " ")
+        // An empty list is the word that Rust and the reference read.
+        return arr.isEmpty ? "none" : arr.joined(separator: " ")
     }
     if let s = v as? String { return s }
     return "none"
@@ -1571,6 +1575,7 @@ private func parseElementBase(_ d: [String: Any]) -> Element {
                                   horizontalScale: d["horizontal_scale"] as? String ?? "",
                                   verticalScale: d["vertical_scale"] as? String ?? "",
                                   kerning: d["jas_kerning_mode"] as? String ?? "",
+                                  textAnchor: d["text_anchor"] as? String ?? "",
                                   fill: parseFill(d["fill"]), stroke: parseStroke(d["stroke"]),
                                   opacity: opacity, transform: transform, locked: locked,
                                   visibility: visibility, name: name, id: id))

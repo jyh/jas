@@ -1595,6 +1595,32 @@ impl Controller {
         true
     }
 
+    /// Exchange the fill and the stroke of every selected paintable leaf, each
+    /// its own two (`element::swap_paint`). When nothing changes the model
+    /// drops the undo step (`commit_txn`).
+    pub fn swap_selection_paint(model: &mut Model) {
+        Self::map_selection_leaves(model, &crate::geometry::element::swap_paint);
+    }
+
+    /// Exchange the two arrowheads of every selected stroke, each its own two
+    /// (`element::swap_arrowheads`). When nothing changes the model drops the
+    /// undo step (`commit_txn`).
+    pub fn swap_selection_arrowheads(model: &mut Model) {
+        Self::map_selection_leaves(model, &crate::geometry::element::swap_arrowheads);
+    }
+
+    /// Pass every selected paintable leaf, as it was, through `f`.
+    fn map_selection_leaves(model: &mut Model, f: &dyn Fn(&Element) -> Element) {
+        let doc = model.document().clone();
+        let mut new_doc = doc.clone();
+        for es in &doc.selection {
+            if let Some(elem) = doc.get_element(&es.path) {
+                new_doc = new_doc.replace_element(&es.path, crate::geometry::element::map_paintable(elem, f));
+            }
+        }
+        model.edit_document(new_doc);
+    }
+
     /// Set the `fill_gradient` field of every selected element to the
     /// given value (`gradient_host::apply_gradient_to_selection` writes through it).
     /// Pass `None` to clear (demote to solid; the existing `fill` value
@@ -4194,30 +4220,11 @@ pub fn path_is_selected_or_under(
 /// the honest answer is `<mixed>`, which needs the widget vocabulary scoped in
 /// transcripts/MIXED_SELECTION.md.
 pub fn selection_stroke_for_panel(doc: &Document) -> Option<Stroke> {
-    match selection_stroke_summary(doc) {
-        StrokeSummary::Uniform(Some(s)) => Some(s),
-        // MIXED (or no stroke): fall back to the FIRST PAINTABLE LEAF, not the
-        // first selection ENTRY. Reading the entry directly gives `None` for a
-        // container and drops to a hard-coded 1.0, so a mixed GROUP answered
-        // 1 pt while its two members selected DIRECTLY answered with the first
-        // member's weight -- the same document and the same mixedness giving
-        // two different numbers. THE SPELLINGS MUST AGREE: a group is a mixed
-        // selection of one (MIXED_SELECTION.md §4).
-        //
-        // Both answers are still lies until `<mixed>` exists. This makes them
-        // the SAME lie, which is the most that can be done without the widget
-        // vocabulary.
-        _ => doc.selection.first().and_then(|es| {
-            let elem = doc.get_element(&es.path)?;
-            let mut found: Option<Stroke> = None;
-            crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
-                if found.is_none() {
-                    found = leaf.stroke().cloned();
-                }
-            });
-            found
-        }),
-    }
+    // The FIRST PAINTABLE LEAF, not the first selection ENTRY: reading the
+    // entry gives `None` for a container, so a mixed GROUP answered 1 pt while
+    // its members selected DIRECTLY answered with the first one's weight. A
+    // group is a mixed selection of one (MIXED_SELECTION.md §4).
+    selection_panel_strokes(doc).0.first().copied().flatten()
 }
 
 /// Collect every effective stroke across selected paintable leaves, plus
@@ -4225,42 +4232,6 @@ pub fn selection_stroke_for_panel(doc: &Document) -> Option<Stroke> {
 pub fn selection_effective_strokes(doc: &Document) -> (Vec<Option<Stroke>>, bool) {
     let mut out = Vec::new();
     let mut has_text = false;
-    fn collect_leaf(leaf: &Element, out: &mut Vec<Option<Stroke>>, has_text: &mut bool) {
-        match leaf {
-            Element::Text(t) => {
-                *has_text = true;
-                let mut saw_non_empty = false;
-                for ts in &t.tspans {
-                    if !ts.content.is_empty() {
-                        saw_non_empty = true;
-                        out.push(ts.effective_stroke(&t.stroke));
-                    }
-                }
-                if !saw_non_empty {
-                    out.push(t.stroke);
-                }
-            }
-            Element::TextPath(tp) => {
-                *has_text = true;
-                let mut saw_non_empty = false;
-                for ts in &tp.tspans {
-                    if !ts.content.is_empty() {
-                        saw_non_empty = true;
-                        out.push(ts.effective_stroke(&tp.stroke));
-                    }
-                }
-                if !saw_non_empty {
-                    out.push(tp.stroke);
-                }
-            }
-            Element::Live(crate::geometry::live::LiveVariant::Transformed(tr)) => {
-                crate::geometry::element::for_each_paintable(&tr.child, &mut |inner| {
-                    collect_leaf(inner, out, has_text);
-                });
-            }
-            _ => out.push(leaf.stroke().copied()),
-        }
-    }
     for es in &doc.selection {
         let Some(elem) = doc.get_element(&es.path) else { continue };
         crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
@@ -4268,6 +4239,61 @@ pub fn selection_effective_strokes(doc: &Document) -> (Vec<Option<Stroke>>, bool
         });
     }
     (out, has_text)
+}
+
+/// The strokes one painted leaf wears, added to `out`: a text has one for every
+/// range that is not empty.
+fn collect_leaf(leaf: &Element, out: &mut Vec<Option<Stroke>>, has_text: &mut bool) {
+    let mut ranges = |tspans: &[crate::geometry::tspan::Tspan], own: &Option<Stroke>| {
+        *has_text = true;
+        let before = out.len();
+        out.extend(tspans.iter().filter(|ts| !ts.content.is_empty()).map(|ts| ts.effective_stroke(own)));
+        if out.len() == before {
+            out.push(*own);
+        }
+    };
+    match leaf {
+        Element::Text(t) => ranges(&t.tspans, &t.stroke),
+        Element::TextPath(tp) => ranges(&tp.tspans, &tp.stroke),
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(tr)) => {
+            crate::geometry::element::for_each_paintable(&tr.child, &mut |inner| {
+                collect_leaf(inner, out, has_text);
+            });
+        }
+        _ => out.push(leaf.stroke().copied()),
+    }
+}
+
+/// The strokes the Stroke panel shows, and whether they are ranges of a text
+/// that differ (STROKE.md, "The display side has its own rule"): those of the
+/// first selected element, in a group its first member with a stroke.
+pub fn selection_panel_strokes(doc: &Document) -> (Vec<Option<Stroke>>, bool) {
+    fn visit(elem: &Element, found: &mut Option<(Vec<Option<Stroke>>, bool)>) {
+        crate::geometry::element::for_each_paintable(elem, &mut |leaf| {
+            if let Element::Live(crate::geometry::live::LiveVariant::Transformed(tr)) = leaf {
+                return visit(&tr.child, found);
+            }
+            if found.as_ref().is_some_and(|(s, _)| s.iter().any(Option::is_some)) {
+                return;
+            }
+            let (mut strokes, mut is_text) = (Vec::new(), false);
+            collect_leaf(leaf, &mut strokes, &mut is_text);
+            if found.is_none() || strokes.iter().any(Option::is_some) {
+                *found = Some((strokes, is_text));
+            }
+        });
+    }
+    for es in &doc.selection {
+        let mut found = None;
+        if let Some(elem) = doc.get_element(&es.path) {
+            visit(elem, &mut found);
+        }
+        if let Some((strokes, is_text)) = found {
+            let differ = is_text && strokes.iter().any(|s| *s != strokes[0]);
+            return (strokes, differ);
+        }
+    }
+    (Vec::new(), false)
 }
 
 /// Property-by-property Stroke panel summary across selected ranges (TSPAN.md,
@@ -4292,12 +4318,13 @@ pub struct StrokePanelSummary {
     pub arrow_align: Option<crate::geometry::element::ArrowAlign>,
 }
 
-/// Compute the property-by-property Stroke panel summary across selected ranges.
+/// What the ranges of the text that the panel shows share
+/// ([`selection_panel_strokes`]), one property at a time.
 pub fn selection_stroke_panel_summary(doc: &Document) -> StrokePanelSummary {
     if doc.selection.is_empty() {
         return StrokePanelSummary::default();
     }
-    let (strokes, _) = selection_effective_strokes(doc);
+    let (strokes, _) = selection_panel_strokes(doc);
     if strokes.is_empty() {
         return StrokePanelSummary::default();
     }

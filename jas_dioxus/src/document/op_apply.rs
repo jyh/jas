@@ -2553,6 +2553,8 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
                 }
             }
         }
+        "edit_selection_color" if str_field(op, "edit") == Some("swap") => Controller::swap_selection_paint(model),
+        "swap_selection_arrowheads" => Controller::swap_selection_arrowheads(model),
         "edit_selection_color" => {
             let Some(edit) = str_field(op, "edit") else {
                 return Err(req_err(op, "edit"));

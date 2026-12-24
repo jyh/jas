@@ -529,31 +529,187 @@
       ]
     },
     "swap_fill_stroke": {
-      "description": "Swap the fill and stroke colors. The fill color becomes the stroke color and vice versa. Null values (no fill / no stroke) are swapped too. The toolbar swatches update immediately.\n",
+      "description": "Swap the fill and the stroke. When elements are selected, each selected paintable element exchanges its OWN two colors, a gradient with them, and in a Text or TextPath each range exchanges the two it wears; so a second press gives a mixed selection back as it was. Only the paints change places: a stroke keeps its width, caps, joins, dashes and arrowheads, and each side its opacity. An element with a fill alone ends with a stroke alone (1 pt, with the fill's opacity), and one with a stroke alone ends with a fill alone; there the stroke's width is gone, as with the None button, for there is no stroke without a color. An element with no inside (a line, a polyline, a path with an open part) that has only one of the two is left as it is, for its line would vanish, and so is a live copy that has only one of its own. The colors for new elements stay as they are. It is one undo step, and none when nothing changes. With nothing selected, the two colors for new elements change places, none (no fill, no stroke) too. The toolbar swatches update immediately.\n",
       "category": "fill_stroke",
       "effects": [
         {
-          "swap": [
-            "fill_color",
-            "stroke_color"
-          ]
+          "if": {
+            "condition": "active_document.has_selection",
+            "then": [
+              {
+                "doc.op": {
+                  "op": "edit_selection_color",
+                  "edit": "'swap'"
+                }
+              }
+            ],
+            "else": [
+              {
+                "swap": [
+                  "fill_color",
+                  "stroke_color"
+                ]
+              }
+            ]
+          }
         }
       ]
     },
     "reset_fill_stroke": {
-      "description": "Reset colors and stroke attributes to defaults: white fill (#ffffff), black stroke (#000000), 1pt stroke width, butt cap, miter join, limit 10, center alignment, no dashing, no arrowheads, 100% scale, tip-at-end alignment, uniform profile, and fill swatch on top. The toolbar swatches update immediately.\n",
+      "description": "Reset colors and stroke attributes to defaults: white fill (#ffffff), black stroke (#000000), 1pt stroke width, butt cap, miter join, limit 10, center alignment, no dashing, no arrowheads, 100% scale, tip-at-end alignment, uniform profile, and fill swatch on top. The toolbar swatches update immediately. The Stroke panel's own fields are reset with them, so the panel shows the plain stroke and an edit made there before does not come back. Every selected element takes the fill and the stroke; it keeps its opacities. It is one undo step, and none with nothing selected.\n",
       "category": "fill_stroke",
       "effects": [
+        "snapshot",
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "weight",
+            "value": 1.0
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "cap",
+            "value": "\"butt\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "join",
+            "value": "\"miter\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "miter_limit",
+            "value": 10
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "align_stroke",
+            "value": "\"center\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "dashed",
+            "value": false
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "dash_1",
+            "value": 12
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "gap_1",
+            "value": 12
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "dash_2",
+            "value": null
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "gap_2",
+            "value": null
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "dash_3",
+            "value": null
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "gap_3",
+            "value": null
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "start_arrowhead",
+            "value": "\"none\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "end_arrowhead",
+            "value": "\"none\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "start_arrowhead_scale",
+            "value": 100
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "end_arrowhead_scale",
+            "value": 100
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "link_arrowhead_scale",
+            "value": false
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "arrow_align",
+            "value": "\"tip_at_end\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "profile",
+            "value": "\"uniform\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "profile_flipped",
+            "value": false
+          }
+        },
         {
           "set": {
             "fill_color": "#ffffff",
             "stroke_color": "#000000",
             "stroke_width": 1.0,
             "fill_on_top": true,
-            "stroke_cap": "butt",
-            "stroke_join": "miter",
+            "stroke_cap": "\"butt\"",
+            "stroke_join": "\"miter\"",
             "stroke_miter_limit": 10,
-            "stroke_align": "center",
+            "stroke_align": "\"center\"",
             "stroke_dashed": false,
             "stroke_dash_1": 12,
             "stroke_gap_1": 12,
@@ -561,13 +717,13 @@
             "stroke_gap_2": null,
             "stroke_dash_3": null,
             "stroke_gap_3": null,
-            "stroke_start_arrowhead": "none",
-            "stroke_end_arrowhead": "none",
+            "stroke_start_arrowhead": "\"none\"",
+            "stroke_end_arrowhead": "\"none\"",
             "stroke_start_arrowhead_scale": 100,
             "stroke_end_arrowhead_scale": 100,
             "stroke_link_arrowhead_scale": false,
-            "stroke_arrow_align": "tip_at_end",
-            "stroke_profile": "uniform",
+            "stroke_arrow_align": "\"tip_at_end\"",
+            "stroke_profile": "\"uniform\"",
             "stroke_profile_flipped": false
           }
         }
@@ -2049,52 +2205,85 @@
       "category": "stroke",
       "effects": [
         {
+          "let": {
+            "ticked": "not panel.dashed"
+          }
+        },
+        {
           "set_panel_state": {
             "panel": "stroke",
             "key": "dashed",
-            "value": "not panel.dashed"
+            "value": "ticked"
           }
         },
         {
           "set": {
-            "stroke_dashed": "not state.stroke_dashed"
+            "stroke_dashed": "ticked"
           }
         }
       ]
     },
     "swap_arrowheads": {
-      "description": "Swap the start and end arrowhead selections, including both the shape and the scale values. Updates both panel state and global state.\n",
+      "description": "Swap the start and the end arrowhead, each with its scale. When elements are selected, each selected stroke exchanges its OWN two ends, so a second press gives a mixed selection back as it was. An element without a stroke gets none, and a text's ranges have no arrowheads, so there the text's own stroke is meant. The stroke that the next line takes stays as it is. It is one undo step, and none when nothing changes. With nothing selected, the default stroke's two ends change places, as the Stroke panel shows them; with no default stroke either, the panel's own two. Panel state and global state are both updated then.\n",
       "category": "stroke",
       "effects": [
         {
-          "swap_panel_state": {
-            "panel": "stroke",
-            "keys": [
-              "start_arrowhead",
-              "end_arrowhead"
+          "if": {
+            "condition": "active_document.has_selection",
+            "then": [
+              {
+                "doc.op": {
+                  "op": "swap_selection_arrowheads"
+                }
+              }
+            ],
+            "else": [
+              {
+                "let": {
+                  "start": "panel.start_arrowhead",
+                  "end": "panel.end_arrowhead",
+                  "start_scale": "panel.start_arrowhead_scale",
+                  "end_scale": "panel.end_arrowhead_scale"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "stroke",
+                  "key": "start_arrowhead",
+                  "value": "end"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "stroke",
+                  "key": "end_arrowhead",
+                  "value": "start"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "stroke",
+                  "key": "start_arrowhead_scale",
+                  "value": "end_scale"
+                }
+              },
+              {
+                "set_panel_state": {
+                  "panel": "stroke",
+                  "key": "end_arrowhead_scale",
+                  "value": "start_scale"
+                }
+              },
+              {
+                "set": {
+                  "stroke_start_arrowhead": "end",
+                  "stroke_end_arrowhead": "start",
+                  "stroke_start_arrowhead_scale": "end_scale",
+                  "stroke_end_arrowhead_scale": "start_scale"
+                }
+              }
             ]
           }
-        },
-        {
-          "swap_panel_state": {
-            "panel": "stroke",
-            "keys": [
-              "start_arrowhead_scale",
-              "end_arrowhead_scale"
-            ]
-          }
-        },
-        {
-          "swap": [
-            "stroke_start_arrowhead",
-            "stroke_end_arrowhead"
-          ]
-        },
-        {
-          "swap": [
-            "stroke_start_arrowhead_scale",
-            "stroke_end_arrowhead_scale"
-          ]
         }
       ]
     },
@@ -20983,7 +21172,7 @@
         "dash_align_anchors": {
           "type": "bool",
           "default": false,
-          "description": "When true, per-segment dash and gap lengths flex so a dash is centered on every anchor and a full dash sits at each open path end. When false (default), the dash pattern lays out by exact length along the path. Mutually exclusive with the preserve mode represented by the alternate Row 5 button. See DASH_ALIGN.md.\n"
+          "description": "When true, per-segment dash and gap lengths flex so a dash is centered on every anchor and a full dash sits at each open path end. When false (default), the dash pattern lays out by exact length along the path. Mutually exclusive with the preserve mode represented by the alternate Row 5 button. It is no part of the dash pattern: a press of either button writes it to every selected stroke and leaves each stroke its own dashes and gaps, and an edit of a dash or a gap leaves each stroke its own setting. See DASH_ALIGN.md.\n"
         },
         "start_arrowhead": {
           "type": "enum",
@@ -21575,14 +21764,19 @@
                     "event": "click",
                     "effects": [
                       {
+                        "let": {
+                          "ticked": "not panel.dashed"
+                        }
+                      },
+                      {
                         "set_panel_state": {
                           "key": "dashed",
-                          "value": "not panel.dashed"
+                          "value": "ticked"
                         }
                       },
                       {
                         "set": {
-                          "stroke_dashed": "not state.stroke_dashed"
+                          "stroke_dashed": "ticked"
                         }
                       }
                     ]
@@ -22048,7 +22242,7 @@
                 "type": "icon_button",
                 "icon": "swap",
                 "summary": "Swap arrowheads",
-                "description": "Swap start and end arrowhead selections, including both the shape and the scale values.\n",
+                "description": "Swap the start and the end arrowhead, shape and scale: each selected stroke its own two, or with nothing selected those of the next line.\n",
                 "style": {
                   "size": 16,
                   "min_width": 16

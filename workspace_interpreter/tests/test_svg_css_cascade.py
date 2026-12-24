@@ -18,7 +18,66 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 61)
+    _each_twin(FIXTURE_PATH, 243)
+
+
+def test_css_nesting_and_layers_cost_bounded():
+    """Row 742 v2: deep CSS nesting (`g{` x25, `& &{` x25, `&,&{` x18) and
+    2,000 cascade layers over 300 rects must run in bounded time without
+    exponential backtracking."""
+    import time
+    t0 = time.monotonic()
+    deep_g = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        + "g{" * 25 + "rect{fill:#ff0000}" + "}" * 25
+        + "</style>"
+        + "<g>" * 100 + '<rect width="1" height="1"/>' + "</g>" * 100
+        + "</svg>"
+    )
+    d1 = svg_to_document(deep_g)
+    e = d1.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    amp_desc = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style><![CDATA['
+        + "g{" + "& &{" * 25 + "rect{fill:#ff0000}" + "}" * 26
+        + "]]></style>"
+        + "<g>" * 40 + '<rect width="1" height="1"/>' + "</g>" * 40
+        + "</svg>"
+    )
+    d2 = svg_to_document(amp_desc)
+    e = d2.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    amp_list = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style><![CDATA['
+        + "g{" + "&,&{" * 18 + "rect{fill:#ff0000}" + "}" * 19
+        + "]]></style>"
+        + "<g>" * 3 + '<rect width="1" height="1"/>' + "</g>" * 3
+        + "</svg>"
+    )
+    d3 = svg_to_document(amp_list)
+    e = d3.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    many_layers = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        + "".join(f"@layer a{i}{{rect{{fill:#ff0000}}}}" for i in range(2000))
+        + "</style>"
+        + '<rect width="1" height="1"/>' * 300
+        + "</svg>"
+    )
+    d4 = svg_to_document(many_layers)
+    assert d4.layers[0].children[-1].fill.color.r == 1.0
+
+    elapsed = time.monotonic() - t0
+    assert elapsed < 10.0, f"CSS nesting/layers stress took {elapsed:.2f}s (limit 10.0s)"
 
 
 def test_css_selector_combinator_cost_and_depth_bounded():
@@ -69,7 +128,133 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 354)
+    _each_twin(SPELLINGS_PATH, 363)
+
+
+def test_textpath_pathlength_boundary_cases():
+    """Row 769: startOffset length scaling by pathLength in viewBox, <use>, overflow, and spoof guard."""
+    from geometry.element import TextPath
+    from geometry.svg import svg_to_document
+
+    # viewBox scaling preserves user-unit startOffset / pathLength ratio.
+    vb_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 200 100">'
+        '<defs><path id="p" d="M15 30L105 30" pathLength="100"/></defs>'
+        '<text font-size="14"><textPath href="#p" startOffset="50">Hi</textPath></text></svg>'
+    )
+    vb_doc = svg_to_document(vb_svg)
+    vb_tp = [e for e in vb_doc.layers[0].children if isinstance(e, TextPath)]
+    assert len(vb_tp) == 1
+    assert abs(vb_tp[0].start_offset - 0.5) < 1e-9
+
+    # <use> containing <textPath> still scales by referenced pathLength.
+    use_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<defs><path id="p" d="M15 30L105 30" pathLength="100"/>'
+        '<g id="g"><text font-size="14"><textPath href="#p" startOffset="25">Hi</textPath></text></g></defs>'
+        '<use href="#g"/></svg>'
+    )
+    use_doc = svg_to_document(use_svg)
+    use_tp = [e for c in use_doc.layers[0].children for e in getattr(c, "children", [c]) if isinstance(e, TextPath)]
+    assert len(use_tp) == 1
+    assert abs(use_tp[0].start_offset - 0.25) < 1e-9
+
+    # pathLength="0" with nonzero startOffset drops text even with text-anchor="end",
+    # and tiny pathLength overflowing to infinity also drops text.
+    drop_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<defs><path id="z" d="M15 30L105 30" pathLength="0"/>'
+        '<path id="tiny" d="M15 60L105 60" pathLength="1e-320"/></defs>'
+        '<text font-size="14" text-anchor="end"><textPath href="#z" startOffset="50">A</textPath></text>'
+        '<text font-size="14"><textPath href="#tiny" startOffset="50">B</textPath></text></svg>'
+    )
+    assert len(svg_to_document(drop_svg).layers[0].children) == 0
+
+    # Spoofed internal _jas_path_len attribute on inline <textPath> is stripped and ignored.
+    spoof_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<text font-size="14"><textPath path="M15 30L105 30" _jas_path_len="100" startOffset="45">Hi</textPath></text></svg>'
+    )
+    spoof_tp = [e for e in svg_to_document(spoof_svg).layers[0].children if isinstance(e, TextPath)]
+    assert len(spoof_tp) == 1
+    assert abs(spoof_tp[0].start_offset - 0.5) < 1e-9
+
+
+def test_textpath_text_anchor_codec_and_roundtrip():
+    """Row 770: text-anchor on <textPath> (middle/end, by length and percent)."""
+    from geometry.svg import document_to_svg, svg_to_document
+    from geometry.test_json import document_to_test_json, test_json_to_document
+
+    with open(SPELLINGS_PATH, encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    pair = next(c for c in cases if c["name"] == "textpath_text_anchor_middle_and_end_percent_and_length")
+    got = document_to_test_json(svg_to_document(pair["svg"]))
+    want = document_to_test_json(svg_to_document(pair["twin"]))
+    assert got == want
+    assert got.count('"text_anchor":"middle"') == 2, got
+    assert got.count('"text_anchor":"end"') == 3, got
+    assert document_to_test_json(test_json_to_document(got)) == got
+
+    for anchor in ("middle", "end"):
+        src = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+            f'<text font-size="14" text-anchor="{anchor}">'
+            f'<textPath path="M10 50L190 50" startOffset="50%">HILHIL</textPath></text></svg>'
+        )
+        out = document_to_svg(svg_to_document(src))
+        assert f'text-anchor="{anchor}"' in out, out
+        assert document_to_svg(svg_to_document(out)) == out
+
+    plain_src = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<text font-size="14" text-anchor="start">'
+        '<textPath path="M10 50L190 50" startOffset="50%">HILHIL</textPath></text></svg>'
+    )
+    plain_doc = svg_to_document(plain_src)
+    assert "text-anchor" not in document_to_svg(plain_doc)
+    assert "text_anchor" not in document_to_test_json(plain_doc)
+
+
+def test_link_fragment_id_edge_cases():
+    from geometry.svg import _link_fragment_id, _link_to, svg_unread_parts
+    assert _link_fragment_id("") is None
+    assert _link_fragment_id("#") is None
+    assert _link_fragment_id("g") is None
+    assert _link_fragment_id("#g") == "g"
+    assert _link_fragment_id("  #g  ") == "g"
+    assert _link_fragment_id("##h") == "#h"
+    assert _link_fragment_id("#a%20b") == "a b"
+    assert _link_fragment_id("#a%2520b") == "a%20b"
+    assert _link_fragment_id("#%67") == "g"
+    assert _link_fragment_id("#%C3%A9") == "é"
+    assert _link_fragment_id("#%c3%a9") == "é"
+    assert _link_fragment_id("#é%20a") == "é a"
+    assert _link_fragment_id("#a%b") == "a%b"
+    assert _link_fragment_id("#a%") == "a%"
+    assert _link_fragment_id("#a%2") == "a%2"
+    assert _link_fragment_id("#a%2z") == "a%2z"
+    assert _link_fragment_id("#a+b") == "a+b"
+    assert _link_fragment_id("#g\nh") == "gh"
+    assert _link_fragment_id("#g\th") == "gh"
+    assert _link_fragment_id("#g\rh") == "gh"
+    assert _link_fragment_id("#a%\t20b") == "a b"
+    assert _link_fragment_id("#g%09h") == "g\th"
+    assert _link_fragment_id("# g") == " g"
+    assert _link_fragment_id("#g ") == "g"
+    assert _link_fragment_id("#g%20") == "g "
+    assert _link_fragment_id("#%FF") == "\u00ff"
+    assert _link_fragment_id("#%C3%20") == "\u00c3 "
+    assert _link_fragment_id("#%EF%BB%BFa") == "\ufeffa"
+    # An id that ends in a tab is read back from its own attribute with a space there.
+    assert _link_to("a\t") == "#a%20" and _link_to("a\tb") == "#a\tb"
+    # Unread-parts traversal follows percent-decoded <use> and pattern url()
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<defs><pattern id="p 1" width="4" height="4"/>'
+        '<g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs>'
+        '<use href="#u%201"/></svg>'
+    )
+    assert "pattern" in svg_unread_parts(svg)
 
 
 def test_color_from_hex_rejects_short_and_multi_hash():

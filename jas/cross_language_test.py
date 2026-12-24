@@ -383,9 +383,7 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
-            # Row 564. `kept_looks` holds a transformed element, which this
-            # codec cannot pack; its pages are the wire case `pages`.
-            "kept_live",
+            "kept_live", "kept_looks",
         ]
         for name in names:
             expected = _read_fixture(f"expected/{name}.json")
@@ -1181,6 +1179,16 @@ class CrossLanguageTest(absltest.TestCase):
         # Row 623: per-range fill writes, whole-text fill choice clearing tspan
         # overrides, and per-range colour / fill-opacity edits.
         self._run_operation_fixture("tspan_fill_ops.json")
+
+    def test_operation_swap_paint(self):
+        # Row 786: Shift+X exchanges each selected element's own two paints,
+        # every kind of element with both, one and none of them.
+        self._run_operation_fixture("swap_paint.json")
+
+    def test_operation_swap_arrowheads(self):
+        # Row 802: Swap Arrowheads exchanges each selected stroke's own two
+        # ends, on every kind of element that wears one.
+        self._run_operation_fixture("swap_arrowheads.json")
 
     def test_operation_boolean_collapse_default(self):
         # The collinear-collapse pass is OFF by default

@@ -1,0 +1,151 @@
+[
+  {
+    "name": "each_stroke_exchanges_its_own_two_ends",
+    "setup_svg": "swap_arrowheads_kinds.svg",
+    "txns": [
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "select_all"
+          },
+          {
+            "op": "swap_selection_arrowheads"
+          }
+        ]
+      }
+    ],
+    "expected_json": "swap_arrowheads_once_expected.json"
+  },
+  {
+    "name": "a_second_press_gives_every_end_back",
+    "setup_svg": "swap_arrowheads_kinds.svg",
+    "txns": [
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "select_all"
+          },
+          {
+            "op": "swap_selection_arrowheads"
+          }
+        ]
+      },
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "swap_selection_arrowheads"
+          }
+        ]
+      }
+    ],
+    "expected_json": "swap_arrowheads_twice_expected.json"
+  },
+  {
+    "name": "one_undo_gives_every_end_back",
+    "setup_svg": "swap_arrowheads_kinds.svg",
+    "txns": [
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "select_all"
+          },
+          {
+            "op": "swap_selection_arrowheads"
+          }
+        ]
+      }
+    ],
+    "history": [
+      "undo"
+    ],
+    "expected_json": "swap_arrowheads_undone_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "name": "nothing_to_exchange_is_no_edit_and_no_undo_step",
+    "setup_svg": "swap_arrowheads_kinds.svg",
+    "unbracketed": true,
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          4
+        ]
+      },
+      {
+        "op": "swap_selection_arrowheads"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          5
+        ]
+      },
+      {
+        "op": "swap_selection_arrowheads"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          6
+        ]
+      },
+      {
+        "op": "swap_selection_arrowheads"
+      },
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          19
+        ]
+      },
+      {
+        "op": "swap_selection_arrowheads"
+      },
+      {
+        "op": "select_by_ids",
+        "ids": []
+      }
+    ],
+    "expected_json": "swap_arrowheads_of_none_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "name": "a_member_named_beside_its_own_group_is_exchanged_once",
+    "setup_svg": "swap_arrowheads_kinds.svg",
+    "txns": [
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "select_element",
+            "path": [
+              0,
+              15
+            ]
+          },
+          {
+            "op": "add_to_selection",
+            "path": [
+              0,
+              15,
+              0
+            ]
+          },
+          {
+            "op": "swap_selection_arrowheads"
+          }
+        ]
+      }
+    ],
+    "expected_json": "swap_arrowheads_member_expected.json"
+  }
+]

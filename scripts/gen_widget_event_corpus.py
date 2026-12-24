@@ -87,6 +87,10 @@ SEED = [
     ("stroke_start_scale_clamped_to_min", STROKE, "stk_start_arrowhead_scale",
      {"panel": {"link_arrowhead_scale": True}}, {"commit": "0"}),
     ("stroke_dashed_press", STROKE, "stk_dashed", {}, {"press": True}),
+    # Beside a dashed element the box is ticked and the global is not: one
+    # press gives ONE answer, the opposite of what the box shows, to both.
+    ("stroke_dashed_press_beside_dashes", STROKE, "stk_dashed",
+     {"panel": {"dashed": True}}, {"press": True}),
     # length_input: units, clamping, and the widget's own nullability.
     ("stroke_weight_in_inches", STROKE, "stk_weight", {}, {"commit": "3 in"}),
     ("stroke_weight_clamped_to_max", STROKE, "stk_weight", {}, {"commit": "2000"}),

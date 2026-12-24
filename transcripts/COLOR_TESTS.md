@@ -326,7 +326,15 @@ mean" owns it. The two readers are deliberately separate functions
 `activeDefaultPaintColor` for these two menu items) with the difference
 stated in both docstrings, so the split is visible rather than accidental.
 
-### Banked, NOT fixed: the native None buttons clear only the document tier
+### CLOSED: the native None buttons cleared only the document tier
+
+No app draws a native None button any more. The Mac toolbar's runs the
+template's actions since 2026-11-30, and the web's toolbar and panels draw the
+`fill_stroke_widget` template. Asked of the built web app on 2026-12-23: after
+the toolbar's None, no press and no edit in the Stroke panel gives the next
+rectangle a stroke. The Rust sources still hold the two native views
+(`fill_stroke_widget.rs`, `color_panel_view.rs`) and `set_active_to_none`;
+nothing draws the views. What the entry said until then:
 
 `set_active_to_none` (Rust: the `fill_stroke_widget` and
 `color_panel_view` None buttons) and the Swift toolbar's "/" button clear
@@ -370,7 +378,10 @@ above — should read these two properties off both apps at once and pick
 one pair of numbers. Until then the shared function is border STRUCTURE
 parity, not border parity.
 
-### Banked, NOT fixed: the toolbar's native mode buttons contradict the ruling
+### CLOSED 2026-11-30: the toolbar's native mode buttons contradicted the ruling
+
+The Mac toolbar's Color, Gradient and None buttons run the template's actions
+since then. What the entry said until then:
 
 `JasSwift/Sources/Canvas/ContentView.swift`'s toolbar "C" (Color) and "/"
 (None) buttons are NATIVE AppKit-era code that writes the tab tier by
@@ -435,14 +446,11 @@ answer — implies it should be counted. **Ruling needed:** does "the active
 paint" govern what a new element is drawn with, or is the document tier
 deliberately the only seed for new geometry?
 
-### Banked, NOT fixed (repair 4): two swap paths, two tiers, inside Rust
+### FIXED 2026-12-23 (row 786): two swap paths, two tiers, inside Rust
 
-`AppState::swap_fill_stroke` (the X key, and Swift's
-`Controller.swapFillStrokeColors`) reads the DOCUMENT tier. The YAML
-`swap:` effect reads and writes the APP tier, through
-`get_app_state_field` / `set_app_state_field`. Both are "swap fill and
-stroke". **Ruling needed:** which tier a swap operates on, so the two paths
-can be made one.
+The X key, the arrows and the YAML are one path now, the action
+`swap_fill_stroke`: with a selection each element's own two paints, with none
+the two defaults in both tiers.
 
 ### Banked, NOT fixed (repair 4): the reference rounds halves the other way
 

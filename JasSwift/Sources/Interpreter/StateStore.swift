@@ -240,10 +240,39 @@ public class StateStore {
     /// with the key present (the action corpus, `cancel_artboard_rename`).
     public func setPanel(_ panelId: String, _ key: String, _ value: Any?) {
         panels[Self.panelContentId(panelId)]?[key] = value ?? NSNull()
+        // A written value is the panel's own, whatever was lent over it.
+        keepLent(panelId, [key])
     }
 
     public func getPanelState(_ panelId: String) -> [String: Any] {
         panels[Self.panelContentId(panelId)] ?? [:]
+    }
+
+    /// The panel's OWN values that lie under the lent ones (``lendPanel(_:_:)``),
+    /// by content id.
+    private var underLent: [String: [String: Any]] = [:]
+
+    /// Lay the values a panel SHOWS over the ones it holds, for one event: the
+    /// expressions of its effects read `panel.*` from here, so `not
+    /// panel.dashed` must read the box as the person sees it. Ends with
+    /// ``returnLent(_:)``, unless a write makes them the panel's own
+    /// (``keepLent(_:_:)``). The engine's `EffectHost::batch_starts`.
+    func lendPanel(_ panelId: String, _ shown: [String: Any]) {
+        let id = Self.panelContentId(panelId)
+        guard let own = panels[id] else { return }
+        underLent[id] = own.filter { shown[$0.key] != nil }
+        panels[id] = own.merging(shown) { $1 }
+    }
+
+    /// The lent values of `keys` are the panel's own from here on.
+    func keepLent(_ panelId: String, _ keys: [String]) {
+        for key in keys { underLent[Self.panelContentId(panelId)]?[key] = nil }
+    }
+
+    /// Take the lent values back, if no write kept them.
+    func returnLent(_ panelId: String) {
+        let id = Self.panelContentId(panelId)
+        for (key, value) in underLent.removeValue(forKey: id) ?? [:] { panels[id]?[key] = value }
     }
 
     public func setActivePanel(_ panelId: String?) {

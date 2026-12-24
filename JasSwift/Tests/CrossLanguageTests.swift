@@ -1173,6 +1173,16 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("tspan_ops.json")
 }
 
+/// Row 786: each selected element exchanges its own two paints.
+@Test func operationSwapPaint() throws {
+    try runOperationFixture("swap_paint.json")
+}
+
+/// Row 802: each selected stroke exchanges its own two ends.
+@Test func operationSwapArrowheads() throws {
+    try runOperationFixture("swap_arrowheads.json")
+}
+
 /// Row 623: per-range fill writes, whole-text fill choice clearing tspan
 /// overrides, and per-range colour / fill-opacity edits.
 @Test func operationTspanFillOps() throws {
@@ -6755,6 +6765,13 @@ private func runActionCase(_ tc: [String: Any], svgText: String? = nil)
             model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
         }
     }
+    // `panel_state`: a panel's own fields as an edit before the case left them.
+    // Mirrors Rust's `run_action_case_deferred`.
+    for (pid, fields) in tc["panel_state"] as? [String: Any] ?? [:] {
+        for (key, value) in fields as! [String: Any] {
+            model.stateStore.setPanel(pid, key, value)
+        }
+    }
     // Optional Layers-panel selection, published where the live panel publishes
     // it (`YamlPanelBodyView`'s mirror into `layers_panel_content`). No verb
     // sets it: the native row click does. Mirrors Rust `run_action_case`.
@@ -7558,8 +7575,10 @@ private func assertKeyTest(_ group: [String: Any]) {
 //
 // NOTE 2026-07-28: the SUBSET claim above was true when written and is NOT true
 // now. The preservation wave extended canonical test-JSON to carry all twelve
-// formerly-dropped fields, so test_json drops NOTHING and binary drops only
-// fill_gradient / stroke_gradient. The oracle got STRONGER, not weaker. This
+// formerly-dropped fields, so test_json drops NOTHING. Binary dropped the two
+// gradients until 2026-11-12 and twelve settings of a text until 2026-12-23;
+// `everyFieldOfEveryElementComesBack` asks that of the structs now. The oracle
+// got STRONGER, not weaker. This
 // gate stays regardless: it is BYTE-level where the oracle is string-level.
 //
 // This gate compares at the MODEL level instead (Equatable on Path), which is

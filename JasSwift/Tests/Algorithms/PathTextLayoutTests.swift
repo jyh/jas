@@ -72,6 +72,26 @@ private func fixedMeasure(_ w: Double) -> (String) -> Double {
     #expect(l.hitTest(-100.0, 0.0) == 0)
 }
 
+/// Row 770: an anchored line may begin before its path. Letters off either end
+/// are not drawn, so a click never lands on one. Mirrors Rust's
+/// `letters_off_the_path_are_hidden_and_take_no_click`.
+@Test func ptlLettersOffThePathAreHiddenAndTakeNoClick() throws {
+    func at(_ text: String, _ start: Double) -> PathTextLayout {
+        layoutPathText(straight(), content: text, startOffset: start, fontSize: 16.0, measure: fixedMeasure(10.0))
+    }
+    let before = at("abcd", -0.2)
+    #expect(before.glyphs.map(\.overflow) == [true, true, false, false])
+    #expect(abs(before.glyphs[2].cx - 5.0) < 1e-6 && abs(before.glyphs[3].cx - 15.0) < 1e-6)
+    #expect([-50.0, 1.0, 9.0, 50.0].map { before.hitTest($0, 0.0) } == [2, 2, 3, 4])
+    // Twelve letters on a path of ten.
+    #expect([94.0, 96.0, 1000.0].map { at("abcdefghijkl", 0.0).hitTest($0, 0.0) } == [9, 10, 10])
+    // None is shown.
+    #expect([-50.0, 50.0].map { at("abcd", -1.0).hitTest($0, 0.0) } == [0, 0])
+    // An empty line's caret stands where the path begins.
+    let caret = try #require(at("", -0.5).cursorPos(0))
+    #expect(caret == (0.0, 0.0, 0.0))
+}
+
 @Test func ptlStartOffsetShiftsGlyphsAlongPath() {
     let l = layoutPathText(straight(), content: "abc", startOffset: 0.5, fontSize: 16.0, measure: fixedMeasure(10.0))
     #expect(abs(l.glyphs[0].cx - 55.0) < 1e-6)

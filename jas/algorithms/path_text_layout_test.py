@@ -101,3 +101,32 @@ def test_path_hit_test_never_lands_inside_grapheme_cluster():
             x += 0.5
         assert lay.hit_test(3.0, 0.0) == 0, text
         assert lay.hit_test(9.0, 0.0) == first_end, text
+
+
+def test_an_anchor_moves_where_the_line_begins():
+    """Row 770: by half the advance for `middle`, by all of it for `end`."""
+    from geometry.element import TextPath
+
+    def begins(anchor):
+        return TextPath(d=straight(), content="abcd", start_offset=0.5, text_anchor=anchor).start_arc(100.0, 40.0)
+
+    assert [begins(a) for a in ("", "middle", "end")] == [50.0, 30.0, 10.0]
+
+
+def test_letters_off_the_path_are_hidden_and_take_no_click():
+    """Row 770: an anchored line may begin before its path. Mirrors Rust's test of this name."""
+    def at(text, start):
+        return layout_path_text(straight(), text, start, 16.0, fixed(10.0))
+
+    before = at("abcd", -0.2)
+    assert [g.overflow for g in before.glyphs] == [True, True, False, False]
+    assert approx(before.glyphs[2].cx, 5.0) and approx(before.glyphs[3].cx, 15.0)
+    assert [before.hit_test(x, 0.0) for x in (-50.0, 1.0, 9.0, 50.0)] == [2, 2, 3, 4]
+    # Twelve letters on a path of ten.
+    assert [at("abcdefghijkl", 0.0).hit_test(x, 0.0) for x in (94.0, 96.0, 1000.0)] == [9, 10, 10]
+    # None is shown.
+    assert [at("abcd", -1.0).hit_test(x, 0.0) for x in (-50.0, 50.0)] == [0, 0]
+    # The letter is on the path and the accent it wears is past the end.
+    accent = at("e\u0301a", 0.88)
+    assert [g.overflow for g in accent.glyphs] == [False, True, True]
+    assert [accent.hit_test(x, 0.0) for x in (80.0, 120.0)] == [0, 2]

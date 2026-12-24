@@ -955,6 +955,17 @@ public struct Stroke: Equatable, Hashable {
                startArrowScale: startArrowScale, endArrowScale: endArrowScale,
                arrowAlign: arrowAlign, opacity: opacity)
     }
+
+    /// A copy of this stroke with its two arrowheads exchanged, each with its
+    /// scale, preserving every other field.
+    func withEndsSwapped() -> Stroke {
+        Stroke(color: color, width: width, linecap: linecap, linejoin: linejoin,
+               miterLimit: miterLimit, align: align,
+               dashPattern: dashPattern, dashOffset: dashOffset, dashAlignAnchors: dashAlignAnchors,
+               startArrow: endArrow, endArrow: startArrow,
+               startArrowScale: endArrowScale, endArrowScale: startArrowScale,
+               arrowAlign: arrowAlign, opacity: opacity)
+    }
 }
 
 /// A width control point for variable-width stroke profiles.
@@ -2787,6 +2798,96 @@ public func withStrokeGradient(_ element: Element, strokeGradient: Gradient?) ->
         return element
     }
 }
+/// The two colours exchanged. Every other setting stays on its side, the
+/// opacities too; a paint that comes to an empty side brings its opacity, and
+/// a new stroke is as wide as `like` (plain when there is none).
+private func swappedPaints(_ fill: Fill?, _ stroke: Stroke?, like: Stroke? = nil) -> (Fill?, Stroke?) {
+    switch (fill, stroke) {
+    case (nil, nil): return (nil, nil)
+    case (nil, let s?): return (Fill(color: s.color, opacity: s.opacity), nil)
+    case (let f?, let s?): return (Fill(color: s.color, opacity: f.opacity), ColorPanel.recolorStroke(s, f.color))
+    case (let f?, nil):
+        guard let l = like else { return (nil, Stroke(color: f.color, opacity: f.opacity)) }
+        return (nil, Stroke(
+            color: f.color, width: l.width, linecap: l.linecap, linejoin: l.linejoin, miterLimit: l.miterLimit,
+            align: l.align, dashPattern: l.dashPattern, dashOffset: l.dashOffset, dashAlignAnchors: l.dashAlignAnchors,
+            startArrow: l.startArrow, endArrow: l.endArrow, startArrowScale: l.startArrowScale,
+            endArrowScale: l.endArrowScale, arrowAlign: l.arrowAlign, opacity: f.opacity))
+    }
+}
+
+/// `element` with its own fill and stroke exchanged, gradients too
+/// (actions.yaml `swap_fill_stroke`; STROKE.md, The swap).
+///
+/// An element with no inside (a line, a polyline, a path with an open part)
+/// that has ONE paint is left as it is: its line would vanish. So is a live
+/// copy with one, whose missing paint is its original's and not none. In a
+/// Text or TextPath each range exchanges the two paints it wears, one without
+/// a stroke by the element's own, and says again only what differs from the
+/// element's. The reference's `swap_paint`, Rust's too.
+public func swapPaint(_ element: Element) -> Element {
+    var isCopy = false
+    switch element {
+    case .line, .group, .layer: return element
+    case .live(.transformed(var t)):
+        t.child = t.child.mapPaintable(swapPaint)
+        return .live(.transformed(t))
+    case .live(.reference): isCopy = true
+    default: break
+    }
+    let over = element.fillGradient, along = element.strokeGradient
+    // A gradient with no solid under it brings the solid of its first stop, as
+    // the Color button would: a stroke's gradient is drawn on a solid one alone.
+    func first(_ g: Gradient?) -> Color? { g?.stops.first.flatMap { Color.fromHex($0.color) } }
+    let fill = element.fill ?? first(over).map { Fill(color: $0) }
+    let stroke = element.stroke ?? first(along).map { Stroke(color: $0) }
+    if (fill == nil) != (stroke == nil) && (isCopy || !isClosedShape(element)) { return element }
+    let (newFill, newStroke) = swappedPaints(fill, stroke)
+    // A range has no arrowheads, so it wears the element's stroke without them.
+    let bare = newStroke.map(stripTspanStrokeArrows)
+    func ranges(_ tspans: [Tspan]) -> [Tspan] {
+        mergeTspans(tspans.map { t in
+            let (f, worn) = swappedPaints(t.effectiveFill(fill), t.effectiveStroke(stroke), like: stroke)
+            let s = worn.map(stripTspanStrokeArrows)
+            var nt = t
+            nt.fill = f == newFill ? nil : f.map { .paint($0) } ?? .noFill
+            nt.stroke = s == bare ? nil : s.map { .paint($0) } ?? .noStroke
+            return nt
+        })
+    }
+    switch element {
+    case .text(var v):
+        (v.fill, v.stroke, v.tspans) = (newFill, newStroke, ranges(v.tspans))
+        return .text(v)
+    case .textPath(var v):
+        (v.fill, v.stroke, v.tspans) = (newFill, newStroke, ranges(v.tspans))
+        return .textPath(v)
+    default:
+        let painted = withStroke(withFill(element, fill: newFill), stroke: newStroke)
+        return withStrokeGradient(withFillGradient(painted, fillGradient: along), strokeGradient: over)
+    }
+}
+
+/// `element` with the two arrowheads of its own stroke exchanged, each with
+/// its scale (actions.yaml `swap_arrowheads`). An element without a stroke is
+/// left as it is. A text's ranges wear no arrowheads (TSPAN.md), so they are
+/// left alone too: `mapElementStrokes` would merge them. The reference's
+/// `swap_arrowheads`, Rust's too.
+public func swapArrowheads(_ element: Element) -> Element {
+    switch element {
+    case .text(var v):
+        v.stroke = v.stroke?.withEndsSwapped()
+        return .text(v)
+    case .textPath(var v):
+        v.stroke = v.stroke?.withEndsSwapped()
+        return .textPath(v)
+    case .live(.transformed(var t)):
+        t.child = t.child.mapPaintable(swapArrowheads)
+        return .live(.transformed(t))
+    default:
+        return mapElementStrokes(element) { $0.withEndsSwapped() }
+    }
+}
 
 /// EDIT_SEMANTICS_FREEZE.md §3.1 + T1's SHADOWING-FAMILY closure. This edit
 /// speaks to the fill family — `fill` AND the `fillGradient` that shadows it on
@@ -4386,6 +4487,9 @@ public struct TextPath: Equatable {
     public internal(set) var horizontalScale: String
     public internal(set) var verticalScale: String
     public internal(set) var kerning: String
+    /// SVG `text-anchor` for text along a path: `""` = `start` (the default),
+    /// `"middle"` or `"end"` otherwise. Mirrors `Text.textAnchor`.
+    public internal(set) var textAnchor: String
     public internal(set) var fill: Fill?
     public internal(set) var stroke: Stroke?
     public internal(set) var opacity: Double
@@ -4407,6 +4511,7 @@ public struct TextPath: Equatable {
                 aaMode: String = "", rotate: String = "",
                 horizontalScale: String = "", verticalScale: String = "",
                 kerning: String = "",
+                textAnchor: String = "",
                 fill: Fill? = nil, stroke: Stroke? = nil,
                 opacity: Double = 1.0, transform: Transform? = nil,
                 locked: Bool = false,
@@ -4426,6 +4531,7 @@ public struct TextPath: Equatable {
         self.aaMode = aaMode; self.rotate = rotate
         self.horizontalScale = horizontalScale; self.verticalScale = verticalScale
         self.kerning = kerning
+        self.textAnchor = textAnchor
         self.fill = fill; self.stroke = stroke; self.opacity = opacity; self.transform = transform
         self.locked = locked
         self.visibility = visibility
@@ -4446,6 +4552,7 @@ public struct TextPath: Equatable {
                 aaMode: String = "", rotate: String = "",
                 horizontalScale: String = "", verticalScale: String = "",
                 kerning: String = "",
+                textAnchor: String = "",
                 fill: Fill? = nil, stroke: Stroke? = nil,
                 opacity: Double = 1.0, transform: Transform? = nil,
                 locked: Bool = false,
@@ -4465,6 +4572,7 @@ public struct TextPath: Equatable {
                   aaMode: aaMode, rotate: rotate,
                   horizontalScale: horizontalScale, verticalScale: verticalScale,
                   kerning: kerning,
+                  textAnchor: textAnchor,
                   fill: fill, stroke: stroke,
                   opacity: opacity, transform: transform,
                   locked: locked, visibility: visibility,
@@ -4474,6 +4582,26 @@ public struct TextPath: Equatable {
     }
 
     public var content: String { concatTspanContent(tspans) }
+
+    /// How far along the path the text shifts from `startOffset * total`
+    /// under this element's anchor: `0` for start, `-advance / 2` for middle,
+    /// `-advance` for end. Mirrors Rust `TextPathElem::anchor_shift`.
+    public func anchorShift(_ advance: Double) -> Double {
+        switch textAnchor {
+        case "middle": return -advance / 2.0
+        case "end": return -advance
+        default: return 0.0
+        }
+    }
+
+    /// Starting arc length along a path of length `total` for text of total
+    /// `advance`: `startOffset * total + anchorShift(advance)`. Shared by the
+    /// painter (`CanvasSubwindow`) and the Type on Path layout (`PathTextLayout`).
+    /// May be negative when a centred or end-anchored line begins before the path.
+    /// Mirrors Rust `TextPathElem::start_arc`.
+    public func startArc(total: Double, advance: Double) -> Double {
+        startOffset * total + anchorShift(advance)
+    }
 
     public var bounds: BBox {
         return inflateBounds(pathBounds(d), stroke)

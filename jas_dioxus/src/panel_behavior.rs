@@ -90,7 +90,7 @@ use crate::interpreter::paragraph_host::{self, PARAGRAPH_PANEL};
 const OPACITY_PANEL: &str = "opacity_panel_content";
 
 use crate::interpreter::properties_host::{self, PROPERTIES_PANEL};
-use crate::interpreter::stroke_host::{self, StrokePanelState};
+use crate::interpreter::stroke_host::{self, StrokePanelState, STROKE_PANEL};
 use crate::interpreter::widget_commit::{
     self, BOOLEAN_KINDS, CHECK_KINDS, CHOOSE_EVENTS, COMMIT_EVENTS, INPUT_KINDS, ITEM_KINDS,
     OPTION_KINDS, PICK_EVENTS, PRESS_EVENTS, STOPS_EVENTS, STOPS_GESTURES, STOPS_KINDS,
@@ -281,6 +281,11 @@ pub struct EngineHost {
     /// `doc.revert` is refused by name rather than read as "nothing to
     /// revert to" (row 374).
     saved_svg: Option<Option<String>>,
+    /// The Stroke panel's own fields, while a batch runs on the shown ones
+    /// ([`EffectHost::batch_starts`]). A field the batch writes leaves this
+    /// list, a dash field with the whole pattern: those are then the panel's
+    /// own (STROKE.md, "The display side has its own rule").
+    own_stroke: Vec<(String, Value)>,
 }
 
 /// One timer act a behavior asked for (`start_timer` / `cancel_timer`). The
@@ -349,6 +354,30 @@ impl EffectHost for EngineHost {
         if let Some(lent) = &self.layout_lent {
             self.layout = lent.clone();
             self.layout_ran = false;
+        }
+    }
+
+    /// The Stroke panel's fields as SHOWN beside the selection. A press reads
+    /// what the panel shows: Swap Arrowheads trades the two ends shown, the
+    /// Dashed box writes the opposite of its own look, and a dash edit writes
+    /// the whole pattern. A box or an anchors button that is blank starts as
+    /// an unpressed one does ([`StrokePanelState::shown`]). A written field
+    /// stays (`panel_written`); the batch's end takes the rest back.
+    fn batch_starts(&mut self, store: &mut StateStore, model: &Model) {
+        let panel = StrokePanelState::from_store(store);
+        let mut shown = stroke_host::live_values(model.document(), &panel, model.default_stroke);
+        shown.extend(panel.shown(model.document(), model.default_stroke).dash_fields());
+        self.own_stroke = store.panel_scope(STROKE_PANEL).into_iter()
+            .flat_map(|own| shown.keys().filter_map(|f| own.get(f).map(|v| (f.clone(), v.clone()))))
+            .collect();
+        for (field, value) in shown {
+            store.set_panel(STROKE_PANEL, &field, value);
+        }
+    }
+
+    fn batch_ends(&mut self, store: &mut StateStore) {
+        for (field, value) in std::mem::take(&mut self.own_stroke) {
+            store.set_panel(STROKE_PANEL, &field, value);
         }
     }
 
@@ -607,7 +636,7 @@ impl EffectHost for EngineHost {
             model.begin_txn();
         }
         let panel = StrokePanelState::from_store(store);
-        stroke_host::apply_stroke_panel_to_selection(model, &panel, key, None);
+        stroke_host::apply_stroke_panel_to_selection(model, &panel, key);
     }
 
     /// W2b-5: a write to a Properties field applies the value the store now
@@ -617,6 +646,27 @@ impl EffectHost for EngineHost {
     /// opened as `global_written` opens it.
     fn panel_written(&mut self, panel_id: &str, key: &str, store: &mut StateStore,
                      model: Option<&mut Model>) {
+        // A written Stroke field is the panel's own from here on. With a dash
+        // edit so are the fields of its group as shown, in their globals too,
+        // for a blank one would be filled from there
+        // (`StrokePanelState::from_store`). The global's own write, which
+        // follows, applies them (`global_written`).
+        if panel_id == STROKE_PANEL {
+            let dash = StrokePanelState::DASH_FIELDS.contains(&key);
+            let group = stroke_host::StrokeEditGroup::from_field(key);
+            let written = |f: &str| if dash { stroke_host::StrokeEditGroup::from_field(f) == group } else { f == key };
+            self.own_stroke.retain(|(f, _)| !written(f));
+            if !dash {
+                return;
+            }
+            let held: Vec<_> = store.panel_scope(STROKE_PANEL).into_iter()
+                .flat_map(|own| StrokePanelState::DASH_FIELDS.into_iter()
+                    .filter(|f| written(f))
+                    .filter_map(|f| own.get(f).map(|v| (format!("stroke_{f}"), v.clone()))))
+                .collect();
+            store.adopt(held);
+            return;
+        }
         let Some(model) = model else { return };
         if panel_id == PROPERTIES_PANEL && properties_host::is_field_key(key) {
             if !model.in_txn() {
@@ -1175,6 +1225,7 @@ fn run_batch(
     let mut dry_store = store.clone();
     if panel_id.is_some() { dry_store.set_active_panel(panel_id); }
     let mut dry_model = model.clone();
+    host.batch_starts(&mut dry_store, &dry_model);
     let preflight = run_effects_hosted(batch, &ctx, &mut dry_store, Some(&mut dry_model),
                                        Some(actions), Some(dialogs), None, &mut *host);
     if let Some(first) = preflight.unhandled.first() {
@@ -1191,8 +1242,10 @@ fn run_batch(
     let menu_before = store.pending_menu.clone();
     let model_state_before = model_state(model);
     let generation = model.generation();
+    host.batch_starts(store, model);
     let report = run_effects_hosted(batch, &ctx, store, Some(&mut *model), Some(actions),
-                                    Some(dialogs), None, host);
+                                    Some(dialogs), None, &mut *host);
+    host.batch_ends(store);
     debug_assert!(report.all_handled(),
                   "the pre-flight passed and the real run did not: {report:?}");
     Ok(Ran {

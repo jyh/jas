@@ -162,7 +162,11 @@ state:
       centered on every anchor and a full dash sits at each open path
       end. When false (default), the dash pattern lays out by exact
       length along the path. Mutually exclusive with the preserve mode
-      represented by the alternate Row 5 button. See DASH_ALIGN.md.
+      represented by the alternate Row 5 button. It is no part of the
+      dash pattern: a press of either button writes it to every
+      selected stroke and leaves each stroke its own dashes and gaps,
+      and an edit of a dash or a gap leaves each stroke its own
+      setting. See DASH_ALIGN.md.
   start_arrowhead:
     type: enum
     values: [none, simple_arrow, open_arrow, closed_arrow, stealth_arrow,
@@ -484,8 +488,11 @@ content:
           behavior:
             - event: click
               effects:
-                - set_panel_state: { key: dashed, value: "not panel.dashed" }
-                - set: { stroke_dashed: "not state.stroke_dashed" }
+                # One answer for both writes: beside a dashed element the box
+                # shows the element's dashes and the global holds the panel's.
+                - let: { ticked: "not panel.dashed" }
+                - set_panel_state: { key: dashed, value: "ticked" }
+                - set: { stroke_dashed: "ticked" }
         - id: stk_dash_preserve
           type: icon_button
           icon: dash_preserve
@@ -707,8 +714,9 @@ content:
           icon: swap
           summary: "Swap arrowheads"
           description: >
-            Swap start and end arrowhead selections, including both
-            the shape and the scale values.
+            Swap the start and the end arrowhead, shape and scale: each
+            selected stroke its own two, or with nothing selected those of
+            the next line.
           style: { size: 16, min_width: 16 }
           behavior:
             - event: click

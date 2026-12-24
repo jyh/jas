@@ -2514,7 +2514,6 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let total = zip(points, points.dropFirst()).reduce(0.0) { $0 + hypot($1.1.0 - $1.0.0, $1.1.1 - $1.0.1) }
         guard total > 0 else { break }
         let spacing = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: v.fontSize)
-        var at = v.startOffset * total
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
         let ranges = v.tspans.map { applyTextTransform($0.textTransform ?? v.textTransform, $0.fontVariant ?? v.fontVariant, $0.content) }
@@ -2561,6 +2560,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
             }
         }
+        let totalAdvance = zip(letterW, letterSp).reduce(0.0) { $0 + $1.0 + $1.1 }
+        var at = v.startArc(total: total, advance: totalAdvance)
         let anyPathTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
         var li = 0
         letters: while li < wholePath.count {
@@ -4415,19 +4416,8 @@ class CanvasNSView: NSView {
         default:
             switch chars {
             case "d", "D":
-                // Reset fill/stroke defaults
-                if let model = controller?.model {
-                    model.defaultFill = nil
-                    model.defaultStroke = Stroke(color: .black)
-                    if !model.document.selection.isEmpty {
-                        // Fill + stroke as ONE undo step: withTxn opens the
-                        // bracket, each setSelection* (editDocument) joins it.
-                        model.withTxn {
-                            controller?.setSelectionFill(nil)
-                            controller?.setSelectionStroke(Stroke(color: .black))
-                        }
-                    }
-                }
+                // The action `workspace/shortcuts.yaml` names (row 783).
+                if let model = controller?.model { LayersPanel.dispatchYamlAction("reset_fill_stroke", model: model) }
             case "x":
                 // Toggle fillOnTop
                 if !hasCmd {
@@ -4438,12 +4428,9 @@ class CanvasNSView: NSView {
                     super.keyDown(with: event)
                 }
             case "X":
-                // Swap fill and stroke colors (shift+x, no Cmd). The law is
-                // stated once, in Controller.swapFillStrokeColors (the Swift
-                // statement of Rust's app_state.rs `swap_fill_stroke`); the
-                // fill/stroke widget arrow routes to the same call.
+                // Shift+X, no Cmd: the action `workspace/shortcuts.yaml` names (row 786).
                 if !hasCmd {
-                    controller?.swapFillStrokeColors()
+                    if let model = controller?.model { LayersPanel.dispatchYamlAction("swap_fill_stroke", model: model) }
                 } else {
                     super.keyDown(with: event)
                 }

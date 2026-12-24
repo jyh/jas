@@ -4288,7 +4288,10 @@ pub(crate) mod tests {
     /// document nor `state.*`, so before this block no case could see it (the
     /// YAML coverage census, 2026-10-12). The scope is read where the panel
     /// reads it: `panel_menu_ctx`, which layers the declared defaults, the
-    /// generic per-panel table and the typed `AppState` slots. Mirrors Swift
+    /// generic per-panel table and the typed `AppState` slots. It holds two of
+    /// the Stroke panel's fields, and the other eighteen read there as their
+    /// declared defaults whatever the panel held, so that panel is asked by the
+    /// scope its body is drawn from. Mirrors Swift
     /// `assertActionPanelScope`.
     fn assert_action_panel_scope(
         tc: &serde_json::Value, st: &crate::workspace::app_state::AppState,
@@ -4297,15 +4300,19 @@ pub(crate) mod tests {
         else { return };
         let name = tc["name"].as_str().unwrap();
         for (panel, keys) in expected {
-            let ctx = crate::panels::panel_menu::panel_menu_ctx(panel, st);
+            let ctx = if panel == crate::interpreter::stroke_host::STROKE_PANEL {
+                crate::workspace::dock_panel::panel_body_eval_ctx_for(st, panel).expect("the Stroke panel")
+            } else {
+                crate::panels::panel_menu::panel_menu_ctx(panel, st)
+            };
             let scope = &ctx["panel"];
             for (key, want) in keys.as_object().expect("expected_panel_scope.<panel> is an object") {
                 assert!(
                     scope.get(key).is_some(),
                     "Action test '{name}': panel {panel} has no key {key:?} in its scope at all"
                 );
-                assert_eq!(
-                    &scope[key], want,
+                assert!(
+                    json_value_eq(&scope[key], want),
                     "Action test '{name}': panel {panel}.{key} is {} but the corpus pins {want}",
                     scope[key]
                 );
@@ -6537,6 +6544,18 @@ pub(crate) mod tests {
     #[test]
     fn operation_tspan_ops() {
         run_operation_fixture("operations/tspan_ops.json");
+    }
+
+    #[test]
+    fn operation_swap_paint() {
+        // Row 786: each selected element exchanges its own two paints.
+        run_operation_fixture("operations/swap_paint.json");
+    }
+
+    #[test]
+    fn operation_swap_arrowheads() {
+        // Row 802: each selected stroke exchanges its own two ends.
+        run_operation_fixture("operations/swap_arrowheads.json");
     }
 
     #[test]
@@ -9521,7 +9540,7 @@ pub(crate) mod tests {
             let mut model = line_with(base);
             model.default_stroke = fallback;
             let before = crate::geometry::test_json::document_to_test_json(model.document());
-            let wrote = apply_stroke_panel_to_selection(&mut model, &sp, edited, None);
+            let wrote = apply_stroke_panel_to_selection(&mut model, &sp, edited);
             if vec["expected"].is_null() {
                 assert_eq!(wrote, None, "stroke_apply '{name}': '{edited}' must write nothing");
                 assert_eq!(crate::geometry::test_json::document_to_test_json(model.document()),
@@ -11439,6 +11458,7 @@ pub(crate) mod tests {
                 letter_spacing: ls.into(),
                 line_height: String::new(),
                 kerning: String::new(),
+                text_anchor: String::new(),
                 horizontal_scale: String::new(),
                 vertical_scale: String::new(),
                 baseline_shift: String::new(),
@@ -11558,6 +11578,7 @@ pub(crate) mod tests {
                 letter_spacing: ls.into(),
                 line_height: String::new(),
                 kerning: String::new(),
+                text_anchor: String::new(),
                 horizontal_scale: String::new(),
                 vertical_scale: String::new(),
                 baseline_shift: String::new(),

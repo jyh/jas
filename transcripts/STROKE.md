@@ -278,9 +278,16 @@ The renderer flips shapes so they point outward from each end — the
 same shape value, selected for start vs end, produces a mirrored
 rendering as appropriate.
 
-`SWAP_ARROWHEADS_BUTTON` exchanges both the shape selections and the
-scale values between the two ends; it does not toggle
-`LINK_SCALES_TOGGLE`.
+`SWAP_ARROWHEADS_BUTTON` exchanges the two ends, shape and scale; it does
+not toggle `LINK_SCALES_TOGGLE`. With elements selected, each selected stroke
+exchanges its OWN two (the op `swap_selection_arrowheads`), so a second press
+gives a mixed selection back. An element without a stroke gets none, a stroke
+without arrowheads stays as it is, and a text's ranges have none to exchange.
+The next line's stroke does not change. One press is one undo step, and none
+when nothing changes. With nothing selected the default stroke's two ends
+change places, as the panel shows them, and with no default stroke the panel's
+own two. (Until 2026-12-23 every selected stroke, and the next line's, took
+the first one's ends, exchanged; an element without a stroke got one.)
 
 Arrow alignment (`panel.arrow_align`) governs where the arrowhead
 sits relative to the path endpoint:
@@ -413,7 +420,79 @@ mirrors the selection's arrowhead group, and because the field shows the
 element's true scale, committing it is a no-op instead of a silent jump.
 Syncing the display is safe precisely because the apply stays
 field-scoped — a truthful display of one attribute cannot leak the
-others onto the element. The link-scale chain button stays panel-state
+others onto the element.
+
+The **miter limit**, the **alignment** and the **dash family** follow the
+same rule. The dash family needs it most, because a dash edit writes the
+whole pattern (the table below): with a rect dashed `3 1` selected and a
+panel that showed its own unticked box, committing a gap of 5 took the
+dashes away. So:
+
+- With an element selected that has a stroke, `miter_limit`,
+  `align_stroke`, `dashed` and `dash_align_anchors` show that stroke's.
+- When the stroke is dashed, the six dash and gap fields show its
+  pattern, and a pair it does not have is empty, but for a length that
+  is typed and not painted yet (below). A pattern with an odd
+  number of lengths is shown as it is painted, going round twice: `5` is
+  `5 5`, and `5 3 1` is `5 3 1 5 3 1`. The panel has six fields, so of a
+  pattern that goes on beyond them (`5 3 1 2 4` is ten lengths as painted)
+  it shows the first six. The element keeps its own pattern until a dash
+  edit, which writes those six: another rhythm.
+- **A length typed and not painted yet stays shown.** A second pair is
+  typed in two halves, and half a pair is not painted; nor is a third
+  pair behind a blank second. While the panel's own painted lengths are
+  the element's pattern, the panel shows its other lengths too. They are
+  not shown for an element with another pattern.
+- After a dash edit the fields as shown **are the panel's own**. So
+  unticking the box and ticking it again gives the same dashes, and the
+  lengths last edited are what ticking gives the next plain element.
+- When the stroke is not dashed, the box is unticked and the six fields
+  keep the panel's own lengths. Those are what ticking the box gives.
+- **With no stroke to show, every field shows the default stroke**, the one
+  that the next line takes, by the rules above: with nothing selected, for an
+  element without a stroke, and for a text whose every range has none. So a
+  default without dashes leaves the panel's own lengths in the six fields, and
+  a dash edit made then starts from the default's dashes. Nothing of the last
+  selection stays, a blank field neither. Only an app with no default stroke
+  shows the panel's own value, in every field. The profile and its flip are no
+  part of a stroke, so they are the panel's own always, and this list does not
+  speak of them. (Until 2026-12-23 every field
+  was to show the panel's own value, and no app did that. The two part after a
+  reset, in a new document and in another tab, where the panel showed one
+  stroke and the next line had another.) An edit gives an element without a stroke one, built on the first
+  stroke in the selection or else on the default stroke; with neither, it
+  changes the panel alone. The default stroke is the open document's: a stroke
+  that another document has in hand is no default here (until 2026-12-23 the
+  web app took it for one). A range that says it has no stroke keeps none.
+- **Every commit counts**, one of the value that the panel's global holds
+  already too: the element may have another.
+- **The anchors are no part of the pattern.** A press of an anchors button
+  writes the flag to every stroke selected and leaves each its own dashes:
+  strokes dashed `3 1` and `5 2` stay so, and a plain one stays plain and
+  keeps the flag for the dashes it may get. A dash edit leaves each stroke
+  its own flag, and the panel its own.
+- **Several elements with different strokes** show the first one's, in every
+  field, and a dash edit gives each of them the whole pattern. The first is
+  the one selected first; a group without members is passed over. A group shows
+  its first painted member that has a stroke. Where the first is a text, the
+  panel shows that text by the next rule; a text further on changes nothing
+  that is shown.
+- **A text whose ranges have different strokes** shows what its ranges share,
+  one property at a time (`TSPAN.md`). A range without letters is none, and a
+  text without letters shows its own stroke. Where one range has a stroke and
+  another none, every field but the six lengths is blank. The box and the anchors are blank where
+  two ranges differ, and a click on a blank box ticks it. The six lengths show
+  the pattern when every range has the same one. When they do not, the lengths
+  stay the panel's own: those are what a dash edit gives every range.
+- A dash edit takes the fields that the user did not touch **as the panel
+  shows them**, never from what the panel had stored before. This holds
+  for the Dashed Line box as well: it writes the opposite of what it
+  shows, so the first click on a dashed selection takes the dashes away.
+
+`test_fixtures/stroke_apply/panel_display.json` holds the cases, for the
+display and for the edit after it. The reference and all three apps read it.
+
+The link-scale chain button stays panel-state
 (it is a UI-only flag, not an element attribute). The read seams are the
 per-port live overrides: Rust `build_live_panel_overrides`
 (`workspace/dock_panel.rs`), Swift `strokePanelLiveOverrides`
@@ -431,7 +510,8 @@ owns, and is a single attribute except where that is impossible:
 | `join` | the line join |
 | `miter_limit` | the miter limit |
 | `align_stroke` | the stroke alignment |
-| `dashed`, `dash_1`, `gap_1`, `dash_2`, `gap_2`, `dash_3`, `gap_3`, `dash_align_anchors` | the whole dash pattern **and** the anchor-alignment flag. Necessarily wide: a dash array cannot be written a slot at a time, so any dash-family edit re-derives the pattern from the panel's dash fields (empty when the `dashed` toggle is off). |
+| `dashed`, `dash_1`, `gap_1`, `dash_2`, `gap_2`, `dash_3`, `gap_3` | the whole dash pattern. Necessarily wide: a dash array cannot be written a slot at a time, so an edit of any of them re-derives the pattern from the panel's dash fields (empty when the `dashed` toggle is off). |
+| `dash_align_anchors` | the anchor-alignment flag, and **only** the flag |
 | `start_arrowhead` | the start arrowhead shape |
 | `end_arrowhead` | the end arrowhead shape |
 | `start_arrowhead_scale` | the start arrowhead scale, and **only** the start scale |
@@ -465,17 +545,22 @@ implementation can silently demote a colour again.
 
 **Colour is not part of this.** A colour pick changes the colour and
 nothing else, through the same preserve-the-rest rule (`recolor_stroke` /
-`recolorStroke`), and so does the fill/stroke swap (Shift+X, the widget
-arrow, the Color-panel button) — it swaps the two **colours**, and it
-sources them from the **new-element defaults**, never per element. The
-defaults are what decides `nil` (no fill / no stroke swaps too), and
-per-element sourcing breaks on the commonest case: a Line holds no fill,
-so its "own" fill colour is nothing and the swap would take its stroke
-away instead of recolouring it. Each port states this once — Rust
-`AppState::swap_fill_stroke`, Swift `Controller.swapFillStrokeColors` —
-and every call site routes there, so the keyboard path and the widget
-path cannot drift apart (they had: Swift's widget arrow sourced the
-selection while Shift+X sourced the defaults). Resetting
+`recolorStroke`).
+
+**The swap** (Shift+X, the widget arrow, the Color-panel button) is the
+action `swap_fill_stroke` in every app, and `workspace/actions.yaml` states
+it whole. Each selected element exchanges its OWN two paints (`swap_paint` /
+`swapPaint`), so a second press gives a mixed selection back. Until
+2026-12-23 (row 786) the two colours came from the new-element defaults and
+were stamped over the whole selection, which lost every element's own
+colours; the reason given was a Line, which holds no fill, so that its stroke
+would be taken away. That case is ruled by itself now: an element with no
+inside (`is_closed_shape` / `isClosedShape`) that has one paint is left
+alone. What a second press does not give back is the width, caps and dashes
+of a closed shape that had a stroke ALONE: the model has no stroke without a
+colour, and the None button loses them too. A range
+of a text has no arrowheads, so it wears its element's stroke without them.
+Resetting
 to defaults (`reset_fill_stroke`) is the one action that legitimately
 replaces the whole set of stroke attributes, and `workspace/actions.yaml`
 enumerates what it resets.
@@ -530,14 +615,9 @@ Open follow-ups:
 Banked by the STROKEWIDTH council (2026-07-24) — decided, deferred, and
 written down here so the decision does not live only in a commit message:
 
-- **Per-element swap-colour sourcing.** The fill/stroke swap sources both
-  colours from the new-element defaults, in every port. Sourcing them per
-  element (so a mixed selection swaps each element's own two colours) is a
-  plausible future feature, but it needs an answer for elements that hold
-  only one of the two — a Line has no fill, and swapping its stroke away
-  to nothing is not what the arrow promises. Revisit with the
-  multi-selection story, not before.
-- **`reset_fill_stroke_defaults` still replaces whole attributes.** Reset
+- ~~**Per-element swap-colour sourcing.**~~ Built 2026-12-23 (row 786):
+  *The swap*, above.
+- **`reset_fill_stroke` still replaces whole attributes.** Reset
   is the one action that legitimately does; `workspace/actions.yaml`
   enumerates exactly what it resets. Left as intended semantics, not an
   oversight — if it ever grows a "reset colours only" mode, that is a new

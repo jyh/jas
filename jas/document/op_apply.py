@@ -1918,6 +1918,10 @@ def op_apply(model: Model, op: dict) -> None:
             else:
                 ctrl.map_selection_fill(
                     lambda f: Fill(c, f.opacity if f is not None else 1.0))
+    elif name == "edit_selection_color" and op.get("edit") == "swap":
+        ctrl.swap_selection_paint()
+    elif name == "swap_selection_arrowheads":
+        ctrl.swap_selection_arrowheads()
     elif name == "edit_selection_color":
         edit = str_field(op, "edit")
         fill_on_top = op.get("fill_on_top")

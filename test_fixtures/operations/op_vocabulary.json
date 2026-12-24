@@ -86,6 +86,7 @@
     "show_all": "edit",
     "simplify": "edit",
     "snapshot": "history",
+    "swap_selection_arrowheads": "edit",
     "toggle_element_lock": "edit",
     "toggle_mask": "edit",
     "toggle_mask_disabled": "edit",

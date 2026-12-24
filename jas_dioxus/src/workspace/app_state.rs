@@ -20,7 +20,6 @@ use crate::tools::yaml_tool::YamlTool;
 // The Stroke panel law moved to `interpreter::stroke_host` (FB wave 2b, W2b-4),
 // where the engine calls it too. Re-exported so the web paths are unchanged.
 pub(crate) use crate::interpreter::stroke_host::StrokePanelState;
-#[cfg(test)]
 use crate::interpreter::stroke_host::StrokeEditGroup;
 
 // W2b-6: the Character panel's field-scoped apply law now lives in an
@@ -1155,59 +1154,18 @@ impl AppState {
         self.fill_on_top = !self.fill_on_top;
     }
 
-    /// Swap the fill and stroke COLOURS, including `None` (no fill / no
-    /// stroke swap as well).
-    ///
-    /// Colour-only: each selected element keeps every one of its own
-    /// non-colour attributes and takes only the other side's colour. This
-    /// used to build a whole Stroke / Fill from the tab DEFAULT and stamp it
-    /// over the selection, so Shift+X on a 5pt dashed arrowheaded line reset
-    /// its width / cap / join / dash / arrowheads / align / miter / opacity
-    /// to whatever the default happened to be — while its own doc comment
-    /// and `workspace/actions.yaml` both say it swaps colours. Swift built a
-    /// bare `Stroke(color:)`, dropping even the default's attributes; both
-    /// ports now share this law.
-    ///
-    /// The two colours still come from the DEFAULTS, which is what decides
-    /// `None` (a swap with no default fill clears the stroke). Sourcing them
-    /// per element instead is a behaviour question, not a bug fix: an
-    /// element that cannot hold a fill at all (a Line) would swap its stroke
-    /// away to nothing.
+    /// Shift+X, the toolbar's arrow and the Color panel's: the action
+    /// `swap_fill_stroke` (`workspace/actions.yaml`), which the engine runs too.
     pub(crate) fn swap_fill_stroke(&mut self) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            let old_fill_color = tab.model.default_fill.map(|f| f.color);
-            let old_stroke_color = tab.model.default_stroke.map(|s| s.color);
-            tab.model.default_fill = old_stroke_color
-                .map(|c| recolor_fill(tab.model.default_fill, c));
-            tab.model.default_stroke = old_fill_color
-                .map(|c| recolor_stroke(tab.model.default_stroke, c));
-            if !tab.model.document().selection.is_empty() {
-                // Fill + stroke swap as ONE undo step. Each mapper hands the
-                // element its OWN current fill / stroke, so recolouring
-                // preserves everything else it carries.
-                tab.model.with_txn(|m| {
-                    Controller::map_selection_fill(
-                        m, |f| old_stroke_color.map(|c| recolor_fill(f, c)));
-                    Controller::map_selection_stroke_color(
-                        m, |s| old_fill_color.map(|c| recolor_stroke(s, c)));
-                });
-            }
-        }
+        crate::interpreter::renderer::dispatch_action(
+            "swap_fill_stroke", &serde_json::Map::new(), self);
     }
 
-    /// Reset defaults to No Fill + Black Stroke.
+    /// The D key, the toolbar's reset and the Color panel's: the action
+    /// `reset_fill_stroke` (`workspace/actions.yaml`), which the engine runs too.
     pub(crate) fn reset_fill_stroke_defaults(&mut self) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            tab.model.default_fill = None;
-            tab.model.default_stroke = Some(Stroke::new(Color::BLACK, 1.0));
-            // Apply to selection
-            if !tab.model.document().selection.is_empty() {
-                tab.model.with_txn(|m| {
-                    Controller::set_selection_fill(m, None);
-                    Controller::set_selection_stroke(m, Some(Stroke::new(Color::BLACK, 1.0)));
-                });
-            }
-        }
+        crate::interpreter::renderer::dispatch_action(
+            "reset_fill_stroke", &serde_json::Map::new(), self);
     }
 
     /// Fill summary for the Color panel and fill/stroke widget (TSPAN.md,
@@ -1468,16 +1426,56 @@ impl AppState {
         }
     }
 
+    /// The person's commit of ONE Stroke panel field: written to the panel,
+    /// then to the selection. A dash edit writes the whole pattern, so its
+    /// other fields are first made the panel's own AS SHOWN: beside an element
+    /// dashed 3 1 the panel's own 12 12 would erase them. The anchors shown
+    /// are no part of the pattern, and the panel keeps its own.
+    pub(crate) fn commit_stroke_field(&mut self, field: &str, value: &serde_json::Value) {
+        if StrokeEditGroup::from_field(field) == Some(StrokeEditGroup::Dash) {
+            self.stroke_panel = StrokePanelState {
+                dash_align_anchors: self.stroke_panel.dash_align_anchors,
+                ..self.shown_stroke_panel()
+            };
+        }
+        self.stroke_panel.set_field(field, value);
+        self.apply_stroke_panel_to_selection(field);
+    }
+
+    /// The Stroke panel's state with its dash fields as the panel shows them.
+    pub(crate) fn shown_stroke_panel(&self) -> StrokePanelState {
+        self.beside_the_document(|doc, default| self.stroke_panel.shown(doc, default))
+    }
+
+    /// What `f` makes of the open document and the stroke its next line takes:
+    /// the document's default, as the tools read it, or the app's with no
+    /// document open.
+    pub(crate) fn beside_the_document<T>(
+        &self, f: impl FnOnce(&crate::document::document::Document, Option<Stroke>) -> T,
+    ) -> T {
+        match self.tab() {
+            Some(tab) => f(tab.model.document(), tab.model.default_stroke),
+            None => f(&Default::default(), self.app_default_stroke),
+        }
+    }
+
     /// Apply ONE Stroke-panel edit to the active tab's selected element(s)
     /// and to both defaults. `edited` is the panel field key the person just
     /// committed (the keys `renderer::set_stroke_field` writes). The work is
     /// `interpreter::stroke_host`'s, which the engine calls too; this passes it
-    /// the panel struct and the app-wide default, and stores the new default
-    /// back.
+    /// the panel struct, and stores the new default as the app-wide one.
     pub(crate) fn apply_stroke_panel_to_selection(&mut self, edited: &str) {
-        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+            // No document is open: the app-wide default is the one shown.
+            if let Some(d) = self.app_default_stroke
+                .and_then(|d| crate::interpreter::stroke_host::edited_default(d, &self.stroke_panel, edited))
+            {
+                self.app_default_stroke = Some(d);
+            }
+            return;
+        };
         if let Some(d) = crate::interpreter::stroke_host::apply_stroke_panel_to_selection(
-            &mut tab.model, &self.stroke_panel, edited, self.app_default_stroke)
+            &mut tab.model, &self.stroke_panel, edited)
         {
             self.app_default_stroke = Some(d);
         }
@@ -1680,11 +1678,10 @@ impl AppState {
     ///
     /// A None still reaches here through the YAML None route, which clears BOTH
     /// tiers (`set_app_state_field`'s `fill_color` null arm), so an explicit
-    /// none resolves to None. The NATIVE None buttons (`fill_stroke_widget`,
-    /// `color_panel_view`) call `set_active_to_none`, which clears only the tab
-    /// tier, so after one of those this answers the app tier — the same answer
-    /// `build_live_state_map` has always given for that state. Those buttons'
-    /// half-none is banked in COLOR_TESTS.md.
+    /// none resolves to None. `set_active_to_none` clears only the tab tier, so
+    /// after it this answers the app tier, as `build_live_state_map` does; only
+    /// the two native views call it (`fill_stroke_widget`, `color_panel_view`),
+    /// and nothing draws them.
     pub(crate) fn active_color(&self) -> Option<Color> {
         self.tab()
             .and_then(|tab| {
@@ -5526,70 +5523,65 @@ mod stroke_panel_field_scope_tests {
         assert_eq!(wp[0].width_left, 4.0, "profile follows the new weight");
     }
 
-    // ── swap_fill_stroke is colour-only ──────────────────────────
+    // ── swap_fill_stroke: each selected element's own two paints ──
     //
-    // Shift+X / the widget arrow / the Color-panel button all say they swap
-    // COLOURS (workspace/actions.yaml `swap_fill_stroke`), but the swap
-    // stamped a whole Stroke built from the DEFAULT over the selection, so
-    // it reset a 5pt dashed arrowheaded line's width / cap / join / dash /
-    // arrowheads / opacity to whatever the default happened to be.
-    //
-    // The defaults here are deliberately PLAIN and the element RICH — that
-    // gap is the bug. Seeding the default with the same rich stroke hides it.
-    fn state_for_swap() -> (AppState, Fill) {
+    // The law is `element::swap_paint`'s, in the shared corpora
+    // (operations/swap_paint.json, actions/color_actions.json). Here: the
+    // key's and the arrows' door runs that action, and the two defaults, which
+    // the swap used to stamp over the selection, neither decide nor move.
+    fn state_for_swap() -> AppState {
         let mut st = state_with(rich_stroke());
-        let default_fill = Fill { color: Color::from_hex("00ff00").unwrap(), opacity: 0.25 };
-        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-            tab.model.default_fill = Some(default_fill);
-            tab.model.default_stroke = Some(Stroke::new(Color::WHITE, 1.0));
-        }
-        (st, default_fill)
+        let rect = Element::Rect(crate::geometry::element::RectElem {
+            x: 0.0, y: 0.0, width: 9.0, height: 9.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill { color: Color::from_hex("ff0000").unwrap(), opacity: 0.5 }),
+            stroke: Some(rich_stroke()), common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        });
+        let tab = st.tab_mut().unwrap();
+        tab.model.default_fill = Some(Fill { color: Color::from_hex("00ff00").unwrap(), opacity: 0.25 });
+        tab.model.default_stroke = Some(Stroke::new(Color::WHITE, 1.0));
+        let mut doc = tab.model.document().replace_element(&vec![0, 0], rect);
+        doc.selection = vec![ElementSelection::all(vec![0, 0])];
+        tab.model.set_document_for_test(doc);
+        st
     }
 
     #[test]
-    fn swap_fill_stroke_swaps_colours_only() {
-        let (mut st, default_fill) = state_for_swap();
+    fn a_swap_exchanges_the_elements_own_colours_and_leaves_the_defaults() {
+        let mut st = state_for_swap();
+        let before = st.tab().unwrap().model.document().layers.clone();
         st.swap_fill_stroke();
-        let s = stroke_at(&st, 0);
-        // The colour swapped...
-        assert_eq!(s.color, default_fill.color, "stroke takes the fill's colour");
-        // ...and nothing else about the element's stroke moved.
+        let model = &st.tab().unwrap().model;
+        let e = model.document().get_element(&vec![0, 0]).unwrap().clone();
         let rich = rich_stroke();
-        assert_eq!(s.width, rich.width, "a swap must not reset the weight");
-        assert_eq!(s.linecap, rich.linecap);
-        assert_eq!(s.linejoin, rich.linejoin);
-        assert_eq!(s.miter_limit, rich.miter_limit);
-        assert_eq!(s.align, rich.align);
-        assert_eq!(s.dash_array(), rich.dash_array());
-        assert_eq!(s.dash_align_anchors, rich.dash_align_anchors);
-        assert_eq!(s.start_arrow, rich.start_arrow);
-        assert_eq!(s.end_arrow, rich.end_arrow);
-        assert_eq!(s.start_arrow_scale, rich.start_arrow_scale);
-        assert_eq!(s.end_arrow_scale, rich.end_arrow_scale);
-        assert_eq!(s.arrow_align, rich.arrow_align);
-        assert_eq!(s.opacity, rich.opacity, "a swap must not reset stroke opacity");
+        assert_eq!(e.fill(), Some(&Fill { color: rich.color, opacity: 0.5 }), "the fill keeps its opacity");
+        assert_eq!(e.stroke(), Some(&Stroke { color: Color::from_hex("ff0000").unwrap(), ..rich }), "the stroke all but its colour");
+        assert_eq!(model.default_fill.map(|f| f.color.to_hex()).as_deref(), Some("00ff00"));
+        assert_eq!(model.default_stroke, Some(Stroke::new(Color::WHITE, 1.0)));
+        st.swap_fill_stroke();
+        assert_eq!(st.tab().unwrap().model.document().layers, before, "a second press gives it back");
+        for _ in 0..2 { st.tab_mut().unwrap().model.undo(); }
+        assert_eq!(st.tab().unwrap().model.document().layers, before);
+        assert!(!st.tab().unwrap().model.can_undo(), "one undo step a press");
     }
 
     #[test]
-    fn swap_fill_stroke_preserves_default_fill_opacity() {
-        let (mut st, default_fill) = state_for_swap();
+    fn a_swap_with_nothing_selected_exchanges_the_two_defaults() {
+        let mut st = state_for_swap();
+        let mut doc = st.tab().unwrap().model.document().clone();
+        doc.selection.clear();
+        st.tab_mut().unwrap().model.set_document_for_test(doc);
+        let before = st.tab().unwrap().model.document().layers.clone();
         st.swap_fill_stroke();
-        let f = st.tabs[st.active_tab].model.default_fill.unwrap();
-        assert_eq!(f.color, Color::WHITE, "fill takes the stroke's colour");
-        assert_eq!(f.opacity, default_fill.opacity,
-                   "a swap must not reset fill opacity");
-    }
-
-    #[test]
-    fn swap_fill_stroke_with_no_default_fill_clears_the_stroke() {
-        // Unchanged semantics: None swaps too, and the defaults are what
-        // decide it.
-        let (mut st, _) = state_for_swap();
-        if let Some(tab) = st.tabs.get_mut(st.active_tab) {
-            tab.model.default_fill = None;
-        }
+        let model = &st.tab().unwrap().model;
+        assert_eq!(model.default_fill, Some(Fill { color: Color::WHITE, opacity: 0.25 }), "the fill keeps its opacity");
+        assert_eq!(model.default_stroke, Some(Stroke::new(Color::from_hex("00ff00").unwrap(), 1.0)));
+        assert_eq!((&model.document().layers, model.can_undo()), (&before, false), "no edit of the document");
+        // None changes places too.
+        st.tab_mut().unwrap().model.default_fill = None;
+        st.app_default_fill = None;
         st.swap_fill_stroke();
-        assert!(st.tabs[st.active_tab].model.default_stroke.is_none());
+        let model = &st.tab().unwrap().model;
+        assert_eq!((model.default_fill.map(|f| f.color.to_hex()).as_deref(), model.default_stroke), (Some("00ff00"), None));
     }
 
     /// STROKEWIDTH repair 3: the committed weight must apply even with NO
@@ -5888,6 +5880,45 @@ mod stroke_panel_field_scope_tests {
             .fill().cloned().expect("fill");
         assert_eq!(f.color, BLUE);
         assert_eq!(f.opacity, 0.25, "fill opacity must survive a colour pick");
+    }
+
+    /// The D key, the toolbar's reset and the Color panel's (row 783) are the
+    /// action `reset_fill_stroke`, as `workspace/shortcuts.yaml` says: the
+    /// selection, both defaults and the panel, as ONE step.
+    #[test]
+    fn a_reset_is_the_yaml_action() {
+        use crate::geometry::element::Fill;
+        let mut st = state_with(rich_stroke());
+        for (f, v) in [("cap", serde_json::json!("round")), ("join", serde_json::json!("bevel")),
+                       ("dash_1", serde_json::json!(3.0)), ("dashed", serde_json::json!(true)),
+                       ("weight", serde_json::json!(5.0))] {
+            st.commit_stroke_field(f, &v);
+        }
+        st.fill_on_top = false;
+        let before = st.tab().unwrap().model.document().clone();
+        st.reset_fill_stroke_defaults();
+        let plain = Stroke::new(Color::BLACK, 1.0);
+        // The action names no opacity and no dash alignment, so a line keeps
+        // its own of both.
+        let own = rich_stroke();
+        assert_eq!(stroke_at(&st, 0),
+                   Stroke { dash_pattern: stroke_at(&st, 0).dash_pattern, opacity: own.opacity,
+                            dash_align_anchors: own.dash_align_anchors, ..plain },
+                   "the selected line");
+        assert_eq!(stroke_at(&st, 0).dash_array(), &[] as &[f64], "without dashes");
+        for (whose, d) in [("the document's", st.tab().unwrap().model.default_stroke), ("the app's", st.app_default_stroke)] {
+            let d = d.expect(whose);
+            assert_eq!(d.dash_array(), &[] as &[f64], "{whose}");
+            assert_eq!(Stroke { dash_pattern: plain.dash_pattern, ..d }, plain, "{whose}");
+        }
+        assert_eq!(st.tab().unwrap().model.default_fill, Some(Fill::new(Color::WHITE)));
+        assert_eq!(st.app_default_fill, Some(Fill::new(Color::WHITE)));
+        let sp = &st.stroke_panel;
+        assert_eq!((sp.cap.as_str(), sp.join.as_str(), sp.dashed, sp.dash_1, sp.weight),
+                   ("butt", "miter", false, 12.0, 1.0), "the panel's own");
+        assert!(st.fill_on_top, "the fill is in front");
+        st.tab_mut().unwrap().model.undo();
+        assert_eq!(st.tab().unwrap().model.document().layers, before.layers, "one step");
     }
 
     // One panel edit = one undo step.

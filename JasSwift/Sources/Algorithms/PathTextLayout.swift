@@ -74,7 +74,22 @@ public func layoutPathText(_ d: [PathCommand],
 
 /// `layoutPathText` with how far on each letter stands from the one before it: in its
 /// own range's face, as it is drawn. Mirrors Rust `layout_path_letters`.
+/// `startOffset` is unclamped so anchored layouts may begin before the path.
 public func layoutPathLetters(_ d: [PathCommand], startOffset: Double, fontSize: Double, widths: [Double]) -> PathTextLayout {
+    layoutAt(d, fontSize: fontSize, widths: widths) { total in startOffset * total }
+}
+
+/// Lay out `tp`'s letters from the exact starting arc length the painter uses
+/// (`tp.startArc(total:advance:)`). Mirrors Rust `layout_path_element`.
+public func layoutPathElement(_ tp: TextPath, widths: [Double]) -> PathTextLayout {
+    let advance = widths.reduce(0.0, +)
+    return layoutAt(tp.d, fontSize: tp.fontSize, widths: widths) { total in
+        tp.startArc(total: total, advance: advance)
+    }
+}
+
+private func layoutAt(_ d: [PathCommand], fontSize: Double, widths: [Double],
+                      startArcForTotal: (Double) -> Double) -> PathTextLayout {
     let pts = flattenPathCommands(d)
     let lens = arcLengths(pts)
     let total = lens.last ?? 0.0
@@ -83,13 +98,13 @@ public func layoutPathLetters(_ d: [PathCommand], startOffset: Double, fontSize:
         return PathTextLayout(glyphs: [], totalLength: total, fontSize: fontSize, charCount: n,
                               start: nil)
     }
-    let startArc = max(0.0, min(1.0, startOffset)) * total
+    let startArc = startArcForTotal(total)
     let start = sampleAtArc(pts, lens, startArc)
     var curArc = startArc
     var glyphs: [PathGlyph] = []
     for (i, cw) in widths.enumerated() {
         let centerArc = curArc + cw / 2
-        let overflow = centerArc > total
+        let overflow = centerArc < 0.0 || centerArc > total
         let (cx, cy, angle) = sampleAtArc(pts, lens, min(centerArc, total))
         glyphs.append(PathGlyph(idx: i, offset: curArc, width: cw,
                                 cx: cx, cy: cy, angle: angle, overflow: overflow))
@@ -130,6 +145,7 @@ public extension PathTextLayout {
         var bestDist = Double.infinity
         for i in 0..<n {
             let g = glyphs[i]
+            if g.overflow { continue }  // not drawn, so not clicked
             let half = g.width / 2
             let bx = g.cx - cos(g.angle) * half
             let by = g.cy - sin(g.angle) * half

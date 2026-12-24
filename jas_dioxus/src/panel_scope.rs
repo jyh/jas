@@ -568,11 +568,13 @@ pub fn engine_scope_open(slice: &PanelState, store: &StateStore, model: &Model, 
         if panel_id == crate::interpreter::character_host::CHARACTER_PANEL {
             panel.extend(crate::interpreter::character_host::live_values(model.document()));
         }
-        // The Stroke panel's cap, join, weight and arrowheads describe the
-        // selection too (both docks overlay them), so a `disabled` bind reads
-        // the selected join: `stk_miter_limit` is disabled at a bevel join.
+        // The Stroke panel's fields describe the selection too, or with no
+        // stroke to show the default one, but for the profile (both docks
+        // overlay them), so a `disabled` bind reads the join that is shown:
+        // `stk_miter_limit` is disabled at a bevel join.
         if panel_id == crate::interpreter::stroke_host::STROKE_PANEL {
-            panel.extend(crate::interpreter::stroke_host::live_values(model.document()));
+            let own = crate::interpreter::stroke_host::StrokePanelState::from_store(store);
+            panel.extend(crate::interpreter::stroke_host::live_values(model.document(), &own, model.default_stroke));
         }
         // The Gradient panel's type, angle, stops and the rest describe the
         // selection's active attribute too; the slider drew the store's default

@@ -532,12 +532,9 @@ public class Model: ObservableObject {
     /// arms of `set_app_state_field`; so does
     /// ``ColorPanel/setActiveColor(_:model:)``, which writes this tier on every
     /// terminal commit exactly as Rust's `set_active_color` does — while the
-    /// LIVE arm leaves it alone, as `set_active_color_live` does. Rust's NATIVE
-    /// widget paths (`set_active_to_none`, `reset_fill_stroke_defaults`,
-    /// `swap_fill_stroke`) write only their tab tier, and so do this port's, so
-    /// the two ports agree there as well — and a none from one of those is a
-    /// HALF none, invisible to every reader here, which is banked in
-    /// COLOR_TESTS.md.
+    /// LIVE arm leaves it alone, as `set_active_color_live` does. The None buttons
+    /// and the swap are the workspace's actions in both ports, so they write
+    /// both tiers too (COLOR_TESTS.md has the native ones that did not).
     ///
     /// The setters announce through ``objectWillChange`` so a write re-renders
     /// the observing views exactly as the former `@Published` storage did.

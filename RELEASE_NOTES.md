@@ -22,6 +22,106 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — A CSS custom property that does not inherit (every app)
+
+**Affects:** How an SVG file is opened that registers a custom property with `@property` and `inherits: false`.
+
+**What changed.** Such a property ends at the next element. A group that said nothing itself passed it on all the same, so that a shape in it with `--x: inherit` took the colour of a group further out. The shape now takes the property's initial value, as in Chrome. The same goes for a `use` that says nothing, and for a group in what it draws.
+
+**Pinned by:** `a_name_that_does_not_inherit_ends_at_a_silent_group`, `…_at_a_silent_use` and `…_deep_down` of `test_fixtures/svg_css/css_cascade.json`, read by Python, Rust (the web app and the engine of the Windows app) and Swift.
+
+## 2026-12-23 — The Stroke panel never takes the stroke of another drawing (web app)
+
+**Affects:** What the next shape is drawn with in the web app, with two drawings open. A saved drawing opens as it did.
+
+**What changed.** With no stroke chosen in one drawing (None) and a 7 pt stroke in another, one edit in the Stroke panel of the first gave its next rectangle the other drawing's 7 pt stroke. The edit now changes the panel alone, and the next rectangle has no stroke, as in the Mac app.
+
+**Pinned by:** the `without_a_default_…` cases of `test_fixtures/stroke_apply/panel_display.json`, read by Python, Rust (the web app and the engine of the Windows app) and Swift.
+
+## 2026-12-23 — Three rare forms of CSS in an SVG file (every app)
+
+**Affects:** How an SVG file is opened that uses `transform-box`, `text-decoration-line` or a word like `inherit` in one of the forms below.
+
+**What changed.** `transform-box: inherit` (or `initial`, `unset`, `revert`) now takes back a `transform-box` said before it, so the shape turns about the point that Chrome turns it about; it was ignored. `text-decoration-line` written as an attribute with a `var()` no longer underlines a text that a `use` draws: it is a CSS property and not an attribute, and Chrome draws no line. A word like `inherit` or `initial` with more than about 120 spaces beside it is read as the word.
+
+**Pinned by:** `a_wide_word_on_transform_box`, `text_decoration_line_is_no_attribute_in_a_use` and `a_wide_word_behind_many_spaces` of `test_fixtures/svg_css/css_cascade.json`, read by Python, Rust (the web app and the engine of the Windows app) and Swift.
+
+## 2026-12-23 — Swap Arrowheads exchanges the arrowheads that the Stroke panel shows (every app)
+
+**Affects:** What the Swap Arrowheads button of the Stroke panel does to a selected line, and what the panel shows with nothing selected. A saved drawing opens as it did.
+
+**What changed.** The button exchanged two arrowheads that the panel kept for itself, and not the two it showed. Beside a line with one arrowhead in a drawing just opened, one press removed the arrowhead in the Mac app and in the Windows app, and in the web app it did nothing. The button now exchanges the two ends that the panel shows, the shape and the scale, in one undo step. With several lines selected, each still takes the ends of the first one.
+
+With nothing selected, and beside an element without a stroke, every field of the Stroke panel now shows the stroke that the next line will have. The miter limit, the alignment and the dashes showed the panel's own last values there, so the panel could show dashes and the next line had none. An edit of a dash made then starts from the dashes shown.
+
+**Pinned by:** the `defaults` cases of `test_fixtures/stroke_apply/panel_display.json`, read by Python, Rust (the web app and the engine of the Windows app) and Swift.
+
+## 2026-12-23 — A colour made of several custom properties, and custom properties in their rarer forms (every app)
+
+**Affects:** How an SVG file is opened that uses CSS custom properties: `--name`, `var()`, `@property`.
+
+**What changed.** **The Mac app could open a colour made of several custom properties, such as `rgb(var(--r), var(--g), var(--b))`, as black, in one opening and not in the next;** it now reads every one of them, every time. In every app: a custom property whose value comes out as a word like `inherit`, `initial` or `revert-layer` takes the meaning of that word, and one that goes back to a lower layer gives its lower value to the others that name it. A stylesheet, a `style` or a `var()` that ends inside a bracket, a quote or a `url(` is read as if it were closed there. An `@property` rule keeps its last well-formed `initial-value` and `syntax`, and is no rule if that `initial-value` has a `var()` in it. A shape shown by `<use>` whose own attribute is not valid (a `stroke-width` of `nope`, a `fill` whose `var()` finds nothing) takes the value of its `<use>`.
+
+**Pinned by:** fifteen drawings of `test_fixtures/svg_css/css_cascade.json`, from `r789a_custom_prop_var_css_wide_keywords` to `open_text_is_closed_in_its_rarer_forms`, each drawn by Chrome 159 as its twin without a stylesheet and read by Python, Rust and Swift.
+
+## 2026-12-23 — The swap of the fill and the stroke gives each element its own two colours (every app)
+
+**Affects:** What Shift+X, the arrow beside the two squares and the Color panel's arrow do to a selection, and what the D key and the Default button do. A saved drawing opens as it did.
+
+**What changed.** The swap took the two colours that a new element would get and gave them to everything selected, so each element's own colours were lost. It now exchanges the fill and the stroke of each selected element, gradients too, and in a text those of each range; a second press gives every colour back. A line, and an open path that has one colour, are left as they are. **A closed shape that has a stroke and no fill loses the stroke's width, caps and dashes at the first press, and a second press does not give them back.** With nothing selected the two colours for new elements change places, as before. The Default button and the D key now reset every setting of the Stroke panel with the two colours, in one undo step; the web app's Weight field shows the width that the next line will have.
+
+**Pinned by:** `test_fixtures/operations/swap_paint.json` (every kind of element with both colours, one and none), the swap and reset cases of `test_fixtures/actions/color_actions.json` and `stroke_actions.json`, read by Python, Rust and Swift.
+
+## 2026-12-23 — SVG `<textPath>` `startOffset` length scaled by referenced `<path pathLength>` (every app)
+
+**Affects:** Saved SVG drawings where a `<textPath href="#id">` specifies a non-percentage `startOffset` length and references a `<path>` carrying a `pathLength` attribute.
+
+**What changed.** Previously, `<textPath>` ignored the referenced `<path>`'s `pathLength` attribute when converting a length `startOffset` into a fraction of the path, dividing by the geometric arc length even when `pathLength` was set (and drawing text at the raw length even when `pathLength="0"`). All three ports now transfer the referenced `<path>`'s `pathLength` during path resolution and scale length `startOffset` values by `actual_length / pathLength` (equivalently `startOffset_user_units / pathLength`), while keeping percentage `startOffset` unscaled, treating negative `pathLength` as unset, and omitting text when `pathLength` is zero or invalid with a nonzero length `startOffset` (matching Chrome 159).
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`textpath_startoffset_length_scales_by_pathlength`, `textpath_pathlength_zero_and_invalid_and_negative`), verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift, plus `test_textpath_pathlength_boundary_cases` / `textpath_pathlength_boundary_cases` / `textPathPathLengthBoundaryCases`.
+
+## 2026-12-23 — SVG `<textPath>` `text-anchor` (`middle` and `end`, every app)
+
+**Affects:** Saved SVG drawings using `text-anchor="middle"` or `text-anchor="end"` on `<text>` (or `<textPath>`, `<g>`, or `<style>`) with a `<textPath>` child.
+
+**What changed.** Previously, `TextPath` ignored `text-anchor` on import, omitted it on save, and always started drawing at `startOffset` rather than shifting left by half (`middle`) or all (`end`) of the text's measured advance along the path. All three ports now store `text_anchor` on `TextPath` (`""` = `start`, `"middle"`, `"end"`), preserve it across SVG, canonical JSON, and session binary wire round-trips (omitting it when unset), and the Rust and Swift apps shift the drawn `<textPath>` runs along the path by `-advance / 2` (`middle`) or `-advance` (`end`), matching Chrome 159. The Python Qt app, which is frozen, keeps the anchor and does not draw it.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`textpath_text_anchor_middle_and_end_percent_and_length`), `test_fixtures/expected/binary_wire.json` (`text_path_text_anchor`), and codec/layout/canvas tests (`test_textpath_text_anchor_codec_and_roundtrip`, `textpath_text_anchor_codec_and_roundtrip`, `along_path_shifts_by_text_anchor_middle_and_end`, `letters_off_the_path_are_hidden_and_take_no_click`, `textPathTextAnchorCodecAndRoundtrip`, `textPathTextAnchorCanvasShiftsInkLeft`) across Python, Rust, and Swift.
+
+## 2026-12-23 — CSS custom properties (`--*` / `var()`) inheriting through SVG `<use>` (every app)
+
+**Affects:** Saved SVG drawings where `<use>` references a `<defs>` target, `<symbol>`, visible element, or nested `<use>` whose stylesheet rules, inline `style`, or presentation/geometry attributes contain `var(...)` referencing custom properties declared on `<use>` or its ancestors.
+
+**What changed.** Because the CSS cascade previously resolved `var(...)` once before `<use>` targets were opened, cloned `<use>` instances froze the fallback or `<defs>`-scoped values instead of inheriting custom properties from `<use>` (and `<defs>` targets containing `var(...)` could stay unopened). All three SVG readers (Python, Rust, and Swift) now open `<use>` targets that contain `var(...)`, record each `<use>` element's own computed custom property environment alongside target `var(...)` and custom property declarations, and re-resolve opened `<use>` shadow subtrees against each `<use>` instance's inherited environment while preserving `@property` `inherits: false` semantics and target-local overrides matching Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r777_use_inherits_from_use_and_two_themes`, `r777_use_themed_group_and_defs_isolation`, `r777_use_symbol_and_visible_target`, `r777_use_attribute_var_and_nested_use`, `r777_use_id_selector_own_override_and_non_inheriting_property`) across Python, Rust, and Swift.
+
+## 2026-12-23 — CSS custom properties (`--*`), `var()`, and `@property` in SVG `<style>` and attributes (every app)
+
+**Affects:** Saved SVG drawings using CSS custom properties (`--name: value`), `var(--name, fallback)` in `<style>` rules (including inside `@media`, `@supports`, `@layer`, `@scope`, and CSS nesting), inline `style`, or presentation/geometry attributes (including `<stop stop-color="var(...)">`), and `@property` registrations (including inside `@media`, `@supports`, `@layer`, and `@scope`).
+
+**What changed.** Custom property declarations and `@property` rules were previously dropped during SVG import, and `var(...)` declarations failed validation and were ignored. All three SVG readers (Python, Rust, and Swift) now preserve case-sensitive custom properties (including empty values and CSS escapes), inherit them at computed-value time, resolve `var(...)` and nested fallbacks with cycle detection (marking all cycle participants guaranteed-invalid) and invalid-at-computed-value-time (`unset` / geometry initial) rollback, support `revert-layer` on custom properties and `var()` fallbacks across cascade layers, support partial value substitution across colors, lengths, geometry, transforms, and gradient stops, and honor `@property` `syntax`, `inherits`, and `initial-value` rules (ordered by cascade layer) matching Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r743_css_var_basic_fallback_inheritance_and_inline`, `r743_css_var_cycles_iacvt_empty_and_keywords`, `r743_css_var_partial_values_geometry_transforms_and_stops`, `r743_css_at_property_registration_and_inheritance`, `r743_css_var_must_not_act_and_token_boundaries`, `r743v2_chain_and_ring_600_iterative`, `r743v2_cycle_three_with_chord`, `r743v2_custom_prop_valid_braces_cdo_and_bad_url_var`, `r743v2_wide_keywords_escapes_env_attr_and_attr_d`, `r743v2_property_missing_var_and_cycle_take_inherited`, `r743v2_property_length_at_declarer_and_strict_types`, `r743v2_property_bad_syntax_wide_initial_and_comment`, `r743v3_var_in_media_supports_layer_scope_and_nesting`, `r743v3_custom_prop_layers_revert_layer_and_at_property`) across Python, Rust, and Swift.
+
+## 2026-12-23 — A reopened session keeps a text's tracking, kerning, caps and scales (every app)
+
+**Affects:** Any text, or text on a path, that was open when the web page was loaded again or the Mac app was quit and started again. SVG files were never affected.
+
+**What changed.** Both apps keep the open documents in their own compact format between two runs, and twelve settings of a text had no place in it: capitals (`text-transform`), small capitals, baseline shift, leading, tracking, language, anti-aliasing, character rotation, the horizontal and the vertical scale, kerning, and the alignment of a point text (`text-anchor`). They came back at their defaults, so a line of tracked capitals was drawn as plain letters. They have a place now. A session that an older version saved still opens, without the settings it never held.
+
+**Pinned by:** `test_fixtures/expected/binary_wire.json` (`text_settings`, the same bytes in the reference, Rust and Swift), and in each of the three a test that asks every field of every kind of element for its place: `BinaryKeepsEveryFieldTest`, `every_field_of_every_element_comes_back`, `everyFieldOfEveryElementComesBack`.
+
+## 2026-12-23 — URL percent-decoding and tab/newline stripping in SVG link fragment IDs (every app)
+
+**Affects:** Saved SVG drawings whose same-document fragment references (`fill`/`stroke`/`clip-path`/`mask` `url(#...)`, gradient `href`/`xlink:href`, `<use href>`, or `<textPath href>`) use URL percent-escapes (`#a%20b`, `#%67`, `#%C3%A9`), leading double `#` (`##h`), or embedded tabs/line ends (`#g&#10;h`, `#g&#9;h`), or that have an element whose literal `id` contains `%20`.
+
+**What changed.** Previously, each link site stripped `#` and matched the raw fragment text directly, so `#a%20b` failed to find `id="a b"`, `#%C3%A9` failed to find `id="é"`, `#g&#10;h` failed in `href`, `##h` stripped both `#` characters on gradient `href`, and `#a%20b` erroneously matched a literal `id="a%20b"`. All three ports now resolve same-document links through one shared URL fragment decoder (`_link_fragment_id` / `link_fragment_id` / `linkFragmentId`) that strips ASCII tabs and line ends, trims surrounding SVG whitespace, removes one leading `#`, percent-decodes valid `%XX` hex escapes on UTF-8 bytes (preserving broken `%` sequences verbatim, with ISO-8859-1 fallback on non-UTF-8 byte sequences, matching Chrome 159), while unquoted `url()` continues to reject raw whitespace and line ends.
+
+A saved copy (`<use href>`) escapes what would be read otherwise: a `%` before two hex digits is written `%25`, and a space at the end of an id `%20`. A drawing saved before this change, whose id holds such a `%` itself, loses its live copy when it is opened again, as it already did in a browser.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`link_fragment_url_decode_paint`, `link_fragment_url_decode_paint_literal_percent_miss`, `link_fragment_url_decode_gradient_href`, `link_fragment_url_decode_use`, `link_fragment_url_decode_textpath`), each verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift, plus `link_fragment_id_edge_cases` / `linkFragmentIdEdgeCases` across all three ports, and `test_fixtures/svg_save/default_attrs_idempotence.json` (`a_link_*`) for the saved copy.
+
 ## 2026-12-23 — SVG case-insensitive `URL(...)`, quoted `)` in `url('#id')`, and `stop-opacity`/`stop-color="inherit"` (every app)
 
 **Affects:** Saved SVG drawings using uppercase or mixed-case `URL(#id)` references in `fill`, `stroke`, `clip-path`, or `mask`; quoted `url('#a)b')` / `url("#a)b")` fragment identifiers containing a closing parenthesis; or gradient `<stop>` elements with `stop-opacity="inherit"` / `stop-color="inherit"`.
@@ -53,6 +153,15 @@ A `<text>` that says its paint and font in the form this app saves (`fill="none"
 A range of a type on a path is painted in its own fill; it was painted in the text's, though the file kept its colour. An underline stands under its letters, which shows where it is stroked or translucent.
 
 **Pinned by:** `test_fixtures/paint/stroked_text.json` (`tspan_own_stroke_in_unstroked_text`, `tspan_stroke_none_in_stroked_text`, `tspan_two_runs_distinct_strokes`, `tspan_stroke_only_hollow`, `tspan_two_runs_overlap_second_over_first`, `underline_under_its_letters`, `strike_through_over_its_letters`, `text_path_range_fill`, `text_path_range_fill_in_a_hollow_text`), `test_fixtures/svg_css/spellings.json` (`tspan_stroke_property_inheritance_and_resets`, `tspan_stroke_uniform_lifts_across_differing_fills`, `tspan_stroke_width_without_paint_is_unset_and_nested_inherits`), and `test_fixtures/svg_save/default_attrs_idempotence.json` (`tspan_stroke_*`) across Python, Rust, and Swift. And `a_range_in_a_text_said_in_our_own_form_is_read_as_any_other` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-23 — SVG stylesheets: `@media`, `@supports`, `@layer`, `@scope`, CSS Nesting, and `<style media/type>` (every app)
+
+**Affects:** Saved SVG drawings using `<style media="...">`, `<style type="...">`, `@media`, `@supports`, `@layer` (with sublayers, reversed `!important` layer ordering, and `revert-layer`), `@scope` (explicit, donut `to (...)`, implicit, and scope proximity), or CSS Nesting (including `&`, implicit descendant/leading combinators, mixed declaration/rule ordering, and nested at-rules).
+
+**What changed.** Previously, `@media`, `@supports`, `@layer`, `@scope`, and nested CSS rules were skipped whole, and `<style media="print">` or non-CSS `<style type="text/x">` sheets were applied unconditionally. All three SVG readers (Python, Rust, and Swift) now filter `<style>` by exact ASCII `type` (`""`/`text/css`) and `media` query list, evaluate `@media` (types, Kleene 3-valued logic, range and plain features against the SVG viewport with 16 px initial `em`/`rem`, and fixed screen-device features), `@supports` (declarations, custom properties, `var()`, `and`/`or`/`not`, `font-tech()`, `font-format()`, `at-rule()`, and strict `selector()`), `@layer` (document-wide layer order, sublayers, reversed `!important` precedence, and `revert-layer` across normal and `!important` tiers), `@scope` (start/limit matching, nested `@scope` chains, `:scope`/`&`, implicit parent scope, and cascade proximity), and CSS Nesting matching Chrome 159. `@import` remains unsupported (skipped, since SVG imports do not fetch external stylesheets).
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r742_style_media_and_type_attrs`, `r742_at_media_types_features_ranges_logic`, `r742_at_media_viewport_vs_viewbox`, `r742_at_supports_decls_logic_and_selector`, `r742_at_layer_ordering_sublayers_important_and_revert`, `r742_css_nesting_selectors_specificity_and_order`, `r742_css_nesting_with_at_rules`, `r742_at_scope_donut_implicit_and_proximity`, `r742v2_nested_scope_start_selector`, `r742v2_logic_keywords_no_space_function_token`, `r742v2_important_revert_layer_rollback`, `r742v2_bare_decl_in_at_rule_inside_scope`, `r742v2_css_comment_word_separator`, `r742v2_unknown_fn_strict_selector_screen_media_and_supports_props`) and timed deep-nesting/layer tests (`test_css_nesting_and_layers_cost_bounded` / `css_nesting_and_layers_cost_bounded` / `cssNestingAndLayersCostBounded`) across Python, Rust, and Swift.
+
 
 ## 2026-12-23 — CSS/SVG ASCII whitespace trimming across all SVG readers (every app)
 

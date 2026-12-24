@@ -1,0 +1,100 @@
+[
+  {
+    "name": "swap_exchanges_each_elements_own_two_paints",
+    "setup_svg": "swap_paint_kinds.svg",
+    "txns": [
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "select_all"
+          },
+          {
+            "op": "edit_selection_color",
+            "edit": "swap"
+          }
+        ]
+      }
+    ],
+    "expected_json": "swap_paint_once_expected.json"
+  },
+  {
+    "name": "swap_twice_gives_every_colour_back",
+    "setup_svg": "swap_paint_kinds.svg",
+    "txns": [
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "select_all"
+          },
+          {
+            "op": "edit_selection_color",
+            "edit": "swap"
+          }
+        ]
+      },
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "edit_selection_color",
+            "edit": "swap"
+          }
+        ]
+      }
+    ],
+    "expected_json": "swap_paint_twice_expected.json"
+  },
+  {
+    "name": "swap_then_undo_is_the_document_as_it_was",
+    "setup_svg": "swap_paint_kinds.svg",
+    "txns": [
+      {
+        "name": "swap",
+        "ops": [
+          {
+            "op": "select_all"
+          },
+          {
+            "op": "edit_selection_color",
+            "edit": "swap"
+          }
+        ]
+      }
+    ],
+    "history": [
+      "undo"
+    ],
+    "expected_json": "swap_paint_undone_expected.json",
+    "expected_can_undo": false
+  },
+  {
+    "name": "swap_of_a_line_is_no_edit_and_no_undo_step",
+    "setup_svg": "gradient_promote_setup.svg",
+    "unbracketed": true,
+    "ops": [
+      {
+        "op": "select_element",
+        "path": [
+          0,
+          2
+        ]
+      },
+      {
+        "op": "edit_selection_color",
+        "edit": "swap"
+      },
+      {
+        "op": "select_rect",
+        "x": -100,
+        "y": -100,
+        "width": 1,
+        "height": 1,
+        "extend": false
+      }
+    ],
+    "expected_json": "swap_paint_of_a_line_expected.json",
+    "expected_can_undo": false
+  }
+]

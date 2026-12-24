@@ -453,6 +453,18 @@ If any P0 here fails, stop and flag.
               (identity-omission).
       — last: —
 
+- [ ] **STR-129** [wired] Swap gives each selected line its own other end.
+      Setup: Nothing selected, End = Diamond. Then two lines: line 1 with
+              Start = Simple Arrow at 50%, line 2 with End = Slash at 75%,
+              and a rectangle without a stroke. Select all three.
+      Do: Click `stk_swap_arrowheads`; click it again; then deselect.
+      Expect: After one click line 1 has Simple Arrow at 50% at its end and
+              line 2 has Slash at 75% at its start; the rectangle still has no
+              stroke. After the second click both are as they were. With
+              nothing selected the panel shows End = Diamond, as before. Each
+              click is one undo step.
+      — last: —
+
 ---
 
 ## Session H — Arrowhead scale + link (~6 min)

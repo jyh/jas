@@ -2688,39 +2688,24 @@ public class Controller {
         return true
     }
 
-    /// Swap the fill and stroke COLOURS — `workspace/actions.yaml`
-    /// `swap_fill_stroke` (Shift+X, the fill/stroke widget arrow, the
-    /// Color-panel button).
-    ///
-    /// Colour-only: each side keeps every one of its own non-colour
-    /// attributes (width / cap / join / dash / arrowheads / align / miter,
-    /// and each opacity) and takes only the other's colour. It used to build
-    /// a bare `Stroke(color:)` / `Fill(color:)` and stamp it over the
-    /// selection, so the arrow reset a 5pt dashed arrowheaded line.
-    ///
-    /// The two colours are sourced from the tab DEFAULTS, which is also what
-    /// decides `nil` (no fill / no stroke swaps too). Sourcing them from the
-    /// selection instead — which one of the two Swift call sites did — is
-    /// wrong per element: a Line holds no fill, so a per-element swap would
-    /// hand its stroke a nil colour and swap the stroke away to nothing.
-    /// Mirrors the Rust `AppState::swap_fill_stroke` (app_state.rs), which
-    /// this is the single Swift statement of: both view call sites route
-    /// here rather than each holding a copy of the law.
-    public func swapFillStrokeColors() {
-        let oldFill = model.defaultFill
-        let oldStroke = model.defaultStroke
-        let fillColor = oldFill?.color
-        let strokeColor = oldStroke?.color
-        model.defaultFill = strokeColor.map { ColorPanel.recolorFill(oldFill, $0) }
-        model.defaultStroke = fillColor.map { ColorPanel.recolorStroke(oldStroke, $0) }
-        guard !model.document.selection.isEmpty else { return }
-        // Fill + stroke swap as ONE undo step: withTxn opens the bracket,
-        // each mapSelection* (editDocument) joins it. Each mapper hands the
-        // element its OWN fill / stroke, so recolouring preserves the rest.
-        model.withTxn {
-            self.mapSelectionFill { f in strokeColor.map { ColorPanel.recolorFill(f, $0) } }
-            self.mapSelectionStrokeColor { s in fillColor.map { ColorPanel.recolorStroke(s, $0) } }
+    /// Exchange the fill and the stroke of every selected paintable leaf, each
+    /// its own two (`swapPaint`). When nothing changes the model drops the
+    /// undo step (`commitTxn`).
+    public func swapSelectionPaint() { mapSelectionLeaves(swapPaint) }
+
+    /// Exchange the two arrowheads of every selected stroke, each its own two
+    /// (`swapArrowheads`). When nothing changes the model drops the undo step
+    /// (`commitTxn`).
+    public func swapSelectionArrowheads() { mapSelectionLeaves(swapArrowheads) }
+
+    /// Pass every selected paintable leaf, as it was, through `f`.
+    private func mapSelectionLeaves(_ f: (Element) -> Element) {
+        let doc = model.document
+        var newDoc = doc
+        for es in doc.selection {
+            newDoc = newDoc.replaceElement(es.path, with: doc.getElement(es.path).mapPaintable(f))
         }
+        model.editDocument(newDoc)
     }
 
     /// Set strokeBrush on every selected element (paths only). Used
@@ -3531,23 +3516,11 @@ public func pathIsSelectedOrUnder(_ selected: Set<ElementPath>, _ path: ElementP
 ///
 /// Twin: Rust `selection_stroke_for_panel`.
 public func selectionStrokeForPanel(_ doc: Document) -> Stroke? {
-    if case .uniform(let s?) = selectionStrokeSummary(doc) { return s }
-    // MIXED (or no stroke): fall back to the FIRST PAINTABLE LEAF, not the
-    // first selection ENTRY. Reading the entry directly gives nil for a
-    // container and drops to a hard-coded 1.0, so a mixed GROUP answered 1 pt
-    // while its two members selected DIRECTLY answered with the first member's
-    // weight — the same document and the same mixedness giving two different
-    // numbers. THE SPELLINGS MUST AGREE: a group is a mixed selection of one
-    // (MIXED_SELECTION.md §4).
-    //
-    // Both answers are still lies until `<mixed>` exists. This makes them the
-    // SAME lie, which is the most that can be done without the widget vocabulary.
-    guard let first = doc.selection.first else { return nil }
-    var found: Stroke? = nil
-    doc.getElement(first.path).forEachPaintable { leaf in
-        if found == nil { found = leaf.stroke }
-    }
-    return found
+    // The FIRST PAINTABLE LEAF, not the first selection ENTRY: reading the
+    // entry gives nil for a container, so a mixed GROUP answered 1 pt while its
+    // members selected DIRECTLY answered with the first one's weight. A group is
+    // a mixed selection of one (MIXED_SELECTION.md §4).
+    selectionPanelStrokes(doc).strokes.first ?? nil
 }
 
 /// Collect every effective stroke across selected paintable leaves, plus
@@ -3555,38 +3528,54 @@ public func selectionStrokeForPanel(_ doc: Document) -> Stroke? {
 public func selectionEffectiveStrokes(_ doc: Document) -> (strokes: [Stroke?], hasText: Bool) {
     var out: [Stroke?] = []
     var hasText = false
-    func collectLeaf(_ leaf: Element) {
-        switch leaf {
-        case .group(let g):
-            g.children.forEach { collectLeaf($0) }
-        case .layer(let l):
-            l.children.forEach { collectLeaf($0) }
-        case .text(let t):
-            hasText = true
-            var sawNonEmpty = false
-            for ts in t.tspans where !ts.content.isEmpty {
-                sawNonEmpty = true
-                out.append(ts.effectiveStroke(t.stroke))
-            }
-            if !sawNonEmpty { out.append(t.stroke) }
-        case .textPath(let tp):
-            hasText = true
-            var sawNonEmpty = false
-            for ts in tp.tspans where !ts.content.isEmpty {
-                sawNonEmpty = true
-                out.append(ts.effectiveStroke(tp.stroke))
-            }
-            if !sawNonEmpty { out.append(tp.stroke) }
-        case .live(.transformed(let tr)):
-            collectLeaf(tr.child)
-        case .rect, .ellipse, .line, .polyline, .polygon, .path, .live:
-            out.append(leaf.stroke)
-        }
-    }
     for es in doc.selection {
-        collectLeaf(doc.getElement(es.path))
+        collectLeafStrokes(doc.getElement(es.path), &out, &hasText)
     }
     return (out, hasText)
+}
+
+/// The strokes a leaf wears, added to `out`: a text has one for every range
+/// that is not empty.
+private func collectLeafStrokes(_ leaf: Element, _ out: inout [Stroke?], _ hasText: inout Bool) {
+    func ranges(_ tspans: [Tspan], _ own: Stroke?) {
+        hasText = true
+        let worn = tspans.filter { !$0.content.isEmpty }.map { $0.effectiveStroke(own) }
+        out += worn.isEmpty ? [own] : worn
+    }
+    switch leaf {
+    case .group(let g):
+        g.children.forEach { collectLeafStrokes($0, &out, &hasText) }
+    case .layer(let l):
+        l.children.forEach { collectLeafStrokes($0, &out, &hasText) }
+    case .text(let t): ranges(t.tspans, t.stroke)
+    case .textPath(let tp): ranges(tp.tspans, tp.stroke)
+    case .live(.transformed(let tr)):
+        collectLeafStrokes(tr.child, &out, &hasText)
+    case .rect, .ellipse, .line, .polyline, .polygon, .path, .live:
+        out.append(leaf.stroke)
+    }
+}
+
+/// The strokes the Stroke panel shows, and whether they are ranges of a text
+/// that differ (STROKE.md, "The display side has its own rule"): those of the
+/// first selected element, in a group its first member with a stroke. Twin:
+/// Rust `selection_panel_strokes`.
+public func selectionPanelStrokes(_ doc: Document) -> (strokes: [Stroke?], rangesDiffer: Bool) {
+    for es in doc.selection {
+        var found: (strokes: [Stroke?], isText: Bool)? = nil
+        func visit(_ elem: Element) {
+            elem.forEachPaintable { leaf in
+                if case .live(.transformed(let tr)) = leaf { return visit(tr.child) }
+                if let f = found, f.strokes.contains(where: { $0 != nil }) { return }
+                var strokes: [Stroke?] = [], isText = false
+                collectLeafStrokes(leaf, &strokes, &isText)
+                if found == nil || strokes.contains(where: { $0 != nil }) { found = (strokes, isText) }
+            }
+        }
+        visit(doc.getElement(es.path))
+        if let f = found { return (f.strokes, f.isText && f.strokes.contains { $0 != f.strokes[0] }) }
+    }
+    return ([], false)
 }
 
 /// Property-by-property Stroke panel summary across selected ranges (TSPAN.md,
@@ -3612,10 +3601,11 @@ public struct StrokePanelSummary: Equatable {
     public init() {}
 }
 
-/// Compute the property-by-property Stroke panel summary across selected ranges.
+/// What the ranges of the text that the panel shows share
+/// (``selectionPanelStrokes(_:)``), one property at a time.
 public func selectionStrokePanelSummary(_ doc: Document) -> StrokePanelSummary {
     guard !doc.selection.isEmpty else { return StrokePanelSummary() }
-    let (strokes, _) = selectionEffectiveStrokes(doc)
+    let (strokes, _) = selectionPanelStrokes(doc)
     guard !strokes.isEmpty else { return StrokePanelSummary() }
     var out = StrokePanelSummary()
     out.hasAnyStroke = strokes.contains { $0 != nil }

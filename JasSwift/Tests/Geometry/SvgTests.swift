@@ -3231,13 +3231,79 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 354)
+    #expect(cases.count >= 363)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.
+@Test func textPathPathLengthBoundaryCases() throws {
+    func firstTextPathOffset(_ elements: [Element]) -> Double? {
+        for el in elements {
+            switch el {
+            case .textPath(let tp): return tp.startOffset
+            case .group(let g): if let v = firstTextPathOffset(g.children) { return v }
+            case .layer(let l): if let v = firstTextPathOffset(l.children) { return v }
+            default: break
+            }
+        }
+        return nil
+    }
+
+    let vbSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 200 100"><defs><path id="p" d="M15 30L105 30" pathLength="100"/></defs><text font-size="14"><textPath href="#p" startOffset="50">Hi</textPath></text></svg>"##
+    let vbOff = try #require(firstTextPathOffset(svgToDocument(vbSvg).layers[0].children))
+    #expect(abs(vbOff - 0.5) < 1e-9)
+
+    let useSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="p" d="M15 30L105 30" pathLength="100"/><g id="g"><text font-size="14"><textPath href="#p" startOffset="25">Hi</textPath></text></g></defs><use href="#g"/></svg>"##
+    let useOff = try #require(firstTextPathOffset(svgToDocument(useSvg).layers[0].children))
+    #expect(abs(useOff - 0.25) < 1e-9)
+
+    let dropSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="z" d="M15 30L105 30" pathLength="0"/><path id="tiny" d="M15 60L105 60" pathLength="1e-320"/></defs><text font-size="14" text-anchor="end"><textPath href="#z" startOffset="50">A</textPath></text><text font-size="14"><textPath href="#tiny" startOffset="50">B</textPath></text></svg>"##
+    #expect(svgToDocument(dropSvg).layers[0].children.isEmpty)
+
+    let spoofSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 30L105 30" _jas_path_len="100" startOffset="45">Hi</textPath></text></svg>"##
+    let spoofOff = try #require(firstTextPathOffset(svgToDocument(spoofSvg).layers[0].children))
+    #expect(abs(spoofOff - 0.5) < 1e-9)
+}
+
+/// Row 768: shared URL fragment decoding edge cases + unread-parts traversal.
+@Test func linkFragmentIdEdgeCases() {
+    #expect(linkFragmentId("") == nil)
+    #expect(linkFragmentId("#") == nil)
+    #expect(linkFragmentId("g") == nil)
+    #expect(linkFragmentId("#g") == "g")
+    #expect(linkFragmentId("  #g  ") == "g")
+    #expect(linkFragmentId("##h") == "#h")
+    #expect(linkFragmentId("#a%20b") == "a b")
+    #expect(linkFragmentId("#a%2520b") == "a%20b")
+    #expect(linkFragmentId("#%67") == "g")
+    #expect(linkFragmentId("#%C3%A9") == "é")
+    #expect(linkFragmentId("#%c3%a9") == "é")
+    #expect(linkFragmentId("#é%20a") == "é a")
+    #expect(linkFragmentId("#a%b") == "a%b")
+    #expect(linkFragmentId("#a%") == "a%")
+    #expect(linkFragmentId("#a%2") == "a%2")
+    #expect(linkFragmentId("#a%2z") == "a%2z")
+    #expect(linkFragmentId("#a+b") == "a+b")
+    #expect(linkFragmentId("#g\nh") == "gh")
+    #expect(linkFragmentId("#g\th") == "gh")
+    #expect(linkFragmentId("#g\rh") == "gh")
+    #expect(linkFragmentId("#a%\t20b") == "a b")
+    #expect(linkFragmentId("#g%09h") == "g\th")
+    #expect(linkFragmentId("# g") == " g")
+    #expect(linkFragmentId("#g ") == "g")
+    #expect(linkFragmentId("#g%20") == "g ")
+    #expect(linkFragmentId("#%FF") == "\u{00ff}")
+    #expect(linkFragmentId("#%C3%20") == "\u{00c3} ")
+    // An id that ends in a tab is read back from its own attribute with a space there.
+    #expect(linkTo("a\t") == "#a%20" && linkTo("a\tb") == "#a\tb")
+    #expect(linkFragmentId("#%EF%BB%BFa").map { Array($0.unicodeScalars) } == Array("\u{feff}a".unicodeScalars))
+    let svg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##
+    #expect(svgUnreadParts(svg).contains("pattern"))
 }
 
 /// Row 707, `svg_css/family_names.json`: a name CSS cannot take bare is saved in
@@ -3332,20 +3398,52 @@ private func visName(_ v: Visibility) -> String {
 }
 
 /// Row 619: `svg_css/css_cascade.json` — `<style>` cascade parity across ports.
-@Test func svgCssCascadeCorpus() throws {
+@Test @MainActor func svgCssCascadeCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 61)
+    #expect(cases.count >= 243)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
     }
+}
+
+/// Row 742 v2: deep CSS nesting (`g{` x25, `& &{` x25, `&,&{` x18) and
+/// 2,000 cascade layers over 300 rects must stay bounded without exponential blowup.
+/// Runs `@MainActor`: nests 100 `<g>` groups.
+@Test @MainActor func cssNestingAndLayersCostBounded() {
+    let t0 = Date()
+    let deepG = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>"
+        + String(repeating: "g{", count: 25) + "rect{fill:#ff0000}" + String(repeating: "}", count: 25)
+        + "</style>" + String(repeating: "<g>", count: 100) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 100)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(deepG)).contains("\"r\":1.0"))
+
+    let ampDesc = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[g{"
+        + String(repeating: "& &{", count: 25) + "rect{fill:#ff0000}" + String(repeating: "}", count: 26)
+        + "]]></style>" + String(repeating: "<g>", count: 40) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 40)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(ampDesc)).contains("\"r\":1.0"))
+
+    let ampList = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[g{"
+        + String(repeating: "&,&{", count: 18) + "rect{fill:#ff0000}" + String(repeating: "}", count: 19)
+        + "]]></style>" + String(repeating: "<g>", count: 3) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 3)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(ampList)).contains("\"r\":1.0"))
+
+    let layersCss = (0..<2000).map { "@layer a\($0){rect{fill:#ff0000}}" }.joined()
+    let manyLayers = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(layersCss)</style>"
+        + String(repeating: "<rect width=\"1\" height=\"1\"/>", count: 300) + "</svg>"
+    #expect(documentToTestJson(svgToDocument(manyLayers)).contains("\"r\":1.0"))
+
+    let elapsed = Date().timeIntervalSince(t0)
+    #expect(elapsed < 10.0, "CSS nesting/layers stress took \(elapsed)s (limit 10.0s)")
 }
 
 /// Row 741: long combinator chains and repeated `~` / descendant selectors

@@ -16,8 +16,10 @@
     "",
     "THE GROUPS. weight->width; cap->linecap; join->linejoin;",
     "miter_limit->miter_limit; align_stroke->align; the dashed toggle and all",
-    "six dash/gap inputs and dash_align_anchors->the whole dash pattern (they",
-    "are one pattern and cannot be written apart); start_arrowhead->start_arrow;",
+    "six dash/gap inputs->the whole dash pattern (they are one pattern and",
+    "cannot be written apart); dash_align_anchors->the anchors flag ONLY (it is",
+    "no length: a press on several strokes must leave each its own dashes, and",
+    "a dash edit must leave each its own flag); start_arrowhead->start_arrow;",
     "end_arrowhead->end_arrow; start_arrowhead_scale->start_arrow_scale ONLY and",
     "end_arrowhead_scale->end_arrow_scale ONLY (each scale is its own group so an",
     "UNLINKED scale edit cannot stamp the panel's sibling scale onto the element;",
@@ -208,13 +210,13 @@
     },
     {
       "name": "dash_length_edit_writes_the_whole_pattern",
-      "_comment": "The dash inputs are ONE group: a dash_1 edit rewrites the pattern from panel state (they cannot be written apart) and sets dash_align_anchors with it — but the width / caps / arrowheads still survive.",
+      "_comment": "The dash inputs are ONE group: a dash_1 edit rewrites the pattern from panel state (they cannot be written apart). The anchors flag is no part of it: the element keeps its own, and so the width / caps / arrowheads.",
       "op": "panel_edit",
       "base": "rich_stroke",
       "panel": {"dashed": true, "dash_1": 10.0, "gap_1": 4.0, "dash_align_anchors": false},
       "edited": "dash_1",
       "committed_width": 1.0,
-      "expected": {"dash": [10.0, 4.0], "dash_align_anchors": false}
+      "expected": {"dash": [10.0, 4.0]}
     },
     {
       "name": "dash_edit_with_absent_dash_lengths_uses_the_panel_default",
@@ -224,7 +226,7 @@
       "panel": {"dashed": true, "dash_1": null, "gap_1": null},
       "edited": "dash_1",
       "committed_width": 1.0,
-      "expected": {"dash": [12.0, 12.0], "dash_align_anchors": false}
+      "expected": {"dash": [12.0, 12.0]}
     },
     {
       "name": "dash_edit_with_an_explicit_zero_keeps_the_zero",
@@ -234,7 +236,7 @@
       "panel": {"dashed": true, "dash_1": 0.0, "gap_1": 4.0},
       "edited": "dash_1",
       "committed_width": 1.0,
-      "expected": {"dash": [0.0, 4.0], "dash_align_anchors": false}
+      "expected": {"dash": [0.0, 4.0]}
     },
     {
       "name": "dash_edit_three_pairs",
@@ -246,7 +248,7 @@
       },
       "edited": "gap_3",
       "committed_width": 1.0,
-      "expected": {"dash": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "dash_align_anchors": true}
+      "expected": {"dash": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]}
     },
     {
       "name": "dash_pair_3_without_pair_2_is_unused",
@@ -259,7 +261,7 @@
       },
       "edited": "dash_3",
       "committed_width": 1.0,
-      "expected": {"dash": [1.0, 2.0], "dash_align_anchors": false}
+      "expected": {"dash": [1.0, 2.0]}
     },
     {
       "name": "dash_pair_3_after_half_of_pair_2_is_unused",
@@ -272,7 +274,7 @@
       },
       "edited": "gap_3",
       "committed_width": 1.0,
-      "expected": {"dash": [1.0, 2.0], "dash_align_anchors": false}
+      "expected": {"dash": [1.0, 2.0]}
     },
     {
       "name": "dash_half_of_pair_3_is_unused",
@@ -285,7 +287,7 @@
       },
       "edited": "dash_3",
       "committed_width": 1.0,
-      "expected": {"dash": [1.0, 2.0, 3.0, 4.0], "dash_align_anchors": false}
+      "expected": {"dash": [1.0, 2.0, 3.0, 4.0]}
     },
     {
       "name": "dashed_toggle_off_clears_the_pattern",
@@ -295,7 +297,38 @@
       "panel": {"dashed": false, "dash_align_anchors": false},
       "edited": "dashed",
       "committed_width": 1.0,
-      "expected": {"dash": [], "dash_align_anchors": false}
+      "expected": {"dash": []}
+    },
+    {
+      "name": "anchors_edit_writes_only_the_flag",
+      "_comment": "The flag is its OWN group. While it was in the dash group, a press of an anchors button wrote the panel's whole pattern to every selected stroke: two rects dashed 3 1 and 5 2 came out alike, and a text with one plain range lost its dashes.",
+      "op": "panel_edit",
+      "base": "rich_stroke",
+      "panel": {"dashed": true, "dash_1": 10.0, "gap_1": 4.0, "dash_align_anchors": false},
+      "edited": "dash_align_anchors",
+      "committed_width": 1.0,
+      "expected": {"dash_align_anchors": false}
+    },
+    {
+      "name": "anchors_edit_from_global_key",
+      "_comment": "The panel's own box is unticked here: the element keeps its dashes all the same.",
+      "op": "panel_edit",
+      "scope": "global",
+      "base": "rich_stroke",
+      "panel": {"dashed": false, "dash_align_anchors": false},
+      "edited": "stroke_dash_align_anchors",
+      "committed_width": 1.0,
+      "expected": {"dash_align_anchors": false}
+    },
+    {
+      "name": "anchors_edit_on_a_plain_stroke_writes_the_flag",
+      "_comment": "A stroke with no dashes takes the flag too, as a stroke with no arrowhead takes an arrow alignment: it is what its dashes will have.",
+      "op": "panel_edit",
+      "base": {"color": "#112233", "width": 5.0, "dash": [], "dash_align_anchors": false},
+      "panel": {"dashed": true, "dash_1": 10.0, "gap_1": 4.0, "dash_align_anchors": true},
+      "edited": "dash_align_anchors",
+      "committed_width": 1.0,
+      "expected": {"dash_align_anchors": true}
     },
     {
       "name": "arrow_align_edit_writes_only_arrow_align",

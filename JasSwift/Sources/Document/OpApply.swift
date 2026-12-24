@@ -2477,6 +2477,10 @@ public func opApply(
                 controller.mapSelectionFill { ColorPanel.recolorFill($0, color) }
             }
         }
+    case "edit_selection_color" where strField(op, "edit") == "swap":
+        controller.swapSelectionPaint()
+    case "swap_selection_arrowheads":
+        controller.swapSelectionArrowheads()
     case "edit_selection_color":
         guard let edit = strField(op, "edit") else { return reqErr(op, "edit") }
         guard let fillOnTop = requiredBool(op, "fill_on_top") else { return reqErr(op, "fill_on_top") }

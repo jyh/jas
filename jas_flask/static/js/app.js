@@ -345,6 +345,13 @@
   var _NAMESPACES = ["state", "panel", "dialog", "param", "prop", "event",
                      "self", "active_document", "document", "workspace", "theme", "data"];
 
+  // Whether a `let` before this expression bound `name` (runEffects keeps
+  // the bindings of an effect list in its context, under `bindings`).
+  function _isBound(name, ctx) {
+    return !!(ctx && ctx.bindings
+      && Object.prototype.hasOwnProperty.call(ctx.bindings, name));
+  }
+
   // Coerce a resolved value to a comparison-safe string. Treats null
   // and undefined as "" but preserves 0 / false as "0" / "false".
   function _toCmpStr(v) {
@@ -458,7 +465,7 @@
     var firstDot = s.indexOf(".");
     var prefix = firstDot > 0 ? s.substring(0, firstDot) : s;
     var isFuncCall = /^\w+\(/.test(s);
-    if (isFuncCall || _NAMESPACES.indexOf(prefix) >= 0) {
+    if (isFuncCall || _NAMESPACES.indexOf(prefix) >= 0 || _isBound(prefix, ctx)) {
       return evalExpr(s, ctx);
     }
     // String literal: "foo" or 'foo' — strip the surrounding
@@ -544,6 +551,15 @@
       return false;
     }
     var parts = expr.split(".");
+    // A name bound by `let`, or a field inside its value.
+    if (_isBound(parts[0], ctx)) {
+      var bound = ctx.bindings[parts[0]];
+      for (var bi = 1; bi < parts.length; bi++) {
+        if (bound === null || bound === undefined) return null;
+        bound = bound[parts[bi]];
+      }
+      return bound;
+    }
     // `<ns>.<list>.<n>`: index a list by a numeric third segment, in any
     // namespace (the recent-colour slots read `active_document.recent_colors.N`).
     if (parts.length === 3 && /^[0-9]+$/.test(parts[2])) {
@@ -979,7 +995,25 @@
   function runEffects(effects, ctx) {
     if (!effects || !effects.length) return;
     for (var i = 0; i < effects.length; i++) {
-      runEffect(effects[i], ctx);
+      var effect = effects[i];
+      // let: { name: expr, ... }  binds for the effects after it in this list
+      // let: { ... }, in: [effects]  binds for that list alone
+      // A list's bindings are its own: the caller's context is not written.
+      if (effect && typeof effect === "object" && effect["let"]) {
+        var inner = Object.assign({}, ctx);
+        inner.bindings = Object.assign({}, inner.bindings);
+        for (var name in effect["let"]) {
+          if (effect["let"].hasOwnProperty(name)) {
+            var bv = resolve(effect["let"][name], inner);
+            inner.bindings[name] = bv === "null" ? null
+              : bv === "true" ? true : bv === "false" ? false : bv;
+          }
+        }
+        if (Array.isArray(effect["in"])) runEffects(effect["in"], inner);
+        else ctx = inner;
+        continue;
+      }
+      runEffect(effect, ctx);
     }
   }
 
@@ -1003,7 +1037,9 @@
 
     // toggle: state_key
     if (effect.toggle !== undefined) {
-      var toggleKey = resolve(effect.toggle, ctx);
+      // A name, or text with {{ }} regions that build one.
+      var toggleKey = String(effect.toggle).indexOf("{{") !== -1
+        ? resolve(effect.toggle, ctx) : effect.toggle;
       setState(toggleKey, !state[toggleKey]);
       return;
     }
@@ -1068,7 +1104,9 @@
 
     // set_panel_state: { panel, key, value }
     if (effect.set_panel_state) {
-      var psKey = resolve(effect.set_panel_state.key, ctx);
+      // `key` is a name, never an expression: a `let` of the same name would
+      // otherwise put its value in the key's place.
+      var psKey = effect.set_panel_state.key;
       var psVal = resolve(effect.set_panel_state.value, ctx);
       panelState[psKey] = psVal;
       // QoL: switching the Color panel into Web Safe RGB also snaps

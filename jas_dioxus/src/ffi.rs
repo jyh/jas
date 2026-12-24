@@ -11170,7 +11170,7 @@ mod tests {
         let sp = StrokePanelState::from_store(&engine_of(e).store.borrow());
         let mut copy = pre.clone();
         for k in keys {
-            apply_stroke_panel_to_selection(&mut copy, &sp, k, None);
+            apply_stroke_panel_to_selection(&mut copy, &sp, k);
         }
         crate::geometry::test_json::document_to_test_json(copy.document())
     }
@@ -11246,6 +11246,90 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// The shared corpus of what the Stroke panel shows and what an edit of
+    /// it leaves (`stroke_host::display_corpus`), in the engine: every edit is
+    /// a widget's event through the panel door, and what is shown is the scope
+    /// the panel's plan is drawn from.
+    #[test]
+    fn the_stroke_panel_shows_and_edits_the_selections_dashes() {
+        use crate::document::document::Document;
+        use crate::geometry::element::{Color, Stroke};
+        use crate::interpreter::stroke_host::display_corpus as corpus;
+        use serde_json::{json, Map, Value};
+
+        struct Engine(*mut JasEngine);
+        impl Drop for Engine {
+            fn drop(&mut self) {
+                unsafe { jas_engine_free(self.0) };
+            }
+        }
+        impl corpus::Panel for Engine {
+            fn open(own: &Map<String, Value>, doc: Document) -> Self {
+                let e = jas_engine_new();
+                engine_of(e).replace_document(doc);
+                panel_ctx(engine_of(e), &Workspace::load().unwrap(), STROKE);
+                let mut store = engine_of(e).store.borrow_mut();
+                for (f, v) in own {
+                    store.set_panel(STROKE, f, v.clone());
+                    store.set(&corpus::global_of(f), v.clone());
+                }
+                drop(store);
+                // As wide as the panel's own weight, as after an edit of it.
+                engine_of(e).model.borrow_mut().default_stroke =
+                    Some(Stroke::new(Color::BLACK, own["weight"].as_f64().unwrap()));
+                Engine(e)
+            }
+            fn select(&mut self, at: &[usize]) {
+                let mut m = engine_of(self.0).model.borrow_mut();
+                let mut doc = m.document().clone();
+                doc.selection = corpus::selection(at);
+                m.set_document_for_test(doc);
+            }
+            fn shown(&self, field: &str) -> Value {
+                engine_scope_of(engine_of(self.0), STROKE)["panel"][field].clone()
+            }
+            fn global(&self, field: &str) -> Option<Value> {
+                Some(engine_of(self.0).store.borrow().get(&corpus::global_of(field)).clone())
+            }
+            fn commit(&mut self, field: &str, value: &Value) {
+                let event = match (field, value) {
+                    ("dashed", _) => json!({"widget": "stk_dashed", "event": "click"}),
+                    ("dash_align_anchors", Value::Bool(true)) =>
+                        json!({"widget": "stk_dash_align_anchors", "event": "click"}),
+                    ("dash_align_anchors", _) =>
+                        json!({"widget": "stk_dash_preserve", "event": "click"}),
+                    (_, Value::Null) =>
+                        json!({"widget": format!("stk_{field}"), "event": "commit", "value": ""}),
+                    (_, n) => json!({"widget": format!("stk_{field}"), "event": "commit",
+                                     "value": n.to_string()}),
+                };
+                let (reply, err) = behave(self.0, STROKE, &event.to_string());
+                assert!(!reply.is_empty(), "{event}: {err}");
+                let store = engine_of(self.0).store.borrow();
+                assert_eq!((store.get_panel(STROKE, field).as_f64(), store.get_panel(STROKE, field).as_bool()),
+                           (value.as_f64(), value.as_bool()), "{event}: the panel's own");
+                assert_eq!(store.get(&corpus::global_of(field)), store.get_panel(STROKE, field),
+                           "{event}: the global is the panel's own");
+            }
+            fn press(&mut self, widget: &str) {
+                let event = json!({"widget": widget, "event": "click"}).to_string();
+                let (reply, err) = behave(self.0, STROKE, &event);
+                assert!(!reply.is_empty(), "{event}: {err}");
+            }
+            fn doc(&self) -> Document {
+                engine_of(self.0).model.borrow().document().clone()
+            }
+            fn set_default(&mut self, stroke: Option<Stroke>) {
+                engine_of(self.0).model.borrow_mut().default_stroke = stroke;
+            }
+            fn default(&self) -> Option<Stroke> { engine_of(self.0).model.borrow().default_stroke }
+            fn undo(&mut self) { engine_of(self.0).model.borrow_mut().undo(); }
+            fn redo(&mut self) { engine_of(self.0).model.borrow_mut().redo(); }
+        }
+        let _counters = crate::ffi_instr::test_lock::lock();
+        corpus::run::<Engine>();
+    }
+
     /// The control: a Stroke click whose global is not a render key (the
     /// link-scales chain) moves the panel and not the artwork.
     #[test]
@@ -11272,18 +11356,18 @@ mod tests {
         let _counters = crate::ffi_instr::test_lock::lock();
         let ws = Workspace::load().unwrap();
         let mut clicks: Vec<(String, Vec<String>)> = vec![];
+        // The buttons that name an action which writes no render key itself.
+        let mut others: Vec<String> = vec![];
         fn walk(node: &serde_json::Value, actions: &serde_json::Value,
-                out: &mut Vec<(String, Vec<String>)>) {
+                out: &mut Vec<(String, Vec<String>)>, others: &mut Vec<String>) {
             if let (Some(id), Some(behaviors)) = (node["id"].as_str(), node["behavior"].as_array()) {
                 for b in behaviors {
                     if b["event"].as_str().unwrap_or("click") != "click" {
                         continue;
                     }
-                    // A render key is written by `set:` or by `swap:` (Swap
-                    // Arrowheads, whose batch the engine refused until it
-                    // hosted `swap_panel_state`). A behavior that names an
-                    // `action` writes what that action's effects write (the
-                    // Swap button, since 2026-10-25).
+                    // A render key is written by `set:` or by `swap:`. A
+                    // behavior that names an `action` writes what that
+                    // action's effects write.
                     let body = match b["action"].as_str() {
                         Some(a) => &actions[a]["effects"],
                         None => &b["effects"],
@@ -11298,19 +11382,23 @@ mod tests {
                         .collect();
                     if !keys.is_empty() {
                         out.push((id.to_string(), keys));
+                    } else if b["action"].is_string() {
+                        others.push(id.to_string());
                     }
                 }
             }
             for k in ["children", "do"] {
                 if let Some(items) = node[k].as_array() {
-                    items.iter().for_each(|c| walk(c, actions, out));
+                    items.iter().for_each(|c| walk(c, actions, out, others));
                 }
             }
         }
-        walk(&ws.panel(STROKE).unwrap()["content"], ws.actions(), &mut clicks);
+        walk(&ws.panel(STROKE).unwrap()["content"], ws.actions(), &mut clicks, &mut others);
         assert!(clicks.len() >= 10, "the census read {} clicks: {clicks:?}", clicks.len());
-        assert!(clicks.iter().any(|(w, _)| w == "stk_swap_arrowheads"),
-                "the `swap:` writes are not in the census: {clicks:?}");
+        // Beside a selection the swap is a document operation (row 802), so it
+        // is no key's write; `stroke_host::display_corpus` presses it. A second
+        // name here is a button that nothing asks yet.
+        assert_eq!(others, ["stk_swap_arrowheads"], "buttons of an action that writes no render key");
         let mut changed = 0;
         for (widget, keys) in &clicks {
             let e = stroked_engine();
@@ -12046,25 +12134,18 @@ mod tests {
     fn the_swap_arrowheads_widget_runs_through_the_door() {
         use crate::panel_behavior::test_fixture::misaligned;
         let _counters = crate::ffi_instr::test_lock::lock();
-        let e = engine_with(misaligned(&[0, 1]));
+        let e = engine_with(misaligned(&[]));
         let _ = plan_of(e, "stroke_panel_content", 228, 0);
-        {
-            let eng = engine_of(e);
-            let mut st = eng.store.borrow_mut();
-            st.set("stroke_start_arrowhead", serde_json::json!("simple_arrow"));
-            st.set("stroke_end_arrowhead", serde_json::json!("none"));
-            st.set_panel("stroke_panel_content", "start_arrowhead", serde_json::json!("simple_arrow"));
-            st.set_panel("stroke_panel_content", "end_arrowhead", serde_json::json!("none"));
-        }
+        // Nothing is selected, so the panel shows the default stroke and the
+        // click writes it. With a selection it is one document operation
+        // (row 802), which the shared corpus of the panel asks.
+        engine_of(e).model.borrow_mut().default_stroke = Some(crate::geometry::element::Stroke {
+            start_arrow: crate::geometry::element::Arrowhead::SimpleArrow,
+            ..crate::geometry::element::Stroke::new(crate::geometry::element::Color::BLACK, 1.0)
+        });
         let (_reply, err) = behave(e, "stroke_panel_content",
                                    r#"{"widget":"stk_swap_arrowheads","event":"click"}"#);
         assert_eq!(err, "", "the door refused the swap");
-        // NOT pinned, deliberately: the batch's `swap:` of the arrowhead
-        // globals is a render-key write, which the engine applies to the
-        // selection, and on these UNSTROKED rects that creates a 1pt stroke.
-        // The refusal hid it (nothing of the batch ever ran here). Whether an
-        // arrowhead swap should stroke an unstroked element is the stroke
-        // apply law's question, not this effect's.
         let eng = engine_of(e);
         let st = eng.store.borrow();
         assert_eq!(st.get("stroke_start_arrowhead"), &serde_json::json!("none"), "the globals swapped");
@@ -13438,6 +13519,9 @@ mod tests {
             let name = c["name"].as_str().unwrap();
             let panel = c["panel"].as_str().unwrap();
             let e = jas_engine_new();
+            // The corpus is a store without a document, so the Stroke panel
+            // has no default stroke to show and shows its own values.
+            engine_of(e).model.borrow_mut().default_stroke = None;
             {
                 let mut store = engine_of(e).store.borrow_mut();
                 for (k, v) in c["before"]["state"].as_object().unwrap() {
