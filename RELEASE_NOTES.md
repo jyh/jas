@@ -30,6 +30,22 @@ here.*
 
 **Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`r789a_custom_prop_var_css_wide_keywords`, `r789b_eof_auto_close_open_brackets`, `r789c_revert_layer_var_fallback_through_use`, `r789d_invalid_var_presentation_attr_through_use`, `r789e_at_property_invalid_initial_value_with_var`, `r789f_color_currentcolor_through_use`, `r789_nested_open_paren_swallows_brace_block`, `r789_self_cycle_fallback_does_not_poison_other_var`), each verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift.
 
+## 2026-12-23 — The swap of the fill and the stroke gives each element its own two colours (every app)
+
+**Affects:** What Shift+X, the arrow beside the two squares and the Color panel's arrow do to a selection, and what the D key and the Default button do. A saved drawing opens as it did.
+
+**What changed.** The swap took the two colours that a new element would get and gave them to everything selected, so each element's own colours were lost. It now exchanges the fill and the stroke of each selected element, gradients too, and in a text those of each range; a second press gives every colour back. A line, and an open path that has one colour, are left as they are. **A closed shape that has a stroke and no fill loses the stroke's width, caps and dashes at the first press, and a second press does not give them back.** With nothing selected the two colours for new elements change places, as before. The Default button and the D key now reset every setting of the Stroke panel with the two colours, in one undo step; the web app's Weight field shows the width that the next line will have.
+
+**Pinned by:** `test_fixtures/operations/swap_paint.json` (every kind of element with both colours, one and none), the swap and reset cases of `test_fixtures/actions/color_actions.json` and `stroke_actions.json`, read by Python, Rust and Swift.
+
+## 2026-12-23 — SVG `<textPath>` `startOffset` length scaled by referenced `<path pathLength>` (every app)
+
+**Affects:** Saved SVG drawings where a `<textPath href="#id">` specifies a non-percentage `startOffset` length and references a `<path>` carrying a `pathLength` attribute.
+
+**What changed.** Previously, `<textPath>` ignored the referenced `<path>`'s `pathLength` attribute when converting a length `startOffset` into a fraction of the path, dividing by the geometric arc length even when `pathLength` was set (and drawing text at the raw length even when `pathLength="0"`). All three ports now transfer the referenced `<path>`'s `pathLength` during path resolution and scale length `startOffset` values by `actual_length / pathLength` (equivalently `startOffset_user_units / pathLength`), while keeping percentage `startOffset` unscaled, treating negative `pathLength` as unset, and omitting text when `pathLength` is zero or invalid with a nonzero length `startOffset` (matching Chrome 159).
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`textpath_startoffset_length_scales_by_pathlength`, `textpath_pathlength_zero_and_invalid_and_negative`), verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift, plus `test_textpath_pathlength_boundary_cases` / `textpath_pathlength_boundary_cases` / `textPathPathLengthBoundaryCases`.
+
 ## 2026-12-23 — SVG `<textPath>` `text-anchor` (`middle` and `end`, every app)
 
 **Affects:** Saved SVG drawings using `text-anchor="middle"` or `text-anchor="end"` on `<text>` (or `<textPath>`, `<g>`, or `<style>`) with a `<textPath>` child.

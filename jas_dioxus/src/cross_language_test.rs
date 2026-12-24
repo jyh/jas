@@ -4288,7 +4288,10 @@ pub(crate) mod tests {
     /// document nor `state.*`, so before this block no case could see it (the
     /// YAML coverage census, 2026-10-12). The scope is read where the panel
     /// reads it: `panel_menu_ctx`, which layers the declared defaults, the
-    /// generic per-panel table and the typed `AppState` slots. Mirrors Swift
+    /// generic per-panel table and the typed `AppState` slots. It holds two of
+    /// the Stroke panel's fields, and the other eighteen read there as their
+    /// declared defaults whatever the panel held, so that panel is asked by the
+    /// scope its body is drawn from. Mirrors Swift
     /// `assertActionPanelScope`.
     fn assert_action_panel_scope(
         tc: &serde_json::Value, st: &crate::workspace::app_state::AppState,
@@ -4297,15 +4300,19 @@ pub(crate) mod tests {
         else { return };
         let name = tc["name"].as_str().unwrap();
         for (panel, keys) in expected {
-            let ctx = crate::panels::panel_menu::panel_menu_ctx(panel, st);
+            let ctx = if panel == crate::interpreter::stroke_host::STROKE_PANEL {
+                crate::workspace::dock_panel::panel_body_eval_ctx_for(st, panel).expect("the Stroke panel")
+            } else {
+                crate::panels::panel_menu::panel_menu_ctx(panel, st)
+            };
             let scope = &ctx["panel"];
             for (key, want) in keys.as_object().expect("expected_panel_scope.<panel> is an object") {
                 assert!(
                     scope.get(key).is_some(),
                     "Action test '{name}': panel {panel} has no key {key:?} in its scope at all"
                 );
-                assert_eq!(
-                    &scope[key], want,
+                assert!(
+                    json_value_eq(&scope[key], want),
                     "Action test '{name}': panel {panel}.{key} is {} but the corpus pins {want}",
                     scope[key]
                 );
@@ -6537,6 +6544,12 @@ pub(crate) mod tests {
     #[test]
     fn operation_tspan_ops() {
         run_operation_fixture("operations/tspan_ops.json");
+    }
+
+    #[test]
+    fn operation_swap_paint() {
+        // Row 786: each selected element exchanges its own two paints.
+        run_operation_fixture("operations/swap_paint.json");
     }
 
     #[test]

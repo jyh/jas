@@ -6478,14 +6478,41 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         d = crate::geometry::transformed::map_path_commands(&d, &tf);
                     }
                     // A share of the path's length. This app writes a percentage;
-                    // a file may say how far along, in user units.
+                    // a file may say how far along, in user units, scaled by the
+                    // referenced path's `pathLength` when present.
                     let offset_str = trim_svg_ws(get_s(child, "startOffset", "0"));
                     let start_offset = match offset_str.strip_suffix('%') {
                         Some(share) => parse_svg_number_strict(share).unwrap_or(0.0) / 100.0,
                         None => {
-                            let along = pt(absolute_length_px(offset_str).unwrap_or(0.0));
-                            let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
-                            if all > 0.0 { along / all } else { 0.0 }
+                            let along_u = absolute_length_px(offset_str).unwrap_or(0.0);
+                            match child.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR) {
+                                Some(raw_pl) => match parse_svg_number_strict(trim_svg_ws(raw_pl)) {
+                                    Some(pl) if pl.is_finite() && pl > 0.0 => {
+                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                        if all > 0.0 {
+                                            let off = along_u / pl;
+                                            if !off.is_finite() { return None; }
+                                            off
+                                        } else {
+                                            0.0
+                                        }
+                                    }
+                                    Some(pl) if pl.is_finite() && pl < 0.0 => {
+                                        let along = pt(along_u);
+                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                        if all > 0.0 { along / all } else { 0.0 }
+                                    }
+                                    _ => {
+                                        if along_u != 0.0 { return None; }
+                                        0.0
+                                    }
+                                },
+                                None => {
+                                    let along = pt(along_u);
+                                    let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                    if all > 0.0 { along / all } else { 0.0 }
+                                }
+                            }
                         }
                     };
                     // TextPath can host tspan children; if any are present,
@@ -18505,8 +18532,38 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 360);
+        assert!(cases.len() >= 363);
         each_twin(cases);
+    }
+
+    /// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.
+    #[test]
+    fn textpath_pathlength_boundary_cases() {
+        fn first_tp(el: &Element) -> Option<f64> {
+            match el {
+                Element::TextPath(tp) => Some(tp.start_offset),
+                Element::Group(g) => g.children.iter().find_map(|c| first_tp(c)),
+                Element::Layer(l) => l.children.iter().find_map(|c| first_tp(c)),
+                _ => None,
+            }
+        }
+
+        let vb_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 200 100"><defs><path id="p" d="M15 30L105 30" pathLength="100"/></defs><text font-size="14"><textPath href="#p" startOffset="50">Hi</textPath></text></svg>"##;
+        let vb_doc = svg_to_document(vb_svg);
+        let vb_off = vb_doc.layers.iter().find_map(first_tp).expect("viewBox TextPath");
+        assert!((vb_off - 0.5).abs() < 1e-9, "{vb_off}");
+
+        let use_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="p" d="M15 30L105 30" pathLength="100"/><g id="g"><text font-size="14"><textPath href="#p" startOffset="25">Hi</textPath></text></g></defs><use href="#g"/></svg>"##;
+        let use_doc = svg_to_document(use_svg);
+        let use_off = use_doc.layers.iter().find_map(first_tp).expect("TextPath inside <use>");
+        assert!((use_off - 0.25).abs() < 1e-9, "{use_off}");
+
+        let drop_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="z" d="M15 30L105 30" pathLength="0"/><path id="tiny" d="M15 60L105 60" pathLength="1e-320"/></defs><text font-size="14" text-anchor="end"><textPath href="#z" startOffset="50">A</textPath></text><text font-size="14"><textPath href="#tiny" startOffset="50">B</textPath></text></svg>"##;
+        assert!(svg_to_document(drop_svg).layers.iter().find_map(first_tp).is_none());
+
+        let spoof_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 30L105 30" _jas_path_len="100" startOffset="45">Hi</textPath></text></svg>"##;
+        let spoof_off = svg_to_document(spoof_svg).layers.iter().find_map(first_tp).expect("spoof TextPath");
+        assert!((spoof_off - 0.5).abs() < 1e-9, "{spoof_off}");
     }
 
     /// Row 770: `text-anchor` on `<textPath>` (middle/end, by length and percent).

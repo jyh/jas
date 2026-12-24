@@ -1180,6 +1180,11 @@ class CrossLanguageTest(absltest.TestCase):
         # overrides, and per-range colour / fill-opacity edits.
         self._run_operation_fixture("tspan_fill_ops.json")
 
+    def test_operation_swap_paint(self):
+        # Row 786: Shift+X exchanges each selected element's own two paints,
+        # every kind of element with both, one and none of them.
+        self._run_operation_fixture("swap_paint.json")
+
     def test_operation_boolean_collapse_default(self):
         # The collinear-collapse pass is OFF by default
         # (`state.boolean_remove_redundant_points` is false), so a default

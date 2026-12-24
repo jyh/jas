@@ -3231,13 +3231,43 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 360)
+    #expect(cases.count >= 363)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.
+@Test func textPathPathLengthBoundaryCases() throws {
+    func firstTextPathOffset(_ elements: [Element]) -> Double? {
+        for el in elements {
+            switch el {
+            case .textPath(let tp): return tp.startOffset
+            case .group(let g): if let v = firstTextPathOffset(g.children) { return v }
+            case .layer(let l): if let v = firstTextPathOffset(l.children) { return v }
+            default: break
+            }
+        }
+        return nil
+    }
+
+    let vbSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 200 100"><defs><path id="p" d="M15 30L105 30" pathLength="100"/></defs><text font-size="14"><textPath href="#p" startOffset="50">Hi</textPath></text></svg>"##
+    let vbOff = try #require(firstTextPathOffset(svgToDocument(vbSvg).layers[0].children))
+    #expect(abs(vbOff - 0.5) < 1e-9)
+
+    let useSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="p" d="M15 30L105 30" pathLength="100"/><g id="g"><text font-size="14"><textPath href="#p" startOffset="25">Hi</textPath></text></g></defs><use href="#g"/></svg>"##
+    let useOff = try #require(firstTextPathOffset(svgToDocument(useSvg).layers[0].children))
+    #expect(abs(useOff - 0.25) < 1e-9)
+
+    let dropSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="z" d="M15 30L105 30" pathLength="0"/><path id="tiny" d="M15 60L105 60" pathLength="1e-320"/></defs><text font-size="14" text-anchor="end"><textPath href="#z" startOffset="50">A</textPath></text><text font-size="14"><textPath href="#tiny" startOffset="50">B</textPath></text></svg>"##
+    #expect(svgToDocument(dropSvg).layers[0].children.isEmpty)
+
+    let spoofSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 30L105 30" _jas_path_len="100" startOffset="45">Hi</textPath></text></svg>"##
+    let spoofOff = try #require(firstTextPathOffset(svgToDocument(spoofSvg).layers[0].children))
+    #expect(abs(spoofOff - 0.5) < 1e-9)
 }
 
 /// Row 768: shared URL fragment decoding edge cases + unread-parts traversal.
