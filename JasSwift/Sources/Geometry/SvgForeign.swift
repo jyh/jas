@@ -1071,11 +1071,15 @@ private final class Opening {
     /// Text on a path may name the path instead of holding it.
     func bringPath(_ node: XMLElement) {
         node.say(textPathTransformAttr, nil)
+        node.say(textPathPathLengthAttr, nil)
         if node.said("path") != nil || node.said("d") != nil { return }
         if let path = target(node)?.node, let d = path.said("d") {
             node.say("path", d)
             if let tf = settlePathTransform(path) {
                 node.say(textPathTransformAttr, tf)
+            }
+            if let rawPl = path.said("pathLength") {
+                node.say(textPathPathLengthAttr, rawPl)
             }
         }
     }
@@ -1325,6 +1329,7 @@ private let cssTransformPendingAttrs = [
     "transform-origin",
 ]
 let textPathTransformAttr = "_jas_path_tf"
+let textPathPathLengthAttr = "_jas_path_len"
 
 private func isAsciiOnly(_ s: String) -> Bool {
     s.utf8.allSatisfy { $0 < 128 }
