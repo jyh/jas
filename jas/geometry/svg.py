@@ -351,6 +351,31 @@ def _tspan_stroke_attrs(stroke, parent_stroke: Stroke | None) -> str:
     return "".join(parts)
 
 
+def _says_line_in_ranges(elem) -> bool:
+    """Whether the line of a whole text is said round its ranges and not by the
+    text (TSPAN.md): SVG draws a text's line under every letter, also under a
+    range that says another or none. Mirrors the Rust ``says_line_in_ranges``."""
+    return (elem.text_decoration not in ("none", "")
+            and any(t.text_decoration is not None for t in elem.tspans))
+
+
+def _join_ranges(elem, written: list[str]) -> str:
+    """The ranges of ``elem`` as ``written``. Where its line is said in the
+    ranges, each row of them that says none of its own is in one tspan with that
+    line, which so keeps the text's colour. Mirrors the Rust ``join_ranges``."""
+    if not _says_line_in_ranges(elem):
+        return "".join(written)
+    out = ""
+    inside = False
+    for t, w in zip(elem.tspans, written):
+        if (t.text_decoration is None) != inside:
+            inside = not inside
+            out += (f'<tspan text-decoration="{_escape_xml(elem.text_decoration)}">' if inside
+                    else "</tspan>")
+        out += w
+    return out + ("</tspan>" if inside else "")
+
+
 def _tspan_svg(t, parent_translucent: bool = False, parent_stroke: Stroke | None = None) -> str:
     """Emit a single Tspan as an SVG ``<tspan ...>content</tspan>``.
     Only overridden attributes are emitted (inherited values are absent),
@@ -1030,7 +1055,8 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             fw_attr = f' font-weight="{_escape_xml(elem_tp.font_weight)}"' if elem_tp.font_weight != "normal" else ""
             fst_attr = f' font-style="{_escape_xml(elem_tp.font_style)}"' if elem_tp.font_style != "normal" else ""
             td_attr = (f' text-decoration="{_escape_xml(elem_tp.text_decoration)}"'
-                       if elem_tp.text_decoration not in ("none", "") else "")
+                       if elem_tp.text_decoration not in ("none", "")
+                       and not _says_line_in_ranges(elem_tp) else "")
             extra = _text_extra_attrs(elem_tp)
             anchor_attr = (
                 f' text-anchor="{_escape_xml(elem_tp.text_anchor)}"'
@@ -1047,7 +1073,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 tp_space = ' xml:space="preserve"' if _svg_text_folds(elem_tp.content) else ""
             else:
                 parent_translucent = _has_fill_opacity(elem_tp.fill)
-                tp_body = "".join(_tspan_svg(t, parent_translucent, elem_tp.stroke) for t in elem_tp.tspans)
+                tp_body = _join_ranges(elem_tp, [_tspan_svg(t, parent_translucent, elem_tp.stroke) for t in elem_tp.tspans])
                 tp_space = ' xml:space="preserve"'
             return (f'{indent}<text'
                     f'{_fill_attrs(elem_tp.fill)}{_stroke_attrs(elem_tp.stroke)}'
@@ -1070,7 +1096,8 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             fw_attr = f' font-weight="{_escape_xml(elem_t.font_weight)}"' if elem_t.font_weight != "normal" else ""
             fst_attr = f' font-style="{_escape_xml(elem_t.font_style)}"' if elem_t.font_style != "normal" else ""
             td_attr = (f' text-decoration="{_escape_xml(elem_t.text_decoration)}"'
-                       if elem_t.text_decoration not in ("none", "") else "")
+                       if elem_t.text_decoration not in ("none", "")
+                       and not _says_line_in_ranges(elem_t) else "")
             extra = _text_extra_attrs(elem_t)
             anchor_attr = (
                 f' text-anchor="{_escape_xml(elem_t.text_anchor)}"'
@@ -1086,7 +1113,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 space_attr = ' xml:space="preserve"' if _svg_text_folds(elem_t.content) else ""
             else:
                 parent_translucent = _has_fill_opacity(elem_t.fill)
-                body = "".join(_tspan_svg(t, parent_translucent, elem_t.stroke) for t in elem_t.tspans)
+                body = _join_ranges(elem_t, [_tspan_svg(t, parent_translucent, elem_t.stroke) for t in elem_t.tspans])
                 space_attr = ' xml:space="preserve"'
             return (f'{indent}<text x="{_fmt(_px(elem_t.x))}" y="{_fmt(_px(svg_y))}"'
                     f' font-family="{_escape_xml(_family_to_css(elem_t.font_family))}"'
@@ -14600,12 +14627,41 @@ def _textpath_end_user_units(text_path: ET.Element, unit: float) -> tuple[float,
     return (cur[0] * inv, cur[1] * inv)
 
 
+def _settle_take_line_up(node: ET.Element, here: _SettleAbove) -> None:
+    """The line of a whole text that :func:`_join_ranges` said round the ranges
+    with none of their own is the text's again, and those ranges stand beside the
+    others. Anything else is left as it is: a letter outside the ranges, a range
+    that says nothing of a line, two different lines, or a line from outside.
+    Mirrors Rust `foreign::take_line_up`."""
+    holder = node[0] if len(node) == 1 and _strip_ns(node[0].tag) == "textPath" else node
+    if holder.text or _trim_svg_ws(here.named.get("text-decoration", "none")) != "none":
+        return
+    line: str | None = None
+    kids: list[ET.Element] = []
+    for c in holder:
+        said = c.attrib.get("text-decoration")
+        if _strip_ns(c.tag) != "tspan" or c.tail or said is None:
+            return
+        if len(c) == 0 or len(c.attrib) > 1:
+            kids.append(c)
+            continue
+        if c.text or said != (line or said) or any(
+                _strip_ns(k.tag) != "tspan" or k.tail or "text-decoration" in k.attrib for k in c):
+            return
+        line = said
+        kids.extend(c)
+    if line is not None:
+        holder[:] = kids
+        here.named["text-decoration"] = line
+
+
 def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str, tspan_tag: str) -> None:
     """Single unified path for settling `<text>` elements, matching Rust
     `foreign::settle_text` step-for-step."""
     placed = (node.attrib.pop(f"{{{_JAS_NS}}}lines", None) is not None) or (node.attrib.pop("jas:lines", None) is not None)
     if placed:
         _take_places_away(node)
+    _settle_take_line_up(node, here)
     links_with_tp = _textpath_links_set(node)
     has_tp = id(node) in links_with_tp
     ours = (

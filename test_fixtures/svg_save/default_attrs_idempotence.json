@@ -1,5 +1,5 @@
 {
-  "description": "Save-1 == Save-2 idempotence for attributes whose 4dp formatted value equals their SVG default (stroke-dashoffset printing 0, opacity/fill-opacity/stroke-opacity/rgba alpha printing 1), with positive controls just past the rounding threshold. And the root box, which is the box of the shapes as they are saved: the cases in a group scaled by three hold one field each whose rounding moves that box.",
+  "description": "Save-1 == Save-2 idempotence for attributes whose 4dp formatted value equals their SVG default (stroke-dashoffset printing 0, opacity/fill-opacity/stroke-opacity/rgba alpha printing 1), with positive controls just past the rounding threshold. And the root box, which is the box of the shapes as they are saved: the cases in a group scaled by three hold one field each whose rounding moves that box. And the line of a text beside a range that says its own: SVG draws both, so the text says none and a tspan round the other ranges says it.",
   "cases": [
     {
       "name": "dashoffset_tiny_positive_omitted",
@@ -353,6 +353,60 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 40\" width=\"100\" height=\"40\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\" id=\"a&amp;b&lt;c&quot;\"/><use href=\"#a&amp;b&lt;c&quot;\" transform=\"matrix(1.0,0.0,0.0,1.0,60,0)\"/></g></svg>",
       "forbid": [],
       "require": ["<use href=\"#a&amp;b&lt;c&quot;\""]
+    },
+    {
+      "name": "a_line_under_a_text_but_for_a_word",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan text-decoration=\"none\">AB</tspan><tspan>CD</tspan></text></svg>",
+      "forbid": [],
+      "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline\"><tspan>CD</tspan></tspan>"]
+    },
+    {
+      "name": "a_line_under_a_text_and_another_through_a_word",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>AB</tspan><tspan text-decoration=\"line-through\">CD</tspan></text></svg>",
+      "forbid": [],
+      "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"underline\"><tspan>AB</tspan></tspan><tspan text-decoration=\"line-through\">CD</tspan>"]
+    },
+    {
+      "name": "a_coloured_word_keeps_the_line_of_its_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan text-decoration=\"none\">AB</tspan><tspan>CD</tspan><tspan fill=\"rgb(255,0,0)\">EF</tspan></text></svg>",
+      "forbid": [],
+      "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline\"><tspan>CD</tspan><tspan fill=\"rgb(255,0,0)\">EF</tspan></tspan>"]
+    },
+    {
+      "name": "a_word_with_no_line_between_two_that_have_it",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline line-through\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>CD</tspan><tspan text-decoration=\"none\">AB</tspan><tspan font-weight=\"bold\">EF</tspan></text></svg>",
+      "forbid": [],
+      "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"underline line-through\"><tspan>CD</tspan></tspan><tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline line-through\"><tspan font-weight=\"bold\">EF</tspan></tspan>"]
+    },
+    {
+      "name": "a_line_under_the_words_of_two_lines_but_for_one",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>AB&#10;CD</tspan><tspan text-decoration=\"none\">AB</tspan></text></svg>",
+      "forbid": [],
+      "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"underline\"><tspan>", "</tspan></tspan><tspan text-decoration=\"none\">AB</tspan>"]
+    },
+    {
+      "name": "a_paragraph_mark_under_a_line_keeps_no_line_of_its_own",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan jas:role=\"paragraph\"></tspan><tspan>CD</tspan><tspan text-decoration=\"none\">AB</tspan></text></svg>",
+      "forbid": [],
+      "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"underline\"><tspan jas:role=\"paragraph\"></tspan><tspan>", "</tspan></tspan><tspan text-decoration=\"none\">AB</tspan>"]
+    },
+    {
+      "name": "a_line_under_a_text_on_a_path_but_for_a_word",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text fill=\"rgb(0,0,0)\" stroke=\"none\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline\"><textPath path=\"M10,50 L200,50\" xml:space=\"preserve\"><tspan text-decoration=\"none\">AB</tspan><tspan>CD</tspan></textPath></text></svg>",
+      "forbid": [],
+      "require": ["font-size=\"16\"><textPath", "<tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline\"><tspan>CD</tspan></tspan>"]
+    },
+    {
+      "name": "a_line_under_a_whole_text_is_said_by_the_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>AB</tspan><tspan font-weight=\"bold\">CD</tspan></text></svg>",
+      "forbid": ["<tspan text-decoration"],
+      "require": ["font-size=\"16\" text-decoration=\"underline\" fill="]
+    },
+    {
+      "name": "a_line_that_every_word_says_is_not_said_again",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" text-decoration=\"underline\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"line-through\">CD</tspan></text></svg>",
+      "forbid": ["underline"],
+      "require": ["font-size=\"16\" fill=", "<tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"line-through\">CD</tspan>"]
     }
   ]
 }
