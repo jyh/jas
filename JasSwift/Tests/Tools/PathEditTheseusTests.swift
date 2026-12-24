@@ -286,7 +286,7 @@ private func pathAt(_ model: Model, _ p: ElementPath) -> Path? {
 // MARK: - Erase: the two arms
 
 /// A CLOSED path erased at one spot becomes exactly ONE open fragment
-/// (`splitPathAtEraser`'s closed branch returns a single fragment). That is
+/// (`erasePiece`: the stretch over the start is one stretch). That is
 /// the one-element case, so the law applies in full — `id` included. ERASE
 /// DOES NOT REMOVE IDENTITY: "it is still the same object."
 @Test func theseusEraseSingleFragmentPreservesEverythingButD() throws {

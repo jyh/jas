@@ -12615,8 +12615,7 @@ mod tests {
     }
 
     /// A CLOSED path erased at one spot becomes exactly ONE open fragment
-    /// (path_ops::split_path_at_eraser's closed branch returns a single
-    /// fragment). That is the one-element case, so the law applies in full —
+    /// (path_ops::erase_piece: the stretch over the start is one stretch). That is the one-element case, so the law applies in full —
     /// including `id`.
     #[test]
     fn theseus_erase_single_fragment_preserves_everything_but_d() {
