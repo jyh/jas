@@ -38,6 +38,14 @@ here.*
 
 **Pinned by:** twelve cases of `test_fixtures/algorithms/path_text_layout.json`, two pairs of `test_fixtures/svg_css/spellings.json`, and each app's own tests of the walk along a path. The rule is in `TYPE_TOOL.md`, "Type on Path tool".
 
+## 2026-12-24 — CSS selectors inside `<use>` shadow trees do not cross the shadow boundary (every app)
+
+**Affects:** How an SVG file is opened when `<style>` rules with combinators, structural pseudo-classes, `:root`, or `@scope` target shapes referenced through `<use>`.
+
+**What changed.** Stylesheet selectors previously matched `<use>` targets only once in the light DOM where the target was defined (for example under `<defs>` or a `<g>`), so rules such as `defs *`, `g > rect`, `svg rect`, `:root rect`, or `:nth-child(2)` either leaked from the definition's ancestors/siblings into every `<use>` copy or failed to match `:first-child` on the cloned root. Each opened `<use>` shadow tree now re-matches context-dependent stylesheet rules as a standalone shadow tree rooted at the cloned target (matching Chrome 159 / SVG 2): combinators and sibling/structural pseudo-classes stop at the shadow boundary, `:first-child`/`:only-child` match the cloned root, `:root` and unscoped `:scope` never match inside a shadow tree, and nested `<use>` elements start their own inner shadow trees while keeping inherited custom properties, font size, geometry, and `xml:lang`.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`use_shadow_*`, 27 pairs, 276 total) and `test_fixtures/svg_symbols/live_uses.json` (5 pairs, 109 total), read by the reference, Rust, and Swift.
+
 ## 2026-12-24 — Words beside a `<textPath>` in one `<text>` are kept (every app)
 
 **Affects:** How an SVG file is opened when a `<text>` holds words before, after, or between `<textPath>` elements, or more than one `<textPath>`.
