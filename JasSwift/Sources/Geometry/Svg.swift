@@ -10006,10 +10006,13 @@ private final class CssCustomEnv {
     let parent: CssCustomEnv?
     let own: [CssWord: CssCustomVal]
     let depth: Int
-    init(parent: CssCustomEnv?, own: [CssWord: CssCustomVal], depth: Int) {
+    /// `own` holds a name that does not inherit.
+    let ends: Bool
+    init(parent: CssCustomEnv?, own: [CssWord: CssCustomVal], depth: Int, ends: Bool) {
         self.parent = parent
         self.own = own
         self.depth = depth
+        self.ends = ends
     }
 }
 
@@ -10094,9 +10097,13 @@ private func cssEnvInheritedOrInitial(_ parentEnv: CssCustomEnv?, _ k: CssWord,
     return cssEnvGetComputed(parentEnv, k, nonInheriting, propInitials)
 }
 
+/// The layer an element hands its children. A name that does not inherit ends at the
+/// next element, so one that says nothing itself still puts an empty layer over it.
 private func cssPushCustomEnv(_ parentCustom: CssCustomEnv?, _ ownResolved: [CssWord: CssCustomVal]?,
                               _ nonInheriting: Set<CssWord>) -> CssCustomEnv? {
-    guard let own = ownResolved else { return parentCustom }
+    if ownResolved == nil && parentCustom?.ends != true { return parentCustom }
+    let own = ownResolved ?? [:]
+    let ends = own.keys.contains(where: nonInheriting.contains)
     let pDepth = (parentCustom?.depth ?? -1) + 1
     if pDepth >= 32 {
         var chain: [CssCustomEnv] = []
@@ -10112,9 +10119,9 @@ private func cssPushCustomEnv(_ parentCustom: CssCustomEnv?, _ ownResolved: [Css
             }
         }
         for (ck, cv) in own { flat[ck] = cv }
-        return CssCustomEnv(parent: nil, own: flat, depth: 0)
+        return CssCustomEnv(parent: nil, own: flat, depth: 0, ends: ends)
     }
-    return CssCustomEnv(parent: parentCustom, own: own, depth: pDepth)
+    return CssCustomEnv(parent: parentCustom, own: own, depth: pDepth, ends: ends)
 }
 
 /// One property's declarations on one element, strongest first, and what
