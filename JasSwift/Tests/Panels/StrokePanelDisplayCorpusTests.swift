@@ -118,6 +118,8 @@ private struct DisplayRig {
             store.setPanel(strokePanel, field, value)
             if globals { store.set(global(field), value) }
         }
+        // As wide as the panel's own weight, as after an edit of it.
+        model.defaultStroke = Stroke(color: .black, width: try #require(own["weight"] as? Double))
     }
 
     func global(_ field: String) -> String {
@@ -214,7 +216,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
     let own = try map(corpus["own"])
     var bad: [String] = []
 
-    for c in try rows(corpus, "cases", floor: 11) {
+    for c in try rows(corpus, "cases", floor: 12) {
         let name = try #require(c["name"] as? String)
         let rig = try DisplayRig(own: own, strokes: [try map(c["stroke"]), [:]], globals: globals)
         bad += try rig.differs(own, "\(name), nothing selected")
@@ -226,7 +228,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         bad += try rig.differs(own, "\(name), then nothing")
     }
 
-    for c in try rows(corpus, "edits", floor: 6) {
+    for c in try rows(corpus, "edits", floor: 7) {
         let name = try #require(c["name"] as? String)
         let rig = try DisplayRig(own: own, strokes: [try map(c["stroke"])], globals: globals)
         rig.select(0)

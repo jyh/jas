@@ -756,7 +756,7 @@ pub(crate) mod display_corpus {
         let own = &corpus["own"];
         let own_map = own.as_object().unwrap();
         let mut bad: Vec<String> = vec![];
-        for c in part("cases", 11) {
+        for c in part("cases", 12) {
             let name = c["name"].as_str().unwrap();
             let mut p = P::open(own_map, doc_of(&[c["stroke"].clone(), json!({})]));
             bad.extend(differs(&p, own_map, &format!("{name}, nothing selected")));
@@ -767,7 +767,7 @@ pub(crate) mod display_corpus {
             p.select(&[]);
             bad.extend(differs(&p, own_map, &format!("{name}, then nothing")));
         }
-        for c in part("edits", 6) {
+        for c in part("edits", 7) {
             let name = c["name"].as_str().unwrap();
             let mut p = P::open(own_map, doc_of(&[c["stroke"].clone()]));
             p.select(&[0]);

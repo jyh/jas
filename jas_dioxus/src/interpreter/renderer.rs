@@ -12622,6 +12622,9 @@ mod tests {
                 for (f, v) in own {
                     st.stroke_panel.set_field(f, v);
                 }
+                // As wide as the panel's own weight, as after an edit of it.
+                st.app_default_stroke = Some(Stroke::new(Color::BLACK, st.stroke_panel.weight));
+                st.tabs[0].model.default_stroke = st.app_default_stroke;
                 Web(st)
             }
             fn select(&mut self, at: &[usize]) {

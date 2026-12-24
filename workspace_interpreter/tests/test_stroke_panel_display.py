@@ -99,7 +99,7 @@ def _shown(store):
 
 
 def test_the_corpus_is_whole():
-    assert len(CORPUS["cases"]) >= 11 and len(CORPUS["edits"]) >= 6
+    assert len(CORPUS["cases"]) >= 12 and len(CORPUS["edits"]) >= 7
     assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 35
 
 
