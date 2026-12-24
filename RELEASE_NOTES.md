@@ -28,7 +28,7 @@ here.*
 
 **What changed.** A brush was drawn on the first piece and on no other, so a brushed ring had no stroke round its hole. Now every piece has the whole brush, as if it were a path of its own, and nothing is painted between them. Where two pieces of a faded round brush cross, the paint is no darker.
 
-**Pinned by** `a_brush_on_two_pieces` and the five after it in `test_fixtures/paint/strokes.json`, which the browser, Windows and the Mac read. The rule is in `transcripts/BRUSHES.md`.
+**Pinned by** `a_brush_on_two_pieces` and the seven after it in `test_fixtures/paint/strokes.json`, which the browser, Windows and the Mac read. The rule is in `transcripts/BRUSHES.md`.
 
 ## 2026-12-24 — A width profile runs over each piece of a path (every app)
 
