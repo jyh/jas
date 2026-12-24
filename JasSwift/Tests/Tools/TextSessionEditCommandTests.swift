@@ -1440,10 +1440,11 @@ private func pathLetters() -> Double {
 @Test func aSpacedLetterIsLitAndClickedWhereItIsDrawn() throws {
     let isBlackInk: (Int, Int, Int, Int) -> Bool = { r, g, b, a in a > 128 && r < 40 && g < 40 && b < 40 }
     func line(_ start: Double, _ spacing: Double) -> Document {
-        svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" letter-spacing="\#(spacing)"><textPath path="M20,60 L380,60" startOffset="\#(start)">HHHH</textPath></text></g></svg>"#)
+        svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400pt" height="200pt"><g><text font-family="Courier New" font-size="40" letter-spacing="\#(spacing)"><textPath path="M20,60 L380,60" startOffset="\#(start)">HHHH</textPath></text></g></svg>"#)
     }
-    // 24.0 wide each. (start, spacing) and the letters whose own middle is on the
-    // path: just on or just off it, where the spacing's half would say otherwise.
+    // The page is in points, so its numbers are the document's: a letter is 24.0
+    // wide. (start, spacing) and the letters whose own middle is on the path: just
+    // on or just off it, where the spacing's half would say otherwise.
     for (start, spacing, on) in [(186.0, 30.0, 0..<4), (188, 30, 0..<3), (-11, 30, 0..<4), (-14, 30, 1..<4),
                                  (292, -6, 0..<4), (295, -6, 0..<3), (-11, -6, 0..<4), (-13, -6, 1..<4)] {
         let doc = line(start, spacing), elem = doc.getElement([0, 0]), said = "start \(start), spacing \(spacing)"
