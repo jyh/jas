@@ -189,7 +189,8 @@ jobs:
           # The picker's tip-only fallback can name an OLD commit (a branch or
           # tag created at an existing sha); there the baseline excuses the
           # subject and never the body -- a stated limit, not a surprise.
-          python scripts/check_pr_descriptions.py --range "$RANGE"
+          # A row of the list accepts a subject in a commit that the default branch has, never in one that this push brings.
+          python scripts/check_pr_descriptions.py --range "$RANGE" --default "${{ github.event.repository.default_branch }}"
           # The branch name: a merge subject will quote it, and the forge
           # writes that subject where no hook runs.
           python scripts/check_pr_descriptions.py --ref "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
