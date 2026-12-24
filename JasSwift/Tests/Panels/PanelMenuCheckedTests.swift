@@ -115,14 +115,17 @@ private func brushesModel() -> Model {
     #expect(panelIsChecked(.opacity, cmd: "toggle_new_masks_inverted",
                            layout: layout, model: model))
 
-    // Stroke / Swatches / Character / Paragraph / Align: the panel store.
+    // Swatches / Character / Paragraph / Align: the panel store.
     for pid in ["stroke_panel_content", "swatches_panel_content",
                 "character_panel_content", "paragraph_panel_content",
                 "align_panel_content"] {
         model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
     }
-    model.stateStore.setPanel("stroke_panel_content", "cap", "round")
-    model.stateStore.setPanel("stroke_panel_content", "join", "bevel")
+    // Stroke shows the document's own stroke with nothing selected (row 793), so
+    // its menu goes by that one, whatever the store holds beside it.
+    model.defaultStroke = Stroke(color: .black, linecap: .round, linejoin: .bevel)
+    model.stateStore.setPanel("stroke_panel_content", "cap", "butt")
+    model.stateStore.setPanel("stroke_panel_content", "join", "miter")
     #expect(panelIsChecked(.stroke, cmd: "set_stroke_cap:round",
                            layout: layout, model: model))
     #expect(!panelIsChecked(.stroke, cmd: "set_stroke_cap:butt",
