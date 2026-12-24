@@ -1,0 +1,272 @@
+[
+ {
+  "_doc": "The square's last side is drawn by its close alone. The press cuts that side as it would any other: the path is open now, from one lip of the cut round to the other, and still the same element. Before 12-24 this ended the web app's session, and the Mac app lost what was left of the side.",
+  "name": "path_eraser_cuts_the_closing_line",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 150,
+    "y": 60
+   },
+   {
+    "kind": "release",
+    "x": 150,
+    "y": 60
+   }
+  ],
+  "expected_json": "path_eraser_cuts_the_closing_line_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "A press on the corner where the closed square begins takes both sides of the corner: the line that is left ends at 150,32, not at the corner.",
+  "name": "path_eraser_over_the_start_corner",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 150,
+    "y": 30
+   },
+   {
+    "kind": "release",
+    "x": 150,
+    "y": 30
+   }
+  ],
+  "expected_json": "path_eraser_over_the_start_corner_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "One move of the pointer goes over the square's top and its bottom: both are cut, and two halves are left, each an element of its own with a new id.",
+  "name": "path_eraser_sweeps_two_sides",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 180,
+    "y": 10
+   },
+   {
+    "kind": "move",
+    "x": 180,
+    "y": 110,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 180,
+    "y": 110
+   }
+  ],
+  "expected_json": "path_eraser_sweeps_two_sides_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "The path is a square with a hole. The press cuts the hole's top side: the outer square stays closed, the hole is open there, and the two are still one element.",
+  "name": "path_eraser_cuts_a_hole",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 60,
+    "y": 60
+   },
+   {
+    "kind": "release",
+    "x": 60,
+    "y": 60
+   }
+  ],
+  "expected_json": "path_eraser_cuts_a_hole_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "The same path cut on the side that closes the outer square: the hole is as it was, its close too.",
+  "name": "path_eraser_cuts_round_a_hole",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 0,
+    "y": 90
+   },
+   {
+    "kind": "release",
+    "x": 0,
+    "y": 90
+   }
+  ],
+  "expected_json": "path_eraser_cuts_round_a_hole_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "A press on the way from the outer square's start to the hole's: no line is drawn there, so nothing is erased and there is nothing to undo.",
+  "name": "path_eraser_between_two_pieces",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 15,
+    "y": 45
+   },
+   {
+    "kind": "release",
+    "x": 15,
+    "y": 45
+   }
+  ],
+  "expected_json": "path_eraser_between_two_pieces_expected.json",
+  "expected_can_undo": false,
+  "expected_undo_steps": 0
+ },
+ {
+  "_doc": "One move goes over both legs of a deep V, well above its corner. The corner was never under the eraser, so it stays, a V of its own between the two ends.",
+  "name": "path_eraser_leaves_the_corner_it_did_not_touch",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 230,
+    "y": 62
+   },
+   {
+    "kind": "move",
+    "x": 310,
+    "y": 62,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 310,
+    "y": 62
+   }
+  ],
+  "expected_json": "path_eraser_leaves_the_corner_it_did_not_touch_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "A piece of a path that is smaller than the eraser goes whole when the eraser is over a part of it; the other piece, and the element, stay.",
+  "name": "path_eraser_takes_a_small_piece",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 329,
+    "y": 120
+   },
+   {
+    "kind": "release",
+    "x": 329,
+    "y": 120
+   }
+  ],
+  "expected_json": "path_eraser_takes_a_small_piece_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "The press is near the end of a line: 3.5 of it are left beyond the eraser, which is 4 across, and go with the cut. The other piece was not touched and stays, small as it is.",
+  "name": "path_eraser_leaves_nothing_smaller_than_itself",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 384.5,
+    "y": 90
+   },
+   {
+    "kind": "release",
+    "x": 384.5,
+    "y": 90
+   }
+  ],
+  "expected_json": "path_eraser_leaves_nothing_smaller_than_itself_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "The same press 1 further in: 4.5 are left beyond the eraser, more than it is across, and stay.",
+  "name": "path_eraser_leaves_what_is_larger",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 383.5,
+    "y": 90
+   },
+   {
+    "kind": "release",
+    "x": 383.5,
+    "y": 90
+   }
+  ],
+  "expected_json": "path_eraser_leaves_what_is_larger_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "A closed path whose last line already ends where it began: its close draws nothing, so the line left does not say that point twice.",
+  "name": "path_eraser_on_a_path_that_comes_back",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 360,
+    "y": 30
+   },
+   {
+    "kind": "release",
+    "x": 360,
+    "y": 30
+   }
+  ],
+  "expected_json": "path_eraser_on_a_path_that_comes_back_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "One move goes over both sides of an arch drawn by one curve. Three curves are left, each a part of the arch, its bend unchanged.",
+  "name": "path_eraser_cuts_a_curve_twice",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 140,
+    "y": 130
+   },
+   {
+    "kind": "move",
+    "x": 220,
+    "y": 130,
+    "dragging": true
+   },
+   {
+    "kind": "release",
+    "x": 220,
+    "y": 130
+   }
+  ],
+  "expected_json": "path_eraser_cuts_a_curve_twice_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ }
+]

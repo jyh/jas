@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 560 240" width="560" height="240">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <path id="ring" d="M0 40 L160 40 L160 200 L0 200 Z M40 80 L120 80 L120 160 L40 160 Z" fill="rgb(255,204,0)" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="square" d="M200 40 L280 40 L280 120 L200 120 Z" fill="rgb(0,204,255)" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path d="M320 40 L360 200 L400 40" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="back" d="M440 40 L520 40 L520 80 L440 40 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="crumb" d="M440 120 L520 120 M440 160 L443 160" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path d="M200 200 C200 140 280 140 280 200" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+  </g>
+</svg>

@@ -2113,43 +2113,32 @@ private func pathEraseAtRect(
     // `erase_in_children` / `erase_one_path`.
     var aborted = false
 
-    /// One path: nil when not hit, its fragments when hit (empty when the
-    /// whole path fits inside the eraser). A failed mint sets `aborted`.
+    /// One path: nil when not hit, its fragments when hit (empty when nothing
+    /// larger than the eraser is left). A failed mint sets `aborted`.
     func eraseOnePath(_ pe: Path, _ path: ElementPath) -> [Element]? {
-        // The eraser sweeps DOCUMENT space, so the path is tested where it
-        // is DRAWN (transform-correct path verbs S5): flattened points go
-        // through its full frame. The hit's flat indices and t carry over
-        // (an affine map preserves ratios along a line); its entry and exit
-        // POINTS are mapped back to local space before the split. A
-        // singular frame is left alone. Twin of Rust `path_erase_at_rect`.
+        // The path's points are asked where they are DRAWN. Where a line is
+        // cut is said as how far along it, which a transform does not change,
+        // so nothing has to be brought back. A path with a singular frame is
+        // left alone. Twin of Rust `erase_one_path`.
         let frame = accumulatedTransform(model.document, path, includeOwn: true)
-        var inv: Transform? = nil
-        if let f = frame {
-            guard let i = f.inverse() else { return nil }
-            inv = i
+        if let f = frame, f.inverse() == nil { return nil }
+        // A move that nothing is drawn after is no piece.
+        let pieces = pathPieces(pe.d).filter { $0.count > 1 }
+        let left = pieces.map { piece in
+            erasePiece(piece, place: { x, y in frame.map { $0.applyPoint(x, y) } ?? (x, y) },
+                       rect: (minX, minY, maxX, maxY), size: eraserSize * 2)
         }
-        let localFlat = flattenPathCommands(pe.d)
-        let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
-        guard flat.count >= 2 else { return nil }
-        guard let docHit = findEraserHit(
-            flat, minX, minY, maxX, maxY
-        ) else { return nil }
-        let hit = inv.map { i in
-            EraserHit(firstFlatIdx: docHit.firstFlatIdx, lastFlatIdx: docHit.lastFlatIdx,
-                      entryTSeg: docHit.entryTSeg, entry: i.applyPoint(docHit.entry.0, docHit.entry.1),
-                      exitTSeg: docHit.exitTSeg, exitPt: i.applyPoint(docHit.exitPt.0, docHit.exitPt.1))
-        } ?? docHit
-        // "Fits inside the eraser" is a DOCUMENT-space size; gradients are
-        // resolved against the LOCAL bounds (`localBounds`), so keep both.
-        let localBounds = pe.bounds
-        let bounds = frame.map { aabbThrough(localBounds, $0) } ?? localBounds
-        if bounds.width <= eraserSize * 2 && bounds.height <= eraserSize * 2 {
-            // bbox fits inside the eraser — drop entirely.
-            return []
+        if left.allSatisfy({ $0 == nil }) { return nil }
+        // One piece: each stretch that is left is an element. Several pieces are
+        // one element whatever is cut out of them, a square and its hole say: a
+        // piece the eraser did not touch is as it was, its close too.
+        let results: [[PathCommand]]
+        if pieces.count == 1 {
+            results = left[0] ?? []
+        } else {
+            let d = zip(pieces, left).flatMap { piece, left in left.map { $0.flatMap { $0 } } ?? piece }
+            results = d.isEmpty ? [] : [d]
         }
-        let isClosed = pe.d.contains { if case .closePath = $0 { return true }; return false }
-        let results = splitPathAtEraser(pe.d, hit, isClosed)
-            .filter { $0.count >= 2 }
         // ERASE DOES NOT REMOVE IDENTITY — "it is still the same object."
         // Branch on the surviving-fragment count; Rust's path_erase_at_rect
         // branches identically so the two ports agree in BOTH arms. One
@@ -2168,10 +2157,10 @@ private func pathEraseAtRect(
             identities = minted.map { .splitFragment(id: $0) }
         }
         let severed = results.count > 1
+        let localBounds = pe.bounds
         var out: [Element] = []
         for (cmds, identity) in zip(results, identities) {
-            let open = cmds.filter { if case .closePath = $0 { return false }; return true }
-            var frag = pathWithCommands(pe, open, identity: identity, rings: .preserved)
+            var frag = pathWithCommands(pe, cmds, identity: identity, rings: .preserved)
             if severed {
                 // LINEAR and RADIAL GRADIENTS ARE REMAPPED on the severing arm
                 // (S-2, row 633): linear stops re-express on the fragment's

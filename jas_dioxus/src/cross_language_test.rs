@@ -2074,6 +2074,8 @@ pub(crate) mod tests {
         "path_eraser_cuts_transformed_line.json",
         "path_eraser_cuts_line_in_scaled_group.json",
         "path_eraser_cuts_radial_path.json",
+        // Closed paths, paths of several pieces, and one move over two sides (row 832).
+        "path_eraser_pieces.json",
         "hand_drag_pans.json",
         "zoom_click_zooms_in.json",
     ];

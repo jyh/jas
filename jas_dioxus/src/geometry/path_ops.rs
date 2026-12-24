@@ -10,7 +10,7 @@
 //! The `interpreter::effects::doc.path.*` effects call into this
 //! module.
 
-use crate::geometry::element::{PathCommand, FLATTEN_STEPS};
+use crate::geometry::element::{flatten_path_commands, PathCommand, FLATTEN_STEPS};
 
 // ---------------------------------------------------------------------------
 // A path as it is opened: lines and curves that say all they are
@@ -133,21 +133,6 @@ pub fn cmd_endpoint(cmd: &PathCommand) -> Option<(f64, f64)> {
     }
 }
 
-/// Build a parallel array of "pen position before each command" —
-/// useful when a kernel needs the start point of any command without
-/// re-walking the prefix.
-pub fn cmd_start_points(cmds: &[PathCommand]) -> Vec<(f64, f64)> {
-    let mut starts = vec![(0.0, 0.0); cmds.len()];
-    let mut cur = (0.0, 0.0);
-    for (i, cmd) in cmds.iter().enumerate() {
-        starts[i] = cur;
-        if let Some(pt) = cmd_endpoint(cmd) {
-            cur = pt;
-        }
-    }
-    starts
-}
-
 /// Start point of the single command at `cmd_idx` — pen position
 /// where that command begins. `(0, 0)` when `cmd_idx == 0` or the
 /// prior command has no endpoint (ClosePath).
@@ -221,113 +206,6 @@ pub fn flatten_with_cmd_map(
         }
     }
     (pts, map)
-}
-
-/// Liang-Barsky entry parameter (t_min) for line segment vs
-/// axis-aligned rect.
-pub fn liang_barsky_t_min(
-    x1: f64, y1: f64, x2: f64, y2: f64,
-    min_x: f64, min_y: f64, max_x: f64, max_y: f64,
-) -> f64 {
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-    let mut t_min = 0.0_f64;
-    for &(p, q) in &[
-        (-dx, x1 - min_x), (dx, max_x - x1),
-        (-dy, y1 - min_y), (dy, max_y - y1),
-    ] {
-        if p.abs() >= 1e-12 && p < 0.0 {
-            t_min = t_min.max(q / p);
-        }
-    }
-    t_min.clamp(0.0, 1.0)
-}
-
-/// Liang-Barsky exit parameter (t_max) for line segment vs rect.
-pub fn liang_barsky_t_max(
-    x1: f64, y1: f64, x2: f64, y2: f64,
-    min_x: f64, min_y: f64, max_x: f64, max_y: f64,
-) -> f64 {
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-    let mut t_max = 1.0_f64;
-    for &(p, q) in &[
-        (-dx, x1 - min_x), (dx, max_x - x1),
-        (-dy, y1 - min_y), (dy, max_y - y1),
-    ] {
-        if p.abs() >= 1e-12 && p > 0.0 {
-            t_max = t_max.min(q / p);
-        }
-    }
-    t_max.clamp(0.0, 1.0)
-}
-
-/// True iff the line segment from (x1, y1) to (x2, y2) intersects
-/// the axis-aligned rect `[min_x, max_x] × [min_y, max_y]`. Both
-/// endpoints inside-the-rect count as intersecting.
-pub fn line_segment_intersects_rect(
-    x1: f64, y1: f64, x2: f64, y2: f64,
-    min_x: f64, min_y: f64, max_x: f64, max_y: f64,
-) -> bool {
-    if x1 >= min_x && x1 <= max_x && y1 >= min_y && y1 <= max_y {
-        return true;
-    }
-    if x2 >= min_x && x2 <= max_x && y2 >= min_y && y2 <= max_y {
-        return true;
-    }
-    let mut t_min = 0.0_f64;
-    let mut t_max = 1.0_f64;
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-    for &(p, q) in &[
-        (-dx, x1 - min_x), (dx, max_x - x1),
-        (-dy, y1 - min_y), (dy, max_y - y1),
-    ] {
-        if p.abs() < 1e-12 {
-            if q < 0.0 {
-                return false;
-            }
-        } else {
-            let t = q / p;
-            if p < 0.0 {
-                t_min = t_min.max(t);
-            } else {
-                t_max = t_max.min(t);
-            }
-            if t_min > t_max {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// Map a flat-segment index (from flatten_with_cmd_map / equivalent)
-/// plus a t-within-that-segment to (command index, t-within-that-command).
-/// Used by the Eraser kernel to convert flat hits back to path-level
-/// t-values for De Casteljau splitting.
-pub fn flat_index_to_cmd_and_t(
-    cmds: &[PathCommand], flat_idx: usize, t_on_seg: f64,
-) -> (usize, f64) {
-    let mut flat_count = 0usize;
-    for (cmd_idx, cmd) in cmds.iter().enumerate() {
-        let segs = match cmd {
-            PathCommand::MoveTo { .. } => 0,
-            PathCommand::LineTo { .. } => 1,
-            PathCommand::CurveTo { .. } | PathCommand::QuadTo { .. } => {
-                FLATTEN_STEPS
-            }
-            PathCommand::ClosePath => 1,
-            _ => 1,
-        };
-        if segs > 0 && flat_idx < flat_count + segs {
-            let local = flat_idx - flat_count;
-            let t = (local as f64 + t_on_seg) / segs as f64;
-            return (cmd_idx, t.clamp(0.0, 1.0));
-        }
-        flat_count += segs;
-    }
-    (cmds.len().saturating_sub(1), 1.0)
 }
 
 /// Split a cubic Bezier at parameter `t`, producing the two half
@@ -409,174 +287,109 @@ pub fn exit_cmd(cmd: &PathCommand, start: (f64, f64), t: f64) -> PathCommand {
     }
 }
 
-/// Result of probing a path against an eraser rectangle.
-pub struct EraserHit {
-    pub first_flat_idx: usize,
-    pub last_flat_idx: usize,
-    pub entry_t_seg: f64,
-    pub entry: (f64, f64),
-    pub exit_t_seg: f64,
-    pub exit: (f64, f64),
-}
-
-/// Find the contiguous range of flattened segments on `flat` that
-/// intersect the eraser rect, plus precise entry/exit points via
-/// Liang-Barsky. Returns `None` if the path doesn't cross the rect.
-pub fn find_eraser_hit(
-    flat: &[(f64, f64)],
-    min_x: f64, min_y: f64, max_x: f64, max_y: f64,
-) -> Option<EraserHit> {
-    let mut first_hit: Option<usize> = None;
-    let mut last_hit: Option<usize> = None;
-    for i in 0..flat.len().saturating_sub(1) {
-        let (x1, y1) = flat[i];
-        let (x2, y2) = flat[i + 1];
-        if line_segment_intersects_rect(
-            x1, y1, x2, y2, min_x, min_y, max_x, max_y,
-        ) {
-            if first_hit.is_none() {
-                first_hit = Some(i);
-            }
-            last_hit = Some(i);
-        } else if first_hit.is_some() {
-            break;
+/// The part of the line from `a` to `b` that is inside `rect` (left, top, right, bottom;
+/// its edges are inside), as how far along the line it begins and ends. None for a line
+/// that misses `rect`, and for one that only touches it in a point.
+fn line_inside(a: (f64, f64), b: (f64, f64), rect: (f64, f64, f64, f64)) -> Option<(f64, f64)> {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut from, mut to) = (0.0_f64, 1.0_f64);
+    for (p, q) in [(-dx, a.0 - rect.0), (dx, rect.2 - a.0), (-dy, a.1 - rect.1), (dy, rect.3 - a.1)] {
+        if p == 0.0 {
+            // The line runs beside this edge: all of it is on one side.
+            if q < 0.0 { return None; }
+        } else if p < 0.0 {
+            from = from.max(q / p);
+        } else {
+            to = to.min(q / p);
         }
     }
-    let first = first_hit?;
-    let last = last_hit.unwrap();
-    let (x1, y1) = flat[first];
-    let (x2, y2) = flat[first + 1];
-    let entry_t_seg =
-        if x1 >= min_x && x1 <= max_x && y1 >= min_y && y1 <= max_y {
-            0.0
-        } else {
-            liang_barsky_t_min(x1, y1, x2, y2, min_x, min_y, max_x, max_y)
-        };
-    let entry = (x1 + entry_t_seg * (x2 - x1), y1 + entry_t_seg * (y2 - y1));
-    let (x1, y1) = flat[last];
-    let (x2, y2) = flat[last + 1];
-    let exit_t_seg =
-        if x2 >= min_x && x2 <= max_x && y2 >= min_y && y2 <= max_y {
-            1.0
-        } else {
-            liang_barsky_t_max(x1, y1, x2, y2, min_x, min_y, max_x, max_y)
-        };
-    let exit = (x1 + exit_t_seg * (x2 - x1), y1 + exit_t_seg * (y2 - y1));
-    Some(EraserHit {
-        first_flat_idx: first,
-        last_flat_idx: last,
-        entry_t_seg,
-        entry,
-        exit_t_seg,
-        exit,
-    })
+    (from < to).then_some((from, to))
 }
 
-/// Split a path at the eraser hit, producing one or more sub-paths
-/// whose endpoints hug the eraser boundary (curves preserved via
-/// De Casteljau). Closed paths are "unwrapped" into a single open
-/// path that runs from the exit point around the non-erased
-/// portion back to the entry point.
-/// Whether an eraser fragment has any length: some command ends away from
-/// the fragment's start. A press that lands ON an open path's first point
-/// enters the eraser at that point, and the "before the entry" fragment is
-/// then `M p L p`, two commands and no length; keeping it left an invisible,
-/// zero-length element behind every such erase (PATH_ERASER_TOOL.md
-/// § Algorithm, step 6). Mirrors the reference's `_fragment_has_extent`.
-fn fragment_has_extent(frag: &[PathCommand]) -> bool {
-    let Some(start) = frag.first().and_then(cmd_endpoint) else { return false };
-    frag.iter().skip(1).filter_map(cmd_endpoint).any(|p| p != start)
+/// The commands of a path between two places on it, each place a command and how far
+/// along it, as a path that begins with a move.
+fn stretch(cmds: &[PathCommand], from: (usize, f64), to: (usize, f64)) -> Vec<PathCommand> {
+    let part = |k: usize, a: f64, b: f64| {
+        let start = cmd_endpoint(&cmds[k - 1]).unwrap_or_default();
+        let cut = if b < 1.0 { entry_cmd(&cmds[k], start, b) } else { cmds[k] };
+        if a > 0.0 { exit_cmd(&cut, start, a / b) } else { cut }
+    };
+    let (x, y) = cmd_endpoint(&part(from.0, 0.0, from.1)).unwrap_or_default();
+    let mut out = vec![PathCommand::MoveTo { x, y }];
+    for k in from.0..=to.0 {
+        let a = if k == from.0 { from.1 } else { 0.0 };
+        let b = if k == to.0 { to.1 } else { 1.0 };
+        if a < b {
+            out.push(part(k, a, b));
+        }
+    }
+    out
 }
 
-pub fn split_path_at_eraser(
-    cmds: &[PathCommand],
-    hit: &EraserHit,
-    is_closed: bool,
-) -> Vec<Vec<PathCommand>> {
-    let (entry_cmd_idx, entry_t) = flat_index_to_cmd_and_t(
-        cmds, hit.first_flat_idx, hit.entry_t_seg);
-    let (exit_cmd_idx, exit_t) = flat_index_to_cmd_and_t(
-        cmds, hit.last_flat_idx, hit.exit_t_seg);
-    let starts = cmd_start_points(cmds);
-
-    if is_closed {
-        let drawing_cmds: Vec<(usize, &PathCommand)> = cmds
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| !matches!(c, PathCommand::ClosePath))
-            .collect();
-        if drawing_cmds.is_empty() {
-            return vec![];
+/// What the eraser leaves of one piece of a path (`path_pieces`): the stretches that were
+/// not inside `rect`, each an open path, in the piece's own order. None when nothing of the
+/// piece was inside. A stretch no larger than `size`, the eraser at rest, across and down,
+/// goes as well: nobody wants the specks beside a cut.
+///
+/// `place` says where a point of the piece is drawn; `rect` and `size` are said there. A closed piece is
+/// cut as a line that comes back to its start, the side its close draws included: the stretch
+/// that goes over the start is one stretch, and the last. Where a curve is cut is read off its
+/// flattened parts; the curve itself is split, so what is left of it bends as it did.
+pub fn erase_piece(
+    piece: &[PathCommand],
+    place: impl Fn(f64, f64) -> (f64, f64),
+    rect: (f64, f64, f64, f64),
+    size: f64,
+) -> Option<Vec<Vec<PathCommand>>> {
+    let start = cmd_endpoint(piece.first()?)?;
+    let begin = PathCommand::MoveTo { x: start.0, y: start.1 };
+    let mut cmds = piece.to_vec();
+    cmds[0] = begin;
+    let closed = matches!(cmds.last(), Some(PathCommand::ClosePath));
+    if closed {
+        cmds.pop();
+        // The side the close draws, if it draws one; a move and a close alone are a dot.
+        if cmds.len() == 1 || cmds.last().and_then(cmd_endpoint) != Some(start) {
+            cmds.push(PathCommand::LineTo { x: start.0, y: start.1 });
         }
-        let mut open_cmds: Vec<PathCommand> = Vec::new();
-        open_cmds.push(PathCommand::MoveTo { x: hit.exit.0, y: hit.exit.1 });
-        if exit_t < 1.0 - 1e-9 {
-            let (orig_idx, cmd) = drawing_cmds
-                .iter()
-                .find(|(i, _)| *i == exit_cmd_idx)
-                .unwrap();
-            open_cmds.push(exit_cmd(cmd, starts[*orig_idx], exit_t));
-        }
-        let resume_from = exit_cmd_idx + 1;
-        for (orig_idx, cmd) in &drawing_cmds {
-            if *orig_idx >= resume_from && *orig_idx < cmds.len() {
-                open_cmds.push(**cmd);
+    }
+    let drawn = |d: &[PathCommand]| -> Vec<(f64, f64)> {
+        flatten_path_commands(d).into_iter().map(|(x, y)| place(x, y)).collect()
+    };
+    let flat = drawn(&cmds);
+    // What is under the eraser, from one place on the piece to another.
+    let mut under: Vec<[(usize, f64); 2]> = Vec::new();
+    let mut lines = flat.windows(2);
+    for (k, cmd) in cmds.iter().enumerate().skip(1) {
+        let parts = match cmd {
+            PathCommand::CurveTo { .. } | PathCommand::QuadTo { .. } => FLATTEN_STEPS,
+            _ => 1,
+        };
+        for (i, line) in lines.by_ref().take(parts).enumerate() {
+            let Some((a, b)) = line_inside(line[0], line[1], rect) else { continue };
+            let [from, to] = [a, b].map(|t| (k, (i as f64 + t) / parts as f64));
+            match under.last_mut() {
+                Some(last) if last[1] == from || (last[1] == (k - 1, 1.0) && from.1 == 0.0) => last[1] = to,
+                _ => under.push([from, to]),
             }
         }
-        if let Some((_, PathCommand::MoveTo { x, y })) = drawing_cmds.first() {
-            open_cmds.push(PathCommand::LineTo { x: *x, y: *y });
-        }
-        for (orig_idx, cmd) in &drawing_cmds {
-            if *orig_idx >= 1 && *orig_idx < entry_cmd_idx {
-                open_cmds.push(**cmd);
-            }
-        }
-        if entry_t > 1e-9 {
-            open_cmds.push(
-                entry_cmd(&cmds[entry_cmd_idx], starts[entry_cmd_idx], entry_t));
-        } else {
-            open_cmds.push(PathCommand::LineTo {
-                x: hit.entry.0, y: hit.entry.1,
-            });
-        }
-        if open_cmds.len() >= 2 {
-            vec![open_cmds]
-        } else {
-            vec![]
-        }
+    }
+    let (first, last) = (under.first()?[0], under.last()?[1]);
+    let head = stretch(&cmds, (1, 0.0), first);
+    let mut tail = stretch(&cmds, last, (cmds.len() - 1, 1.0));
+    let mut kept: Vec<Vec<PathCommand>> =
+        under.windows(2).map(|two| stretch(&cmds, two[0][1], two[1][0])).collect();
+    if closed {
+        tail.extend(&head[1..]);
     } else {
-        let mut part1: Vec<PathCommand> = Vec::new();
-        let mut part2: Vec<PathCommand> = Vec::new();
-        for cmd in &cmds[..entry_cmd_idx] {
-            part1.push(*cmd);
-        }
-        if entry_t > 1e-9 {
-            part1.push(
-                entry_cmd(&cmds[entry_cmd_idx], starts[entry_cmd_idx], entry_t));
-        } else {
-            part1.push(PathCommand::LineTo {
-                x: hit.entry.0, y: hit.entry.1,
-            });
-        }
-        part2.push(PathCommand::MoveTo { x: hit.exit.0, y: hit.exit.1 });
-        if exit_t < 1.0 - 1e-9 {
-            part2.push(
-                exit_cmd(&cmds[exit_cmd_idx], starts[exit_cmd_idx], exit_t));
-        }
-        for cmd in &cmds[exit_cmd_idx + 1..] {
-            if !matches!(cmd, PathCommand::ClosePath) {
-                part2.push(*cmd);
-            }
-        }
-        let mut result = Vec::new();
-        if fragment_has_extent(&part1) {
-            result.push(part1);
-        }
-        if fragment_has_extent(&part2) {
-            result.push(part2);
-        }
-        result
+        kept.insert(0, head);
     }
+    kept.push(tail);
+    kept.retain(|d| {
+        let points = drawn(d);
+        points.iter().any(|a| points.iter().any(|b| a.0 - b.0 > size || a.1 - b.1 > size))
+    });
+    Some(kept)
 }
 
 /// Linear interpolation — helper used by split_cubic /
@@ -1044,6 +857,60 @@ pub fn transform_polygon_set(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn line(points: &[(f64, f64)]) -> Vec<PathCommand> {
+        points.iter().enumerate()
+            .map(|(i, &(x, y))| if i == 0 { PathCommand::MoveTo { x, y } } else { PathCommand::LineTo { x, y } })
+            .collect()
+    }
+
+    fn erase(d: &[PathCommand], rect: (f64, f64, f64, f64)) -> Option<Vec<Vec<PathCommand>>> {
+        erase_piece(d, |x, y| (x, y), rect, 4.0)
+    }
+
+    /// The edges of the eraser are inside it; a point on one is not enough to cut there.
+    /// Twin of Swift `theEraserCutsBesideItsEdgeAndNotAtACorner`.
+    #[test]
+    fn the_eraser_cuts_beside_its_edge_and_not_at_a_corner() {
+        let l = line(&[(0.0, 10.0), (30.0, 10.0)]);
+        let cut = Some(vec![line(&[(0.0, 10.0), (10.0, 10.0)]), line(&[(20.0, 10.0), (30.0, 10.0)])]);
+        assert_eq!(erase(&l, (10.0, 10.0, 20.0, 14.0)), cut);
+        assert_eq!(erase(&l, (10.0, 6.0, 20.0, 10.0)), cut);
+        assert_eq!(erase(&l, (10.0, 10.5, 20.0, 14.0)), None);
+        assert_eq!(erase(&l, (10.0, 6.0, 20.0, 9.5)), None);
+        assert_eq!(erase(&l, (30.0, 6.0, 34.0, 14.0)), None, "the line's end is on the eraser's edge, and nothing of it inside");
+        assert_eq!(erase(&line(&[(0.0, 0.0), (20.0, 20.0)]), (10.0, 0.0, 20.0, 10.0)), None, "the line goes through the eraser's corner alone");
+    }
+
+    /// What is left of a touched piece and is no larger than the eraser, across and down, goes with
+    /// the cut. Twin of Swift `theEraserLeavesNothingSmallerThanItself`.
+    #[test]
+    fn the_eraser_leaves_nothing_smaller_than_itself() {
+        let (across, down) = (line(&[(0.0, 0.0), (30.0, 0.0)]), line(&[(0.0, 0.0), (0.0, 30.0)]));
+        assert_eq!(erase(&across, (4.0, -2.0, 8.0, 2.0)), Some(vec![line(&[(8.0, 0.0), (30.0, 0.0)])]));
+        assert_eq!(erase(&down, (-2.0, 4.0, 2.0, 8.0)), Some(vec![line(&[(0.0, 8.0), (0.0, 30.0)])]));
+        assert_eq!(erase(&across, (4.5, -2.0, 8.5, 2.0)), Some(vec![line(&[(0.0, 0.0), (4.5, 0.0)]), line(&[(8.5, 0.0), (30.0, 0.0)])]));
+        assert_eq!(erase(&down, (-2.0, 4.5, 2.0, 8.5)), Some(vec![line(&[(0.0, 0.0), (0.0, 4.5)]), line(&[(0.0, 8.5), (0.0, 30.0)])]));
+        assert_eq!(erase(&line(&[(30.0, 0.0), (0.0, 0.0)]), (4.5, -2.0, 8.5, 2.0)),
+            Some(vec![line(&[(30.0, 0.0), (8.5, 0.0)]), line(&[(4.5, 0.0), (0.0, 0.0)])]), "the size is asked both ways along a line");
+        // Two cuts, and the speck between them.
+        assert_eq!(erase(&line(&[(0.0, 20.0), (21.0, -1.0), (42.0, 20.0)]), (0.0, 0.0, 42.0, 4.0)),
+            Some(vec![line(&[(0.0, 20.0), (16.0, 4.0)]), line(&[(26.0, 4.0), (42.0, 20.0)])]));
+        assert_eq!(erase(&across, (-2.0, -2.0, 32.0, 2.0)), Some(vec![]), "all of it");
+    }
+
+    /// A dot, a move and a close alone, is taken by an eraser over it. Commands that do not begin
+    /// with a move, and a close alone, are no reason to stop. Twin of Swift `theEraserTakesADot`.
+    #[test]
+    fn the_eraser_takes_a_dot() {
+        let close = PathCommand::ClosePath;
+        let over = (3.0, 3.0, 7.0, 7.0);
+        assert_eq!(erase(&[PathCommand::MoveTo { x: 5.0, y: 5.0 }, close], over), Some(vec![]));
+        assert_eq!(erase(&[PathCommand::MoveTo { x: 9.0, y: 9.0 }, close], over), None);
+        assert_eq!(erase(&[close], over), None);
+        assert_eq!(erase(&[PathCommand::LineTo { x: -5.0, y: 5.0 }, PathCommand::LineTo { x: 15.0, y: 5.0 }], over),
+            Some(vec![line(&[(-5.0, 5.0), (3.0, 5.0)]), line(&[(7.0, 5.0), (15.0, 5.0)])]));
+    }
 
     fn cubic_chain() -> Vec<PathCommand> {
         vec![

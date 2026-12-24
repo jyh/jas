@@ -5907,7 +5907,7 @@ fn erase_in_children(
                     }),
                 None => None,
             },
-            Element::Path(pe) => erase_one_path(doc, child, pe, &path, rect, eraser_size, existing_ids)?,
+            Element::Path(pe) => erase_one_path(doc, pe, &path, rect, eraser_size, existing_ids)?,
             _ => None,
         };
         match replaced {
@@ -5922,11 +5922,10 @@ fn erase_in_children(
 }
 
 /// Erase the eraser rectangle out of one path at `path`: `Ok(None)` when it
-/// is not hit, `Ok(Some(fragments))` when it is (empty when the whole path
-/// fits inside the eraser), `Err` when a fragment id could not be minted.
+/// is not hit, `Ok(Some(fragments))` when it is (empty when nothing larger
+/// than the eraser is left), `Err` when a fragment id could not be minted.
 fn erase_one_path(
     doc: &crate::document::document::Document,
-    child: &Element,
     path_elem: &PathElem,
     path: &[usize],
     rect: (f64, f64, f64, f64),
@@ -5935,56 +5934,35 @@ fn erase_one_path(
 ) -> Result<Option<Vec<std::rc::Rc<Element>>>, ()> {
     use std::rc::Rc;
     use crate::document::artboard::{generate_element_id, mint_unique_ids};
-    use crate::geometry::element::{flatten_path_commands, PathCommand};
-    use crate::geometry::path_ops::{find_eraser_hit, split_path_at_eraser};
+    use crate::geometry::element::{path_pieces, PathCommand};
+    use crate::geometry::path_ops::erase_piece;
     let frame = crate::document::evaluated_bounds::accumulated_transform(doc, path, true);
-    let inv = match frame {
-        Some(t) => match t.inverse() {
-            Some(i) => Some(i),
-            None => return Ok(None),
-        },
-        None => None,
-    };
-    let mut flat = flatten_path_commands(&path_elem.d);
-    if let Some(t) = frame {
-        for p in flat.iter_mut() {
-            *p = t.apply_point(p.0, p.1);
-        }
-    }
-    if flat.len() < 2 {
+    // The path's points are asked where they are DRAWN. Where a line is cut is
+    // said as how far along it, which a transform does not change, so nothing
+    // has to be brought back. A path with a singular frame is left alone.
+    if frame.is_some_and(|t| t.inverse().is_none()) {
         return Ok(None);
     }
-    let Some(mut hit) = find_eraser_hit(&flat, rect.0, rect.1, rect.2, rect.3) else {
+    let place = |x: f64, y: f64| frame.map_or((x, y), |t| t.apply_point(x, y));
+    // A move that nothing is drawn after is no piece.
+    let pieces: Vec<Vec<PathCommand>> =
+        path_pieces(&path_elem.d).into_iter().filter(|piece| piece.len() > 1).collect();
+    let mut left: Vec<Option<Vec<Vec<PathCommand>>>> =
+        pieces.iter().map(|piece| erase_piece(piece, place, rect, eraser_size * 2.0)).collect();
+    if left.iter().all(Option::is_none) {
         return Ok(None);
-    };
-    if let Some(i) = inv {
-        hit.entry = i.apply_point(hit.entry.0, hit.entry.1);
-        hit.exit = i.apply_point(hit.exit.0, hit.exit.1);
     }
-    // "Fits inside the eraser" is a DOCUMENT-space size: the local
-    // bounds boxed through the frame.
-    let bounds = match frame {
-        None => child.bounds(),
-        Some(t) => crate::geometry::element::aabb_through(child.bounds(), &t),
-    };
-    if bounds.2 <= eraser_size * 2.0 && bounds.3 <= eraser_size * 2.0 {
-        // bbox fits inside the eraser — drop entirely.
-        return Ok(Some(Vec::new()));
-    }
-    let is_closed = path_elem
-        .d
-        .iter()
-        .any(|c| matches!(c, PathCommand::ClosePath));
-    let results: Vec<Vec<PathCommand>> =
-        split_path_at_eraser(&path_elem.d, &hit, is_closed)
-            .into_iter()
-            // Redundant by construction, kept only as a guard:
-            // `split_path_at_eraser` already gates EVERY fragment it
-            // emits at len >= 2 (both branches, every push), so this
-            // filter provably never removes anything. Do not cite it
-            // as the reason a short fragment disappears.
-            .filter(|cmds| cmds.len() >= 2)
+    // One piece: each stretch that is left is an element. Several pieces are one
+    // element whatever is cut out of them, a square and its hole say: a piece the
+    // eraser did not touch is as it was, its close too.
+    let results: Vec<Vec<PathCommand>> = if pieces.len() == 1 {
+        left.remove(0).unwrap_or_default()
+    } else {
+        let d: Vec<PathCommand> = pieces.into_iter().zip(left)
+            .flat_map(|(piece, left)| left.map_or(piece, |stretches| stretches.concat()))
             .collect();
+        if d.is_empty() { Vec::new() } else { vec![d] }
+    };
     // ERASE DOES NOT REMOVE IDENTITY — "it is still the same object".
     // Branch on the surviving-fragment count; Swift's pathEraseAtRect
     // branches identically so the two ports agree in both arms.
