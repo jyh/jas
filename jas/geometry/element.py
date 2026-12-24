@@ -2383,12 +2383,147 @@ def map_element_fills(element: Element, fn) -> Element:
     return element
 
 
+def _strip_tspan_stroke_arrows(stroke: Stroke) -> Stroke:
+    """Drop arrowheads from a per-tspan stroke (TSPAN.md: tspans carry no arrows)."""
+    if (stroke.start_arrow == Arrowhead.NONE
+            and stroke.end_arrow == Arrowhead.NONE
+            and stroke.start_arrow_scale == 100.0
+            and stroke.end_arrow_scale == 100.0
+            and stroke.arrow_align == ArrowAlign.TIP_AT_END):
+        return stroke
+    return dataclasses.replace(
+        stroke,
+        start_arrow=Arrowhead.NONE,
+        end_arrow=Arrowhead.NONE,
+        start_arrow_scale=100.0,
+        end_arrow_scale=100.0,
+        arrow_align=ArrowAlign.TIP_AT_END,
+    )
+
+
 def with_stroke(element: Element, stroke: Stroke | None) -> Element:
-    """Return a copy of element with stroke replaced. Group/Layer unchanged."""
+    """Return a copy of element with stroke replaced. Group/Layer unchanged.
+
+    For Text and TextPath (TSPAN.md, Row 754): clearing the stroke (``None``)
+    or stamping a whole stroke clears every per-tspan stroke override to inherit
+    and merges adjacent equal tspans.
+    """
     if isinstance(element, Group):
         return element
+    if isinstance(element, TransformedElem):
+        return dataclasses.replace(element, child=with_stroke(element.child, stroke))
+    if isinstance(element, (Text, TextPath)):
+        if any(t.stroke is not None for t in element.tspans):
+            from geometry.tspan import merge
+            cleared = [dataclasses.replace(t, stroke=None) for t in element.tspans]
+            return dataclasses.replace(element, stroke=stroke, tspans=tuple(merge(cleared)))
+        return dataclasses.replace(element, stroke=stroke)
     if hasattr(element, 'stroke'):
         return dataclasses.replace(element, stroke=stroke)
+    return element
+
+
+def map_element_strokes(element: Element, fn) -> Element:
+    """Transform every solid stroke carried by ``element`` through ``fn(Stroke) -> Stroke``.
+
+    For Text and TextPath (TSPAN.md, Row 754): colour edits (invert, complement,
+    grayscale) and stroke-opacity edits act on each range's own stroke. The
+    parent stroke (when present) and every explicit paint override on a tspan
+    are transformed independently, explicit ``"none"`` overrides stay ``"none"``
+    (unless the transformed parent is also ``None``), overrides that now equal
+    the transformed parent are omitted, and adjacent equal tspans merge.
+    """
+    if isinstance(element, Group):
+        return element
+    if isinstance(element, TransformedElem):
+        return dataclasses.replace(element, child=map_element_strokes(element.child, fn))
+    if isinstance(element, (Text, TextPath)):
+        from geometry.tspan import TSPAN_STROKE_NONE, merge
+        new_parent = fn(element.stroke) if element.stroke is not None else None
+        new_tspans = []
+        for t in element.tspans:
+            if t.stroke is None:
+                ns = None
+            elif t.stroke == TSPAN_STROKE_NONE:
+                ns = None if new_parent is None else TSPAN_STROKE_NONE
+            else:
+                mapped = _strip_tspan_stroke_arrows(fn(t.stroke))
+                ns = None if mapped == new_parent else mapped
+            new_tspans.append(dataclasses.replace(t, stroke=ns))
+        return dataclasses.replace(
+            element, stroke=new_parent, tspans=tuple(merge(new_tspans)))
+    if hasattr(element, 'stroke'):
+        if element.stroke is None:
+            return element
+        return dataclasses.replace(element, stroke=fn(element.stroke))
+    return element
+
+
+def map_element_strokes_opt(
+    element: Element, fn, *, clear_none: bool = False,
+) -> Element:
+    """Rewrite an element's stroke (and per-tspan strokes on Text/TextPath)
+    through ``fn(Stroke | None) -> Stroke | None`` (TSPAN.md, Row 754).
+
+    - ``clear_none=True`` (**choosing a stroke colour**): applies to the element
+      stroke (creating one if absent) and every explicit paint override on a
+      tspan, returns explicit ``"none"`` ranges back to inherit, drops overrides
+      equal to the new element stroke, and merges. If ``fn`` returns ``None``
+      for the element, clears everything as ``with_stroke(element, None)``.
+    - ``clear_none=False`` (**editing one stroke property**): applies to the
+      element stroke (when present, or when the whole text has no stroke at all)
+      and every explicit paint override on a tspan, leaves explicit ``"none"``
+      ranges intact, drops overrides equal to the new element stroke, and merges.
+    """
+    if isinstance(element, Group):
+        return element
+    if isinstance(element, TransformedElem):
+        return dataclasses.replace(
+            element,
+            child=map_element_strokes_opt(element.child, fn, clear_none=clear_none),
+        )
+    if isinstance(element, (Text, TextPath)):
+        from geometry.tspan import TSPAN_STROKE_NONE, merge
+        if clear_none:
+            new_parent = fn(element.stroke)
+            if new_parent is None:
+                return with_stroke(element, None)
+            new_tspans = []
+            for t in element.tspans:
+                if t.stroke is None or t.stroke == TSPAN_STROKE_NONE:
+                    ns = None
+                else:
+                    mapped = fn(t.stroke)
+                    if mapped is None:
+                        ns = TSPAN_STROKE_NONE
+                    else:
+                        mapped = _strip_tspan_stroke_arrows(mapped)
+                        ns = None if mapped == new_parent else mapped
+                new_tspans.append(dataclasses.replace(t, stroke=ns))
+            return dataclasses.replace(
+                element, stroke=new_parent, tspans=tuple(merge(new_tspans)))
+        has_tspan_paint = any(isinstance(t.stroke, Stroke) for t in element.tspans)
+        if element.stroke is None and not has_tspan_paint:
+            return with_stroke(element, fn(None))
+        new_parent = fn(element.stroke) if element.stroke is not None else None
+        new_tspans = []
+        for t in element.tspans:
+            if t.stroke is None:
+                ns = None
+            elif t.stroke == TSPAN_STROKE_NONE:
+                ns = None if new_parent is None else TSPAN_STROKE_NONE
+            else:
+                mapped = fn(t.stroke)
+                if mapped is None:
+                    ns = None if new_parent is None else TSPAN_STROKE_NONE
+                else:
+                    mapped = _strip_tspan_stroke_arrows(mapped)
+                    ns = None if mapped == new_parent else mapped
+            new_tspans.append(dataclasses.replace(t, stroke=ns))
+        return dataclasses.replace(
+            element, stroke=new_parent, tspans=tuple(merge(new_tspans)))
+    if hasattr(element, 'stroke'):
+        return dataclasses.replace(element, stroke=fn(element.stroke))
     return element
 
 

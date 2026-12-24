@@ -7558,8 +7558,10 @@ private func assertKeyTest(_ group: [String: Any]) {
 //
 // NOTE 2026-07-28: the SUBSET claim above was true when written and is NOT true
 // now. The preservation wave extended canonical test-JSON to carry all twelve
-// formerly-dropped fields, so test_json drops NOTHING and binary drops only
-// fill_gradient / stroke_gradient. The oracle got STRONGER, not weaker. This
+// formerly-dropped fields, so test_json drops NOTHING. Binary dropped the two
+// gradients until 2026-11-12 and twelve settings of a text until 2026-12-23;
+// `everyFieldOfEveryElementComesBack` asks that of the structs now. The oracle
+// got STRONGER, not weaker. This
 // gate stays regardless: it is BYTE-level where the oracle is string-level.
 //
 // This gate compares at the MODEL level instead (Equatable on Path), which is

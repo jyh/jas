@@ -383,9 +383,7 @@ class CrossLanguageTest(absltest.TestCase):
             "line_width_profile",
             # STATUS-jas row 53(b): a layer's optional colour (`jas:layer-color`).
             "layer_color",
-            # Row 564. `kept_looks` holds a transformed element, which this
-            # codec cannot pack; its pages are the wire case `pages`.
-            "kept_live",
+            "kept_live", "kept_looks",
         ]
         for name in names:
             expected = _read_fixture(f"expected/{name}.json")

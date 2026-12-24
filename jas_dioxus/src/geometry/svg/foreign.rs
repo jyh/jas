@@ -44,6 +44,7 @@ const CSS_TRANSFORM_PENDING_ATTRS: &[&str] = &[
     CSS_SCALE_ATTR,
     "transform-origin",
 ];
+pub(super) const TEXTPATH_TRANSFORM_ATTR: &str = "_jas_path_tf";
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
 const PAINT: &[&str] = &[
@@ -757,29 +758,55 @@ struct Named<'a> {
 /// from where it stands, or names a `<symbol>`, or something in a `<defs>` the
 /// document does not keep; a reference would draw that wrong, or nothing. So it
 /// is opened here, before any paint is handed down, as the shapes it draws.
+#[cfg(test)]
 fn open_uses(root: &mut XmlNode) {
-    let has_use_or_tp = {
+    let default_above = Above {
+        named: HashMap::new(),
+        wide: 300.0,
+        tall: 150.0,
+        font: 16.0,
+        root_font: 16.0,
+        root_vw: 300.0,
+        root_vh: 150.0,
+        keep_spaces: false,
+        hidden: false,
+        unit: 0.75,
+        parent_tf: None,
+        ls: LetterSpacing::Normal,
+    };
+    open_uses_in(root, &default_above);
+}
+
+fn open_uses_in(root: &mut XmlNode, root_above: &Above) {
+    let (has_use, has_tp) = {
         let mut stack: Vec<&XmlNode> = root.children.iter().filter(|c| c.tag != super::UNDRAWN_TAG).collect();
-        let mut found = false;
+        let (mut u, mut tp) = (false, false);
         while let Some(n) = stack.pop() {
-            if matches!(strip_ns(&n.tag), "use" | "textPath") {
-                found = true;
-                break;
+            match strip_ns(&n.tag) {
+                "use" => u = true,
+                "textPath" => tp = true,
+                _ => {}
             }
+            if u && tp { break; }
             stack.extend(n.children.iter());
         }
-        found
+        (u, tp)
     };
-    if !has_use_or_tp { return; }
+    if !(has_use || has_tp) { return; }
     let source = root.clone();
     let mut named = HashMap::new();
     let mut masters: Vec<&XmlNode> = Vec::new();
+    let mut parent_of: HashMap<*const XmlNode, &XmlNode> = HashMap::new();
     for child in &source.children {
+        if has_tp { parent_of.insert(std::ptr::from_ref(child), &source); }
         if strip_ns(&child.tag) == "defs" {
-            for m in &child.children { name_all(m, true, &mut named); }
+            for m in &child.children {
+                if has_tp { parent_of.insert(std::ptr::from_ref(m), child); }
+                name_all(m, true, &mut named, has_tp.then_some(&mut parent_of));
+            }
             masters.extend(child.children.iter().filter(|m| is_read(m)));
         } else {
-            name_all(child, true, &mut named);
+            name_all(child, true, &mut named, has_tp.then_some(&mut parent_of));
             // A group here becomes a layer, which no live copy can draw. One
             // this app wrote as a layer was never drawn by its copy either, and
             // a paste makes it a group again, so that copy stays live.
@@ -788,7 +815,15 @@ fn open_uses(root: &mut XmlNode) {
             if let Some(it) = child.attrs.get("id").and_then(|id| named.get_mut(id.as_str())) && becomes_layer && std::ptr::eq(it.node, child) { it.held = false; }
         }
     }
-    let mut opening = Opening { named, painted: HashMap::new(), inside: Vec::new(), room: USE_ROOM };
+    let mut opening = Opening {
+        named,
+        painted: HashMap::new(),
+        inside: Vec::new(),
+        room: USE_ROOM,
+        source_root: &source,
+        root_above,
+        parent_of,
+    };
     // A master every use of which is opened is no master. The document then
     // holds nothing that was in it, and a master that draws that is none
     // either. (Opening them all is right too, and where it ends.)
@@ -807,13 +842,23 @@ fn open_uses(root: &mut XmlNode) {
     opening.walk(root);
 }
 
+/// Where a path can stand and still be laid out, which is when its own transform counts
+/// for a text along it. Not in a `<title>`, a `<foreignObject>` or what no browser knows.
+const PATH_STANDS_IN: &[&str] =
+    &["path", "g", "a", "switch", "svg", "defs", "symbol", "clipPath", "mask", "pattern", "marker"];
+
 /// Whether a reader makes an element of this one.
 fn is_read(n: &XmlNode) -> bool {
     let t = strip_ns(&n.tag);
     SHAPES.contains(&t) || ["g", "a", "switch", "svg", "use", "text"].contains(&t)
 }
 
-fn name_all<'a>(root: &'a XmlNode, root_held: bool, out: &mut HashMap<&'a str, Named<'a>>) {
+fn name_all<'a>(
+    root: &'a XmlNode,
+    root_held: bool,
+    out: &mut HashMap<&'a str, Named<'a>>,
+    mut parent_of: Option<&mut HashMap<*const XmlNode, &'a XmlNode>>,
+) {
     let mut stack: Vec<(&'a XmlNode, bool)> = vec![(root, root_held)];
     while let Some((node, held)) = stack.pop() {
         let held = held && is_read(node);
@@ -821,6 +866,9 @@ fn name_all<'a>(root: &'a XmlNode, root_held: bool, out: &mut HashMap<&'a str, N
         // Of a switch, one child is drawn.
         let drawn = (strip_ns(&node.tag) == "switch").then(|| first_drawn(&node.children));
         for (i, c) in node.children.iter().enumerate().rev() {
+            if let Some(pm) = parent_of.as_deref_mut() {
+                pm.insert(std::ptr::from_ref(c), node);
+            }
             stack.push((c, held && drawn.is_none_or(|d| d == Some(i))));
         }
     }
@@ -838,12 +886,16 @@ struct Opening<'a> {
     /// The ids being opened, so one that draws itself stops.
     inside: Vec<String>,
     room: usize,
+    source_root: &'a XmlNode,
+    root_above: &'a Above,
+    parent_of: HashMap<*const XmlNode, &'a XmlNode>,
 }
 
 impl<'a> Opening<'a> {
     fn target(&self, node: &XmlNode) -> Option<(&'a XmlNode, bool)> {
         let href = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
-        self.named.get(trim_svg_ws(href).strip_prefix('#')?).map(|n| (n.node, n.held))
+        let tid = super::link_fragment_id(href)?;
+        self.named.get(tid.as_str()).map(|n| (n.node, n.held))
     }
 
     /// The document will not hold `node`, nor what is in it.
@@ -1014,11 +1066,98 @@ impl<'a> Opening<'a> {
         }
     }
 
+    fn settle_path_transform(&self, target: &'a XmlNode) -> Option<String> {
+        if target.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
+            return None;
+        }
+        if !target.attrs.contains_key("transform")
+            && !CSS_TRANSFORM_PENDING_ATTRS.iter().any(|k| target.attrs.contains_key(*k))
+        {
+            return None;
+        }
+        let mut ancestors: Vec<&'a XmlNode> = Vec::new();
+        let mut cur = self.parent_of.get(&std::ptr::from_ref(target)).copied();
+        while let Some(a) = cur {
+            ancestors.push(a);
+            cur = self.parent_of.get(&std::ptr::from_ref(a)).copied();
+        }
+        let mut child = target;
+        for node in std::iter::once(target).chain(ancestors.iter().copied()) {
+            let tag = strip_ns(&node.tag);
+            if !PATH_STANDS_IN.contains(&tag) {
+                return None;
+            }
+            if tag == "switch" && !first_drawn(&node.children).is_some_and(|i| std::ptr::eq(&node.children[i], child)) {
+                return None;
+            }
+            child = node;
+        }
+        ancestors.reverse();
+        let mut here = self.root_above.clone();
+        for anc in ancestors {
+            let is_anc_root = std::ptr::eq(anc, self.source_root);
+            let mut a_clone = XmlNode {
+                tag: anc.tag.clone(),
+                attrs: anc.attrs.clone(),
+                children: Vec::new(),
+                text: String::new(),
+            };
+            open_font(&mut a_clone);
+            take_named(&mut a_clone, &mut here);
+            let next_parent_tf = if is_anc_root {
+                None
+            } else {
+                node_inherited_transform_value(&a_clone, here.font, &here.parent_tf)
+            };
+            if !is_anc_root {
+                match strip_ns(&a_clone.tag) {
+                    "svg" => {
+                        let (_, cw, ch, _) = inner_svg_viewport(
+                            &a_clone.attrs, here.wide, here.tall, here.font,
+                            here.root_font, here.root_vw, here.root_vh,
+                        );
+                        here.wide = cw;
+                        here.tall = ch;
+                    }
+                    "clipPath" if a_clone.attrs.get("clipPathUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") => {
+                        here.wide = 1.0;
+                        here.tall = 1.0;
+                    }
+                    "mask" if a_clone.attrs.get("maskContentUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") => {
+                        here.wide = 1.0;
+                        here.tall = 1.0;
+                    }
+                    _ => {}
+                }
+            }
+            here.parent_tf = next_parent_tf;
+        }
+        let mut p_clone = XmlNode {
+            tag: target.tag.clone(),
+            attrs: target.attrs.clone(),
+            children: Vec::new(),
+            text: String::new(),
+        };
+        open_font(&mut p_clone);
+        take_named(&mut p_clone, &mut here);
+        let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
+        write_named(&mut p_clone, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+        settle_transform(
+            &mut p_clone, here.wide, here.tall, here.font, here.root_font,
+            here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh,
+        );
+        p_clone.attrs.remove("transform")
+    }
+
     /// Text on a path may name the path instead of holding it.
     fn bring_path(&self, node: &mut XmlNode) {
+        node.attrs.remove(TEXTPATH_TRANSFORM_ATTR);
         if node.attrs.contains_key("path") || node.attrs.contains_key("d") { return; }
-        if let Some(d) = self.target(node).and_then(|(path, _)| path.attrs.get("d")) {
+        if let Some((path, _)) = self.target(node) && let Some(d) = path.attrs.get("d") {
             node.attrs.insert("path".into(), d.clone());
+            if let Some(tf) = self.settle_path_transform(path) {
+                node.attrs.insert(TEXTPATH_TRANSFORM_ATTR.into(), tf);
+            }
         }
     }
 
@@ -1292,31 +1431,27 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
             (side("width", 300.0), side("height", 150.0))
         }
     };
-    open_uses(root);
+    let root_above = Above {
+        named: HashMap::new(),
+        wide,
+        tall,
+        font: root_font,
+        root_font,
+        root_vw,
+        root_vh,
+        keep_spaces: false,
+        hidden: false,
+        unit,
+        parent_tf: None,
+        ls: LetterSpacing::Normal,
+    };
+    open_uses_in(root, &root_above);
     if let Some(ctx) = use_css_ctx {
         super::reapply_css_vars_in_opened_uses(root, ctx);
     }
     root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
     settle_gradient_hrefs(root);
-    settle_node(
-        root,
-        &Above {
-            named: HashMap::new(),
-            wide,
-            tall,
-            font: root_font,
-            root_font,
-            root_vw,
-            root_vh,
-            keep_spaces: false,
-            hidden: false,
-            unit,
-            parent_tf: None,
-            ls: LetterSpacing::Normal,
-        },
-        true,
-        0,
-    );
+    settle_node(root, &root_above, true, 0);
 }
 
 pub(super) fn view_box(node: &XmlNode) -> Option<[f64; 4]> {
@@ -2889,14 +3024,7 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             }
             _ => {
                 let Some(norm) = super::normalize_css_presentation_value(p, v, false, false) else { continue };
-                if matches!(p, "fill" | "stroke") {
-                    if norm.to_ascii_lowercase().starts_with("url(") { here.named.insert(p, norm.replace(['"', '\''], "")); }
-                    else { here.named.insert(p, norm); }
-                } else if norm.starts_with("url(") {
-                    here.named.insert(p, norm.replace(['"', '\''], ""));
-                } else {
-                    here.named.insert(p, norm);
-                }
+                here.named.insert(p, norm);
             }
         }
     }
@@ -3131,10 +3259,8 @@ fn paint_uses_current_color(val: &str) -> bool {
     if t.eq_ignore_ascii_case("currentcolor") {
         return true;
     }
-    if t.as_bytes().get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"url(")) {
-        if let Some(close) = t.find(')') {
-            return trim_svg_ws(&t[close + 1..]).eq_ignore_ascii_case("currentcolor");
-        }
+    if let Some((_, _, rest)) = super::split_paint_url(t) {
+        return rest.eq_ignore_ascii_case("currentcolor");
     }
     false
 }
@@ -3144,11 +3270,9 @@ fn resolve_paint_current_color(val: &str, current: &str) -> String {
     if t.eq_ignore_ascii_case("currentcolor") {
         return current.to_string();
     }
-    if t.as_bytes().get(..4).is_some_and(|b| b.eq_ignore_ascii_case(b"url(")) {
-        if let Some(close) = t.find(')') {
-            if trim_svg_ws(&t[close + 1..]).eq_ignore_ascii_case("currentcolor") {
-                return format!("{} {}", &t[..=close], current);
-            }
+    if let Some((head, _, rest)) = super::split_paint_url(t) {
+        if rest.eq_ignore_ascii_case("currentcolor") {
+            return format!("{head} {current}");
         }
     }
     val.to_string()
@@ -3430,6 +3554,7 @@ struct Run {
     bare: bool,
     keep_spaces: bool,
     at: Place,
+    font: f64,
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -3453,9 +3578,8 @@ struct Line {
 /// words are then taken as they are: the flat text of an old file does not say
 /// that its double spaces and its line ends are meant.
 fn is_ours(node: &XmlNode, here: &Above) -> bool {
-    let our_paint = |v: &str| v == "none" || v.starts_with("url(#") || (v.starts_with("rgb") && !v.contains([' ', '%']));
     FOUR.iter().all(|p| node.attrs.contains_key(*p))
-        && ["fill", "stroke"].iter().all(|p| our_paint(&node.attrs[*p]))
+        && paints_as_we_do(node)
         && !node.attrs.contains_key("class")
         && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s))
         && !here.named.contains_key("dominant-baseline")
@@ -3464,19 +3588,33 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
         && our_tspans(node)
 }
 
-/// Whether the tspans say their spacing as this app does (TSPAN.md).
+/// Whether a text or a tspan says its paint in the form our own writer gives
+/// it: no `currentColor`, no word of CSS, no unit.
+fn paints_as_we_do(node: &XmlNode) -> bool {
+    let our_paint = |v: &str| v == "none" || v.starts_with("url(#") || (v.starts_with("rgb") && !v.contains([' ', '%']));
+    let one_of = |p: &str, words: &[&str]| node.attrs.get(p).is_none_or(|v| words.contains(&v.as_str()));
+    ["fill", "stroke"].iter().all(|p| node.attrs.get(*p).is_none_or(|v| our_paint(v)))
+        && ["fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"].iter().all(|p| is_number(node, p, ""))
+        && node.attrs.get("stroke-dasharray").is_none_or(|v| v == "none" || v.split(',').all(|n| super::parse_svg_number_strict(n).is_some()))
+        && one_of("stroke-linecap", &["butt", "round", "square"])
+        && one_of("stroke-linejoin", &["miter", "round", "bevel"])
+}
+
+/// Whether the tspans, a text's own or those along its path, say what they say
+/// as this app does (TSPAN.md): one beside the other and none in another, with
+/// no `style`, and a stroke's properties only beside a stroke.
 fn our_tspans(root: &XmlNode) -> bool {
-    let mut stack: Vec<&XmlNode> = root.children.iter().filter(|c| strip_ns(&c.tag) == "tspan").collect();
-    while let Some(c) = stack.pop() {
-        if !(is_number(c, "letter-spacing", "em")
+    let held = root.children.iter().filter(|t| strip_ns(&t.tag) == "textPath").flat_map(|t| t.children.iter());
+    root.children.iter().chain(held).filter(|c| strip_ns(&c.tag) == "tspan").all(|c| {
+        is_number(c, "letter-spacing", "em")
             && is_number(c, "line-height", "")
-            && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", "")))
-        {
-            return false;
-        }
-        stack.extend(c.children.iter().filter(|k| strip_ns(&k.tag) == "tspan"));
-    }
-    true
+            && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", ""))
+            && paints_as_we_do(c)
+            && !c.attrs.contains_key("style")
+            && !c.attrs.contains_key("class")
+            && (c.attrs.contains_key("stroke") || !STROKE_PROPS.iter().any(|p| c.attrs.contains_key(*p)))
+            && !c.children.iter().any(|k| strip_ns(&k.tag) == "tspan")
+    })
 }
 
 /// Whether a node says nothing for `p`, or a number and then `unit`.
@@ -3663,28 +3801,101 @@ fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
     Some(pitch)
 }
 
+const STROKE_PROPS: &[&str] = &[
+    "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+];
+
+fn stroke_initial(prop: &str) -> Option<&'static str> {
+    match prop {
+        "stroke-width" => Some("1"),
+        "stroke-opacity" => Some("1"),
+        "stroke-linecap" => Some("butt"),
+        "stroke-linejoin" => Some("miter"),
+        "stroke-miterlimit" => Some("4"),
+        "stroke-dasharray" => Some("none"),
+        "stroke-dashoffset" => Some("0"),
+        _ => None,
+    }
+}
+
+fn stroke_key(paint: &HashMap<&'static str, String>) -> Option<[Option<String>; 8]> {
+    let st = paint.get("stroke")?;
+    if super::trim_svg_ws(st).eq_ignore_ascii_case("none") {
+        return None;
+    }
+    Some([
+        paint.get("stroke").cloned(),
+        paint.get("stroke-width").cloned(),
+        paint.get("stroke-opacity").cloned(),
+        paint.get("stroke-linecap").cloned(),
+        paint.get("stroke-linejoin").cloned(),
+        paint.get("stroke-miterlimit").cloned(),
+        paint.get("stroke-dasharray").cloned(),
+        paint.get("stroke-dashoffset").cloned(),
+    ])
+}
+
 /// Write the runs and everything they take from above as this app writes a text.
 fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let mut named = here.named.clone();
     // For foreign files: where every letter wears the same paint, lift it to
-    // the text element; where runs differ in fill, keep each differing run's
-    // fill (and fill-opacity) on its tspan. For our own saved files (`ours`),
+    // the text element; where runs differ in fill or stroke, keep each
+    // differing run's fill/stroke on its tspan. For our own saved files (`ours`),
     // keep the authored text and tspan paints verbatim so round-tripping never
-    // drops or moves a tspan's explicit fill override.
+    // drops or moves a tspan's explicit override.
     if !ours {
-        let mut paints = runs.iter().filter(|r| !trim_svg_ws(&r.text).is_empty()).map(|r| paint_of(&r.named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh));
-        if let Some(first) = paints.next() && paints.all(|p| p == first) {
-            for p in PAINT.iter().copied().chain(["color"]) {
-                match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+        let non_blank: Vec<HashMap<&'static str, String>> = runs
+            .iter()
+            .filter(|r| !trim_svg_ws(&r.text).is_empty())
+            .map(|r| paint_of(&r.named, diagonal, r.font, here.root_font, here.root_vw, here.root_vh))
+            .collect();
+        if let Some(first) = non_blank.first() {
+            if non_blank[1..].iter().all(|p| p == first) {
+                for p in PAINT.iter().copied().chain(["color"]) {
+                    match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+                }
+            } else {
+                fn fill_key<'a>(p: &'a HashMap<&'static str, String>) -> (Option<&'a str>, Option<&'a str>) {
+                    let f = p.get("fill").map(String::as_str);
+                    let op = if f.is_some_and(|s| s.eq_ignore_ascii_case("none")) {
+                        None
+                    } else {
+                        p.get("fill-opacity").map(String::as_str)
+                    };
+                    (f, op)
+                }
+                let fk0 = fill_key(first);
+                if non_blank[1..].iter().all(|p| fill_key(p) == fk0) {
+                    for p in ["fill", "fill-opacity", "fill-rule"] {
+                        match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
+                    }
+                }
+                let sk0 = stroke_key(first);
+                if non_blank[1..].iter().all(|p| stroke_key(p) == sk0) {
+                    if sk0.is_none() {
+                        for p in STROKE_PROPS {
+                            named.remove(*p);
+                        }
+                        if here.named.contains_key("stroke") {
+                            named.insert("stroke", "none".into());
+                        }
+                    } else {
+                        for p in STROKE_PROPS {
+                            match first.get(*p) { Some(v) => named.insert(*p, v.clone()), None => named.remove(*p) };
+                        }
+                    }
+                }
             }
         }
     }
     named.entry("fill").or_insert_with(|| BLACK.into());
     if !ours {
         let text_paint = paint_of(&named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+        let text_sk = stroke_key(&text_paint);
         for r in &mut runs {
-            let rp = paint_of(&r.named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+            let rp = paint_of(&r.named, diagonal, r.font, here.root_font, here.root_vw, here.root_vh);
             let same_fill = rp.get("fill") == text_paint.get("fill")
                 && rp.get("fill-opacity") == text_paint.get("fill-opacity");
             if same_fill {
@@ -3700,6 +3911,31 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                     }
                     _ => {
                         r.attrs.remove("fill-opacity");
+                    }
+                }
+                r.bare = false;
+            }
+            let r_sk = stroke_key(&rp);
+            if r_sk == text_sk {
+                for p in STROKE_PROPS {
+                    r.attrs.remove(*p);
+                }
+            } else if r_sk.is_none() {
+                for p in STROKE_PROPS {
+                    r.attrs.remove(*p);
+                }
+                r.attrs.insert("stroke".into(), "none".into());
+                r.bare = false;
+            } else {
+                for p in STROKE_PROPS {
+                    if let Some(v) = rp.get(*p) {
+                        r.attrs.insert((*p).into(), v.clone());
+                    } else if text_paint.contains_key(*p)
+                        && let Some(init) = stroke_initial(*p)
+                    {
+                        r.attrs.insert((*p).into(), init.into());
+                    } else {
+                        r.attrs.remove(*p);
                     }
                 }
                 r.bare = false;
@@ -3797,6 +4033,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                         bare: top.outer.is_none(),
                         keep_spaces: top.here.keep_spaces,
                         at: if letters { std::mem::take(next) } else { Place::default() },
+                        font: top.here.font,
                     });
                 }
                 "tspan" | "a" => {
@@ -3870,6 +4107,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                     bare: false,
                     keep_spaces: done.here.keep_spaces,
                     at: Place::default(),
+                    font: done.here.font,
                 });
             }
         }

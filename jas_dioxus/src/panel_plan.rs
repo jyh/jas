@@ -202,9 +202,8 @@ fn events_of(node: &Value) -> Vec<Value> {
         }
     };
     for b in node.get("behavior").and_then(Value::as_array).into_iter().flatten() {
-        if let Some(ev) = b.get("event").and_then(Value::as_str) {
-            add(ev);
-        }
+        let ev = b.get("event").and_then(Value::as_str).unwrap_or("click");
+        add(ev);
     }
     if node.get("action").and_then(Value::as_str).is_some() {
         add("click");
@@ -3471,5 +3470,13 @@ mod dock_layout_tests {
     #[test]
     fn a_dock_with_no_groups_is_refused() {
         assert!(dock_layout(&bundle(json!([])), "L").is_none());
+    }
+
+    #[test]
+    fn events_of_defaults_omitted_event_to_click() {
+        let node = json!({"behavior": [{"do": [{"dispatch": "select"}]}]});
+        assert_eq!(super::events_of(&node), vec![json!("click")]);
+        let both = json!({"behavior": [{"do": []}, {"event": "click", "do": []}, {"event": "double_click", "do": []}]});
+        assert_eq!(super::events_of(&both), vec![json!("click"), json!("double_click")]);
     }
 }

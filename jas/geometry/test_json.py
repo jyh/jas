@@ -408,6 +408,14 @@ def _tspan_fill_json(fill) -> str:
     return _fill_json(fill)
 
 
+def _tspan_stroke_json(stroke) -> str:
+    if stroke is None:
+        return "null"
+    if stroke == "none":
+        return '"none"'
+    return _stroke_json(stroke)
+
+
 def _tspan_json(t) -> str:
     """Emit a full Tspan as a canonical JSON object. Override fields
     that are ``None`` serialize as ``null``. ``text_decoration`` is
@@ -422,6 +430,8 @@ def _tspan_json(t) -> str:
     # byte-identical. Mirrors Rust `test_json.rs`.
     if t.fill is not None:
         o.raw("fill", _tspan_fill_json(t.fill))
+    if t.stroke is not None:
+        o.raw("stroke", _tspan_stroke_json(t.stroke))
     o._entries.append(("font_family", _null_or_str(t.font_family)))
     o._entries.append(("font_size", _null_or_num(t.font_size)))
     o._entries.append(("font_style", _null_or_str(t.font_style)))
@@ -1310,6 +1320,16 @@ def _parse_tspan_fill(v):
     return None
 
 
+def _parse_tspan_stroke(v):
+    if v is None:
+        return None
+    if v == "none":
+        return "none"
+    if isinstance(v, dict):
+        return _parse_stroke(v)
+    return None
+
+
 def _parse_tspan(d: dict):
     """Parse a single tspan dict from canonical JSON. Every override
     field is optional; missing / null values stay as None so the
@@ -1332,6 +1352,7 @@ def _parse_tspan(d: dict):
         baseline_shift=d.get("baseline_shift"),
         dx=d.get("dx"),
         fill=_parse_tspan_fill(d.get("fill")),
+        stroke=_parse_tspan_stroke(d.get("stroke")),
         font_family=d.get("font_family"),
         font_size=d.get("font_size"),
         font_style=d.get("font_style"),

@@ -157,7 +157,15 @@ struct PanelWidgetEvents {
             store.setActivePanel(pid)
             Self.seedTwoWayGlobals(panel: panel, panelId: pid, store: store)
             Self.seedLayoutHeldPanelState(scope: scope, panelId: pid, store: store)
+            // Row 766: a dash edit writes the whole pattern, and the Dashed
+            // box the opposite of what it shows, so both start from the dash
+            // fields as shown. A write of one makes them the panel's own
+            // (``StrokePanelDashes/becomeOwn(_:edited:)``).
+            if pid == "stroke_panel_content" {
+                store.lendPanel(pid, StrokePanelDashes(store).shown(model.document).fields)
+            }
         }
+        defer { if let pid = panelId { store.returnLent(pid) } }
         let dialogBefore = store.getDialogId()
         // Row 277: a behavior's `dialog.*` writes land in the store, and the
         // dialog VIEW re-syncs only on `onDialogWrite`, which `writeBind` fires

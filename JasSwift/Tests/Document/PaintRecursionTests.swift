@@ -701,4 +701,60 @@ struct ExtendSeamInvariantTests {
         #expect(m.document.selection.map(\.path) == [[0, 0], [0, 1]],
                 "got \(m.document.selection.map(\.path))")
     }
+
+    @Test func tspanStrokeSummaryAndEdits() {
+        let red = Color(r: 1, g: 0, b: 0, a: 1)
+        let blue = Color(r: 0, g: 0, b: 1, a: 1)
+        let green = Color(r: 0, g: 1, b: 0, a: 1)
+        let sRed4Round = Stroke(color: red, width: 4.0, linecap: .round, linejoin: .bevel)
+        let sBlue4Butt = Stroke(color: blue, width: 4.0, linecap: .butt, linejoin: .bevel)
+
+        func makeModel(_ parent: Stroke?, _ tspans: [Tspan]) -> Model {
+            let txt = Text(x: 10, y: 20, tspans: tspans,
+                           fill: Fill(color: .black), stroke: parent)
+            let doc = Document(layers: [Layer(children: [.text(txt)])],
+                               selection: [ElementSelection.all([0, 0])])
+            return Model(document: doc)
+        }
+
+        let m1 = makeModel(sRed4Round, [
+            Tspan(id: 0, content: "A"),
+            Tspan(id: 1, content: "B", stroke: .paint(sBlue4Butt)),
+        ])
+        #expect(selectionStrokeSummary(m1.document) == .mixed)
+        let ps = selectionStrokePanelSummary(m1.document)
+        #expect(ps.hasAnyStroke)
+        #expect(ps.width == 4.0)
+        #expect(ps.linecap == nil)
+        #expect(ps.linejoin == .bevel)
+        let live = strokePanelLiveOverrides(model: m1)
+        #expect(live["weight"] as? Double == 4.0)
+        #expect(live["cap"] as? String == "")
+        #expect(live["join"] as? String == "bevel")
+
+        let m2 = makeModel(Stroke(color: red, width: 2.0), [
+            Tspan(id: 0, content: "A"),
+            Tspan(id: 1, content: "B", stroke: .paint(Stroke(color: blue, width: 2.0))),
+            Tspan(id: 2, content: "C", stroke: .noStroke),
+            Tspan(id: 3, content: "D", stroke: .paint(Stroke(color: blue, width: 6.0))),
+        ])
+        let ctrl2 = Controller(model: m2)
+        ctrl2.mapSelectionStrokeColor { s in ColorPanel.recolorStroke(s, green) }
+        if case .text(let t2) = m2.document.layers[0].children[0] {
+            #expect(t2.stroke == Stroke(color: green, width: 2.0))
+            #expect(t2.tspans.count == 2)
+            #expect(t2.tspans[0].content == "ABC" && t2.tspans[0].stroke == nil)
+            #expect(t2.tspans[1].content == "D" && t2.tspans[1].stroke == .paint(Stroke(color: green, width: 6.0)))
+        } else {
+            Issue.record("expected Text")
+        }
+
+        ctrl2.setSelectionStroke(nil)
+        if case .text(let t2None) = m2.document.layers[0].children[0] {
+            #expect(t2None.stroke == nil)
+            #expect(t2None.tspans.count == 1 && t2None.tspans[0].content == "ABCD" && t2None.tspans[0].stroke == nil)
+        } else {
+            Issue.record("expected Text")
+        }
+    }
 }

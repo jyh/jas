@@ -339,8 +339,10 @@ private func buildPanelFitContext(_ ws: WorkspaceData, _ panel: String) -> [Stri
             let k = CGFloat(picture.pixelsWide) / dockWidth
             for leaf in plan.leaves where leaf.node["type"] as? String == "text" {
                 let words = leaf.node["content"] as? String ?? ""
-                // A word with a tail below the line has its light lower down.
-                guard !words.contains("{{"), !words.contains(where: { "gjpqy,;()Q".contains($0) }) else { continue }
+                // A word with a tail below the line has its light lower down, and
+                // the sign of a degree stands above it (2 points here, 1.5 on
+                // GitHub's Mac).
+                guard !words.contains("{{"), !words.contains(where: { "gjpqy,;()Q°".contains($0) }) else { continue }
                 let rows = (Int(CGFloat(leaf.y) * k)..<Int(CGFloat(leaf.y + leaf.h) * k)).filter { y in
                     (Int(CGFloat(leaf.x) * k)..<Int(CGFloat(leaf.x + leaf.w) * k)).contains {
                         (picture.colorAt(x: $0, y: y)?.brightnessComponent ?? 0) > 0.6

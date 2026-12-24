@@ -3231,13 +3231,49 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 321)
+    #expect(cases.count >= 359)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 768: shared URL fragment decoding edge cases + unread-parts traversal.
+@Test func linkFragmentIdEdgeCases() {
+    #expect(linkFragmentId("") == nil)
+    #expect(linkFragmentId("#") == nil)
+    #expect(linkFragmentId("g") == nil)
+    #expect(linkFragmentId("#g") == "g")
+    #expect(linkFragmentId("  #g  ") == "g")
+    #expect(linkFragmentId("##h") == "#h")
+    #expect(linkFragmentId("#a%20b") == "a b")
+    #expect(linkFragmentId("#a%2520b") == "a%20b")
+    #expect(linkFragmentId("#%67") == "g")
+    #expect(linkFragmentId("#%C3%A9") == "é")
+    #expect(linkFragmentId("#%c3%a9") == "é")
+    #expect(linkFragmentId("#é%20a") == "é a")
+    #expect(linkFragmentId("#a%b") == "a%b")
+    #expect(linkFragmentId("#a%") == "a%")
+    #expect(linkFragmentId("#a%2") == "a%2")
+    #expect(linkFragmentId("#a%2z") == "a%2z")
+    #expect(linkFragmentId("#a+b") == "a+b")
+    #expect(linkFragmentId("#g\nh") == "gh")
+    #expect(linkFragmentId("#g\th") == "gh")
+    #expect(linkFragmentId("#g\rh") == "gh")
+    #expect(linkFragmentId("#a%\t20b") == "a b")
+    #expect(linkFragmentId("#g%09h") == "g\th")
+    #expect(linkFragmentId("# g") == " g")
+    #expect(linkFragmentId("#g ") == "g")
+    #expect(linkFragmentId("#g%20") == "g ")
+    #expect(linkFragmentId("#%FF") == "\u{00ff}")
+    #expect(linkFragmentId("#%C3%20") == "\u{00c3} ")
+    // An id that ends in a tab is read back from its own attribute with a space there.
+    #expect(linkTo("a\t") == "#a%20" && linkTo("a\tb") == "#a\tb")
+    #expect(linkFragmentId("#%EF%BB%BFa").map { Array($0.unicodeScalars) } == Array("\u{feff}a".unicodeScalars))
+    let svg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##
+    #expect(svgUnreadParts(svg).contains("pattern"))
 }
 
 /// Row 707, `svg_css/family_names.json`: a name CSS cannot take bare is saved in
@@ -3339,13 +3375,45 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 81)
+    #expect(cases.count >= 97)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
     }
+}
+
+/// Row 742 v2: deep CSS nesting (`g{` x25, `& &{` x25, `&,&{` x18) and
+/// 2,000 cascade layers over 300 rects must stay bounded without exponential blowup.
+/// Runs `@MainActor`: nests 100 `<g>` groups.
+@Test @MainActor func cssNestingAndLayersCostBounded() {
+    let t0 = Date()
+    let deepG = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>"
+        + String(repeating: "g{", count: 25) + "rect{fill:#ff0000}" + String(repeating: "}", count: 25)
+        + "</style>" + String(repeating: "<g>", count: 100) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 100)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(deepG)).contains("\"r\":1.0"))
+
+    let ampDesc = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[g{"
+        + String(repeating: "& &{", count: 25) + "rect{fill:#ff0000}" + String(repeating: "}", count: 26)
+        + "]]></style>" + String(repeating: "<g>", count: 40) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 40)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(ampDesc)).contains("\"r\":1.0"))
+
+    let ampList = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[g{"
+        + String(repeating: "&,&{", count: 18) + "rect{fill:#ff0000}" + String(repeating: "}", count: 19)
+        + "]]></style>" + String(repeating: "<g>", count: 3) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 3)
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(ampList)).contains("\"r\":1.0"))
+
+    let layersCss = (0..<2000).map { "@layer a\($0){rect{fill:#ff0000}}" }.joined()
+    let manyLayers = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(layersCss)</style>"
+        + String(repeating: "<rect width=\"1\" height=\"1\"/>", count: 300) + "</svg>"
+    #expect(documentToTestJson(svgToDocument(manyLayers)).contains("\"r\":1.0"))
+
+    let elapsed = Date().timeIntervalSince(t0)
+    #expect(elapsed < 10.0, "CSS nesting/layers stress took \(elapsed)s (limit 10.0s)")
 }
 
 /// Row 741: long combinator chains and repeated `~` / descendant selectors
@@ -3784,4 +3852,51 @@ private func visName(_ v: Visibility) -> String {
     #expect(saved1.contains("fill=\"rgb(255,0,0)\" fill-opacity=\"0.5\""))
     #expect(saved1.contains("<tspan fill=\"rgb(0,204,0)\" fill-opacity=\"1\">"))
     #expect(saved1 == saved2)
+}
+
+@Test func tspanStrokeThreeStateRoundTripAndMerge() throws {
+    let red = Stroke(color: Color(r: 1, g: 0, b: 0, a: 1), width: 6.0,
+                     linecap: .round, linejoin: .bevel, miterLimit: 6.0,
+                     dashPattern: [6.0, 3.0], dashOffset: 3.0, opacity: 0.5)
+    let blue = Stroke(color: Color(r: 0, g: 0, b: 1, a: 1), width: 3.0)
+    let parent = Stroke(color: Color(r: 0, g: 0, b: 0, a: 1), width: 3.0)
+    let a = Tspan(id: 0, content: "a", stroke: nil)
+    let b = Tspan(id: 1, content: "b", stroke: .noStroke)
+    let c = Tspan(id: 2, content: "c", stroke: .paint(red))
+    let d = Tspan(id: 3, content: "d", stroke: .paint(blue))
+    let e = Tspan(id: 4, content: "e", stroke: .paint(blue))
+    #expect(a.effectiveStroke(parent) == parent)
+    #expect(b.effectiveStroke(parent) == nil)
+    #expect(c.effectiveStroke(parent) == red)
+    #expect(!b.hasNoOverrides)
+    #expect(!c.hasNoOverrides)
+    let merged = mergeTspans([a, b, c, d, e])
+    #expect(merged.count == 4)
+    #expect(merged[1].stroke == .noStroke)
+    #expect(merged[3].content == "de" && merged[3].stroke == .paint(blue))
+
+    let clip = tspansToJsonClipboard([a, b, c])
+    let clipBack = tspansFromJsonClipboard(clip)
+    #expect(clipBack?.map(\.stroke) == [nil, .noStroke, .paint(red)])
+
+    let txt = Text(x: 10, y: 20, tspans: [a, b, c],
+                   fill: Fill(color: .black), stroke: parent)
+    let doc = Document(layers: [Layer(children: [.text(txt)])])
+    let svgBack = svgToDocument(documentToSvg(doc))
+    guard case .text(let st) = svgBack.layers[0].children[0] else {
+        Issue.record("expected Text after SVG round-trip"); return
+    }
+    #expect(st.tspans.map(\.stroke) == [nil, .noStroke, .paint(red)])
+
+    let jsonBack = testJsonToDocument(documentToTestJson(doc))
+    guard case .text(let jt) = jsonBack.layers[0].children[0] else {
+        Issue.record("expected Text after JSON round-trip"); return
+    }
+    #expect(jt.tspans.map(\.stroke) == [nil, .noStroke, .paint(red)])
+
+    let binBack = try binaryToDocument(documentToBinary(doc))
+    guard case .text(let bt) = binBack.layers[0].children[0] else {
+        Issue.record("expected Text after binary round-trip"); return
+    }
+    #expect(bt.tspans.map(\.stroke) == [nil, .noStroke, .paint(red)])
 }

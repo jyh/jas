@@ -1277,6 +1277,15 @@ fn draw_element_body(
                 // fill_text has the canvas's own space between them.
                 let line_glyphs = &layout.glyphs[line.glyph_start..line.glyph_end];
                 let glues_stretched = crate::algorithms::text_runs::stretched(line_glyphs, line, &chars, &widths);
+                // An underline stands under its letters, a strike-through over them
+                // (TSPAN.md, Painting).
+                let line_worn = |underline: bool, strike: bool| if underline || strike {
+                    draw_text_decorations(
+                        ctx, line_x, baseline, natural(s), effective_fs,
+                        underline, strike, e.fill.as_ref(), e.stroke.as_ref(), base_alpha,
+                    );
+                };
+                line_worn(has_underline, false);
                 if rotate_rad == 0.0 && !glues_stretched {
                     // Fast path: single fill/stroke per line. The CSS
                     // letterSpacing property set earlier handles the
@@ -1336,13 +1345,7 @@ fn draw_element_body(
                         paint_text(ctx, letter, 0.0, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
                     }
                 }
-                if has_underline || has_strike {
-                    let w = natural(s);
-                    draw_text_decorations(
-                        ctx, line_x, baseline, w, effective_fs,
-                        has_underline, has_strike, e.fill.as_ref(),
-                    );
-                }
+                line_worn(false, has_strike);
             }
             // Phase 6: list markers. Walk the segments and draw each
             // active list paragraph's marker glyph at x = element.x +
@@ -1376,17 +1379,29 @@ fn draw_element_body(
             // (TYPE_TOOL.md), the Type on a Path tool shows it.
             let css = |f: &crate::algorithms::text_runs::RunFace| crate::tools::text_measure::font_string(f.style, f.weight, f.size, f.family);
             let canvas = |f: &crate::algorithms::text_runs::RunFace| Some(crate::tools::text_measure::make_measurer(&css(f), f.size));
-            let fill_op = apply_fill(ctx, e.fill.as_ref());
-            ctx.set_global_alpha(base_alpha * fill_op);
             for l in crate::algorithms::text_runs::along_path(e, &canvas).unwrap_or_default() {
+                let ts = &e.tspans[l.tspan];
+                let (eff_fill, eff_stroke) = (ts.effective_fill(&e.fill), ts.effective_stroke(&e.stroke));
+                let (deco_fill, deco_stroke) = if ts.text_decoration.is_some() {
+                    (eff_fill.as_ref(), eff_stroke.as_ref())
+                } else {
+                    (e.fill.as_ref(), e.stroke.as_ref())
+                };
                 let _ctx_guard = CtxSaveGuard::new(ctx);
                 ctx.translate(l.x, l.y).ok();
                 ctx.rotate(l.angle).ok();
                 ctx.set_font(&css(&l.face));
                 let x = -l.width / 2.0;
-                paint_text(ctx, &l.text, x, 0.0, e.fill.as_ref(), e.stroke.as_ref(), base_alpha);
-                for (below, thick) in l.lines {
-                    draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, e.fill.as_ref());
+                for &(below, thick) in &l.lines {
+                    if below > 0.0 {
+                        draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, deco_fill, deco_stroke, base_alpha);
+                    }
+                }
+                paint_text(ctx, &l.text, x, 0.0, eff_fill.as_ref(), eff_stroke.as_ref(), base_alpha);
+                for &(below, thick) in &l.lines {
+                    if below < 0.0 {
+                        draw_text_line(ctx, x, x + l.width + l.spacing, below, thick, deco_fill, deco_stroke, base_alpha);
+                    }
                 }
             }
         }
@@ -1487,10 +1502,28 @@ fn draw_laid_out_runs(
         let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"),
             &js_sys::JsString::from(format!("{}px", plan.letter_spacing).as_str()));
     }
+    let draw_deco = |ctx: &CanvasRenderingContext2d, d: &crate::algorithms::text_runs::Decoration| {
+        if d.fill.is_none() && d.stroke.is_none() { return; }
+        if d.rotate != 0.0 {
+            let _g = CtxSaveGuard::new(ctx);
+            ctx.translate(e.x + d.x0, e.y + d.origin_y).ok();
+            ctx.rotate(d.rotate.to_radians()).ok();
+            draw_text_line(ctx, 0.0, d.x1 - d.x0, d.y - d.origin_y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), base_alpha);
+        } else {
+            draw_text_line(ctx, e.x + d.x0, e.x + d.x1, e.y + d.y, d.thickness, d.fill.as_ref(), d.stroke.as_ref(), base_alpha);
+        }
+    };
+    // Row 754 (TSPAN.md): underlines before letters; strike-throughs after.
+    for d in &plan.decorations {
+        if d.kind == crate::algorithms::text_runs::DecorationKind::Underline {
+            draw_deco(ctx, d);
+        }
+    }
     for line in &plan.lines {
         for r in &line.runs {
             let eff_fill = e.tspans[r.tspan].effective_fill(&e.fill);
-            if eff_fill.is_none() && e.stroke.is_none() { continue; }
+            let eff_stroke = e.tspans[r.tspan].effective_stroke(&e.stroke);
+            if eff_fill.is_none() && eff_stroke.is_none() { continue; }
             // The plan resolves the run's size (a baseline shift scales it).
             let face = crate::algorithms::text_runs::tspan_face(e, &e.tspans[r.tspan]);
             ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: r.size, ..face }));
@@ -1500,10 +1533,10 @@ fn draw_laid_out_runs(
                 ctx.save();
                 ctx.translate(x, y).ok();
                 ctx.rotate(r.rotate.to_radians()).ok();
-                paint_text(ctx, &r.text, 0.0, 0.0, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
+                paint_text(ctx, &r.text, 0.0, 0.0, eff_fill.as_ref(), eff_stroke.as_ref(), base_alpha);
                 ctx.restore();
             } else {
-                paint_text(ctx, &r.text, x, y, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
+                paint_text(ctx, &r.text, x, y, eff_fill.as_ref(), eff_stroke.as_ref(), base_alpha);
             }
         }
     }
@@ -1511,26 +1544,9 @@ fn draw_laid_out_runs(
         let _ = js_sys::Reflect::set(ctx, &js_sys::JsString::from("letterSpacing"), &js_sys::JsString::from("0px"));
     }
     for d in &plan.decorations {
-        let Some(f) = d.fill.as_ref() else { continue };
-        let deco_op = apply_fill(ctx, Some(f));
-        ctx.set_global_alpha(base_alpha * deco_op);
-        ctx.set_stroke_style_str(&css_color(&f.color));
-        ctx.set_line_width(d.thickness);
-        ctx.begin_path();
-        if d.rotate != 0.0 {
-            // A turned glyph's piece, in its run's frame.
-            ctx.save();
-            ctx.translate(e.x + d.x0, e.y + d.origin_y).ok();
-            ctx.rotate(d.rotate.to_radians()).ok();
-            ctx.move_to(0.0, d.y - d.origin_y);
-            ctx.line_to(d.x1 - d.x0, d.y - d.origin_y);
-            ctx.stroke();
-            ctx.restore();
-            continue;
+        if d.kind == crate::algorithms::text_runs::DecorationKind::LineThrough {
+            draw_deco(ctx, d);
         }
-        ctx.move_to(e.x + d.x0, e.y + d.y);
-        ctx.line_to(e.x + d.x1, e.y + d.y);
-        ctx.stroke();
     }
     for m in &plan.markers {
         ctx.set_font(&css(&crate::algorithms::text_runs::RunFace { size: m.size, ..crate::algorithms::text_runs::element_face(e) }));
@@ -1593,6 +1609,12 @@ fn draw_segmented_text(
         // frame. Dropped explicitly below, at the site of the paired manual
         // restore() (see CtxSaveGuard).
         let eff_fill = t.effective_fill(&e.fill);
+        let eff_stroke = t.effective_stroke(&e.stroke);
+        let w = crate::tools::text_measure::make_measurer(&font, eff_size)(&t.content);
+        let deco_fill = if t.text_decoration.is_some() { eff_fill.as_ref() } else { e.fill.as_ref() };
+        let deco_stroke = if t.text_decoration.is_some() { eff_stroke.as_ref() } else { e.stroke.as_ref() };
+        let worn = crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size);
+        let (x, y) = if has_rotate || has_transform { (0.0, 0.0) } else { (cx, tspan_baseline) };
         let tspan_guard = if has_rotate || has_transform {
             let guard = CtxSaveGuard::new(ctx);
             ctx.translate(cx, tspan_baseline).ok();
@@ -1602,22 +1624,19 @@ fn draw_segmented_text(
             if has_rotate {
                 ctx.rotate(rotate_rad).ok();
             }
-            paint_text(ctx, &t.content, 0.0, 0.0, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
             Some(guard)
         } else {
-            paint_text(ctx, &t.content, cx, tspan_baseline, eff_fill.as_ref(), e.stroke.as_ref(), base_alpha);
             None
         };
-
-        let w = crate::tools::text_measure::make_measurer(&font, eff_size)(&t.content);
-        // In the tspan's own frame, so that a line turns with its letters.
-        let (x, y) = if has_rotate || has_transform { (0.0, 0.0) } else { (cx, tspan_baseline) };
-        let deco_fill = if t.text_decoration.is_some() { eff_fill.as_ref() } else { e.fill.as_ref() };
-        if let Some(df) = deco_fill {
-            let deco_fill_op = apply_fill(ctx, Some(df));
-            ctx.set_global_alpha(base_alpha * deco_fill_op);
-            for (below, thick) in crate::algorithms::text_runs::lines_worn(&e.text_decoration, t, eff_size) {
-                draw_text_line(ctx, x, x + w, y + below, thick, Some(df));
+        for &(below, thick) in &worn {
+            if below > 0.0 {
+                draw_text_line(ctx, x, x + w, y + below, thick, deco_fill, deco_stroke, base_alpha);
+            }
+        }
+        paint_text(ctx, &t.content, x, y, eff_fill.as_ref(), eff_stroke.as_ref(), base_alpha);
+        for &(below, thick) in &worn {
+            if below < 0.0 {
+                draw_text_line(ctx, x, x + w, y + below, thick, deco_fill, deco_stroke, base_alpha);
             }
         }
         // Pop the tspan frame here rather than at the loop-body end, so the
@@ -1636,21 +1655,68 @@ fn draw_text_decorations(
     underline: bool,
     strike: bool,
     fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
+    base_alpha: f64,
 ) {
     let thick = (font_size * 0.07).max(1.0);
     for (worn, below) in [(underline, 0.12), (strike, -0.3)] {
-        if worn { draw_text_line(ctx, x, x + width, baseline_y + font_size * below, thick, fill); }
+        if worn { draw_text_line(ctx, x, x + width, baseline_y + font_size * below, thick, fill, stroke, base_alpha); }
     }
 }
 
-/// A line under or through letters, in their colour.
-fn draw_text_line(ctx: &CanvasRenderingContext2d, x0: f64, x1: f64, y: f64, thick: f64, fill: Option<&Fill>) {
-    ctx.set_stroke_style_str(&fill.map_or_else(|| "currentColor".to_string(), |f| css_color(&f.color)));
-    ctx.set_line_width(thick);
-    ctx.begin_path();
-    ctx.move_to(x0, y);
-    ctx.line_to(x1, y);
-    ctx.stroke();
+/// A line under or through letters, filled and stroked per TSPAN.md (row 754).
+fn draw_text_line(
+    ctx: &CanvasRenderingContext2d,
+    x0: f64,
+    x1: f64,
+    y: f64,
+    thick: f64,
+    fill: Option<&Fill>,
+    stroke: Option<&Stroke>,
+    base_alpha: f64,
+) {
+    if let Some(s) = stroke {
+        let half = thick / 2.0;
+        let w = x1 - x0;
+        if let Some(f) = fill {
+            ctx.set_fill_style_str(&css_color(&f.color));
+            ctx.set_global_alpha(base_alpha * f.opacity);
+            ctx.fill_rect(x0, y - half, w, thick);
+        }
+        let _guard = CtxSaveGuard::new(ctx);
+        ctx.set_stroke_style_str(&css_color(&s.color));
+        ctx.set_line_width(s.width);
+        ctx.set_line_cap(match s.linecap {
+            LineCap::Butt => "butt",
+            LineCap::Round => "round",
+            LineCap::Square => "square",
+        });
+        ctx.set_line_join(match s.linejoin {
+            LineJoin::Miter => "miter",
+            LineJoin::Round => "round",
+            LineJoin::Bevel => "bevel",
+        });
+        ctx.set_miter_limit(s.miter_limit);
+        let arr = js_sys::Array::new();
+        if !s.dash_align_anchors {
+            for d in s.dash_array() {
+                arr.push(&wasm_bindgen::JsValue::from_f64(*d));
+            }
+        }
+        let _ = ctx.set_line_dash(&arr);
+        ctx.set_line_dash_offset(if s.dash_align_anchors || s.dash_array().is_empty() { 0.0 } else { s.dash_offset });
+        ctx.set_global_alpha(base_alpha * s.opacity);
+        ctx.stroke_rect(x0, y - half, w, thick);
+    } else if let Some(f) = fill {
+        let _guard = CtxSaveGuard::new(ctx);
+        ctx.set_global_alpha(base_alpha * f.opacity);
+        ctx.set_stroke_style_str(&css_color(&f.color));
+        ctx.set_line_width(thick);
+        ctx.begin_path();
+        ctx.move_to(x0, y);
+        ctx.line_to(x1, y);
+        ctx.stroke();
+    }
 }
 
 /// the element's path in the selection color.

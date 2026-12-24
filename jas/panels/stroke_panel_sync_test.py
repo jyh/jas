@@ -12,7 +12,10 @@ from workspace_interpreter.effects import sync_stroke_panel_from_selection
 from workspace_interpreter.state_store import StateStore
 from document.document import Document, ElementSelection
 from document.model import Model
-from geometry.element import Rect, Stroke, RgbColor, Layer, LineCap, LineJoin
+from geometry.element import (
+    Layer, LineCap, LineJoin, Rect, RgbColor, Stroke, StrokeAlign, Text,
+)
+from geometry.tspan import Tspan
 
 
 class StrokePanelSyncTest(absltest.TestCase):
@@ -77,6 +80,37 @@ class StrokePanelSyncTest(absltest.TestCase):
         sync_stroke_panel_from_selection(store, m)
         self.assertEqual(store.get_panel("stroke_panel_content", "cap"), "round")
         self.assertEqual(store.get_panel("stroke_panel_content", "join"), "bevel")
+
+    def test_fields_emptied_by_a_text_of_two_strokes_come_back(self):
+        # A text whose ranges differ empties the fields they differ in
+        # (TSPAN.md, Row 754). The next selection must not keep them empty:
+        # the ports build the panel anew each time, this store lasts. A rect
+        # shows its own stroke's (row 766), and nothing selected the panel's.
+        store = StateStore({"stroke_miter_limit": 7.0, "stroke_align": "outside",
+                            "stroke_dashed": True})
+        bound = {"miter_limit": 7.0, "align_stroke": "outside", "dashed": True}
+        store.init_panel("stroke_panel_content", {"weight": 1.0, **bound})
+        own = Stroke(color=RgbColor(0, 0, 1), width=2.0)
+        text = Text(x=0, y=0, content="", font_size=12.0, tspans=(
+            Tspan(id=0, content="A"), Tspan(id=1, content="B", stroke=own)),
+            stroke=Stroke(color=RgbColor(1, 0, 0), width=6.0, miter_limit=4.0,
+                          align=StrokeAlign.INSIDE, dash_pattern=(3.0, 1.0)))
+        rect = Rect(x=0, y=0, width=10, height=10,
+                    stroke=Stroke(color=RgbColor(0, 0, 0), width=3.0))
+        layer = Layer(children=(text, rect), name="L0")
+
+        def show(*paths):
+            sync_stroke_panel_from_selection(store, Model(document=Document(
+                layers=(layer,),
+                selection=frozenset(ElementSelection.all(p) for p in paths))))
+            return {k: store.get_panel("stroke_panel_content", k) for k in bound}
+
+        empty = {"miter_limit": None, "align_stroke": "", "dashed": None}
+        self.assertEqual(show((0, 0)), empty)
+        self.assertEqual(show((0, 1)), {"miter_limit": 10.0, "align_stroke": "center",
+                                        "dashed": False})
+        self.assertEqual(show((0, 0)), empty)
+        self.assertEqual(show(), bound)
 
 
 if __name__ == "__main__":

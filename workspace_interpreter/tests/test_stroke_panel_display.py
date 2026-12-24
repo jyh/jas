@@ -1,0 +1,204 @@
+"""The Stroke panel shows the selected element's miter limit, alignment and
+dash family, and an edit of one dash field keeps the others as shown. The
+cases are shared: ``test_fixtures/stroke_apply/panel_display.json``."""
+
+import dataclasses
+import json
+import os
+import sys
+
+import pytest
+
+_ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+sys.path.insert(0, os.path.join(_ROOT, "jas"))
+
+from document.document import Document, ElementSelection, Selection  # noqa: E402
+from document.model import Model  # noqa: E402
+from geometry.element import (  # noqa: E402
+    Group,
+    Color, Layer, Rect, Stroke, StrokeAlign, Text,
+)
+from geometry.tspan import Tspan  # noqa: E402
+
+from workspace_interpreter.effects import (  # noqa: E402
+    apply_stroke_panel_to_selection,
+    sync_stroke_panel_from_selection,
+)
+from workspace_interpreter.state_store import StateStore  # noqa: E402
+
+PANEL = "stroke_panel_content"
+GLOBAL = {"align_stroke": "stroke_align"}
+LENGTHS = ("dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3")
+
+with open(os.path.join(_ROOT, "test_fixtures", "stroke_apply", "panel_display.json"),
+          encoding="utf-8") as f:
+    CORPUS = json.load(f)
+
+
+#: Selected before each mixed selection, and what a text wears that none of its
+#: letters does: nothing of it may be shown.
+BEFORE = {"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
+          "dash_align_anchors": True}
+
+
+def _stroke(spec):
+    known = {"miter_limit", "align", "dash", "dash_align_anchors"}
+    assert set(spec) <= known, spec
+    return Stroke(
+        color=Color.from_hex("#ff0000"), width=2.0,
+        miter_limit=spec.get("miter_limit", 10.0),
+        align=StrokeAlign(spec.get("align", "center")),
+        dash_pattern=tuple(spec.get("dash", ())),
+        dash_align_anchors=spec.get("dash_align_anchors", False))
+
+
+def _element(spec):
+    """An entry of `strokes`: a rect, a text of a letter a stroke, or a group."""
+    if "group" in spec:
+        return Group(children=tuple(_element(s) for s in spec["group"]))
+    if "text" in spec:
+        spans = tuple(Tspan(id=i, content="A", stroke=_stroke(s))
+                      for i, s in enumerate(spec["text"]))
+        return Text(x=0, y=0, content="A" * len(spans), stroke=_stroke(BEFORE), tspans=spans)
+    return Rect(x=0, y=0, width=9, height=9, stroke=_stroke(spec))
+
+
+def _model(*elements, selected=0):
+    rects = tuple(Rect(x=0, y=0, width=9, height=9, stroke=e) if isinstance(e, Stroke) else e
+                  for e in elements)
+    model = Model()
+    model._document = Document(
+        layers=(Layer(children=rects),),
+        selection=frozenset() if selected is None
+        else frozenset({ElementSelection.all((0, selected))}))
+    return model
+
+
+def _store(own=None):
+    store = StateStore()
+    own = {**CORPUS["own"], **(own or {})}
+    store.init_panel(PANEL, dict(own))
+    for field, value in own.items():
+        store.set(GLOBAL.get(field, "stroke_" + field), value)
+    return store
+
+
+def _shown(store):
+    return {field: store.get_panel(PANEL, field) for field in CORPUS["own"]}
+
+
+def test_the_corpus_is_whole():
+    assert len(CORPUS["cases"]) >= 11 and len(CORPUS["edits"]) >= 6
+    assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 12
+
+
+@pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
+def test_the_panel_shows_the_selections_stroke(case):
+    store = _store()
+    sync_stroke_panel_from_selection(store, _model(_stroke(case["stroke"])))
+    assert _shown(store) == {**CORPUS["own"], **case["shows"]}
+
+
+@pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
+def test_nothing_of_one_element_stays_for_the_next(case):
+    store = _store()
+    strokes = (_stroke(case["stroke"]), _stroke({}))
+    sync_stroke_panel_from_selection(store, _model(*strokes))
+    sync_stroke_panel_from_selection(store, _model(*strokes, selected=1))
+    assert _shown(store) == CORPUS["own"]
+    sync_stroke_panel_from_selection(store, _model(*strokes))
+    sync_stroke_panel_from_selection(store, _model(*strokes, selected=None))
+    assert _shown(store) == CORPUS["own"]
+
+
+@pytest.mark.parametrize("edit", CORPUS["edits"], ids=lambda c: c["name"])
+def test_an_edit_of_one_dash_field_keeps_the_others(edit):
+    from document.controller import Controller
+
+    store, model = _store(), _model(_stroke(edit["stroke"]))
+    sync_stroke_panel_from_selection(store, model)
+    field, value = edit["commit"]
+    store.set_panel(PANEL, field, value)
+    apply_stroke_panel_to_selection(store, Controller(model), field)
+    got = model.document.get_element((0, 0)).stroke
+    assert list(got.dash_pattern) == edit["dash"]
+    assert got.dash_align_anchors is edit["dash_align_anchors"]
+
+
+@pytest.mark.parametrize("case", CORPUS["typed"], ids=lambda c: c["name"])
+@pytest.mark.parametrize("wired", [False, True], ids=["called", "subscribed"])
+def test_edits_one_after_another(case, wired):
+    """Each commit is the two-way write of a widget: the panel's field, then
+    its global. The apply is called once, or runs by its subscription."""
+    from document.controller import Controller
+    from workspace_interpreter.effects import subscribe_stroke_panel
+
+    at, store = 0, _store(case["own"])
+    model = _model(*(_element(s) for s in case["strokes"]))
+    if wired:
+        subscribe_stroke_panel(store, lambda: Controller(model))
+    sync_stroke_panel_from_selection(store, model)
+    for step in case["steps"]:
+        if "select" in step:
+            at = step["select"]
+            model._document = dataclasses.replace(
+                model.document, selection=frozenset({ElementSelection.all((0, at))}))
+        else:
+            field, value = step["commit"]
+            store.set_panel(PANEL, field, value)
+            held = store.get(GLOBAL.get(field, "stroke_" + field))
+            store.set(GLOBAL.get(field, "stroke_" + field), value)
+            # This store is silent on a write of the value it holds (the box
+            # beside a dashed element); both apps tell of every write.
+            if not wired or held == value:
+                apply_stroke_panel_to_selection(store, Controller(model), field)
+        sync_stroke_panel_from_selection(store, model)
+        if "commit" in step:
+            shown = _shown(store)
+            after = _strokes_of(model.document.get_element((0, at)))
+            assert [[list(s.dash_pattern) for s in after], [shown[f] for f in LENGTHS]] == [
+                [step["dash"]] * len(after), step["lengths"]], step
+
+
+def test_a_write_to_the_global_alone_stays_as_written():
+    """`reset_fill_stroke` writes the globals and no panel field: the apply
+    after one of them must not put the panel's lengths back over it."""
+    from document.controller import Controller
+
+    store, model = _store(), _model(_stroke({"dash": [3.0, 1.0]}))
+    sync_stroke_panel_from_selection(store, model)
+    for field, value in (("stroke_dash_1", 9.0), ("stroke_gap_1", 8.0)):
+        store.set(field, value)
+        apply_stroke_panel_to_selection(store, Controller(model), field)
+    assert (store.get("stroke_dash_1"), store.get("stroke_gap_1")) == (9.0, 8.0)
+
+
+@pytest.mark.parametrize("case", CORPUS["mixed"], ids=lambda c: c["name"])
+def test_a_selection_of_several_strokes(case):
+    from document.controller import Controller
+
+    store, count = _store(case["own"]), len(case["strokes"])
+    model = _model(*map(_element, case["strokes"]), _stroke(BEFORE), selected=None)
+    doc = model.document
+    for picked in ([count], range(count)):
+        model._document = dataclasses.replace(doc, selection=Selection(
+            ElementSelection.all((0, i)) for i in picked))
+        sync_stroke_panel_from_selection(store, model)
+    assert _shown(store) == {**CORPUS["own"], **case["own"], **case["shows"]}
+    field, value = case["commit"]
+    store.set_panel(PANEL, field, value)
+    apply_stroke_panel_to_selection(store, Controller(model), field)
+    got = []
+    for i in range(count):
+        got += _strokes_of(model.document.get_element((0, i)))
+    assert [list(s.dash_pattern) for s in got] == case["dashes"]
+    assert [s.dash_align_anchors for s in got] == case["anchors"]
+
+
+def _strokes_of(elem):
+    """An element's stroke, or its ranges' effective ones, one for a letter."""
+    if isinstance(elem, Group):
+        return [s for child in elem.children for s in _strokes_of(child)]
+    if not isinstance(elem, Text):
+        return [elem.stroke]
+    return [t.effective_stroke(elem.stroke) for t in elem.tspans for _ in t.content]
