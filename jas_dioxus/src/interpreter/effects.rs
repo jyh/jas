@@ -6054,7 +6054,8 @@ fn get_tool_path_generic(
 /// Iterates the document's selected Path elements. For each, flattens
 /// the path and finds the closest flat point to (x, y). The selected
 /// Path whose closest flat point is nearest — and within `within` px
-/// — becomes the edit target; its flat-point index is the entry_idx.
+/// — becomes the edit target; its flat-point index, counted over all the
+/// path's pieces, is the entry_idx.
 /// Stashes target path + entry_idx + mode='edit' into tool state.
 /// No-op when no selected Path is within range.
 fn path_paintbrush_edit_start(
@@ -6063,7 +6064,7 @@ fn path_paintbrush_edit_start(
     x: f64, y: f64, within: f64,
 ) {
     use crate::geometry::element::Element;
-    use crate::geometry::path_ops::flatten_with_cmd_map;
+    use crate::geometry::path_ops::flat_pieces;
 
     let within_sq = within * within;
     // (path, entry_idx, dsq)
@@ -6091,12 +6092,8 @@ fn path_paintbrush_edit_start(
         if frame.is_some_and(|t| t.inverse().is_none()) {
             continue;
         }
-        let (flat, _cmd_map) = flatten_with_cmd_map(&path_elem.d);
-        if flat.is_empty() {
-            continue;
-        }
-        for (i, &p) in flat.iter().enumerate() {
-            let (fx, fy) = frame.map_or(p, |t| t.apply_point(p.0, p.1));
+        let pieces = flat_pieces(&path_elem.d, |p| frame.map_or(p, |t| t.apply_point(p.0, p.1)));
+        for (i, (fx, fy)) in pieces.into_iter().flat_map(|piece| piece.points).enumerate() {
             let dx = fx - x;
             let dy = fy - y;
             let dsq = dx * dx + dy * dy;
@@ -6122,9 +6119,9 @@ fn path_paintbrush_edit_start(
 /// Implementation of doc.paintbrush.edit_commit.
 ///
 /// Reads `edit_target_path` + `edit_entry_idx` from tool state, finds
-/// the exit_idx on the target's flat polyline closest to the buffer's
-/// last point, and if within range, splices fit_curve output over the
-/// target's command range [c0..c1]. The rebuild is `PathElem { d, ..pe }`,
+/// the point closest to the buffer's last point on the piece of the target
+/// that the press was on, and if within range, splices fit_curve output over
+/// the piece's command range [c0..c1]. The rebuild is `PathElem { d, ..pe }`,
 /// so every field except `d` is carried across — no enumeration, and a
 /// field added to PathElem later is covered by construction (Ship of
 /// Theseus law). No-op when the target is missing, the exit is
@@ -6136,9 +6133,8 @@ fn path_paintbrush_edit_commit(
     fit_error: f64,
     within: f64,
 ) {
-    use crate::algorithms::fit_curve::fit_curve;
     use crate::geometry::element::{Element, PathCommand, PathElem};
-    use crate::geometry::path_ops::{cmd_start_point, flatten_with_cmd_map};
+    use crate::geometry::path_ops::flat_pieces;
 
     let Some(target_path) = get_tool_path_generic(
         store, "paintbrush", "edit_target_path") else {
@@ -6186,21 +6182,28 @@ fn path_paintbrush_edit_commit(
         },
         None => None,
     };
-    let (mut flat, cmd_map) = flatten_with_cmd_map(&target_path_elem.d);
-    if let Some(t) = frame {
-        for p in flat.iter_mut() {
-            *p = t.apply_point(p.0, p.1);
+    let place = |p: (f64, f64)| frame.map_or(p, |t| t.apply_point(p.0, p.1));
+    let back = |p: (f64, f64)| inv.map_or(p, |i| i.apply_point(p.0, p.1));
+    let mut pieces = flat_pieces(&target_path_elem.d, place);
+    // The piece the press was on, and the press's place on it. The edit stays there: what
+    // is beside it in the same path is another line.
+    let mut entry_idx = entry_idx;
+    let Some(k) = pieces.iter().position(|piece| {
+        let here = entry_idx < piece.points.len();
+        if !here {
+            entry_idx -= piece.points.len();
         }
-    }
-    if flat.is_empty() || entry_idx >= flat.len() {
+        here
+    }) else {
         return;
-    }
+    };
+    let piece = &pieces[k];
 
     // Exit index: closest flat point to the final drag position.
     let (last_x, last_y) = *drag_points.last().unwrap();
     let within_sq = within * within;
     let mut best: Option<(usize, f64)> = None;
-    for (i, &(fx, fy)) in flat.iter().enumerate() {
+    for (i, &(fx, fy)) in piece.points.iter().enumerate() {
         let dx = fx - last_x;
         let dy = fy - last_y;
         let dsq = dx * dx + dy * dy;
@@ -6216,52 +6219,20 @@ fn path_paintbrush_edit_commit(
     if exit_dsq > within_sq {
         return;
     }
-    if exit_idx == entry_idx {
+
+    let (lo, hi) = (entry_idx.min(exit_idx), entry_idx.max(exit_idx));
+    if piece.of[lo] == piece.of[hi] {
         return; // degenerate range
     }
 
-    let lo_flat = entry_idx.min(exit_idx);
-    let hi_flat = entry_idx.max(exit_idx);
-    let c0 = cmd_map[lo_flat];
-    let c1 = cmd_map[hi_flat];
-    if c0 >= c1 || c1 >= target_path_elem.d.len() {
-        return;
+    // A drag that went against the path's flow is turned round, so the splice
+    // matches it.
+    let mut through = drag_points;
+    if exit_idx < entry_idx {
+        through.reverse();
     }
-
-    // Prepend c0's start-point to the buffer, reversing the drag
-    // direction when the user dragged back-to-front so the splice
-    // matches the path's flow.
-    let start_point = cmd_start_point(&target_path_elem.d, c0);
-    let start_point = frame.map_or(start_point, |t| t.apply_point(start_point.0, start_point.1));
-    let drag_iter: Vec<(f64, f64)> = if exit_idx < entry_idx {
-        drag_points.iter().rev().cloned().collect()
-    } else {
-        drag_points.clone()
-    };
-    let mut points_to_fit = vec![start_point];
-    points_to_fit.extend_from_slice(&drag_iter);
-    if points_to_fit.len() < 2 {
-        return;
-    }
-
-    let segments = fit_curve(&points_to_fit, fit_error);
-    if segments.is_empty() {
-        return;
-    }
-
-    // Splice: target[..c0] + fit output + target[c1+1..]
-    let mut new_cmds: Vec<PathCommand> = Vec::new();
-    for cmd in &target_path_elem.d[..c0] {
-        new_cmds.push(*cmd);
-    }
-    let back = |x: f64, y: f64| inv.map_or((x, y), |i| i.apply_point(x, y));
-    for seg in &segments {
-        let ((x1, y1), (x2, y2), (ex, ey)) = (back(seg.2, seg.3), back(seg.4, seg.5), back(seg.6, seg.7));
-        new_cmds.push(PathCommand::CurveTo { x1, y1, x2, y2, x: ex, y: ey });
-    }
-    for cmd in &target_path_elem.d[c1 + 1..] {
-        new_cmds.push(*cmd);
-    }
+    pieces[k].cmds = piece.refit((lo, hi), through, fit_error, place, back);
+    let new_cmds: Vec<PathCommand> = pieces.into_iter().flat_map(|piece| piece.cmds).collect();
 
     // Struct update, not a field list: only `d` changes (Ship of Theseus law,
     // ratified 2026-07-26 — "the ship is the same ship even when planks are
@@ -7190,11 +7161,8 @@ fn path_smooth_at_cursor(
     radius: f64,
     fit_error: f64,
 ) {
-    use crate::algorithms::fit_curve::fit_curve;
     use crate::geometry::element::{Element, PathCommand, PathElem};
-    use crate::geometry::path_ops::{
-        cmd_start_point, flatten_with_cmd_map,
-    };
+    use crate::geometry::path_ops::flat_pieces;
 
     let doc = model.document().clone();
     let mut new_doc = doc.clone();
@@ -7214,9 +7182,6 @@ fn path_smooth_at_cursor(
         if elem.locked() {
             continue;
         }
-        if path_elem.d.len() < 2 {
-            continue;
-        }
         // Hit and fit where the path is DRAWN (transform-correct path verbs
         // S4, fork F4): the flattened points are mapped through the path's
         // full frame, so the radius and `fit_error` are document-space
@@ -7233,82 +7198,36 @@ fn path_smooth_at_cursor(
             },
             None => None,
         };
-        let (mut flat, cmd_map) = flatten_with_cmd_map(&path_elem.d);
-        if let Some(t) = frame {
-            for p in flat.iter_mut() {
-                *p = t.apply_point(p.0, p.1);
-            }
-        }
-        if flat.len() < 2 {
-            continue;
-        }
-        let mut first_hit: Option<usize> = None;
-        let mut last_hit: Option<usize> = None;
-        for (i, &(px, py)) in flat.iter().enumerate() {
-            let dx = px - x;
-            let dy = py - y;
-            if dx * dx + dy * dy <= radius_sq {
-                if first_hit.is_none() {
-                    first_hit = Some(i);
-                }
-                last_hit = Some(i);
-            }
-        }
-        let (first_flat, last_flat) = match (first_hit, last_hit) {
-            (Some(f), Some(l)) => (f, l),
-            _ => continue,
+        let place = |p: (f64, f64)| frame.map_or(p, |t| t.apply_point(p.0, p.1));
+        let back = |p: (f64, f64)| inv.map_or(p, |i| i.apply_point(p.0, p.1));
+        let under = |&(px, py): &(f64, f64)| {
+            let (dx, dy) = (px - x, py - y);
+            dx * dx + dy * dy <= radius_sq
         };
-        // The refit never replaces a MoveTo (SMOOTH_TOOL.md § Algorithm,
-        // step 3): when the cursor reaches a path's first point the range
-        // starts at command 1, so the MoveTo survives as the prefix. Before
-        // this the range began at 0 and the smoothed path lost its MoveTo.
-        // Likewise it stops before a later MoveTo, so two subpaths are
-        // never refitted into one.
-        let first_cmd = cmd_map[first_flat].max(1);
-        let mut last_cmd = cmd_map[last_flat];
-        if let Some(m) = (first_cmd + 1..=last_cmd)
-            .find(|&i| matches!(path_elem.d.get(i), Some(PathCommand::MoveTo { .. })))
-        {
-            last_cmd = m - 1;
+        // Each piece by itself (SMOOTH_TOOL.md § Algorithm): from its first
+        // point under the cursor to its last, and only where that takes fewer
+        // commands than there were.
+        let mut pieces = flat_pieces(&path_elem.d, place);
+        let mut refitted = false;
+        for piece in &mut pieces {
+            let (Some(from), Some(to)) = (piece.points.iter().position(under), piece.points.iter().rposition(under)) else {
+                continue;
+            };
+            let (first, last) = (piece.of[from].max(1), piece.of[to]);
+            // Every point of those commands, the ones outside the cursor too.
+            let through = piece.points.iter().zip(&piece.of)
+                .filter(|(_, of)| (first..=last).contains(*of))
+                .map(|(&p, _)| p);
+            let cmds = piece.refit((from, to), through, fit_error, place, back);
+            if cmds.len() < piece.cmds.len() {
+                piece.cmds = cmds;
+                refitted = true;
+            }
         }
-        if first_cmd >= last_cmd {
+        if !refitted {
             continue;
         }
-        let range_flat: Vec<(f64, f64)> = flat
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| {
-                let ci = cmd_map[*i];
-                ci >= first_cmd && ci <= last_cmd
-            })
-            .map(|(_, &p)| p)
-            .collect();
-        let start_point = cmd_start_point(&path_elem.d, first_cmd);
-        let start_point = frame.map_or(start_point, |t| t.apply_point(start_point.0, start_point.1));
-        let mut points_to_fit = vec![start_point];
-        points_to_fit.extend_from_slice(&range_flat);
-        if points_to_fit.len() < 2 {
-            continue;
-        }
-        let segments = fit_curve(&points_to_fit, fit_error);
-        if segments.is_empty() {
-            continue;
-        }
-        let mut new_cmds: Vec<PathCommand> = Vec::new();
-        for cmd in &path_elem.d[..first_cmd] {
-            new_cmds.push(*cmd);
-        }
-        let back = |x: f64, y: f64| inv.map_or((x, y), |i| i.apply_point(x, y));
-        for seg in &segments {
-            let ((x1, y1), (x2, y2), (ex, ey)) = (back(seg.2, seg.3), back(seg.4, seg.5), back(seg.6, seg.7));
-            new_cmds.push(PathCommand::CurveTo { x1, y1, x2, y2, x: ex, y: ey });
-        }
-        for cmd in &path_elem.d[last_cmd + 1..] {
-            new_cmds.push(*cmd);
-        }
-        if new_cmds.len() >= path_elem.d.len() {
-            continue;
-        }
+        let new_cmds: Vec<PathCommand> = pieces.into_iter().flat_map(|piece| piece.cmds).collect();
         // Struct update, not a field list: only `d` changes (Ship of Theseus law).
         let new_elem = Element::Path(PathElem {
             d: new_cmds,

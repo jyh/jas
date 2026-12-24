@@ -49,13 +49,6 @@ public func cmdEndpoint(_ cmd: PathCommand) -> (Double, Double)? {
     }
 }
 
-/// Start point of the command at `cmdIdx`. `(0, 0)` when `cmdIdx == 0`
-/// or the prior command has no endpoint (ClosePath).
-public func cmdStartPoint(_ cmds: [PathCommand], _ cmdIdx: Int) -> (Double, Double) {
-    if cmdIdx == 0 { return (0, 0) }
-    return cmdEndpoint(cmds[cmdIdx - 1]) ?? (0, 0)
-}
-
 // MARK: - A path as it is opened: lines and curves that say all they are
 
 /// The same path with no command that leans on the one before it: a curve that
@@ -221,6 +214,45 @@ public func flattenWithCmdMap(
         }
     }
     return (pts, map)
+}
+
+/// One piece of a path (`pathPieces`) as Smooth and the Paintbrush's edit ask it: its
+/// commands, its flattened points where they are drawn, and which command each point is of.
+/// Twin of Rust `FlatPiece`.
+struct FlatPiece {
+    var cmds: [PathCommand]
+    let points: [(Double, Double)]
+    let of: [Int]
+
+    /// The piece with every command from the one its point `from` is of to the one its point
+    /// `to` is of replaced by curves fitted to `through`. The curves begin where the first of
+    /// those commands begins. The move that begins the piece is never replaced: from there, the
+    /// first command is the one after it.
+    ///
+    /// `through` and `error` are said where the path is drawn, as `points` is; `place` leads
+    /// there from the path's own coordinates, and `back` leads back.
+    func refit(
+        from: Int, to: Int, through: [(Double, Double)], error: Double,
+        place: ((Double, Double)) -> (Double, Double),
+        back: ((Double, Double)) -> (Double, Double)
+    ) -> [PathCommand] {
+        let first = max(of[from], 1), last = of[to]
+        let begin = place(cmdEndpoint(cmds[first - 1]) ?? (0, 0))
+        let curves: [PathCommand] = fitCurve(points: [begin] + through, error: error).map { c in
+            let h1 = back((c.c1x, c.c1y)), h2 = back((c.c2x, c.c2y)), end = back((c.p2x, c.p2y))
+            return .curveTo(x1: h1.0, y1: h1.1, x2: h2.0, y2: h2.1, x: end.0, y: end.1)
+        }
+        return Array(cmds[..<first]) + curves + Array(cmds[(last + 1)...])
+    }
+}
+
+/// The pieces of `d`, each flattened by itself. `place` says where a point of the path is
+/// drawn. Twin of Rust `flat_pieces`.
+func flatPieces(_ d: [PathCommand], place: ((Double, Double)) -> (Double, Double)) -> [FlatPiece] {
+    pathPieces(d).map { cmds in
+        let (points, of) = flattenWithCmdMap(cmds)
+        return FlatPiece(cmds: cmds, points: points.map(place), of: of)
+    }
 }
 
 // MARK: - Projection

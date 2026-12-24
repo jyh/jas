@@ -36,12 +36,6 @@ import Testing
     #expect(cmdEndpoint(.closePath) == nil)
 }
 
-@Test func cmdStartPointAtIndex() {
-    let cmds: [PathCommand] = [.moveTo(10, 10), .lineTo(20, 10)]
-    #expect(cmdStartPoint(cmds, 0) == (0, 0))
-    #expect(cmdStartPoint(cmds, 1) == (10, 10))
-}
-
 // MARK: - Flattening
 
 @Test func flattenWithCmdMapLineSegments() {

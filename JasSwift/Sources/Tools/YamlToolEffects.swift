@@ -2602,10 +2602,9 @@ private func paintbrushEditStart(
         // frame is skipped. Twin of Rust `path_paintbrush_edit_start`.
         let frame = accumulatedTransform(model.document, es.path, includeOwn: true)
         if let f = frame, f.inverse() == nil { continue }
-        let (flat, _) = flattenWithCmdMap(pe.d)
-        guard !flat.isEmpty else { continue }
-        for (i, local) in flat.enumerated() {
-            let pt = frame.map { $0.applyPoint(local.0, local.1) } ?? local
+        let pieces = flatPieces(pe.d) { p in frame.map { $0.applyPoint(p.0, p.1) } ?? p }
+        // Counted over all the path's pieces.
+        for (i, pt) in pieces.flatMap(\.points).enumerated() {
             let dx = pt.0 - x, dy = pt.1 - y
             let dsq = dx * dx + dy * dy
             if dsq > withinSq { continue }
@@ -2629,7 +2628,7 @@ private func paintbrushEditCommit(
     guard let targetPath = decodePath(store.getTool("paintbrush", "edit_target_path")) else {
         return
     }
-    let entryIdx: Int = {
+    var entryIdx: Int = {
         jsonInt(store.getTool("paintbrush", "edit_entry_idx")) ?? -1
     }()
     guard entryIdx >= 0 else { return }
@@ -2649,14 +2648,22 @@ private func paintbrushEditCommit(
         guard let i = f.inverse() else { return }
         inv = i
     }
-    let (localFlat, cmdMap) = flattenWithCmdMap(targetPe.d)
-    let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
-    guard !flat.isEmpty, entryIdx < flat.count else { return }
+    func place(_ p: (Double, Double)) -> (Double, Double) { frame.map { $0.applyPoint(p.0, p.1) } ?? p }
+    func back(_ p: (Double, Double)) -> (Double, Double) { inv.map { $0.applyPoint(p.0, p.1) } ?? p }
+    var pieces = flatPieces(targetPe.d, place: place)
+    // The piece the press was on, and the press's place on it. The edit stays there: what
+    // is beside it in the same path is another line.
+    guard let k = pieces.firstIndex(where: { piece in
+        if entryIdx < piece.points.count { return true }
+        entryIdx -= piece.points.count
+        return false
+    }) else { return }
+    let piece = pieces[k]
 
     let last = dragPoints.last!
     let withinSq = within * within
     var best: (idx: Int, dsq: Double)? = nil
-    for (i, pt) in flat.enumerated() {
+    for (i, pt) in piece.points.enumerated() {
         let dx = pt.0 - last.0, dy = pt.1 - last.1
         let dsq = dx * dx + dy * dy
         if let b = best, b.dsq <= dsq { continue }
@@ -2664,36 +2671,16 @@ private func paintbrushEditCommit(
     }
     guard let b = best, b.dsq <= withinSq else { return }
     let exitIdx = b.idx
-    if exitIdx == entryIdx { return }
 
-    let loFlat = min(entryIdx, exitIdx), hiFlat = max(entryIdx, exitIdx)
-    let c0 = cmdMap[loFlat], c1 = cmdMap[hiFlat]
-    if c0 >= c1 || c1 >= targetPe.d.count { return }
+    let lo = min(entryIdx, exitIdx), hi = max(entryIdx, exitIdx)
+    if piece.of[lo] == piece.of[hi] { return }
 
     // Reverse drag if user dragged back-to-front so splice matches
     // the path's flow.
-    let orderedDrag: [(Double, Double)] =
-        exitIdx < entryIdx ? dragPoints.reversed() : dragPoints
-    let localStart = cmdStartPoint(targetPe.d, c0)
-    let startPt = frame.map { $0.applyPoint(localStart.0, localStart.1) } ?? localStart
-    var pointsToFit: [(Double, Double)] = [startPt]
-    pointsToFit.append(contentsOf: orderedDrag)
-    guard pointsToFit.count >= 2 else { return }
-
-    let segments = fitCurve(points: pointsToFit, error: fitError)
-    guard !segments.isEmpty else { return }
-
-    var newCmds: [PathCommand] = []
-    newCmds.append(contentsOf: targetPe.d[..<c0])
-    func back(_ x: Double, _ y: Double) -> (Double, Double) { inv.map { $0.applyPoint(x, y) } ?? (x, y) }
-    for seg in segments {
-        let p1 = back(seg.c1x, seg.c1y), p2 = back(seg.c2x, seg.c2y), p3 = back(seg.p2x, seg.p2y)
-        newCmds.append(.curveTo(
-            x1: p1.0, y1: p1.1,
-            x2: p2.0, y2: p2.1,
-            x: p3.0, y: p3.1))
-    }
-    newCmds.append(contentsOf: targetPe.d[(c1 + 1)...])
+    pieces[k].cmds = piece.refit(
+        from: lo, to: hi, through: exitIdx < entryIdx ? dragPoints.reversed() : dragPoints,
+        error: fitError, place: place, back: back)
+    let newCmds = pieces.flatMap(\.cmds)
 
     let newDoc = model.document.replaceElement(
         targetPath, with: .path(pathWithCommands(targetPe, newCmds, identity: .sameElement, rings: .preserved)))
@@ -2710,7 +2697,7 @@ private func pathSmoothAtCursor(
     for es in model.document.selection {
         let path = es.path
         guard case .path(let pe) = model.document.getElement(path),
-              !pe.locked, pe.d.count >= 2 else { continue }
+              !pe.locked else { continue }
         // Hit and fit where the path is DRAWN (transform-correct path verbs
         // S4, fork F4): the flattened points are mapped through the path's
         // full frame, so the radius and `fitError` are document-space
@@ -2724,55 +2711,34 @@ private func pathSmoothAtCursor(
             guard let i = f.inverse() else { continue }
             inv = i
         }
-        let (localFlat, cmdMap) = flattenWithCmdMap(pe.d)
-        let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
-        guard flat.count >= 2 else { continue }
-        var firstHit: Int? = nil
-        var lastHit: Int? = nil
-        for (i, pt) in flat.enumerated() {
-            let dx = pt.0 - x, dy = pt.1 - y
-            if dx * dx + dy * dy <= radiusSq {
-                if firstHit == nil { firstHit = i }
-                lastHit = i
+        func place(_ p: (Double, Double)) -> (Double, Double) { frame.map { $0.applyPoint(p.0, p.1) } ?? p }
+        func back(_ p: (Double, Double)) -> (Double, Double) { inv.map { $0.applyPoint(p.0, p.1) } ?? p }
+        func under(_ p: (Double, Double)) -> Bool {
+            let dx = p.0 - x, dy = p.1 - y
+            return dx * dx + dy * dy <= radiusSq
+        }
+        // Each piece by itself (SMOOTH_TOOL.md § Algorithm): from its first
+        // point under the cursor to its last, and only where that takes fewer
+        // commands than there were. Mirrors Rust.
+        var pieces = flatPieces(pe.d, place: place)
+        var refitted = false
+        for k in pieces.indices {
+            let piece = pieces[k]
+            guard let from = piece.points.firstIndex(where: under),
+                  let to = piece.points.lastIndex(where: under) else { continue }
+            let first = max(piece.of[from], 1), last = piece.of[to]
+            guard first < last else { continue }
+            // Every point of those commands, the ones outside the cursor too.
+            let through = zip(piece.points, piece.of).filter { (first...last).contains($0.1) }.map(\.0)
+            let cmds = piece.refit(
+                from: from, to: to, through: through, error: fitError, place: place, back: back)
+            if cmds.count < piece.cmds.count {
+                pieces[k].cmds = cmds
+                refitted = true
             }
         }
-        guard let fh = firstHit, let lh = lastHit else { continue }
-        // The refit never replaces a MoveTo (SMOOTH_TOOL.md § Algorithm, step
-        // 3): the range starts at command 1 at the earliest, so the MoveTo
-        // survives as the prefix, and it stops before a later MoveTo, so two
-        // subpaths are never refitted into one. Mirrors Rust.
-        let firstCmd = max(cmdMap[fh], 1)
-        var lastCmd = cmdMap[lh]
-        if firstCmd + 1 <= lastCmd,
-           let m = (firstCmd + 1...lastCmd).first(where: { i in
-               if i < pe.d.count, case .moveTo = pe.d[i] { return true }
-               return false
-           }) {
-            lastCmd = m - 1
-        }
-        guard firstCmd < lastCmd else { continue }
-        let rangeFlat: [(Double, Double)] = flat.enumerated()
-            .filter { (i, _) in cmdMap[i] >= firstCmd && cmdMap[i] <= lastCmd }
-            .map { $0.1 }
-        let localStart = cmdStartPoint(pe.d, firstCmd)
-        let startPt = frame.map { $0.applyPoint(localStart.0, localStart.1) } ?? localStart
-        var pointsToFit = [startPt]
-        pointsToFit.append(contentsOf: rangeFlat)
-        guard pointsToFit.count >= 2 else { continue }
-        let segments = fitCurve(points: pointsToFit, error: fitError)
-        guard !segments.isEmpty else { continue }
-        var newCmds: [PathCommand] = []
-        newCmds.append(contentsOf: pe.d[..<firstCmd])
-        func back(_ x: Double, _ y: Double) -> (Double, Double) { inv.map { $0.applyPoint(x, y) } ?? (x, y) }
-        for seg in segments {
-            let c1 = back(seg.c1x, seg.c1y), c2 = back(seg.c2x, seg.c2y), p2 = back(seg.p2x, seg.p2y)
-            newCmds.append(.curveTo(
-                x1: c1.0, y1: c1.1,
-                x2: c2.0, y2: c2.1,
-                x: p2.0, y: p2.1))
-        }
-        newCmds.append(contentsOf: pe.d[(lastCmd + 1)...])
-        guard newCmds.count < pe.d.count else { continue }
+        guard refitted else { continue }
+        let newCmds = pieces.flatMap(\.cmds)
         newDoc = newDoc.replaceElement(
             path, with: .path(pathWithCommands(pe, newCmds, identity: .sameElement, rings: .preserved)))
         changed = true

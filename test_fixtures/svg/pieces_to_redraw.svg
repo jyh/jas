@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 1040 280" width="1040" height="280">
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1">
+    <path id="far" d="M20 20 L60 20 L40 60 Z M400 20 L420 24 L440 20 L460 24 L480 20 L500 24 L520 20" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="rows" d="M20 120 L60 124 L100 120 L140 124 L180 120 L220 124 L260 120 L300 124 L340 120 L380 124 M20 160 L60 164 L100 160 L140 164 L180 160" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="after-close" d="M20 220 L60 220 L40 260 Z L220 260 L240 264 L260 260 L280 264 L300 260" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="curve" d="M600 40 C640 0 720 80 760 40" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="beside" d="M600 120 L680 120 L760 120 M600 132 L680 132 L760 132" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+  </g>
+</svg>
