@@ -1205,6 +1205,16 @@ private func moveToPlace(_ node: XMLElement, _ here: Above) {
     }
 }
 
+/// Whether an inherited attribute says nothing of its own: a word that hands down,
+/// the colour above by its name, or a value outside the grammar.
+private func takesFromAbove(_ prop: String, _ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    let low = cssAsciiLower(s)
+    if cssSame(low, "initial") { return false }
+    return takes(low) || (cssSame(prop, "color") && cssSame(low, "currentcolor"))
+        || normalizeCssPresentationValue(prop, s, allowCssWide: false, isCss: false) == nil
+}
+
 /// Whether `node` declares `transform: inherit`.
 private func inheritsTransform(_ node: XMLElement) -> Bool {
     node.said(cssTransformAttr).map { trimmed($0).lowercased() } == "inherit"
@@ -1235,22 +1245,7 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
     for p in paintNames + fontNames + ["color", "visibility"] {
-        guard let raw = only.said(p) else { continue }
-        let vs = trimmed(raw)
-        if takes(vs) {
-            only.say(p, nil)
-        } else if p.utf8.elementsEqual("color".utf8) {
-            let isCur = isAsciiOnly(vs) && vs.lowercased().utf8.elementsEqual("currentcolor".utf8)
-            let isInit = isAsciiOnly(vs) && vs.lowercased().utf8.elementsEqual("initial".utf8)
-            if isCur || (!isInit && !isValidSvgColorValue(vs)) {
-                only.say(p, nil)
-            }
-        } else if p.utf8.elementsEqual("fill".utf8) || p.utf8.elementsEqual("stroke".utf8) {
-            let isInit = isAsciiOnly(vs) && vs.lowercased().utf8.elementsEqual("initial".utf8)
-            if !isInit && !isValidSvgPaintValue(vs) {
-                only.say(p, nil)
-            }
-        }
+        if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
     }
     _ = plainSize(only, here.font, here.rootFont, here.rootVw, here.rootVh)
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
