@@ -128,11 +128,12 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 401)
+    _each_twin(SPELLINGS_PATH, 408)
 
 
 def test_textpath_negative_startoffset_and_spoof_guard():
-    """Row 818: negative startOffset round-trips and spoofed _jas_tp_offset_px is ignored."""
+    """Row 818: negative startOffset round-trips, zero/near-zero omits startOffset,
+    and spoofed _jas_tp_offset_px is ignored."""
     from geometry.element import TextPath
     from geometry.svg import document_to_svg, svg_to_document
 
@@ -145,6 +146,14 @@ def test_textpath_negative_startoffset_and_spoof_guard():
     doc2 = svg_to_document(saved)
     tp2 = next(el for el in doc2.layers[0].children if isinstance(el, TextPath))
     assert abs(tp2.start_offset - (-0.1)) < 1e-9
+
+    from dataclasses import replace
+    zero_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>'
+    zdoc = svg_to_document(zero_svg)
+    assert "startOffset=" not in document_to_svg(zdoc)
+    ztp = next(el for el in zdoc.layers[0].children if isinstance(el, TextPath))
+    zdoc = replace(zdoc, layers=(replace(zdoc.layers[0], children=(replace(ztp, start_offset=-1e-9),)),))
+    assert "startOffset=" not in document_to_svg(zdoc)
 
     spoof_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40" _jas_tp_offset_px="50">HIL</textPath></text></svg>'
     spoof_doc = svg_to_document(spoof_svg)
