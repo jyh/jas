@@ -245,13 +245,14 @@ struct StrokePanelDashes {
         return pattern
     }
 
-    /// These beside the selection of `doc`: its stroke's, and their own with no
-    /// stroke selected. A text of two strokes gives what its ranges share.
-    func shown(_ doc: Document) -> StrokePanelDashes {
+    /// These beside the selection of `doc`: its stroke's, with no stroke
+    /// selected those of `standard`, the default one, and without that their
+    /// own. A text of two strokes gives what its ranges share.
+    func shown(_ doc: Document, default standard: Stroke?) -> StrokePanelDashes {
         if selectionPanelStrokes(doc).rangesDiffer {
             return sharing(selectionStrokePanelSummary(doc))
         }
-        return selectionStrokeForPanel(doc).map(showing) ?? self
+        return (selectionStrokeForPanel(doc) ?? standard).map(showing) ?? self
     }
 
     /// These beside a text whose ranges share `ps`. A box or an anchors button
@@ -401,34 +402,27 @@ public func strokePanelLiveOverrides(model: Model) -> [String: Any] {
         out["dash_align_anchors"] = ps.dashAlignAnchors ?? NSNull()
         return out
     }
-    let selected = selectionStrokeForPanel(doc)
-    let s = selected ?? model.defaultStroke
-    // With no default stroke either, the weight is what the panel was given.
-    var out: [String: Any] = ["weight": s?.width ?? strokePanelNumber(model.stateStore, "weight") ?? 1.0]
-    // The miter limit, the alignment and the dash family are the SELECTED
-    // stroke's; with none they are the panel's own, not the default stroke's.
-    if let selected {
-        out["miter_limit"] = selected.miterLimit
-        out["align_stroke"] = alignName(selected.align)
-        out.merge(StrokePanelDashes(model.stateStore).showing(selected).fields) { $1 }
+    // With no stroke to show, the default one, which the next line takes, in
+    // every field (STROKE.md). Without that the panel's own values stand.
+    guard let s = selectionStrokeForPanel(doc) ?? model.defaultStroke else {
+        return ["weight": strokePanelNumber(model.stateStore, "weight") ?? 1.0]
     }
-    // Also mirror the selection's cap / join (matches the Rust dock), so
-    // those widgets reflect the selection. Display-only.
-    if let s = s {
-        out["cap"] = capName(s.linecap)
-        out["join"] = joinName(s.linejoin)
-        // Arrowheads reflect the selection too (ARROWSCALE; JYH 2026-07-25):
-        // shape, scale and align are rendered geometry read off the canvas,
-        // exactly like weight/cap/join. Without this the Scale field showed
-        // its own default (100) while the element carried another value, so
-        // the head rendered a size the panel never displayed and committing
-        // the shown value silently jumped it. The field-scoped apply is
-        // unchanged: an edit still writes only its own group.
-        out["start_arrowhead"] = s.startArrow.name
-        out["end_arrowhead"] = s.endArrow.name
-        out["start_arrowhead_scale"] = s.startArrowScale
-        out["end_arrowhead_scale"] = s.endArrowScale
-        out["arrow_align"] = s.arrowAlign == .centerAtEnd ? "center_at_end" : "tip_at_end"
-    }
+    // Shape, scale and align of the arrowheads are rendered geometry read off
+    // the canvas, exactly like the weight (ARROWSCALE; JYH 2026-07-25): a Scale
+    // field that showed its own default beside another scale made committing
+    // the shown value jump the head.
+    var out: [String: Any] = [
+        "weight": s.width,
+        "cap": capName(s.linecap),
+        "join": joinName(s.linejoin),
+        "miter_limit": s.miterLimit,
+        "align_stroke": alignName(s.align),
+        "start_arrowhead": s.startArrow.name,
+        "end_arrowhead": s.endArrow.name,
+        "start_arrowhead_scale": s.startArrowScale,
+        "end_arrowhead_scale": s.endArrowScale,
+        "arrow_align": s.arrowAlign == .centerAtEnd ? "center_at_end" : "tip_at_end",
+    ]
+    out.merge(StrokePanelDashes(model.stateStore).showing(s).fields) { $1 }
     return out
 }

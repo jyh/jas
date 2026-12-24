@@ -240,6 +240,8 @@ public class StateStore {
     /// with the key present (the action corpus, `cancel_artboard_rename`).
     public func setPanel(_ panelId: String, _ key: String, _ value: Any?) {
         panels[Self.panelContentId(panelId)]?[key] = value ?? NSNull()
+        // A written value is the panel's own, whatever was lent over it.
+        keepLent(panelId, [key])
     }
 
     public func getPanelState(_ panelId: String) -> [String: Any] {

@@ -157,12 +157,15 @@ struct PanelWidgetEvents {
             store.setActivePanel(pid)
             Self.seedTwoWayGlobals(panel: panel, panelId: pid, store: store)
             Self.seedLayoutHeldPanelState(scope: scope, panelId: pid, store: store)
-            // Row 766: a dash edit writes the whole pattern, and the Dashed
-            // box the opposite of what it shows, so both start from the dash
-            // fields as shown. A write of one makes its group the panel's own
+            // A press reads what the panel shows: Swap Arrowheads trades the
+            // two ends shown, the Dashed box writes the opposite of its own
+            // look, and a dash edit writes the whole pattern. A box that is
+            // blank starts as an unpressed one does. A written field is the
+            // panel's own, a dash field with its group
             // (``StrokePanelDashes/becomeOwn(_:edited:)``).
             if pid == "stroke_panel_content" {
-                store.lendPanel(pid, StrokePanelDashes(store).shown(model.document).fields)
+                let dashes = StrokePanelDashes(store).shown(model.document, default: model.defaultStroke)
+                store.lendPanel(pid, strokePanelLiveOverrides(model: model).merging(dashes.fields) { $1 })
             }
         }
         defer { if let pid = panelId { store.returnLent(pid) } }
