@@ -11310,6 +11310,11 @@ mod tests {
             fn doc(&self) -> Document {
                 engine_of(self.0).model.borrow().document().clone()
             }
+            fn no_default(&mut self) {
+                engine_of(self.0).model.borrow_mut().default_stroke = None;
+            }
+            fn undo(&mut self) { engine_of(self.0).model.borrow_mut().undo(); }
+            fn redo(&mut self) { engine_of(self.0).model.borrow_mut().redo(); }
         }
         let _counters = crate::ffi_instr::test_lock::lock();
         corpus::run::<Engine>();

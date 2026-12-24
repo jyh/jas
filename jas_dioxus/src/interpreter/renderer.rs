@@ -12660,6 +12660,12 @@ mod tests {
             fn doc(&self) -> Document {
                 self.0.tabs[0].model.document().clone()
             }
+            fn no_default(&mut self) {
+                self.0.app_default_stroke = None;
+                self.0.tabs[0].model.default_stroke = None;
+            }
+            fn undo(&mut self) { self.0.tabs[0].model.undo(); }
+            fn redo(&mut self) { self.0.tabs[0].model.redo(); }
         }
         corpus::run::<Web>();
     }
