@@ -226,7 +226,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
             bad += try rig.differs(Dictionary(uniqueKeysWithValues: zip(lengthFields, lengths)), "\(name), step \(i)")
         }
     }
-    for c in try rows(corpus, "mixed", floor: 12) {
+    for c in try rows(corpus, "mixed", floor: 21) {
         let name = try #require(c["name"] as? String), own = own.merging(try map(c["own"])) { $1 }
         let strokes = try #require(c["strokes"] as? [[String: Any]])
         let rig = try DisplayRig(own: own, strokes: strokes + [before], globals: globals)
@@ -241,6 +241,8 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
             bad.append("\(name): the strokes are dashed \(after.map(\.dashPattern)) "
                 + "\(after.map(\.dashAlignAnchors)), not \(dashes) \(anchors)")
         }
+        rig.select([])
+        bad += try rig.differs(own.merging(try map(c["then"])) { $1 }, "\(name), then nothing")
     }
     #expect(bad.isEmpty, "\(bad.count) differences:\n\(bad.joined(separator: "\n"))")
 }

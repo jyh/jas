@@ -155,8 +155,9 @@ impl StrokePanelState {
         "arrow_align", "profile", "profile_flipped",
     ];
 
-    /// The fields of [`StrokeEditGroup::Dash`]: the box, the anchors, and the
-    /// six lengths in the order of the pattern.
+    /// The fields that show how a stroke is dashed: the box and the six
+    /// lengths in the order of the pattern, which are
+    /// [`StrokeEditGroup::Dash`], and the anchors, [`StrokeEditGroup::DashAnchors`].
     pub const DASH_FIELDS: [&'static str; 8] = [
         "dashed", "dash_align_anchors", "dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3",
     ];
@@ -341,7 +342,9 @@ impl Default for StrokePanelState {
 /// `AppState::apply_stroke_panel_to_selection`). Fields that move
 /// together stay in one group, and only where that is forced: the dash
 /// inputs and the dashed toggle are one pattern because a dash array
-/// cannot be written a slot at a time.
+/// cannot be written a slot at a time. The anchors flag is no length and
+/// stands alone: in the dash group a press of it wrote one pattern to every
+/// stroke selected.
 ///
 /// The two arrowhead scales are NOT one group. They used to be, on the
 /// reasoning that the link-scales button moves them together — but the
@@ -360,6 +363,7 @@ pub enum StrokeEditGroup {
     MiterLimit,
     Align,
     Dash,
+    DashAnchors,
     StartArrow,
     EndArrow,
     StartArrowScale,
@@ -401,7 +405,8 @@ impl StrokeEditGroup {
             "miter_limit" => Self::MiterLimit,
             "align_stroke" | "align" => Self::Align,
             "dashed" | "dash_1" | "gap_1" | "dash_2" | "gap_2" | "dash_3"
-            | "gap_3" | "dash_align_anchors" => Self::Dash,
+            | "gap_3" => Self::Dash,
+            "dash_align_anchors" => Self::DashAnchors,
             "start_arrowhead" => Self::StartArrow,
             "end_arrowhead" => Self::EndArrow,
             "start_arrowhead_scale" => Self::StartArrowScale,
@@ -454,8 +459,8 @@ pub fn stroke_with_group(
             let (pattern, n) = if sp.dashed { sp.painted() } else { ([0.0; 6], 0) };
             s.dash_pattern = pattern;
             s.dash_len = n as u8;
-            s.dash_align_anchors = sp.dash_align_anchors;
         }
+        StrokeEditGroup::DashAnchors => s.dash_align_anchors = sp.dash_align_anchors,
         StrokeEditGroup::StartArrow => s.start_arrow = Arrowhead::from_str(&sp.start_arrowhead),
         StrokeEditGroup::EndArrow => s.end_arrow = Arrowhead::from_str(&sp.end_arrowhead),
         // Each scale is its own group: an unlinked edit of one must not
@@ -768,7 +773,7 @@ pub(crate) mod display_corpus {
                 bad.extend(differs(&p, &lengths, &format!("{name}, step {i}")));
             }
         }
-        for c in part("mixed", 12) {
+        for c in part("mixed", 21) {
             let name = c["name"].as_str().unwrap();
             let specs = c["strokes"].as_array().unwrap();
             let mut elements: Vec<Element> = specs.iter().map(element_of).collect();
@@ -787,6 +792,8 @@ pub(crate) mod display_corpus {
             if got != want {
                 bad.push(format!("{name}: the strokes are dashed {got}, not {want}"));
             }
+            p.select(&[]);
+            bad.extend(differs(&p, &over(&own, &c["then"]), &format!("{name}, then nothing")));
         }
         assert!(bad.is_empty(), "{} differences:\n{}", bad.len(), bad.join("\n"));
     }

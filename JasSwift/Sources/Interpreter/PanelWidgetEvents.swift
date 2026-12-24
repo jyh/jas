@@ -159,7 +159,7 @@ struct PanelWidgetEvents {
             Self.seedLayoutHeldPanelState(scope: scope, panelId: pid, store: store)
             // Row 766: a dash edit writes the whole pattern, and the Dashed
             // box the opposite of what it shows, so both start from the dash
-            // fields as shown. A write of one makes them the panel's own
+            // fields as shown. A write of one makes its group the panel's own
             // (``StrokePanelDashes/becomeOwn(_:edited:)``).
             if pid == "stroke_panel_content" {
                 store.lendPanel(pid, StrokePanelDashes(store).shown(model.document).fields)

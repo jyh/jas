@@ -1470,10 +1470,14 @@ impl AppState {
     /// The person's commit of ONE Stroke panel field: written to the panel,
     /// then to the selection. A dash edit writes the whole pattern, so its
     /// other fields are first made the panel's own AS SHOWN: beside an element
-    /// dashed 3 1 the panel's own 12 12 would erase them.
+    /// dashed 3 1 the panel's own 12 12 would erase them. The anchors shown
+    /// are no part of the pattern, and the panel keeps its own.
     pub(crate) fn commit_stroke_field(&mut self, field: &str, value: &serde_json::Value) {
         if StrokeEditGroup::from_field(field) == Some(StrokeEditGroup::Dash) {
-            self.stroke_panel = self.shown_stroke_panel();
+            self.stroke_panel = StrokePanelState {
+                dash_align_anchors: self.stroke_panel.dash_align_anchors,
+                ..self.shown_stroke_panel()
+            };
         }
         self.stroke_panel.set_field(field, value);
         self.apply_stroke_panel_to_selection(field);

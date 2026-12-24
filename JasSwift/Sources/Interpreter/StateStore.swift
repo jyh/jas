@@ -254,7 +254,7 @@ public class StateStore {
     /// expressions of its effects read `panel.*` from here, so `not
     /// panel.dashed` must read the box as the person sees it. Ends with
     /// ``returnLent(_:)``, unless a write makes them the panel's own
-    /// (``keepLent(_:)``). The engine's `EffectHost::batch_starts`.
+    /// (``keepLent(_:_:)``). The engine's `EffectHost::batch_starts`.
     func lendPanel(_ panelId: String, _ shown: [String: Any]) {
         let id = Self.panelContentId(panelId)
         guard let own = panels[id] else { return }
@@ -262,9 +262,9 @@ public class StateStore {
         panels[id] = own.merging(shown) { $1 }
     }
 
-    /// The lent values are the panel's own from here on.
-    func keepLent(_ panelId: String) {
-        underLent[Self.panelContentId(panelId)] = nil
+    /// The lent values of `keys` are the panel's own from here on.
+    func keepLent(_ panelId: String, _ keys: [String]) {
+        for key in keys { underLent[Self.panelContentId(panelId)]?[key] = nil }
     }
 
     /// Take the lent values back, if no write kept them.
