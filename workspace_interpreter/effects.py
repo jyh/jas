@@ -2722,12 +2722,12 @@ def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
 
 
 def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
-    """Mirror the SELECTED element's stroke WEIGHT into the Stroke panel's
-    ``weight`` field so it shows the selection's effective (baked) stroke width
-    — not the YAML default. Reads the FIRST selected element's stroke, in a
-    group its first member's (``selection_panel_strokes``); falls
-    back to ``model.default_stroke`` when nothing is selected or the element has
-    no stroke.
+    """Mirror the SELECTED element's stroke into the Stroke panel's fields, so
+    they show its effective (baked) width and the rest of it, not the YAML
+    default. Reads the FIRST selected element's stroke, in a group its first
+    member's (``selection_panel_strokes``); falls back to
+    ``model.default_stroke``, in every field, when nothing is selected or the
+    element has no stroke.
 
     Sets the PANEL state (``stroke_panel_content.weight``, the value the weight
     widget binds), NOT the global ``stroke_width`` — so this DISPLAY sync does
@@ -2802,7 +2802,11 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
                 elem = None
             if elem is not None:
                 stroke = getattr(elem, "stroke", None)
-    # The miter limit, the alignment and the dash family are the selection's
+    # With no stroke to show, the panel shows the default one, which the next
+    # line takes, by the same code and so in every field (row 783).
+    if stroke is None:
+        stroke = getattr(model, "default_stroke", None)
+    # The miter limit, the alignment and the dash family are the stroke's
     # too (row 766). A dash edit writes the WHOLE pattern from these fields, so
     # one that showed the panel's own beside the edited one would erase the
     # element's. A stroke with no dashes keeps the panel's own lengths: they
@@ -2821,8 +2825,6 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
             shown.update(_shown_lengths(store, pattern))
         for field, value in shown.items():
             store.set_panel("stroke_panel_content", field, value)
-    if stroke is None:
-        stroke = getattr(model, "default_stroke", None)
     if stroke is not None:
         store.set_panel("stroke_panel_content", "weight", float(stroke.width))
     elif store.get_panel("stroke_panel_content", "weight") is None:
