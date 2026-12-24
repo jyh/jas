@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — Three rare forms of CSS in an SVG file (every app)
+
+**Affects:** How an SVG file is opened that uses `transform-box`, `text-decoration-line` or a word like `inherit` in one of the forms below.
+
+**What changed.** `transform-box: inherit` (or `initial`, `unset`, `revert`) now takes back a `transform-box` said before it, so the shape turns about the point that Chrome turns it about; it was ignored. `text-decoration-line` written as an attribute with a `var()` no longer underlines a text that a `use` draws: it is a CSS property and not an attribute, and Chrome draws no line. A word like `inherit` or `initial` with more than about 120 spaces beside it is read as the word.
+
+**Pinned by:** `a_wide_word_on_transform_box`, `text_decoration_line_is_no_attribute_in_a_use` and `a_wide_word_behind_many_spaces` of `test_fixtures/svg_css/css_cascade.json`, read by Python, Rust (the web app and the engine of the Windows app) and Swift.
+
 ## 2026-12-23 — Swap Arrowheads exchanges the arrowheads that the Stroke panel shows (every app)
 
 **Affects:** What the Swap Arrowheads button of the Stroke panel does to a selected line, and what the panel shows with nothing selected. A saved drawing opens as it did.

@@ -6324,6 +6324,8 @@ def _parse_css_rotate_prop(val: str) -> tuple[bool, list[float] | None]:
     if low in ("none", "initial", "unset", "revert", "inherit"):
         return (True, None)
     toks = _split_top_level_ws(s)
+    if not toks:
+        return (False, None)
     if len(toks) == 1:
         deg = _parse_css_turn(toks[0])
         if deg is None:
@@ -8976,7 +8978,8 @@ def _css_validate_var_syntax(s: str) -> bool:
         if c == "<" and s[i:i + 4] == "<!--":
             i += 4
             continue
-        ident = _css_ident_func_at(s, i, n)
+        # A backslash before a new line begins no name.
+        ident = None if c == "\\" and s[i + 1:i + 2] in ("\n", "\r", "\f") else _css_ident_func_at(s, i, n)
         if ident is not None:
             fn, j = ident
             if fn == "url":
@@ -10577,7 +10580,7 @@ def _parse_css_block(
             # Custom property declaration `--name: ...;` can contain `{...}` in value.
             if s.startswith("--", pos) or s[pos] == "\\":
                 pi = _css_parse_ident_at(s, pos)
-                if pi is not None and pi[0].startswith("--"):
+                if pi is not None and pi[0].startswith("--") and len(pi[0]) > 2:
                     j = pi[1]
                     while j < n and s[j] in _CSS_TOK_SEP:
                         j += 1

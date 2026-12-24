@@ -8807,7 +8807,7 @@ fn css_has_relative_length_unit(s: &str) -> bool {
 }
 
 fn css_wide_keyword(val: &str) -> Option<&'static str> {
-    if val.is_empty() || val.len() > 128 { return None; }
+    // The bound is the word's, however many spaces stand about it.
     let s = trim_svg_ws(val);
     if s.is_empty() || s.len() > 128 { return None; }
     let canon = |raw: &str| -> Option<&'static str> {
@@ -11393,30 +11393,7 @@ fn css_validate_std_prop(prop: &str, value: &str, parent_geom: &HashMap<String, 
         let k = *GEOMETRY_PROPERTIES.iter().find(|&&p| p == prop)?;
         return Some((k, norm));
     }
-    let norm = if prop == "transform" {
-        if !foreign::is_valid_css_transform(value) { return None; }
-        value.to_string()
-    } else if prop == "transform-origin" {
-        if !foreign::is_valid_css_transform_origin(value) { return None; }
-        value.to_string()
-    } else if prop == "transform-box" {
-        if !foreign::is_valid_css_transform_box(value) { return None; }
-        trim_svg_ws(value).to_ascii_lowercase()
-    } else if prop == "translate" {
-        if !foreign::is_valid_css_translate(value) { return None; }
-        value.to_string()
-    } else if prop == "rotate" {
-        if !foreign::is_valid_css_rotate(value) { return None; }
-        value.to_string()
-    } else if prop == "scale" {
-        if !foreign::is_valid_css_scale(value) { return None; }
-        value.to_string()
-    } else if prop == "text-decoration-line" {
-        let n = normalize_css_presentation_value(prop, value, true, true)?;
-        return Some(("text-decoration", n));
-    } else {
-        normalize_css_presentation_value(prop, value, true, true)?
-    };
+    let norm = normalize_css_presentation_value(prop, value, true, true)?;
     let k = *PRESENTATION_PROPERTIES.iter().find(|&&p| p == prop)?;
     Some((k, norm))
 }
@@ -11425,12 +11402,7 @@ fn css_iacvt_value(prop: &str) -> String {
     if GEOMETRY_PROPERTIES.contains(&prop) {
         return match prop { "d" => "", "x" | "y" | "cx" | "cy" | "r" => "0", _ => "auto" }.to_string();
     }
-    match prop {
-        "transform" | "translate" | "rotate" | "scale" => "none".to_string(),
-        "transform-origin" => "0 0".to_string(),
-        "transform-box" => "view-box".to_string(),
-        _ => "unset".to_string(),
-    }
+    "unset".to_string()
 }
 
 fn css_push_custom_env(
@@ -11836,14 +11808,13 @@ fn prenormalize_css_rule_decl(prop: &str, value: &str) -> Option<(String, String
     if prop.starts_with("--") {
         return Some((prop.to_string(), value.to_string(), false, true, false));
     }
+    let dest = if prop == "text-decoration-line" { "text-decoration" } else { prop };
     if css_has_var(value) {
         if !css_validate_var_syntax(value) { return None; }
-        let dest = if prop == "text-decoration-line" { "text-decoration" } else { prop };
         return Some((dest.to_string(), value.to_string(), false, false, true));
     }
     let trimmed = trim_svg_ws(value);
     if trimmed.eq_ignore_ascii_case("revert-layer") {
-        let dest = if prop == "text-decoration-line" { "text-decoration" } else { prop };
         return Some((dest.to_string(), "revert-layer".to_string(), false, false, false));
     }
     if GEOMETRY_PROPERTIES.contains(&prop) {
@@ -11854,22 +11825,8 @@ fn prenormalize_css_rule_decl(prop: &str, value: &str) -> Option<(String, String
         let norm = resolve_css_geometry_value(prop, value, &empty)?;
         return Some((prop.to_string(), norm, false, false, false));
     }
-    match prop {
-        "transform" => foreign::is_valid_css_transform(value).then(|| (prop.to_string(), value.to_string(), false, false, false)),
-        "transform-origin" => foreign::is_valid_css_transform_origin(value).then(|| (prop.to_string(), value.to_string(), false, false, false)),
-        "transform-box" => foreign::is_valid_css_transform_box(value).then(|| (prop.to_string(), trimmed.to_ascii_lowercase(), false, false, false)),
-        "translate" => foreign::is_valid_css_translate(value).then(|| (prop.to_string(), value.to_string(), false, false, false)),
-        "rotate" => foreign::is_valid_css_rotate(value).then(|| (prop.to_string(), value.to_string(), false, false, false)),
-        "scale" => foreign::is_valid_css_scale(value).then(|| (prop.to_string(), value.to_string(), false, false, false)),
-        "text-decoration-line" => {
-            let n = normalize_css_presentation_value(prop, value, true, true)?;
-            Some(("text-decoration".to_string(), n, false, false, false))
-        }
-        _ => {
-            let n = normalize_css_presentation_value(prop, value, true, true)?;
-            Some((prop.to_string(), n, false, false, false))
-        }
-    }
+    let n = normalize_css_presentation_value(prop, value, true, true)?;
+    Some((dest.to_string(), n, false, false, false))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -18558,7 +18515,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 236);
+        assert!(cases.len() >= 243);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

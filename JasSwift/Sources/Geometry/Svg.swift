@@ -7518,7 +7518,7 @@ private let cssPropertyTypes: Set<String> = [
 ]
 
 private func cssWideKeyword(_ val: String) -> String? {
-    if val.isEmpty || val.utf8.count > 128 { return nil }
+    // The bound is the word's, however many spaces stand about it.
     let s = trimSvgWs(val)
     if s.isEmpty || s.utf8.count > 128 { return nil }
     func canon(_ raw: String) -> String? {
@@ -10062,25 +10062,8 @@ private func cssValidateStdProp(_ prop: String, _ value: String, _ parentGeom: [
         guard let norm = resolveCssGeometryValue(prop, value, parentGeom) else { return nil }
         return (prop, norm)
     }
-    if prop == "transform" {
-        return isValidCssTransform(value) ? (prop, value) : nil
-    } else if prop == "transform-origin" {
-        return isValidCssTransformOrigin(value) ? (prop, value) : nil
-    } else if prop == "transform-box" {
-        return isValidCssTransformBox(value) ? (prop, trimSvgWs(value).lowercased()) : nil
-    } else if prop == "translate" {
-        return isValidCssTranslate(value) ? (prop, value) : nil
-    } else if prop == "rotate" {
-        return isValidCssRotate(value) ? (prop, value) : nil
-    } else if prop == "scale" {
-        return isValidCssScale(value) ? (prop, value) : nil
-    } else if prop == "text-decoration-line" {
-        guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
-        return ("text-decoration", n)
-    } else {
-        guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
-        return (prop, n)
-    }
+    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
+    return (prop, n)
 }
 
 private func cssIacvtValue(_ prop: String) -> String {
@@ -10091,12 +10074,7 @@ private func cssIacvtValue(_ prop: String) -> String {
         default: return "auto"
         }
     }
-    switch prop {
-    case "transform", "translate", "rotate", "scale": return "none"
-    case "transform-origin": return "0 0"
-    case "transform-box": return "view-box"
-    default: return "unset"
-    }
+    return "unset"
 }
 
 private func cssEnvGetComputed(_ env: CssCustomEnv?, _ k: CssWord,
@@ -10496,14 +10474,13 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
         if prop.utf8.starts(with: "--".utf8) {
             return (prop, value, false, true, false)
         }
+        let dest = prop == "text-decoration-line" ? "text-decoration" : prop
         if cssHasVar(value) {
             guard cssValidateVarSyntax(value) else { return nil }
-            let dest = prop == "text-decoration-line" ? "text-decoration" : prop
             return (dest, value, false, false, true)
         }
         let trimmed = trimSvgWs(value)
         if cssAsciiLower(trimmed) == "revert-layer" {
-            let dest = prop == "text-decoration-line" ? "text-decoration" : prop
             return (dest, "revert-layer", false, false, false)
         }
         if geometryProperties.contains(prop) {
@@ -10513,20 +10490,8 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
             guard let norm = resolveCssGeometryValue(prop, value, [:]) else { return nil }
             return (prop, norm, false, false, false)
         }
-        switch prop {
-        case "transform": return isValidCssTransform(value) ? (prop, value, false, false, false) : nil
-        case "transform-origin": return isValidCssTransformOrigin(value) ? (prop, value, false, false, false) : nil
-        case "transform-box": return isValidCssTransformBox(value) ? (prop, trimmed.lowercased(), false, false, false) : nil
-        case "translate": return isValidCssTranslate(value) ? (prop, value, false, false, false) : nil
-        case "rotate": return isValidCssRotate(value) ? (prop, value, false, false, false) : nil
-        case "scale": return isValidCssScale(value) ? (prop, value, false, false, false) : nil
-        case "text-decoration-line":
-            guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
-            return ("text-decoration", n, false, false, false)
-        default:
-            guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
-            return (prop, n, false, false, false)
-        }
+        guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
+        return (dest, n, false, false, false)
     }
 
     let maxLayerRank = layerRanks.first ?? 0
