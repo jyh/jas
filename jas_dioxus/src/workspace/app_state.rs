@@ -719,6 +719,13 @@ impl AppState {
     }
 
     pub(crate) fn new() -> Self {
+        Self::with_session(super::session::load_session())
+    }
+
+    /// The app started with `session`, the documents that were open when it was
+    /// last left (the place of the one in front, and each one's name and
+    /// document), or None.
+    fn with_session(session: Option<(usize, Vec<(String, crate::document::document::Document)>)>) -> Self {
         Self::load_preference_overrides();
         let app_config = Self::load_app_config();
         let workspace_layout = Self::load_or_migrate_workspace(&app_config);
@@ -739,7 +746,7 @@ impl AppState {
         };
         // Restore tabs from previous session, if any.
         let (tabs, active_tab) =
-            if let Some((saved_active, restored)) = super::session::load_session() {
+            if let Some((saved_active, restored)) = session {
                 // Advance the Untitled-N counter past any restored slot so a
                 // later File > New gets a unique name — a restored Untitled-1
                 // plus File > New would otherwise produce a duplicate
@@ -6444,6 +6451,7 @@ mod paint_in_hand {
     use super::*;
     use crate::interpreter::renderer::dispatch_action;
     use crate::workspace::dock_panel::{build_live_panel_overrides, build_live_state_map};
+    use crate::document::document::Document;
     use serde_json::Value;
 
     fn front(st: &mut AppState, name: &Value) -> usize {
@@ -6516,5 +6524,55 @@ mod paint_in_hand {
         }
         assert!(asked >= 19 && shown >= 18, "{asked} shapes drawn, {shown} times beside the panels");
         assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// The app with no document open.
+    fn empty_app() -> AppState {
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.active_tab = 0;
+        st
+    }
+
+    /// `set_active_to_none` is a None like the YAML's: the next document takes it.
+    #[test]
+    fn a_native_none_is_in_hand_in_the_next_document() {
+        for fill_side in [true, false] {
+            let mut st = empty_app();
+            st.add_tab(TabState::new());
+            st.fill_on_top = fill_side;
+            st.set_active_to_none();
+            st.add_tab(TabState::new());
+            let next = &st.tab().unwrap().model;
+            assert_eq!((next.default_fill.is_none(), next.default_stroke.is_none()), (fill_side, !fill_side));
+        }
+    }
+
+    /// The x of an edited document behind brings it to the front to ask; it
+    /// stays there when the person keeps it, so it holds the paint in hand.
+    #[test]
+    fn a_document_that_asks_to_save_holds_it_too() {
+        let mut st = empty_app();
+        st.add_tab(TabState::new());
+        draw(&mut st);
+        st.add_tab(TabState::new());
+        st.set_active_color(Color::from_hex("ff0000").unwrap());
+        assert!(!crate::interpreter::renderer::request_close_tab(&mut st, 0).is_empty(), "fixture: it asks");
+        assert_eq!(st.active_tab, 0);
+        assert_eq!(st.tab().unwrap().model.default_fill.map(|f| f.color.to_hex()).as_deref(), Some("ff0000"));
+    }
+
+    /// The documents of the last session: the one in front holds the app's
+    /// paint, and a place past the last is the last.
+    #[test]
+    fn a_restored_document_in_front_holds_it() {
+        let two = || vec![("a".to_string(), Document::default()), ("b".to_string(), Document::default())];
+        for (saved, front) in [(0, 0), (1, 1), (7, 1)] {
+            let st = AppState::with_session(Some((saved, two())));
+            assert_eq!((st.active_tab, st.tabs.len()), (front, 2));
+            let model = &st.tab().unwrap().model;
+            assert!(st.app_default_fill.is_some() && st.app_default_stroke.is_some());
+            assert_eq!((model.default_fill, model.default_stroke), (st.app_default_fill, st.app_default_stroke), "saved in front: {saved}");
+        }
     }
 }

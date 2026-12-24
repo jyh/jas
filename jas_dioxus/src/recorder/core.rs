@@ -699,6 +699,31 @@ mod tests {
         assert_eq!(cases[1]["app_state"]["fill_color"], json!("#ff0000"));
     }
 
+    /// The paint in hand is context too: a case states the fill and the stroke
+    /// in hand at its press, and a change of either begins another case.
+    #[test]
+    fn the_paint_in_hand_is_stated_and_segments() {
+        use crate::geometry::element::{Color, Fill, Stroke};
+        use crate::geometry::test_json::{parse_fill, parse_stroke};
+        let mut model = test_model();
+        let mut r = Recorder::new(Seam::Gesture, "paint", &model);
+        let st = empty_state();
+        let blue = Color::from_hex("0000ff").unwrap();
+        let hands = [(None, Some(Stroke::new(Color::BLACK, 1.0))), (Some(Fill::new(blue)), Some(Stroke::new(Color::BLACK, 1.0))),
+                     (Some(Fill::new(blue)), Some(Stroke::new(blue, 4.0))), (Some(Fill::new(blue)), None)];
+        for (fill, stroke) in &hands {
+            (model.default_fill, model.default_stroke) = (*fill, *stroke);
+            for _ in 0..2 {
+                r.record_pointer_event("press", 1.0, 1.0, false, false, false, "rect", &st, &model);
+                r.record_pointer_event("release", 2.0, 2.0, false, false, false, "rect", &st, &model);
+            }
+        }
+        let env = r.finish(&model);
+        let cases = env["cases"].as_array().unwrap();
+        let stated: Vec<_> = cases.iter().map(|c| (parse_fill(&c["paint"]["fill"]), parse_stroke(&c["paint"]["stroke"]))).collect();
+        assert_eq!(stated, hands, "one case for each paint, and each states its own");
+    }
+
     /// Segmentation law: an action dispatch during gesture recording
     /// closes the open case (the action may mutate the document outside
     /// the pointer seam); pointer traffic after it opens a new case.

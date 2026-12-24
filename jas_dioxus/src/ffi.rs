@@ -1016,11 +1016,7 @@ pub unsafe extern "C" fn jas_panel_event(
         return JasBytes::empty();
     };
 
-    let before = {
-        let mut panel = engine.panel.borrow_mut();
-        panel.materialize(&engine.model.borrow());
-        panel.clone()
-    };
+    engine.panel.borrow_mut().materialize(&engine.model.borrow());
     let outcome = engine.panel.borrow_mut().apply_edit(&target, &value);
     if outcome == EditOutcome::NoSuchTarget {
         set_panel_event_error(engine, "BadParamType", &target);
@@ -1028,11 +1024,12 @@ pub unsafe extern "C" fn jas_panel_event(
     }
     // A tick is a LIVE edit, as the colour bar's `change` is: the colour goes to
     // the document in front, whose paint in hand the panel shows. A tick that
-    // moved the slice alone would show nothing (row 815).
+    // moved the slice alone would show nothing (row 815). Every widget that
+    // reaches here is bound to a colour, so each tick paints, one that says the
+    // colour in hand too: the selected shapes may have others.
     {
         let panel = engine.panel.borrow();
-        let (was, now) = if panel.fill_on_top { (before.fill, panel.fill) } else { (before.stroke, panel.stroke) };
-        if let Some((r, g, b)) = now.filter(|_| was != now && before.fill_on_top == panel.fill_on_top) {
+        if let Some((r, g, b)) = if panel.fill_on_top { panel.fill } else { panel.stroke } {
             crate::interpreter::colour_host::apply_active_colour_live(
                 &mut engine.model.borrow_mut(), panel.fill_on_top, crate::geometry::element::Color::rgb(r, g, b));
         }
@@ -13270,7 +13267,7 @@ mod tests {
     /// Row 815: a tick is a live edit of the paint in hand. After a commit, with
     /// the fill or the stroke on top, the panel, the document's default and the
     /// selected shape all follow the tick; no undo step and no recent colour is
-    /// taken, and a tick of the mode paints nothing.
+    /// taken.
     #[test]
     fn a_colour_tick_moves_the_document_and_not_the_panel_alone() {
         use crate::panel_behavior::test_fixture::misaligned;
@@ -13308,6 +13305,47 @@ mod tests {
                 unsafe { jas_engine_free(e) };
             }
         }
+    }
+
+    /// A tick paints every selected shape, where it says the colour in hand too:
+    /// beside shapes of two colours the panel shows the paint in hand, and a
+    /// slider that lands on it has still been moved. So do the web's
+    /// `set_active_color_live` and the Mac's `setActiveColorLive`.
+    #[test]
+    fn a_tick_of_the_colour_in_hand_paints_a_mixed_selection() {
+        use crate::document::controller::Controller;
+        use crate::document::test_fixture::{model_with, rect};
+        use crate::geometry::element::{Color, Fill, Stroke};
+        let _counters = crate::ffi_instr::test_lock::lock();
+        for fill_side in [true, false] {
+            let mut m = model_with(vec![rect(10.0, 20.0, 30.0, 40.0), rect(60.0, 20.0, 30.0, 40.0)], &[]);
+            for (i, hex) in ["0000ff", "ff0000"].into_iter().enumerate() {
+                let colour = Color::from_hex(hex).unwrap();
+                Controller::set_selection(&mut m, vec![crate::document::document::ElementSelection::all(vec![0, i])]);
+                Controller::set_selection_fill(&mut m, Some(Fill::new(colour)));
+                Controller::set_selection_stroke(&mut m, Some(Stroke::new(colour, 2.0)));
+            }
+            Controller::set_selection(&mut m, (0..2).map(|i| crate::document::document::ElementSelection::all(vec![0, i])).collect());
+            let e = engine_with(m);
+            engine_of(e).panel.borrow_mut().fill_on_top = fill_side;
+            let painted = || engine_of(e).with_model(|m| [0, 1].map(|i| {
+                let shape = m.document().get_element(&vec![0, i]).unwrap().clone();
+                if fill_side { shape.fill().unwrap().color.to_hex() } else { shape.stroke().unwrap().color.to_hex() }
+            }));
+            assert_eq!(painted(), ["0000ff", "ff0000"], "fixture: two colours");
+            let in_hand = if fill_side { "ffffff" } else { "000000" };
+            assert!(bind_rows(e, crate::panel_scope::COLOUR_PANEL).contains(&format!("\"{in_hand}\"")), "fixture: the panel shows the paint in hand");
+            colour_tick(e, "cp_hex", serde_json::json!(in_hand));
+            assert_eq!(painted(), [in_hand, in_hand], "fill on top {fill_side}");
+            unsafe { jas_engine_free(e) };
+        }
+        // The door paints at every tick it takes, so every widget that reaches
+        // it has to be bound to a colour: none is bound to the mode or the side.
+        let spec = Workspace::load().unwrap().panel(crate::panel_scope::COLOUR_PANEL).unwrap().to_string();
+        for bound in ["panel.mode", "state.fill_on_top"] {
+            assert!(!spec.contains(&format!("\"value\":\"{bound}\"")), "a widget of the Color panel is bound to {bound}");
+        }
+        assert!(spec.contains("\"value\":\"panel.hex\""), "fixture: how a bound widget is written");
     }
 
     /// None in hand is shown as none, whatever colour the panel's own slice was
