@@ -194,6 +194,11 @@
       "verdict": "leaf_only",
       "reason": "Parses non-group SVG leaf elements. Container <g> elements (Group, Layer, and live <g> wrappers) never reach here: parse_element intercepts tag == \"g\" FIRST and calls parse_group_element directly so 64-deep group recursion does not carry all leaf variant slots on the debug call stack (row 615).",
       "handled_at": "geometry/svg.rs::parse_element -> parse_group_element"
+    },
+    "swift:JasSwift/Sources/Geometry/Element.swift::swapPaint": {
+      "verdict": "leaf_only",
+      "reason": "The swap of one leaf's own two paints. A Group or Layer has none and is returned as it is; the one caller, Controller.swapSelectionPaint, goes through mapPaintable, which reaches every member, and the wrapper's child is reached the same way (row 786; operations/swap_paint.json, member-both and member-stroke).",
+      "handled_at": "JasSwift/Sources/Document/Controller.swift::swapSelectionPaint -> mapPaintable"
     }
   }
 }

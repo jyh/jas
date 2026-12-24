@@ -1595,6 +1595,22 @@ impl Controller {
         true
     }
 
+    /// Exchange the fill and the stroke of every selected paintable leaf, each
+    /// its own two (`element::swap_paint`). No undo step when nothing changes.
+    pub fn swap_selection_paint(model: &mut Model) {
+        use crate::geometry::element::{map_paintable, swap_paint};
+        let doc = model.document().clone();
+        let mut new_doc = doc.clone();
+        for es in &doc.selection {
+            if let Some(elem) = doc.get_element(&es.path) {
+                new_doc = new_doc.replace_element(&es.path, map_paintable(elem, &swap_paint));
+            }
+        }
+        if new_doc.layers != doc.layers {
+            model.edit_document(new_doc);
+        }
+    }
+
     /// Set the `fill_gradient` field of every selected element to the
     /// given value (`gradient_host::apply_gradient_to_selection` writes through it).
     /// Pass `None` to clear (demote to solid; the existing `fill` value

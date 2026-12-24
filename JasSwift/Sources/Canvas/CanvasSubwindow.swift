@@ -4428,12 +4428,9 @@ class CanvasNSView: NSView {
                     super.keyDown(with: event)
                 }
             case "X":
-                // Swap fill and stroke colors (shift+x, no Cmd). The law is
-                // stated once, in Controller.swapFillStrokeColors (the Swift
-                // statement of Rust's app_state.rs `swap_fill_stroke`); the
-                // fill/stroke widget arrow routes to the same call.
+                // Shift+X, no Cmd: the action `workspace/shortcuts.yaml` names (row 786).
                 if !hasCmd {
-                    controller?.swapFillStrokeColors()
+                    if let model = controller?.model { LayersPanel.dispatchYamlAction("swap_fill_stroke", model: model) }
                 } else {
                     super.keyDown(with: event)
                 }

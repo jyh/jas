@@ -1433,18 +1433,10 @@ struct FillStrokeWidget: View {
         }
     }
 
-    private func swapColors() {
-        // The law lives in ONE place — Controller.swapFillStrokeColors, the
-        // Swift statement of the Rust `AppState::swap_fill_stroke` — and
-        // both this widget arrow and the Shift+X key route there. It used to
-        // be a second copy that additionally sourced the two colours from
-        // the SELECTION (defaults as fallback) while Shift+X and Rust
-        // sourced the DEFAULTS, so the same action swapped different colours
-        // depending on how it was invoked. Default-sourced is the right
-        // semantic: the defaults are also what decides `nil`, and per-element
-        // sourcing would swap a Line's stroke away to nothing, since a Line
-        // holds no fill.
-        Controller(model: model).swapFillStrokeColors()
+    /// The arrow does what the template's node does, the action
+    /// `swap_fill_stroke` (row 786).
+    func swapColors() {
+        toolbarModeClick("swap_btn", model: model)
     }
 
     /// The Default button does what the template's node does, the action

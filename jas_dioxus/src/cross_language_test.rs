@@ -6547,6 +6547,12 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn operation_swap_paint() {
+        // Row 786: each selected element exchanges its own two paints.
+        run_operation_fixture("operations/swap_paint.json");
+    }
+
+    #[test]
     fn operation_tspan_fill_ops() {
         run_operation_fixture("operations/tspan_fill_ops.json");
     }

@@ -529,17 +529,20 @@ implementation can silently demote a colour again.
 
 **Colour is not part of this.** A colour pick changes the colour and
 nothing else, through the same preserve-the-rest rule (`recolor_stroke` /
-`recolorStroke`), and so does the fill/stroke swap (Shift+X, the widget
-arrow, the Color-panel button) — it swaps the two **colours**, and it
-sources them from the **new-element defaults**, never per element. The
-defaults are what decides `nil` (no fill / no stroke swaps too), and
-per-element sourcing breaks on the commonest case: a Line holds no fill,
-so its "own" fill colour is nothing and the swap would take its stroke
-away instead of recolouring it. Each port states this once — Rust
-`AppState::swap_fill_stroke`, Swift `Controller.swapFillStrokeColors` —
-and every call site routes there, so the keyboard path and the widget
-path cannot drift apart (they had: Swift's widget arrow sourced the
-selection while Shift+X sourced the defaults). Resetting
+`recolorStroke`).
+
+**The swap** (Shift+X, the widget arrow, the Color-panel button) is the
+action `swap_fill_stroke` in every app, and `workspace/actions.yaml` states
+it whole. Each selected element exchanges its OWN two paints (`swap_paint` /
+`swapPaint`), so a second press gives a mixed selection back. Until
+2026-12-23 (row 786) the two colours came from the new-element defaults and
+were stamped over the whole selection, which lost every element's own
+colours; the reason given was a Line, which holds no fill, so that its stroke
+would be taken away. That case is ruled by itself now: an element with no
+inside (`is_closed_shape` / `isClosedShape`) that has one paint is left
+alone. What a second press does not give back is the width, caps and dashes
+of a closed shape that had a stroke ALONE: the model has no stroke without a
+colour, and the None button loses them too. Resetting
 to defaults (`reset_fill_stroke`) is the one action that legitimately
 replaces the whole set of stroke attributes, and `workspace/actions.yaml`
 enumerates what it resets.
@@ -594,13 +597,8 @@ Open follow-ups:
 Banked by the STROKEWIDTH council (2026-07-24) — decided, deferred, and
 written down here so the decision does not live only in a commit message:
 
-- **Per-element swap-colour sourcing.** The fill/stroke swap sources both
-  colours from the new-element defaults, in every port. Sourcing them per
-  element (so a mixed selection swaps each element's own two colours) is a
-  plausible future feature, but it needs an answer for elements that hold
-  only one of the two — a Line has no fill, and swapping its stroke away
-  to nothing is not what the arrow promises. Revisit with the
-  multi-selection story, not before.
+- ~~**Per-element swap-colour sourcing.**~~ Built 2026-12-23 (row 786):
+  *The swap*, above.
 - **`reset_fill_stroke` still replaces whole attributes.** Reset
   is the one action that legitimately does; `workspace/actions.yaml`
   enumerates exactly what it resets. Left as intended semantics, not an

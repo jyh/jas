@@ -145,3 +145,52 @@ private func clickColorPanel(_ id: String, _ model: Model) throws {
 @MainActor @Test func theWidgetsDefaultButtonIsTheYamlReset() throws {
     try checkReset("the button") { FillStrokeWidget(model: $0, onDoubleClick: { _ in }).resetDefaults() }
 }
+
+// Row 786: Shift+X and the widget's arrow are the action `swap_fill_stroke`.
+// They stamped the two DEFAULTS over the selection until then.
+
+/// What a swap leaves, whichever way it was asked for: with a rect selected,
+/// its own two colours exchanged and the defaults as they were; with nothing
+/// selected, the two defaults exchanged and no edit.
+@MainActor private func checkSwap(_ how: String, _ swap: (Model) throws -> Void) throws {
+    let red = Color(r: 1, g: 0, b: 0), blue = Color(r: 0, g: 0, b: 1), green = Color(r: 0, g: 1, b: 0)
+    let model = selectedRect(fill: Fill(color: red, opacity: 0.5),
+                             stroke: Stroke(color: blue, width: 7, linecap: .round, opacity: 0.25))
+    model.defaultFill = Fill(color: green, opacity: 0.75)
+    model.defaultStroke = Stroke(color: .white, width: 3)
+    let before = model.document.layers
+    try swap(model)
+    let painted = try #require(model.document.layers.first?.children.first, "the rect")
+    #expect(painted.fill == Fill(color: blue, opacity: 0.5), "\(how): the fill (got \(String(describing: painted.fill)))")
+    #expect(painted.stroke == Stroke(color: red, width: 7, linecap: .round, opacity: 0.25),
+            "\(how): the stroke (got \(String(describing: painted.stroke)))")
+    #expect(model.defaultFill == Fill(color: green, opacity: 0.75), "\(how): the next element's fill")
+    #expect(model.defaultStroke == Stroke(color: .white, width: 3), "\(how): the next element's stroke")
+    try swap(model)
+    #expect(model.document.layers == before, "\(how): a second press gives it back")
+    model.undo()
+    model.undo()
+    #expect(model.document.layers == before && !model.canUndo, "\(how): one undo step a press")
+
+    var none = model.document
+    none = Document(layers: none.layers, selectedLayer: none.selectedLayer, selection: [])
+    model.setDocumentForTest(none)
+    try swap(model)
+    #expect(model.defaultFill == Fill(color: .white, opacity: 0.75), "\(how): nothing selected, the fill")
+    #expect(model.defaultStroke == Stroke(color: green, width: 3), "\(how): nothing selected, the stroke")
+    #expect(model.document.layers == before && !model.canUndo, "\(how): nothing selected, no edit")
+}
+
+@MainActor @Test func theShiftXKeyIsTheYamlSwap() throws {
+    try checkSwap("Shift+X") { model in
+        let view = CanvasNSView()
+        view.controller = Controller(model: model)
+        view.keyDown(with: try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: 0,
+            context: nil, characters: "X", charactersIgnoringModifiers: "X", isARepeat: false, keyCode: 7)))
+    }
+}
+
+@MainActor @Test func theWidgetsArrowIsTheYamlSwap() throws {
+    try checkSwap("the arrow") { FillStrokeWidget(model: $0, onDoubleClick: { _ in }).swapColors() }
+}

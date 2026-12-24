@@ -529,14 +529,29 @@
       ]
     },
     "swap_fill_stroke": {
-      "description": "Swap the fill and stroke colors. The fill color becomes the stroke color and vice versa. Null values (no fill / no stroke) are swapped too. The toolbar swatches update immediately.\n",
+      "description": "Swap the fill and the stroke. When elements are selected, each selected paintable element exchanges its OWN two colors, a gradient with them, and in a Text or TextPath each range exchanges the two it wears; so a second press gives a mixed selection back as it was. Only the paints change places: a stroke keeps its width, caps, joins, dashes and arrowheads, and each side its opacity. An element with a fill alone ends with a stroke alone (1 pt, with the fill's opacity), and one with a stroke alone ends with a fill alone; there the stroke's width is gone, as with the None button, for there is no stroke without a color. An element with no inside (a line, a polyline, a path with an open part) that has only one of the two is left as it is, for its line would vanish, and so is a live copy that has only one of its own. The colors for new elements stay as they are. It is one undo step, and none when nothing changes. With nothing selected, the two colors for new elements change places, none (no fill, no stroke) too. The toolbar swatches update immediately.\n",
       "category": "fill_stroke",
       "effects": [
         {
-          "swap": [
-            "fill_color",
-            "stroke_color"
-          ]
+          "if": {
+            "condition": "active_document.has_selection",
+            "then": [
+              {
+                "doc.op": {
+                  "op": "edit_selection_color",
+                  "edit": "'swap'"
+                }
+              }
+            ],
+            "else": [
+              {
+                "swap": [
+                  "fill_color",
+                  "stroke_color"
+                ]
+              }
+            ]
+          }
         }
       ]
     },

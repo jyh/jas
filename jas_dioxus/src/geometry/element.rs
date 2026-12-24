@@ -4112,6 +4112,72 @@ pub fn with_stroke_gradient(elem: &Element, gradient: Option<Box<Gradient>>) -> 
 /// For Text and TextPath (TSPAN.md, Row 623): a fill chosen for a whole text
 /// applies to every letter, so per-tspan fill overrides are cleared to inherit
 /// (`None`) and adjacent equal tspans are merged.
+/// The two colours exchanged. Every other setting stays on its side, the
+/// opacities too; a paint that comes to an empty side brings its opacity, and
+/// a new stroke is as wide as `like` (plain when there is none).
+fn swapped_paints(fill: Option<Fill>, stroke: Option<Stroke>, like: Option<Stroke>) -> (Option<Fill>, Option<Stroke>) {
+    match (fill, stroke) {
+        (None, None) => (None, None),
+        (Some(f), None) => (None, Some(Stroke { color: f.color, opacity: f.opacity, ..like.unwrap_or(Stroke::new(f.color, 1.0)) })),
+        (None, Some(s)) => (Some(Fill { color: s.color, opacity: s.opacity }), None),
+        (Some(f), Some(s)) => (Some(Fill { color: s.color, ..f }), Some(Stroke { color: f.color, ..s })),
+    }
+}
+
+/// `elem` with its own fill and stroke exchanged, gradients too
+/// (actions.yaml `swap_fill_stroke`; STROKE.md, The swap).
+///
+/// An element with no inside (a line, a polyline, a path with an open part)
+/// that has ONE paint is left as it is: its line would vanish. So is a live
+/// copy with one, whose missing paint is its original's and not none. In a
+/// Text or TextPath each range exchanges the two paints it wears, one without
+/// a stroke by the element's own, and says again only what differs from the
+/// element's. The reference's `swap_paint`.
+pub fn swap_paint(elem: &Element) -> Element {
+    use super::live::LiveVariant;
+    use crate::geometry::tspan::{merge, Tspan, TspanFill, TspanStroke};
+    match elem {
+        Element::Line(_) | Element::Group(_) | Element::Layer(_) => return elem.clone(),
+        Element::Live(LiveVariant::Transformed(t)) => {
+            return Element::Live(LiveVariant::Transformed(super::live::TransformedElem {
+                child: std::rc::Rc::new(map_paintable(&t.child, &swap_paint)),
+                ..t.clone()
+            }));
+        }
+        _ => {}
+    }
+    let (over, along) = (elem.fill_gradient().cloned(), elem.stroke_gradient().cloned());
+    // A gradient with no solid under it brings the solid of its first stop, as
+    // the Color button would: a stroke's gradient is drawn on a solid one alone.
+    let first = |g: &Option<Gradient>| g.as_ref().and_then(|g| g.stops.first()).map(|s| s.color);
+    let fill = elem.fill().copied().or_else(|| first(&over).map(Fill::new));
+    let stroke = elem.stroke().copied().or_else(|| first(&along).map(|c| Stroke::new(c, 1.0)));
+    let is_copy = matches!(elem, Element::Live(LiveVariant::Reference(_)));
+    if fill.is_some() != stroke.is_some() && (is_copy || !is_closed_shape(elem)) {
+        return elem.clone();
+    }
+    let (new_fill, new_stroke) = swapped_paints(fill, stroke, None);
+    let ranges = |tspans: &[Tspan]| {
+        merge(&tspans.iter().map(|t| {
+            let (f, s) = swapped_paints(t.effective_fill(&fill), t.effective_stroke(&stroke), stroke);
+            let s = if s == new_stroke { s } else { s.map(strip_tspan_stroke_arrows) };
+            Tspan {
+                fill: (f != new_fill).then(|| f.map_or(TspanFill::None, TspanFill::Paint)),
+                stroke: (s != new_stroke).then(|| s.map_or(TspanStroke::None, TspanStroke::Paint)),
+                ..t.clone()
+            }
+        }).collect::<Vec<_>>())
+    };
+    match elem {
+        Element::Text(e) => Element::Text(TextElem { fill: new_fill, stroke: new_stroke, tspans: ranges(&e.tspans), ..e.clone() }),
+        Element::TextPath(e) => Element::TextPath(TextPathElem { fill: new_fill, stroke: new_stroke, tspans: ranges(&e.tspans), ..e.clone() }),
+        _ => {
+            let painted = with_stroke(&with_fill(elem, new_fill), new_stroke);
+            with_stroke_gradient(&with_fill_gradient(&painted, along.map(Box::new)), over.map(Box::new))
+        }
+    }
+}
+
 pub fn with_fill(elem: &Element, fill: Option<Fill>) -> Element {
     match elem {
         Element::Rect(e) => Element::Rect(RectElem { fill, ..e.clone() }),

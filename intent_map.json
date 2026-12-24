@@ -1129,8 +1129,10 @@
       "doc_verbs": []
     },
     "swap_fill_stroke": {
-      "class": "ui-state",
-      "doc_verbs": []
+      "class": "journaling",
+      "doc_verbs": [
+        "doc.op"
+      ]
     },
     "swatch_options_confirm": {
       "class": "ui-state",
@@ -1402,11 +1404,11 @@
     ],
     "by_class": {
       "doc-direct": 5,
-      "journaling": 68,
+      "journaling": 69,
       "native-intercept": 1,
       "preview": 3,
       "tool-lifecycle": 1,
-      "ui-state": 186,
+      "ui-state": 185,
       "view": 6
     },
     "doc_verbs_outside_action_seam": [
@@ -1460,7 +1462,7 @@
       "doc.zoom.scrubby",
       "doc.zoom.set_full"
     ],
-    "journaling_actions": 68,
+    "journaling_actions": 69,
     "native_intercepts": [
       "export_to_pdf"
     ],

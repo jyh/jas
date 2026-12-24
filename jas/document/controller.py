@@ -2011,6 +2011,23 @@ class Controller:
         self._model.edit_document(new_doc)
         return True
 
+    def swap_selection_paint(self) -> bool:
+        """Exchange the fill and the stroke of every selected paintable leaf,
+        each its own two (``geometry.element.swap_paint``). No undo step when
+        nothing changes. Mirrors the Rust ``Controller::swap_selection_paint``."""
+        from geometry.element import swap_paint
+        doc = self._model.document
+        new_doc = doc
+        for es in doc.selection:
+            elem = new_doc.get_element(es.path)
+            new_elem = map_paintable(elem, swap_paint)
+            if new_elem != elem:
+                new_doc = new_doc.replace_element(es.path, new_elem)
+        if new_doc is doc:
+            return False
+        self._model.edit_document(new_doc)
+        return True
+
     def set_selection_fill_live(self, fill: Fill | None) -> None:
         """Live, NON-undoable fill set for per-tick color-slider drag
         (``set_active_color_live``). Undo is captured once on pointer-up by

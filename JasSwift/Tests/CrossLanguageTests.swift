@@ -1173,6 +1173,11 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("tspan_ops.json")
 }
 
+/// Row 786: each selected element exchanges its own two paints.
+@Test func operationSwapPaint() throws {
+    try runOperationFixture("swap_paint.json")
+}
+
 /// Row 623: per-range fill writes, whole-text fill choice clearing tspan
 /// overrides, and per-range colour / fill-opacity edits.
 @Test func operationTspanFillOps() throws {
