@@ -371,6 +371,31 @@
     "type": "color"
   },
   {
+    "expr": "hsb(0, 0, 30)",
+    "expected": "#4d4d4d",
+    "type": "color"
+  },
+  {
+    "expr": "hsb(0, 0, 70)",
+    "expected": "#b3b3b3",
+    "type": "color"
+  },
+  {
+    "expr": "grayscale(30)",
+    "expected": "#b3b3b3",
+    "type": "color"
+  },
+  {
+    "expr": "cmyk(0, 0, 0, 30)",
+    "expected": "#b3b3b3",
+    "type": "color"
+  },
+  {
+    "expr": "hsb_h(\"#280300\")",
+    "expected": 5,
+    "type": "number"
+  },
+  {
     "expr": "hsb(0, 200, 200)",
     "expected": "#ff0000",
     "type": "color"

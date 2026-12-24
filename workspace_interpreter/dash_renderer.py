@@ -29,6 +29,8 @@ from __future__ import annotations
 import math
 from typing import Iterable
 
+from workspace_interpreter.rounding import nearest
+
 # ── Public API ───────────────────────────────────────────────────
 
 
@@ -254,12 +256,6 @@ def _boundary_kind(i: int, n_segs: int, closed: bool) -> str:
     return "II"
 
 
-def _nearest(v: float) -> int:
-    """The whole number nearest to `v`, and of two as near the greater, as the apps
-    take it. Python's own `round` takes the even one."""
-    return math.floor(v) + (v - math.floor(v) >= 0.5)
-
-
 def _solve_segment_scale(
     seg_l: float, pattern: tuple[float, ...], kind: str
 ) -> float:
@@ -281,14 +277,14 @@ def _solve_segment_scale(
     base_period = sum(pattern)
     d0 = pattern[0]
     if kind == "II":
-        m = max(1, _nearest(seg_l / base_period))
+        m = max(1, nearest(seg_l / base_period))
         return seg_l / (m * base_period)
     if kind == "EE":
-        m = max(0, _nearest((seg_l - d0) / base_period))
+        m = max(0, nearest((seg_l - d0) / base_period))
         denom = m * base_period + d0
         return seg_l / denom if denom > 0 else 1.0
     # EI or IE
-    m = max(1, _nearest((seg_l - 0.5 * d0) / base_period))
+    m = max(1, nearest((seg_l - 0.5 * d0) / base_period))
     denom = m * base_period + 0.5 * d0
     return seg_l / denom if denom > 0 else 1.0
 
