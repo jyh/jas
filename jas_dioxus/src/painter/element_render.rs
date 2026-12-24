@@ -1860,14 +1860,21 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
     let (start, end) = if look.arrows { arrowheads::setbacks(s) } else { (0.0, 0.0) };
     let cut = (start > 0.0 || end > 0.0).then(|| crate::algorithms::arrow_trim::trim_path(path, start, end));
     let drawn = cut.as_deref().unwrap_or(path);
-    let style = |width: f64| {
-        let style = stroke_style(s, width);
-        // The head covers the end of the line, which is cut square under it.
-        if cut.is_some() { StrokeStyle { cap: super::LineCap::Butt, ..style } } else { style }
-    };
+    let align = s.on(is_closed_path(path));
+    let width = if align == StrokeAlign::Center { s.width } else { s.width * 2.0 };
+    // The head covers the end that was cut for it, which is square: what a cap would draw
+    // past the cut is kept out. Every other end, and every dash, has its cap.
+    let widest = if look.widths.is_empty() { width } else { look.widths.iter().fold(0.0, |w: f64, p| w.max(2.0 * p.width_left).max(2.0 * p.width_right)) };
+    let past = cut.as_deref().filter(|_| s.linecap != super::LineCap::Butt).and_then(|cut| crate::algorithms::arrow_trim::past_ends(cut, widest));
+    if let Some([before, after]) = &past {
+        p.push_state(super::Transform::IDENTITY);
+        for (_, end) in [(start, before), (end, after)].iter().filter(|(back, _)| *back > 0.0) {
+            p.clip(&[end.as_slice(), &huge_rect_path()].concat(), FillRule::EvenOdd);
+        }
+    }
     if !look.widths.is_empty() {
         use crate::algorithms::offset_path::{flatten_outline, variable_width_outline_line, variable_width_outlines, CAP_ARC_STEPS};
-        let cap = style(0.0).cap;
+        let cap = s.linecap;
         let outlines = match *drawn {
             [PathCommand::MoveTo { x: x1, y: y1 }, PathCommand::LineTo { x: x2, y: y2 }] => vec![variable_width_outline_line(x1, y1, x2, y2, look.widths, cap)],
             _ => variable_width_outlines(drawn, look.widths, cap),
@@ -1886,11 +1893,10 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
         } else {
             drawn
         };
-        let align = s.on(is_closed_path(path));
         if lines.is_empty() {
             // The heads take up the whole path.
         } else if align == StrokeAlign::Center {
-            p.stroke_path(lines, &look.brush, &style(s.width), alpha);
+            p.stroke_path(lines, &look.brush, &stroke_style(s, width), alpha);
         } else {
             // On one side: twice as wide, and the other side clipped away
             // (contract A5: the caller builds the region, a huge box less the
@@ -1901,9 +1907,12 @@ fn emit_stroke(p: &mut dyn Painter, path: &[PathCommand], look: &Stroked, eff: f
             } else {
                 p.clip(&[path, &huge_rect_path()].concat(), FillRule::EvenOdd);
             }
-            p.stroke_path(lines, &look.brush, &style(s.width * 2.0), alpha);
+            p.stroke_path(lines, &look.brush, &stroke_style(s, width), alpha);
             p.pop_state();
         }
+    }
+    if past.is_some() {
+        p.pop_state();
     }
     if look.arrows {
         for head in arrowheads::heads(path, s) {

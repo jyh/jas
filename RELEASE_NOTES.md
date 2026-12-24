@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — An arrowhead leaves the other ends of a line their caps (web, Mac and Windows)
+
+**Affects:** the picture of a stroke with an arrowhead and round or projecting caps. The drawing itself, and what is saved, do not change.
+
+**Before:** an arrowhead at one end made every end of the line square: the end with no head, the ends of the path's other pieces, and every dash. The dots of the dash-dot preset, which are round caps alone, were not drawn at all.
+
+**Now:** only the end that the head covers is square.
+
+**Pinned by** eleven cases of `test_fixtures/paint/strokes.json` (`an_arrow_on_a_round_cap` and the ten after it). `an_arrow_on_a_round_cap` had its other end square, as the apps drew it. The rule is in `transcripts/STROKE.md`, "How a stroke is drawn".
+
 ## 2026-12-24 — The tool comes back when Space is let go elsewhere (web and Mac)
 
 **Affects:** the Hand tool while Space is held.
