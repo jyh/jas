@@ -99,3 +99,49 @@ private func clickColorPanel(_ id: String, _ model: Model) throws {
         #expect(model.stateStore.get("fill_on_top") as? Bool == onTop)
     }
 }
+
+// Row 783: the D key and the widget's Default button are the action
+// `reset_fill_stroke` (`workspace/shortcuts.yaml`; the template's `reset_btn`).
+// Each had a copy of its own that took the fill AWAY, where the action gives a
+// white one, and left the Stroke panel, the app's defaults and `fill_on_top`.
+
+/// What a reset leaves, whichever way it was asked for.
+@MainActor private func checkReset(_ how: String, _ reset: (Model) throws -> Void) throws {
+    let old = Fill(color: Color(r: 1, g: 0, b: 0), opacity: 0.5)
+    let wide = Stroke(color: Color(r: 0, g: 0, b: 1), width: 7, linecap: .round, opacity: 0.25)
+    let model = selectedRect(fill: old, stroke: wide)
+    model.stateStore.initPanel("stroke_panel_content",
+                               defaults: try #require(WorkspaceData.load()).panelStateDefaults("stroke_panel_content"))
+    model.stateStore.setPanel("stroke_panel_content", "cap", "round")
+    fillStrokeSquareClick(isFill: false, model: model)
+    try reset(model)
+    let painted = try #require(model.document.layers.first?.children.first, "the rect")
+    #expect(painted.fill == Fill(color: .white, opacity: 0.5), "\(how): the fill (got \(String(describing: painted.fill)))")
+    #expect(painted.stroke == Stroke(color: .black, width: 1, opacity: 0.25), "\(how): the stroke (got \(String(describing: painted.stroke)))")
+    #expect(model.defaultFill == Fill(color: .white), "\(how): the next element's fill")
+    #expect(model.defaultStroke == Stroke(color: .black), "\(how): the next element's stroke")
+    #expect(model.appDefaultFill == Fill(color: .white), "\(how): the next document's fill")
+    #expect(model.appDefaultStroke == Stroke(color: .black), "\(how): the next document's stroke")
+    #expect(model.stateStore.getPanel("stroke_panel_content", "cap") as? String == "butt", "\(how): the panel's own cap")
+    #expect(model.fillOnTop, "\(how): the fill is in front")
+    model.undo()
+    let back = try #require(model.document.layers.first?.children.first, "the rect")
+    #expect(back.fill == old && back.stroke == wide, "\(how): one undo step")
+    #expect(!model.canUndo, "\(how): and no second")
+}
+
+@MainActor @Test func theDKeyIsTheYamlReset() throws {
+    for chars in ["d", "D"] {
+        try checkReset("the \(chars) key") { model in
+            let view = CanvasNSView()
+            view.controller = Controller(model: model)
+            view.keyDown(with: try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: chars == "D" ? .shift : [], timestamp: 0, windowNumber: 0,
+                context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: 2)))
+        }
+    }
+}
+
+@MainActor @Test func theWidgetsDefaultButtonIsTheYamlReset() throws {
+    try checkReset("the button") { FillStrokeWidget(model: $0, onDoubleClick: { _ in }).resetDefaults() }
+}

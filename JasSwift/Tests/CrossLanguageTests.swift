@@ -6755,6 +6755,13 @@ private func runActionCase(_ tc: [String: Any], svgText: String? = nil)
             model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
         }
     }
+    // `panel_state`: a panel's own fields as an edit before the case left them.
+    // Mirrors Rust's `run_action_case_deferred`.
+    for (pid, fields) in tc["panel_state"] as? [String: Any] ?? [:] {
+        for (key, value) in fields as! [String: Any] {
+            model.stateStore.setPanel(pid, key, value)
+        }
+    }
     // Optional Layers-panel selection, published where the live panel publishes
     // it (`YamlPanelBodyView`'s mirror into `layers_panel_content`). No verb
     // sets it: the native row click does. Mirrors Rust `run_action_case`.

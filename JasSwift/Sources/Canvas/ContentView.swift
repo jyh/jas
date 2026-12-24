@@ -1253,7 +1253,7 @@ func fillStrokeTemplateNode(_ suffix: String, data: [String: Any]? = WorkspaceDa
     return hits.count == 1 ? hits[0] : nil
 }
 
-/// Row 363: a toolbar mode button does what the template's node does: each
+/// Row 363: a toolbar button does what the template's node does: each
 /// of its `click` behaviours whose `condition` holds in the LIVE `state` scope
 /// (``buildLiveStateMap``: the selection's paint, and `fill_on_top` as the
 /// widget shows it) runs its action through the action dispatcher, whose scope
@@ -1447,20 +1447,10 @@ struct FillStrokeWidget: View {
         Controller(model: model).swapFillStrokeColors()
     }
 
-    private func resetDefaults() {
-        // Reset both the tab default and the selection (if any) so
-        // the canvas reflects the new defaults right away.
-        model.defaultFill = nil
-        let newStroke = Stroke(color: .black)
-        model.defaultStroke = newStroke
-        if !model.document.selection.isEmpty {
-            let ctrl = Controller(model: model)
-            // Fill + stroke reset as ONE undo step (withTxn; each editDocument joins).
-            model.withTxn {
-                ctrl.setSelectionFill(nil)
-                ctrl.setSelectionStroke(newStroke)
-            }
-        }
+    /// The Default button does what the template's node does, the action
+    /// `reset_fill_stroke` (row 783).
+    func resetDefaults() {
+        toolbarModeClick("reset_btn", model: model)
     }
 
     private func swiftColor(_ c: Color) -> SwiftUI.Color {

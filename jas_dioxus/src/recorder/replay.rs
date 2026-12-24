@@ -312,6 +312,18 @@ pub(crate) fn run_action_case_deferred(
     // dispatch loop, since a view action reads the live zoom/pan.
     seed_case_view(&mut st.tabs[st.active_tab].model, tc);
 
+    // `panel_state`: a panel's own fields as an edit before the case left them,
+    // written to the panel alone (no default, no selection). A panel this app
+    // keeps elsewhere is refused by name: a seed dropped in silence is a case
+    // that starts from a plain panel and passes against nothing.
+    for (panel, fields) in tc.get("panel_state").and_then(|v| v.as_object()).into_iter().flatten() {
+        assert_eq!(crate::panels::panel_menu::panel_content_id(panel), "stroke_panel_content",
+                   "Action case {}: panel_state seeds the Stroke panel alone here", tc["name"]);
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            st.stroke_panel.set_field(key, value);
+        }
+    }
+
     // Install a deterministic id source so creation verbs (new_artboard,
     // new_symbol, …) mint a FIXED id ("01234567" for the first 8 draws),
     // byte-identical across all four apps. A simple per-char counter avoids
