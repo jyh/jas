@@ -24,7 +24,7 @@ from geometry.element import (
     with_fill as _with_fill, with_stroke as _with_stroke,
     with_fill_gradient as _with_fill_gradient,
     with_stroke_gradient as _with_stroke_gradient,
-    with_stroke_brush as _with_stroke_brush,
+    put_stroke_brush_on as _put_stroke_brush_on,
     with_stroke_brush_overrides as _with_stroke_brush_overrides,
     with_width_points as _with_width_points,
     with_mask as _with_mask,
@@ -2079,7 +2079,7 @@ class Controller:
         new_doc = doc
         for es in doc.selection:
             elem = new_doc.get_element(es.path)
-            new_elem = map_paintable(elem, lambda e: _with_stroke_brush(e, slug))
+            new_elem = map_paintable(elem, lambda e: _put_stroke_brush_on(e, slug))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
         self._model.edit_document(new_doc)

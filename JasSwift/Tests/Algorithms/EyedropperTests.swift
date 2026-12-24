@@ -253,6 +253,35 @@ private func dashedMagentaStroke() -> Stroke {
     #expect(out.stroke == nil)
 }
 
+/// Row 795: a brush paints with the stroke, so one copied ALONE from a line
+/// that shows it gives a target without a stroke the app's own. A source that
+/// shows none, for want of a brush or of a stroke, gives none.
+@Test func aBrushCopiedAloneGivesABareTargetAStrokeWhenTheSourceShowsIt() {
+    func line(_ stroke: Stroke?) -> Element { .line(Line(x1: 0, y1: 0, x2: 10, y2: 10, stroke: stroke)) }
+    func brushed(_ stroke: Stroke?) -> Element { withStrokeBrush(line(stroke), strokeBrush: "t/fat") }
+    var cfg = EyedropperConfig()
+    cfg.fill = false
+    cfg.strokeColor = false
+    cfg.strokeWeight = false
+    cfg.strokeCapJoin = false
+    cfg.strokeAlign = false
+    cfg.strokeDash = false
+    cfg.strokeArrowheads = false
+    cfg.strokeProfile = false
+    cfg.opacity = false
+    #expect(cfg.stroke && cfg.strokeBrush)
+    func check(_ src: Element, _ target: Stroke?, _ brush: String?, _ stroke: Stroke?, _ why: Comment) {
+        let out = applyEyedropperAppearance(line(target), appearance: extractEyedropperAppearance(src), config: cfg)
+        #expect(extractEyedropperAppearance(out).strokeBrush == brush, why)
+        #expect(out.stroke == stroke, why)
+    }
+    let own = Stroke(color: Color(r: 0, g: 0.5, b: 0), width: 3)
+    check(brushed(blueStroke()), nil, "t/fat", Stroke(color: .black, width: 1), "the app's own stroke")
+    check(brushed(blueStroke()), own, "t/fat", own, "its own stroke stays")
+    check(brushed(nil), nil, "t/fat", nil, "the source shows no brush")
+    check(line(blueStroke()), nil, nil, nil, "the source has no brush")
+}
+
 @Test func sourceEligibilityFiltersHiddenAndContainers() {
     let visible = makeRect(fill: nil, stroke: nil)
     #expect(isSourceEligible(visible))

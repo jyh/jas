@@ -1494,9 +1494,9 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
     # empty-string => clear rule. Phase 1 supports the two brush
     # attributes only (stroke_brush, stroke_brush_overrides); an unknown
     # attr, or a missing `value` key, is a hard skip (records nothing).
-    # Mutates the live tree in place like doc.set; the accompanying
-    # doc.snapshot effect (first in the action) provides the single undo
-    # step.
+    # The write is the op `set_attr_on_selection`, as in both ports; the
+    # accompanying doc.snapshot effect (first in the action) provides the
+    # single undo step.
     if "doc.set_attr_on_selection" in effect:
         from workspace_interpreter.expr_types import ValueType
         spec = effect["doc.set_attr_on_selection"]
@@ -1515,16 +1515,7 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
             if result.type == ValueType.STRING and result.value
             else None
         )
-        for path in store.selection_paths():
-            # Applying a brush (a non-empty resolved value) to a Line or open
-            # Polyline PROMOTES it to a geometry-identical Path first — the
-            # "upgrade naturally" convention (JYH 2026-07-25), mirroring the
-            # Rect→Polygon corner-drag promotion. Clearing (None) never
-            # promotes. A Path (or a non-promotable element) is untouched by
-            # the promotion and simply receives the attribute.
-            if resolved is not None:
-                store.promote_element_for_brush(path)
-            store.set_element_field(path, attr, resolved)
+        store.apply_op({"op": "set_attr_on_selection", "attr": attr, "value": resolved or ""})
         return None
 
     if "brush.options_confirm" in effect:

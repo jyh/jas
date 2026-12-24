@@ -195,7 +195,11 @@ public func applyEyedropperAppearance(
     if config.stroke {
         result = applyStrokeWithSubs(result, src: appearance.stroke, config: config)
         if config.strokeBrush {
-            result = withStrokeBrush(result, strokeBrush: appearance.strokeBrush)
+            // A brush alone would show nothing on a target without a stroke, so
+            // it gets one there, as for every other sub-toggle. A source without
+            // a stroke shows no brush either, and gives none.
+            result = appearance.stroke == nil ? withStrokeBrush(result, strokeBrush: appearance.strokeBrush)
+                : putStrokeBrushOn(result, appearance.strokeBrush)
         }
         if config.strokeProfile {
             result = withWidthPoints(result, widthPoints: appearance.widthPoints)
@@ -214,20 +218,6 @@ public func applyEyedropperAppearance(
 
     // Character / Paragraph: Phase 1 stub (no-op).
     return result
-}
-
-/// The stroke a fabrication starts from when a ticked sub-toggle would
-/// write a stroke attribute onto a target that has no stroke at all.
-///
-/// RULED (JYH 2026-07-31): the colour and width come from the APP's
-/// default stroke — `workspace/state.yaml`'s `stroke_color` (`#000000`)
-/// and `stroke_width` (1.0), the same pair `Model.defaultStroke` /
-/// `AppDefaults.stroke` are seeded with — and NEVER from the source.
-/// Seeding from the source transfers two attributes the artist
-/// deselected. (Refusing to fabricate at all was the alternative, and
-/// was rejected on usability: tick dash, click, nothing happens.)
-private func fabricatedStrokeBase() -> Stroke {
-    Stroke(color: .black, width: 1.0)
 }
 
 /// Helper for the Stroke group's per-sub-toggle apply. Mirrors the
@@ -257,10 +247,10 @@ private func applyStrokeWithSubs(
     }
 
     // The target's own stroke, or a fabrication from the app defaults
-    // when it has none — see `fabricatedStrokeBase`. The fields the
+    // when it has none — see `fabricatedStroke`. The fields the
     // ticked sub-toggles do NOT cover keep that base rather than a
     // value smuggled in from the source.
-    let existing = target.stroke ?? fabricatedStrokeBase()
+    let existing = target.stroke ?? fabricatedStroke()
 
     let newStroke = Stroke(
         color: config.strokeColor ? src.color : existing.color,
