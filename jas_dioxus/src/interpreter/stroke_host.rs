@@ -653,6 +653,7 @@ pub(crate) mod display_corpus {
                     s.dash_len = i as u8 + 1;
                 },
                 "dash_align_anchors" => s.dash_align_anchors = v.as_bool().unwrap(),
+                "width" => s.width = v.as_f64().unwrap(),
                 "cap" if v == "round" => s.linecap = LineCap::Round,
                 "join" if v == "bevel" => s.linejoin = LineJoin::Bevel,
                 "arrows" if v == "simple_arrow" => {
@@ -679,7 +680,7 @@ pub(crate) mod display_corpus {
     /// of its letters does: nothing of it may be shown.
     fn before() -> Value {
         json!({"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
-               "dash_align_anchors": true, "cap": "round", "join": "bevel"})
+               "dash_align_anchors": true, "cap": "round", "join": "bevel", "width": 9.0})
     }
 
     /// Selected before each mixed selection too: they fill or blank every field.
@@ -800,7 +801,7 @@ pub(crate) mod display_corpus {
                 bad.extend(differs(&p, &lengths, &format!("{name}, step {i}")));
             }
         }
-        for c in part("mixed", 32) {
+        for c in part("mixed", 35) {
             let name = c["name"].as_str().unwrap();
             let specs = c["strokes"].as_array().unwrap();
             let mut elements: Vec<Element> = specs.iter().map(element_of).collect();

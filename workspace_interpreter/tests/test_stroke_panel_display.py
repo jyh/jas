@@ -37,13 +37,13 @@ with open(os.path.join(_ROOT, "test_fixtures", "stroke_apply", "panel_display.js
 #: Selected before each mixed selection, and what a text wears that none of its
 #: letters does: nothing of it may be shown.
 BEFORE = {"miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
-          "dash_align_anchors": True, "cap": "round", "join": "bevel"}
+          "dash_align_anchors": True, "cap": "round", "join": "bevel", "width": 9.0}
 #: Selected before each mixed selection too: they blank or fill every field.
 FIRST = ({**BEFORE, "arrows": "simple_arrow"}, {"text": [{}, {"none": True}]})
 
 
 def _stroke(spec):
-    known = {"miter_limit", "align", "dash", "dash_align_anchors", "cap", "join", "arrows", "none"}
+    known = {"miter_limit", "align", "dash", "dash_align_anchors", "cap", "join", "arrows", "none", "width"}
     assert set(spec) <= known, spec
     if spec.get("none"):
         return None
@@ -52,7 +52,7 @@ def _stroke(spec):
     return Stroke(
         linecap=LineCap(spec.get("cap", "butt")), linejoin=LineJoin(spec.get("join", "miter")),
         start_arrow=arrow, end_arrow=arrow, start_arrow_scale=scale, end_arrow_scale=scale,
-        color=Color.from_hex("#ff0000"), width=2.0,
+        color=Color.from_hex("#ff0000"), width=spec.get("width", 2.0),
         miter_limit=spec.get("miter_limit", 10.0),
         align=StrokeAlign(spec.get("align", "center")),
         dash_pattern=tuple(spec.get("dash", ())),
@@ -77,6 +77,7 @@ def _model(*elements, selected=0):
     rects = tuple(Rect(x=0, y=0, width=9, height=9, stroke=e) if isinstance(e, Stroke) else e
                   for e in elements)
     model = Model()
+    model.default_stroke = _stroke({})  # as wide as the panel's own weight
     model._document = Document(
         layers=(Layer(children=rects),),
         selection=frozenset() if selected is None
@@ -99,7 +100,7 @@ def _shown(store):
 
 def test_the_corpus_is_whole():
     assert len(CORPUS["cases"]) >= 11 and len(CORPUS["edits"]) >= 6
-    assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 32
+    assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 35
 
 
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
@@ -222,15 +223,19 @@ def test_a_dash_edit_beside_a_blank_box_leaves_the_box_unticked():
 
 def test_a_panel_whose_globals_nothing_wrote_shows_no_blank_after_a_text():
     store = StateStore()
-    store.init_panel(PANEL, {**CORPUS["own"], "cap": "square", "weight": 3.0})
-    model = _model(_element(FIRST[1]), selected=0)
+    held = {**CORPUS["own"], "cap": "square", "weight": 3.0}
+    store.init_panel(PANEL, dict(held))
+    model = _model(_element(FIRST[1]), selected=None)
     model.default_stroke = None
     sync_stroke_panel_from_selection(store, model)
-    assert store.get_panel(PANEL, "cap") == ""
-    model._document = dataclasses.replace(model.document, selection=frozenset())
+    assert _shown(store) == held
+    doc = model.document
+    model._document = dataclasses.replace(doc, selection=frozenset({ElementSelection.all((0, 0))}))
     sync_stroke_panel_from_selection(store, model)
-    assert _shown(store) == CORPUS["own"]
-    assert store.get_panel(PANEL, "weight") == 1.0
+    assert store.get_panel(PANEL, "cap") == ""
+    model._document = doc
+    sync_stroke_panel_from_selection(store, model)
+    assert _shown(store) == {**CORPUS["own"], "weight": 1.0}
 
 
 @pytest.mark.parametrize("case", CORPUS["mixed"], ids=lambda c: c["name"])

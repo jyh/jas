@@ -38,7 +38,7 @@ private func map(_ v: Any?) throws -> [String: Any] {
 
 private func strokeOf(_ spec: [String: Any]) throws -> Stroke? {
     var miter = 10.0, align = StrokeAlign.center, dash: [Double] = [], anchors = false
-    var cap = LineCap.butt, join = LineJoin.miter, arrow = Arrowhead.none, scale = 100.0
+    var cap = LineCap.butt, join = LineJoin.miter, arrow = Arrowhead.none, scale = 100.0, width = 2.0
     for (k, v) in spec {
         switch k {
         case "miter_limit": miter = try #require(v as? Double)
@@ -50,6 +50,7 @@ private func strokeOf(_ spec: [String: Any]) throws -> Stroke? {
             }
         case "dash": dash = try #require(v as? [Double])
         case "dash_align_anchors": anchors = try #require(v as? Bool)
+        case "width": width = try #require(v as? Double)
         case "cap" where v as? String == "round": cap = .round
         case "join" where v as? String == "bevel": join = .bevel
         case "arrows": (arrow, scale) = (try #require(Arrowhead(rawValue: "\(v)")), 50)
@@ -58,7 +59,7 @@ private func strokeOf(_ spec: [String: Any]) throws -> Stroke? {
         default: throw DisplayCorpusError(description: "an unknown stroke key: \(k)")
         }
     }
-    return Stroke(color: Color(r: 1, g: 0, b: 0), width: 2, linecap: cap, linejoin: join,
+    return Stroke(color: Color(r: 1, g: 0, b: 0), width: width, linecap: cap, linejoin: join,
                   miterLimit: miter, align: align, dashPattern: dash, dashAlignAnchors: anchors,
                   startArrow: arrow, endArrow: arrow, startArrowScale: scale, endArrowScale: scale)
 }
@@ -68,7 +69,7 @@ private func strokeOf(_ spec: [String: Any]) throws -> Stroke? {
 /// Selected before each mixed selection, and what a text wears that none of its
 /// letters does: nothing of it may be shown.
 private let before: [String: Any] = ["miter_limit": 3.0, "align": "inside", "dash": [9.0, 8.0, 7.0, 6.0],
-                                     "dash_align_anchors": true, "cap": "round", "join": "bevel"]
+                                     "dash_align_anchors": true, "cap": "round", "join": "bevel", "width": 9.0]
 /// Selected before each mixed selection too: they fill or blank every field.
 private let first: [[String: Any]] = [before.merging(["arrows": "simple_arrow"]) { $1 },
                                       ["text": [[:], ["none": true]] as [[String: Any]]]]
@@ -257,7 +258,7 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
             bad += try rig.differs(Dictionary(uniqueKeysWithValues: zip(lengthFields, lengths)), "\(name), step \(i)")
         }
     }
-    for c in try rows(corpus, "mixed", floor: 32) {
+    for c in try rows(corpus, "mixed", floor: 35) {
         let name = try #require(c["name"] as? String), own = own.merging(try map(c["own"])) { $1 }
         let strokes = try #require(c["strokes"] as? [[String: Any]])
         let rig = try DisplayRig(own: own, strokes: strokes + first, globals: globals)
