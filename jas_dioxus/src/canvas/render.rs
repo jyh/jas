@@ -4534,7 +4534,7 @@ mod laid_out_runs_pixel_tests {
     /// says, on every kind of shape. Swift's reader is `Tests/Canvas/StrokeLookTests.swift`.
     #[wasm_bindgen_test]
     fn a_stroke_looks_as_the_panel_says() {
-        looks_like_its_twin("strokes", include_str!(concat!("../../../test_fixtures/", "paint/strokes.json")), 72);
+        looks_like_its_twin("strokes", include_str!(concat!("../../../test_fixtures/", "paint/strokes.json")), 74);
     }
 
     /// Row 592(a): nested `<svg>` and boxed `<symbol>` clip at their viewport
