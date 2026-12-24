@@ -2212,7 +2212,9 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let parent_translucent = has_fill_opacity(&e.fill);
             let is_flat = e.tspans.len() == 1 && e.tspans[0].has_no_overrides();
             let (space_attr, body) = if is_flat {
-                (String::new(), escape_xml(&e.content()))
+                let text = e.content();
+                let sp = if folds(&text) { " xml:space=\"preserve\"".to_string() } else { String::new() };
+                (sp, escape_xml(&text))
             } else {
                 (
                     " xml:space=\"preserve\"".to_string(),
@@ -19049,7 +19051,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 363);
+        assert!(cases.len() >= 384);
         each_twin(cases);
     }
 
