@@ -2702,7 +2702,7 @@ private func pathSmoothAtCursor(
         // S4, fork F4): the flattened points are mapped through the path's
         // full frame, so the radius and `fitError` are document-space
         // tolerances, and the fitted control points are mapped back through
-        // the inverse. `cmdMap` carries over (uniform flattening). A singular
+        // the inverse. `of` carries over (uniform flattening). A singular
         // frame is skipped; with no frame nothing is mapped. Twin of Rust
         // `path_smooth_at_cursor`.
         let frame = accumulatedTransform(model.document, path, includeOwn: true)

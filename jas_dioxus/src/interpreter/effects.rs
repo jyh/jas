@@ -7188,7 +7188,7 @@ fn path_smooth_at_cursor(
         // tolerances, and the fitted control points are mapped back through
         // the frame's inverse (a Bezier's image under an affine map is the
         // Bezier of the mapped control points). The flattening's `t` is
-        // uniform, so `cmd_map` carries over unchanged. A singular frame is
+        // uniform, so `of` carries over unchanged. A singular frame is
         // skipped. With no frame nothing is mapped, bit-for-bit as before.
         let frame = crate::document::evaluated_bounds::accumulated_transform(&doc, path, true);
         let inv = match frame {
