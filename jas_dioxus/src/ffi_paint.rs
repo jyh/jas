@@ -1918,7 +1918,7 @@ mod tests {
     /// panel says, on every kind of shape (STROKE.md, How a stroke is drawn).
     #[test]
     fn a_stroke_looks_as_the_panel_says() {
-        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 79);
+        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 87);
     }
 
     /// `paint/text.json`, read from the surface: a text looks as the Character panel

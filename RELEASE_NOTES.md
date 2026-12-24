@@ -30,6 +30,22 @@ here.*
 
 **Pinned by:** 27 shared pairs (`textpath_text_x_and_y_offset` through `textpath_x_is_spent_on_a_first_path_that_is_not_drawn`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift, plus `foreign_text` cross-language fixtures.
 
+## 2026-12-24 — A gradient fill keeps its own opacity (every app)
+
+**Affects:** an SVG from another program where a shape is filled by a gradient, has a `fill-opacity`, and names no colour after the gradient (`fill="url(#g)" fill-opacity="0.5"`).
+
+**What changed.** Such a shape was painted at full strength, and its opacity was lost when the file was saved. Now it is as faint as the file says, and stays so. A drawing already saved by this application is not changed: open the first file again to get the fade back.
+
+**Pinned by** `faded_fill_without_a_fallback_colour` and its neighbours in `test_fixtures/svg_gradients/stop_offsets_and_cut_color.json`, and by `gradient_without_a_fallback_colour` in `test_fixtures/paint/opacity.json`. The rule is in `transcripts/GRADIENT.md`, SVG attribute mapping.
+
+## 2026-12-24 — A brush runs over each piece of a path (every app)
+
+**Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a brush.
+
+**What changed.** A brush was drawn on the first piece and on no other, so a brushed ring had no stroke round its hole. Now every piece has the whole brush, as if it were a path of its own, and nothing is painted between them. Where two pieces of a faded round brush cross, the paint is no darker.
+
+**Pinned by** `a_brush_on_two_pieces` and the seven after it in `test_fixtures/paint/strokes.json`, which the browser, Windows and the Mac read. The rule is in `transcripts/BRUSHES.md`.
+
 ## 2026-12-24 — A width profile runs over each piece of a path (every app)
 
 **Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a width profile; and a dashed stroke with *Align dashes to corners* on a path that goes on after a close with no move.

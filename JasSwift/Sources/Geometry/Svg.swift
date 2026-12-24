@@ -1673,6 +1673,15 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
     } else if !isText, let (paint, _) = standard("fill", out) {
         switch paint {
         case .gradient(let g):
+            // The fade of a fill lives on the Fill, which a gradient without a
+            // fallback colour does not have: it gets the solid under a gradient,
+            // the colour of the first stop (GRADIENT.md, Demotion to solid).
+            // First, for `withFill` takes a gradient away.
+            let opacity = attrF(node, "fill-opacity", 1.0)
+            if out.fill == nil, opacity < 1 {
+                let first = g.stops.first.flatMap { Color.fromHex($0.color) }
+                out = withFill(out, fill: first.map { Fill(color: $0, opacity: opacity) })
+            }
             out = withFillGradient(out, fillGradient: g)
         case .solid(let color, let stopAlpha), .firstStop(let color, let stopAlpha):
             let opacity = attrF(node, "fill-opacity", 1.0) * stopAlpha
