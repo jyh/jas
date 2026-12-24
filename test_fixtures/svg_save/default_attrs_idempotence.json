@@ -347,6 +347,12 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 40\" width=\"100\" height=\"40\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\" id=\" é b%zz%4\"/><use href=\"# é b%zz%4\" transform=\"matrix(1.0,0.0,0.0,1.0,60,0)\"/></g></svg>",
       "forbid": [],
       "require": ["<use href=\"# é b%zz%4\""]
+    },
+    {
+      "name": "a_link_is_written_as_xml",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 40\" width=\"100\" height=\"40\"><g inkscape:groupmode=\"layer\"><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"rgb(0,170,0)\" stroke=\"none\" id=\"a&amp;b&lt;c&quot;\"/><use href=\"#a&amp;b&lt;c&quot;\" transform=\"matrix(1.0,0.0,0.0,1.0,60,0)\"/></g></svg>",
+      "forbid": [],
+      "require": ["<use href=\"#a&amp;b&lt;c&quot;\""]
     }
   ]
 }

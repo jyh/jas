@@ -16619,6 +16619,8 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(link_fragment_id("#%FF").as_deref(), Some("\u{00ff}"));
         assert_eq!(link_fragment_id("#%C3%20").as_deref(), Some("\u{00c3} "));
         assert_eq!(link_fragment_id("#%EF%BB%BFa").as_deref(), Some("\u{feff}a"));
+        // An id that ends in a tab is read back from its own attribute with a space there.
+        assert_eq!((link_to("a\t"), link_to("a\tb")), ("#a%20".to_string(), "#a\tb".to_string()));
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##;
         assert!(svg_unread_parts(svg).contains(&"pattern"));
     }

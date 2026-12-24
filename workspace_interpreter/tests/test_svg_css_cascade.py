@@ -132,7 +132,7 @@ def test_svg_spellings_corpus():
 
 
 def test_link_fragment_id_edge_cases():
-    from geometry.svg import _link_fragment_id, svg_unread_parts
+    from geometry.svg import _link_fragment_id, _link_to, svg_unread_parts
     assert _link_fragment_id("") is None
     assert _link_fragment_id("#") is None
     assert _link_fragment_id("g") is None
@@ -161,6 +161,8 @@ def test_link_fragment_id_edge_cases():
     assert _link_fragment_id("#%FF") == "\u00ff"
     assert _link_fragment_id("#%C3%20") == "\u00c3 "
     assert _link_fragment_id("#%EF%BB%BFa") == "\ufeffa"
+    # An id that ends in a tab is read back from its own attribute with a space there.
+    assert _link_to("a\t") == "#a%20" and _link_to("a\tb") == "#a\tb"
     # Unread-parts traversal follows percent-decoded <use> and pattern url()
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg">'
