@@ -480,6 +480,46 @@
       "name": "in_a_live_shape_of_our_own_and_it_stays_live",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><g data-jas-live=\"compound_shape\" data-jas-operation=\"union\" fill=\"#ff0000\" stroke=\"#00ff00\" stroke-width=\"6\"><use href=\"#c\"/><rect x=\"25\" y=\"10\" width=\"20\" height=\"20\"/></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"#00ff00\" stroke-width=\"1\"/></defs><g data-jas-live=\"compound_shape\" data-jas-operation=\"union\" fill=\"#ff0000\" stroke=\"#00ff00\" stroke-width=\"6\"><use href=\"#c\"/><rect x=\"25\" y=\"10\" width=\"20\" height=\"20\"/></g></svg>"
+    },
+    {
+      "name": "a_use_of_a_polyline_says_fill_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><polyline id=\"c\" points=\"50,10 70,70 20,30 80,30 30,70\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><use href=\"#c\" fill-rule=\"evenodd\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><polyline id=\"c\" points=\"50,10 70,70 20,30 80,30 30,70\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><polyline points=\"50,10 70,70 20,30 80,30 30,70\" fill=\"#0000ff\" stroke=\"#00ff00\" fill-rule=\"evenodd\"/></svg>"
+    },
+    {
+      "name": "a_use_of_a_polygon_says_fill_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><polygon id=\"c\" points=\"50,10 70,70 20,30 80,30 30,70\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><use href=\"#c\" fill-rule=\"evenodd\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><polygon id=\"c\" points=\"50,10 70,70 20,30 80,30 30,70\" fill=\"#0000ff\" stroke=\"#00ff00\"/></defs><polygon points=\"50,10 70,70 20,30 80,30 30,70\" fill=\"#0000ff\" stroke=\"#00ff00\" fill-rule=\"evenodd\"/></svg>"
+    },
+    {
+      "name": "a_side_in_percent_in_a_drawing_of_another_width_alone",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" height=\"20\" width=\"10%\" fill=\"#0000ff\" stroke=\"none\"/></defs><svg width=\"70\" height=\"100\" overflow=\"visible\"><use href=\"#c\"/></svg></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" height=\"20\" width=\"10%\" fill=\"#0000ff\" stroke=\"none\"/></defs><g><rect x=\"10\" y=\"10\" height=\"20\" width=\"7\" fill=\"#0000ff\" stroke=\"none\"/></g></svg>"
+    },
+    {
+      "name": "a_side_in_percent_in_a_drawing_of_another_height_alone",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"10%\" fill=\"#0000ff\" stroke=\"none\"/></defs><svg width=\"200\" height=\"30\" overflow=\"visible\"><use href=\"#c\"/></svg></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"c\" x=\"10\" y=\"10\" width=\"20\" height=\"10%\" fill=\"#0000ff\" stroke=\"none\"/></defs><g><rect x=\"10\" y=\"10\" width=\"20\" height=\"3\" fill=\"#0000ff\" stroke=\"none\"/></g></svg>"
+    },
+    {
+      "name": "a_use_of_a_use_the_letters_between_are_the_ones_it_has_and_both_stay_live",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs font-size=\"20\"><rect id=\"a\" x=\"10\" y=\"10\" width=\"2em\" height=\"3\" fill=\"#0000ff\" stroke=\"none\"/><g id=\"b\" font-size=\"20\"><use href=\"#a\"/></g></defs><use href=\"#b\" font-size=\"30\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs font-size=\"20\"><rect id=\"a\" x=\"10\" y=\"10\" width=\"40\" height=\"3\" fill=\"#0000ff\" stroke=\"none\"/><g id=\"b\"><use href=\"#a\"/></g></defs><use href=\"#b\"/></svg>"
+    },
+    {
+      "name": "a_use_of_a_use_the_letters_outside",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"a\" x=\"10\" y=\"10\" width=\"2em\" height=\"3\" fill=\"#0000ff\" stroke=\"none\"/><g id=\"b\"><use href=\"#a\"/></g></defs><use href=\"#b\" font-size=\"30\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"a\" x=\"10\" y=\"10\" width=\"2em\" height=\"3\" fill=\"#0000ff\" stroke=\"none\"/><g id=\"b\"><use href=\"#a\"/></g></defs><g><rect x=\"10\" y=\"10\" width=\"60\" height=\"3\" fill=\"#0000ff\" stroke=\"none\"/></g></svg>"
+    },
+    {
+      "name": "a_fill_of_none_in_capitals_has_no_opacity_and_it_stays_live",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><path id=\"c\" d=\"M20 80L40 20L60 80\" fill=\"NONE\" stroke=\"#00ff00\"/></defs><use href=\"#c\" fill-opacity=\".5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><path id=\"c\" d=\"M20 80L40 20L60 80\" fill=\"none\" stroke=\"#00ff00\"/></defs><use href=\"#c\"/></svg>"
+    },
+    {
+      "name": "each_transform_in_percent_in_a_drawing_of_another_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"s0\" x=\"10\" y=\"10\" width=\"5\" height=\"4\" style=\"transform:translate(10%,0)\" fill=\"#0000ff\" stroke=\"none\"/><rect id=\"s1\" x=\"10\" y=\"20\" width=\"5\" height=\"4\" style=\"translate:10%\" fill=\"#0000ff\" stroke=\"none\"/><rect id=\"s2\" x=\"10\" y=\"30\" width=\"5\" height=\"4\" transform=\"scale(2)\" style=\"transform-origin:10% 0\" fill=\"#0000ff\" stroke=\"none\"/><rect id=\"s3\" x=\"10\" y=\"40\" width=\"5\" height=\"4\" transform=\"scale(2)\" transform-origin=\"10% 0\" fill=\"#0000ff\" stroke=\"none\"/></defs><svg width=\"70\" height=\"100\" overflow=\"visible\"><use href=\"#s0\"/><use href=\"#s1\"/><use href=\"#s2\"/><use href=\"#s3\"/></svg></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><rect id=\"s0\" x=\"10\" y=\"10\" width=\"5\" height=\"4\" style=\"transform:translate(10%,0)\" fill=\"#0000ff\" stroke=\"none\"/><rect id=\"s1\" x=\"10\" y=\"20\" width=\"5\" height=\"4\" style=\"translate:10%\" fill=\"#0000ff\" stroke=\"none\"/><rect id=\"s2\" x=\"10\" y=\"30\" width=\"5\" height=\"4\" transform=\"scale(2)\" style=\"transform-origin:10% 0\" fill=\"#0000ff\" stroke=\"none\"/><rect id=\"s3\" x=\"10\" y=\"40\" width=\"5\" height=\"4\" transform=\"scale(2)\" transform-origin=\"10% 0\" fill=\"#0000ff\" stroke=\"none\"/></defs><g><g><rect x=\"10\" y=\"10\" width=\"5\" height=\"4\" style=\"transform:translate(7px,0)\" fill=\"#0000ff\" stroke=\"none\"/></g><g><rect x=\"10\" y=\"20\" width=\"5\" height=\"4\" style=\"translate:7px\" fill=\"#0000ff\" stroke=\"none\"/></g><g><rect x=\"10\" y=\"30\" width=\"5\" height=\"4\" transform=\"scale(2)\" style=\"transform-origin:7px 0\" fill=\"#0000ff\" stroke=\"none\"/></g><g><rect x=\"10\" y=\"40\" width=\"5\" height=\"4\" transform=\"scale(2)\" transform-origin=\"7px 0\" fill=\"#0000ff\" stroke=\"none\"/></g></g></svg>"
     }
   ]
 }
