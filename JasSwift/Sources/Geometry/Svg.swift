@@ -4766,7 +4766,7 @@ private func flattenParseOpacity(_ raw: String) -> Double? {
     return min(1.0, max(0.0, v))
 }
 
-private struct FlattenOutcome {
+struct FlattenOutcome {
     var flattened: Bool = false
     var droppedClip: Bool = false
     var droppedMask: Bool = false
