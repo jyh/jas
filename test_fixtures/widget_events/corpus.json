@@ -725,6 +725,73 @@
           "dash_2": null,
           "dash_3": null,
           "dash_align_anchors": false,
+          "dashed": true,
+          "end_arrowhead": "none",
+          "end_arrowhead_scale": 100,
+          "gap_1": 12,
+          "gap_2": null,
+          "gap_3": null,
+          "join": "miter",
+          "link_arrowhead_scale": false,
+          "miter_limit": 10,
+          "profile": "uniform",
+          "profile_flipped": false,
+          "start_arrowhead": "none",
+          "start_arrowhead_scale": 100,
+          "weight": 1
+        },
+        "state": {}
+      },
+      "event": {
+        "press": true
+      },
+      "expected": {
+        "panel": {
+          "align_stroke": "center",
+          "arrow_align": "tip_at_end",
+          "cap": "butt",
+          "dash_1": 12,
+          "dash_2": null,
+          "dash_3": null,
+          "dash_align_anchors": false,
+          "dashed": false,
+          "end_arrowhead": "none",
+          "end_arrowhead_scale": 100,
+          "gap_1": 12,
+          "gap_2": null,
+          "gap_3": null,
+          "join": "miter",
+          "link_arrowhead_scale": false,
+          "miter_limit": 10,
+          "profile": "uniform",
+          "profile_flipped": false,
+          "start_arrowhead": "none",
+          "start_arrowhead_scale": 100,
+          "weight": 1
+        },
+        "result": {
+          "behaviors_run": 1,
+          "bind_written": false,
+          "outcome": "committed",
+          "reason": null,
+          "value": false
+        },
+        "state_changed": {}
+      },
+      "name": "stroke_dashed_press_beside_dashes",
+      "panel": "stroke_panel_content",
+      "widget": "stk_dashed"
+    },
+    {
+      "before": {
+        "panel": {
+          "align_stroke": "center",
+          "arrow_align": "tip_at_end",
+          "cap": "butt",
+          "dash_1": 12,
+          "dash_2": null,
+          "dash_3": null,
+          "dash_align_anchors": false,
           "dashed": false,
           "end_arrowhead": "none",
           "end_arrowhead_scale": 100,

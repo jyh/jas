@@ -18,7 +18,66 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 76)
+    _each_twin(FIXTURE_PATH, 92)
+
+
+def test_css_nesting_and_layers_cost_bounded():
+    """Row 742 v2: deep CSS nesting (`g{` x25, `& &{` x25, `&,&{` x18) and
+    2,000 cascade layers over 300 rects must run in bounded time without
+    exponential backtracking."""
+    import time
+    t0 = time.monotonic()
+    deep_g = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        + "g{" * 25 + "rect{fill:#ff0000}" + "}" * 25
+        + "</style>"
+        + "<g>" * 100 + '<rect width="1" height="1"/>' + "</g>" * 100
+        + "</svg>"
+    )
+    d1 = svg_to_document(deep_g)
+    e = d1.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    amp_desc = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style><![CDATA['
+        + "g{" + "& &{" * 25 + "rect{fill:#ff0000}" + "}" * 26
+        + "]]></style>"
+        + "<g>" * 40 + '<rect width="1" height="1"/>' + "</g>" * 40
+        + "</svg>"
+    )
+    d2 = svg_to_document(amp_desc)
+    e = d2.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    amp_list = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style><![CDATA['
+        + "g{" + "&,&{" * 18 + "rect{fill:#ff0000}" + "}" * 19
+        + "]]></style>"
+        + "<g>" * 3 + '<rect width="1" height="1"/>' + "</g>" * 3
+        + "</svg>"
+    )
+    d3 = svg_to_document(amp_list)
+    e = d3.layers[0]
+    while getattr(e, "children", None):
+        e = e.children[-1]
+    assert e.fill is not None and e.fill.color.r == 1.0 and e.fill.color.g == 0.0
+
+    many_layers = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><style>'
+        + "".join(f"@layer a{i}{{rect{{fill:#ff0000}}}}" for i in range(2000))
+        + "</style>"
+        + '<rect width="1" height="1"/>' * 300
+        + "</svg>"
+    )
+    d4 = svg_to_document(many_layers)
+    assert d4.layers[0].children[-1].fill.color.r == 1.0
+
+    elapsed = time.monotonic() - t0
+    assert elapsed < 10.0, f"CSS nesting/layers stress took {elapsed:.2f}s (limit 10.0s)"
 
 
 def test_css_selector_combinator_cost_and_depth_bounded():
@@ -69,7 +128,49 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 321)
+    _each_twin(SPELLINGS_PATH, 359)
+
+
+def test_link_fragment_id_edge_cases():
+    from geometry.svg import _link_fragment_id, _link_to, svg_unread_parts
+    assert _link_fragment_id("") is None
+    assert _link_fragment_id("#") is None
+    assert _link_fragment_id("g") is None
+    assert _link_fragment_id("#g") == "g"
+    assert _link_fragment_id("  #g  ") == "g"
+    assert _link_fragment_id("##h") == "#h"
+    assert _link_fragment_id("#a%20b") == "a b"
+    assert _link_fragment_id("#a%2520b") == "a%20b"
+    assert _link_fragment_id("#%67") == "g"
+    assert _link_fragment_id("#%C3%A9") == "é"
+    assert _link_fragment_id("#%c3%a9") == "é"
+    assert _link_fragment_id("#é%20a") == "é a"
+    assert _link_fragment_id("#a%b") == "a%b"
+    assert _link_fragment_id("#a%") == "a%"
+    assert _link_fragment_id("#a%2") == "a%2"
+    assert _link_fragment_id("#a%2z") == "a%2z"
+    assert _link_fragment_id("#a+b") == "a+b"
+    assert _link_fragment_id("#g\nh") == "gh"
+    assert _link_fragment_id("#g\th") == "gh"
+    assert _link_fragment_id("#g\rh") == "gh"
+    assert _link_fragment_id("#a%\t20b") == "a b"
+    assert _link_fragment_id("#g%09h") == "g\th"
+    assert _link_fragment_id("# g") == " g"
+    assert _link_fragment_id("#g ") == "g"
+    assert _link_fragment_id("#g%20") == "g "
+    assert _link_fragment_id("#%FF") == "\u00ff"
+    assert _link_fragment_id("#%C3%20") == "\u00c3 "
+    assert _link_fragment_id("#%EF%BB%BFa") == "\ufeffa"
+    # An id that ends in a tab is read back from its own attribute with a space there.
+    assert _link_to("a\t") == "#a%20" and _link_to("a\tb") == "#a\tb"
+    # Unread-parts traversal follows percent-decoded <use> and pattern url()
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<defs><pattern id="p 1" width="4" height="4"/>'
+        '<g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs>'
+        '<use href="#u%201"/></svg>'
+    )
+    assert "pattern" in svg_unread_parts(svg)
 
 
 def test_color_from_hex_rejects_short_and_multi_hash():

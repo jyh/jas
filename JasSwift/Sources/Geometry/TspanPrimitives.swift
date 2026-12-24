@@ -47,6 +47,37 @@ public func tspansToJsonClipboard(_ tspans: [Tspan]) -> String {
                 obj["fill"] = ["color": cDict, "opacity": p.opacity] as [String: Any]
             }
         }
+        if let st = t.stroke {
+            switch st {
+            case .noStroke:
+                obj["stroke"] = "none"
+            case .paint(let s):
+                let cDict: [String: Any]
+                switch s.color {
+                case .rgb(let r, let g, let b, let a):
+                    cDict = ["Rgb": ["r": r, "g": g, "b": b, "a": a]]
+                case .hsb(let h, let s, let b, let a):
+                    cDict = ["Hsb": ["h": h, "s": s, "b": b, "a": a]]
+                case .cmyk(let c, let m, let y, let k, let a):
+                    cDict = ["Cmyk": ["c": c, "m": m, "y": y, "k": k, "a": a]]
+                }
+                let lc: String = switch s.linecap { case .butt: "butt"; case .round: "round"; case .square: "square" }
+                let lj: String = switch s.linejoin { case .miter: "miter"; case .round: "round"; case .bevel: "bevel" }
+                let al: String = switch s.align { case .center: "center"; case .inside: "inside"; case .outside: "outside" }
+                obj["stroke"] = [
+                    "color": cDict,
+                    "width": s.width,
+                    "linecap": lc,
+                    "linejoin": lj,
+                    "miter_limit": s.miterLimit,
+                    "align": al,
+                    "dash_pattern": s.dashPattern,
+                    "dash_offset": s.dashOffset,
+                    "dash_align_anchors": s.dashAlignAnchors,
+                    "opacity": s.opacity,
+                ] as [String: Any]
+            }
+        }
         if let v = t.fontFamily { obj["font_family"] = v }
         if let v = t.fontSize { obj["font_size"] = v }
         if let v = t.fontStyle { obj["font_style"] = v }
@@ -170,12 +201,62 @@ public func tspansFromJsonClipboard(_ jsonStr: String) -> [Tspan]? {
             }
             return nil
         }()
+        let parsedStroke: TspanStroke? = {
+            guard let raw = obj["stroke"] else { return nil }
+            if let s = raw as? String, s == "none" { return .noStroke }
+            guard let d = raw as? [String: Any], let cd = d["color"] as? [String: Any] else { return nil }
+            let sc: Color
+            if let rgb = cd["Rgb"] as? [String: Any] {
+                sc = .rgb(r: jsonNumber(rgb["r"]) ?? 0, g: jsonNumber(rgb["g"]) ?? 0, b: jsonNumber(rgb["b"]) ?? 0, a: jsonNumber(rgb["a"]) ?? 1)
+            } else if let hsb = cd["Hsb"] as? [String: Any] {
+                sc = .hsb(h: jsonNumber(hsb["h"]) ?? 0, s: jsonNumber(hsb["s"]) ?? 0, b: jsonNumber(hsb["b"]) ?? 0, a: jsonNumber(hsb["a"]) ?? 1)
+            } else if let cmyk = cd["Cmyk"] as? [String: Any] {
+                sc = .cmyk(c: jsonNumber(cmyk["c"]) ?? 0, m: jsonNumber(cmyk["m"]) ?? 0, y: jsonNumber(cmyk["y"]) ?? 0, k: jsonNumber(cmyk["k"]) ?? 0, a: jsonNumber(cmyk["a"]) ?? 1)
+            } else if let space = cd["space"] as? String {
+                switch space {
+                case "hsb": sc = .hsb(h: jsonNumber(cd["h"]) ?? 0, s: jsonNumber(cd["s"]) ?? 0, b: jsonNumber(cd["b"]) ?? 0, a: jsonNumber(cd["a"]) ?? 1)
+                case "cmyk": sc = .cmyk(c: jsonNumber(cd["c"]) ?? 0, m: jsonNumber(cd["m"]) ?? 0, y: jsonNumber(cd["y"]) ?? 0, k: jsonNumber(cd["k"]) ?? 0, a: jsonNumber(cd["a"]) ?? 1)
+                default: sc = .rgb(r: jsonNumber(cd["r"]) ?? 0, g: jsonNumber(cd["g"]) ?? 0, b: jsonNumber(cd["b"]) ?? 0, a: jsonNumber(cd["a"]) ?? 1)
+                }
+            } else {
+                return nil
+            }
+            let lc: LineCap = switch (d["linecap"] as? String)?.lowercased() {
+                case "round": .round; case "square": .square; default: .butt
+            }
+            let lj: LineJoin = switch (d["linejoin"] as? String)?.lowercased() {
+                case "round": .round; case "bevel": .bevel; default: .miter
+            }
+            let al: StrokeAlign = switch (d["align"] as? String)?.lowercased() {
+                case "inside": .inside; case "outside": .outside; default: .center
+            }
+            let rawDashes = (d["dash_pattern"] as? [Any])?.compactMap(jsonNumber) ?? []
+            let dp: [Double]
+            if let dlen = jsonNumber(d["dash_len"]) {
+                dp = Array(rawDashes.prefix(max(0, min(6, Int(dlen)))))
+            } else {
+                dp = Array(rawDashes.prefix(6))
+            }
+            return .paint(Stroke(
+                color: sc,
+                width: jsonNumber(d["width"]) ?? 1.0,
+                linecap: lc,
+                linejoin: lj,
+                miterLimit: jsonNumber(d["miter_limit"]) ?? 10.0,
+                align: al,
+                dashPattern: dp,
+                dashOffset: jsonNumber(d["dash_offset"]) ?? 0.0,
+                dashAlignAnchors: jsonBool(d["dash_align_anchors"]) ?? false,
+                opacity: jsonNumber(d["opacity"]) ?? 1.0
+            ))
+        }()
         let t = Tspan(
             id: UInt32(i),
             content: obj["content"] as? String ?? "",
             baselineShift: jsonNumber(obj["baseline_shift"]),
             dx: jsonNumber(obj["dx"]),
             fill: parsedFill,
+            stroke: parsedStroke,
             fontFamily: obj["font_family"] as? String,
             fontSize: jsonNumber(obj["font_size"]),
             fontStyle: obj["font_style"] as? String,
@@ -241,6 +322,7 @@ func mergeFields(_ t: Tspan,
                          baselineShift: Double?? = .some(nil),
                          dx: Double?? = .some(nil),
                          fill: TspanFill?? = .some(nil),
+                         stroke: TspanStroke?? = .some(nil),
                          fontFamily: String?? = .some(nil),
                          fontSize: Double?? = .some(nil),
                          fontStyle: String?? = .some(nil),
@@ -304,6 +386,7 @@ func mergeFields(_ t: Tspan,
         baselineShift: pick(baselineShift, t.baselineShift),
         dx: pick(dx, t.dx),
         fill: pick(fill, t.fill),
+        stroke: pick(stroke, t.stroke),
         fontFamily: pick(fontFamily, t.fontFamily),
         fontSize: pick(fontSize, t.fontSize),
         fontStyle: pick(fontStyle, t.fontStyle),
@@ -416,6 +499,7 @@ public func mergeTspanOverrides(_ target: Tspan, _ source: Tspan) -> Tspan {
         baselineShift: source.baselineShift ?? target.baselineShift,
         dx: source.dx ?? target.dx,
         fill: source.fill ?? target.fill,
+        stroke: source.stroke ?? target.stroke,
         fontFamily: source.fontFamily ?? target.fontFamily,
         fontSize: source.fontSize ?? target.fontSize,
         fontStyle: source.fontStyle ?? target.fontStyle,
@@ -687,6 +771,7 @@ private func tspanAttrsEqual(_ a: Tspan, _ b: Tspan) -> Bool {
     a.baselineShift == b.baselineShift
         && a.dx == b.dx
         && a.fill == b.fill
+        && a.stroke == b.stroke
         && a.fontFamily == b.fontFamily
         && a.fontSize == b.fontSize
         && a.fontStyle == b.fontStyle

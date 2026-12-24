@@ -24,7 +24,7 @@ import Testing
 
 /// A Tspan with every override field set to a distinct non-default value, so a
 /// dropped slot cannot hide behind a coincidence with the default.
-private func saturatedTspan() -> Tspan {
+func saturatedTspan() -> Tspan {
     Tspan(id: 7, content: "hi",
           baselineShift: 1.5, dx: 2.5,
           fill: .paint(Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1), opacity: 0.75)),

@@ -18,11 +18,15 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Optional
 
-from geometry.element import Fill, Transform
+from geometry.element import Fill, Stroke, Transform
 
 # Sentinel for explicit ``fill="none"`` on a Tspan (distinct from
 # ``fill=None`` which means "inherit the enclosing Text's fill").
 TSPAN_FILL_NONE = "none"
+
+# Sentinel for explicit ``stroke="none"`` on a Tspan (distinct from
+# ``stroke=None`` which means "inherit the enclosing Text's stroke").
+TSPAN_STROKE_NONE = "none"
 
 
 # Stable in-memory tspan identifier.
@@ -47,6 +51,7 @@ class Tspan:
     baseline_shift: Optional[float] = None
     dx: Optional[float] = None
     fill: Optional[Fill | str] = None
+    stroke: Optional[Stroke | str] = None
     font_family: Optional[str] = None
     font_size: Optional[float] = None
     font_style: Optional[str] = None
@@ -131,6 +136,16 @@ class Tspan:
             return None
         return self.fill  # type: ignore[return-value]
 
+    def effective_stroke(self, parent: Optional[Stroke]) -> Optional[Stroke]:
+        """Resolve this tspan's effective stroke against the enclosing
+        element's stroke: inherit on ``None``, suppress on ``"none"``, or
+        return the tspan's own ``Stroke``."""
+        if self.stroke is None:
+            return parent
+        if self.stroke == TSPAN_STROKE_NONE:
+            return None
+        return self.stroke  # type: ignore[return-value]
+
     def has_no_overrides(self) -> bool:
         """``True`` when every override slot is ``None``. A tspan with
         no overrides is purely content — it inherits everything from
@@ -138,6 +153,7 @@ class Tspan:
         return (self.baseline_shift is None
                 and self.dx is None
                 and self.fill is None
+                and self.stroke is None
                 and self.font_family is None
                 and self.font_size is None
                 and self.font_style is None
@@ -238,6 +254,23 @@ def tspans_to_json_clipboard(tspans: list[Tspan]) -> str:
                     "color": {"Rgb": {"r": r, "g": g, "b": b, "a": a}},
                     "opacity": t.fill.opacity,
                 }
+        if t.stroke is not None:
+            if t.stroke == TSPAN_STROKE_NONE:
+                obj["stroke"] = "none"
+            else:
+                r, g, b, a = t.stroke.color.to_rgba()
+                obj["stroke"] = {
+                    "color": {"Rgb": {"r": r, "g": g, "b": b, "a": a}},
+                    "width": t.stroke.width,
+                    "linecap": t.stroke.linecap.value,
+                    "linejoin": t.stroke.linejoin.value,
+                    "miter_limit": t.stroke.miter_limit,
+                    "align": t.stroke.align.value,
+                    "dash_pattern": list(t.stroke.dash_pattern),
+                    "dash_offset": t.stroke.dash_offset,
+                    "dash_align_anchors": t.stroke.dash_align_anchors,
+                    "opacity": t.stroke.opacity,
+                }
         if t.font_family is not None: obj["font_family"] = t.font_family
         if t.font_size is not None: obj["font_size"] = t.font_size
         if t.font_style is not None: obj["font_style"] = t.font_style
@@ -337,12 +370,71 @@ def tspans_from_json_clipboard(json_str: str) -> Optional[tuple[Tspan, ...]]:
                 parsed_fill = None
         else:
             parsed_fill = None
+        raw_stroke = obj.get("stroke")
+        if raw_stroke is None:
+            parsed_stroke = None
+        elif raw_stroke == "none":
+            parsed_stroke = TSPAN_STROKE_NONE
+        elif isinstance(raw_stroke, dict):
+            from geometry.element import (
+                RgbColor, HsbColor, CmykColor, LineCap, LineJoin, StrokeAlign,
+            )
+            cd = raw_stroke.get("color") or {}
+            if "Rgb" in cd and isinstance(cd["Rgb"], dict):
+                c = cd["Rgb"]
+                sc = RgbColor(c.get("r", 0.0), c.get("g", 0.0), c.get("b", 0.0), c.get("a", 1.0))
+            elif "Hsb" in cd and isinstance(cd["Hsb"], dict):
+                c = cd["Hsb"]
+                sc = HsbColor(c.get("h", 0.0), c.get("s", 0.0), c.get("b", 0.0), c.get("a", 1.0))
+            elif "Cmyk" in cd and isinstance(cd["Cmyk"], dict):
+                c = cd["Cmyk"]
+                sc = CmykColor(c.get("c", 0.0), c.get("m", 0.0), c.get("y", 0.0), c.get("k", 0.0), c.get("a", 1.0))
+            elif cd.get("space") == "rgb":
+                sc = RgbColor(cd.get("r", 0.0), cd.get("g", 0.0), cd.get("b", 0.0), cd.get("a", 1.0))
+            elif cd.get("space") == "hsb":
+                sc = HsbColor(cd.get("h", 0.0), cd.get("s", 0.0), cd.get("b", 0.0), cd.get("a", 1.0))
+            elif cd.get("space") == "cmyk":
+                sc = CmykColor(cd.get("c", 0.0), cd.get("m", 0.0), cd.get("y", 0.0), cd.get("k", 0.0), cd.get("a", 1.0))
+            else:
+                sc = None
+            if sc is not None:
+                lc_map = {"butt": LineCap.BUTT, "round": LineCap.ROUND, "square": LineCap.SQUARE}
+                lj_map = {"miter": LineJoin.MITER, "round": LineJoin.ROUND, "bevel": LineJoin.BEVEL}
+                al_map = {"center": StrokeAlign.CENTER, "inside": StrokeAlign.INSIDE, "outside": StrokeAlign.OUTSIDE}
+                lc_raw = str(raw_stroke.get("linecap", "butt")).lower()
+                lj_raw = str(raw_stroke.get("linejoin", "miter")).lower()
+                al_raw = str(raw_stroke.get("align", "center")).lower()
+                dp_raw = raw_stroke.get("dash_pattern") or []
+                dlen = raw_stroke.get("dash_len")
+                if isinstance(dlen, int) and isinstance(dp_raw, list):
+                    dp = tuple(float(v) for v in dp_raw[:dlen])
+                elif isinstance(dp_raw, list):
+                    dp = tuple(float(v) for v in dp_raw[:6])
+                else:
+                    dp = ()
+                parsed_stroke = Stroke(
+                    color=sc,
+                    width=float(raw_stroke.get("width", 1.0)),
+                    linecap=lc_map.get(lc_raw, LineCap.BUTT),
+                    linejoin=lj_map.get(lj_raw, LineJoin.MITER),
+                    opacity=float(raw_stroke.get("opacity", 1.0)),
+                    miter_limit=float(raw_stroke.get("miter_limit", 10.0)),
+                    align=al_map.get(al_raw, StrokeAlign.CENTER),
+                    dash_pattern=dp,
+                    dash_align_anchors=bool(raw_stroke.get("dash_align_anchors", False)),
+                    dash_offset=float(raw_stroke.get("dash_offset", 0.0)),
+                )
+            else:
+                parsed_stroke = None
+        else:
+            parsed_stroke = None
         out.append(Tspan(
             id=i,
             content=obj.get("content") or "",
             baseline_shift=obj.get("baseline_shift"),
             dx=obj.get("dx"),
             fill=parsed_fill,
+            stroke=parsed_stroke,
             font_family=obj.get("font_family"),
             font_size=obj.get("font_size"),
             font_style=obj.get("font_style"),
@@ -652,6 +744,7 @@ def merge_tspan_overrides(target: Tspan, source: Tspan) -> Tspan:
         baseline_shift=source.baseline_shift if source.baseline_shift is not None else target.baseline_shift,
         dx=source.dx if source.dx is not None else target.dx,
         fill=source.fill if source.fill is not None else target.fill,
+        stroke=source.stroke if source.stroke is not None else target.stroke,
         font_family=source.font_family if source.font_family is not None else target.font_family,
         font_size=source.font_size if source.font_size is not None else target.font_size,
         font_style=source.font_style if source.font_style is not None else target.font_style,
@@ -866,7 +959,7 @@ def split_range(
 
 
 _ATTR_SLOTS = (
-    "baseline_shift", "dx", "fill", "font_family", "font_size", "font_style",
+    "baseline_shift", "dx", "fill", "stroke", "font_family", "font_size", "font_style",
     "font_variant", "font_weight", "jas_aa_mode", "jas_fractional_widths",
     "jas_kerning_mode", "jas_no_break", "jas_role",
     "jas_left_indent", "jas_right_indent", "jas_hyphenate",

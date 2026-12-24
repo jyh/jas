@@ -1994,6 +1994,7 @@ class Controller:
         doc = self._model.document
         if not doc.selection:
             return False
+        from geometry.element import map_element_strokes
         new_doc = doc
         for es in doc.selection:
             elem = new_doc.get_element(es.path)
@@ -2001,10 +2002,8 @@ class Controller:
                 new_elem = map_paintable(
                     elem, lambda e: map_element_fills(e, _edit_fill))
             else:
-                def _stroke_leaf(e):
-                    st = _element_stroke(e)
-                    return _with_stroke(e, _edit_stroke(st)) if st is not None else e
-                new_elem = map_paintable(elem, _stroke_leaf)
+                new_elem = map_paintable(
+                    elem, lambda e: map_element_strokes(e, _edit_stroke))
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
         if new_doc == doc:
@@ -2018,6 +2017,22 @@ class Controller:
         ``set_active_color``, so the drag must NOT push checkpoints. Mirrors the
         Rust ``set_selection_fill_live`` (OP_LOG.md §7/§8 live-drag)."""
         self._model.set_document_unbracketed(self._fill_applied(fill))
+
+    def map_selection_stroke(self, fn, *, clear_none: bool = False) -> None:
+        """Rewrite each selected element's stroke through ``fn(Stroke | None) -> Stroke | None``
+        (TSPAN.md, Row 754). ``clear_none=True`` for choosing a stroke colour
+        (returns explicit ``"none"`` tspans to inherit); ``clear_none=False``
+        for single-property edits (preserves explicit ``"none"`` tspans)."""
+        from geometry.element import map_element_strokes_opt
+        doc = self._model.document
+        new_doc = doc
+        for es in doc.selection:
+            elem = new_doc.get_element(es.path)
+            new_elem = map_paintable(
+                elem, lambda e: map_element_strokes_opt(e, fn, clear_none=clear_none))
+            if new_elem is not elem:
+                new_doc = new_doc.replace_element(es.path, new_elem)
+        self._model.edit_document(new_doc)
 
     def set_selection_stroke(self, stroke: Stroke | None) -> None:
         """Set the stroke of all selected elements (undoable, self-bracketing)."""
@@ -2331,6 +2346,55 @@ def selection_fill_summary(doc: Document) -> FillSummary:
     return FillSummaryUniform(fill=first)
 
 
+def _selection_effective_strokes(doc: Document) -> tuple[list[Stroke | None], bool]:
+    """Return ``(strokes, has_text)`` over every selected paintable leaf.
+
+    For Text and TextPath (TSPAN.md, Row 754), inspects every non-empty tspan's
+    effective stroke (or the element's own stroke when empty).
+    """
+    out: list[Stroke | None] = []
+    has_text = False
+    for es in doc.selection:
+        for leaf in _painted_leaves(doc.get_element(es.path)):
+            strokes, is_text = _leaf_strokes(leaf)
+            out += strokes
+            has_text = has_text or is_text
+    return out, has_text
+
+
+def _painted_leaves(elem):
+    """The paintable leaves of ``elem``, those of a transformed element too."""
+    from geometry.element import TransformedElem
+    for leaf in paintable_leaves(elem):
+        if isinstance(leaf, TransformedElem):
+            yield from _painted_leaves(leaf.child)
+        else:
+            yield leaf
+
+
+def _leaf_strokes(leaf) -> tuple[list[Stroke | None], bool]:
+    """The strokes one leaf is painted with, and whether it is a text: a text
+    has one for every range that is not empty."""
+    from geometry.element import Text, TextPath
+    if not isinstance(leaf, (Text, TextPath)):
+        return [_element_stroke(leaf)], False
+    ranges = [t for t in leaf.tspans if t.content]
+    return [t.effective_stroke(leaf.stroke) for t in ranges] or [leaf.stroke], True
+
+
+def selection_panel_strokes(doc: Document) -> tuple[list[Stroke | None], bool]:
+    """The strokes the Stroke panel shows, and whether they are ranges of a
+    text that differ (STROKE.md, "The display side has its own rule"): those of
+    the first selected element, in a group its first member with a stroke."""
+    for es in doc.selection:
+        leaves = [_leaf_strokes(x) for x in _painted_leaves(doc.get_element(es.path))]
+        if leaves:
+            strokes, is_text = next(
+                (x for x in leaves if any(s is not None for s in x[0])), leaves[0])
+            return strokes, is_text and any(s != strokes[0] for s in strokes)
+    return [], False
+
+
 def selection_stroke_summary(doc: Document) -> StrokeSummary:
     """Compute the stroke summary for the current selection."""
     if not doc.selection:
@@ -2338,14 +2402,72 @@ def selection_stroke_summary(doc: Document) -> StrokeSummary:
     # A selected CONTAINER summarises the paint of its members, at any depth
     # (the read twin of map_paintable), as in the ports: reading the Group's
     # own paint reported "none" for a group whose members all carry one.
+    # For Text / TextPath (TSPAN.md, Row 754), inspect every non-empty tspan's
+    # effective stroke so a text whose words carry differing strokes reports Mixed.
+    strokes, _ = _selection_effective_strokes(doc)
     first = None
     first_set = False
-    for es in doc.selection:
-        for leaf in paintable_leaves(doc.get_element(es.path)):
-            stroke = _element_stroke(leaf)
-            if not first_set:
-                first = stroke
-                first_set = True
-            elif first != stroke:
-                return StrokeSummaryMixed()
+    for stroke in strokes:
+        if not first_set:
+            first = stroke
+            first_set = True
+        elif first != stroke:
+            return StrokeSummaryMixed()
     return StrokeSummaryUniform(stroke=first)
+
+
+@dataclass(frozen=True)
+class StrokePanelSummary:
+    """Property-by-property Stroke panel summary across selected ranges
+    (TSPAN.md, Row 754). Each field holds the common value shared by every
+    selected range, or ``None`` when any two ranges differ (or when any range
+    has no stroke)."""
+    has_any_stroke: bool = False
+    width: float | None = None
+    linecap: object | None = None
+    linejoin: object | None = None
+    miter_limit: float | None = None
+    align: object | None = None
+    dashed: bool | None = None
+    dash_pattern: tuple[float, ...] | None = None
+    dash_align_anchors: bool | None = None
+    start_arrow: object | None = None
+    end_arrow: object | None = None
+    start_arrow_scale: float | None = None
+    end_arrow_scale: float | None = None
+    arrow_align: object | None = None
+
+
+def selection_stroke_panel_summary(doc: Document) -> StrokePanelSummary:
+    """What the ranges of the text that the panel shows share
+    (:func:`selection_panel_strokes`), one property at a time."""
+    if not doc.selection:
+        return StrokePanelSummary()
+    strokes, _ = selection_panel_strokes(doc)
+    if not strokes:
+        return StrokePanelSummary()
+    has_any = any(s is not None for s in strokes)
+    if not has_any or any(s is None for s in strokes):
+        return StrokePanelSummary(has_any_stroke=has_any)
+
+    def _common(getter):
+        vals = [getter(s) for s in strokes]
+        first = vals[0]
+        return first if all(v == first for v in vals[1:]) else None
+
+    return StrokePanelSummary(
+        has_any_stroke=True,
+        width=_common(lambda s: s.width),
+        linecap=_common(lambda s: s.linecap),
+        linejoin=_common(lambda s: s.linejoin),
+        miter_limit=_common(lambda s: s.miter_limit),
+        align=_common(lambda s: s.align),
+        dashed=_common(lambda s: bool(s.dash_pattern)),
+        dash_pattern=_common(lambda s: tuple(s.dash_pattern)),
+        dash_align_anchors=_common(lambda s: s.dash_align_anchors),
+        start_arrow=_common(lambda s: s.start_arrow),
+        end_arrow=_common(lambda s: s.end_arrow),
+        start_arrow_scale=_common(lambda s: s.start_arrow_scale),
+        end_arrow_scale=_common(lambda s: s.end_arrow_scale),
+        arrow_align=_common(lambda s: s.arrow_align),
+    )

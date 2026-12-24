@@ -3931,9 +3931,15 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
                 let max_x = layout.lines.iter().map(|l| l.width).fold(e.width, f64::max);
                 let min_y = layout.lines.iter().map(|l| l.top).fold(0.0_f64, f64::min);
                 let max_y = layout.lines.iter().map(|l| l.top + l.height).fold(e.height, f64::max);
-                round((e.x + min_x, e.y + min_y, max_x - min_x, max_y - min_y), 2.0 * em + stroke_reach(e.stroke.as_ref(), 0.0))
+                let text_stroke_reach = spans.iter().fold(stroke_reach(e.stroke.as_ref(), 0.0), |acc, t| {
+                    acc.max(stroke_reach(t.effective_stroke(&e.stroke).as_ref(), 0.0))
+                });
+                round((e.x + min_x, e.y + min_y, max_x - min_x, max_y - min_y), 2.0 * em + text_stroke_reach)
             } else {
-                round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em + stroke_reach(e.stroke.as_ref(), 0.0))
+                let text_stroke_reach = spans.iter().fold(stroke_reach(e.stroke.as_ref(), 0.0), |acc, t| {
+                    acc.max(stroke_reach(t.effective_stroke(&e.stroke).as_ref(), 0.0))
+                });
+                round(Element::Text(TextElem { common: CommonProps::default(), ..e.clone() }).bounds(), 2.0 * em + text_stroke_reach)
             }
         }
         Element::TextPath(e) => {
@@ -3946,7 +3952,10 @@ pub fn painted_box(elem: &Element) -> Option<Bounds> {
                 let ls_em = crate::geometry::tspan::parse_em_as_thousandths(&e.letter_spacing).unwrap_or(0.0)
                     + crate::geometry::tspan::parse_em_as_thousandths(&e.kerning).unwrap_or(0.0);
                 let spacing = (ls_em * e.font_size / 1000.0).max(0.0);
-                round(path_bounds(&e.d), 2.0 * em + spacing + stroke_reach(e.stroke.as_ref(), 0.0))
+                let text_stroke_reach = e.tspans.iter().fold(stroke_reach(e.stroke.as_ref(), 0.0), |acc, t| {
+                    acc.max(stroke_reach(t.effective_stroke(&e.stroke).as_ref(), 0.0))
+                });
+                round(path_bounds(&e.d), 2.0 * em + spacing + text_stroke_reach)
             }
         }
         // The path's own bounds take a smooth or an arc segment for less than
@@ -4331,9 +4340,35 @@ pub fn with_stroke_brush_overrides(elem: &Element, overrides: Option<String>) ->
     }
 }
 
+/// Drop arrowheads from a per-tspan stroke (TSPAN.md: tspans carry no arrows).
+fn strip_tspan_stroke_arrows(mut s: Stroke) -> Stroke {
+    s.start_arrow = Arrowhead::None;
+    s.end_arrow = Arrowhead::None;
+    s.start_arrow_scale = 100.0;
+    s.end_arrow_scale = 100.0;
+    s.arrow_align = ArrowAlign::TipAtEnd;
+    s
+}
+
 /// Return a copy of the element with its stroke replaced.
 /// Elements that do not support stroke (Group, Layer) are returned unchanged.
+///
+/// For Text and TextPath (TSPAN.md, Row 754): clearing the stroke (`None`) or
+/// stamping a whole stroke clears every per-tspan stroke override to inherit
+/// and merges adjacent equal tspans.
 pub fn with_stroke(elem: &Element, stroke: Option<Stroke>) -> Element {
+    let clear_tspans = |tspans: &[crate::geometry::tspan::Tspan]| {
+        if tspans.iter().any(|t| t.stroke.is_some()) {
+            let cleared: Vec<_> = tspans.iter().map(|t| {
+                let mut nt = t.clone();
+                nt.stroke = None;
+                nt
+            }).collect();
+            crate::geometry::tspan::merge(&cleared)
+        } else {
+            tspans.to_vec()
+        }
+    };
     match elem {
         Element::Line(e) => Element::Line(LineElem { stroke, ..e.clone() }),
         Element::Rect(e) => Element::Rect(RectElem { stroke, ..e.clone() }),
@@ -4341,8 +4376,16 @@ pub fn with_stroke(elem: &Element, stroke: Option<Stroke>) -> Element {
         Element::Polyline(e) => Element::Polyline(PolylineElem { stroke, ..e.clone() }),
         Element::Polygon(e) => Element::Polygon(PolygonElem { stroke, ..e.clone() }),
         Element::Path(e) => Element::Path(PathElem { stroke, ..e.clone() }),
-        Element::Text(e) => Element::Text(TextElem { stroke, ..e.clone() }),
-        Element::TextPath(e) => Element::TextPath(TextPathElem { stroke, ..e.clone() }),
+        Element::Text(e) => Element::Text(TextElem {
+            stroke,
+            tspans: clear_tspans(&e.tspans),
+            ..e.clone()
+        }),
+        Element::TextPath(e) => Element::TextPath(TextPathElem {
+            stroke,
+            tspans: clear_tspans(&e.tspans),
+            ..e.clone()
+        }),
         Element::Group(_) | Element::Layer(_) => elem.clone(),
         Element::Live(v) => match v {
             super::live::LiveVariant::CompoundShape(cs) => Element::Live(
@@ -4378,6 +4421,187 @@ pub fn with_stroke(elem: &Element, stroke: Option<Stroke>) -> Element {
                 }),
             ),
         },
+    }
+}
+
+/// Transform every solid stroke carried by `elem` through `f`.
+///
+/// For Text and TextPath (TSPAN.md, Row 754): colour edits (invert, complement,
+/// grayscale) and stroke-opacity edits act on each range's own stroke. The
+/// parent stroke (when present) and every explicit paint override on a tspan
+/// are transformed independently, explicit `TspanStroke::None` overrides stay
+/// `None` (unless the transformed parent is also `None`), overrides that now
+/// equal the transformed parent are omitted, and adjacent equal tspans merge.
+pub fn map_element_strokes(elem: &Element, f: &dyn Fn(Stroke) -> Stroke) -> Element {
+    use crate::geometry::tspan::{TspanStroke, merge};
+    let map_tspans = |tspans: &[crate::geometry::tspan::Tspan], new_parent: Option<Stroke>| {
+        let mapped: Vec<_> = tspans.iter().map(|t| {
+            let mut nt = t.clone();
+            nt.stroke = match t.stroke {
+                None => None,
+                Some(TspanStroke::None) => {
+                    if new_parent.is_none() { None } else { Some(TspanStroke::None) }
+                }
+                Some(TspanStroke::Paint(ps)) => {
+                    let ns = strip_tspan_stroke_arrows(f(ps));
+                    if Some(ns) == new_parent { None } else { Some(TspanStroke::Paint(ns)) }
+                }
+            };
+            nt
+        }).collect();
+        merge(&mapped)
+    };
+    match elem {
+        Element::Line(e) => Element::Line(LineElem { stroke: e.stroke.map(f), ..e.clone() }),
+        Element::Rect(e) => Element::Rect(RectElem { stroke: e.stroke.map(f), ..e.clone() }),
+        Element::Ellipse(e) => Element::Ellipse(EllipseElem { stroke: e.stroke.map(f), ..e.clone() }),
+        Element::Polyline(e) => Element::Polyline(PolylineElem { stroke: e.stroke.map(f), ..e.clone() }),
+        Element::Polygon(e) => Element::Polygon(PolygonElem { stroke: e.stroke.map(f), ..e.clone() }),
+        Element::Path(e) => Element::Path(PathElem { stroke: e.stroke.map(f), ..e.clone() }),
+        Element::Text(e) => {
+            let new_parent = e.stroke.map(f);
+            Element::Text(TextElem {
+                stroke: new_parent,
+                tspans: map_tspans(&e.tspans, new_parent),
+                ..e.clone()
+            })
+        }
+        Element::TextPath(e) => {
+            let new_parent = e.stroke.map(f);
+            Element::TextPath(TextPathElem {
+                stroke: new_parent,
+                tspans: map_tspans(&e.tspans, new_parent),
+                ..e.clone()
+            })
+        }
+        Element::Group(_) | Element::Layer(_) => elem.clone(),
+        Element::Live(v) => match v {
+            super::live::LiveVariant::CompoundShape(cs) => Element::Live(
+                super::live::LiveVariant::CompoundShape(super::live::CompoundShape {
+                    stroke: cs.stroke.map(f),
+                    ..cs.clone()
+                }),
+            ),
+            super::live::LiveVariant::Reference(r) => Element::Live(
+                super::live::LiveVariant::Reference(super::live::ReferenceElem {
+                    stroke: r.stroke.map(f),
+                    ..r.clone()
+                }),
+            ),
+            super::live::LiveVariant::Recorded(rec) => Element::Live(
+                super::live::LiveVariant::Recorded(super::live::RecordedElem {
+                    stroke: rec.stroke.map(f),
+                    ..rec.clone()
+                }),
+            ),
+            super::live::LiveVariant::Generated(ge) => Element::Live(
+                super::live::LiveVariant::Generated(super::live::GeneratedElem {
+                    stroke: ge.stroke.map(f),
+                    ..ge.clone()
+                }),
+            ),
+            super::live::LiveVariant::Transformed(t) => Element::Live(
+                super::live::LiveVariant::Transformed(super::live::TransformedElem {
+                    child: Rc::new(map_element_strokes(&t.child, f)),
+                    ..t.clone()
+                }),
+            ),
+        },
+    }
+}
+
+/// Rewrite an element's stroke (and per-tspan strokes on Text/TextPath)
+/// through `f(Option<Stroke>) -> Option<Stroke>` (TSPAN.md, Row 754).
+///
+/// - `clear_none = true` (**choosing a stroke colour**): applies to the element
+///   stroke (creating one if absent) and every explicit paint override on a
+///   tspan, returns explicit `TspanStroke::None` ranges back to inherit, drops
+///   overrides equal to the new element stroke, and merges.
+/// - `clear_none = false` (**editing one stroke property**): applies to the
+///   element stroke (when present, or when the whole text has no stroke at all)
+///   and every explicit paint override on a tspan, leaves explicit
+///   `TspanStroke::None` ranges intact, drops equal overrides, and merges.
+pub fn map_element_strokes_opt(
+    elem: &Element,
+    f: &dyn Fn(Option<Stroke>) -> Option<Stroke>,
+    clear_none: bool,
+) -> Element {
+    use crate::geometry::tspan::{TspanStroke, merge};
+    let rewrite_text = |parent: Option<Stroke>, tspans: &[crate::geometry::tspan::Tspan]|
+        -> (Option<Stroke>, Vec<crate::geometry::tspan::Tspan>)
+    {
+        if clear_none {
+            let new_parent = f(parent);
+            if new_parent.is_none() {
+                let cleared: Vec<_> = tspans.iter().map(|t| {
+                    let mut nt = t.clone();
+                    nt.stroke = None;
+                    nt
+                }).collect();
+                return (None, merge(&cleared));
+            }
+            let mapped: Vec<_> = tspans.iter().map(|t| {
+                let mut nt = t.clone();
+                nt.stroke = match t.stroke {
+                    None | Some(TspanStroke::None) => None,
+                    Some(TspanStroke::Paint(ps)) => match f(Some(ps)) {
+                        None => Some(TspanStroke::None),
+                        Some(ns) => {
+                            let ns = strip_tspan_stroke_arrows(ns);
+                            if Some(ns) == new_parent { None } else { Some(TspanStroke::Paint(ns)) }
+                        }
+                    },
+                };
+                nt
+            }).collect();
+            return (new_parent, merge(&mapped));
+        }
+        let has_tspan_paint = tspans.iter().any(|t| matches!(t.stroke, Some(TspanStroke::Paint(_))));
+        if parent.is_none() && !has_tspan_paint {
+            let new_parent = f(None);
+            let cleared: Vec<_> = tspans.iter().map(|t| {
+                let mut nt = t.clone();
+                nt.stroke = None;
+                nt
+            }).collect();
+            return (new_parent, merge(&cleared));
+        }
+        let new_parent = parent.and_then(|s| f(Some(s)));
+        let mapped: Vec<_> = tspans.iter().map(|t| {
+            let mut nt = t.clone();
+            nt.stroke = match t.stroke {
+                None => None,
+                Some(TspanStroke::None) => {
+                    if new_parent.is_none() { None } else { Some(TspanStroke::None) }
+                }
+                Some(TspanStroke::Paint(ps)) => match f(Some(ps)) {
+                    None => if new_parent.is_none() { None } else { Some(TspanStroke::None) },
+                    Some(ns) => {
+                        let ns = strip_tspan_stroke_arrows(ns);
+                        if Some(ns) == new_parent { None } else { Some(TspanStroke::Paint(ns)) }
+                    }
+                },
+            };
+            nt
+        }).collect();
+        (new_parent, merge(&mapped))
+    };
+    match elem {
+        Element::Text(e) => {
+            let (stroke, tspans) = rewrite_text(e.stroke, &e.tspans);
+            Element::Text(TextElem { stroke, tspans, ..e.clone() })
+        }
+        Element::TextPath(e) => {
+            let (stroke, tspans) = rewrite_text(e.stroke, &e.tspans);
+            Element::TextPath(TextPathElem { stroke, tspans, ..e.clone() })
+        }
+        Element::Live(super::live::LiveVariant::Transformed(t)) => Element::Live(
+            super::live::LiveVariant::Transformed(super::live::TransformedElem {
+                child: Rc::new(map_element_strokes_opt(&t.child, f, clear_none)),
+                ..t.clone()
+            }),
+        ),
+        _ => with_stroke(elem, f(elem.stroke().cloned())),
     }
 }
 

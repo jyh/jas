@@ -11246,6 +11246,72 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// The shared corpus of what the Stroke panel shows and what an edit of
+    /// it leaves (`stroke_host::display_corpus`), in the engine: every edit is
+    /// a widget's event through the panel door, and what is shown is the scope
+    /// the panel's plan is drawn from.
+    #[test]
+    fn the_stroke_panel_shows_and_edits_the_selections_dashes() {
+        use crate::document::document::Document;
+        use crate::interpreter::stroke_host::display_corpus as corpus;
+        use serde_json::{json, Map, Value};
+
+        struct Engine(*mut JasEngine);
+        impl Drop for Engine {
+            fn drop(&mut self) {
+                unsafe { jas_engine_free(self.0) };
+            }
+        }
+        impl corpus::Panel for Engine {
+            fn open(own: &Map<String, Value>, doc: Document) -> Self {
+                let e = jas_engine_new();
+                engine_of(e).replace_document(doc);
+                panel_ctx(engine_of(e), &Workspace::load().unwrap(), STROKE);
+                let mut store = engine_of(e).store.borrow_mut();
+                for (f, v) in own {
+                    store.set_panel(STROKE, f, v.clone());
+                    store.set(&corpus::global_of(f), v.clone());
+                }
+                drop(store);
+                Engine(e)
+            }
+            fn select(&mut self, at: &[usize]) {
+                let mut m = engine_of(self.0).model.borrow_mut();
+                let mut doc = m.document().clone();
+                doc.selection = corpus::selection(at);
+                m.set_document_for_test(doc);
+            }
+            fn shown(&self, field: &str) -> Value {
+                engine_scope_of(engine_of(self.0), STROKE)["panel"][field].clone()
+            }
+            fn commit(&mut self, field: &str, value: &Value) {
+                let event = match (field, value) {
+                    ("dashed", _) => json!({"widget": "stk_dashed", "event": "click"}),
+                    ("dash_align_anchors", Value::Bool(true)) =>
+                        json!({"widget": "stk_dash_align_anchors", "event": "click"}),
+                    ("dash_align_anchors", _) =>
+                        json!({"widget": "stk_dash_preserve", "event": "click"}),
+                    (_, Value::Null) =>
+                        json!({"widget": format!("stk_{field}"), "event": "commit", "value": ""}),
+                    (_, n) => json!({"widget": format!("stk_{field}"), "event": "commit",
+                                     "value": n.to_string()}),
+                };
+                let (reply, err) = behave(self.0, STROKE, &event.to_string());
+                assert!(!reply.is_empty(), "{event}: {err}");
+                let store = engine_of(self.0).store.borrow();
+                assert_eq!((store.get_panel(STROKE, field).as_f64(), store.get_panel(STROKE, field).as_bool()),
+                           (value.as_f64(), value.as_bool()), "{event}: the panel's own");
+                assert_eq!(store.get(&corpus::global_of(field)), store.get_panel(STROKE, field),
+                           "{event}: the global is the panel's own");
+            }
+            fn doc(&self) -> Document {
+                engine_of(self.0).model.borrow().document().clone()
+            }
+        }
+        let _counters = crate::ffi_instr::test_lock::lock();
+        corpus::run::<Engine>();
+    }
+
     /// The control: a Stroke click whose global is not a render key (the
     /// link-scales chain) moves the panel and not the artwork.
     #[test]

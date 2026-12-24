@@ -2498,10 +2498,11 @@ def apply_stroke_panel_to_selection(
     fields that own no element attribute.
     """
     from geometry.element import (
-        element_stroke, map_paintable, profile_to_width_points, with_stroke,
+        Text, TextPath, element_stroke, map_element_strokes_opt,
+        map_paintable, profile_to_width_points,
     )
     from workspace_interpreter.stroke_law import (
-        PROFILE_REDERIVING_GROUPS, WIDTH, stroke_edit_group,
+        DASH, PROFILE_REDERIVING_GROUPS, WIDTH, stroke_edit_group,
         stroke_with_group,
     )
 
@@ -2509,6 +2510,8 @@ def apply_stroke_panel_to_selection(
     if group is None:
         return
     panel = stroke_panel_state(store)
+    if group == DASH:
+        panel = _dash_edit_state(store, edited, panel)
     model = controller.model
     doc = model.document
 
@@ -2521,6 +2524,12 @@ def apply_stroke_panel_to_selection(
             first = None
         if first is not None:
             sel_stroke = element_stroke(first)
+            if sel_stroke is None and isinstance(first, (Text, TextPath)):
+                for ts in first.tspans:
+                    eff = ts.effective_stroke(first.stroke)
+                    if eff is not None:
+                        sel_stroke = eff
+                        break
     # Nothing to build on: no selected stroke and no default.
     fallback = sel_stroke or default_stroke
     if fallback is None:
@@ -2538,8 +2547,7 @@ def apply_stroke_panel_to_selection(
     committed_width = float(committed_width)
 
     if doc.selection:
-        def _edit_leaf(leaf):
-            base = element_stroke(leaf)
+        def _edit_stroke(base):
             base_attrs = (_stroke_to_attrs(base) if base is not None
                           else fallback_attrs)
             new_attrs = stroke_with_group(
@@ -2548,9 +2556,12 @@ def apply_stroke_panel_to_selection(
             # it, so the element's own colour object goes straight back —
             # the hex in base_attrs would demote its space, drop its alpha
             # and quantise it to 8 bits.
-            return with_stroke(leaf, _stroke_from_attrs(
+            return _stroke_from_attrs(
                 new_attrs, color=(base or fallback).color,
-                dash_offset=(base.dash_offset if base is not None else 0.0)))
+                dash_offset=(base.dash_offset if base is not None else 0.0))
+
+        def _edit_leaf(leaf):
+            return map_element_strokes_opt(leaf, _edit_stroke, clear_none=False)
 
         new_doc = doc
         for es in doc.selection:
@@ -2637,10 +2648,73 @@ def subscribe_stroke_panel(store: StateStore, controller_getter) -> None:
     store.subscribe(STROKE_RENDER_KEYS, _on_change)
 
 
+#: The Stroke panel's fields that show the panel's own state and not the
+#: selection's, each with the global its ``init:`` binds it to. Only a text of
+#: two strokes writes them (:func:`sync_stroke_panel_from_selection`).
+_STROKE_PANEL_OWN_FIELDS = {
+    "miter_limit": "stroke_miter_limit",
+    "align_stroke": "stroke_align",
+    "dashed": "stroke_dashed",
+    "dash_1": "stroke_dash_1",
+    "gap_1": "stroke_gap_1",
+    "dash_2": "stroke_dash_2",
+    "gap_2": "stroke_gap_2",
+    "dash_3": "stroke_dash_3",
+    "gap_3": "stroke_gap_3",
+    "dash_align_anchors": "stroke_dash_align_anchors",
+}
+
+#: The dash fields in the order of the pattern. The last four may be empty.
+_STROKE_PANEL_DASHES = ("dash_1", "gap_1", "dash_2", "gap_2", "dash_3", "gap_3")
+
+
+def _dash_fields(pattern, own: dict) -> dict:
+    """The six dash fields that show a dash pattern. An odd list goes round
+    twice, as it is painted (``5 3 1`` is ``5 3 1 5 3 1``). A pair the pattern
+    does not have is empty, but for what is typed and not painted yet: while
+    the panel's ``own`` painted lengths ARE this pattern, its other lengths
+    (half a pair, or a pair behind a blank one) stay shown."""
+    from workspace_interpreter.stroke_law import _panel_dash
+
+    lengths = [float(v) for v in pattern]
+    if len(lengths) % 2:
+        lengths *= 2
+    lengths = lengths[:6]
+    typed = [own.get(f) for f in _STROKE_PANEL_DASHES]
+    rest = (typed if list(_panel_dash({**own, "dashed": True})) == lengths
+            else [None] * 6)
+    return dict(zip(_STROKE_PANEL_DASHES, lengths + rest[len(lengths):]))
+
+
+def _shown_lengths(store: StateStore, pattern) -> dict:
+    """The dash fields beside a selection with this dash pattern. Without one
+    (no dashes, or ranges that differ) none changes: the panel's own stand."""
+    if not pattern:
+        return {}
+    return _dash_fields(pattern, {
+        f: store.get(_STROKE_PANEL_OWN_FIELDS[f]) for f in _STROKE_PANEL_DASHES})
+
+
+def _dash_edit_state(store: StateStore, edited: str, panel: dict) -> dict:
+    """The panel map of a dash edit made in the panel: its dash fields are the
+    panel's own as SHOWN, a blank one blank (:func:`stroke_panel_state` would
+    fill it from the global, a length nobody sees), and they are the panel's
+    own from here on. A write to the global alone leaves both as they are."""
+    from workspace_interpreter.stroke_law import DASH, STROKE_EDIT_GROUPS, stroke_field_name
+
+    held, field = store.get_panel_state("stroke_panel_content"), stroke_field_name(edited)
+    if field not in held or (edited != field and store.get(edited) != held[field]):
+        return panel
+    family = {f: held[f] for f, g in STROKE_EDIT_GROUPS.items() if g == DASH and f in held}
+    store.adopt({_STROKE_PANEL_OWN_FIELDS[f]: v for f, v in family.items()})
+    return {**panel, **family}
+
+
 def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     """Mirror the SELECTED element's stroke WEIGHT into the Stroke panel's
     ``weight`` field so it shows the selection's effective (baked) stroke width
-    — not the YAML default. Reads the FIRST selected element's stroke; falls
+    — not the YAML default. Reads the FIRST selected element's stroke, in a
+    group its first member's (``selection_panel_strokes``); falls
     back to ``model.default_stroke`` when nothing is selected or the element has
     no stroke.
 
@@ -2655,15 +2729,82 @@ def sync_stroke_panel_from_selection(store: StateStore, model) -> None:
     if model is None:
         return
     doc = model.document
+    # What was selected before left these as ITS stroke has them. This store
+    # lasts from one selection to the next (the ports build the panel anew
+    # each time), so the panel's own values are put back first.
+    for field, bound in _STROKE_PANEL_OWN_FIELDS.items():
+        own = store.get(bound)
+        if own is not None or field in _STROKE_PANEL_DASHES[2:]:
+            store.set_panel("stroke_panel_content", field, own)
     stroke = None
     if doc.selection:
-        first = next(iter(doc.selection))
         try:
-            elem = doc.get_element(first.path)
+            from document.controller import (
+                selection_panel_strokes, selection_stroke_panel_summary,
+            )
+            strokes, ranges_differ = selection_panel_strokes(doc)
         except Exception:
-            elem = None
-        if elem is not None:
-            stroke = getattr(elem, "stroke", None)
+            strokes, ranges_differ = None, False
+        if ranges_differ:
+            ps = selection_stroke_panel_summary(doc)
+            store.set_panel("stroke_panel_content", "weight",
+                            float(ps.width) if ps.width is not None else None)
+            store.set_panel("stroke_panel_content", "cap",
+                            getattr(ps.linecap, "value", "") if ps.linecap is not None else "")
+            store.set_panel("stroke_panel_content", "join",
+                            getattr(ps.linejoin, "value", "") if ps.linejoin is not None else "")
+            store.set_panel("stroke_panel_content", "miter_limit",
+                            float(ps.miter_limit) if ps.miter_limit is not None else None)
+            store.set_panel("stroke_panel_content", "align_stroke",
+                            getattr(ps.align, "value", "") if ps.align is not None else "")
+            # The dash family: what the ranges share, and the panel's own
+            # lengths where their patterns differ. A blank box starts an
+            # edit as an unticked one does.
+            store.set_panel("stroke_panel_content", "dashed", ps.dashed)
+            store.set_panel("stroke_panel_content", "dash_align_anchors",
+                            ps.dash_align_anchors)
+            for field, value in _shown_lengths(store, ps.dash_pattern).items():
+                store.set_panel("stroke_panel_content", field, value)
+            store.set_panel("stroke_panel_content", "start_arrowhead",
+                            getattr(ps.start_arrow, "value", "") if ps.start_arrow is not None else "")
+            store.set_panel("stroke_panel_content", "end_arrowhead",
+                            getattr(ps.end_arrow, "value", "") if ps.end_arrow is not None else "")
+            store.set_panel("stroke_panel_content", "start_arrowhead_scale",
+                            float(ps.start_arrow_scale) if ps.start_arrow_scale is not None else None)
+            store.set_panel("stroke_panel_content", "end_arrowhead_scale",
+                            float(ps.end_arrow_scale) if ps.end_arrow_scale is not None else None)
+            store.set_panel("stroke_panel_content", "arrow_align",
+                            getattr(ps.arrow_align, "value", "") if ps.arrow_align is not None else "")
+            return
+        if strokes:
+            stroke = strokes[0]
+        elif strokes is None:  # a document this reader does not know
+            first = next(iter(doc.selection))
+            try:
+                elem = doc.get_element(first.path)
+            except Exception:
+                elem = None
+            if elem is not None:
+                stroke = getattr(elem, "stroke", None)
+    # The miter limit, the alignment and the dash family are the selection's
+    # too (row 766). A dash edit writes the WHOLE pattern from these fields, so
+    # one that showed the panel's own beside the edited one would erase the
+    # element's. A stroke with no dashes keeps the panel's own lengths: they
+    # are what ticking the box gives it.
+    if stroke is not None:
+        shown = {}
+        if getattr(stroke, "miter_limit", None) is not None:
+            shown["miter_limit"] = float(stroke.miter_limit)
+        if getattr(stroke, "align", None) is not None:
+            shown["align_stroke"] = getattr(stroke.align, "value", "center")
+        pattern = getattr(stroke, "dash_pattern", None)
+        if pattern is not None:
+            shown["dashed"] = bool(pattern)
+            shown["dash_align_anchors"] = bool(
+                getattr(stroke, "dash_align_anchors", False))
+            shown.update(_shown_lengths(store, pattern))
+        for field, value in shown.items():
+            store.set_panel("stroke_panel_content", field, value)
     if stroke is None:
         stroke = getattr(model, "default_stroke", None)
     width = stroke.width if stroke is not None else 1.0
@@ -3260,8 +3401,8 @@ def subscribe_active_color(store: StateStore, controller_getter) -> None:
     :func:`workspace_interpreter.stroke_law.recolor_stroke`.
     """
     from geometry.element import (
-        Color, Fill, element_fill, element_stroke, map_paintable,
-        with_fill, with_stroke,
+        Color, Fill, element_fill, map_element_strokes_opt, map_paintable,
+        with_fill,
     )
     from workspace_interpreter.stroke_law import recolor_fill, recolor_stroke
 
@@ -3270,13 +3411,15 @@ def subscribe_active_color(store: StateStore, controller_getter) -> None:
         doc = ctrl.model.document
         new_doc = doc
         if stroke_side:
-            def _edit_leaf(leaf):
-                base = element_stroke(leaf)
+            def _recolor_one(base):
                 attrs = recolor_stroke(
                     _stroke_to_attrs(base) if base is not None else None,
                     hex_color)
-                return with_stroke(leaf, _stroke_from_attrs(
-                    attrs, dash_offset=(base.dash_offset if base is not None else 0.0)))
+                return _stroke_from_attrs(
+                    attrs, dash_offset=(base.dash_offset if base is not None else 0.0))
+
+            def _edit_leaf(leaf):
+                return map_element_strokes_opt(leaf, _recolor_one, clear_none=True)
         else:
             def _edit_leaf(leaf):
                 base = element_fill(leaf)

@@ -20,6 +20,15 @@ public enum TspanFill: Equatable {
     case paint(Fill)
 }
 
+/// Three-state per-range stroke override on a `Tspan` (TSPAN.md):
+/// - `nil` on `Tspan.stroke` inherits the enclosing `Text`'s stroke.
+/// - `.noStroke` suppresses stroke (`stroke="none"`).
+/// - `.paint(Stroke)` overrides with the given whole `Stroke`.
+public enum TspanStroke: Equatable, Hashable {
+    case noStroke
+    case paint(Stroke)
+}
+
 public struct Tspan: Equatable {
     // Settable in this module, so that a changed copy is a copy with one thing
     // changed: a rebuild from the parts forgets the field that comes next.
@@ -28,6 +37,7 @@ public struct Tspan: Equatable {
     public internal(set) var baselineShift: Double?
     public internal(set) var dx: Double?
     public internal(set) var fill: TspanFill?
+    public internal(set) var stroke: TspanStroke?
     public internal(set) var fontFamily: String?
     public internal(set) var fontSize: Double?
     public internal(set) var fontStyle: String?
@@ -109,6 +119,7 @@ public struct Tspan: Equatable {
     public init(id: UInt32 = 0, content: String = "",
                 baselineShift: Double? = nil, dx: Double? = nil,
                 fill: TspanFill? = nil,
+                stroke: TspanStroke? = nil,
                 fontFamily: String? = nil, fontSize: Double? = nil,
                 fontStyle: String? = nil, fontVariant: String? = nil,
                 fontWeight: String? = nil,
@@ -146,7 +157,7 @@ public struct Tspan: Equatable {
                 xmlLang: String? = nil) {
         self.id = id; self.content = content
         self.baselineShift = baselineShift; self.dx = dx
-        self.fill = fill
+        self.fill = fill; self.stroke = stroke
         self.fontFamily = fontFamily; self.fontSize = fontSize
         self.fontStyle = fontStyle; self.fontVariant = fontVariant
         self.fontWeight = fontWeight
@@ -202,11 +213,22 @@ public struct Tspan: Equatable {
         }
     }
 
+    /// Resolve this tspan's effective stroke against the enclosing element's
+    /// stroke: inherit when `self.stroke` is `nil`, suppress on `.noStroke`,
+    /// or use the tspan's own `Stroke`.
+    public func effectiveStroke(_ parent: Stroke?) -> Stroke? {
+        switch stroke {
+        case nil: return parent
+        case .some(.noStroke): return nil
+        case .some(.paint(let s)): return s
+        }
+    }
+
     /// True if every override field is nil. A tspan with no
     /// overrides is purely content — it inherits everything from
     /// its parent element.
     public var hasNoOverrides: Bool {
-        baselineShift == nil && dx == nil && fill == nil
+        baselineShift == nil && dx == nil && fill == nil && stroke == nil
             && fontFamily == nil && fontSize == nil
             && fontStyle == nil && fontVariant == nil && fontWeight == nil
             && jasAaMode == nil && jasFractionalWidths == nil

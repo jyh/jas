@@ -272,7 +272,7 @@ so round-trips are byte-stable:
   and one of each where both declare it (matching Chrome; where both declare
   the same line, a browser draws the text's line under the word's whereas here
   the word's replaces it, which differs only when the word's fill is non-opaque
-  or its size differs). Text on a path still takes the element's own colour.
+  or its size differs). The same holds for text on a path.
 - **Per-range `stroke` is three-state**, as `fill` is (unset / inherit ·
   explicit `none` · a whole `Stroke`): `"stroke": null`, `"stroke": "none"`,
   or the object an element's stroke is in canonical JSON. A range's stroke is

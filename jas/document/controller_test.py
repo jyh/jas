@@ -2317,5 +2317,175 @@ class GroupMoveTest(absltest.TestCase):
         self.assertLessEqual(l_elems, 2 * 400, f"expected O(N) copied slots, got {l_elems}")
 
 
+class TspanStrokeControllerTest(absltest.TestCase):
+    """Row 754 (TSPAN.md): object-selected Text / TextPath stroke summary,
+    property-by-property Stroke panel summary, colour pick, none, and
+    single-property edits."""
+
+    def _text_doc(self, parent_stroke, tspans):
+        from document.document import ElementSelection, Selection
+        from geometry.element import Fill, RgbColor, Text
+        t = Text(x=10.0, y=20.0, content="".join(ts.content for ts in tspans),
+                 tspans=tuple(tspans), fill=Fill(RgbColor(0.0, 0.0, 0.0, 1.0)),
+                 stroke=parent_stroke)
+        doc = Document(layers=(Layer(children=(t,)),),
+                       selection=Selection((ElementSelection.all((0, 0)),)))
+        return Model(doc)
+
+    def test_summary_and_property_by_property_panel_summary(self):
+        from dataclasses import replace
+        from document.controller import (
+            StrokeSummaryMixed, StrokeSummaryUniform,
+            selection_stroke_panel_summary, selection_stroke_summary,
+        )
+        from geometry.element import LineCap, LineJoin, RgbColor, Stroke
+        from geometry.tspan import TSPAN_STROKE_NONE, default_tspan
+
+        s_red_4_round = Stroke(RgbColor(1.0, 0.0, 0.0), width=4.0,
+                               linecap=LineCap.ROUND, linejoin=LineJoin.BEVEL)
+        s_blue_4_butt = Stroke(RgbColor(0.0, 0.0, 1.0), width=4.0,
+                               linecap=LineCap.BUTT, linejoin=LineJoin.BEVEL)
+        s_blue_8_round = Stroke(RgbColor(0.0, 0.0, 1.0), width=8.0,
+                                linecap=LineCap.ROUND, linejoin=LineJoin.MITER)
+
+        # Common width (4.0) & join (BEVEL), differing colour & cap -> Mixed overall,
+        # panel summary keeps width=4.0 and linejoin=BEVEL and empties linecap.
+        m = self._text_doc(
+            s_red_4_round,
+            [replace(default_tspan(), id=0, content="A"),
+             replace(default_tspan(), id=1, content="B", stroke=s_blue_4_butt)],
+        )
+        self.assertIsInstance(selection_stroke_summary(m.document), StrokeSummaryMixed)
+        ps = selection_stroke_panel_summary(m.document)
+        self.assertTrue(ps.has_any_stroke)
+        self.assertEqual(ps.width, 4.0)
+        self.assertIsNone(ps.linecap)
+        self.assertEqual(ps.linejoin, LineJoin.BEVEL)
+
+        # Differing widths, common cap -> width=None, linecap=ROUND.
+        m2 = self._text_doc(
+            s_red_4_round,
+            [replace(default_tspan(), id=0, content="A"),
+             replace(default_tspan(), id=1, content="B", stroke=s_blue_8_round)],
+        )
+        ps2 = selection_stroke_panel_summary(m2.document)
+        self.assertIsNone(ps2.width)
+        self.assertEqual(ps2.linecap, LineCap.ROUND)
+        self.assertIsNone(ps2.linejoin)
+
+        # Explicit "none" vs stroke -> Mixed and all panel fields empty.
+        m3 = self._text_doc(
+            s_red_4_round,
+            [replace(default_tspan(), id=0, content="A"),
+             replace(default_tspan(), id=1, content="B", stroke=TSPAN_STROKE_NONE)],
+        )
+        self.assertIsInstance(selection_stroke_summary(m3.document), StrokeSummaryMixed)
+        ps3 = selection_stroke_panel_summary(m3.document)
+        self.assertTrue(ps3.has_any_stroke)
+        self.assertIsNone(ps3.width)
+        self.assertIsNone(ps3.linecap)
+
+        # Uniform when every non-empty tspan resolves to the same stroke.
+        m4 = self._text_doc(
+            None,
+            [replace(default_tspan(), id=0, content="A", stroke=s_red_4_round),
+             replace(default_tspan(), id=1, content="B", stroke=s_red_4_round)],
+        )
+        self.assertEqual(selection_stroke_summary(m4.document),
+                         StrokeSummaryUniform(stroke=s_red_4_round))
+
+    def test_colour_pick_none_and_single_property_edits(self):
+        from dataclasses import replace
+        from geometry.element import Arrowhead, LineCap, RgbColor, Stroke
+        from geometry.tspan import TSPAN_STROKE_NONE, default_tspan
+
+        red = RgbColor(1.0, 0.0, 0.0)
+        blue = RgbColor(0.0, 0.0, 1.0)
+        green = RgbColor(0.0, 1.0, 0.0)
+        p_stroke = Stroke(red, width=2.0)
+        wide_stroke = Stroke(blue, width=6.0)
+
+        # 1) Single-property edit (width -> 5.0): updates element & painted range,
+        #    leaves explicit "none" intact, strips arrowheads on tspans.
+        m = self._text_doc(
+            p_stroke,
+            [replace(default_tspan(), id=0, content="A"),
+             replace(default_tspan(), id=1, content="B", stroke=wide_stroke),
+             replace(default_tspan(), id=2, content="C", stroke=TSPAN_STROKE_NONE)],
+        )
+        ctrl = Controller(m)
+        ctrl.map_selection_stroke(
+            lambda s: replace(s, width=5.0, start_arrow=Arrowhead.SIMPLE_ARROW),
+            clear_none=False,
+        )
+        t = m.document.layers[0].children[0]
+        self.assertEqual(t.stroke.width, 5.0)
+        self.assertEqual(len(t.tspans), 3)
+        self.assertIsNone(t.tspans[0].stroke)
+        self.assertEqual(t.tspans[1].stroke.width, 5.0)
+        self.assertEqual(t.tspans[1].stroke.color, blue)
+        self.assertEqual(t.tspans[1].stroke.start_arrow, Arrowhead.NONE)
+        self.assertEqual(t.tspans[2].stroke, TSPAN_STROKE_NONE)
+
+        # 2) Choosing a stroke colour (green): updates element & each painted range
+        #    (keeping per-range width), returns explicit "none" back to inherit,
+        #    omits overrides equal to element, and merges adjacent equal tspans!
+        m2 = self._text_doc(
+            p_stroke,
+            [replace(default_tspan(), id=0, content="A"),
+             replace(default_tspan(), id=1, content="B", stroke=Stroke(blue, width=2.0)),
+             replace(default_tspan(), id=2, content="C", stroke=TSPAN_STROKE_NONE),
+             replace(default_tspan(), id=3, content="D", stroke=wide_stroke)],
+        )
+        ctrl2 = Controller(m2)
+        ctrl2.map_selection_stroke(
+            lambda s: replace(s, color=green) if s is not None else Stroke(green, width=1.0),
+            clear_none=True,
+        )
+        t2 = m2.document.layers[0].children[0]
+        self.assertEqual(t2.stroke, Stroke(green, width=2.0))
+        # A (inherit), B (was blue 2 -> green 2 == parent -> inherit), C (was "none" -> inherit) merge into "ABC"!
+        self.assertEqual([(ts.content, ts.stroke) for ts in t2.tspans],
+                         [("ABC", None), ("D", Stroke(green, width=6.0))])
+
+        # 3) Choosing none clears element and every range, and merges into one tspan.
+        ctrl2.set_selection_stroke(None)
+        t2_none = m2.document.layers[0].children[0]
+        self.assertIsNone(t2_none.stroke)
+        self.assertEqual([(ts.content, ts.stroke) for ts in t2_none.tspans], [("ABCD", None)])
+
+        # 4) Unstroked element with one stroked tspan: single-property edit updates
+        #    ONLY the stroked tspan and does not add a stroke to unstroked letters.
+        m3 = self._text_doc(
+            None,
+            [replace(default_tspan(), id=0, content="A"),
+             replace(default_tspan(), id=1, content="B", stroke=wide_stroke)],
+        )
+        ctrl3 = Controller(m3)
+        ctrl3.map_selection_stroke(
+            lambda s: replace(s, linecap=LineCap.ROUND) if s is not None else Stroke(red, width=1.0),
+            clear_none=False,
+        )
+        t3 = m3.document.layers[0].children[0]
+        self.assertIsNone(t3.stroke)
+        self.assertIsNone(t3.tspans[0].stroke)
+        self.assertEqual(t3.tspans[1].stroke.linecap, LineCap.ROUND)
+
+        # 5) edit_selection_color (stroke side): opacity & invert act per-range
+        #    and preserve explicit "none".
+        m4 = self._text_doc(
+            p_stroke,
+            [replace(default_tspan(), id=0, content="A"),
+             replace(default_tspan(), id=1, content="B", stroke=wide_stroke),
+             replace(default_tspan(), id=2, content="C", stroke=TSPAN_STROKE_NONE)],
+        )
+        ctrl4 = Controller(m4)
+        self.assertTrue(ctrl4.edit_selection_color("fill_opacity", fill_on_top=False, opacity=0.25))
+        t4 = m4.document.layers[0].children[0]
+        self.assertEqual(t4.stroke.opacity, 0.25)
+        self.assertEqual(t4.tspans[1].stroke.opacity, 0.25)
+        self.assertEqual(t4.tspans[2].stroke, TSPAN_STROKE_NONE)
+
+
 if __name__ == "__main__":
     absltest.main()

@@ -679,12 +679,23 @@ private func packTspan(_ t: Tspan) -> MsgValue {
         optF64(t.jasHyphenateBias),
         optBool(t.jasHyphenateCapitalized),
     ]
-    // Slot 51: three-state per-range fill override (omitted when nil/inherit
-    // so existing binary wire goldens stay byte-identical).
-    if let fill = t.fill {
-        switch fill {
-        case .noFill: arr.append(vstr("none"))
-        case .paint(let f): arr.append(packFill(f))
+    // Slot 51: three-state per-range fill override; Slot 52: three-state
+    // per-range stroke override. Both omitted when nil/inherit so existing
+    // binary wire goldens stay byte-identical.
+    if t.fill != nil || t.stroke != nil {
+        if let fill = t.fill {
+            switch fill {
+            case .noFill: arr.append(vstr("none"))
+            case .paint(let f): arr.append(packFill(f))
+            }
+        } else {
+            arr.append(.nil)
+        }
+    }
+    if let stroke = t.stroke {
+        switch stroke {
+        case .noStroke: arr.append(vstr("none"))
+        case .paint(let s): arr.append(packStroke(s))
         }
     }
     return .array(arr)
@@ -718,6 +729,12 @@ private func unpackTspan(_ v: MsgValue) throws -> Tspan {
     case .string(let s) where s == "none": fill = .noFill
     case let other: fill = try unpackFill(other).map { .paint($0) }
     }
+    let stroke: TspanStroke?
+    switch get(52) {
+    case .nil: stroke = nil
+    case .string(let s) where s == "none": stroke = .noStroke
+    case let other: stroke = try unpackStroke(other).map { .paint($0) }
+    }
     // NOTE: the argument order below must match `Tspan.init`'s declaration
     // order, not the WIRE order -- Swift enforces the former. The wire order is
     // the `get(n)` indices, which are Rust's slot numbers.
@@ -726,6 +743,7 @@ private func unpackTspan(_ v: MsgValue) throws -> Tspan {
         baselineShift: asOptF64(get(2)),
         dx: asOptF64(get(3)),
         fill: fill,
+        stroke: stroke,
         fontFamily: asOptStr(get(4)),
         fontSize: asOptF64(get(5)),
         fontStyle: asOptStr(get(6)),
@@ -1043,6 +1061,7 @@ private func packElement(_ elem: Element) -> MsgValue {
     // the slots it did before (the wire goldens stay byte-identical), and an
     // older reader ignores a trailing slot. Mirrors Rust's `pack_element`.
     if case .layer(let l) = elem, let c = l.color { slots.append(.string(c)) }
+    if let settings = textSettingsSlot(elem) { slots.append(settings) }
     if case .live(let v) = elem { slots += liveSlots(v) }
     return .array(slots)
 }
@@ -1103,6 +1122,47 @@ private func withLiveSlots(_ live: LiveVariant, _ arr: [MsgValue]) -> Element {
 /// Mirrors Rust's `gradient_slots` and the reference's `_gradient_slot`.
 private func gradientSlots(_ elem: Element) -> [MsgValue] {
     [optStr(elem.fillGradient.map(gradientJson)), optStr(elem.strokeGradient.map(gradientJson))]
+}
+
+/// The settings of a text that its base slots never held, in the order of the
+/// struct; a text on a path has all but the last, for it has no `text-anchor`.
+/// They ride one array AFTER the gradient pair, and only when one of them says
+/// something: a text without them packs exactly the slots it did before, an
+/// older reader ignores the trailing slot, and a session saved before it opens
+/// as it did. Session restore is binary in both apps, so before this slot a
+/// relaunch took a text's tracking, kerning, caps and glyph scales away.
+/// Mirrors Rust's `text_settings` and the reference's `_TEXT_SETTINGS`.
+private let textSettings: [WritableKeyPath<Text, String>] = [
+    \.textTransform, \.fontVariant, \.baselineShift, \.lineHeight, \.letterSpacing, \.xmlLang,
+    \.aaMode, \.rotate, \.horizontalScale, \.verticalScale, \.kerning, \.textAnchor,
+]
+private let textPathSettings: [WritableKeyPath<TextPath, String>] = [
+    \.textTransform, \.fontVariant, \.baselineShift, \.lineHeight, \.letterSpacing, \.xmlLang,
+    \.aaMode, \.rotate, \.horizontalScale, \.verticalScale, \.kerning,
+]
+
+private func textSettingsSlot(_ elem: Element) -> MsgValue? {
+    let words: [String]
+    switch elem {
+    case .text(let t): words = textSettings.map { t[keyPath: $0] }
+    case .textPath(let t): words = textPathSettings.map { t[keyPath: $0] }
+    default: return nil
+    }
+    return words.allSatisfy(\.isEmpty) ? nil : .array(words.map { .string($0) })
+}
+
+/// The inverse of ``textSettingsSlot(_:)``, on a text just read: absent or not
+/// an array is no settings, and each word is read by itself, so what is not a
+/// string says nothing.
+private func withTextSettings<T>(_ text: T, _ arr: [MsgValue], _ tag: Int,
+                                 _ settings: [WritableKeyPath<T, String>]) -> T {
+    let at = tagBaseArity(tag) + tagExtLen(tag) + 2
+    guard at < arr.count, case .array(let words) = arr[at] else { return text }
+    var out = text
+    for (setting, word) in zip(settings, words) {
+        if case .string(let s) = word { out[keyPath: setting] = s }
+    }
+    return out
 }
 
 /// Slots a tag's extension carries before the gradient pair.
@@ -1496,6 +1556,76 @@ private func layerColorSlot(_ arr: [MsgValue]) -> String? {
     return normalizeLayerColor(s)
 }
 
+/// A text, read outside `unpackElement` for the reason that
+/// ``unpackTransformed(_:name:id:transform:opacity:locked:visibility:blendMode:mask:)``
+/// is: what an arm of that function builds is in its frame at every level.
+@inline(never)
+private func unpackText(_ arr: [MsgValue], name: String?, id: String?, transform xform: Transform?,
+                        opacity: Double, locked: Bool, visibility vis: Visibility,
+                        blendMode mode: BlendMode, mask: Mask?) throws -> Element {
+    // Prefer the trailing tspans field when present; otherwise
+    // fall back to the single-default-tspan seeded from content
+    // (pre-tspan-codec blobs). Constructed via the tspans-bearing
+    // init so the common block (name/id/visibility/transform)
+    // survives — `withTspans` does not carry those through.
+    let text: Text
+    if arr.count > 19, case .array(let ts) = arr[19], !ts.isEmpty {
+        text = Text(x: try asF64(at(arr, 7)), y: try asF64(at(arr, 8)),
+                    tspans: try ts.map { try unpackTspan($0) },
+                    fontFamily: try asStr(at(arr, 10)), fontSize: try asF64(at(arr, 11)),
+                    fontWeight: try asStr(at(arr, 12)), fontStyle: try asStr(at(arr, 13)),
+                    textDecoration: try asStr(at(arr, 14)),
+                    width: try asF64(at(arr, 15)), height: try asF64(at(arr, 16)),
+                    fill: try unpackFill(at(arr, 17)), stroke: try unpackStroke(at(arr, 18)),
+                    opacity: opacity, transform: xform, locked: locked, visibility: vis,
+                    blendMode: mode, mask: mask,
+                    name: name, id: id)
+    } else {
+        text = Text(x: try asF64(at(arr, 7)), y: try asF64(at(arr, 8)),
+                    content: try asStr(at(arr, 9)),
+                    fontFamily: try asStr(at(arr, 10)), fontSize: try asF64(at(arr, 11)),
+                    fontWeight: try asStr(at(arr, 12)), fontStyle: try asStr(at(arr, 13)),
+                    textDecoration: try asStr(at(arr, 14)),
+                    width: try asF64(at(arr, 15)), height: try asF64(at(arr, 16)),
+                    fill: try unpackFill(at(arr, 17)), stroke: try unpackStroke(at(arr, 18)),
+                    opacity: opacity, transform: xform, locked: locked, visibility: vis,
+                    blendMode: mode, mask: mask,
+                    name: name, id: id)
+    }
+    return .text(withTextSettings(text, arr, tagText, textSettings))
+}
+
+/// A text on a path; see ``unpackText(_:name:id:transform:opacity:locked:visibility:blendMode:mask:)``.
+@inline(never)
+private func unpackTextPath(_ arr: [MsgValue], name: String?, id: String?, transform xform: Transform?,
+                            opacity: Double, locked: Bool, visibility vis: Visibility,
+                            blendMode mode: BlendMode, mask: Mask?) throws -> Element {
+    let cmds = try unpackPath(at(arr, 7))
+    let text: TextPath
+    if arr.count > 17, case .array(let ts) = arr[17], !ts.isEmpty {
+        text = TextPath(d: cmds, tspans: try ts.map { try unpackTspan($0) },
+                        startOffset: try asF64(at(arr, 9)),
+                        fontFamily: try asStr(at(arr, 10)), fontSize: try asF64(at(arr, 11)),
+                        fontWeight: try asStr(at(arr, 12)), fontStyle: try asStr(at(arr, 13)),
+                        textDecoration: try asStr(at(arr, 14)),
+                        fill: try unpackFill(at(arr, 15)), stroke: try unpackStroke(at(arr, 16)),
+                        opacity: opacity, transform: xform, locked: locked, visibility: vis,
+                        blendMode: mode, mask: mask,
+                        name: name, id: id)
+    } else {
+        text = TextPath(d: cmds, content: try asStr(at(arr, 8)),
+                        startOffset: try asF64(at(arr, 9)),
+                        fontFamily: try asStr(at(arr, 10)), fontSize: try asF64(at(arr, 11)),
+                        fontWeight: try asStr(at(arr, 12)), fontStyle: try asStr(at(arr, 13)),
+                        textDecoration: try asStr(at(arr, 14)),
+                        fill: try unpackFill(at(arr, 15)), stroke: try unpackStroke(at(arr, 16)),
+                        opacity: opacity, transform: xform, locked: locked, visibility: vis,
+                        blendMode: mode, mask: mask,
+                        name: name, id: id)
+    }
+    return .textPath(withTextSettings(text, arr, tagTextPath, textPathSettings))
+}
+
 private func unpackElement(_ v: MsgValue) throws -> Element {
     let arr = try asArray(v)
     let tag = try asInt(at(arr, 0))
@@ -1608,55 +1738,11 @@ private func unpackElement(_ v: MsgValue) throws -> Element {
                           toolOrigin: toolOrigin,
                           name: name, id: id, fillRule: rule)), arr, tag)
     case tagText:
-        // Prefer the trailing tspans field when present; otherwise
-        // fall back to the single-default-tspan seeded from content
-        // (pre-tspan-codec blobs). Constructed via the tspans-bearing
-        // init so the common block (name/id/visibility/transform)
-        // survives — `withTspans` does not carry those through.
-        if arr.count > 19, case .array(let ts) = arr[19], !ts.isEmpty {
-            return .text(Text(x: try asF64(at(arr, 7)), y: try asF64(at(arr, 8)),
-                              tspans: try ts.map { try unpackTspan($0) },
-                              fontFamily: try asStr(at(arr, 10)), fontSize: try asF64(at(arr, 11)),
-                              fontWeight: try asStr(at(arr, 12)), fontStyle: try asStr(at(arr, 13)),
-                              textDecoration: try asStr(at(arr, 14)),
-                              width: try asF64(at(arr, 15)), height: try asF64(at(arr, 16)),
-                              fill: try unpackFill(at(arr, 17)), stroke: try unpackStroke(at(arr, 18)),
-                              opacity: opacity, transform: xform, locked: locked, visibility: vis,
-                              blendMode: mode, mask: mask,
-                              name: name, id: id))
-        }
-        return .text(Text(x: try asF64(at(arr, 7)), y: try asF64(at(arr, 8)),
-                          content: try asStr(at(arr, 9)),
-                          fontFamily: try asStr(at(arr, 10)), fontSize: try asF64(at(arr, 11)),
-                          fontWeight: try asStr(at(arr, 12)), fontStyle: try asStr(at(arr, 13)),
-                          textDecoration: try asStr(at(arr, 14)),
-                          width: try asF64(at(arr, 15)), height: try asF64(at(arr, 16)),
-                          fill: try unpackFill(at(arr, 17)), stroke: try unpackStroke(at(arr, 18)),
-                          opacity: opacity, transform: xform, locked: locked, visibility: vis,
-                          blendMode: mode, mask: mask,
-                          name: name, id: id))
+        return try unpackText(arr, name: name, id: id, transform: xform, opacity: opacity,
+                              locked: locked, visibility: vis, blendMode: mode, mask: mask)
     case tagTextPath:
-        let cmds = try unpackPath(at(arr, 7))
-        if arr.count > 17, case .array(let ts) = arr[17], !ts.isEmpty {
-            return .textPath(TextPath(d: cmds, tspans: try ts.map { try unpackTspan($0) },
-                                      startOffset: try asF64(at(arr, 9)),
-                                      fontFamily: try asStr(at(arr, 10)), fontSize: try asF64(at(arr, 11)),
-                                      fontWeight: try asStr(at(arr, 12)), fontStyle: try asStr(at(arr, 13)),
-                                      textDecoration: try asStr(at(arr, 14)),
-                                      fill: try unpackFill(at(arr, 15)), stroke: try unpackStroke(at(arr, 16)),
-                                      opacity: opacity, transform: xform, locked: locked, visibility: vis,
-                                      blendMode: mode, mask: mask,
-                                      name: name, id: id))
-        }
-        return .textPath(TextPath(d: cmds, content: try asStr(at(arr, 8)),
-                                  startOffset: try asF64(at(arr, 9)),
-                                  fontFamily: try asStr(at(arr, 10)), fontSize: try asF64(at(arr, 11)),
-                                  fontWeight: try asStr(at(arr, 12)), fontStyle: try asStr(at(arr, 13)),
-                                  textDecoration: try asStr(at(arr, 14)),
-                                  fill: try unpackFill(at(arr, 15)), stroke: try unpackStroke(at(arr, 16)),
-                                  opacity: opacity, transform: xform, locked: locked, visibility: vis,
-                                  blendMode: mode, mask: mask,
-                                  name: name, id: id))
+        return try unpackTextPath(arr, name: name, id: id, transform: xform, opacity: opacity,
+                              locked: locked, visibility: vis, blendMode: mode, mask: mask)
     case tagLive:
         // Live elements (REFERENCE_GRAPH.md Phase 2b): dispatch on the
         // kind string at index 7, mirroring the test_json live reader.

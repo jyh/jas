@@ -106,7 +106,7 @@ public enum ColorPanel {
             model.appDefaultStroke = recolorStroke(model.appDefaultStroke, color)
             model.defaultStroke = recolorStroke(model.defaultStroke, color)
             if !model.document.selection.isEmpty {
-                ctrl.mapSelectionStroke { recolorStroke($0, color) }
+                ctrl.mapSelectionStrokeColor { recolorStroke($0, color) }
             }
         }
         pushRecentColor(color.toHex(), model: model)
@@ -139,7 +139,7 @@ public enum ColorPanel {
         } else {
             model.defaultStroke = recolorStroke(model.defaultStroke, color)
             if !model.document.selection.isEmpty {
-                ctrl.mapSelectionStrokeLive { recolorStroke($0, color) }
+                ctrl.mapSelectionStrokeColorLive { recolorStroke($0, color) }
             }
         }
     }

@@ -2049,15 +2049,20 @@
       "category": "stroke",
       "effects": [
         {
+          "let": {
+            "ticked": "not panel.dashed"
+          }
+        },
+        {
           "set_panel_state": {
             "panel": "stroke",
             "key": "dashed",
-            "value": "not panel.dashed"
+            "value": "ticked"
           }
         },
         {
           "set": {
-            "stroke_dashed": "not state.stroke_dashed"
+            "stroke_dashed": "ticked"
           }
         }
       ]
@@ -21575,14 +21580,19 @@
                     "event": "click",
                     "effects": [
                       {
+                        "let": {
+                          "ticked": "not panel.dashed"
+                        }
+                      },
+                      {
                         "set_panel_state": {
                           "key": "dashed",
-                          "value": "not panel.dashed"
+                          "value": "ticked"
                         }
                       },
                       {
                         "set": {
-                          "stroke_dashed": "not state.stroke_dashed"
+                          "stroke_dashed": "ticked"
                         }
                       }
                     ]

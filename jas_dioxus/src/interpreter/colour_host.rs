@@ -83,7 +83,7 @@ pub fn apply_active_colour(model: &mut Model, key: &str, value: &Value) -> bool 
         (false, Some(c)) => {
             model.default_stroke = Some(recolor_stroke(model.default_stroke, c));
             if selected {
-                Controller::map_selection_stroke(model, |s| Some(recolor_stroke(s, c)));
+                Controller::map_selection_stroke_color(model, |s| Some(recolor_stroke(s, c)));
             }
         }
         (false, None) => {
@@ -114,7 +114,7 @@ pub fn apply_active_colour_live(model: &mut Model, fill_side: bool, colour: Colo
     } else {
         model.default_stroke = Some(recolor_stroke(model.default_stroke, colour));
         if selected {
-            Controller::map_selection_stroke_live(model, |s| Some(recolor_stroke(s, colour)));
+            Controller::map_selection_stroke_color_live(model, |s| Some(recolor_stroke(s, colour)));
         }
     }
 }
