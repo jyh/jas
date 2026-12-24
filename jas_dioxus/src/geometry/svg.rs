@@ -9252,7 +9252,6 @@ fn parse_property_rule_body(prelude: &str, body: &str) -> Option<(String, CssPro
     let mut syntax: Option<String> = None;
     let mut inherits: Option<bool> = None;
     let mut initial_value: Option<String> = None;
-    let mut initial_invalid = false;
     for item in split_css_declarations(body) {
         let Some(colon) = item.find(':') else { continue };
         let dname = css_unescape_prop_name(&item[..colon]);
@@ -9263,6 +9262,7 @@ fn parse_property_rule_body(prelude: &str, body: &str) -> Option<(String, CssPro
                 if !dval.is_empty() && matches!(dval.as_bytes()[0], b'\'' | b'"')
                     && let Some((sv, end)) = css_parse_string_at(dval, 0)
                     && end == dval.len()
+                    && css_is_valid_property_syntax(trim_svg_ws(&sv))
                 {
                     syntax = Some(trim_svg_ws(&sv).to_string());
                 }
@@ -9272,21 +9272,17 @@ fn parse_property_rule_body(prelude: &str, body: &str) -> Option<(String, CssPro
                 else if dval.eq_ignore_ascii_case("false") { inherits = Some(false); }
             }
             "initial-value" => {
-                if css_custom_prop_value_valid(dval) && !css_has_var(dval) {
+                // A value that breaks the grammar is no declaration, so an earlier one stands;
+                // a good one that holds a `var()` stands and undoes the rule.
+                if css_custom_prop_value_valid(dval) && (!css_has_var(dval) || css_validate_var_syntax(dval)) {
                     initial_value = Some(dval.to_string());
-                    initial_invalid = false;
-                } else {
-                    initial_value = None;
-                    initial_invalid = true;
                 }
             }
             _ => {}
         }
     }
-    if initial_invalid { return None; }
     let (Some(syn), Some(inh)) = (syntax, inherits) else { return None; };
-    if !css_is_valid_property_syntax(&syn) { return None; }
-    if let Some(ref iv) = initial_value && css_wide_keyword(iv).is_some() {
+    if let Some(ref iv) = initial_value && (css_has_var(iv) || css_wide_keyword(iv).is_some()) {
         return None;
     }
     if syn != "*" {
@@ -11371,8 +11367,8 @@ struct CssUseNodeData {
     custom_names: Vec<String>,
     custom_vals: Vec<String>,
     pending_vars: Vec<(String, String)>,
-    rl_custom: HashMap<String, Vec<(CssCascadeKey, String)>>,
-    rl_std: Vec<(String, Option<String>, Vec<(CssCascadeKey, String, bool)>)>,
+    rl_custom: HashMap<String, Vec<CssCand>>,
+    rl_std: Vec<(String, Option<String>, Vec<CssCand>)>,
 }
 
 struct CssUseEnv {
@@ -11466,82 +11462,188 @@ fn css_push_custom_env(
     }
 }
 
-fn css_eval_custom_props(
-    names: &[String],
-    raw_vals: &[String],
+/// `(tier, layer, …)`: tier 4 an important style, 3 an important rule, 2 a style, 1 a rule.
+type CssCascadeKey = (u8, usize, usize, usize, usize, usize);
+/// One declaration of a property: its key, its value, and whether that holds a `var()`.
+type CssCand = (CssCascadeKey, String, bool);
+
+/// One property's declarations on one element, strongest first, and what
+/// `revert-layer` has put out of them.
+struct CssDeclared<'a> {
+    cands: Vec<&'a CssCand>,
+    at: usize,
+    max_layer_rank: usize,
+    tiers_out: [bool; 5],
+    layers_from: usize,
+}
+
+impl<'a> CssDeclared<'a> {
+    fn new(cands: &'a [CssCand], max_layer_rank: usize) -> Self {
+        let mut cands: Vec<&CssCand> = cands.iter().collect();
+        cands.sort_by(|a, b| b.0.cmp(&a.0));
+        Self { cands, at: 0, max_layer_rank, tiers_out: [false; 5], layers_from: max_layer_rank + 1 }
+    }
+
+    /// The strongest declaration that is still in.
+    fn standing(&mut self) -> Option<&'a CssCand> {
+        while let Some(&cand) = self.cands.get(self.at) {
+            let (tier, layer) = (cand.0.0, cand.0.1);
+            if !self.tiers_out[tier as usize] && (tier != 1 || layer < self.layers_from) {
+                return Some(cand);
+            }
+            self.at += 1;
+        }
+        None
+    }
+
+    /// Put out the layer of the standing one, its important and its plain
+    /// declarations: a style is a layer of its own, above every rule.
+    fn roll_back(&mut self) {
+        let Some(&(key, ..)) = self.cands.get(self.at) else { return };
+        let (tier, layer) = (key.0, key.1);
+        self.at += 1;
+        if tier != 1 {
+            self.tiers_out[tier as usize] = true;
+            self.tiers_out[2] = true;
+        }
+        match tier {
+            1 => self.layers_from = self.layers_from.min(layer),
+            3 => self.layers_from = self.layers_from.min(self.max_layer_rank - layer),
+            _ => {}
+        }
+    }
+}
+
+/// What a value with its variables in comes to for a property.
+fn css_std_value(prop: &str, substituted: Option<String>, parent_geom: &HashMap<String, String>) -> String {
+    substituted
+        .and_then(|sv| css_validate_std_prop(prop, &sv, parent_geom).map(|(_, n)| n))
+        .unwrap_or_else(|| css_iacvt_value(prop))
+}
+
+/// The declaration of a property that wins, `revert-layer` followed down the
+/// cascade; `None` when every one is rolled back.
+fn css_pick_declared(
+    prop: &str,
+    cands: &[CssCand],
+    max_layer_rank: usize,
+    get_custom: &impl Fn(&str) -> Option<std::rc::Rc<str>>,
+    parent_geom: &HashMap<String, String>,
+) -> Option<(CssCascadeKey, String)> {
+    let mut declared = CssDeclared::new(cands, max_layer_rank);
+    while let Some((key, value, is_var)) = declared.standing() {
+        if *is_var {
+            let mut budget = CSS_VAR_MAX_BYTES;
+            let sub = css_substitute_vars(value, get_custom, 0, &mut budget);
+            if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                return Some((*key, css_std_value(prop, sub, parent_geom)));
+            }
+        } else if value != "revert-layer" {
+            return Some((*key, value.clone()));
+        }
+        declared.roll_back();
+    }
+    None
+}
+
+/// What a copy takes for a property of which a declaration may roll back: the one that
+/// wins here, or, with every one rolled back, the attribute the element was written
+/// with; `None` when it has neither, or the attribute stands as it is.
+fn css_rolled_in_copy(
+    node: &mut XmlNode,
+    (prop, own_attr, cands): &(String, Option<String>, Vec<CssCand>),
+    max_layer_rank: usize,
+    get_custom: &impl Fn(&str) -> Option<std::rc::Rc<str>>,
+    parent_geom: &HashMap<String, String>,
+) -> Option<String> {
+    if let Some((_, value)) = css_pick_declared(prop, cands, max_layer_rank, get_custom, parent_geom) {
+        return Some(value);
+    }
+    css_clear_prop_attr(node, prop);
+    let own_attr = own_attr.as_ref()?;
+    let raw = css_close_open_eof(&strip_css_comments(own_attr));
+    if !css_has_var(&raw) || !css_validate_var_syntax(&raw) {
+        node.attrs.insert(prop.clone(), own_attr.clone());
+        return None;
+    }
+    let mut budget = CSS_VAR_MAX_BYTES;
+    let sub = css_substitute_vars(&raw, get_custom, 0, &mut budget);
+    Some(css_std_value(prop, sub, parent_geom))
+}
+
+/// The custom properties of an element of which a declaration may roll back.
+fn css_eval_rolling(
+    cands: &HashMap<String, Vec<CssCand>>,
+    max_layer_rank: usize,
     parent_custom: &Option<std::rc::Rc<CustomEnv>>,
     props: &PropLookup<'_>,
-    mut rl_rolled_back: Option<&mut std::collections::HashSet<String>>,
+) -> HashMap<String, Option<std::rc::Rc<str>>> {
+    let names: Vec<String> = cands.keys().cloned().collect();
+    let mut declared: Vec<CssDeclared<'_>> =
+        cands.values().map(|cs| CssDeclared::new(cs, max_layer_rank)).collect();
+    let raw_vals = declared.iter_mut().map(|d| d.standing().map_or("", |c| c.1.as_str())).collect();
+    css_eval_custom_props(&names, raw_vals, parent_custom, props, Some(declared))
+}
+
+/// An element's own custom properties, each asked after those it names (Tarjan's walk).
+/// With `declared` (one for each name), a property that comes out as `revert-layer` takes
+/// its next declaration down the cascade and is asked again, before any other that names it.
+fn css_eval_custom_props<'a>(
+    names: &[String],
+    mut raw_vals: Vec<&'a str>,
+    parent_custom: &Option<std::rc::Rc<CustomEnv>>,
+    props: &PropLookup<'_>,
+    mut declared: Option<Vec<CssDeclared<'a>>>,
 ) -> HashMap<String, Option<std::rc::Rc<str>>> {
     let v_count = names.len();
     let mut idx_of: HashMap<&str, usize> = HashMap::with_capacity(v_count);
     for (i, nm) in names.iter().enumerate() {
         idx_of.insert(nm.as_str(), i);
     }
-    let wide_kws: Vec<Option<&'static str>> = raw_vals.iter().map(|rv| css_wide_keyword(rv)).collect();
-    let has_subst: Vec<bool> = (0..v_count)
-        .map(|u| wide_kws[u].is_none() && css_has_var(&raw_vals[u]))
-        .collect();
+    let substitutes = |rv: &str| css_wide_keyword(rv).is_none() && css_has_var(rv);
+    let mut has_subst: Vec<bool> = raw_vals.iter().map(|rv| substitutes(rv)).collect();
 
     let mut resolved: HashMap<String, Option<std::rc::Rc<str>>> = HashMap::with_capacity(v_count);
     let parent_ref = parent_custom.as_deref();
 
-    let mut eval_acyclic = |u: usize, resolved: &mut HashMap<String, Option<std::rc::Rc<str>>>| {
+    // Settles one property; gives the declaration to ask next when it rolled back and has one.
+    let mut eval_acyclic = |u: usize,
+                            raw_v: &str,
+                            has_subst: bool,
+                            resolved: &mut HashMap<String, Option<std::rc::Rc<str>>>|
+     -> Option<&'a str> {
         let cname = names[u].as_str();
-        let raw_v = raw_vals[u].as_str();
         let pdef = props.prop_defs.get(cname);
-        let out_v: Option<std::rc::Rc<str>> = match wide_kws[u] {
-            Some("initial") => pdef.and_then(|d| d.initial_value.as_deref()).map(std::rc::Rc::<str>::from),
-            Some("inherit") => props.get_computed(parent_ref, cname),
-            Some("unset" | "revert" | "revert-layer") => props.inherited_or_initial(parent_ref, cname),
-            _ if has_subst[u] => {
-                let mut budget = CSS_VAR_MAX_BYTES;
-                let sub = css_substitute_vars(
-                    raw_v,
-                    &|dep| {
-                        if let Some(v) = resolved.get(dep) {
-                            v.clone()
-                        } else {
-                            props.inherited_or_initial(parent_ref, dep)
-                        }
-                    },
-                    0,
-                    &mut budget,
-                );
-                if let Some(sv) = sub {
-                    match css_wide_keyword(&sv) {
-                        Some("initial") => pdef.and_then(|d| d.initial_value.as_deref()).map(std::rc::Rc::<str>::from),
-                        Some("inherit") => props.get_computed(parent_ref, cname),
-                        Some("unset" | "revert") => props.inherited_or_initial(parent_ref, cname),
-                        Some("revert-layer") => {
-                            if let Some(ref mut rb) = rl_rolled_back {
-                                rb.insert(cname.to_string());
-                            }
-                            props.inherited_or_initial(parent_ref, cname)
-                        }
-                        _ => {
-                            if let Some(d) = pdef && !css_property_value_matches_syntax(&sv, &d.syntax, false) {
-                                props.inherited_or_initial(parent_ref, cname)
-                            } else {
-                                Some(std::rc::Rc::<str>::from(sv))
-                            }
-                        }
-                    }
-                } else if let Some(d) = pdef && d.syntax != "*" {
-                    props.inherited_or_initial(parent_ref, cname)
-                } else {
-                    None
-                }
+        let sub;
+        let value = if has_subst {
+            let mut budget = CSS_VAR_MAX_BYTES;
+            let lookup = |dep: &str| match resolved.get(dep) {
+                Some(v) => v.clone(),
+                None => props.inherited_or_initial(parent_ref, dep),
+            };
+            sub = css_substitute_vars(raw_v, &lookup, 0, &mut budget);
+            sub.as_deref()
+        } else {
+            Some(raw_v)
+        };
+        let wide = value.and_then(css_wide_keyword);
+        if wide == Some("revert-layer") && let Some(d) = declared.as_mut().map(|d| &mut d[u]) {
+            d.roll_back();
+            if let Some(below) = d.standing() {
+                return Some(below.1.as_str());
             }
-            _ => {
-                if let Some(d) = pdef && !css_property_value_matches_syntax(raw_v, &d.syntax, false) {
-                    props.inherited_or_initial(parent_ref, cname)
-                } else {
-                    Some(std::rc::Rc::<str>::from(raw_v))
-                }
+        }
+        let out_v: Option<std::rc::Rc<str>> = match (wide, value) {
+            (Some("initial"), _) => pdef.and_then(|d| d.initial_value.as_deref()).map(std::rc::Rc::from),
+            (Some("inherit"), _) => props.get_computed(parent_ref, cname),
+            (None, None) if pdef.is_none_or(|d| d.syntax == "*") => None,
+            (None, Some(v)) if pdef.is_none_or(|d| css_property_value_matches_syntax(v, &d.syntax, false)) => {
+                Some(std::rc::Rc::from(v))
             }
+            _ => props.inherited_or_initial(parent_ref, cname),
         };
         resolved.insert(names[u].clone(), out_v);
+        None
     };
 
     struct TarjanFrame {
@@ -11549,6 +11651,11 @@ fn css_eval_custom_props(
         spans: Vec<(usize, usize, usize)>,
         waiting: Option<(usize, Option<(usize, usize)>, usize)>,
     }
+    let ask = |u: usize, rv: &str, has_subst: bool| TarjanFrame {
+        u,
+        spans: if has_subst { vec![(0, rv.len(), 0)] } else { Vec::new() },
+        waiting: None,
+    };
 
     let mut index_arr: Vec<isize> = vec![-1; v_count];
     let mut lowlink: Vec<isize> = vec![0; v_count];
@@ -11564,8 +11671,7 @@ fn css_eval_custom_props(
         next_index += 1;
         t_stack.push(start_u);
         on_stack[start_u] = true;
-        let init_spans = if has_subst[start_u] { vec![(0, raw_vals[start_u].len(), 0)] } else { Vec::new() };
-        let mut call_st: Vec<TarjanFrame> = vec![TarjanFrame { u: start_u, spans: init_spans, waiting: None }];
+        let mut call_st: Vec<TarjanFrame> = vec![ask(start_u, raw_vals[start_u], has_subst[start_u])];
 
         while let Some(frame) = call_st.last_mut() {
             let u = frame.u;
@@ -11582,7 +11688,7 @@ fn css_eval_custom_props(
                 }
             }
             let mut child_to_push: Option<usize> = None;
-            let rv = raw_vals[u].as_str();
+            let rv = raw_vals[u];
             while let Some((lo, hi, cur_depth)) = frame.spans.pop() {
                 let Some((_, lparen, kind)) = css_find_subst_open(rv, lo, hi) else { continue; };
                 let Some(close_p) = find_css_matching_paren(rv, lparen) else { continue; };
@@ -11638,8 +11744,7 @@ fn css_eval_custom_props(
                 }
             }
             if let Some(w) = child_to_push {
-                let w_spans = if has_subst[w] { vec![(0, raw_vals[w].len(), 0)] } else { Vec::new() };
-                call_st.push(TarjanFrame { u: w, spans: w_spans, waiting: None });
+                call_st.push(ask(w, raw_vals[w], has_subst[w]));
             } else {
                 call_st.pop();
                 if lowlink[u] == index_arr[u] {
@@ -11660,106 +11765,19 @@ fn css_eval_custom_props(
                             };
                             resolved.insert(names[cu].clone(), val);
                         }
-                    } else {
-                        eval_acyclic(u, &mut resolved);
+                    } else if let Some(below) = eval_acyclic(u, raw_vals[u], has_subst[u], &mut resolved) {
+                        raw_vals[u] = below;
+                        has_subst[u] = substitutes(below);
+                        lowlink[u] = index_arr[u];
+                        t_stack.push(u);
+                        on_stack[u] = true;
+                        call_st.push(ask(u, below, has_subst[u]));
                     }
                 }
             }
         }
     }
     resolved
-}
-
-fn css_eval_custom_with_rl(
-    custom_cands: &HashMap<String, Vec<(CssCascadeKey, String)>>,
-    max_layer_rank: usize,
-    parent_custom: &Option<std::rc::Rc<CustomEnv>>,
-    props: &PropLookup<'_>,
-) -> HashMap<String, Option<std::rc::Rc<str>>> {
-    struct RlState {
-        cands: Vec<(CssCascadeKey, String)>,
-        idx: usize,
-        skip_t4: bool,
-        skip_t3: bool,
-        skip_t2: bool,
-        max_t1: Option<usize>,
-    }
-    let apply_tier = |st: &mut RlState, tier: u8, l_key: usize| {
-        if tier == 4 {
-            st.skip_t4 = true;
-            st.skip_t2 = true;
-        } else if tier == 3 {
-            let l_rank = max_layer_rank - l_key;
-            st.skip_t3 = true;
-            st.skip_t2 = true;
-            st.max_t1 = Some(st.max_t1.map_or(l_rank, |mr| mr.min(l_rank)));
-        } else if tier == 2 {
-            st.skip_t2 = true;
-        } else {
-            st.max_t1 = Some(st.max_t1.map_or(l_key, |mr| mr.min(l_key)));
-        }
-    };
-    let next_surviving = |st: &mut RlState| -> Option<(CssCascadeKey, String)> {
-        while st.idx < st.cands.len() {
-            let (k, v) = st.cands[st.idx].clone();
-            st.idx += 1;
-            let (tier, l_key) = (k.0, k.1);
-            if tier == 4 && st.skip_t4 { continue; }
-            if tier == 3 && st.skip_t3 { continue; }
-            if tier == 2 && st.skip_t2 { continue; }
-            if tier == 1 && st.max_t1.is_some_and(|mr| l_key >= mr) { continue; }
-            if css_wide_keyword(&v) == Some("revert-layer") {
-                apply_tier(st, tier, l_key);
-                continue;
-            }
-            return Some((k, v));
-        }
-        None
-    };
-
-    let mut states: HashMap<String, RlState> = HashMap::with_capacity(custom_cands.len());
-    let mut active: HashMap<String, (CssCascadeKey, String)> = HashMap::with_capacity(custom_cands.len());
-    for (prop, cands) in custom_cands {
-        let mut sc = cands.clone();
-        sc.sort_by(|a, b| b.0.cmp(&a.0));
-        let mut st = RlState { cands: sc, idx: 0, skip_t4: false, skip_t3: false, skip_t2: false, max_t1: None };
-        if let Some(picked) = next_surviving(&mut st) {
-            active.insert(prop.clone(), picked);
-        }
-        states.insert(prop.clone(), st);
-    }
-
-    while !active.is_empty() {
-        let mut c_names = Vec::with_capacity(active.len());
-        let mut c_vals = Vec::with_capacity(active.len());
-        for (nm, (_, v)) in &active {
-            c_names.push(nm.clone());
-            c_vals.push(v.clone());
-        }
-        let mut rolled: std::collections::HashSet<String> = std::collections::HashSet::new();
-        let resolved = css_eval_custom_props(&c_names, &c_vals, parent_custom, props, Some(&mut rolled));
-        if rolled.is_empty() {
-            return resolved;
-        }
-        let mut changed = false;
-        for prop in rolled {
-            if let Some((k_cur, _)) = active.get(&prop).cloned()
-                && let Some(st) = states.get_mut(&prop)
-            {
-                apply_tier(st, k_cur.0, k_cur.1);
-                if let Some(nxt) = next_surviving(st) {
-                    active.insert(prop, nxt);
-                    changed = true;
-                } else {
-                    active.remove(&prop);
-                }
-            }
-        }
-        if !changed {
-            return resolved;
-        }
-    }
-    HashMap::new()
 }
 
 fn css_clear_prop_attr(node: &mut XmlNode, prop: &str) {
@@ -11794,7 +11812,6 @@ fn css_write_prop_attr(node: &mut XmlNode, tag: &str, outermost: bool, prop: Str
     }
 }
 
-type CssCascadeKey = (u8, usize, usize, usize, usize, usize);
 
 struct PreCssDecl {
     prop: String,
@@ -11888,8 +11905,8 @@ fn apply_css_node(
     let mut winners: HashMap<String, (CssCascadeKey, String)> = HashMap::new();
     let mut custom_raw: HashMap<String, (CssCascadeKey, String)> = HashMap::new();
     let mut pending_vars: HashMap<String, (CssCascadeKey, String)> = HashMap::new();
-    let mut candidates: HashMap<String, Vec<(CssCascadeKey, String, bool)>> = HashMap::new();
-    let mut custom_cands: HashMap<String, Vec<(CssCascadeKey, String)>> = HashMap::new();
+    let mut candidates: HashMap<String, Vec<CssCand>> = HashMap::new();
+    let mut custom_cands: HashMap<String, Vec<CssCand>> = HashMap::new();
 
     let mut record_std = |dest: String, key: CssCascadeKey, val: String, is_var: bool| {
         if elem_rl {
@@ -11915,7 +11932,8 @@ fn apply_css_node(
 
     let mut record_custom = |prop: String, key: CssCascadeKey, val: String| {
         if elem_rl {
-            custom_cands.entry(prop).or_default().push((key, val));
+            let is_var = css_has_var(&val);
+            custom_cands.entry(prop).or_default().push((key, val, is_var));
             return;
         }
         if custom_raw.get(&prop).is_none_or(|(k, _)| key > *k) {
@@ -11979,8 +11997,8 @@ fn apply_css_node(
         }
     }
 
-    let mut saved_rl_custom: HashMap<String, Vec<(CssCascadeKey, String)>> = HashMap::new();
-    let mut saved_rl_std: Vec<(String, Option<String>, Vec<(CssCascadeKey, String, bool)>)> = Vec::new();
+    let mut saved_rl_custom: HashMap<String, Vec<CssCand>> = HashMap::new();
+    let mut saved_rl_std: Vec<(String, Option<String>, Vec<CssCand>)> = Vec::new();
     let mut saved_pending: Vec<(String, String)> = if has_use && !pending_vars.is_empty() {
         pending_vars.iter().map(|(d, (_, rv))| (d.clone(), rv.clone())).collect()
     } else {
@@ -11992,7 +12010,7 @@ fn apply_css_node(
     let mut custom_vals: Vec<String> = Vec::new();
     let mut own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>> = None;
     if elem_rl && !custom_cands.is_empty() {
-        own_resolved = Some(css_eval_custom_with_rl(&custom_cands, max_layer_rank, parent_custom, props));
+        own_resolved = Some(css_eval_rolling(&custom_cands, max_layer_rank, parent_custom, props));
         if has_use {
             saved_rl_custom = custom_cands;
         }
@@ -12003,7 +12021,8 @@ fn apply_css_node(
             custom_names.push(k);
             custom_vals.push(v);
         }
-        own_resolved = Some(css_eval_custom_props(&custom_names, &custom_vals, parent_custom, props, None));
+        let raw_vals = custom_vals.iter().map(String::as_str).collect();
+        own_resolved = Some(css_eval_custom_props(&custom_names, raw_vals, parent_custom, props, None));
     }
 
     let lookup_my_custom = |name: &str, own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>| -> Option<std::rc::Rc<str>> {
@@ -12014,68 +12033,17 @@ fn apply_css_node(
     };
 
     let resolve_std_cands = |prop: String,
-                             mut cands: Vec<(CssCascadeKey, String, bool)>,
-                             orig_attr: Option<String>,
+                             cands: Vec<CssCand>,
+                             own_attr: Option<String>,
                              own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>,
                              winners: &mut HashMap<String, (CssCascadeKey, String)>,
-                             saved_rl: &mut Vec<(String, Option<String>, Vec<(CssCascadeKey, String, bool)>)>| {
-        cands.sort_by(|a, b| b.0.cmp(&a.0));
-        if has_use && cands.iter().any(|(_, _, iv)| *iv) {
-            saved_rl.push((prop.clone(), orig_attr, cands.clone()));
+                             saved_rl: &mut Vec<(String, Option<String>, Vec<CssCand>)>| {
+        let get_custom = |nm: &str| lookup_my_custom(nm, own_r);
+        if let Some(won) = css_pick_declared(&prop, &cands, max_layer_rank, &get_custom, parent_geom) {
+            winners.insert(prop.clone(), won);
         }
-        let mut skip_tier4 = false;
-        let mut skip_tier3_all = false;
-        let mut skip_tier2 = false;
-        let mut max_tier1_rank: Option<usize> = None;
-        for (k, v, is_var) in cands {
-            let (tier, l_key) = (k.0, k.1);
-            if tier == 4 && skip_tier4 { continue; }
-            if tier == 3 && skip_tier3_all { continue; }
-            if tier == 2 && skip_tier2 { continue; }
-            if tier == 1 && max_tier1_rank.is_some_and(|mr| l_key >= mr) { continue; }
-            if is_var {
-                let mut budget = CSS_VAR_MAX_BYTES;
-                let sub = css_substitute_vars(&v, &|nm| lookup_my_custom(nm, own_r), 0, &mut budget);
-                if sub.as_deref().and_then(css_wide_keyword) == Some("revert-layer") {
-                    if tier == 4 {
-                        skip_tier4 = true;
-                        skip_tier2 = true;
-                    } else if tier == 3 {
-                        let l_rank = max_layer_rank - l_key;
-                        skip_tier3_all = true;
-                        skip_tier2 = true;
-                        max_tier1_rank = Some(max_tier1_rank.map_or(l_rank, |mr| mr.min(l_rank)));
-                    } else if tier == 2 {
-                        skip_tier2 = true;
-                    } else {
-                        max_tier1_rank = Some(max_tier1_rank.map_or(l_key, |mr| mr.min(l_key)));
-                    }
-                    continue;
-                }
-                let final_val = sub
-                    .and_then(|sv| css_validate_std_prop(&prop, &sv, parent_geom).map(|(_, n)| n))
-                    .unwrap_or_else(|| css_iacvt_value(&prop));
-                winners.insert(prop, (k, final_val));
-                break;
-            }
-            if v == "revert-layer" {
-                if tier == 4 {
-                    skip_tier4 = true;
-                    skip_tier2 = true;
-                } else if tier == 3 {
-                    let l_rank = max_layer_rank - l_key;
-                    skip_tier3_all = true;
-                    skip_tier2 = true;
-                    max_tier1_rank = Some(max_tier1_rank.map_or(l_rank, |mr| mr.min(l_rank)));
-                } else if tier == 2 {
-                    skip_tier2 = true;
-                } else {
-                    max_tier1_rank = Some(max_tier1_rank.map_or(l_key, |mr| mr.min(l_key)));
-                }
-                continue;
-            }
-            winners.insert(prop, (k, v));
-            break;
+        if has_use && cands.iter().any(|(_, _, is_var)| *is_var) {
+            saved_rl.push((prop, own_attr, cands));
         }
     };
 
@@ -12491,9 +12459,10 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                     let rec = data_id.and_then(|rid| ctx.records.get(rid));
                     let mut own_resolved: Option<HashMap<String, Option<std::rc::Rc<str>>>> = rec.and_then(|r| {
                         if !r.rl_custom.is_empty() {
-                            Some(css_eval_custom_with_rl(&r.rl_custom, ctx.max_layer_rank, parent_custom, &props))
+                            Some(css_eval_rolling(&r.rl_custom, ctx.max_layer_rank, parent_custom, &props))
                         } else if !r.custom_names.is_empty() {
-                            Some(css_eval_custom_props(&r.custom_names, &r.custom_vals, parent_custom, &props, None))
+                            let raw_vals = r.custom_vals.iter().map(String::as_str).collect();
+                            Some(css_eval_custom_props(&r.custom_names, raw_vals, parent_custom, &props, None))
                         } else {
                             None
                         }
@@ -12506,102 +12475,27 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                         props.inherited_or_initial(parent_custom.as_deref(), name)
                     };
 
-                    let reapply_rl_std = |prop: &str,
-                                          cands: &[(CssCascadeKey, String, bool)],
-                                          own_r: &Option<HashMap<String, Option<std::rc::Rc<str>>>>| -> Option<(String, String)> {
-                        let mut skip_tier4 = false;
-                        let mut skip_tier3_all = false;
-                        let mut skip_tier2 = false;
-                        let mut max_tier1_rank: Option<usize> = None;
-                        for (k, v, is_var) in cands {
-                            let (tier, l_key) = (k.0, k.1);
-                            if tier == 4 && skip_tier4 { continue; }
-                            if tier == 3 && skip_tier3_all { continue; }
-                            if tier == 2 && skip_tier2 { continue; }
-                            if tier == 1 && max_tier1_rank.is_some_and(|mr| l_key >= mr) { continue; }
-                            if *is_var {
-                                let mut budget = CSS_VAR_MAX_BYTES;
-                                let sub = css_substitute_vars(v, &|nm| lookup_my_custom(nm, own_r), 0, &mut budget);
-                                if sub.as_deref().and_then(css_wide_keyword) == Some("revert-layer") {
-                                    if tier == 4 {
-                                        skip_tier4 = true;
-                                        skip_tier2 = true;
-                                    } else if tier == 3 {
-                                        let l_rank = ctx.max_layer_rank - l_key;
-                                        skip_tier3_all = true;
-                                        skip_tier2 = true;
-                                        max_tier1_rank = Some(max_tier1_rank.map_or(l_rank, |mr| mr.min(l_rank)));
-                                    } else if tier == 2 {
-                                        skip_tier2 = true;
-                                    } else {
-                                        max_tier1_rank = Some(max_tier1_rank.map_or(l_key, |mr| mr.min(l_key)));
-                                    }
-                                    continue;
-                                }
-                                let (op, fv) = match sub.and_then(|sv| css_validate_std_prop(prop, &sv, parent_geom)) {
-                                    Some((p, val)) => (p.to_string(), val),
-                                    None => (prop.to_string(), css_iacvt_value(prop)),
-                                };
-                                return Some((op, fv));
-                            }
-                            if v == "revert-layer" {
-                                if tier == 4 {
-                                    skip_tier4 = true;
-                                    skip_tier2 = true;
-                                } else if tier == 3 {
-                                    let l_rank = ctx.max_layer_rank - l_key;
-                                    skip_tier3_all = true;
-                                    skip_tier2 = true;
-                                    max_tier1_rank = Some(max_tier1_rank.map_or(l_rank, |mr| mr.min(l_rank)));
-                                } else if tier == 2 {
-                                    skip_tier2 = true;
-                                } else {
-                                    max_tier1_rank = Some(max_tier1_rank.map_or(l_key, |mr| mr.min(l_key)));
-                                }
-                                continue;
-                            }
-                            return Some((prop.to_string(), v.clone()));
+                    // A property that may roll back asks its attribute itself, so the same attribute
+                    // among the pending ones is not asked again. `font-size` first: the lengths of
+                    // the others go by it.
+                    let rolled: &[(String, Option<String>, Vec<CssCand>)] = rec.map_or(&[], |r| &r.rl_std);
+                    let pending: Vec<&(String, String)> = rec
+                        .into_iter()
+                        .flat_map(|r| &r.pending_vars)
+                        .filter(|(dest, _)| rolled.iter().all(|(prop, ..)| prop != dest))
+                        .collect();
+                    for item in rolled.iter().filter(|(prop, ..)| prop == "font-size") {
+                        let get_custom = |nm: &str| lookup_my_custom(nm, &own_resolved);
+                        if let Some(value) =
+                            css_rolled_in_copy(&mut node, item, ctx.max_layer_rank, &get_custom, parent_geom)
+                        {
+                            node.attrs.insert("font-size".to_string(), value);
                         }
-                        None
-                    };
-
-                    if let Some(r) = rec {
-                        for (prop, orig_attr, cands) in &r.rl_std {
-                            if prop == "font-size" {
-                                if let Some((_, fv)) = reapply_rl_std(prop, cands, &own_resolved) {
-                                    node.attrs.insert("font-size".to_string(), fv);
-                                } else if let Some(orig) = orig_attr {
-                                    let av = strip_css_comments(orig);
-                                    if css_has_var(&av) {
-                                        let av = css_close_open_eof(&av);
-                                        if css_validate_var_syntax(&av) {
-                                            let mut budget = CSS_VAR_MAX_BYTES;
-                                            let sub = css_substitute_vars(&av, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-                                            let fv = sub
-                                                .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
-                                                .unwrap_or_else(|| css_iacvt_value("font-size"));
-                                            node.attrs.insert("font-size".to_string(), fv);
-                                        } else {
-                                            node.attrs.insert("font-size".to_string(), orig.clone());
-                                        }
-                                    } else {
-                                        node.attrs.insert("font-size".to_string(), orig.clone());
-                                    }
-                                } else {
-                                    node.attrs.remove("font-size");
-                                }
-                            }
-                        }
-                        for (dest, raw_v) in &r.pending_vars {
-                            if dest == "font-size" {
-                                let mut budget = CSS_VAR_MAX_BYTES;
-                                let sub = css_substitute_vars(raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-                                let final_val = sub
-                                    .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
-                                    .unwrap_or_else(|| css_iacvt_value("font-size"));
-                                node.attrs.insert("font-size".to_string(), final_val);
-                            }
-                        }
+                    }
+                    for (dest, raw_v) in pending.iter().filter(|(dest, _)| dest == "font-size") {
+                        let mut budget = CSS_VAR_MAX_BYTES;
+                        let sub = css_substitute_vars(raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
+                        node.attrs.insert(dest.clone(), css_std_value(dest, sub, parent_geom));
                     }
 
                     let my_font = if let Some(raw) = node.attrs.get("font-size").map(String::as_str) {
@@ -12651,56 +12545,29 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                         }
                     }
 
-                    if let Some(r) = rec {
-                        for (prop, orig_attr, cands) in &r.rl_std {
-                            if prop == "font-size" {
-                                continue;
-                            }
-                            if let Some((out_prop, final_val)) = reapply_rl_std(prop, cands, &own_resolved) {
-                                if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
-                                    my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
-                                }
-                                css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
-                            } else if let Some(orig) = orig_attr {
-                                let av = strip_css_comments(orig);
-                                if css_has_var(&av) {
-                                    let av = css_close_open_eof(&av);
-                                    if css_validate_var_syntax(&av) {
-                                        let mut budget = CSS_VAR_MAX_BYTES;
-                                        let sub = css_substitute_vars(&av, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-                                        let (out_prop, final_val) = match sub.and_then(|sv| css_validate_std_prop(prop, &sv, parent_geom)) {
-                                            Some((p, v)) => (p.to_string(), v),
-                                            None => (prop.clone(), css_iacvt_value(prop)),
-                                        };
-                                        if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
-                                            my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
-                                        }
-                                        css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
-                                    } else {
-                                        node.attrs.insert(prop.clone(), orig.clone());
-                                    }
-                                } else {
-                                    node.attrs.insert(prop.clone(), orig.clone());
-                                }
-                            } else {
-                                css_clear_prop_attr(&mut node, prop);
-                            }
+                    let get_custom = |nm: &str| lookup_my_custom(nm, &own_resolved);
+                    for item in rolled.iter().filter(|(prop, ..)| prop != "font-size") {
+                        let Some(value) =
+                            css_rolled_in_copy(&mut node, item, ctx.max_layer_rank, &get_custom, parent_geom)
+                        else {
+                            continue;
+                        };
+                        if GEOMETRY_PROPERTIES.contains(&item.0.as_str()) {
+                            my_geom.insert(item.0.clone(), handed_down(&item.0, &value));
                         }
-                        for (dest, raw_v) in &r.pending_vars {
-                            if dest == "font-size" {
-                                continue;
-                            }
-                            let mut budget = CSS_VAR_MAX_BYTES;
-                            let sub = css_substitute_vars(raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-                            let (out_prop, final_val) = match sub.and_then(|sv| css_validate_std_prop(dest, &sv, parent_geom)) {
-                                Some((p, v)) => (p.to_string(), v),
-                                None => (dest.clone(), css_iacvt_value(dest)),
-                            };
-                            if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
-                                my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
-                            }
-                            css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
+                        css_write_prop_attr(&mut node, geom_tag, false, item.0.clone(), value);
+                    }
+                    for (dest, raw_v) in pending.iter().filter(|(dest, _)| dest != "font-size") {
+                        let mut budget = CSS_VAR_MAX_BYTES;
+                        let sub = css_substitute_vars(raw_v, &get_custom, 0, &mut budget);
+                        let (out_prop, final_val) = match sub.and_then(|sv| css_validate_std_prop(dest, &sv, parent_geom)) {
+                            Some((p, v)) => (p.to_string(), v),
+                            None => (dest.clone(), css_iacvt_value(dest)),
+                        };
+                        if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
+                            my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
                         }
+                        css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
                     }
 
                     for p in ["display", "visibility", "mix-blend-mode"] {

@@ -1318,6 +1318,17 @@ fn nothing() -> XmlNode {
 /// A value that is no more than the one above it.
 fn takes(v: &str) -> bool { matches!(trim_svg_ws(v), "inherit" | "unset" | "revert") }
 
+/// Whether an inherited attribute says nothing of its own: a word that hands down,
+/// the colour above by its name, or a value outside the grammar.
+fn takes_from_above(prop: &str, raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    let low = s.to_ascii_lowercase();
+    low != "initial"
+        && (takes(&low)
+            || (prop == "color" && low == "currentcolor")
+            || super::normalize_css_presentation_value(prop, s, false, false).is_none())
+}
+
 /// Whether `node` declares `transform: inherit`.
 fn inherits_transform(node: &XmlNode) -> bool {
     node.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit"))
@@ -1353,26 +1364,7 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     // What it takes from above, and a size in the size above, are the group's.
     open_font(&mut only);
     only.attrs.retain(|p, v| {
-        if !PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p) {
-            return true;
-        }
-        let vs = trim_svg_ws(v);
-        if takes(vs) {
-            return false;
-        }
-        if p == "color"
-            && (vs.eq_ignore_ascii_case("currentcolor")
-                || (!vs.eq_ignore_ascii_case("initial") && !super::is_valid_color_value(vs)))
-        {
-            return false;
-        }
-        if matches!(p.as_str(), "fill" | "stroke")
-            && !vs.eq_ignore_ascii_case("initial")
-            && !super::is_valid_paint_value(vs)
-        {
-            return false;
-        }
-        true
+        !PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p) || !takes_from_above(p, v)
     });
     plain_size(&mut only, here.font, here.root_font, here.root_vw, here.root_vh);
     let moved = match (node.attrs.remove("transform"), only.attrs.remove("transform")) {
