@@ -699,6 +699,26 @@ fn path_data(commands: &[PathCommand]) -> String {
     parts.join(" ")
 }
 
+/// The `#id` of a saved link, such that [`link_fragment_id`] (and a browser)
+/// reads the id back: a `%` before two hex digits would be decoded, and a space
+/// at the end would be trimmed. Every other id is written as it is.
+fn link_to(target: &str) -> String {
+    let mut link = String::with_capacity(target.len() + 1);
+    for (i, c) in target.char_indices() {
+        link.push(c);
+        let next = target.as_bytes().get(i + 1..i + 3);
+        if c == '%' && next.is_some_and(|two| two.iter().all(u8::is_ascii_hexdigit)) {
+            link.push_str("25");
+        }
+    }
+    // XML reads a tab or a line end in an id as a space.
+    if link.ends_with([' ', '\t', '\n', '\r']) {
+        link.pop();
+        link.push_str("%20");
+    }
+    format!("#{}", escape_xml(&link))
+}
+
 fn escape_xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -2291,9 +2311,9 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                     ),
                 };
                 format!(
-                    "{}<use href=\"#{}\"{}{}/>",
+                    "{}<use href=\"{}\"{}{}/>",
                     indent,
-                    escape_xml(&r.target.0),
+                    link_to(&r.target.0),
                     common_attrs(&r.common),
                     inst_xform,
                 )
@@ -16598,6 +16618,7 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(link_fragment_id("#g%20").as_deref(), Some("g "));
         assert_eq!(link_fragment_id("#%FF").as_deref(), Some("\u{00ff}"));
         assert_eq!(link_fragment_id("#%C3%20").as_deref(), Some("\u{00c3} "));
+        assert_eq!(link_fragment_id("#%EF%BB%BFa").as_deref(), Some("\u{feff}a"));
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##;
         assert!(svg_unread_parts(svg).contains(&"pattern"));
     }

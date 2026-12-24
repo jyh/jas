@@ -160,6 +160,7 @@ def test_link_fragment_id_edge_cases():
     assert _link_fragment_id("#g%20") == "g "
     assert _link_fragment_id("#%FF") == "\u00ff"
     assert _link_fragment_id("#%C3%20") == "\u00c3 "
+    assert _link_fragment_id("#%EF%BB%BFa") == "\ufeffa"
     # Unread-parts traversal follows percent-decoded <use> and pattern url()
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg">'

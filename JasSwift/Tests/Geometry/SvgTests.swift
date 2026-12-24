@@ -3269,6 +3269,7 @@ private func visName(_ v: Visibility) -> String {
     #expect(linkFragmentId("#g%20") == "g ")
     #expect(linkFragmentId("#%FF") == "\u{00ff}")
     #expect(linkFragmentId("#%C3%20") == "\u{00c3} ")
+    #expect(linkFragmentId("#%EF%BB%BFa").map { Array($0.unicodeScalars) } == Array("\u{feff}a".unicodeScalars))
     let svg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##
     #expect(svgUnreadParts(svg).contains("pattern"))
 }

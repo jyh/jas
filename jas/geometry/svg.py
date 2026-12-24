@@ -224,6 +224,17 @@ def _layer_color_attr(color: str | None) -> str:
 _QUOTE = {'"': "&quot;"}
 
 
+def _link_to(target: str) -> str:
+    """The `#id` of a saved link, such that :func:`_link_fragment_id` (and a
+    browser) reads the id back: a `%` before two hex digits would be decoded,
+    and a space at the end would be trimmed. Every other id is written as it is.
+    Mirrors Rust ``link_to``."""
+    link = re.sub(r"%(?=[0-9A-Fa-f]{2})", "%25", target)
+    if link.endswith((" ", "\t", "\n", "\r")):
+        link = link[:-1] + "%20"  # XML reads a tab or a line end in an id as a space
+    return "#" + _escape_xml(link)
+
+
 def _escape_xml(s: str) -> str:
     """Escape XML special characters including double quotes, matching Rust
     ``escape_xml``. Used for every string emitted into XML by this serializer."""
@@ -1136,7 +1147,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                         _EXPORT_ORIGINALS.inside.pop()
                     return f'{head}\n{child_svg}\n{indent}</g>'
                 return f'{head}</g>'
-            return f'{indent}<use href="#{_escape_xml(target)}"{attrs}/>'
+            return f'{indent}<use href="{_link_to(target)}"{attrs}/>'
 
         case RecordedElem(inputs=inputs, opacity=opacity,
                           transform=transform, id=eid):

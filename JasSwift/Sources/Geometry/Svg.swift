@@ -257,6 +257,30 @@ func strokeProfileAttrs(_ widthPoints: [StrokeWidthPoint],
     return s
 }
 
+/// The `#id` of a saved link, such that ``linkFragmentId(_:)`` (and a browser)
+/// reads the id back: a `%` before two hex digits would be decoded, and a space
+/// at the end would be trimmed. Every other id is written as it is. It goes by
+/// bytes, for a `%` with a combining mark after it is one letter to Swift.
+/// Mirrors Rust's `link_to`.
+func linkTo(_ target: String) -> String {
+    let id = Array(target.utf8)
+    func isHex(_ i: Int) -> Bool {
+        guard i < id.count else { return false }
+        return (48...57).contains(id[i]) || (65...70).contains(id[i]) || (97...102).contains(id[i])
+    }
+    var link: [UInt8] = []
+    for (i, b) in id.enumerated() {
+        link.append(b)
+        if b == 0x25, isHex(i + 1), isHex(i + 2) { link += Array("25".utf8) }
+    }
+    // XML reads a tab or a line end in an id as a space.
+    if let last = link.last, [0x20, 0x09, 0x0A, 0x0D].contains(last) {
+        link.removeLast()
+        link += Array("%20".utf8)
+    }
+    return "#" + escapeXml(String(decoding: link, as: UTF8.self))
+}
+
 func escapeXml(_ s: String) -> String {
     s.replacingOccurrences(of: "&", with: "&amp;")
      .replacingOccurrences(of: "<", with: "&lt;")
@@ -1009,9 +1033,9 @@ internal func linkFragmentId(_ raw: String) -> String? {
         out.append(cleaned[i])
         i += 1
     }
-    if let s = String(bytes: out, encoding: .utf8) {
-        return s
-    }
+    // Not `String(bytes:encoding:)`, which drops a byte order mark at the start.
+    let decoded = String(decoding: out, as: UTF8.self)
+    if decoded.utf8.elementsEqual(out) { return decoded }
     var scalars = String.UnicodeScalarView()
     scalars.reserveCapacity(out.count)
     for b in out {
@@ -1919,7 +1943,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             // byte-identical.
             let common = "\(opacityAttr(r.opacity))\(transformAttr(r.transform))\(idLockAttrs(r.id, locked: r.locked))\(nameAttr(r.name))"
             return paintedCopySvg(r, common: common, indent: indent)
-                ?? "\(indent)<use href=\"#\(escapeXml(r.target.id))\"\(common)\(instanceTransformAttr(r.instanceTransform))/>"
+                ?? "\(indent)<use href=\"\(linkTo(r.target.id))\"\(common)\(instanceTransformAttr(r.instanceTransform))/>"
         case .recorded(let rec):
             return recordedSvg(rec, common: "\(opacityAttr(rec.opacity))\(transformAttr(rec.transform))\(idLockAttrs(rec.id, locked: rec.locked))\(nameAttr(rec.name))", indent: indent)
         case .generated(let gen):
