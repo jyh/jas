@@ -1196,7 +1196,11 @@ private final class Opening {
     func bringPath(_ node: XMLElement) {
         node.say(textPathTransformAttr, nil)
         node.say(textPathPathLengthAttr, nil)
-        if node.said("path") != nil || node.said("d") != nil { return }
+        if let rawP = node.said("path") {
+            if trimSvgWs(rawP).isEmpty || !parsePathD(rawP).isEmpty { return }
+        } else if node.said("d") != nil {
+            return
+        }
         if let path = target(node)?.node, let d = path.said("d") {
             node.say("path", d)
             if let tf = settlePathTransform(path) {
@@ -3058,14 +3062,76 @@ private func plainSize(_ node: XMLElement, _ parent: Double, _ rootFont: Double,
     return v
 }
 
+private func bakeCalcUnits(_ raw: String, _ here: Above) -> String {
+    let bytes = Array(raw.utf8)
+    let n = bytes.count
+    var out: [UInt8] = []
+    out.reserveCapacity(n)
+    var i = 0
+    while i < n {
+        let b = bytes[i]
+        let prev: UInt8 = i > 0 ? bytes[i - 1] : 0
+        let isDigit = b >= 48 && b <= 57
+        let isNumStart = isDigit || (b == 46 && i + 1 < n && bytes[i + 1] >= 48 && bytes[i + 1] <= 57)
+        let prevIdent = (prev >= 48 && prev <= 57) || (prev >= 65 && prev <= 90) || (prev >= 97 && prev <= 122) || prev == 95
+        if isNumStart && !prevIdent {
+            var j = i
+            while j < n && bytes[j] >= 48 && bytes[j] <= 57 { j += 1 }
+            if j < n && bytes[j] == 46 {
+                j += 1
+                while j < n && bytes[j] >= 48 && bytes[j] <= 57 { j += 1 }
+            }
+            if j < n && (bytes[j] == 101 || bytes[j] == 69) {
+                var k = j + 1
+                if k < n && (bytes[k] == 43 || bytes[k] == 45) { k += 1 }
+                if k < n && bytes[k] >= 48 && bytes[k] <= 57 {
+                    while k < n && bytes[k] >= 48 && bytes[k] <= 57 { k += 1 }
+                    j = k
+                }
+            }
+            let uStart = j
+            while j < n && ((bytes[j] >= 97 && bytes[j] <= 122) || (bytes[j] >= 65 && bytes[j] <= 90)) { j += 1 }
+            let unit = String(decoding: bytes[uStart..<j], as: UTF8.self).lowercased()
+            let bakeable: Bool
+            switch unit {
+            case "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "q":
+                bakeable = true
+            default:
+                bakeable = false
+            }
+            if bakeable {
+                let tok = String(decoding: bytes[i..<j], as: UTF8.self)
+                if let pxV = lengthVp(tok, 0, here.font, here.rootFont, here.rootVw, here.rootVh), pxV.isFinite {
+                    out.append(contentsOf: (fmtFull(pxV) + "px").utf8)
+                    i = j
+                    continue
+                }
+            }
+            out.append(contentsOf: bytes[i..<j])
+            i = j
+        } else {
+            out.append(b)
+            i += 1
+        }
+    }
+    return String(decoding: out, as: UTF8.self)
+}
+
 /// Make one attribute a number; a word in its place leaves the default.
 /// The lengths that place a gradient, a mask or a text on its path, as numbers: a unit is
 /// a unit on the box too (`.5px` is half of it). A percentage is left to who knows what it
 /// is a part of, and a word that is no length to who refuses it. Mirrors Rust `settle_place`.
 private func settlePlace(_ node: XMLElement, _ props: [String], _ here: Above) {
     for p in props {
-        if let t = node.said(p).map(trimSvgWs), !t.contains("%"),
-           let v = lengthVp(t, 0, here.font, here.rootFont, here.rootVw, here.rootVh) {
+        guard let raw = node.said(p) else { continue }
+        let t = trimSvgWs(raw)
+        if t.utf8.contains(37) {
+            if isCssCalc(t) {
+                node.say(p, bakeCalcUnits(t, here))
+            }
+            continue
+        }
+        if let v = lengthVp(t, 0, here.font, here.rootFont, here.rootVw, here.rootVh) {
             node.say(p, fmtFull(v))
         }
     }

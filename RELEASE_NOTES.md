@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — Percentages in `calc()` for `startOffset` and gradients, `href=""`/`path=""` presence, and `path="none"` fallback (every app)
+
+**Affects:** How an SVG file is opened when `startOffset` or a gradient coordinate uses a percentage inside `calc()`/`min()`/`max()`/`clamp()`, when `href=""` sits beside `xlink:href` or `path=""` beside `d`, or when `<textPath path="none" href="#p">` gives an unreadable `path` beside `href`.
+
+**What changed.** Previously, `%` inside `calc()` on `startOffset` or gradient coordinates evaluated against `0` in Python and was dropped in Rust and Swift; Python fell back from empty `href=""` / `path=""` to `xlink:href` / `d`; and all three stopped on unreadable `path="none"` instead of falling back to `href`. Now non-`%` length units inside `%`-bearing `calc()` expressions are baked during settling and evaluated against the path or gradient reference length at parse time; Python checks attribute presence (`href` / `path`) matching Chrome, Rust, and Swift; and unreadable non-empty `path` values (`path="none"`, invalid syntax) fall back to `href` while `path=""` stays empty per SVG 2.
+
+**Pinned by:** 5 shared pairs (`textpath_startoffset_calc_pct_and_length` through `textpath_path_none_and_invalid_fall_back_to_href`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift.
+
 ## 2026-12-24 — A copy of a shape in an SVG file wears what is said on it (every app)
 
 **Affects:** How an SVG file is opened that draws a shape again with `<use>`.

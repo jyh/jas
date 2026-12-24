@@ -1201,10 +1201,31 @@ fn resolve_std_gradient(
         _ => SpreadMethod::Pad,
     };
     let num_obb = |k: &str, d: f64| -> f64 {
-        def.attrs.get(k).and_then(|v| parse_svg_number_or_pct(v)).unwrap_or(d)
+        def.attrs.get(k).and_then(|raw| {
+            let t = trim_svg_ws(raw);
+            if foreign::is_css_calc(t) {
+                foreign::eval_css_calc(
+                    t, foreign::CalcMode::Length, 1.0, 16.0, 16.0, 300.0, 150.0,
+                    false, true, false,
+                ).filter(|v| v.is_finite())
+            } else {
+                parse_svg_number_or_pct(t)
+            }
+        }).unwrap_or(d)
     };
     let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
         match def.attrs.get(k).map(|v| trim_svg_ws(v)) {
+            Some(v) if foreign::is_css_calc(v) => {
+                let unit = pt(1.0);
+                let whole_u = if unit > 0.0 { ref_pt / unit } else { ref_pt };
+                foreign::eval_css_calc(
+                    v, foreign::CalcMode::Length, whole_u, 16.0, 16.0, 300.0, 150.0,
+                    false, true, false,
+                )
+                .filter(|x| x.is_finite())
+                .map(pt)
+                .unwrap_or(default_frac * ref_pt)
+            }
             Some(v) => match v.strip_suffix('%') {
                 Some(p) => parse_svg_number_strict(p)
                     .map(|x| (x / 100.0) * ref_pt)
@@ -6481,36 +6502,100 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                     // a file may say how far along, in user units, scaled by the
                     // referenced path's `pathLength` when present.
                     let offset_str = trim_svg_ws(get_s(child, "startOffset", "0"));
-                    let start_offset = match offset_str.strip_suffix('%') {
-                        Some(share) => parse_svg_number_strict(share).unwrap_or(0.0) / 100.0,
-                        None => {
-                            let along_u = absolute_length_px(offset_str).unwrap_or(0.0);
-                            match child.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR) {
-                                Some(raw_pl) => match parse_svg_number_strict(trim_svg_ws(raw_pl)) {
-                                    Some(pl) if pl.is_finite() && pl > 0.0 => {
-                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
-                                        if all > 0.0 {
+                    let start_offset = if foreign::is_css_calc(offset_str) {
+                        match child.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR) {
+                            Some(raw_pl) => match parse_svg_number_strict(trim_svg_ws(raw_pl)) {
+                                Some(pl) if pl.is_finite() && pl > 0.0 => {
+                                    let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                    if all > 0.0 {
+                                        if let Some(along_u) = foreign::eval_css_calc(
+                                            offset_str, foreign::CalcMode::Length, pl, 16.0, 16.0, 300.0, 150.0,
+                                            false, true, false,
+                                        ).filter(|v| v.is_finite()) {
                                             let off = along_u / pl;
                                             if !off.is_finite() { return None; }
                                             off
                                         } else {
                                             0.0
                                         }
+                                    } else {
+                                        0.0
                                     }
-                                    Some(pl) if pl.is_finite() && pl < 0.0 => {
+                                }
+                                Some(pl) if pl.is_finite() && pl < 0.0 => {
+                                    let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                    if all > 0.0 {
+                                        let unit = pt(1.0);
+                                        let whole_u = if unit > 0.0 { all / unit } else { all };
+                                        foreign::eval_css_calc(
+                                            offset_str, foreign::CalcMode::Length, whole_u, 16.0, 16.0, 300.0, 150.0,
+                                            false, true, false,
+                                        )
+                                        .filter(|v| v.is_finite())
+                                        .map(|v| pt(v) / all)
+                                        .unwrap_or(0.0)
+                                    } else {
+                                        0.0
+                                    }
+                                }
+                                _ => {
+                                    let v0 = foreign::eval_css_calc(
+                                        offset_str, foreign::CalcMode::Length, 0.0, 16.0, 16.0, 300.0, 150.0,
+                                        false, true, false,
+                                    );
+                                    if v0.is_some_and(|v| v != 0.0) { return None; }
+                                    0.0
+                                }
+                            },
+                            None => {
+                                let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                if all > 0.0 {
+                                    let unit = pt(1.0);
+                                    let whole_u = if unit > 0.0 { all / unit } else { all };
+                                    foreign::eval_css_calc(
+                                        offset_str, foreign::CalcMode::Length, whole_u, 16.0, 16.0, 300.0, 150.0,
+                                        false, true, false,
+                                    )
+                                    .filter(|v| v.is_finite())
+                                    .map(|v| pt(v) / all)
+                                    .unwrap_or(0.0)
+                                } else {
+                                    0.0
+                                }
+                            }
+                        }
+                    } else {
+                        match offset_str.strip_suffix('%') {
+                            Some(share) => parse_svg_number_strict(share).unwrap_or(0.0) / 100.0,
+                            None => {
+                                let along_u = absolute_length_px(offset_str).unwrap_or(0.0);
+                                match child.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR) {
+                                    Some(raw_pl) => match parse_svg_number_strict(trim_svg_ws(raw_pl)) {
+                                        Some(pl) if pl.is_finite() && pl > 0.0 => {
+                                            let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                            if all > 0.0 {
+                                                let off = along_u / pl;
+                                                if !off.is_finite() { return None; }
+                                                off
+                                            } else {
+                                                0.0
+                                            }
+                                        }
+                                        Some(pl) if pl.is_finite() && pl < 0.0 => {
+                                            let along = pt(along_u);
+                                            let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                            if all > 0.0 { along / all } else { 0.0 }
+                                        }
+                                        _ => {
+                                            if along_u != 0.0 { return None; }
+                                            0.0
+                                        }
+                                    },
+                                    None => {
                                         let along = pt(along_u);
                                         let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
                                         if all > 0.0 { along / all } else { 0.0 }
                                     }
-                                    _ => {
-                                        if along_u != 0.0 { return None; }
-                                        0.0
-                                    }
-                                },
-                                None => {
-                                    let along = pt(along_u);
-                                    let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
-                                    if all > 0.0 { along / all } else { 0.0 }
                                 }
                             }
                         }
@@ -18388,8 +18473,20 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 363);
+        assert!(cases.len() >= 368);
         each_twin(cases);
+    }
+
+    /// Row 798: `path="" href="#p"` stays empty (SVG 2), and `href="" xlink:href="#pat"` does not report pattern unread.
+    #[test]
+    fn textpath_empty_path_stays_empty_and_empty_href_unread() {
+        let empty_path_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="p" d="M10 60 H110"/></defs><text font-size="14"><textPath path="" href="#p">HI</textPath></text></svg>"##;
+        let doc = svg_to_document(empty_path_svg);
+        let Element::TextPath(tp) = &*doc.layers[0].children().unwrap()[0] else { panic!("expected TextPath") };
+        assert!(tp.d.is_empty(), "path=\"\" must not fall back to href");
+
+        let unread_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"><defs><pattern id="pat" width="10" height="10"><rect width="10" height="10"/></pattern><rect id="r" width="20" height="20" fill="url(#pat)"/></defs><use href="" xlink:href="#r"/></svg>"##;
+        assert!(svg_unread_parts(unread_svg).is_empty());
     }
 
     /// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.

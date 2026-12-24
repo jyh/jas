@@ -128,7 +128,30 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 363)
+    _each_twin(SPELLINGS_PATH, 368)
+
+
+def test_textpath_empty_path_stays_empty_and_empty_href_unread():
+    """Row 798: path="" href="#p" stays empty (SVG 2), and href="" xlink:href="#r" does not report pattern unread."""
+    from geometry.element import TextPath
+    from geometry.svg import svg_to_document, svg_unread_parts
+
+    empty_path_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<defs><path id="p" d="M10 60 H110"/></defs>'
+        '<text font-size="14"><textPath path="" href="#p">HI</textPath></text></svg>'
+    )
+    doc = svg_to_document(empty_path_svg)
+    tp = next(el for el in doc.layers[0].children if isinstance(el, TextPath))
+    assert len(tp.d) == 0
+
+    unread_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100">'
+        '<defs><pattern id="pat" width="10" height="10"><rect width="10" height="10"/></pattern>'
+        '<rect id="r" width="20" height="20" fill="url(#pat)"/></defs>'
+        '<use href="" xlink:href="#r"/></svg>'
+    )
+    assert svg_unread_parts(unread_svg) == []
 
 
 def test_textpath_pathlength_boundary_cases():

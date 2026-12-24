@@ -1275,7 +1275,13 @@ impl<'a> Opening<'a> {
     fn bring_path(&mut self, node: &mut XmlNode) {
         node.attrs.remove(TEXTPATH_TRANSFORM_ATTR);
         node.attrs.remove(TEXTPATH_PATH_LENGTH_ATTR);
-        if node.attrs.contains_key("path") || node.attrs.contains_key("d") { return; }
+        if let Some(raw_p) = node.attrs.get("path") {
+            if trim_svg_ws(raw_p).is_empty() || !super::parse_path_d(raw_p).is_empty() {
+                return;
+            }
+        } else if node.attrs.contains_key("d") {
+            return;
+        }
         if let Some((path, _)) = self.target(node) && let Some(d) = path.attrs.get("d") {
             node.attrs.insert("path".into(), d.clone());
             if let Some(tf) = self.settle_path_transform(path) {
@@ -3326,15 +3332,74 @@ fn plain(said: &str, v: f64) -> String {
     if super::parse_svg_number_strict(said).is_some() { said.to_string() } else { v.to_string() }
 }
 
+fn bake_calc_units(raw: &str, here: &Above) -> String {
+    let bytes = raw.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        let b = bytes[i];
+        let prev = if i > 0 { bytes[i - 1] } else { 0 };
+        let is_num_start = b.is_ascii_digit()
+            || (b == b'.' && i + 1 < n && bytes[i + 1].is_ascii_digit());
+        if is_num_start && !(prev.is_ascii_alphanumeric() || prev == b'_') {
+            let mut j = i;
+            while j < n && bytes[j].is_ascii_digit() { j += 1; }
+            if j < n && bytes[j] == b'.' {
+                j += 1;
+                while j < n && bytes[j].is_ascii_digit() { j += 1; }
+            }
+            if j < n && (bytes[j] == b'e' || bytes[j] == b'E') {
+                let mut k = j + 1;
+                if k < n && (bytes[k] == b'+' || bytes[k] == b'-') { k += 1; }
+                if k < n && bytes[k].is_ascii_digit() {
+                    while k < n && bytes[k].is_ascii_digit() { k += 1; }
+                    j = k;
+                }
+            }
+            let u_start = j;
+            while j < n && bytes[j].is_ascii_alphabetic() { j += 1; }
+            let unit = raw[u_start..j].to_ascii_lowercase();
+            let is_bakeable = matches!(
+                unit.as_str(),
+                "em" | "rem" | "ex" | "ch" | "vw" | "vh" | "vmin" | "vmax" | "cm" | "mm" | "in" | "pt" | "pc" | "q"
+            );
+            if is_bakeable
+                && let Some(px_v) = length_vp(&raw[i..j], 0.0, here.font, here.root_font, here.root_vw, here.root_vh, false)
+                && px_v.is_finite()
+            {
+                out.push_str(&format!("{px_v}px"));
+                i = j;
+                continue;
+            }
+            out.push_str(&raw[i..j]);
+            i = j;
+        } else {
+            let ch = raw[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 /// Make one attribute a number; a word in its place leaves the default.
 /// The lengths that place a gradient, a mask or a text on its path, as numbers: a unit is
 /// a unit on the box too (`.5px` is half of it). A percentage is left to who knows what it
 /// is a part of, and a word that is no length to who refuses it.
 fn settle_place(node: &mut XmlNode, props: &[&str], here: &Above) {
     for &p in props {
-        let read = node.attrs.get(p).filter(|raw| !trim_svg_ws(raw).contains('%'))
-            .and_then(|raw| length_vp(raw, 0.0, here.font, here.root_font, here.root_vw, here.root_vh, false));
-        if let Some(v) = read { node.attrs.insert(p.into(), v.to_string()); }
+        let Some(raw) = node.attrs.get(p).cloned() else { continue };
+        let t = trim_svg_ws(&raw);
+        if t.contains('%') {
+            if is_css_calc(t) {
+                node.attrs.insert(p.into(), bake_calc_units(t, here));
+            }
+            continue;
+        }
+        if let Some(v) = length_vp(t, 0.0, here.font, here.root_font, here.root_vw, here.root_vh, false) {
+            node.attrs.insert(p.into(), v.to_string());
+        }
     }
 }
 

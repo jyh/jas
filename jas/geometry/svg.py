@@ -2508,7 +2508,7 @@ def _collect_std_gradients(
 
 def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
     def _href_of(d: dict) -> str | None:
-        h = d["attrs"].get("href") or d["attrs"].get("xlink:href")
+        h = d["attrs"]["href"] if "href" in d["attrs"] else d["attrs"].get("xlink:href")
         if h is None:
             return None
         return _link_fragment_id(h)
@@ -2779,7 +2779,15 @@ def _resolve_std_gradient(
         raw = attrs.get(k)
         if raw is None:
             return d
-        v = _parse_svg_number_or_pct(raw)
+        t = _trim_svg_ws(raw)
+        if _is_css_calc(t):
+            v = _eval_css_calc(
+                t, mode="length", whole=1.0, font=16.0, root_font=16.0,
+                root_vw=300.0, root_vh=150.0, allow_unitless=False, allow_pct=True,
+                pct_as_number=False,
+            )
+            return v if (v is not None and math.isfinite(v)) else d
+        v = _parse_svg_number_or_pct(t)
         return v if v is not None else d
 
     def _len_usu(k: str, default_frac: float, ref_pt: float) -> float:
@@ -2787,6 +2795,14 @@ def _resolve_std_gradient(
         if raw is None:
             return default_frac * ref_pt
         t = _trim_svg_ws(raw)
+        if _is_css_calc(t):
+            whole_u = ref_pt / _USER_UNIT_SCALE if _USER_UNIT_SCALE > 0.0 else ref_pt
+            v = _eval_css_calc(
+                t, mode="length", whole=whole_u, font=16.0, root_font=16.0,
+                root_vw=300.0, root_vh=150.0, allow_unitless=False, allow_pct=True,
+                pct_as_number=False,
+            )
+            return _pt(v) if (v is not None and math.isfinite(v)) else default_frac * ref_pt
         if t.endswith("%"):
             v = _parse_svg_number_strict(t[:-1])
             return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
@@ -4445,7 +4461,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         for child in node:
             ctag = _strip_ns(child.tag)
             if ctag == "textPath":
-                d_str = child.get("path") or child.get("d") or ""
+                d_str = child.attrib["path"] if "path" in child.attrib else child.attrib.get("d", "")
                 d = _parse_path_d(d_str)
                 path_tf_str = child.get(_TEXTPATH_TRANSFORM_ATTR)
                 if path_tf_str and d:
@@ -4467,7 +4483,52 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 # units or an absolute length), scaled by the referenced
                 # path's `pathLength` when present, matching Rust and Swift.
                 offset_str = _trim_svg_ws(child.get("startOffset") or "0")
-                if offset_str.endswith("%"):
+                if _is_css_calc(offset_str):
+                    raw_pl = child.get(_TEXTPATH_PATH_LENGTH_ATTR)
+                    pl = (
+                        _parse_svg_number_strict(_trim_svg_ws(raw_pl))
+                        if raw_pl is not None else None
+                    )
+                    if raw_pl is not None and (pl is None or not math.isfinite(pl) or pl == 0.0):
+                        v0 = _eval_css_calc(
+                            offset_str, mode="length", whole=0.0, font=16.0, root_font=16.0,
+                            root_vw=300.0, root_vh=150.0, allow_unitless=False, allow_pct=True,
+                            pct_as_number=False,
+                        )
+                        if v0 is not None and v0 != 0.0:
+                            return None
+                        start_offset = 0.0
+                    elif raw_pl is not None and pl is not None and pl > 0.0:
+                        pts = flatten_path_commands(d)
+                        total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
+                        if total > 0.0:
+                            along_u = _eval_css_calc(
+                                offset_str, mode="length", whole=pl, font=16.0, root_font=16.0,
+                                root_vw=300.0, root_vh=150.0, allow_unitless=False, allow_pct=True,
+                                pct_as_number=False,
+                            )
+                            if along_u is not None and math.isfinite(along_u):
+                                start_offset = along_u / pl
+                                if not math.isfinite(start_offset):
+                                    return None
+                            else:
+                                start_offset = 0.0
+                        else:
+                            start_offset = 0.0
+                    else:
+                        pts = flatten_path_commands(d)
+                        total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
+                        if total > 0.0:
+                            whole_u = total / _USER_UNIT_SCALE if _USER_UNIT_SCALE > 0.0 else total
+                            along_u = _eval_css_calc(
+                                offset_str, mode="length", whole=whole_u, font=16.0, root_font=16.0,
+                                root_vw=300.0, root_vh=150.0, allow_unitless=False, allow_pct=True,
+                                pct_as_number=False,
+                            )
+                            start_offset = (_pt(along_u) / total) if (along_u is not None and math.isfinite(along_u)) else 0.0
+                        else:
+                            start_offset = 0.0
+                elif offset_str.endswith("%"):
                     start_offset = (_parse_svg_number_strict(offset_str[:-1]) or 0.0) / 100.0
                 else:
                     along_px = _absolute_length_px(offset_str)
@@ -4667,10 +4728,12 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         # (F-svg-use: any <use> becomes a reference). The reference's
         # own id/opacity/transform came from the common attrs above;
         # href (xlink:href fallback) names the target, '#' stripped.
-        href = (node.get("href")
-                or node.get(f"{{{_XLINK_NS}}}href")
-                or node.get("xlink:href")
-                or "")
+        if "href" in node.attrib:
+            href = node.attrib["href"]
+        elif f"{{{_XLINK_NS}}}href" in node.attrib:
+            href = node.attrib[f"{{{_XLINK_NS}}}href"]
+        else:
+            href = node.attrib.get("xlink:href", "")
         target = _link_fragment_id(href) or ""
         # Symbols P4: the instance transform field rides
         # data-jas-instance-transform (same matrix format as the render CTM
@@ -12198,11 +12261,12 @@ def _settle_size_goes_by_above(raw: str) -> bool:
 
 
 def _use_href_id(node: ET.Element) -> str | None:
-    href = (
-        node.attrib.get("href")
-        or node.attrib.get(f"{{{_XLINK_NS}}}href")
-        or node.attrib.get("xlink:href")
-    )
+    if "href" in node.attrib:
+        href = node.attrib["href"]
+    elif f"{{{_XLINK_NS}}}href" in node.attrib:
+        href = node.attrib[f"{{{_XLINK_NS}}}href"]
+    else:
+        href = node.attrib.get("xlink:href")
     if not href:
         return None
     return _link_fragment_id(href)
@@ -12301,16 +12365,78 @@ def _settle_plain_size(
     return v
 
 
+_BAKE_CALC_UNITS = frozenset({
+    "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "q",
+})
+
+
+def _settle_bake_calc_units(raw: str, here: "_SettleAbove") -> str:
+    """Resolve non-`%`, non-`px` length units inside a CSS math expression
+    containing `%` into `px` using `here`'s font and viewport, leaving `%` and
+    expression structure intact for parse-time evaluation against the element's
+    reference length."""
+    out: list[str] = []
+    n = len(raw)
+    i = 0
+    while i < n:
+        ch = raw[i]
+        prev = raw[i - 1] if i > 0 else ""
+        is_num_start = (
+            ("0" <= ch <= "9")
+            or (ch == "." and i + 1 < n and "0" <= raw[i + 1] <= "9")
+        )
+        if is_num_start and not (prev.isalnum() or prev == "_"):
+            j = i
+            while j < n and "0" <= raw[j] <= "9":
+                j += 1
+            if j < n and raw[j] == ".":
+                j += 1
+                while j < n and "0" <= raw[j] <= "9":
+                    j += 1
+            if j < n and raw[j] in ("e", "E"):
+                k = j + 1
+                if k < n and raw[k] in ("+", "-"):
+                    k += 1
+                if k < n and "0" <= raw[k] <= "9":
+                    while k < n and "0" <= raw[k] <= "9":
+                        k += 1
+                    j = k
+            u_start = j
+            while j < n and (("a" <= raw[j] <= "z") or ("A" <= raw[j] <= "Z")):
+                j += 1
+            unit = raw[u_start:j].lower()
+            if unit in _BAKE_CALC_UNITS:
+                px_v = _flatten_svg_length_px(
+                    raw[i:j], 0.0, here.font, here.root_font, here.root_vw, here.root_vh,
+                )
+                if px_v is not None and math.isfinite(px_v):
+                    out.append(f"{px_v!r}px")
+                    i = j
+                    continue
+            out.append(raw[i:j])
+            i = j
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def _settle_place(node: ET.Element, props: tuple[str, ...], here: "_SettleAbove") -> None:
     """The lengths that place a gradient, a mask or a text on its path, as numbers: a unit
     is a unit on the box too (`.5px` is half of it). A percentage is left to who knows
     what it is a part of, and a word that is no length to who refuses it."""
     for p in props:
         raw = node.attrib.get(p)
-        if raw is not None and not _trim_svg_ws(raw).endswith("%"):
-            v = _flatten_svg_length_px(raw, 0.0, here.font, here.root_font, here.root_vw, here.root_vh)
-            if v is not None:
-                node.attrib[p] = repr(v)
+        if raw is None:
+            continue
+        t = _trim_svg_ws(raw)
+        if "%" in t:
+            if _is_css_calc(t):
+                node.attrib[p] = _settle_bake_calc_units(t, here)
+            continue
+        v = _flatten_svg_length_px(t, 0.0, here.font, here.root_font, here.root_vw, here.root_vh)
+        if v is not None:
+            node.attrib[p] = repr(v)
 
 
 def _settle_gradient_hrefs(root: ET.Element) -> None:
@@ -12868,7 +12994,11 @@ def _open_uses(root: ET.Element) -> bool:
     def bring_path(tp_node: ET.Element) -> None:
         tp_node.attrib.pop(_TEXTPATH_TRANSFORM_ATTR, None)
         tp_node.attrib.pop(_TEXTPATH_PATH_LENGTH_ATTR, None)
-        if "path" in tp_node.attrib or "d" in tp_node.attrib:
+        if "path" in tp_node.attrib:
+            raw_p = tp_node.attrib["path"]
+            if _trim_svg_ws(raw_p) == "" or _parse_path_d(raw_p):
+                return
+        elif "d" in tp_node.attrib:
             return
         tgt = lookup_target(tp_node)
         if tgt is not None and "d" in tgt[0].attrib:
@@ -14415,12 +14545,12 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
             or svg_needs_use_font
         )
         if local == "use":
-            href = (
-                node.attrib.get("href")
-                or node.attrib.get(f"{{{_XLINK_NS}}}href")
-                or node.attrib.get("xlink:href")
-                or ""
-            )
+            if "href" in node.attrib:
+                href = node.attrib["href"]
+            elif f"{{{_XLINK_NS}}}href" in node.attrib:
+                href = node.attrib[f"{{{_XLINK_NS}}}href"]
+            else:
+                href = node.attrib.get("xlink:href", "")
             tid = _link_fragment_id(href)
             if tid is not None:
                 use_targets.add(tid)
@@ -15033,7 +15163,13 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         for child in reversed(children):
             worklist.append((child, False))
         if tag == "use":
-            tid = _link_fragment_id(attrs.get("href", ""))
+            if "href" in node.attrib:
+                u_href = node.attrib["href"]
+            elif f"{{{_XLINK_NS}}}href" in node.attrib:
+                u_href = node.attrib[f"{{{_XLINK_NS}}}href"]
+            else:
+                u_href = node.attrib.get("xlink:href", "")
+            tid = _link_fragment_id(u_href)
             if tid is not None:
                 if tid in by_id and tid not in visited_refs:
                     visited_refs.add(tid)

@@ -1172,14 +1172,37 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
     // The exact word, as in a browser: anything else is a pad.
     let spread = def.attrs["spreadMethod"].flatMap(SpreadMethod.init(rawValue:)) ?? .pad
     func numObb(_ k: String, _ d: Double) -> Double {
-        guard let raw = def.attrs[k], let v = parseSvgNumberOrPct(raw) else { return d }
-        return v
+        guard let raw = def.attrs[k] else { return d }
+        let t = trimSvgWs(raw)
+        if isCssCalc(t) {
+            if let v = evalCssCalc(
+                t, mode: .length, whole: 1.0, font: 16.0, rootFont: 16.0,
+                rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: true,
+                pctAsNumber: false
+            ), v.isFinite {
+                return v
+            }
+            return d
+        }
+        return parseSvgNumberOrPct(t) ?? d
     }
     func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
         guard let raw = def.attrs[k] else {
             return defaultFrac * refPt
         }
         let v = trimSvgWs(raw)
+        if isCssCalc(v) {
+            let unit = SvgImportUnit.ptPerUnit
+            let wholeU = unit > 0 ? refPt / unit : refPt
+            if let pxVal = evalCssCalc(
+                v, mode: .length, whole: wholeU, font: 16.0, rootFont: 16.0,
+                rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: true,
+                pctAsNumber: false
+            ), pxVal.isFinite {
+                return toPt(pxVal)
+            }
+            return defaultFrac * refPt
+        }
         if v.hasSuffix("%") {
             return parseSvgNumberStrict(String(v.dropLast()))
                 .map { ($0 / 100) * refPt } ?? (defaultFrac * refPt)
@@ -4539,7 +4562,58 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                 // referenced path's `pathLength` when present.
                 var startOffset = 0.0
                 let offsetStr = trimSvgWs(tpElem.attribute(forName: "startOffset")?.stringValue ?? "0")
-                if offsetStr.hasSuffix("%") {
+                if isCssCalc(offsetStr) {
+                    if let rawPl = tpElem.attribute(forName: textPathPathLengthAttr)?.stringValue {
+                        if let pl = parseSvgNumberStrict(trimSvgWs(rawPl)), pl.isFinite, pl > 0 {
+                            let all = pathLength(d)
+                            if all > 0, let alongU = evalCssCalc(
+                                offsetStr, mode: .length, whole: pl, font: 16.0, rootFont: 16.0,
+                                rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: true,
+                                pctAsNumber: false
+                            ), alongU.isFinite {
+                                let off = alongU / pl
+                                if !off.isFinite { return nil }
+                                startOffset = off
+                            } else {
+                                startOffset = 0
+                            }
+                        } else if let pl = parseSvgNumberStrict(trimSvgWs(rawPl)), pl.isFinite, pl < 0 {
+                            let all = pathLength(d)
+                            if all > 0 {
+                                let unit = SvgImportUnit.ptPerUnit
+                                let wholeU = unit > 0 ? all / unit : all
+                                if let alongU = evalCssCalc(
+                                    offsetStr, mode: .length, whole: wholeU, font: 16.0, rootFont: 16.0,
+                                    rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: true,
+                                    pctAsNumber: false
+                                ), alongU.isFinite {
+                                    startOffset = toPt(alongU) / all
+                                }
+                            }
+                        } else {
+                            let v0 = evalCssCalc(
+                                offsetStr, mode: .length, whole: 0.0, font: 16.0, rootFont: 16.0,
+                                rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: true,
+                                pctAsNumber: false
+                            )
+                            if let v0, v0 != 0 { return nil }
+                            startOffset = 0
+                        }
+                    } else {
+                        let all = pathLength(d)
+                        if all > 0 {
+                            let unit = SvgImportUnit.ptPerUnit
+                            let wholeU = unit > 0 ? all / unit : all
+                            if let alongU = evalCssCalc(
+                                offsetStr, mode: .length, whole: wholeU, font: 16.0, rootFont: 16.0,
+                                rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: true,
+                                pctAsNumber: false
+                            ), alongU.isFinite {
+                                startOffset = toPt(alongU) / all
+                            }
+                        }
+                    }
+                } else if offsetStr.hasSuffix("%") {
                     startOffset = (parseSvgNumberStrict(String(offsetStr.dropLast())) ?? 0) / 100.0
                 } else {
                     let alongU = absoluteLengthPx(offsetStr) ?? 0
