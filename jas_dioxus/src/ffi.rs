@@ -11356,8 +11356,10 @@ mod tests {
         let _counters = crate::ffi_instr::test_lock::lock();
         let ws = Workspace::load().unwrap();
         let mut clicks: Vec<(String, Vec<String>)> = vec![];
+        // The buttons that name an action which writes no render key itself.
+        let mut others: Vec<String> = vec![];
         fn walk(node: &serde_json::Value, actions: &serde_json::Value,
-                out: &mut Vec<(String, Vec<String>)>) {
+                out: &mut Vec<(String, Vec<String>)>, others: &mut Vec<String>) {
             if let (Some(id), Some(behaviors)) = (node["id"].as_str(), node["behavior"].as_array()) {
                 for b in behaviors {
                     if b["event"].as_str().unwrap_or("click") != "click" {
@@ -11365,7 +11367,7 @@ mod tests {
                     }
                     // A render key is written by `set:` or by `swap:`. A
                     // behavior that names an `action` writes what that
-                    // action's effects write (the Swap button).
+                    // action's effects write.
                     let body = match b["action"].as_str() {
                         Some(a) => &actions[a]["effects"],
                         None => &b["effects"],
@@ -11380,19 +11382,23 @@ mod tests {
                         .collect();
                     if !keys.is_empty() {
                         out.push((id.to_string(), keys));
+                    } else if b["action"].is_string() {
+                        others.push(id.to_string());
                     }
                 }
             }
             for k in ["children", "do"] {
                 if let Some(items) = node[k].as_array() {
-                    items.iter().for_each(|c| walk(c, actions, out));
+                    items.iter().for_each(|c| walk(c, actions, out, others));
                 }
             }
         }
-        walk(&ws.panel(STROKE).unwrap()["content"], ws.actions(), &mut clicks);
+        walk(&ws.panel(STROKE).unwrap()["content"], ws.actions(), &mut clicks, &mut others);
         assert!(clicks.len() >= 10, "the census read {} clicks: {clicks:?}", clicks.len());
-        assert!(clicks.iter().any(|(w, _)| w == "stk_swap_arrowheads"),
-                "the writes of a named action are not in the census: {clicks:?}");
+        // Beside a selection the swap is a document operation (row 802), so it
+        // is no key's write; `stroke_host::display_corpus` presses it. A second
+        // name here is a button that nothing asks yet.
+        assert_eq!(others, ["stk_swap_arrowheads"], "buttons of an action that writes no render key");
         let mut changed = 0;
         for (widget, keys) in &clicks {
             let e = stroked_engine();
@@ -12128,9 +12134,11 @@ mod tests {
     fn the_swap_arrowheads_widget_runs_through_the_door() {
         use crate::panel_behavior::test_fixture::misaligned;
         let _counters = crate::ffi_instr::test_lock::lock();
-        let e = engine_with(misaligned(&[0, 1]));
+        let e = engine_with(misaligned(&[]));
         let _ = plan_of(e, "stroke_panel_content", 228, 0);
-        // The rects have no stroke, so the panel shows the default one.
+        // Nothing is selected, so the panel shows the default stroke and the
+        // click writes it. With a selection it is one document operation
+        // (row 802), which the shared corpus of the panel asks.
         engine_of(e).model.borrow_mut().default_stroke = Some(crate::geometry::element::Stroke {
             start_arrow: crate::geometry::element::Arrowhead::SimpleArrow,
             ..crate::geometry::element::Stroke::new(crate::geometry::element::Color::BLACK, 1.0)

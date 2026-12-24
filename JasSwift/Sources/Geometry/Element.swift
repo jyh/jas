@@ -955,6 +955,17 @@ public struct Stroke: Equatable, Hashable {
                startArrowScale: startArrowScale, endArrowScale: endArrowScale,
                arrowAlign: arrowAlign, opacity: opacity)
     }
+
+    /// A copy of this stroke with its two arrowheads exchanged, each with its
+    /// scale, preserving every other field.
+    func withEndsSwapped() -> Stroke {
+        Stroke(color: color, width: width, linecap: linecap, linejoin: linejoin,
+               miterLimit: miterLimit, align: align,
+               dashPattern: dashPattern, dashOffset: dashOffset, dashAlignAnchors: dashAlignAnchors,
+               startArrow: endArrow, endArrow: startArrow,
+               startArrowScale: endArrowScale, endArrowScale: startArrowScale,
+               arrowAlign: arrowAlign, opacity: opacity)
+    }
 }
 
 /// A width control point for variable-width stroke profiles.
@@ -2854,6 +2865,27 @@ public func swapPaint(_ element: Element) -> Element {
     default:
         let painted = withStroke(withFill(element, fill: newFill), stroke: newStroke)
         return withStrokeGradient(withFillGradient(painted, fillGradient: along), strokeGradient: over)
+    }
+}
+
+/// `element` with the two arrowheads of its own stroke exchanged, each with
+/// its scale (actions.yaml `swap_arrowheads`). An element without a stroke is
+/// left as it is. A text's ranges wear no arrowheads (TSPAN.md), so they are
+/// left alone too: `mapElementStrokes` would merge them. The reference's
+/// `swap_arrowheads`, Rust's too.
+public func swapArrowheads(_ element: Element) -> Element {
+    switch element {
+    case .text(var v):
+        v.stroke = v.stroke?.withEndsSwapped()
+        return .text(v)
+    case .textPath(var v):
+        v.stroke = v.stroke?.withEndsSwapped()
+        return .textPath(v)
+    case .live(.transformed(var t)):
+        t.child = t.child.mapPaintable(swapArrowheads)
+        return .live(.transformed(t))
+    default:
+        return mapElementStrokes(element) { $0.withEndsSwapped() }
     }
 }
 

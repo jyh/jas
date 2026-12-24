@@ -872,7 +872,7 @@ pub(crate) mod display_corpus {
                     .then(|| format!("{name}: the global of {f} is {global}, the panel's own {held}"))
             }));
         }
-        for c in part("defaults", 20) {
+        for c in part("defaults", 26) {
             let name = c["name"].as_str().unwrap();
             let mut elements: Vec<Element> = c["strokes"].as_array().unwrap().iter().map(element_of).collect();
             let count = elements.len();
@@ -921,6 +921,12 @@ pub(crate) mod display_corpus {
                 p.redo();
             }
             p.select(&[]);
+            if !c["cleared"].is_null() {
+                // The edit wrote nothing for the next line, so with nothing
+                // selected the panel shows the default as it was.
+                bad.extend(differs(&p, &over(own, &c["cleared"]), &format!("{name}, then nothing")));
+                continue;
+            }
             bad.extend(differs(&p, &then, &format!("{name}, then nothing")));
             bad.extend(edited.into_iter().filter_map(|f| {
                 let global = p.global(f)?;

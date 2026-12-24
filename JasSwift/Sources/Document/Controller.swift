@@ -2691,11 +2691,19 @@ public class Controller {
     /// Exchange the fill and the stroke of every selected paintable leaf, each
     /// its own two (`swapPaint`). When nothing changes the model drops the
     /// undo step (`commitTxn`).
-    public func swapSelectionPaint() {
+    public func swapSelectionPaint() { mapSelectionLeaves(swapPaint) }
+
+    /// Exchange the two arrowheads of every selected stroke, each its own two
+    /// (`swapArrowheads`). When nothing changes the model drops the undo step
+    /// (`commitTxn`).
+    public func swapSelectionArrowheads() { mapSelectionLeaves(swapArrowheads) }
+
+    /// Pass every selected paintable leaf, as it was, through `f`.
+    private func mapSelectionLeaves(_ f: (Element) -> Element) {
         let doc = model.document
         var newDoc = doc
         for es in doc.selection {
-            newDoc = newDoc.replaceElement(es.path, with: doc.getElement(es.path).mapPaintable(swapPaint))
+            newDoc = newDoc.replaceElement(es.path, with: doc.getElement(es.path).mapPaintable(f))
         }
         model.editDocument(newDoc)
     }
