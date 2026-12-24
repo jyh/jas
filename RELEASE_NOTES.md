@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — The tool comes back when Space is let go elsewhere (web and Mac)
+
+**Affects:** the Hand tool while Space is held.
+
+**Before:** if Space was let go in another application or window, or on the Mac after a press in a text field, the Hand stayed. The next Space then lent no Hand, and letting it go brought back the tool of the first time and not the one chosen since.
+
+**Now:** the tool before the Hand comes back as soon as the canvas can no longer hear Space.
+
+**Pinned by** `SpaceHandTests.swift` and, in a browser, `row838_the_tool_comes_back_when_the_window_loses_the_keys`. The rule is in `transcripts/HAND_TOOL.md`, "Spacebar pass-through".
+
 ## 2026-12-24 — Smooth and the Paintbrush's edit keep to one piece of a path (web, Mac and Windows)
 
 **Affects:** the Smooth tool and the Paintbrush's edit of a selected path, where the path is of several pieces (two lines in one path, a square with a hole), and the Paintbrush's edit of any path from its first point.

@@ -13,7 +13,6 @@ use super::clipboard::{
     clipboard_read_and_paste, clipboard_write, download_file, open_file_dialog, selection_to_svg,
 };
 use crate::geometry::svg::document_to_svg;
-use crate::tools::tool::ToolKind;
 
 /// Check if the keyboard event originated from a text input element.
 /// When true, non-modifier keys (Backspace, Delete, letters) should
@@ -727,18 +726,12 @@ pub(crate) fn make_keydown_handler(
             // (ref c) if !cmd` arm below.
             // --- Spacebar pass-through to Hand (HAND_TOOL.md
             // §Spacebar pass-through) ---
-            // On Space-down, if Hand isn't already active, save the
-            // current tool to prior_tool_for_spacebar and switch to
-            // Hand. Suppressed when a text input has focus (handled
+            // Suppressed when a text input has focus (handled
             // earlier in this function via event_targets_input). The
-            // matching keyup is in make_keyup_handler.
+            // matching keyup is in make_keyup_handler; a window that
+            // loses the keys first is heard in `App` (its `blur`).
             Key::Character(ref c) if c == " " => {
-                (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    if st.active_tool == ToolKind::Hand { return; }
-                    if st.prior_tool_for_spacebar.is_some() { return; }
-                    st.prior_tool_for_spacebar = Some(st.active_tool);
-                    st.set_tool(ToolKind::Hand);
-                }));
+                (act.borrow_mut())(Box::new(AppState::lend_hand_to_space));
             }
             ref k @ (Key::Escape | Key::Enter) => {
                 let escape = *k == Key::Escape;
@@ -902,14 +895,7 @@ pub(crate) fn make_keyup_handler(
         match key {
             Key::Character(ref c) if c == " " => {
                 (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    // Spacebar pass-through restore: if a prior tool
-                    // was saved on Space-down, restore it on
-                    // Space-up. Per HAND_TOOL.md §Spacebar
-                    // pass-through.
-                    if let Some(prior) = st.prior_tool_for_spacebar.take() {
-                        st.set_tool(prior);
-                        return;
-                    }
+                    if st.give_back_space_tool() { return; }
                     let kind = st.active_tool;
                     if let Some(tab) = st.tab_mut()
                         && let Some(tool) = tab.tools.get_mut(&kind) {

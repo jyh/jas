@@ -1171,6 +1171,22 @@ impl AppState {
         self.active_tool = kind;
     }
 
+    /// Space is down: it lends the Hand tool until [`Self::give_back_space_tool`]
+    /// (HAND_TOOL.md §Spacebar pass-through). A key held down says itself again.
+    pub(crate) fn lend_hand_to_space(&mut self) {
+        if self.active_tool == ToolKind::Hand || self.prior_tool_for_spacebar.is_some() { return; }
+        self.prior_tool_for_spacebar = Some(self.active_tool);
+        self.set_tool(ToolKind::Hand);
+    }
+
+    /// The tool that Space lent the Hand for comes back: Space was let go, or the window
+    /// lost the keys and will not hear it let go. False when Space lent nothing.
+    pub(crate) fn give_back_space_tool(&mut self) -> bool {
+        let Some(prior) = self.prior_tool_for_spacebar.take() else { return false };
+        self.set_tool(prior);
+        true
+    }
+
     /// Toggle which fill/stroke square is on top.
     pub(crate) fn toggle_fill_on_top(&mut self) {
         self.fill_on_top = !self.fill_on_top;
@@ -3131,6 +3147,29 @@ mod align_panel_state_tests {
         assert!(st.align_key().is_none());
         assert_eq!(st.align_panel.distribute_spacing, 0.0);
         assert!(!st.align_panel.use_preview_bounds);
+    }
+
+    /// Row 838, HAND_TOOL.md "Spacebar pass-through": the Mac's `SpaceHandTests`.
+    #[test]
+    fn space_lends_the_hand_and_gives_the_tool_back_once() {
+        let mut st = AppState::new();
+        st.set_tool(ToolKind::Pen);
+        assert!(!st.give_back_space_tool(), "nothing is lent");
+        assert_eq!(st.active_tool, ToolKind::Pen);
+        st.lend_hand_to_space();
+        assert_eq!(st.active_tool, ToolKind::Hand);
+        st.lend_hand_to_space();
+        assert!(st.give_back_space_tool(), "a key held down says itself again");
+        assert_eq!(st.active_tool, ToolKind::Pen);
+        assert!(!st.give_back_space_tool(), "once");
+        st.set_tool(ToolKind::Rect);
+        st.lend_hand_to_space();
+        assert!(st.give_back_space_tool());
+        assert_eq!(st.active_tool, ToolKind::Rect, "the tool of now, not the one of then");
+        st.set_tool(ToolKind::Hand);
+        st.lend_hand_to_space();
+        assert!(!st.give_back_space_tool(), "the Hand was chosen, so it stays");
+        assert_eq!(st.active_tool, ToolKind::Hand);
     }
 
     #[test]

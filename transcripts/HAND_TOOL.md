@@ -140,7 +140,11 @@ focused widget is a text-editing widget.
   alone.
 - **Application loses focus while Space is held:** restore the
   prior tool when focus is lost. Without this, releasing Space
-  outside the application would leave the user stuck in Hand.
+  outside the application would leave the user stuck in Hand, and
+  the next Space would lend nothing and bring back the tool of
+  then. On the Mac the same holds when the keys go to another
+  window or another view of the application, which is where they
+  are heard; in the browser the page hears every key of its own.
 
 ## Document-open behavior
 
