@@ -454,7 +454,9 @@ dashes away. So:
   default without dashes leaves the panel's own lengths in the six fields, and
   a dash edit made then starts from the default's dashes. Nothing of the last
   selection stays, a blank field neither. Only an app with no default stroke
-  shows the panel's own value, in every field. (Until 2026-12-23 every field
+  shows the panel's own value, in every field. The profile and its flip are no
+  part of a stroke, so they are the panel's own always, and this list does not
+  speak of them. (Until 2026-12-23 every field
   was to show the panel's own value, and no app did that. The two part after a
   reset, in a new document and in another tab, where the panel showed one
   stroke and the next line had another.) An edit gives an element without a stroke one, built on the first
