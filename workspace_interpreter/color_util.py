@@ -191,13 +191,3 @@ def rgb_to_cmyk(r: int, g: int, b: int) -> tuple[int, int, int, int]:
         whole((y1 - k1) / (1 - k1) * 100),
         whole(k1 * 100),
     )
-
-
-def cmyk_to_rgb(c: float, m: float, y: float, k: float) -> tuple[int, int, int]:
-    """Convert CMYK (0-100 each) to RGB (0-255)."""
-    c1, m1, y1, k1 = c / 100.0, m / 100.0, y / 100.0, k / 100.0
-    return (
-        whole(255 * (1 - c1) * (1 - k1)),
-        whole(255 * (1 - m1) * (1 - k1)),
-        whole(255 * (1 - y1) * (1 - k1)),
-    )
