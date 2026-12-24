@@ -1016,6 +1016,10 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             td_attr = (f' text-decoration="{_escape_xml(elem_tp.text_decoration)}"'
                        if elem_tp.text_decoration not in ("none", "") else "")
             extra = _text_extra_attrs(elem_tp)
+            anchor_attr = (
+                f' text-anchor="{_escape_xml(elem_tp.text_anchor)}"'
+                if elem_tp.text_anchor else ""
+            )
             # Pre-Tspan-compatible emission: a single no-override tspan
             # round-trips as a flat <textPath>content</textPath> (no
             # <tspan> wrapper). Multi-tspan or any override carries
@@ -1033,7 +1037,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                     f'{_fill_attrs(elem_tp.fill)}{_stroke_attrs(elem_tp.stroke)}'
                     f' font-family="{_escape_xml(_family_to_css(elem_tp.font_family))}"'
                     f' font-size="{_fmt(_px(elem_tp.font_size))}"'
-                    f'{fw_attr}{fst_attr}{td_attr}{extra}'
+                    f'{fw_attr}{fst_attr}{td_attr}{extra}{anchor_attr}'
                     f'{_opacity_attr(elem_tp.opacity)}{_transform_attr(elem_tp.transform)}'
                     f'{_id_lock_attrs(elem_tp.id, elem_tp.locked)}>'
                     f'<textPath path="{_path_data(elem_tp.d)}"{offset_attr}{tp_space}>'
@@ -4453,6 +4457,11 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     pts = flatten_path_commands(d)
                     total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
                     start_offset = (along / total) if total > 0.0 else 0.0
+                child_ta = _trim_svg_ws(child.get("text-anchor") or "").lower()
+                if child_ta in ("start", "middle", "end"):
+                    tp_anchor = "" if child_ta == "start" else child_ta
+                else:
+                    tp_anchor = _text_anchor_from_attr(node.get("text-anchor"))
                 tp = TextPath(
                     d=d, content=tp_content, start_offset=start_offset,
                     font_family=ff, font_size=fs,
@@ -4461,6 +4470,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                     line_height=lh, letter_spacing=ls, xml_lang=lang,
                     aa_mode=aa, rotate=rotate, horizontal_scale=hs,
                     vertical_scale=vs, kerning=kern,
+                    text_anchor=tp_anchor,
                     fill=fill, stroke=stroke, opacity=opacity, transform=transform,
                     name=name, id=eid, locked=locked)
                 if tp_tspans:

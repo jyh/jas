@@ -2204,6 +2204,11 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let kern_attr = if !e.kerning.is_empty() {
                 format!(" jas:kerning-mode=\"{}\"", escape_xml(&e.kerning))
             } else { String::new() };
+            let kern_attr = if e.text_anchor.is_empty() {
+                kern_attr
+            } else {
+                format!(" text-anchor=\"{}\"{}", escape_xml(&e.text_anchor), kern_attr)
+            };
             let parent_translucent = has_fill_opacity(&e.fill);
             let is_flat = e.tspans.len() == 1 && e.tspans[0].has_no_overrides();
             let (space_attr, body) = if is_flat {
@@ -6506,6 +6511,14 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                             .map(|(idx, mut t)| { t.id = idx as u32; t })
                             .collect()
                     };
+                    let tp_anchor = {
+                        let c_ta = trim_svg_ws(get_s(child, "text-anchor", "")).to_ascii_lowercase();
+                        match c_ta.as_str() {
+                            "start" => String::new(),
+                            "middle" | "end" => c_ta,
+                            _ => text_anchor_from_attr(get_s(node, "text-anchor", "")),
+                        }
+                    };
                     return Some(Element::TextPath(TextPathElem {
                         d,
                         tspans,
@@ -6526,6 +6539,7 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                         horizontal_scale: h_scale.clone(),
                         vertical_scale: v_scale.clone(),
                         kerning: kerning.clone(),
+                        text_anchor: tp_anchor,
                         fill: parse_text_fill(node),
                         stroke: tp_stroke,
                         common,
@@ -16586,6 +16600,37 @@ mod clip_path_and_mask_save_tests {
         let cases = data["cases"].as_array().expect("cases array");
         assert!(cases.len() >= 360);
         each_twin(cases);
+    }
+
+    /// Row 770: `text-anchor` on `<textPath>` (middle/end, by length and percent).
+    #[test]
+    fn textpath_text_anchor_codec_and_roundtrip() {
+        use crate::geometry::test_json::{document_to_test_json, test_json_to_document};
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
+        let pair = data["cases"].as_array().unwrap().iter()
+            .find(|c| c["name"].as_str() == Some("textpath_text_anchor_middle_and_end_percent_and_length"))
+            .expect("row 770 pair");
+        let got = document_to_test_json(&svg_to_document(pair["svg"].as_str().unwrap()));
+        let want = document_to_test_json(&svg_to_document(pair["twin"].as_str().unwrap()));
+        assert_eq!(got, want);
+        assert_eq!(got.matches(r#""text_anchor":"middle""#).count(), 2, "{got}");
+        assert_eq!(got.matches(r#""text_anchor":"end""#).count(), 3, "{got}");
+        assert_eq!(document_to_test_json(&test_json_to_document(&got)), got);
+
+        for anchor in ["middle", "end"] {
+            let src = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14" text-anchor="{anchor}"><textPath path="M10 50L190 50" startOffset="50%">HILHIL</textPath></text></svg>"#
+            );
+            let out = document_to_svg(&svg_to_document(&src));
+            assert!(out.contains(&format!(r#"text-anchor="{anchor}""#)), "{out}");
+            assert_eq!(document_to_svg(&svg_to_document(&out)), out);
+        }
+        let plain = svg_to_document(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14" text-anchor="start"><textPath path="M10 50L190 50" startOffset="50%">HILHIL</textPath></text></svg>"#
+        );
+        assert!(!document_to_svg(&plain).contains("text-anchor"));
+        assert!(!document_to_test_json(&plain).contains("text_anchor"));
     }
 
     /// Row 768: shared URL fragment decoding edge cases + unread-parts traversal.

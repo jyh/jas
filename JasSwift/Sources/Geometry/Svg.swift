@@ -1862,7 +1862,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             letterSpacing: v.letterSpacing, xmlLang: v.xmlLang,
             aaMode: v.aaMode, rotate: v.rotate,
             horizontalScale: v.horizontalScale, verticalScale: v.verticalScale,
-            kerning: v.kerning)
+            kerning: v.kerning, textAnchor: v.textAnchor)
         let isFlat = v.tspans.count == 1 && v.tspans[0].hasNoOverrides
         let tpBody: String
         let tpSpaceAttr: String
@@ -4544,6 +4544,15 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     let along = toPt(absoluteLengthPx(offsetStr) ?? 0), all = pathLength(d)
                     startOffset = all > 0 ? along / all : 0
                 }
+                let childTa = trimSvgWs(tpElem.attribute(forName: "text-anchor")?.stringValue ?? "").lowercased()
+                let tpAnchor: String
+                if childTa == "start" {
+                    tpAnchor = ""
+                } else if childTa == "middle" || childTa == "end" {
+                    tpAnchor = childTa
+                } else {
+                    tpAnchor = textAnchorFromAttr(elem.attribute(forName: "text-anchor")?.stringValue ?? "")
+                }
                 // Prefer <tspan> children inside the <textPath>; fall
                 // back to flat string content when none are present.
                 let tpTspanChildren = collectTspanChildren(tpElem, parentStroke: textStroke)
@@ -4556,6 +4565,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                         baselineShift: bs, lineHeight: lh, letterSpacing: ls,
                         xmlLang: lang, aaMode: aa, rotate: rotate,
                         horizontalScale: hScale, verticalScale: vScale, kerning: kern,
+                        textAnchor: tpAnchor,
                         fill: textFill, stroke: textStroke, opacity: opacity, transform: transform,
                         name: name, id: id))
                 }
@@ -4568,6 +4578,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     baselineShift: bs, lineHeight: lh, letterSpacing: ls,
                     xmlLang: lang, aaMode: aa, rotate: rotate,
                     horizontalScale: hScale, verticalScale: vScale, kerning: kern,
+                    textAnchor: tpAnchor,
                     fill: textFill, stroke: textStroke, opacity: opacity, transform: transform,
                     name: name, id: id))
             }

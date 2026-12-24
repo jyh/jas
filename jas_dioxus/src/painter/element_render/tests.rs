@@ -2936,6 +2936,7 @@ fn text_path(d: Vec<PathCommand>, tspans: Vec<crate::geometry::tspan::Tspan>) ->
         horizontal_scale: String::new(),
         vertical_scale: String::new(),
         kerning: String::new(),
+        text_anchor: String::new(),
         fill: fill(Color::BLACK),
         stroke: None,
         common: common(),
@@ -4656,6 +4657,7 @@ fn the_box_for_brushes_text_and_compounds() {
         baseline_shift: String::new(), line_height: String::new(), letter_spacing: String::new(),
         xml_lang: String::new(), aa_mode: String::new(), rotate: String::new(),
         horizontal_scale: String::new(), vertical_scale: String::new(), kerning: String::new(),
+        text_anchor: String::new(),
         fill: fill(Color::BLACK), stroke: None, common: common(),
     });
     let tpb = painted_box(&tp).expect("text on a path painted_box must be known");

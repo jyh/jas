@@ -676,7 +676,7 @@ macro_rules! text_settings {
             &$($m)? $t.text_transform, &$($m)? $t.font_variant, &$($m)? $t.baseline_shift,
             &$($m)? $t.line_height, &$($m)? $t.letter_spacing, &$($m)? $t.xml_lang,
             &$($m)? $t.aa_mode, &$($m)? $t.rotate, &$($m)? $t.horizontal_scale,
-            &$($m)? $t.vertical_scale, &$($m)? $t.kerning,
+            &$($m)? $t.vertical_scale, &$($m)? $t.kerning, &$($m)? $t.text_anchor,
         ]
     };
 }
@@ -686,15 +686,12 @@ macro_rules! text_settings {
 /// did before, an older reader ignores the trailing slot, and a session saved
 /// before it opens as it did. Session restore is binary in both apps, so before
 /// this slot a reload took a text's tracking, kerning, caps and glyph scales
-/// away. A text on a path has all but the last, for it has no `text-anchor`.
-/// Mirrors the reference's `_TEXT_SETTINGS` and JasSwift's `textSettingsSlot`.
+/// away. Both `Text` and `TextPath` carry all twelve settings (`text_anchor`
+/// is the twelfth). Mirrors the reference's `_TEXT_SETTINGS` and JasSwift's
+/// `textSettingsSlot`.
 fn text_settings_slot(elem: &Element) -> Option<Value> {
     let words = match elem {
-        Element::Text(t) => {
-            let mut words = text_settings!(t);
-            words.push(&t.text_anchor);
-            words
-        }
+        Element::Text(t) => text_settings!(t),
         Element::TextPath(t) => text_settings!(t),
         _ => return None,
     };
@@ -707,11 +704,7 @@ fn text_settings_slot(elem: &Element) -> Option<Value> {
 fn with_text_settings(elem: &mut Element, slot: Option<&Value>) {
     let Some(Value::Array(said)) = slot else { return };
     let words = match elem {
-        Element::Text(t) => {
-            let mut words = text_settings!(t, mut);
-            words.push(&mut t.text_anchor);
-            words
-        }
+        Element::Text(t) => text_settings!(t, mut),
         Element::TextPath(t) => text_settings!(t, mut),
         _ => return,
     };
@@ -2459,7 +2452,7 @@ mod tests {
                 font_variant: s("small-caps"), baseline_shift: s("super"),
                 line_height: s("14.4pt"), letter_spacing: s("0.2em"), xml_lang: s("fr"),
                 aa_mode: s("Sharp"), rotate: s("15"), horizontal_scale: s("150"),
-                vertical_scale: s("80"), kerning: s("0.025em"), fill, stroke,
+                vertical_scale: s("80"), kerning: s("0.025em"), text_anchor: s("middle"), fill, stroke,
                 common: common.clone(),
             }),
             Element::Live(LiveVariant::CompoundShape(CompoundShape {

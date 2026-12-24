@@ -5,9 +5,8 @@
 //! rendering and hit-testing (mouse → cursor index).
 
 use crate::algorithms::text_layout::{cluster_end_indices, letter_widths};
-use crate::geometry::element::PathCommand;
+use crate::geometry::element::{flatten_path_commands, PathCommand, TextPathElem};
 use crate::geometry::measure::arc_lengths;
-use crate::geometry::element::flatten_path_commands;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PathGlyph {
@@ -61,12 +60,34 @@ pub fn layout_path_letters(d: &[PathCommand], start_offset: f64, font_size: f64,
 
 /// Like [`layout_path_letters`], carrying `content`'s extended grapheme cluster
 /// boundaries so [`PathTextLayout::hit_test`] never lands inside a cluster.
+/// `start_offset` is unclamped so anchored layouts may begin before the path.
 pub fn layout_path_letters_for_text(
     d: &[PathCommand],
     content: &str,
     start_offset: f64,
     font_size: f64,
     widths: &[f64],
+) -> PathTextLayout {
+    layout_at(d, content, font_size, widths, |total| start_offset * total)
+}
+
+/// Lay out `tp`'s letters from the exact starting arc length the painter uses
+/// (`tp.start_arc(total, advance)`), carrying `content`'s grapheme boundaries.
+pub fn layout_path_element(
+    tp: &TextPathElem,
+    content: &str,
+    widths: &[f64],
+) -> PathTextLayout {
+    let advance: f64 = widths.iter().sum();
+    layout_at(&tp.d, content, tp.font_size, widths, |total| tp.start_arc(total, advance))
+}
+
+fn layout_at(
+    d: &[PathCommand],
+    content: &str,
+    font_size: f64,
+    widths: &[f64],
+    start_arc_for_total: impl FnOnce(f64) -> f64,
 ) -> PathTextLayout {
     let pts = flatten_path_commands(d);
     let lengths = arc_lengths(&pts);
@@ -80,14 +101,14 @@ pub fn layout_path_letters_for_text(
         return PathTextLayout { glyphs, total_length: total, font_size, char_count: n, start: None, cluster_ends };
     }
 
-    let start_arc = start_offset.clamp(0.0, 1.0) * total;
-    let start = Some(sample_at_arc(&pts, &lengths, start_arc));
+    let start_arc = start_arc_for_total(total);
+    let start = Some(sample_at_arc(&pts, &lengths, start_arc.clamp(0.0, total)));
     let mut cur_arc = start_arc;
 
     for (i, &cw) in widths.iter().enumerate() {
         let center_arc = cur_arc + cw / 2.0;
-        let overflow = center_arc > total;
-        let (cx, cy, angle) = sample_at_arc(&pts, &lengths, center_arc.min(total));
+        let overflow = center_arc < 0.0 || center_arc > total;
+        let (cx, cy, angle) = sample_at_arc(&pts, &lengths, center_arc.clamp(0.0, total));
         glyphs.push(PathGlyph {
             idx: i,
             offset: cur_arc,
@@ -168,14 +189,19 @@ impl PathTextLayout {
             return 0;
         }
         let n = self.glyphs.len();
+        let has_visible = self.glyphs.iter().any(|g| !g.overflow);
         let mut best_idx = 0usize;
         let mut best_dist = f64::INFINITY;
         let mut consider = |cs: usize, ce: usize| {
             if cs >= n || ce <= cs {
                 return;
             }
+            let hi = ce.min(n);
+            if has_visible && self.glyphs[cs..hi].iter().all(|g| g.overflow) {
+                return;
+            }
             let g_first = &self.glyphs[cs];
-            let g_last = &self.glyphs[ce.min(n) - 1];
+            let g_last = &self.glyphs[hi - 1];
             let half_b = g_first.width / 2.0;
             let bx = g_first.cx - g_first.angle.cos() * half_b;
             let by = g_first.cy - g_first.angle.sin() * half_b;

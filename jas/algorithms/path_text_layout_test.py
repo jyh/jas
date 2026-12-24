@@ -101,3 +101,17 @@ def test_path_hit_test_never_lands_inside_grapheme_cluster():
             x += 0.5
         assert lay.hit_test(3.0, 0.0) == 0, text
         assert lay.hit_test(9.0, 0.0) == first_end, text
+
+
+def test_negative_start_offset_not_clamped_and_clips_leading_glyphs():
+    """Row 770 v2: negative start_offset begins before the path without 0..1 clamping."""
+    from geometry.element import TextPath
+
+    tp = TextPath(d=straight(), content="abcd", start_offset=0.0, text_anchor="middle")
+    assert approx(tp.start_arc(100.0, 40.0), -20.0)
+    lay = layout_path_text(straight(), "abcd", -0.2, 16.0, fixed(10.0))
+    assert [g.overflow for g in lay.glyphs] == [True, True, False, False]
+    assert approx(lay.glyphs[2].cx, 5.0)
+    assert approx(lay.glyphs[3].cx, 15.0)
+    assert lay.hit_test(1.0, 0.0) == 2
+    assert lay.hit_test(9.0, 0.0) == 3

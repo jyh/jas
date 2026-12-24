@@ -536,6 +536,7 @@ class BinaryTextSettingsTest(absltest.TestCase):
         from geometry.binary import _pack_element
         self.assertEqual([len(_pack_element(e)) for e in self._texts()], [25, 23])
         self.assertEqual([len(_pack_element(e)) for e in self._texts(kerning="0.1em")], [26, 24])
+        self.assertEqual([len(_pack_element(e)) for e in self._texts(text_anchor="middle")], [26, 24])
 
     def test_a_session_saved_before_the_slot_opens_as_it_did(self):
         # What the last release wrote: the same array without its last slot.

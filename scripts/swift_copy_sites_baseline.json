@@ -137,6 +137,7 @@
         "opacity",
         "rotate",
         "stroke",
+        "textAnchor",
         "textDecoration",
         "textTransform",
         "transform",

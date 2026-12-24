@@ -147,7 +147,7 @@ private func populated() -> [(String, Element)] {
                             letterSpacing: "2", xmlLang: "fr",
                             aaMode: "crisp", rotate: "5",
                             horizontalScale: "120", verticalScale: "80",
-                            kerning: "3",
+                            kerning: "3", textAnchor: "end",
                             fill: richFill, stroke: richStroke,
                             opacity: 0.42, transform: Transform.translate(7, 11),
                             locked: true, visibility: .outline, blendMode: .multiply,

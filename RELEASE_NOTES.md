@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — SVG `<textPath>` `text-anchor` (`middle` and `end`, every app)
+
+**Affects:** Saved SVG drawings using `text-anchor="middle"` or `text-anchor="end"` on `<text>` (or `<textPath>`, `<g>`, or `<style>`) with a `<textPath>` child.
+
+**What changed.** Previously, `TextPath` ignored `text-anchor` on import, omitted it on save, and always started drawing at `startOffset` rather than shifting left by half (`middle`) or all (`end`) of the text's measured advance along the path. All three ports now store `text_anchor` on `TextPath` (`""` = `start`, `"middle"`, `"end"`), preserve it across SVG, canonical JSON, and session binary wire round-trips (omitting it when unset), and shift rendered `<textPath>` runs along the path by `-advance / 2` (`middle`) or `-advance` (`end`), matching Chrome 159.
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`textpath_text_anchor_middle_and_end_percent_and_length`), `test_fixtures/expected/binary_wire.json` (`text_path_text_anchor`), and codec/layout/canvas tests (`test_textpath_text_anchor_codec_and_roundtrip`, `textpath_text_anchor_codec_and_roundtrip`, `along_path_shifts_by_text_anchor_middle_and_end`, `textPathTextAnchorCodecAndRoundtrip`, `textPathTextAnchorCanvasShiftsInkLeft`) across Python, Rust, and Swift.
+
 ## 2026-12-23 — A reopened session keeps a text's tracking, kerning, caps and scales (every app)
 
 **Affects:** Any text, or text on a path, that was open when the web page was loaded again or the Mac app was quit and started again. SVG files were never affected.

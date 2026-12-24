@@ -128,7 +128,42 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 359)
+    _each_twin(SPELLINGS_PATH, 360)
+
+
+def test_textpath_text_anchor_codec_and_roundtrip():
+    """Row 770: text-anchor on <textPath> (middle/end, by length and percent)."""
+    from geometry.svg import document_to_svg, svg_to_document
+    from geometry.test_json import document_to_test_json, test_json_to_document
+
+    with open(SPELLINGS_PATH, encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    pair = next(c for c in cases if c["name"] == "textpath_text_anchor_middle_and_end_percent_and_length")
+    got = document_to_test_json(svg_to_document(pair["svg"]))
+    want = document_to_test_json(svg_to_document(pair["twin"]))
+    assert got == want
+    assert got.count('"text_anchor":"middle"') == 2, got
+    assert got.count('"text_anchor":"end"') == 3, got
+    assert document_to_test_json(test_json_to_document(got)) == got
+
+    for anchor in ("middle", "end"):
+        src = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+            f'<text font-size="14" text-anchor="{anchor}">'
+            f'<textPath path="M10 50L190 50" startOffset="50%">HILHIL</textPath></text></svg>'
+        )
+        out = document_to_svg(svg_to_document(src))
+        assert f'text-anchor="{anchor}"' in out, out
+        assert document_to_svg(svg_to_document(out)) == out
+
+    plain_src = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<text font-size="14" text-anchor="start">'
+        '<textPath path="M10 50L190 50" startOffset="50%">HILHIL</textPath></text></svg>'
+    )
+    plain_doc = svg_to_document(plain_src)
+    assert "text-anchor" not in document_to_svg(plain_doc)
+    assert "text_anchor" not in document_to_test_json(plain_doc)
 
 
 def test_link_fragment_id_edge_cases():

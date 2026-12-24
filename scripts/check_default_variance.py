@@ -137,7 +137,7 @@ WHAT THIS GATE CANNOT SEE -- stated on the GREEN path as well as the red
 ------------------------------------------------------------------------
   * It counts fields PRESENT IN FIXTURE JSON. A field the canonical writer
     never emits is invisible here no matter how badly it is dropped.
-  * THE VOCABULARY IS 17 FIELD NAMES, AND 77 ELEMENT-STRUCT SLOTS SIT OUTSIDE
+  * THE VOCABULARY IS 17 FIELD NAMES, AND 78 ELEMENT-STRUCT SLOTS SIT OUTSIDE
     IT. A field enters only by being on `CommonProps` or by being
     `Option`-typed. `PathElem::fill_rule`, `GroupElem::isolated_blending` and
     `knockout_group`, `width_points`, and the whole 22-field TextElem
@@ -225,7 +225,7 @@ MIN_DERIVED_DEFAULTS = 17
 # It is pinned because MIN_DERIVED_DEFAULTS only notices the vocabulary
 # SHRINKING, and adding a plain-typed field to an Elem struct moves neither
 # number -- so without this the third way to add a field arrives in silence.
-# 77 today over 15 payload structs; see the self-test for what lives in there.
+# 78 today over 15 payload structs; see the self-test for what lives in there.
 # 73 -> 74 on 2026-09-26: `TextElem::text_anchor` (point-text `text-anchor`), a
 # plain String with a serde default, joins the typography block for the same
 # reason `kerning` sits there. Its unset value is "" and the canonical JSON
@@ -237,7 +237,13 @@ MIN_DERIVED_DEFAULTS = 17
 # both `scale_strokes` values are meaningful. Their arms are the codec
 # round-trips (`binary.rs`, `test_json.rs`) and the display-list arms in
 # `painter/element_render/tests.rs`, not this gate.
-UNWATCHED_ELEMENT_FIELDS = 77
+# 77 -> 78 on 2026-12-23: `TextPathElem::text_anchor` (row 770, SVG
+# `text-anchor` on `<textPath>`), a plain String with serde default matching
+# `TextElem::text_anchor`. Its unset value is "" and canonical JSON omits it;
+# its arms live in `svg.rs::textpath_text_anchor_codec_and_roundtrip`,
+# `text_runs.rs::along_path_shifts_by_text_anchor_middle_and_end`, and
+# `spellings.json`.
+UNWATCHED_ELEMENT_FIELDS = 78
 
 
 class SourceParseError(RuntimeError):
@@ -905,7 +911,7 @@ def scope_note():
         "that differs per port, and to a value that is non-default but "
         "semantically inert (scale(1,1) scores as a carrier). Blind to REPLICAS: "
         "a floor of N is satisfied by N identical copies of one document, "
-        "proven on this corpus. 77 plain-typed element fields have no derivable "
+        "proven on this corpus. 78 plain-typed element fields have no derivable "
         "default and are outside the vocabulary; square boxes, rx==ry and "
         "colour space are out of reach by construction. See the ledger's "
         "`out_of_reach` -- all of it, not just the first line.")

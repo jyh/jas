@@ -1125,7 +1125,7 @@ private func gradientSlots(_ elem: Element) -> [MsgValue] {
 }
 
 /// The settings of a text that its base slots never held, in the order of the
-/// struct; a text on a path has all but the last, for it has no `text-anchor`.
+/// struct; both `Text` and `TextPath` carry all twelve (`textAnchor` is last).
 /// They ride one array AFTER the gradient pair, and only when one of them says
 /// something: a text without them packs exactly the slots it did before, an
 /// older reader ignores the trailing slot, and a session saved before it opens
@@ -1138,7 +1138,7 @@ private let textSettings: [WritableKeyPath<Text, String>] = [
 ]
 private let textPathSettings: [WritableKeyPath<TextPath, String>] = [
     \.textTransform, \.fontVariant, \.baselineShift, \.lineHeight, \.letterSpacing, \.xmlLang,
-    \.aaMode, \.rotate, \.horizontalScale, \.verticalScale, \.kerning,
+    \.aaMode, \.rotate, \.horizontalScale, \.verticalScale, \.kerning, \.textAnchor,
 ]
 
 private func textSettingsSlot(_ elem: Element) -> MsgValue? {

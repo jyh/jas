@@ -2514,7 +2514,6 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         let total = zip(points, points.dropFirst()).reduce(0.0) { $0 + hypot($1.1.0 - $1.0.0, $1.1.1 - $1.0.1) }
         guard total > 0 else { break }
         let spacing = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: v.fontSize)
-        var at = v.startOffset * total
         ctx.saveGState()
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
         let ranges = v.tspans.map { applyTextTransform($0.textTransform ?? v.textTransform, $0.fontVariant ?? v.fontVariant, $0.content) }
@@ -2561,6 +2560,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
                 }
             }
         }
+        let totalAdvance = zip(letterW, letterSp).reduce(0.0) { $0 + $1.0 + $1.1 }
+        var at = v.startArc(total: total, advance: totalAdvance)
         let anyPathTspanFill = v.tspans.contains { if case .paint = $0.fill { return true }; return false }
         var li = 0
         letters: while li < wholePath.count {

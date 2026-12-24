@@ -758,6 +758,8 @@ def _element_json(elem: Element) -> str:
         o.num("start_offset", elem.start_offset)
         o.raw("stroke", _stroke_json(elem.stroke))
         o.null("style_name")
+        if elem.text_anchor:
+            o.str("text_anchor", elem.text_anchor)
         o.raw("text_decoration", _text_decoration_array_json(elem.text_decoration))
         o.null("text_rendering")
         o.empty_as_null("text_transform", elem.text_transform)
@@ -1564,6 +1566,7 @@ def _parse_element_base(d: dict) -> Element:
                         horizontal_scale=d.get("horizontal_scale") or "",
                         vertical_scale=d.get("vertical_scale") or "",
                         kerning=d.get("jas_kerning_mode") or "",
+                        text_anchor=d.get("text_anchor") or "",
                         fill=_parse_fill(d["fill"]),
                         stroke=_parse_stroke(d["stroke"]),
                         **tspans_kw, **common)
