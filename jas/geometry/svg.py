@@ -9543,7 +9543,6 @@ def _parse_css_property_rule_body(prelude: str, body: str) -> tuple[str, str, bo
     syntax: str | None = None
     inherits: bool | None = None
     initial_value: str | None = None
-    initial_invalid = False
     for item in _split_css_declarations(body):
         colon = item.find(":")
         if colon < 0:
@@ -9556,7 +9555,7 @@ def _parse_css_property_rule_body(prelude: str, body: str) -> tuple[str, str, bo
         if dname == "syntax":
             if dval and dval[0] in ("'", '"'):
                 ps = _css_parse_string_at(dval, 0)
-                if ps is not None and ps[1] == len(dval):
+                if ps is not None and ps[1] == len(dval) and _css_is_valid_property_syntax(_trim_svg_ws(ps[0])):
                     syntax = _trim_svg_ws(ps[0])
         elif dname == "inherits":
             dl = _ascii_lower(dval)
@@ -9565,15 +9564,13 @@ def _parse_css_property_rule_body(prelude: str, body: str) -> tuple[str, str, bo
             elif dl == "false":
                 inherits = False
         elif dname == "initial-value":
-            if _css_custom_prop_value_valid(dval) and not _css_has_var(dval):
+            # A value that breaks the grammar is no declaration, so an earlier one stands;
+            # a good one that holds a `var()` stands and undoes the rule.
+            if _css_custom_prop_value_valid(dval) and (not _css_has_var(dval) or _css_validate_var_syntax(dval)):
                 initial_value = dval
-                initial_invalid = False
-            else:
-                initial_value = None
-                initial_invalid = True
-    if syntax is None or not _css_is_valid_property_syntax(syntax) or inherits is None or initial_invalid:
+    if syntax is None or inherits is None:
         return None
-    if initial_value is not None and _css_wide_keyword(initial_value) is not None:
+    if initial_value is not None and (_css_has_var(initial_value) or _css_wide_keyword(initial_value) is not None):
         return None
     if syntax != "*":
         if initial_value is None or not _css_property_value_matches_syntax(initial_value, syntax, initial=True):
@@ -11730,6 +11727,59 @@ def _css_push_custom_env(parent_custom, own_resolved: dict[str, str | None] | No
     return (parent_custom, own_resolved, p_depth + 1)
 
 
+class _CssDeclared:
+    """One property's declarations on one element, strongest first, and what
+    `revert-layer` has put out of them. A key is `(tier, layer, ...)`: tier 4 an
+    important style, 3 an important rule, 2 a style, 1 a rule."""
+
+    __slots__ = ("cands", "at", "max_layer_rank", "tiers_out", "layers_from")
+
+    def __init__(self, cands: list[tuple], max_layer_rank: int) -> None:
+        self.cands = sorted(cands, key=lambda item: item[0], reverse=True)
+        self.at = 0
+        self.max_layer_rank = max_layer_rank
+        self.tiers_out: set[int] = set()
+        self.layers_from = max_layer_rank + 1
+
+    def standing(self) -> tuple | None:
+        """The strongest declaration that is still in, or `None`."""
+        while self.at < len(self.cands):
+            tier, layer = self.cands[self.at][0][:2]
+            if tier not in self.tiers_out and (tier != 1 or layer < self.layers_from):
+                return self.cands[self.at]
+            self.at += 1
+        return None
+
+    def roll_back(self) -> None:
+        """Put out the layer of the standing one, its important and its plain
+        declarations: a style is a layer of its own, above every rule."""
+        tier, layer = self.cands[self.at][0][:2]
+        self.at += 1
+        if tier != 1:
+            self.tiers_out.update((tier, 2))
+        if tier == 3:
+            layer = self.max_layer_rank - layer
+        if tier in (1, 3):
+            self.layers_from = min(self.layers_from, layer)
+
+
+def _css_pick_declared(prop: str, cands: list[tuple], max_layer_rank: int, get_custom, parent_geom: dict[str, str]) -> tuple | None:
+    """The declaration of a property that wins, `revert-layer` followed down the
+    cascade, as `(key, name, value)`; `None` when every one is rolled back."""
+    declared = _CssDeclared(cands, max_layer_rank)
+    while (top := declared.standing()) is not None:
+        key, value, is_var = top
+        if is_var:
+            value = _css_substitute_vars(value, get_custom)
+            if value is None or _css_wide_keyword(value) != "revert-layer":
+                res = _css_validate_std_prop(prop, value, parent_geom) if value is not None else None
+                return (key, *(res if res is not None else (prop, _css_iacvt_value(prop))))
+        elif value != "revert-layer":
+            return (key, prop, value)
+        declared.roll_back()
+    return None
+
+
 def _css_eval_custom_props(
     names: list[str],
     raw_vals: list[str],
@@ -11737,9 +11787,12 @@ def _css_eval_custom_props(
     prop_defs: dict[str, tuple[str, bool, str | None]],
     prop_initials: dict[str, str],
     non_inheriting: frozenset[str],
-    rl_rolled_back: set[str] | None = None,
+    declared: list[_CssDeclared] | None = None,
 ) -> dict[str, str | None]:
-    """Compute an element's own custom properties iteratively via demand-driven Tarjan SCC."""
+    """Compute an element's own custom properties iteratively via demand-driven Tarjan SCC.
+    With `declared` (one for each name), a property that comes out as `revert-layer` takes its
+    next declaration down the cascade and is asked again, before any other that names it."""
+    raw_vals = list(raw_vals)
     v_count = len(names)
     idx_of = {nm: idx for idx, nm in enumerate(names)}
     wide_kws: list[str | None] = [_css_wide_keyword(rv) for rv in raw_vals]
@@ -11753,47 +11806,39 @@ def _css_eval_custom_props(
             return own_resolved[k]
         return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
 
-    def eval_acyclic_node(u: int) -> None:
+    def eval_acyclic_node(u: int) -> bool:
+        """Settle one property; `False` when it rolled back and has another declaration to ask."""
         cname = names[u]
         raw_v = raw_vals[u]
         wk = wide_kws[u]
         pdef = prop_defs.get(cname)
         out_v: str | None
+        sub = _css_substitute_vars(raw_v, lookup_dep) if has_subst[u] else None
+        if has_subst[u] and sub is not None:
+            wk = _css_wide_keyword(sub)
+            raw_v = sub
+        if wk == "revert-layer" and declared is not None:
+            declared[u].roll_back()
+            below = declared[u].standing()
+            if below is not None:
+                raw_vals[u] = below[1]
+                wide_kws[u] = _css_wide_keyword(below[1])
+                has_subst[u] = wide_kws[u] is None and _css_has_var(below[1])
+                return False
         if wk == "initial":
             out_v = pdef[2] if pdef is not None else None
         elif wk == "inherit":
             out_v = _css_env_get_computed(parent_custom, cname, non_inheriting, prop_initials)
         elif wk in ("unset", "revert", "revert-layer"):
             out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
-        elif has_subst[u]:
-            sub = _css_substitute_vars(raw_v, lookup_dep)
-            if sub is None:
-                if pdef is not None and pdef[0] != "*":
-                    out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
-                else:
-                    out_v = None
-            else:
-                swk = _css_wide_keyword(sub)
-                if swk == "initial":
-                    out_v = pdef[2] if pdef is not None else None
-                elif swk == "inherit":
-                    out_v = _css_env_get_computed(parent_custom, cname, non_inheriting, prop_initials)
-                elif swk in ("unset", "revert"):
-                    out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
-                elif swk == "revert-layer":
-                    if rl_rolled_back is not None:
-                        rl_rolled_back.add(cname)
-                    out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
-                elif pdef is not None and not _css_property_value_matches_syntax(sub, pdef[0]):
-                    out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
-                else:
-                    out_v = sub
+        elif has_subst[u] and sub is None and (pdef is None or pdef[0] == "*"):
+            out_v = None
+        elif (has_subst[u] and sub is None) or (pdef is not None and not _css_property_value_matches_syntax(raw_v, pdef[0])):
+            out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
         else:
-            if pdef is not None and not _css_property_value_matches_syntax(raw_v, pdef[0]):
-                out_v = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
-            else:
-                out_v = raw_v
+            out_v = raw_v
         own_resolved[cname] = out_v
+        return True
 
     index_arr = [-1] * v_count
     lowlink = [0] * v_count
@@ -11891,93 +11936,12 @@ def _css_eval_custom_props(
                                 own_resolved[cname] = _css_env_inherited_or_initial(parent_custom, cname, non_inheriting, prop_initials)
                             else:
                                 own_resolved[cname] = None
-                    else:
-                        eval_acyclic_node(u)
+                    elif not eval_acyclic_node(u):
+                        lowlink[u] = index_arr[u]
+                        t_stack.append(u)
+                        on_stack[u] = True
+                        call_st.append([u, [(0, len(raw_vals[u]), 0)] if has_subst[u] else [], None])
     return own_resolved
-
-
-def _css_eval_custom_with_rl(
-    custom_cands: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]],
-    max_layer_rank: int,
-    parent_custom,
-    prop_defs: dict[str, tuple[str, bool, str | None]],
-    prop_initials: dict[str, str],
-    non_inheriting: frozenset[str],
-) -> dict[str, str | None]:
-    """Resolve an element's custom properties with full `revert-layer` rollback
-    (including when `revert-layer` comes out of a `var(...)` substitution)."""
-    # Per-prop state: [sorted_cands, next_idx, skip_t4, skip_t3, skip_t2, max_t1]
-    states: dict[str, list] = {}
-    for prop, cands in custom_cands.items():
-        sc = sorted(cands, key=lambda item: item[0], reverse=True)
-        states[prop] = [sc, 0, False, False, False, None]
-
-    def apply_rl_tier(st: list, tier: int, l_key: int) -> None:
-        if tier == 4:
-            st[2] = True
-            st[4] = True
-        elif tier == 3:
-            l_rank = max_layer_rank - l_key
-            st[3] = True
-            st[4] = True
-            if st[5] is None or l_rank < st[5]:
-                st[5] = l_rank
-        elif tier == 2:
-            st[4] = True
-        else:
-            if st[5] is None or l_key < st[5]:
-                st[5] = l_key
-
-    def next_surviving(st: list) -> tuple[tuple[int, int, int, int, int, int], str] | None:
-        sc = st[0]
-        while st[1] < len(sc):
-            k, v = sc[st[1]]
-            st[1] += 1
-            tier, l_key = k[0], k[1]
-            if tier == 4 and st[2]:
-                continue
-            if tier == 3 and st[3]:
-                continue
-            if tier == 2 and st[4]:
-                continue
-            if tier == 1 and st[5] is not None and l_key >= st[5]:
-                continue
-            if _css_wide_keyword(v) == "revert-layer":
-                apply_rl_tier(st, tier, l_key)
-                continue
-            return (k, v)
-        return None
-
-    active: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
-    for prop, st in states.items():
-        picked = next_surviving(st)
-        if picked is not None:
-            active[prop] = picked
-
-    while active:
-        c_names = list(active.keys())
-        c_raw_vals = [active[nm][1] for nm in c_names]
-        rolled: set[str] = set()
-        own_resolved = _css_eval_custom_props(
-            c_names, c_raw_vals, parent_custom, prop_defs, prop_initials, non_inheriting,
-            rl_rolled_back=rolled,
-        )
-        if not rolled:
-            return own_resolved
-        changed = False
-        for prop in rolled:
-            k_cur = active[prop][0]
-            st = states[prop]
-            apply_rl_tier(st, k_cur[0], k_cur[1])
-            nxt = next_surviving(st)
-            if nxt is not None:
-                active[prop] = nxt
-                changed = True
-            else:
-                del active[prop]
-        if not changed:
-            return own_resolved
-    return {}
 
 
 def _css_write_prop_attr(node: ET.Element, tag: str, is_root_node: bool, prop: str, val: str) -> None:
@@ -12121,7 +12085,13 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
                 break
             scan_st.extend(sn)
 
-    use_records: list[tuple[list[str], list[str], list[tuple[str, str]]]] = []
+    def eval_rolling(cands: dict[str, list[tuple]], env) -> dict[str, str | None]:
+        declared = [_CssDeclared(cs, max_layer_rank) for cs in cands.values()]
+        return _css_eval_custom_props(
+            list(cands), [d.standing()[1] for d in declared], env, prop_defs, prop_initials, non_inheriting, declared
+        )
+
+    use_records: list[tuple] = []
     use_envs: list[tuple] = []
     use_env_nodes: list[ET.Element] = []
 
@@ -12242,8 +12212,8 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
             else:
                 node.attrib.pop("style", None)
 
-        saved_rl_custom: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]] | None = None
-        saved_rl_std: list[tuple[str, str | None, list[tuple[tuple[int, int, int, int, int, int], str, bool]]]] = []
+        saved_rl_custom: dict[str, list[tuple]] | None = None
+        saved_rl_std: list[tuple[str, str | None, list[tuple]]] = []
 
         saved_pending: list[tuple[str, str]] = (
             [(dest, raw_v) for dest, (_, raw_v) in pending_vars.items()]
@@ -12258,10 +12228,8 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
         c_raw_vals: list[str] = []
         if elem_rl and custom_cands:
             if has_use:
-                saved_rl_custom = {p: list(cs) for p, cs in custom_cands.items()}
-            own_resolved = _css_eval_custom_with_rl(
-                custom_cands, max_layer_rank, parent_custom, prop_defs, prop_initials, non_inheriting
-            )
+                saved_rl_custom = custom_cands
+            own_resolved = eval_rolling(custom_cands, parent_custom)
         elif custom_raw:
             c_names = list(custom_raw.keys())
             c_raw_vals = [custom_raw[nm][1] for nm in c_names]
@@ -12275,69 +12243,11 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
             return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
 
         def resolve_std_cands(prop: str, cands: list[tuple[tuple[int, int, int, int, int, int], str, bool]]) -> None:
-            cands.sort(key=lambda item: item[0], reverse=True)
             if has_use and any(iv for _, _, iv in cands):
-                orig_val = node.attrib.get(prop)
-                saved_rl_std.append((prop, orig_val, list(cands)))
-            skip_tier4 = False
-            skip_tier3_all = False
-            skip_tier2 = False
-            max_tier1_rank: int | None = None
-            for k, v, is_var in cands:
-                tier, l_key = k[0], k[1]
-                if tier == 4 and skip_tier4:
-                    continue
-                if tier == 3 and skip_tier3_all:
-                    continue
-                if tier == 2 and skip_tier2:
-                    continue
-                if tier == 1 and max_tier1_rank is not None and l_key >= max_tier1_rank:
-                    continue
-                if is_var:
-                    sub = _css_substitute_vars(v, my_custom_get)
-                    if sub is not None and _css_wide_keyword(sub) == "revert-layer":
-                        if tier == 4:
-                            skip_tier4 = True
-                            skip_tier2 = True
-                        elif tier == 3:
-                            l_rank = max_layer_rank - l_key
-                            skip_tier3_all = True
-                            skip_tier2 = True
-                            if max_tier1_rank is None or l_rank < max_tier1_rank:
-                                max_tier1_rank = l_rank
-                        elif tier == 2:
-                            skip_tier2 = True
-                        else:
-                            if max_tier1_rank is None or l_key < max_tier1_rank:
-                                max_tier1_rank = l_key
-                        continue
-                    if sub is None:
-                        winners[prop] = (k, _css_iacvt_value(prop))
-                    else:
-                        res = _css_validate_std_prop(prop, sub, parent_geom)
-                        if res is None:
-                            winners[prop] = (k, _css_iacvt_value(prop))
-                        else:
-                            winners[res[0]] = (k, res[1])
-                    break
-                if v == "revert-layer":
-                    if tier == 4:
-                        skip_tier4 = True
-                        skip_tier2 = True
-                    elif tier == 3:
-                        l_rank = max_layer_rank - l_key
-                        skip_tier3_all = True
-                        skip_tier2 = True
-                        if max_tier1_rank is None or l_rank < max_tier1_rank:
-                            max_tier1_rank = l_rank
-                    elif tier == 2:
-                        skip_tier2 = True
-                    else:
-                        if max_tier1_rank is None or l_key < max_tier1_rank:
-                            max_tier1_rank = l_key
-                    continue
-                winners[prop] = (k, v)
-                break
+                saved_rl_std.append((prop, node.attrib.get(prop), cands))
+            won = _css_pick_declared(prop, cands, max_layer_rank, my_custom_get, parent_geom)
+            if won is not None:
+                winners[won[1]] = (won[0], won[2])
 
         # Resolve `font-size` first so registered `<length>` custom properties declared on
         # this element compute font-relative lengths against this element's computed font-size.
@@ -12495,6 +12405,7 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
             "prop_initials": prop_initials,
             "non_inheriting": non_inheriting,
             "max_layer_rank": max_layer_rank,
+            "eval_rolling": eval_rolling,
             "root_font": root_font_ref[0],
             "root_vp": (root_vp_ref[0], root_vp_ref[1]),
             "records": use_records,
@@ -12565,13 +12476,11 @@ def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
 
         own_resolved: dict[str, str | None] | None = None
         pending_list: list[tuple[str, str]] = []
-        rl_std_list: list[tuple[str, str | None, list[tuple[tuple[int, int, int, int, int, int], str, bool]]]] = []
+        rl_std_list: list[tuple[str, str | None, list[tuple]]] = []
         if data_id_s is not None:
             c_names, c_raw_vals, pending_list, rl_custom_map, rl_std_list = records[int(data_id_s)]
             if rl_custom_map:
-                own_resolved = _css_eval_custom_with_rl(
-                    rl_custom_map, max_layer_rank, parent_custom, prop_defs, prop_initials, non_inheriting
-                )
+                own_resolved = ctx["eval_rolling"](rl_custom_map, parent_custom)
             elif c_names:
                 own_resolved = _css_eval_custom_props(
                     c_names, c_raw_vals, parent_custom, prop_defs, prop_initials, non_inheriting
@@ -12582,61 +12491,22 @@ def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
                 return own_resolved[k]
             return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
 
-        def reapply_rl_std(prop: str, orig_attr: str | None, cands: list[tuple[tuple[int, int, int, int, int, int], str, bool]]) -> tuple[str, str] | None:
-            skip_tier4 = False
-            skip_tier3_all = False
-            skip_tier2 = False
-            max_tier1_rank: int | None = None
-            for k, v, is_var in cands:
-                tier, l_key = k[0], k[1]
-                if tier == 4 and skip_tier4:
-                    continue
-                if tier == 3 and skip_tier3_all:
-                    continue
-                if tier == 2 and skip_tier2:
-                    continue
-                if tier == 1 and max_tier1_rank is not None and l_key >= max_tier1_rank:
-                    continue
-                if is_var:
-                    sub = _css_substitute_vars(v, my_custom_get)
-                    if sub is not None and _css_wide_keyword(sub) == "revert-layer":
-                        if tier == 4:
-                            skip_tier4 = True
-                            skip_tier2 = True
-                        elif tier == 3:
-                            l_rank = max_layer_rank - l_key
-                            skip_tier3_all = True
-                            skip_tier2 = True
-                            if max_tier1_rank is None or l_rank < max_tier1_rank:
-                                max_tier1_rank = l_rank
-                        elif tier == 2:
-                            skip_tier2 = True
-                        else:
-                            if max_tier1_rank is None or l_key < max_tier1_rank:
-                                max_tier1_rank = l_key
-                        continue
-                    if sub is None:
-                        return (prop, _css_iacvt_value(prop))
-                    res = _css_validate_std_prop(prop, sub, parent_geom)
-                    return res if res is not None else (prop, _css_iacvt_value(prop))
-                if v == "revert-layer":
-                    if tier == 4:
-                        skip_tier4 = True
-                        skip_tier2 = True
-                    elif tier == 3:
-                        l_rank = max_layer_rank - l_key
-                        skip_tier3_all = True
-                        skip_tier2 = True
-                        if max_tier1_rank is None or l_rank < max_tier1_rank:
-                            max_tier1_rank = l_rank
-                    elif tier == 2:
-                        skip_tier2 = True
-                    else:
-                        if max_tier1_rank is None or l_key < max_tier1_rank:
-                            max_tier1_rank = l_key
-                    continue
-                return (prop, v)
-            return None
+        def rolled_in_copy(prop: str, own_attr: str | None, cands: list[tuple]) -> tuple[str, str] | None:
+            """What the copy takes: the declaration that wins here, or, with every one rolled
+            back, the attribute the element was written with; `None` when it has neither."""
+            won = _css_pick_declared(prop, cands, max_layer_rank, my_custom_get, parent_geom)
+            if won is not None:
+                return won[1:]
+            clear_prop_attr(prop)
+            if own_attr is None:
+                return None
+            raw = _css_close_open_eof(_strip_css_comments(own_attr))
+            if not _css_has_var(raw) or not _css_validate_var_syntax(raw):
+                node.attrib[prop] = own_attr
+                return None
+            sub = _css_substitute_vars(raw, my_custom_get)
+            res = _css_validate_std_prop(prop, sub, parent_geom) if sub is not None else None
+            return res if res is not None else (prop, _css_iacvt_value(prop))
 
         def clear_prop_attr(prop: str) -> None:
             if prop == "transform":
@@ -12654,39 +12524,16 @@ def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
             else:
                 node.attrib.pop(prop, None)
 
-        # Resolve `font-size` first if present in pending vars or rl_std_list.
-        fs_pending: str | None = None
-        rest_pending: list[tuple[str, str]] = []
-        for dest, raw_v in pending_list:
-            if dest == "font-size":
-                fs_pending = raw_v
-            else:
-                rest_pending.append((dest, raw_v))
-        fs_rl: tuple[str, str | None, list] | None = None
-        rest_rl: list[tuple[str, str | None, list]] = []
-        for item in rl_std_list:
-            if item[0] == "font-size":
-                fs_rl = item
-            else:
-                rest_rl.append(item)
-        if fs_rl is not None:
-            fs_won = reapply_rl_std(fs_rl[0], fs_rl[1], fs_rl[2])
-            if fs_won is not None:
-                node.attrib["font-size"] = fs_won[1]
-            elif fs_rl[1] is not None:
-                av = _strip_css_comments(fs_rl[1])
-                if _css_has_var(av):
-                    av = _css_close_open_eof(av)
-                    if _css_validate_var_syntax(av):
-                        sub = _css_substitute_vars(av, my_custom_get)
-                        res = _css_validate_std_prop("font-size", sub, parent_geom) if sub is not None else None
-                        node.attrib["font-size"] = res[1] if res is not None else _css_iacvt_value("font-size")
-                    else:
-                        node.attrib["font-size"] = fs_rl[1]
-                else:
-                    node.attrib["font-size"] = fs_rl[1]
-            else:
-                node.attrib.pop("font-size", None)
+        # `font-size` first: the lengths of the others go by it. A rolled-back property asks its
+        # attribute itself, so the same attribute among the pending ones is not asked again.
+        rolled_props = {prop for prop, _, _ in rl_std_list}
+        pending_list = [item for item in pending_list if item[0] not in rolled_props]
+        fs_pending = next((raw_v for dest, raw_v in pending_list if dest == "font-size"), None)
+        for prop, own_attr, cands in rl_std_list:
+            if prop == "font-size":
+                won = rolled_in_copy(prop, own_attr, cands)
+                if won is not None:
+                    node.attrib["font-size"] = won[1]
         if fs_pending is not None:
             fs_sub = _css_substitute_vars(fs_pending, my_custom_get)
             if fs_sub is None:
@@ -12727,32 +12574,19 @@ def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
             if applies and gprop in node.attrib:
                 my_geom[gprop] = handed_down(gprop, node.attrib[gprop])
 
-        for prop, orig_attr, cands in rest_rl:
-            won = reapply_rl_std(prop, orig_attr, cands)
+        for prop, own_attr, cands in rl_std_list:
+            if prop == "font-size":
+                continue
+            won = rolled_in_copy(prop, own_attr, cands)
             if won is not None:
                 out_prop, val = won
                 if out_prop in _CSS_GEOMETRY_PROPERTIES:
                     my_geom[out_prop] = handed_down(out_prop, val)
                 _css_write_prop_attr(node, geom_tag, False, out_prop, val)
-            elif orig_attr is not None:
-                av = _strip_css_comments(orig_attr)
-                if _css_has_var(av):
-                    av = _css_close_open_eof(av)
-                    if _css_validate_var_syntax(av):
-                        sub = _css_substitute_vars(av, my_custom_get)
-                        res = _css_validate_std_prop(prop, sub, parent_geom) if sub is not None else None
-                        out_prop, val = res if res is not None else (prop, _css_iacvt_value(prop))
-                        if out_prop in _CSS_GEOMETRY_PROPERTIES:
-                            my_geom[out_prop] = handed_down(out_prop, val)
-                        _css_write_prop_attr(node, geom_tag, False, out_prop, val)
-                    else:
-                        node.attrib[prop] = orig_attr
-                else:
-                    node.attrib[prop] = orig_attr
-            else:
-                clear_prop_attr(prop)
 
-        for dest, raw_v in rest_pending:
+        for dest, raw_v in pending_list:
+            if dest == "font-size":
+                continue
             sub = _css_substitute_vars(raw_v, my_custom_get)
             if sub is None:
                 val = _css_iacvt_value(dest)
@@ -13104,6 +12938,18 @@ def _a_child_inherits_transform(node: ET.Element) -> bool:
     return any(_trim_svg_ws(c.attrib.get(_CSS_TRANSFORM_ATTR) or "").lower() == "inherit" for c in node)
 
 
+def _takes_from_above(prop: str, raw: str) -> bool:
+    """Whether an inherited attribute says nothing of its own: a word that hands down,
+    the colour above by its name, or a value outside the grammar."""
+    s = _trim_svg_ws(raw)
+    low = s.lower()
+    if low == "initial":
+        return False
+    if low in _SETTLE_TAKES or (prop == "color" and low == "currentcolor"):
+        return True
+    return _normalize_css_presentation_value(prop, s, allow_css_wide=False, is_css=False) is None
+
+
 def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_vw: float, root_vh: float) -> bool:
     """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
     (mirroring Rust `foreign::fold_into_only_child`). Mutates `node` in place."""
@@ -13131,15 +12977,8 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
         return False
     _settle_open_font(only)
     for p in list(only.attrib.keys()):
-        if p in _SETTLE_INHERITED_PROPS:
-            vs = _trim_svg_ws(only.attrib[p])
-            low = vs.lower()
-            if (
-                low in _SETTLE_TAKES
-                or (p == "color" and (low == "currentcolor" or (low != "initial" and not _is_valid_color_value(vs))))
-                or (p in ("fill", "stroke") and low != "initial" and not _is_valid_paint_value(vs))
-            ):
-                del only.attrib[p]
+        if p in _SETTLE_INHERITED_PROPS and _takes_from_above(p, only.attrib[p]):
+            del only.attrib[p]
     _settle_plain_size(only, font, root_font, root_vw, root_vh)
     outer_tf = node.attrib.pop("transform", None)
     inner_tf = only.attrib.pop("transform", None)
