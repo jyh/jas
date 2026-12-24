@@ -1961,14 +1961,29 @@ actions:
   swap_arrowheads:
     description: >
       Swap the start and end arrowhead selections, including both the
-      shape and the scale values. Updates both panel state and global
-      state.
+      shape and the scale values. The two ends are the ones the Stroke
+      panel shows: the selected stroke's, or the default stroke's with no
+      stroke to show. Updates both panel state and global state, in one
+      undo step.
     category: stroke
     effects:
-      - swap_panel_state: { panel: stroke, keys: [start_arrowhead, end_arrowhead] }
-      - swap_panel_state: { panel: stroke, keys: [start_arrowhead_scale, end_arrowhead_scale] }
-      - swap: [stroke_start_arrowhead, stroke_end_arrowhead]
-      - swap: [stroke_start_arrowhead_scale, stroke_end_arrowhead_scale]
+      # The four values are read once, as shown, and then written: the panel
+      # may hold two other arrowheads of its own.
+      - snapshot
+      - let:
+          start: "panel.start_arrowhead"
+          end: "panel.end_arrowhead"
+          start_scale: "panel.start_arrowhead_scale"
+          end_scale: "panel.end_arrowhead_scale"
+      - set_panel_state: { panel: stroke, key: start_arrowhead, value: "end" }
+      - set_panel_state: { panel: stroke, key: end_arrowhead, value: "start" }
+      - set_panel_state: { panel: stroke, key: start_arrowhead_scale, value: "end_scale" }
+      - set_panel_state: { panel: stroke, key: end_arrowhead_scale, value: "start_scale" }
+      - set:
+          stroke_start_arrowhead: "end"
+          stroke_end_arrowhead: "start"
+          stroke_start_arrowhead_scale: "end_scale"
+          stroke_end_arrowhead_scale: "start_scale"
 
   toggle_link_arrowhead_scale:
     description: >

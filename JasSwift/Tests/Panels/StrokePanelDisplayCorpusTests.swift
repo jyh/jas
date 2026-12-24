@@ -38,7 +38,8 @@ private func map(_ v: Any?) throws -> [String: Any] {
 
 private func strokeOf(_ spec: [String: Any]) throws -> Stroke? {
     var miter = 10.0, align = StrokeAlign.center, dash: [Double] = [], anchors = false
-    var cap = LineCap.butt, join = LineJoin.miter, arrow = Arrowhead.none, scale = 100.0, width = 2.0
+    var cap = LineCap.butt, join = LineJoin.miter, width = 2.0, arrowAlign = ArrowAlign.tipAtEnd
+    var start = Arrowhead.none, end = Arrowhead.none, startScale = 100.0, endScale = 100.0
     for (k, v) in spec {
         switch k {
         case "miter_limit": miter = try #require(v as? Double)
@@ -53,7 +54,14 @@ private func strokeOf(_ spec: [String: Any]) throws -> Stroke? {
         case "width": width = try #require(v as? Double)
         case "cap" where v as? String == "round": cap = .round
         case "join" where v as? String == "bevel": join = .bevel
-        case "arrows": (arrow, scale) = (try #require(Arrowhead(rawValue: "\(v)")), 50)
+        case "arrows":
+            start = try arrowOf(v)
+            (end, startScale, endScale) = (start, 50, 50)
+        case "start_arrow": start = try arrowOf(v)
+        case "end_arrow": end = try arrowOf(v)
+        case "start_scale": startScale = try #require(v as? Double)
+        case "end_scale": endScale = try #require(v as? Double)
+        case "arrow_align" where v as? String == "center_at_end": arrowAlign = .centerAtEnd
         case "none": return nil
         case "empty": break
         default: throw DisplayCorpusError(description: "an unknown stroke key: \(k)")
@@ -61,7 +69,12 @@ private func strokeOf(_ spec: [String: Any]) throws -> Stroke? {
     }
     return Stroke(color: Color(r: 1, g: 0, b: 0), width: width, linecap: cap, linejoin: join,
                   miterLimit: miter, align: align, dashPattern: dash, dashAlignAnchors: anchors,
-                  startArrow: arrow, endArrow: arrow, startArrowScale: scale, endArrowScale: scale)
+                  startArrow: start, endArrow: end, startArrowScale: startScale, endArrowScale: endScale,
+                  arrowAlign: arrowAlign)
+}
+
+private func arrowOf(_ v: Any) throws -> Arrowhead {
+    try #require(Arrowhead(rawValue: "\(v)"), "an arrowhead, not \(v)")
 }
 
 /// A value as the corpus writes it: `3` and `3.0` are one length, a tick is a
@@ -159,13 +172,24 @@ private struct DisplayRig {
         }
     }
 
+    private func widget(_ id: String) throws -> [String: Any] {
+        try #require(WidgetEvent.findWidget(in: ws.panel(strokePanel)?["content"], id: id), "\(id)")
+    }
+
+    private var route: PanelWidgetEvents { PanelWidgetEvents(model: model, panelId: strokePanel, scope: scope) }
+
+    /// The person's click on the button `id`.
+    func press(_ id: String, _ when: String) throws -> [String] {
+        let result = route.click(try widget(id))
+        return result.outcome == "committed" ? [] : ["\(when): \(id) was \(result.outcome) \(result.reason ?? "")"]
+    }
+
     /// The person's edit of `field`, by the control that makes it.
     func commit(_ step: Any?, _ when: String) throws -> [String] {
         let pair = try #require(step as? [Any], "\(when): a commit is [field, value]")
         let field = try #require(pair[0] as? String), value = pair[1]
         let id = field == "dash_align_anchors" && value as? Bool == false ? "stk_dash_preserve" : "stk_\(field)"
-        let widget = try #require(WidgetEvent.findWidget(in: ws.panel(strokePanel)?["content"], id: id), "\(id)")
-        let route = PanelWidgetEvents(model: model, panelId: strokePanel, scope: scope)
+        let widget = try widget(id), route = route
         let result: WidgetEvent.Result
         switch field {
         case "dashed": result = route.press(widget)
@@ -265,7 +289,11 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         let strokes = try #require(c["strokes"] as? [[String: Any]])
         let rig = try DisplayRig(own: own, strokes: strokes + first, globals: globals)
         let all = Array(strokes.indices)
-        if c["no_default"] != nil { rig.model.defaultStroke = nil }
+        if c["no_default"] != nil {
+            rig.model.defaultStroke = nil
+        } else if let standard = c["default"] {
+            rig.model.defaultStroke = try strokeOf(try map(standard))
+        }
         rig.select(all.count)
         rig.select(all.count + 1)
         rig.select(c["order"] as? [Int] ?? all)
@@ -289,7 +317,46 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         if all.flatMap({ rig.strokes($0) }) != after { bad.append("\(name): a redo does not give the edit back") }
         rig.select([])
         bad += try rig.differs(own.merging(try map(c["then"])) { $1 }, "\(name), then nothing")
-        bad += rig.globalsApart(name, unwritten: unwritten)
+        if c["no_default"] == nil {  // there the edit made the default of the stroke it built on
+            bad += rig.globalsApart(name, unwritten: unwritten)
+        }
+    }
+    for c in try rows(corpus, "defaults", floor: 16) {
+        let name = try #require(c["name"] as? String), own = try map(corpus["own"]).merging(try map(c["own"])) { $1 }
+        let strokes = try #require(c["strokes"] as? [[String: Any]])
+        let rig = try DisplayRig(own: own, strokes: strokes + first, globals: globals)
+        rig.model.defaultStroke = c["default"] is NSNull ? nil : try strokeOf(try map(c["default"]))
+        rig.select(strokes.count)
+        rig.select(strokes.count + 1)
+        rig.select(try #require(c["select"] as? [Int]))
+        bad += try rig.differs(own.merging(try map(c["shows"])) { $1 }, name)
+        guard let after = c["after"] as? [[String: Any]] else { continue }
+        let every = { strokes.indices.flatMap { rig.strokes($0) } }
+        let was = every(), edited: [String]
+        if let button = c["press"] as? String {
+            bad += try rig.press(button, name)
+            edited = ["start_arrowhead", "end_arrowhead", "start_arrowhead_scale", "end_arrowhead_scale"]
+        } else {
+            bad += try rig.commit(c["commit"], name)
+            edited = [try #require((c["commit"] as? [Any])?.first as? String)]
+        }
+        let got = every(), want = try after.map(strokeOf), standard = try strokeOf(try map(c["default_after"]))
+        if got != want { bad.append("\(name): the strokes are \(got), not \(want)") }
+        if rig.model.defaultStroke != standard {
+            bad.append("\(name): the default is \(String(describing: rig.model.defaultStroke)), not \(c["default_after"]!)")
+        }
+        let then = try map(corpus["own"]).merging(try map(c["then"])) { $1 }
+        bad += try rig.differs(then, "\(name), after it")
+        if got != was {
+            rig.model.undo()
+            if every() != was { bad.append("\(name): one undo does not give every stroke back") }
+            rig.model.redo()
+        }
+        rig.select([])
+        bad += try rig.differs(then, "\(name), then nothing")
+        for f in edited where said(rig.model.stateStore.get(rig.global(f))) != said(then[f]) {
+            bad.append("\(name): the global of \(f) is \(said(rig.model.stateStore.get(rig.global(f)))), not \(said(then[f]))")
+        }
     }
     #expect(bad.isEmpty, "\(bad.count) differences:\n\(bad.joined(separator: "\n"))")
 }

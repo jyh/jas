@@ -1444,8 +1444,19 @@ impl AppState {
 
     /// The Stroke panel's state with its dash fields as the panel shows them.
     pub(crate) fn shown_stroke_panel(&self) -> StrokePanelState {
-        self.tab().map_or_else(|| self.stroke_panel.clone(),
-                               |tab| self.stroke_panel.shown(tab.model.document()))
+        self.beside_the_document(|doc, default| self.stroke_panel.shown(doc, default))
+    }
+
+    /// What `f` makes of the open document and the stroke its next line takes:
+    /// the document's default, as the tools read it, or the app's with no
+    /// document open.
+    pub(crate) fn beside_the_document<T>(
+        &self, f: impl FnOnce(&crate::document::document::Document, Option<Stroke>) -> T,
+    ) -> T {
+        match self.tab() {
+            Some(tab) => f(tab.model.document(), tab.model.default_stroke),
+            None => f(&Default::default(), self.app_default_stroke),
+        }
     }
 
     /// Apply ONE Stroke-panel edit to the active tab's selected element(s)
@@ -1455,7 +1466,15 @@ impl AppState {
     /// the panel struct and the app-wide default, and stores the new default
     /// back.
     pub(crate) fn apply_stroke_panel_to_selection(&mut self, edited: &str) {
-        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+            // No document is open: the app-wide default is the one shown.
+            if let Some(d) = self.app_default_stroke
+                .and_then(|d| crate::interpreter::stroke_host::edited_default(d, &self.stroke_panel, edited))
+            {
+                self.app_default_stroke = Some(d);
+            }
+            return;
+        };
         if let Some(d) = crate::interpreter::stroke_host::apply_stroke_panel_to_selection(
             &mut tab.model, &self.stroke_panel, edited, self.app_default_stroke)
         {

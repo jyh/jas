@@ -20,17 +20,18 @@ use crate::interpreter::state_store::StateStore;
 /// The Stroke panel's id: the store scope its fields live in.
 pub const STROKE_PANEL: &str = "stroke_panel_content";
 
-/// The Stroke panel's fields that describe the SELECTION, read from it: the
-/// web dock's overlay (`dock_panel::build_live_panel_overrides`, the stroke
-/// block) and Swift's `strokePanelLiveOverrides`, key for key. With no stroke
-/// to read it is empty, and the panel keeps its stored state, as both docks
-/// do. The engine's scope (`panel_scope::engine_scope_open`) overlays it, so a
-/// `disabled` bind reads the selection's join and a display reads its weight.
+/// The Stroke panel's fields that describe a stroke, as the panel shows them:
+/// the web dock's overlay (`dock_panel::build_live_panel_overrides`, the stroke
+/// block) and Swift's `strokePanelLiveOverrides`, key for key. The stroke is
+/// the selection's, and with none to show it is `default`, the one the next
+/// line takes. With no default either the map is empty, and the panel shows
+/// its stored state. The engine's scope (`panel_scope::engine_scope_open`)
+/// overlays it, so a `disabled` bind reads the join that is shown.
 ///
 /// `own` is the panel's stored state. Only the dash lengths need it: a length
 /// that is typed and not painted yet is shown from there
 /// ([`StrokePanelState::shown`]).
-pub fn live_values(doc: &crate::document::document::Document, own: &StrokePanelState)
+pub fn live_values(doc: &crate::document::document::Document, own: &StrokePanelState, default: Option<Stroke>)
     -> serde_json::Map<String, serde_json::Value> {
     use crate::document::controller::{
         selection_panel_strokes, selection_stroke_for_panel, selection_stroke_panel_summary,
@@ -62,7 +63,7 @@ pub fn live_values(doc: &crate::document::document::Document, own: &StrokePanelS
         }).into()));
         return m;
     }
-    let Some(s) = selection_stroke_for_panel(doc) else { return m };
+    let Some(s) = selection_stroke_for_panel(doc).or(default) else { return m };
     m.insert("weight".into(), json!(s.width));
     m.insert("cap".into(), Value::String(match s.linecap {
         LineCap::Butt => "butt", LineCap::Round => "round", LineCap::Square => "square",
@@ -193,16 +194,17 @@ impl StrokePanelState {
 
     /// The panel as it stands beside the selection of `doc`: its dash fields
     /// are the selected stroke's (STROKE.md, "The display side has its own
-    /// rule"), and with no stroke selected they are its own. A dash edit
-    /// starts from this, since it writes the whole pattern.
-    pub fn shown(&self, doc: &crate::document::document::Document) -> Self {
+    /// rule"), with no stroke selected those of `default`, and without that
+    /// its own. A dash edit starts from this, since it writes the whole
+    /// pattern.
+    pub fn shown(&self, doc: &crate::document::document::Document, default: Option<Stroke>) -> Self {
         use crate::document::controller::{
             selection_panel_strokes, selection_stroke_for_panel, selection_stroke_panel_summary,
         };
         if selection_panel_strokes(doc).1 {
             return self.sharing(&selection_stroke_panel_summary(doc));
         }
-        selection_stroke_for_panel(doc).map_or_else(|| self.clone(), |s| self.showing(&s))
+        selection_stroke_for_panel(doc).or(default).map_or_else(|| self.clone(), |s| self.showing(&s))
     }
 
     /// The panel with the dash fields that the ranges of a text share. A box
@@ -562,10 +564,15 @@ pub fn apply_stroke_panel_to_selection(
     // The new-element default takes the SAME field-scoped edit, built on the
     // default stroke — never on the selected element, whose width / colour
     // must not leak into what the next element gets.
-    let new_default = stroke_with_group(
-        default_stroke.unwrap_or(fallback), sp, group, committed_width);
+    let new_default = edited_default(default_stroke.unwrap_or(fallback), sp, edited)?;
     model.default_stroke = Some(new_default);
     Some(new_default)
+}
+
+/// `default` after the edit of the panel field `edited`: what the next line
+/// takes. `None` for a field that no stroke wears.
+pub fn edited_default(default: Stroke, sp: &StrokePanelState, edited: &str) -> Option<Stroke> {
+    Some(stroke_with_group(default, sp, StrokeEditGroup::from_field(edited)?, sp.weight))
 }
 
 /// `test_fixtures/stroke_apply/panel_display.json`, driven through the doors
@@ -576,7 +583,7 @@ pub fn apply_stroke_panel_to_selection(
 pub(crate) mod display_corpus {
     use crate::document::document::{Document, ElementSelection};
     use crate::geometry::element::{
-        empty_text_elem, Arrowhead, Color, CommonProps, Element, GroupElem, LayerElem, LineCap, LineJoin, RectElem,
+        empty_text_elem, ArrowAlign, Arrowhead, Color, CommonProps, Element, GroupElem, LayerElem, LineCap, LineJoin, RectElem,
         Stroke, StrokeAlign,
     };
     use crate::geometry::tspan::{Tspan, TspanStroke};
@@ -594,12 +601,15 @@ pub(crate) mod display_corpus {
         fn shown(&self, field: &str) -> Value;
         /// The person's edit of `field`, by the control that makes it.
         fn commit(&mut self, field: &str, value: &Value);
+        /// The person's click on the panel's `widget`.
+        fn press(&mut self, widget: &str);
         /// The global of `field`; none in an app that reads its globals from
         /// the panel (`dock_panel::build_live_state_map`).
         fn global(&self, _field: &str) -> Option<Value> { None }
         fn doc(&self) -> Document;
-        /// The app has no default stroke, as after a pick of the None swatch.
-        fn no_default(&mut self);
+        /// The app's default stroke; none, as after a pick of the None swatch.
+        fn set_default(&mut self, stroke: Option<Stroke>);
+        fn default(&self) -> Option<Stroke>;
         fn undo(&mut self);
         fn redo(&mut self);
     }
@@ -654,12 +664,24 @@ pub(crate) mod display_corpus {
                     (s.start_arrow, s.end_arrow) = (Arrowhead::SimpleArrow, Arrowhead::SimpleArrow);
                     (s.start_arrow_scale, s.end_arrow_scale) = (50.0, 50.0);
                 }
+                "start_arrow" => s.start_arrow = arrow_of(v),
+                "end_arrow" => s.end_arrow = arrow_of(v),
+                "start_scale" => s.start_arrow_scale = v.as_f64().unwrap(),
+                "end_scale" => s.end_arrow_scale = v.as_f64().unwrap(),
+                "arrow_align" if v == "center_at_end" => s.arrow_align = ArrowAlign::CenterAtEnd,
                 "none" => return None,
                 "empty" => {}
                 other => panic!("an unknown stroke key: {other}"),
             }
         }
         Some(s)
+    }
+
+    /// `from_str` reads a word it does not know as no arrowhead.
+    fn arrow_of(v: &Value) -> Arrowhead {
+        let arrow = Arrowhead::from_str(v.as_str().unwrap());
+        assert_eq!(arrow.as_str(), v, "an unknown arrowhead");
+        arrow
     }
 
     fn rect_of(spec: &Value) -> Element {
@@ -804,7 +826,9 @@ pub(crate) mod display_corpus {
             let own = Value::Object(over(own, &c["own"]));
             let mut p = P::open(own.as_object().unwrap(), doc_with(elements));
             if c["no_default"] == true {
-                p.no_default();
+                p.set_default(None);
+            } else if let Some(default) = c.get("default") {
+                p.set_default(stroke_of(default));
             }
             p.select(&[all.len()]);
             p.select(&[all.len() + 1]);
@@ -834,10 +858,61 @@ pub(crate) mod display_corpus {
             }
             p.select(&[]);
             bad.extend(differs(&p, &over(&own, &c["then"]), &format!("{name}, then nothing")));
+            if c["no_default"] == true {
+                continue; // the edit made the default of the stroke it built on
+            }
             bad.extend(super::StrokePanelState::DASH_FIELDS.into_iter().filter_map(|f| {
                 let (global, held) = (p.global(f)?, p.shown(f));
                 (norm(&global) != norm(&held))
                     .then(|| format!("{name}: the global of {f} is {global}, the panel's own {held}"))
+            }));
+        }
+        for c in part("defaults", 16) {
+            let name = c["name"].as_str().unwrap();
+            let mut elements: Vec<Element> = c["strokes"].as_array().unwrap().iter().map(element_of).collect();
+            let count = elements.len();
+            elements.extend(first().iter().map(element_of));
+            let mut p = P::open(&over(own, &c["own"]), doc_with(elements));
+            p.set_default(if c["default"].is_null() { None } else { stroke_of(&c["default"]) });
+            p.select(&[count]);
+            p.select(&[count + 1]);
+            p.select(&c["select"].as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect::<Vec<_>>());
+            bad.extend(differs(&p, &over(&Value::Object(over(own, &c["own"])), &c["shows"]), name));
+            let Some(after) = c["after"].as_array() else { continue };
+            let every = |p: &P| -> Vec<Option<Stroke>> { (0..count).flat_map(|i| strokes(p, i)).collect() };
+            let was = every(&p);
+            let edited = match c["press"].as_str() {
+                Some(widget) => {
+                    p.press(widget);
+                    vec!["start_arrowhead", "end_arrowhead"]
+                }
+                None => {
+                    p.commit(c["commit"][0].as_str().unwrap(), &c["commit"][1]);
+                    vec![c["commit"][0].as_str().unwrap()]
+                }
+            };
+            let got = every(&p);
+            let want: Vec<Option<Stroke>> = after.iter().map(stroke_of).collect();
+            if got != want {
+                bad.push(format!("{name}: the strokes are {got:?}, not {want:?}"));
+            }
+            if p.default() != stroke_of(&c["default_after"]) {
+                bad.push(format!("{name}: the default is {:?}, not {}", p.default(), c["default_after"]));
+            }
+            let then = over(own, &c["then"]);
+            bad.extend(differs(&p, &then, &format!("{name}, after it")));
+            if got != was {
+                p.undo();
+                if every(&p) != was {
+                    bad.push(format!("{name}: one undo does not give every stroke back"));
+                }
+                p.redo();
+            }
+            p.select(&[]);
+            bad.extend(differs(&p, &then, &format!("{name}, then nothing")));
+            bad.extend(edited.into_iter().filter_map(|f| {
+                let global = p.global(f)?;
+                (norm(&global) != norm(&then[f])).then(|| format!("{name}: the global of {f} is {global}, not {}", then[f]))
             }));
         }
         assert!(bad.is_empty(), "{} differences:\n{}", bad.len(), bad.join("\n"));
@@ -1055,7 +1130,7 @@ mod tests {
             selection: vec![ElementSelection::all(vec![0, 0])],
             ..Document::default()
         };
-        let lv = live_values(&doc, &StrokePanelState::default());
+        let lv = live_values(&doc, &StrokePanelState::default(), None);
         assert_eq!(lv.get("weight"), Some(&json!(6.0)), "common width shown");
         assert_eq!(lv.get("cap"), Some(&json!("")), "differing cap shown empty");
         assert_eq!(lv.get("join"), Some(&json!("miter")), "common join shown");
@@ -1070,7 +1145,7 @@ mod tests {
         let Some(TspanStroke::Paint(sb_after)) = after.tspans[1].stroke else { panic!() };
         assert_eq!(sb_after.linecap, LineCap::Square);
         assert_eq!(sb_after.color, Color::rgb(0.0, 0.0, 1.0));
-        let lv2 = live_values(model.document(), &StrokePanelState::default());
+        let lv2 = live_values(model.document(), &StrokePanelState::default(), None);
         assert_eq!(lv2.get("cap"), Some(&json!("square")), "now both ranges agree on square cap");
     }
 }
