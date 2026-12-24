@@ -1861,6 +1861,14 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
     } else if !is_text && let Some((paint, _)) = standard("fill", &elem, false) {
         match paint {
             StdGradientPaint::Gradient(g) => {
+                // The fade of a fill lives on the Fill, which a gradient without a
+                // fallback colour does not have: it gets the solid under a gradient,
+                // the colour of the first stop (GRADIENT.md, Demotion to solid).
+                let opacity = get_f(node, "fill-opacity", 1.0);
+                if elem.fill().is_none() && opacity < 1.0 {
+                    let fill = g.stops.first().map(|s| Fill { color: s.color, opacity });
+                    elem = crate::geometry::element::with_fill(&elem, fill);
+                }
                 elem = crate::geometry::element::with_fill_gradient(&elem, Some(Box::new(g)));
             }
             StdGradientPaint::Solid(color, stop_alpha) | StdGradientPaint::FirstStop(color, stop_alpha) => {
@@ -18138,7 +18146,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_gradients/stop_offsets_and_cut_color.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid stop_offsets_and_cut_color.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 7);
+        assert!(cases.len() >= 18);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

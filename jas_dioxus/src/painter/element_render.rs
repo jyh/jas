@@ -72,7 +72,7 @@ use crate::geometry::element::{
     Color, Element, EllipseElem, Fill, FillRule, Gradient, GradientType,
     PathCommand, PathElem, RectElem, Stroke, StrokeAlign, StrokeWidthPoint,
     Visibility,
-    blend_mode_at, is_closed_path, is_drawn_apart, may_paint_a_place_twice,
+    blend_mode_at, is_closed_path, is_drawn_apart, may_paint_a_place_twice, path_pieces,
 };
 
 use super::capability::{Capability, Caps};
@@ -1927,12 +1927,15 @@ fn emit_brushed(p: &mut dyn Painter, e: &PathElem, s: &Stroke, slug: &str, bbox:
     let Stroke { color, width, opacity, .. } = *s;
     let grad = e.stroke_gradient.as_deref().and_then(|g| resolve_gradient(g, bbox, &|| reach_box(&Element::Path(e.clone()))));
     let over = || reach(&Element::Path(e.clone()));
-    let pieces = if let Some(b) = calligraphic_from_json(&brush) {
-        vec![calligraphic_outline(&e.d, &b)]
+    // A brush runs over each piece of the path.
+    let pieces = path_pieces(&e.d);
+    let shapes: Vec<Vec<PathCommand>> = if let Some(b) = calligraphic_from_json(&brush) {
+        // One fill for all the pieces: a faded stroke is no darker where two cross.
+        vec![pieces.iter().flat_map(|piece| polygon_path(&calligraphic_outline(piece, &b))).collect()]
     } else if let Some(b) = art_from_json(&brush, width) {
-        art_along_path(&e.d, &b)
+        pieces.iter().flat_map(|piece| art_along_path(piece, &b)).map(|polygon| polygon_path(&polygon)).collect()
     } else if let Some(b) = pattern_from_json(&brush, width) {
-        pattern_along_path(&e.d, &b)
+        pieces.iter().flat_map(|piece| pattern_along_path(piece, &b)).map(|polygon| polygon_path(&polygon)).collect()
     } else if let Some(b) = bristle_from_json(&brush, width) {
         // Bristles build up where they cross, at the brush's own opacity.
         let (ink, bristle_alpha) = match grad {
@@ -1940,7 +1943,7 @@ fn emit_brushed(p: &mut dyn Painter, e: &PathElem, s: &Stroke, slug: &str, bbox:
             None => (Brush::Solid(color.with_alpha(b.alpha())).into(), eff),
         };
         let style = StrokeStyle { width: b.line_width(), cap: super::LineCap::Round, ..outline_stroke_style() };
-        let lines: Vec<_> = bristle_stroke(&e.d, &b).iter().filter(|l| l.len() > 1).map(|l| poly_path(l, false)).collect();
+        let lines: Vec<_> = pieces.iter().flat_map(|piece| bristle_stroke(piece, &b)).filter(|l| l.len() > 1).map(|l| poly_path(&l, false)).collect();
         ink_over(p, &ink, over, |p, brush| for line in &lines {
             p.stroke_path(line, brush, &style, bristle_alpha);
         });
@@ -1949,16 +1952,15 @@ fn emit_brushed(p: &mut dyn Painter, e: &PathElem, s: &Stroke, slug: &str, bbox:
         return false;
     };
     let ink = grad.unwrap_or(Brush::Solid(color).into());
-    ink_over(p, &ink, over, |p, brush| for piece in &pieces {
-        fill_polygon(p, piece, brush, eff * opacity);
+    ink_over(p, &ink, over, |p, brush| for shape in shapes.iter().filter(|shape| !shape.is_empty()) {
+        p.fill_path(shape, FillRule::NonZero, brush, eff * opacity);
     });
     true
 }
 
-fn fill_polygon(p: &mut dyn Painter, points: &[(f64, f64)], brush: &Brush, alpha: f64) {
-    if points.len() > 2 {
-        p.fill_path(&poly_path(points, true), FillRule::NonZero, brush, alpha);
-    }
+/// The closed path round `points`, or nothing where they hold no area.
+fn polygon_path(points: &[(f64, f64)]) -> Vec<PathCommand> {
+    if points.len() > 2 { poly_path(points, true) } else { Vec::new() }
 }
 
 /// Resolve the fill paint: `(brush, paint_op)` or `None` when the element has

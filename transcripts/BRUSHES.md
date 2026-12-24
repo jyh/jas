@@ -587,6 +587,15 @@ Per-type breakdown:
 Disabled fields persist their values; on `REMOVE_BRUSH_STROKE_BUTTON`
 they reappear as the active stroke style.
 
+**A brush runs over each piece of a path.** Every piece has the whole brush, as
+if it were a path of its own: an artwork goes once along it, a pattern has its
+own tiles, bristles begin again. Nothing is painted between two pieces. What is
+drawn right after a close is a piece too, from the point where the closed one
+began. The pieces of a round brush are one shape, so a faded stroke is no darker
+where two of them cross. (Until 2026-12-24 a brush was drawn on the first piece
+and on no other, so a brushed ring had no stroke round its hole.)
+`test_fixtures/paint/strokes.json` holds the pictures.
+
 **A brush paints with the stroke.** A path without a stroke draws no brush. It
 keeps the one it has, so a stroke that it gets later is drawn with the brush.
 Putting a brush on a path without a stroke gives it a stroke, black and 1 pt:

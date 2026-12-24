@@ -1,5 +1,5 @@
 {
-  "_doc": "Shared standard SVG gradient stop-offset and cut-stop color quantization corpus: (1) missing, empty, or unreadable <stop offset> defaults to 0 and every stop offset is lifted to at least the previous stop's offset (SVG 2 §14.2.4); (2) interpolated end-stops created when cutting a linear gradient to [0, 100] round each RGB channel to 8 bits (round half away from zero, round(v * 255) / 255) across Rust, Swift, and Python.",
+  "_doc": "Shared standard SVG gradient stop-offset and cut-stop color quantization corpus: (1) missing, empty, or unreadable <stop offset> defaults to 0 and every stop offset is lifted to at least the previous stop's offset (SVG 2 §14.2.4); (2) interpolated end-stops created when cutting a linear gradient to [0, 100] round each RGB channel to 8 bits (round half away from zero, round(v * 255) / 255) across Rust, Swift, and Python. (3) A fill by a gradient that names no fallback colour keeps its own fill-opacity: it reads as the same fill with its first stop's colour as the fallback; one that is not faded has no colour of its own.",
   "cases": [
     {
       "name": "stop_offset_missing",
@@ -55,6 +55,41 @@
       "name": "cut_stop_color_half_away_from_zero_in_every_channel",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"0\" x2=\"100\" y2=\"0\"><stop offset=\"0\" stop-color=\"#020202\"/><stop offset=\"1\" stop-color=\"#030303\"/></linearGradient></defs><rect x=\"50\" y=\"0\" width=\"50\" height=\"0\" fill=\"url(#g)\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><rect x=\"50\" y=\"0\" width=\"50\" height=\"0\" fill=\"none\" jas:fill-gradient=\"{&quot;type&quot;:&quot;linear&quot;,&quot;angle&quot;:0.0,&quot;stops&quot;:[{&quot;color&quot;:{&quot;space&quot;:&quot;rgb&quot;,&quot;r&quot;:0.011765,&quot;g&quot;:0.011765,&quot;b&quot;:0.011765,&quot;a&quot;:1.0},&quot;location&quot;:0.0,&quot;opacity&quot;:100.0,&quot;midpoint_to_next&quot;:50.0},{&quot;color&quot;:{&quot;space&quot;:&quot;rgb&quot;,&quot;r&quot;:0.011765,&quot;g&quot;:0.011765,&quot;b&quot;:0.011765,&quot;a&quot;:1.0},&quot;location&quot;:100.0,&quot;opacity&quot;:100.0,&quot;midpoint_to_next&quot;:50.0}]}\"/></svg>"
+    },
+    {
+      "name": "faded_fill_without_a_fallback_colour",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g)\" fill-opacity=\"0.5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g) rgb(255,0,0)\" fill-opacity=\"0.5\"/></svg>"
+    },
+    {
+      "name": "faded_fill_with_a_fallback_of_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g) none\" fill-opacity=\"0.5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g) rgb(255,0,0)\" fill-opacity=\"0.5\"/></svg>"
+    },
+    {
+      "name": "faded_fill_keeps_the_fallback_colour_it_has",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g) rgb(0,255,0)\" fill-opacity=\"0.5\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" style=\"fill:url(#g) rgb(0,255,0);fill-opacity:0.5\"/></svg>"
+    },
+    {
+      "name": "fill_faded_to_nothing",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g)\" fill-opacity=\"0\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g) rgb(255,0,0)\" fill-opacity=\"0\"/></svg>"
+    },
+    {
+      "name": "fill_that_is_not_faded_has_no_colour_of_its_own",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g)\" fill-opacity=\"1\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"50\" height=\"50\" fill=\"url(#g)\"/></svg>"
+    },
+    {
+      "name": "faded_radial_fill_of_a_path",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><path d=\"M10,10 H60 V60 Z\" fill=\"url(#r)\" fill-opacity=\"0.25\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><path d=\"M10,10 H60 V60 Z\" fill=\"url(#r) rgb(255,0,0)\" fill-opacity=\"0.25\"/></svg>"
+    },
+    {
+      "name": "faded_fill_from_the_group_above",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><g style=\"fill:url(#g);fill-opacity:0.5\"><circle cx=\"40\" cy=\"40\" r=\"30\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></linearGradient><radialGradient id=\"r\"><stop offset=\"0\" stop-color=\"red\"/><stop offset=\"1\" stop-color=\"blue\"/></radialGradient></defs><g><circle cx=\"40\" cy=\"40\" r=\"30\" fill=\"url(#g) rgb(255,0,0)\" fill-opacity=\"0.5\"/></g></svg>"
     }
   ]
 }
