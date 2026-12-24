@@ -2874,9 +2874,11 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
 /// shell's answer to a reply that names `"remove_tab": 0`. The tab bar then
 /// draws no tab, and every scope reads `tab_count` 0, `active_tab` -1 and an
 /// empty `workspace.open_documents`, which is what `remove_tab`'s spec says
-/// for the last tab ("set active_tab to -1"). The model is kept, unshown; a
-/// load opens a document again. 1 when it closed an open document, 0 when
-/// none was open, 255 for a null engine.
+/// for the last tab ("set active_tab to -1"). The document is gone, with its
+/// selection, its undo steps and the file that Revert returns to: an empty model
+/// holds the paint in hand (COLOR.md), which the panels show and edit until a
+/// load or File > New opens a document again. 1 when it closed an open
+/// document, 0 when none was open, 255 for a null engine.
 ///
 /// # Safety
 /// `e` must be NULL or a pointer from `jas_engine_new` that is still live.
@@ -2884,7 +2886,13 @@ pub unsafe extern "C" fn jas_dialog_event(e: *mut JasEngine, event_json: *const 
 pub unsafe extern "C" fn jas_document_close(e: *mut JasEngine) -> u8 {
     let Some(engine) = (unsafe { e.as_ref() }) else { return 255 };
     engine.with_model_mut(|m| m.end_typing());
-    u8::from(engine.document_open.replace(false))
+    let was_open = engine.document_open.replace(false);
+    if was_open {
+        // Named, so that it takes no `Untitled-N` from the next document.
+        engine.put_in_front(Model::new(Default::default(), Some(String::new())));
+        *engine.saved_svg.borrow_mut() = None;
+    }
+    u8::from(was_open)
 }
 
 /// **Whether the engine holds an open document** (jas STATUS-flask 1031): 1
@@ -9388,6 +9396,32 @@ mod tests {
         unsafe { jas_engine_free(e) };
     }
 
+    /// Row 819: a closed document is gone. Until 2026-12-24 the engine kept it,
+    /// with its selection: the panels showed the closed shape's paint, an edit
+    /// in the Stroke panel painted it and gave its stroke to the next document,
+    /// and an Undo or a Revert still acted on it.
+    #[test]
+    fn a_closed_document_is_gone() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        let e = jas_engine_new();
+        let shapes = || engine_of(e).model.borrow().document().layers.iter()
+            .map(|l| l.children().map_or(0, |c| c.len())).sum::<usize>();
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="20" height="20" fill="#00ff00"/></svg>"##;
+        assert!(engine_of(e).open_svg(svg));
+        for action in ["select_all", "delete_selection"] { dispatch(e, &format!(r#"{{"action":"{action}"}}"#)); }
+        assert_eq!((shapes(), engine_of(e).with_model(|m| m.can_undo())), (0, true), "CONTROL: it is edited");
+        assert_eq!(unsafe { jas_document_close(e) }, 1);
+        assert_eq!(unsafe { jas_document_modified(e) }, 0, "nothing is left to save");
+        for item in ["menu_undo", "menu_revert"] {
+            dispatch(e, &format!(r#"{{"menu_item":"{item}"}}"#));
+            assert_eq!((shapes(), unsafe { jas_document_is_open(e) }), (0, 0), "{item} brings nothing back");
+        }
+        assert!(engine_of(e).saved_svg.borrow().is_none(), "and Revert has no file");
+        let doc = panel_ctx_of(e)["active_document"].clone();
+        assert_eq!((&doc["filename"], &doc["has_filename"]), (&"".into(), &false.into()), "no Untitled-N is used up");
+        unsafe { jas_engine_free(e) };
+    }
+
     /// The scope a panel's widgets are evaluated in, for a test to read.
     fn panel_ctx_of(e: *mut JasEngine) -> serde_json::Value {
         let ws = Workspace::load().unwrap();
@@ -11405,6 +11439,15 @@ mod tests {
                 let (reply, err) = dispatch(e, &request.to_string());
                 assert!(!reply.is_empty(), "{name}: {request}: {err}");
             };
+            let looks = |want: &Value, bad: &mut Vec<String>| {
+                let scope = engine_scope_of(engine_of(e), STROKE);
+                for (key, want) in [("fill_color", &want["fill"]), ("stroke_color", &want["stroke"])] {
+                    if scope["state"][key] != *want { bad.push(format!("{name}: {key} shows {}, not {want}", scope["state"][key])); }
+                }
+                if let Some(w) = want["width"].as_f64() && scope["panel"]["weight"].as_f64() != Some(w) {
+                    bad.push(format!("{name}: the panel shows a weight of {}, not {w}", scope["panel"]["weight"]));
+                }
+            };
             unsafe { jas_document_close(e) };
             panel_ctx(engine_of(e), &Workspace::load().unwrap(), STROKE);
             for step in steps {
@@ -11413,6 +11456,7 @@ mod tests {
                     "new" => { unsafe { jas_document_close(e) }; run(json!({"action": "new_document"})); }
                     "open" => { unsafe { jas_document_close(e) }; assert!(engine_of(e).open_svg(svg), "{name}"); }
                     "close" => { unsafe { jas_document_close(e) }; }
+                    "show" => { looks(arg, &mut bad); shown += 1; }
                     "do" => run(json!({"action": arg, "params": step.get("params").cloned().unwrap_or(json!({}))})),
                     "commit" => {
                         let value = arg[1].as_str().map_or_else(|| arg[1].to_string(), str::to_string);
@@ -11422,16 +11466,7 @@ mod tests {
                     }
                     "draw" => {
                         let doc = || engine_of(e).model.borrow().document().clone();
-                        if doc().selection.is_empty() {
-                            let scope = engine_scope_of(engine_of(e), STROKE);
-                            for (key, want) in [("fill_color", &arg["fill"]), ("stroke_color", &arg["stroke"])] {
-                                if scope["state"][key] != *want { bad.push(format!("{name}: {key} shows {}, not {want}", scope["state"][key])); }
-                            }
-                            if let Some(w) = arg["width"].as_f64() && scope["panel"]["weight"].as_f64() != Some(w) {
-                                bad.push(format!("{name}: the panel shows a weight of {}, not {w}", scope["panel"]["weight"]));
-                            }
-                            shown += 1;
-                        }
+                        if doc().selection.is_empty() { looks(arg, &mut bad); shown += 1; }
                         let before = doc().layers[0].children().unwrap().len();
                         unsafe {
                             jas_set_tool(e, selectable_index("rect").unwrap());
@@ -11452,7 +11487,7 @@ mod tests {
             unsafe { jas_engine_free(e) };
         }
         assert_eq!(two, 5, "the cases that keep two documents");
-        assert!(asked >= 14 && shown >= 13, "{asked} shapes drawn, {shown} times beside the panels");
+        assert!(asked >= 16 && shown >= 22, "{asked} shapes drawn, {shown} times beside the panels");
         assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
     }
 

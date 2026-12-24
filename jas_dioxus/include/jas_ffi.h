@@ -1125,9 +1125,11 @@ struct JasBytes jas_dialog_event(struct JasEngine *e,
  * shell's answer to a reply that names `"remove_tab": 0`. The tab bar then
  * draws no tab, and every scope reads `tab_count` 0, `active_tab` -1 and an
  * empty `workspace.open_documents`, which is what `remove_tab`'s spec says
- * for the last tab ("set active_tab to -1"). The model is kept, unshown; a
- * load opens a document again. 1 when it closed an open document, 0 when
- * none was open, 255 for a null engine.
+ * for the last tab ("set active_tab to -1"). The document is gone, with its
+ * selection, its undo steps and the file that Revert returns to: an empty model
+ * holds the paint in hand (COLOR.md), which the panels show and edit until a
+ * load or File > New opens a document again. 1 when it closed an open
+ * document, 0 when none was open, 255 for a null engine.
  *
  * # Safety
  * `e` must be NULL or a pointer from `jas_engine_new` that is still live.

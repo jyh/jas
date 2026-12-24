@@ -31,6 +31,15 @@ private let t = (0..<3).map { _ in UUID() }
     #expect(tabAfterClose(ids: [t[0]], closing: t[0], selected: t[0]) == nil)
 }
 
+/// With no document open the panels act on a model that is no document: it takes
+/// no `Untitled-N` from the next one, and it is not one that has been saved.
+@Test func thePanelsModelWithNoDocumentTakesNoName() {
+    let view = buildActiveDocumentView(model: WorkspaceState().dockModel)
+    #expect(view["filename"] as? String == "" && view["has_filename"] as? Bool == false)
+    let saved = buildActiveDocumentView(model: Model(filename: "a.svg"))
+    #expect(saved["has_filename"] as? Bool == true)
+}
+
 /// The closing itself: `removeCanvas` puts the tab that `tabAfterClose` chose
 /// in front, and the panels act on its document.
 @Test func aClosedDocumentPutsTheOneToItsLeftInFront() {

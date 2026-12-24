@@ -30,7 +30,7 @@ public enum HostDocument {
     /// one that cannot be read, is reported in an alert and reverts to
     /// nothing; both were the menu's own checks before row 374.
     public static func readTheSavedFile(_ model: Model) -> String? {
-        if model.filename.hasPrefix("Untitled-") { return nil }
+        if !model.hasFilename { return nil }
         do {
             let attrs = try FileManager.default.attributesOfItem(atPath: model.filename)
             if let size = attrs[.size] as? Int, size > 100 * 1024 * 1024 {

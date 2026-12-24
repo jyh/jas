@@ -1184,6 +1184,13 @@ impl Model {
         self.journal_head != self.saved_journal_head || self.has_open_edits()
     }
 
+    /// `active_document.has_filename` (`runtime_contexts.yaml`): the document has
+    /// been saved to a file. `Untitled-N` is the name until then, and the empty
+    /// name is that of no document at all.
+    pub fn has_filename(&self) -> bool {
+        !self.filename.is_empty() && !self.filename.starts_with("Untitled-")
+    }
+
     /// Record the current journal cursor as the on-disk baseline, after which
     /// [`is_modified`] returns `false` until the next committed edit (or until
     /// undo/redo move the cursor off this point). Call after a successful save.
