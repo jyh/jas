@@ -3,11 +3,11 @@ import Testing
 @testable import JasLib
 
 // swap_panel_state: exchange two keys of one panel's state, as the array form
-// (the active panel; Stroke's `stk_swap_arrowheads` widget) or the
-// `{panel, keys}` form (the named panel; the `swap_arrowheads` action). The
-// reference's `test_swap_panel_state.py` pins the same laws. Until this node
-// JasSwift had no arm, so the widget swapped the two globals and left the
-// panel's own values where they were.
+// (the active panel) or the `{panel, keys}` form (the named panel). The
+// reference's `test_swap_panel_state.py` pins the same laws. No shipped widget
+// uses it since 2026-12-23: Stroke's `swap_arrowheads` writes the two ends it
+// shows, and the last test here asks that action of a store alone. Beside a
+// document the shared corpus asks it (`stroke_apply/panel_display.json`).
 
 private func strokeStore() -> StateStore {
     let store = StateStore(defaults: [
@@ -70,8 +70,8 @@ private func findWidget(_ node: Any, _ id: String) -> [String: Any]? {
     let ws = try #require(WorkspaceData.load())
     let widget = try #require(findWidget(ws.data["panels"] as Any, "stk_swap_arrowheads"))
     let behavior = try #require((widget["behavior"] as? [[String: Any]])?.first)
-    // The click runs `swap_arrowheads` (one copy of the four effects, since
-    // 2026-10-25); a behavior that still declared them inline is read as is.
+    // The click runs the action `swap_arrowheads`; a behavior that declared
+    // its effects inline is read as is.
     let effects = try #require(
         (behavior["action"] as? String).flatMap { (ws.actions()[$0] as? [String: Any])?["effects"] as? [Any] }
             ?? behavior["effects"] as? [Any])

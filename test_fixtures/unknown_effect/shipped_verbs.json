@@ -536,13 +536,6 @@
       "fill_color",
       "stroke_color"
     ],
-    "swap_panel_state": {
-      "panel": "stroke",
-      "keys": [
-        "start_arrowhead",
-        "end_arrowhead"
-      ]
-    },
     "swatch.add_used_colors": {
       "library": "panel.selected_library"
     },
