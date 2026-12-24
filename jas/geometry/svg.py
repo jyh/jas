@@ -11938,6 +11938,7 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
     dom_xml_nodes: list[ET.Element] = []
     target_nids: dict[str, int] = {}
     use_target_langs: dict[str, set[str | None]] = {}
+    use_nid_target: dict[int, str] = {}
 
     def eval_rolling(cands: dict[str, list[tuple]], env) -> dict[str, str | None]:
         declared = [_CssDeclared(cs, max_layer_rank) for cs in cands.values()]
@@ -12020,6 +12021,7 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
                 tid = _use_href_id(node)
                 if tid is not None:
                     use_target_langs.setdefault(tid, set()).add(use_lang)
+                    use_nid_target[nid] = tid
         if kids:
             geom_stack.append(my_geom)
             font_stack.append(my_font)
@@ -12030,7 +12032,7 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
 
     if has_ctx_rules and target_nids:
         _css_mark_differing_use_targets(
-            dom, dom_xml_nodes, target_nids, use_target_langs,
+            dom, dom_xml_nodes, target_nids, use_target_langs, use_nid_target,
             ctx_rules_by_tag, ctx_universal_rules, ctx_disp_orders,
             light_ctx_matches, has_lang_ctx,
         )
@@ -12061,6 +12063,7 @@ def _css_mark_differing_use_targets(
     dom_xml_nodes: list[ET.Element],
     target_nids: dict[str, int],
     use_target_langs: dict[str, set[str | None]],
+    use_nid_target: dict[int, str],
     ctx_rules_by_tag: dict[str, list[tuple]],
     ctx_universal_rules: list[tuple],
     ctx_disp_orders: set[int],
@@ -12069,10 +12072,13 @@ def _css_mark_differing_use_targets(
 ) -> None:
     """Tag only `<use>` targets whose shadow-tree context-dependent rule
     matches differ from their light-DOM matches, keeping unaffected copies
-    live. Total shadow-check node visits are bounded to `max(2 * len(dom), 64)`
-    so overlapping nested targets stay strictly O(N)."""
+    live. Targets are visited in document order (`t_nid`) so budget-bounded
+    decisions are deterministic across runs and ports. Total shadow-check
+    node visits are bounded to `max(2 * len(dom), 64)` so overlapping nested
+    targets stay strictly O(N)."""
     budget = max(2 * len(dom), 64)
     ctx_has_display = bool(ctx_disp_orders)
+    sorted_targets = sorted(target_nids.items(), key=lambda kv: kv[1])
 
     def _mark_open(tn: ET.Element, has_disp: bool) -> None:
         if has_disp:
@@ -12080,14 +12086,43 @@ def _css_mark_differing_use_targets(
         elif _CSS_USE_VARS_ATTR not in tn.attrib:
             tn.attrib[_CSS_USE_VARS_ATTR] = "1"
 
-    for tid, t_nid in target_nids.items():
-        t_node = dom_xml_nodes[t_nid]
-        if has_lang_ctx:
+    lang_marked: set[int] = set()
+    if has_lang_ctx:
+        xml_lang_key = ("http://www.w3.org/XML/1998/namespace", "lang")
+        plain_lang_key = ("", "lang")
+        lang_queue: list[int] = []
+        for tid, t_nid in sorted_targets:
             p_nid = dom[t_nid]["parent"]
             parent_lang = dom[p_nid]["lang"] if p_nid is not None else None
             if any(ul != parent_lang for ul in use_target_langs.get(tid, ())):
-                _mark_open(t_node, ctx_has_display)
-                continue
+                _mark_open(dom_xml_nodes[t_nid], ctx_has_display)
+                lang_marked.add(t_nid)
+                lang_queue.append(t_nid)
+        lang_visited: set[int] = set()
+        while lang_queue:
+            desc_st: list[int] = [lang_queue.pop()]
+            while desc_st:
+                cur_nid = desc_st.pop()
+                if cur_nid in lang_visited:
+                    continue
+                cur_attrs = dom[cur_nid]["attrs"]
+                if xml_lang_key in cur_attrs or plain_lang_key in cur_attrs:
+                    continue
+                lang_visited.add(cur_nid)
+                inner_tid = use_nid_target.get(cur_nid)
+                if inner_tid is not None:
+                    inner_nid = target_nids.get(inner_tid)
+                    if inner_nid is not None and inner_nid not in lang_marked:
+                        lang_marked.add(inner_nid)
+                        _mark_open(dom_xml_nodes[inner_nid], ctx_has_display)
+                        lang_queue.append(inner_nid)
+                for ch_nid in reversed(dom[cur_nid]["children"]):
+                    desc_st.append(ch_nid)
+
+    for tid, t_nid in sorted_targets:
+        if t_nid in lang_marked:
+            continue
+        t_node = dom_xml_nodes[t_nid]
         sub_orig: list[int] = []
         mini_dom: list[dict] = []
         st: list[tuple[int, int | None]] = [(t_nid, None)]

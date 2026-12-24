@@ -540,6 +540,11 @@
       "name": "use_with_non_ctx_rule_only_stays_live",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"30\"><style>rect{fill:#00ff00}</style><defs><rect id=\"r\" width=\"8\" height=\"8\" stroke=\"none\"/></defs><use href=\"#r\" x=\"10\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"30\"><defs><rect id=\"r\" width=\"8\" height=\"8\" fill=\"#00ff00\" stroke=\"none\"/></defs><use href=\"#r\" x=\"10\"/></svg>"
+    },
+    {
+      "name": "use_ctx_budget_order_before_stays_live_after_opens",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>g &gt; rect{fill:#00ff00}</style><defs><rect id=\"before\" width=\"8\" height=\"8\" fill=\"#0000ff\" stroke=\"none\"/><g id=\"n0\"><g id=\"n1\"><g id=\"n2\"><g id=\"n3\"><g id=\"n4\"><g id=\"n5\"><g id=\"n6\"><g id=\"n7\"><g id=\"n8\"><g id=\"n9\"><g id=\"n10\"><g id=\"n11\"><g id=\"n12\"><g id=\"n13\"><rect width=\"8\" height=\"8\" stroke=\"none\"/></g></g></g></g></g></g></g></g></g></g></g></g></g></g><rect id=\"after\" width=\"8\" height=\"8\" fill=\"#ff0000\" stroke=\"none\"/><use href=\"#n0\"/><use href=\"#n1\"/><use href=\"#n2\"/><use href=\"#n3\"/><use href=\"#n4\"/><use href=\"#n5\"/><use href=\"#n6\"/><use href=\"#n7\"/><use href=\"#n8\"/><use href=\"#n9\"/><use href=\"#n10\"/><use href=\"#n11\"/><use href=\"#n12\"/><use href=\"#n13\"/></defs><use href=\"#before\" y=\"10\"/><use href=\"#after\" y=\"20\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><defs><rect id=\"before\" width=\"8\" height=\"8\" fill=\"#0000ff\" stroke=\"none\"/></defs><use href=\"#before\" y=\"10\"/><rect width=\"8\" height=\"8\" fill=\"#ff0000\" stroke=\"none\" transform=\"translate(0,20)\"/></svg>"
     }
   ]
 }

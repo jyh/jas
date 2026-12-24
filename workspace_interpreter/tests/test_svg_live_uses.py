@@ -19,7 +19,7 @@ def _read(svg):
 def test_svg_live_uses_corpus():
     with open(FIXTURE_PATH, encoding="utf-8") as f:
         cases = json.load(f)["cases"]
-    assert len(cases) >= 108
+    assert len(cases) >= 109
     wrong = [c["name"] for c in cases if _read(c["svg"]) != _read(c["twin"])]
     assert not wrong, f"{len(wrong)} of {len(cases)} differ from their twins: {wrong}"
 

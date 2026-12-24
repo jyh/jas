@@ -10959,6 +10959,7 @@ private func markDifferingUseTargets(
     domXmlNodes: [XMLElement],
     targetNids: [CssWord: Int],
     useTargetLangs: [CssWord: [String?]],
+    useNidTarget: [Int: CssWord],
     rulesByTag: [CssWord: [PreCssRule]],
     universalRules: [PreCssRule],
     ctxDispOrders: Set<Int>,
@@ -10967,19 +10968,52 @@ private func markDifferingUseTargets(
 ) {
     var budget = max(2 * dom.count, 64)
     let ctxHasDisplay = !ctxDispOrders.isEmpty
-    for (tid, tNid) in targetNids {
-        let tNode = domXmlNodes[tNid]
-        if hasLangCtx {
+    let sortedTargets = targetNids.sorted { $0.value < $1.value }
+
+    func markOpen(_ tNode: XMLElement, _ hasDisp: Bool) {
+        if hasDisp {
+            tNode.say(cssUseVarsAttr, "d")
+        } else if tNode.said(cssUseVarsAttr) == nil {
+            tNode.say(cssUseVarsAttr, "1")
+        }
+    }
+
+    var langMarked: Set<Int> = []
+    if hasLangCtx {
+        let xmlLangKey = CssAttrKey(ns: "http://www.w3.org/XML/1998/namespace", name: "lang")
+        let plainLangKey = CssAttrKey(ns: "", name: "lang")
+        var langQueue: [Int] = []
+        for (tid, tNid) in sortedTargets {
             let parentLang = dom[tNid].parent.flatMap { dom[$0].lang }
             if let langs = useTargetLangs[tid], langs.contains(where: { !cssOptSame($0, parentLang) }) {
-                if ctxHasDisplay {
-                    tNode.say(cssUseVarsAttr, "d")
-                } else if tNode.said(cssUseVarsAttr) == nil {
-                    tNode.say(cssUseVarsAttr, "1")
-                }
-                continue
+                markOpen(domXmlNodes[tNid], ctxHasDisplay)
+                langMarked.insert(tNid)
+                langQueue.append(tNid)
             }
         }
+        var langVisited: Set<Int> = []
+        while let rootTNid = langQueue.popLast() {
+            var descSt: [Int] = [rootTNid]
+            while let curNid = descSt.popLast() {
+                if !langVisited.insert(curNid).inserted { continue }
+                let curAttrs = dom[curNid].attrs
+                if curAttrs[xmlLangKey] != nil || curAttrs[plainLangKey] != nil { continue }
+                if let innerTid = useNidTarget[curNid],
+                   let innerNid = targetNids[innerTid],
+                   langMarked.insert(innerNid).inserted {
+                    markOpen(domXmlNodes[innerNid], ctxHasDisplay)
+                    langQueue.append(innerNid)
+                }
+                for chNid in dom[curNid].children.reversed() {
+                    descSt.append(chNid)
+                }
+            }
+        }
+    }
+
+    for (_, tNid) in sortedTargets {
+        if langMarked.contains(tNid) { continue }
+        let tNode = domXmlNodes[tNid]
         var subOrig: [Int] = []
         var miniDom: [CssNode] = []
         var st: [(Int, Int?)] = [(tNid, nil)]
@@ -11098,6 +11132,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
     var domXmlNodes: [XMLElement] = []
     var targetNids: [CssWord: Int] = [:]
     var useTargetLangs: [CssWord: [String?]] = [:]
+    var useNidTarget: [Int: CssWord] = [:]
 
     let maxLayerRank = layerRanks.first ?? 0
     let pre = buildPreRules(rules, layerRanks, maxLayerRank)
@@ -11161,7 +11196,9 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
             if hasCtxRules && pre.hasLangCtx && cssSame(node.localName ?? node.name ?? "", "use"),
                let tid = useNodeHrefId(node) {
                 let ul = (nid < dom.count) ? dom[nid].lang : nil
-                useTargetLangs[CssWord(text: tid), default: []].append(ul)
+                let cw = CssWord(text: tid)
+                useTargetLangs[cw, default: []].append(ul)
+                useNidTarget[nid] = cw
             }
             let parentGeom = geomStack.last ?? [:]
             let parentFont = fontStack.last ?? 16.0
@@ -11246,6 +11283,7 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
             domXmlNodes: domXmlNodes,
             targetNids: targetNids,
             useTargetLangs: useTargetLangs,
+            useNidTarget: useNidTarget,
             rulesByTag: pre.rulesByTag,
             universalRules: pre.universalRules,
             ctxDispOrders: pre.ctxDispOrders,

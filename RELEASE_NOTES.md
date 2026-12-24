@@ -28,7 +28,7 @@ here.*
 
 **What changed.** Stylesheet selectors previously matched `<use>` targets only once in the light DOM where the target was defined (for example under `<defs>` or a `<g>`), so rules such as `defs *`, `g > rect`, `svg rect`, `:root rect`, or `:nth-child(2)` either leaked from the definition's ancestors/siblings into every `<use>` copy or failed to match `:first-child` on the cloned root. Each opened `<use>` shadow tree now re-matches context-dependent stylesheet rules as a standalone shadow tree rooted at the cloned target (matching Chrome 159 / SVG 2): combinators and sibling/structural pseudo-classes stop at the shadow boundary, `:first-child`/`:only-child` match the cloned root, `:root` and unscoped `:scope` never match inside a shadow tree, and nested `<use>` elements start their own inner shadow trees while keeping inherited custom properties, font size, geometry, and `xml:lang`.
 
-**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`use_shadow_*`, 23 pairs, 272 total) and `test_fixtures/svg_symbols/live_uses.json` (4 pairs, 108 total), read by the reference, Rust, and Swift.
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`use_shadow_*`, 27 pairs, 276 total) and `test_fixtures/svg_symbols/live_uses.json` (5 pairs, 109 total), read by the reference, Rust, and Swift.
 
 ## 2026-12-24 — A path without a stroke draws no brush (every app)
 

@@ -12418,6 +12418,7 @@ fn compute_differing_use_targets(
     dom: &[CssNode],
     target_nids: &HashMap<String, usize>,
     use_target_langs: &HashMap<String, Vec<Option<String>>>,
+    use_nid_target: &HashMap<usize, String>,
     rules_by_tag: &HashMap<&str, Vec<PreCssRule<'_>>>,
     universal_rules: &[PreCssRule<'_>],
     ctx_disp_orders: &std::collections::HashSet<usize>,
@@ -12427,13 +12428,50 @@ fn compute_differing_use_targets(
     let mut marks: HashMap<usize, u8> = HashMap::new();
     let mut budget: isize = (2 * dom.len()).max(64) as isize;
     let ctx_has_display = !ctx_disp_orders.is_empty();
-    for (tid, &t_nid) in target_nids {
-        if has_lang_ctx {
+    let mut sorted_targets: Vec<(&str, usize)> = target_nids.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+    sorted_targets.sort_unstable_by_key(|&(_, nid)| nid);
+
+    let mut lang_marked: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    if has_lang_ctx {
+        let xml_lang_key = ("http://www.w3.org/XML/1998/namespace".to_string(), "lang".to_string());
+        let plain_lang_key = (String::new(), "lang".to_string());
+        let mut lang_queue: Vec<usize> = Vec::new();
+        for &(tid, t_nid) in &sorted_targets {
             let parent_lang = dom[t_nid].parent.and_then(|p| dom[p].lang.as_deref());
             if use_target_langs.get(tid).is_some_and(|ls| ls.iter().any(|ul| ul.as_deref() != parent_lang)) {
                 marks.insert(t_nid, if ctx_has_display { 2 } else { 1 });
-                continue;
+                lang_marked.insert(t_nid);
+                lang_queue.push(t_nid);
             }
+        }
+        let mut lang_visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        while let Some(root_t_nid) = lang_queue.pop() {
+            let mut desc_st: Vec<usize> = vec![root_t_nid];
+            while let Some(cur_nid) = desc_st.pop() {
+                if !lang_visited.insert(cur_nid) {
+                    continue;
+                }
+                let cur_attrs = &dom[cur_nid].attrs;
+                if cur_attrs.contains_key(&xml_lang_key) || cur_attrs.contains_key(&plain_lang_key) {
+                    continue;
+                }
+                if let Some(inner_tid) = use_nid_target.get(&cur_nid)
+                    && let Some(&inner_nid) = target_nids.get(inner_tid.as_str())
+                    && lang_marked.insert(inner_nid)
+                {
+                    marks.insert(inner_nid, if ctx_has_display { 2 } else { 1 });
+                    lang_queue.push(inner_nid);
+                }
+                for &ch_nid in dom[cur_nid].children.iter().rev() {
+                    desc_st.push(ch_nid);
+                }
+            }
+        }
+    }
+
+    for &(_tid, t_nid) in &sorted_targets {
+        if lang_marked.contains(&t_nid) {
+            continue;
         }
         let mut sub_orig: Vec<usize> = Vec::new();
         let mut mini_dom: Vec<CssNode> = Vec::new();
@@ -12593,6 +12631,7 @@ fn apply_css(
     let mut light_ctx_matches: Vec<Vec<(usize, usize)>> = Vec::new();
     let mut target_nids: HashMap<String, usize> = HashMap::new();
     let mut use_target_langs: HashMap<String, Vec<Option<String>>> = HashMap::new();
+    let mut use_nid_target: HashMap<usize, String> = HashMap::new();
 
     let owned = std::mem::replace(
         root,
@@ -12640,7 +12679,8 @@ fn apply_css(
                     && let Some(tid) = use_node_href_id(&node)
                 {
                     let ul = dom.get(nid).and_then(|d| d.lang.clone());
-                    use_target_langs.entry(tid).or_default().push(ul);
+                    use_target_langs.entry(tid.clone()).or_default().push(ul);
+                    use_nid_target.insert(nid, tid);
                 }
                 let parent_geom = geom_stack.last().unwrap_or(&empty_geom);
                 let parent_font = font_stack.last().copied().unwrap_or(16.0);
@@ -12707,6 +12747,7 @@ fn apply_css(
             &dom,
             &target_nids,
             &use_target_langs,
+            &use_nid_target,
             &pre.rules_by_tag,
             &pre.universal_rules,
             &pre.ctx_disp_orders,
@@ -18971,7 +19012,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/live_uses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid live_uses.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 108);
+        assert!(cases.len() >= 109);
         each_twin(cases);
         // Two sides that both lost their copy are alike: the name says where one lives.
         for c in cases {
@@ -19167,7 +19208,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 272);
+        assert!(cases.len() >= 276);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
