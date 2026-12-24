@@ -5780,104 +5780,49 @@ def _textpath_total_length(cmds: tuple[PathCommand, ...]) -> float:
 
 
 def _reverse_path_commands(cmds: tuple[PathCommand, ...]) -> tuple[PathCommand, ...]:
-    """Reverse path geometry for SVG 2 `<textPath side="right">`: expand smooth
-    curves, reverse every subpath's segments (flipping arc sweep flags), and
-    emit subpaths in reverse order so text flows from the end to the start."""
+    """Reverse plain-segment path geometry for SVG 2 `<textPath side="right">`:
+    reverse every subpath's segments and emit subpaths in reverse order so text
+    flows from the end to the start (`_parse_path_d` expands S/T/A via
+    `plain_segments`)."""
     subpaths: list[tuple[tuple[float, float], tuple[float, float], list[tuple[tuple[float, float], PathCommand]], bool]] = []
-    cur_x = cur_y = 0.0
-    start_x = start_y = 0.0
+    cur_x = cur_y = start_x = start_y = 0.0
     has_subpath = False
     cur_segs: list[tuple[tuple[float, float], PathCommand]] = []
-    last_c2: tuple[float, float] | None = None
-    last_q1: tuple[float, float] | None = None
 
     def flush(closed: bool) -> None:
         nonlocal has_subpath, cur_segs
-        if not has_subpath:
-            return
-        subpaths.append(((start_x, start_y), (cur_x, cur_y), cur_segs, closed))
-        cur_segs = []
-        has_subpath = False
-
-    def ensure_subpath() -> None:
-        nonlocal has_subpath, start_x, start_y
-        if not has_subpath:
-            start_x, start_y = cur_x, cur_y
-            has_subpath = True
+        if has_subpath:
+            subpaths.append(((start_x, start_y), (cur_x, cur_y), cur_segs, closed))
+            cur_segs = []
+            has_subpath = False
 
     for cmd in cmds:
         match cmd:
             case MoveTo(x, y):
                 flush(False)
-                cur_x, cur_y = x, y
-                start_x, start_y = x, y
+                cur_x = start_x = x
+                cur_y = start_y = y
                 has_subpath = True
-                last_c2 = None
-                last_q1 = None
-            case LineTo(x, y):
-                ensure_subpath()
+            case LineTo(x, y) | CurveTo(_, _, _, _, x, y) | QuadTo(_, _, x, y):
+                if not has_subpath:
+                    start_x, start_y, has_subpath = cur_x, cur_y, True
                 cur_segs.append(((cur_x, cur_y), cmd))
                 cur_x, cur_y = x, y
-                last_c2 = None
-                last_q1 = None
-            case CurveTo(x1, y1, x2, y2, x, y):
-                ensure_subpath()
-                cur_segs.append(((cur_x, cur_y), cmd))
-                cur_x, cur_y = x, y
-                last_c2 = (x2, y2)
-                last_q1 = None
-            case SmoothCurveTo(x2, y2, x, y):
-                ensure_subpath()
-                if last_c2 is not None:
-                    x1, y1 = 2.0 * cur_x - last_c2[0], 2.0 * cur_y - last_c2[1]
-                else:
-                    x1, y1 = cur_x, cur_y
-                cur_segs.append(((cur_x, cur_y), CurveTo(x1, y1, x2, y2, x, y)))
-                cur_x, cur_y = x, y
-                last_c2 = (x2, y2)
-                last_q1 = None
-            case QuadTo(x1, y1, x, y):
-                ensure_subpath()
-                cur_segs.append(((cur_x, cur_y), cmd))
-                cur_x, cur_y = x, y
-                last_q1 = (x1, y1)
-                last_c2 = None
-            case SmoothQuadTo(x, y):
-                ensure_subpath()
-                if last_q1 is not None:
-                    x1, y1 = 2.0 * cur_x - last_q1[0], 2.0 * cur_y - last_q1[1]
-                else:
-                    x1, y1 = cur_x, cur_y
-                cur_segs.append(((cur_x, cur_y), QuadTo(x1, y1, x, y)))
-                cur_x, cur_y = x, y
-                last_q1 = (x1, y1)
-                last_c2 = None
-            case ArcTo():
-                ensure_subpath()
-                cur_segs.append(((cur_x, cur_y), cmd))
-                cur_x, cur_y = cmd.x, cmd.y
-                last_c2 = None
-                last_q1 = None
             case ClosePath():
                 if has_subpath:
                     if abs(cur_x - start_x) > 1e-9 or abs(cur_y - start_y) > 1e-9:
                         cur_segs.append(((cur_x, cur_y), LineTo(start_x, start_y)))
                     cur_x, cur_y = start_x, start_y
                     flush(True)
-                last_c2 = None
-                last_q1 = None
     flush(False)
 
-    non_empty = [sp for sp in subpaths if sp[2] or sp[3]]
+    non_empty = [sp for sp in subpaths if sp[2]]
     if non_empty:
         subpaths = non_empty
 
     out: list[PathCommand] = []
     for (sx, sy), (ex, ey), segs, closed in reversed(subpaths):
-        if closed:
-            out.append(MoveTo(sx, sy))
-        else:
-            out.append(MoveTo(ex, ey))
+        out.append(MoveTo(sx, sy) if closed else MoveTo(ex, ey))
         for (p0x, p0y), seg in reversed(segs):
             match seg:
                 case LineTo():
@@ -5886,8 +5831,6 @@ def _reverse_path_commands(cmds: tuple[PathCommand, ...]) -> tuple[PathCommand, 
                     out.append(CurveTo(x2, y2, x1, y1, p0x, p0y))
                 case QuadTo(x1, y1, _, _):
                     out.append(QuadTo(x1, y1, p0x, p0y))
-                case ArcTo(rx, ry, rot, large_arc, sweep, _, _):
-                    out.append(ArcTo(rx, ry, rot, large_arc, not sweep, p0x, p0y))
         if closed:
             out.append(ClosePath())
     return tuple(out)

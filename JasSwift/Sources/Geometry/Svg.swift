@@ -3481,9 +3481,10 @@ private func textPathTotalLength(_ cmds: [PathCommand]) -> Double {
     return total
 }
 
-/// Reverse path geometry for SVG 2 `<textPath side="right">`: expand smooth
-/// curves, reverse every subpath's segments (flipping arc sweep flags), and
-/// emit subpaths in reverse order so text flows from the end to the start.
+/// Reverse plain-segment path geometry for SVG 2 `<textPath side="right">`:
+/// reverse every subpath's segments and emit subpaths in reverse order so text
+/// flows from the end to the start (`parsePathD` expands S/T/A via
+/// `plainSegments`).
 func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
     struct Subpath {
         let start: (Double, Double)
@@ -3496,20 +3497,12 @@ func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
     var startX = 0.0, startY = 0.0
     var hasSubpath = false
     var curSegs: [((Double, Double), PathCommand)] = []
-    var lastC2: (Double, Double)? = nil
-    var lastQ1: (Double, Double)? = nil
 
     func flush(_ closed: Bool) {
         guard hasSubpath else { return }
         subpaths.append(Subpath(start: (startX, startY), end: (curX, curY), segs: curSegs, closed: closed))
         curSegs = []
         hasSubpath = false
-    }
-    func ensureSubpath() {
-        if !hasSubpath {
-            startX = curX; startY = curY
-            hasSubpath = true
-        }
     }
 
     for cmd in cmds {
@@ -3518,39 +3511,15 @@ func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
             flush(false)
             curX = x; curY = y; startX = x; startY = y
             hasSubpath = true
-            lastC2 = nil; lastQ1 = nil
-        case .lineTo(let x, let y):
-            ensureSubpath()
+        case .lineTo(let x, let y),
+             .curveTo(_, _, _, _, let x, let y),
+             .quadTo(_, _, let x, let y):
+            if !hasSubpath {
+                startX = curX; startY = curY
+                hasSubpath = true
+            }
             curSegs.append(((curX, curY), cmd))
             curX = x; curY = y
-            lastC2 = nil; lastQ1 = nil
-        case .curveTo(_, _, let x2, let y2, let x, let y):
-            ensureSubpath()
-            curSegs.append(((curX, curY), cmd))
-            curX = x; curY = y
-            lastC2 = (x2, y2); lastQ1 = nil
-        case .smoothCurveTo(let x2, let y2, let x, let y):
-            ensureSubpath()
-            let (x1, y1) = lastC2.map { (2.0 * curX - $0.0, 2.0 * curY - $0.1) } ?? (curX, curY)
-            curSegs.append(((curX, curY), .curveTo(x1: x1, y1: y1, x2: x2, y2: y2, x: x, y: y)))
-            curX = x; curY = y
-            lastC2 = (x2, y2); lastQ1 = nil
-        case .quadTo(let x1, let y1, let x, let y):
-            ensureSubpath()
-            curSegs.append(((curX, curY), cmd))
-            curX = x; curY = y
-            lastQ1 = (x1, y1); lastC2 = nil
-        case .smoothQuadTo(let x, let y):
-            ensureSubpath()
-            let (x1, y1) = lastQ1.map { (2.0 * curX - $0.0, 2.0 * curY - $0.1) } ?? (curX, curY)
-            curSegs.append(((curX, curY), .quadTo(x1: x1, y1: y1, x: x, y: y)))
-            curX = x; curY = y
-            lastQ1 = (x1, y1); lastC2 = nil
-        case .arcTo(_, _, _, _, _, let x, let y):
-            ensureSubpath()
-            curSegs.append(((curX, curY), cmd))
-            curX = x; curY = y
-            lastC2 = nil; lastQ1 = nil
         case .closePath:
             if hasSubpath {
                 if abs(curX - startX) > 1e-9 || abs(curY - startY) > 1e-9 {
@@ -3559,13 +3528,14 @@ func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
                 curX = startX; curY = startY
                 flush(true)
             }
-            lastC2 = nil; lastQ1 = nil
+        default:
+            break
         }
     }
     flush(false)
 
-    if subpaths.contains(where: { !$0.segs.isEmpty || $0.closed }) {
-        subpaths.removeAll { $0.segs.isEmpty && !$0.closed }
+    if subpaths.contains(where: { !$0.segs.isEmpty }) {
+        subpaths.removeAll { $0.segs.isEmpty }
     }
 
     var out: [PathCommand] = []
@@ -3581,8 +3551,6 @@ func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
                 out.append(.curveTo(x1: x2, y1: y2, x2: x1, y2: y1, x: p0x, y: p0y))
             case .quadTo(let x1, let y1, _, _):
                 out.append(.quadTo(x1: x1, y1: y1, x: p0x, y: p0y))
-            case .arcTo(let rx, let ry, let rot, let largeArc, let sweep, _, _):
-                out.append(.arcTo(rx: rx, ry: ry, rotation: rot, largeArc: largeArc, sweep: !sweep, x: p0x, y: p0y))
             default:
                 break
             }

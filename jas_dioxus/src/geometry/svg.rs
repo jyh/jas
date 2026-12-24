@@ -5112,9 +5112,10 @@ fn textpath_total_length(cmds: &[PathCommand]) -> f64 {
     total
 }
 
-/// Reverse path geometry for SVG 2 `<textPath side="right">`: expand smooth
-/// curves, reverse every subpath's segments (flipping arc sweep flags), and
-/// emit subpaths in reverse order so text flows from the end to the start.
+/// Reverse plain-segment path geometry for SVG 2 `<textPath side="right">`:
+/// reverse every subpath's segments and emit subpaths in reverse order so text
+/// flows from the end to the start (`parse_path_d` expands S/T/A via
+/// `plain_segments`).
 pub(super) fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
     struct Subpath {
         start: (f64, f64),
@@ -5127,8 +5128,6 @@ pub(super) fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
     let (mut start_x, mut start_y) = (0.0, 0.0);
     let mut has_subpath = false;
     let mut cur_segs: Vec<((f64, f64), PathCommand)> = Vec::new();
-    let mut last_c2: Option<(f64, f64)> = None;
-    let mut last_q1: Option<(f64, f64)> = None;
 
     let flush = |closed: bool,
                  has_subpath: &mut bool,
@@ -5138,16 +5137,15 @@ pub(super) fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
                  start_y: f64,
                  cur_x: f64,
                  cur_y: f64| {
-        if !*has_subpath {
-            return;
+        if *has_subpath {
+            subpaths.push(Subpath {
+                start: (start_x, start_y),
+                end: (cur_x, cur_y),
+                segs: std::mem::take(cur_segs),
+                closed,
+            });
+            *has_subpath = false;
         }
-        subpaths.push(Subpath {
-            start: (start_x, start_y),
-            end: (cur_x, cur_y),
-            segs: std::mem::take(cur_segs),
-            closed,
-        });
-        *has_subpath = false;
     };
 
     for cmd in cmds {
@@ -5159,88 +5157,18 @@ pub(super) fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
                 start_x = x;
                 start_y = y;
                 has_subpath = true;
-                last_c2 = None;
-                last_q1 = None;
             }
-            PathCommand::LineTo { x, y } => {
+            PathCommand::LineTo { x, y }
+            | PathCommand::CurveTo { x, y, .. }
+            | PathCommand::QuadTo { x, y, .. } => {
                 if !has_subpath {
                     start_x = cur_x;
                     start_y = cur_y;
                     has_subpath = true;
                 }
-                cur_segs.push(((cur_x, cur_y), PathCommand::LineTo { x, y }));
+                cur_segs.push(((cur_x, cur_y), cmd.clone()));
                 cur_x = x;
                 cur_y = y;
-                last_c2 = None;
-                last_q1 = None;
-            }
-            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
-                if !has_subpath {
-                    start_x = cur_x;
-                    start_y = cur_y;
-                    has_subpath = true;
-                }
-                cur_segs.push(((cur_x, cur_y), PathCommand::CurveTo { x1, y1, x2, y2, x, y }));
-                cur_x = x;
-                cur_y = y;
-                last_c2 = Some((x2, y2));
-                last_q1 = None;
-            }
-            PathCommand::SmoothCurveTo { x2, y2, x, y } => {
-                if !has_subpath {
-                    start_x = cur_x;
-                    start_y = cur_y;
-                    has_subpath = true;
-                }
-                let (x1, y1) = match last_c2 {
-                    Some((lx, ly)) => (2.0 * cur_x - lx, 2.0 * cur_y - ly),
-                    None => (cur_x, cur_y),
-                };
-                cur_segs.push(((cur_x, cur_y), PathCommand::CurveTo { x1, y1, x2, y2, x, y }));
-                cur_x = x;
-                cur_y = y;
-                last_c2 = Some((x2, y2));
-                last_q1 = None;
-            }
-            PathCommand::QuadTo { x1, y1, x, y } => {
-                if !has_subpath {
-                    start_x = cur_x;
-                    start_y = cur_y;
-                    has_subpath = true;
-                }
-                cur_segs.push(((cur_x, cur_y), PathCommand::QuadTo { x1, y1, x, y }));
-                cur_x = x;
-                cur_y = y;
-                last_q1 = Some((x1, y1));
-                last_c2 = None;
-            }
-            PathCommand::SmoothQuadTo { x, y } => {
-                if !has_subpath {
-                    start_x = cur_x;
-                    start_y = cur_y;
-                    has_subpath = true;
-                }
-                let (x1, y1) = match last_q1 {
-                    Some((lx, ly)) => (2.0 * cur_x - lx, 2.0 * cur_y - ly),
-                    None => (cur_x, cur_y),
-                };
-                cur_segs.push(((cur_x, cur_y), PathCommand::QuadTo { x1, y1, x, y }));
-                cur_x = x;
-                cur_y = y;
-                last_q1 = Some((x1, y1));
-                last_c2 = None;
-            }
-            PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep, x, y } => {
-                if !has_subpath {
-                    start_x = cur_x;
-                    start_y = cur_y;
-                    has_subpath = true;
-                }
-                cur_segs.push(((cur_x, cur_y), PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep, x, y }));
-                cur_x = x;
-                cur_y = y;
-                last_c2 = None;
-                last_q1 = None;
             }
             PathCommand::ClosePath => {
                 if has_subpath {
@@ -5251,15 +5179,14 @@ pub(super) fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
                     cur_y = start_y;
                     flush(true, &mut has_subpath, &mut cur_segs, &mut subpaths, start_x, start_y, cur_x, cur_y);
                 }
-                last_c2 = None;
-                last_q1 = None;
             }
+            _ => {}
         }
     }
     flush(false, &mut has_subpath, &mut cur_segs, &mut subpaths, start_x, start_y, cur_x, cur_y);
 
-    if subpaths.iter().any(|sp| !sp.segs.is_empty() || sp.closed) {
-        subpaths.retain(|sp| !sp.segs.is_empty() || sp.closed);
+    if subpaths.iter().any(|sp| !sp.segs.is_empty()) {
+        subpaths.retain(|sp| !sp.segs.is_empty());
     }
 
     let mut out = Vec::with_capacity(cmds.len());
@@ -5274,9 +5201,6 @@ pub(super) fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
                 }
                 PathCommand::QuadTo { x1, y1, .. } => {
                     out.push(PathCommand::QuadTo { x1, y1, x: p0x, y: p0y });
-                }
-                PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep, .. } => {
-                    out.push(PathCommand::ArcTo { rx, ry, x_rotation, large_arc, sweep: !sweep, x: p0x, y: p0y });
                 }
                 _ => {}
             }
