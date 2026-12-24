@@ -84,6 +84,41 @@ pub(crate) fn build_selection_predicates(st: &AppState) -> serde_json::Map<Strin
     }
 }
 
+/// The Stroke panel's `panel.*` fields, for its body and its menu alike (row
+/// 793): the panel's own state, and over it the shared `stroke_host::live_values`,
+/// so that the web and the engine agree key for key, a blank for each field that
+/// the ranges of a text differ in too.
+pub(crate) fn stroke_panel_fields(st: &AppState) -> serde_json::Map<String, serde_json::Value> {
+    use serde_json::Value as J;
+    let mut m = serde_json::Map::new();
+    let sp = &st.stroke_panel;
+    m.insert("weight".into(), serde_json::json!(sp.weight));
+    m.insert("cap".into(), J::String(sp.cap.clone()));
+    m.insert("join".into(), J::String(sp.join.clone()));
+    m.insert("start_arrowhead".into(), J::String(sp.start_arrowhead.clone()));
+    m.insert("end_arrowhead".into(), J::String(sp.end_arrowhead.clone()));
+    m.insert("start_arrowhead_scale".into(), serde_json::json!(sp.start_arrowhead_scale));
+    m.insert("end_arrowhead_scale".into(), serde_json::json!(sp.end_arrowhead_scale));
+    m.insert("arrow_align".into(), J::String(sp.arrow_align.clone()));
+    m.insert("miter_limit".into(), serde_json::json!(sp.miter_limit));
+    m.insert("align_stroke".into(), J::String(sp.align.clone()));
+    m.insert("dashed".into(), J::Bool(sp.dashed));
+    m.insert("dash_align_anchors".into(), J::Bool(sp.dash_align_anchors));
+    m.insert("dash_1".into(), serde_json::json!(sp.dash_1));
+    m.insert("gap_1".into(), serde_json::json!(sp.gap_1));
+    m.insert("dash_2".into(), sp.dash_2.map_or(J::Null, |v| serde_json::json!(v)));
+    m.insert("gap_2".into(), sp.gap_2.map_or(J::Null, |v| serde_json::json!(v)));
+    m.insert("dash_3".into(), sp.dash_3.map_or(J::Null, |v| serde_json::json!(v)));
+    m.insert("gap_3".into(), sp.gap_3.map_or(J::Null, |v| serde_json::json!(v)));
+    m.extend(st.beside_the_document(|doc, default| crate::interpreter::stroke_host::live_values(doc, sp, default)));
+    // link_arrowhead_scale is a UI-only flag (not an element attribute), so it
+    // stays panel-state even under a selection.
+    m.insert("link_arrowhead_scale".into(), J::Bool(sp.link_arrowhead_scale));
+    m.insert("profile".into(), J::String(sp.profile.clone()));
+    m.insert("profile_flipped".into(), J::Bool(sp.profile_flipped));
+    m
+}
+
 pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<String, serde_json::Value> {
     use crate::interpreter::color_util::panel_channels;
     use serde_json::Value as J;
@@ -154,35 +189,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
         m.insert("hex".into(), J::String(ch.hex));
     }
 
-    // ── Stroke panel overrides ──────────────────────────────
-    // The panel's own state, and over it the shared `stroke_host::live_values`
-    // derivation so the web dock and engine always agree key-for-key (including
-    // property-by-property empty fields on mixed per-tspan text strokes).
-    let sp = &st.stroke_panel;
-    m.insert("weight".into(), serde_json::json!(sp.weight));
-    m.insert("cap".into(), J::String(sp.cap.clone()));
-    m.insert("join".into(), J::String(sp.join.clone()));
-    m.insert("start_arrowhead".into(), J::String(sp.start_arrowhead.clone()));
-    m.insert("end_arrowhead".into(), J::String(sp.end_arrowhead.clone()));
-    m.insert("start_arrowhead_scale".into(), serde_json::json!(sp.start_arrowhead_scale));
-    m.insert("end_arrowhead_scale".into(), serde_json::json!(sp.end_arrowhead_scale));
-    m.insert("arrow_align".into(), J::String(sp.arrow_align.clone()));
-    m.insert("miter_limit".into(), serde_json::json!(sp.miter_limit));
-    m.insert("align_stroke".into(), J::String(sp.align.clone()));
-    m.insert("dashed".into(), J::Bool(sp.dashed));
-    m.insert("dash_align_anchors".into(), J::Bool(sp.dash_align_anchors));
-    m.insert("dash_1".into(), serde_json::json!(sp.dash_1));
-    m.insert("gap_1".into(), serde_json::json!(sp.gap_1));
-    m.insert("dash_2".into(), sp.dash_2.map_or(J::Null, |v| serde_json::json!(v)));
-    m.insert("gap_2".into(), sp.gap_2.map_or(J::Null, |v| serde_json::json!(v)));
-    m.insert("dash_3".into(), sp.dash_3.map_or(J::Null, |v| serde_json::json!(v)));
-    m.insert("gap_3".into(), sp.gap_3.map_or(J::Null, |v| serde_json::json!(v)));
-    m.extend(st.beside_the_document(|doc, default| crate::interpreter::stroke_host::live_values(doc, sp, default)));
-    // link_arrowhead_scale is a UI-only flag (not an element attribute), so it
-    // stays panel-state even under a selection.
-    m.insert("link_arrowhead_scale".into(), J::Bool(sp.link_arrowhead_scale));
-    m.insert("profile".into(), J::String(sp.profile.clone()));
-    m.insert("profile_flipped".into(), J::Bool(sp.profile_flipped));
+    m.extend(stroke_panel_fields(st));
 
     // ── Swatches panel overrides ────────────────────────────
     // Mirror SwatchesPanelState so the swatches panel's bind

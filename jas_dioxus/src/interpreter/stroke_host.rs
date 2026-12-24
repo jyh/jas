@@ -600,6 +600,10 @@ pub(crate) mod display_corpus {
         fn select(&mut self, at: &[usize]);
         /// What the panel shows of `field`.
         fn shown(&self, field: &str) -> Value;
+        /// The rows that the panel's menu checks, by their labels.
+        fn checked(&self) -> Vec<String>;
+        /// The person's choice of the menu's row `label`.
+        fn choose(&mut self, label: &str);
         /// The person's edit of `field`, by the control that makes it.
         fn commit(&mut self, field: &str, value: &Value);
         /// The person's click on the panel's `widget`.
@@ -759,16 +763,24 @@ pub(crate) mod display_corpus {
         m
     }
 
+    fn corpus() -> Value {
+        serde_json::from_str(include_str!(concat!("../../../test_fixtures/", "stroke_apply/panel_display.json"))).unwrap()
+    }
+
+    /// Where the panel shows not `want`, or its menu checks not the cap and the join shown.
     fn differs<P: Panel>(p: &P, want: &Map<String, Value>, when: &str) -> Vec<String> {
+        static MENU: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| corpus()["menu"].take());
+        let row = |f: &str| p.shown(f).as_str().and_then(|v| MENU[f][v].as_str());
+        let (rows, checked) = (["cap", "join"].into_iter().filter_map(row).collect::<Vec<_>>(), p.checked());
+        let menu = (checked != rows).then(|| format!("{when}: the menu checks {checked:?}, not {rows:?}"));
         want.iter().filter(|(f, w)| norm(&p.shown(f)) != norm(w))
             .map(|(f, w)| format!("{when}: {f} shows {}, not {w}", p.shown(f)))
-            .collect()
+            .chain(menu).collect()
     }
 
     /// Every case, edit and typed sequence; every difference in one message.
     pub(crate) fn run<P: Panel>() {
-        let raw = include_str!(concat!("../../../test_fixtures/", "stroke_apply/panel_display.json"));
-        let corpus: Value = serde_json::from_str(raw).unwrap();
+        let corpus = corpus();
         let part = |k: &str, floor: usize| {
             let rows = corpus[k].as_array().unwrap().clone();
             assert!(rows.len() >= floor, "{k}: {} rows", rows.len());
@@ -787,6 +799,16 @@ pub(crate) mod display_corpus {
             bad.extend(differs(&p, own_map, &format!("{name}, then a plain element")));
             p.select(&[]);
             bad.extend(differs(&p, own_map, &format!("{name}, then nothing")));
+        }
+        for at in [&[0][..], &[]] {
+            let mut p = P::open(own_map, doc_of(&[json!({})]));
+            p.select(at);
+            for f in ["cap", "join"] {
+                for (v, label) in corpus["menu"][f].as_object().unwrap().iter().rev() {
+                    p.choose(label.as_str().unwrap());
+                    bad.extend(differs(&p, json!({f: v}).as_object().unwrap(), &format!("{label} chosen with {at:?} selected")));
+                }
+            }
         }
         for c in part("edits", 7) {
             let name = c["name"].as_str().unwrap();

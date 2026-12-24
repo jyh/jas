@@ -152,10 +152,29 @@ private struct DisplayRig {
         buildPanelBodyContext(ws: ws, model: model, contentId: strokePanel, opacityPanel: OpacityPanelState())
     }
 
+    /// Where the panel shows not `want`, or its menu checks not the cap and the join shown.
     func differs(_ want: [String: Any], _ when: String) throws -> [String] {
         let shown = try map(scope["panel"])
-        return want.keys.sorted().filter { said(shown[$0]) != said(want[$0]) }
+        let menu = try map(try displayCorpus()["menu"])
+        let rows = try ["cap", "join"].compactMap { try map(menu[$0])[said(shown[$0])] as? String }
+        let checked = StrokePanel.menuItems().compactMap { item -> String? in
+            guard case .radio(let label, let command, _) = item else { return nil }
+            return panelIsChecked(.stroke, cmd: command, layout: .defaultLayout(), model: model) ? label : nil
+        }
+        return (checked == rows ? [] : ["\(when): the menu checks \(checked), not \(rows)"]) + want.keys.sorted().filter { said(shown[$0]) != said(want[$0]) }
             .map { "\(when): \($0) shows \(said(shown[$0])), not \(said(want[$0]))" }
+    }
+
+    /// The person's choice of the menu's row `label`.
+    func choose(_ label: String) throws {
+        let commands = StrokePanel.menuItems().compactMap { item -> String? in
+            if case .radio(label, let command, _) = item { return command }
+            return nil
+        }
+        var layout = WorkspaceLayout.defaultLayout()
+        panelDispatch(.stroke, cmd: try #require(commands.first, "\(label)"),
+                      addr: PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0),
+                      layout: &layout, model: model)
     }
 
     func globalsSaid() -> [String: String] {
@@ -250,6 +269,17 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
         bad += try rig.differs(own, "\(name), then a plain element")
         rig.select()
         bad += try rig.differs(own, "\(name), then nothing")
+    }
+
+    for at in [[0], []] {
+        let rig = try DisplayRig(own: own, strokes: [[:]], globals: globals)
+        rig.select(at)
+        for field in ["cap", "join"] {
+            for (value, label) in try map(try map(corpus["menu"])[field]).sorted(by: { $0.key > $1.key }) {
+                try rig.choose("\(label)")
+                bad += try rig.differs([field: value], "\(label) chosen with \(at) selected")
+            }
+        }
     }
 
     for c in try rows(corpus, "edits", floor: 7) {
