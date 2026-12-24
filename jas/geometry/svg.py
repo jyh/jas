@@ -4447,16 +4447,37 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 )
                 # A share of the path's length. This app writes a percentage;
                 # an SVG file may give a distance along the path (bare user
-                # units or an absolute length), matching Rust and Swift.
+                # units or an absolute length), scaled by the referenced
+                # path's `pathLength` when present, matching Rust and Swift.
                 offset_str = _trim_svg_ws(child.get("startOffset") or "0")
                 if offset_str.endswith("%"):
                     start_offset = (_parse_svg_number_strict(offset_str[:-1]) or 0.0) / 100.0
                 else:
                     along_px = _absolute_length_px(offset_str)
-                    along = _pt(along_px if along_px is not None else 0.0)
-                    pts = flatten_path_commands(d)
-                    total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
-                    start_offset = (along / total) if total > 0.0 else 0.0
+                    along_u = along_px if along_px is not None else 0.0
+                    raw_pl = child.get(_TEXTPATH_PATH_LENGTH_ATTR)
+                    pl = (
+                        _parse_svg_number_strict(_trim_svg_ws(raw_pl))
+                        if raw_pl is not None else None
+                    )
+                    if raw_pl is not None and (pl is None or not math.isfinite(pl) or pl == 0.0):
+                        if along_u != 0.0:
+                            return None
+                        start_offset = 0.0
+                    elif raw_pl is not None and pl is not None and pl > 0.0:
+                        pts = flatten_path_commands(d)
+                        total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
+                        if total > 0.0:
+                            start_offset = along_u / pl
+                            if not math.isfinite(start_offset):
+                                return None
+                        else:
+                            start_offset = 0.0
+                    else:
+                        along = _pt(along_u)
+                        pts = flatten_path_commands(d)
+                        total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
+                        start_offset = (along / total) if total > 0.0 else 0.0
                 tp = TextPath(
                     d=d, content=tp_content, start_offset=start_offset,
                     font_family=ff, font_size=fs,
@@ -5702,6 +5723,7 @@ _CSS_TRANSFORM_PENDING_ATTRS = (
     "transform-origin",
 )
 _TEXTPATH_TRANSFORM_ATTR = "_jas_path_tf"
+_TEXTPATH_PATH_LENGTH_ATTR = "_jas_path_len"
 # Where a path can stand and still be laid out, which is when its own transform counts
 # for a text along it. Not in a `<title>`, a `<foreignObject>` or what no browser knows.
 _TEXTPATH_PATH_STANDS_IN = frozenset({
@@ -11630,6 +11652,7 @@ def _open_uses(root: ET.Element) -> bool:
 
     def bring_path(tp_node: ET.Element) -> None:
         tp_node.attrib.pop(_TEXTPATH_TRANSFORM_ATTR, None)
+        tp_node.attrib.pop(_TEXTPATH_PATH_LENGTH_ATTR, None)
         if "path" in tp_node.attrib or "d" in tp_node.attrib:
             return
         tgt = lookup_target(tp_node)
@@ -11638,6 +11661,9 @@ def _open_uses(root: ET.Element) -> bool:
             tf_str = settle_path_transform(tgt[0])
             if tf_str is not None:
                 tp_node.attrib[_TEXTPATH_TRANSFORM_ATTR] = tf_str
+            raw_pl = tgt[0].attrib.get("pathLength")
+            if raw_pl is not None:
+                tp_node.attrib[_TEXTPATH_PATH_LENGTH_ATTR] = raw_pl
 
     # Iterative tree walk matching Rust Opening::walk.
     # Frame forms: ("children", elem_or_None, iter_kids, done_list, groups)

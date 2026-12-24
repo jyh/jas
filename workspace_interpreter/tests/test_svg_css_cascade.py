@@ -128,7 +128,56 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 360)
+    _each_twin(SPELLINGS_PATH, 363)
+
+
+def test_textpath_pathlength_boundary_cases():
+    """Row 769: startOffset length scaling by pathLength in viewBox, <use>, overflow, and spoof guard."""
+    from geometry.element import TextPath
+    from geometry.svg import svg_to_document
+
+    # viewBox scaling preserves user-unit startOffset / pathLength ratio.
+    vb_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 200 100">'
+        '<defs><path id="p" d="M15 30L105 30" pathLength="100"/></defs>'
+        '<text font-size="14"><textPath href="#p" startOffset="50">Hi</textPath></text></svg>'
+    )
+    vb_doc = svg_to_document(vb_svg)
+    vb_tp = [e for e in vb_doc.layers[0].children if isinstance(e, TextPath)]
+    assert len(vb_tp) == 1
+    assert abs(vb_tp[0].start_offset - 0.5) < 1e-9
+
+    # <use> containing <textPath> still scales by referenced pathLength.
+    use_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<defs><path id="p" d="M15 30L105 30" pathLength="100"/>'
+        '<g id="g"><text font-size="14"><textPath href="#p" startOffset="25">Hi</textPath></text></g></defs>'
+        '<use href="#g"/></svg>'
+    )
+    use_doc = svg_to_document(use_svg)
+    use_tp = [e for c in use_doc.layers[0].children for e in getattr(c, "children", [c]) if isinstance(e, TextPath)]
+    assert len(use_tp) == 1
+    assert abs(use_tp[0].start_offset - 0.25) < 1e-9
+
+    # pathLength="0" with nonzero startOffset drops text even with text-anchor="end",
+    # and tiny pathLength overflowing to infinity also drops text.
+    drop_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<defs><path id="z" d="M15 30L105 30" pathLength="0"/>'
+        '<path id="tiny" d="M15 60L105 60" pathLength="1e-320"/></defs>'
+        '<text font-size="14" text-anchor="end"><textPath href="#z" startOffset="50">A</textPath></text>'
+        '<text font-size="14"><textPath href="#tiny" startOffset="50">B</textPath></text></svg>'
+    )
+    assert len(svg_to_document(drop_svg).layers[0].children) == 0
+
+    # Spoofed internal _jas_path_len attribute on inline <textPath> is stripped and ignored.
+    spoof_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100">'
+        '<text font-size="14"><textPath path="M15 30L105 30" _jas_path_len="100" startOffset="45">Hi</textPath></text></svg>'
+    )
+    spoof_tp = [e for e in svg_to_document(spoof_svg).layers[0].children if isinstance(e, TextPath)]
+    assert len(spoof_tp) == 1
+    assert abs(spoof_tp[0].start_offset - 0.5) < 1e-9
 
 
 def test_textpath_text_anchor_codec_and_roundtrip():

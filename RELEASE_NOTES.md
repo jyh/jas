@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — SVG `<textPath>` `startOffset` length scaled by referenced `<path pathLength>` (every app)
+
+**Affects:** Saved SVG drawings where a `<textPath href="#id">` specifies a non-percentage `startOffset` length and references a `<path>` carrying a `pathLength` attribute.
+
+**What changed.** Previously, `<textPath>` ignored the referenced `<path>`'s `pathLength` attribute when converting a length `startOffset` into a fraction of the path, dividing by the geometric arc length even when `pathLength` was set (and drawing text at the raw length even when `pathLength="0"`). All three ports now transfer the referenced `<path>`'s `pathLength` during path resolution and scale length `startOffset` values by `actual_length / pathLength` (equivalently `startOffset_user_units / pathLength`), while keeping percentage `startOffset` unscaled, treating negative `pathLength` as unset, and omitting text when `pathLength` is zero or invalid with a nonzero length `startOffset` (matching Chrome 159).
+
+**Pinned by:** `test_fixtures/svg_css/spellings.json` (`textpath_startoffset_length_scales_by_pathlength`, `textpath_pathlength_zero_and_invalid_and_negative`), verified 0 px diff in Chrome 159 and read by Python, Rust, and Swift, plus `test_textpath_pathlength_boundary_cases` / `textpath_pathlength_boundary_cases` / `textPathPathLengthBoundaryCases`.
+
 ## 2026-12-23 — SVG `<textPath>` `text-anchor` (`middle` and `end`, every app)
 
 **Affects:** Saved SVG drawings using `text-anchor="middle"` or `text-anchor="end"` on `<text>` (or `<textPath>`, `<g>`, or `<style>`) with a `<textPath>` child.
