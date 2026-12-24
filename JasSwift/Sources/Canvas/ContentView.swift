@@ -171,7 +171,7 @@ public struct CanvasEntry: Identifiable {
 
 public class WorkspaceState: ObservableObject {
     @Published public var canvases: [CanvasEntry] = [] {
-        didSet { adoptAppDefaults(); giveTheFrontThePaint() }
+        didSet { adoptAppDefaults() }
     }
     @Published public var selectedTab: UUID? {
         didSet { if selectedTab != oldValue { giveTheFrontThePaint() } }
@@ -295,7 +295,8 @@ public class WorkspaceState: ObservableObject {
     /// DEFAULT colours live"): the fill and the stroke of the next shape are the
     /// app's, and the tools read them off the model, so the model in front takes
     /// them when it is made or opened and each time it comes to the front; with
-    /// no document open, the model the dock acts on does. Twin: jas_dioxus
+    /// no document open, the model the dock acts on does. `selectedTab` asks for
+    /// it: whoever changes `canvases` writes `selectedTab` after. Twin: jas_dioxus
     /// `AppState::show_tab`.
     private func giveTheFrontThePaint() {
         let front = dockModel
@@ -326,7 +327,8 @@ public class WorkspaceState: ObservableObject {
     /// canvas, and every panel button was inert; on Windows they act (flask
     /// STATUS-flask 1030). Its document is never shown.
     public private(set) lazy var appModel: Model = {
-        let m = Model(document: Document.newEmptyDocument())
+        // Named, so that it takes no `Untitled-N` from the next document.
+        let m = Model(document: Document.newEmptyDocument(), filename: "")
         m.swatchLibraries = swatchLibraries
         m.gradientLibraries = gradientLibraries
         m.stateStore.sharedBrushLibraries = brushLibraries
@@ -347,7 +349,7 @@ public class WorkspaceState: ObservableObject {
     /// (which holds a `WorkspaceState` but not the SwiftUI `addCanvas`
     /// closure) can open a fresh canvas through the same logic.
     public func addCanvas(_ model: Model) {
-        if !model.filename.hasPrefix("Untitled-"),
+        if model.hasFilename,
            let existing = canvases.first(where: { $0.model.filename == model.filename }) {
             selectedTab = existing.id
             return

@@ -222,17 +222,14 @@ func bristleFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> BristleB
                         strokeWeight: strokeWeight)
 }
 
-private func drawBrushedPath(_ ctx: CGContext, _ v: Path, box: CGRect) -> Bool {
+private func drawBrushedPath(_ ctx: CGContext, _ v: Path, _ stroke: Stroke, box: CGRect) -> Bool {
     guard let slug = v.strokeBrush, let master = lookupBrush(slug) else {
         return false
     }
     // Row 410: the element's per-instance overrides are laid over the master
     // at render time (state.yaml stroke_brush_overrides), by the shared law.
     let brush = effectiveBrush(master: master, overrides: v.strokeBrushOverrides)
-    let color = v.stroke.map { cgColor($0) }
-        ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
-    let strokeWeight = v.stroke?.width ?? 1.0
-    let strokeOpacity = v.stroke?.opacity ?? 1.0
+    let color = cgColor(stroke), strokeWeight = stroke.width, strokeOpacity = stroke.opacity
     let gradient = v.strokeGradient.flatMap { makeCGGradient($0) == nil ? nil : $0 }
 
     func fillPolygon(_ pts: [(Double, Double)]) {
@@ -291,8 +288,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path, box: CGRect) -> Bool {
                 fillCurrentPathWithGradient(ctx, gradient, box, .nonzero, opacity: br.alpha())
             }
         } else {
-            let (r, g, b, _): (Double, Double, Double, Double) =
-                v.stroke.map { $0.color.toRgba() } ?? (0, 0, 0, 1)
+            let (r, g, b, _) = stroke.color.toRgba()
             ctx.setStrokeColor(CGColor(srgbRed: r, green: g, blue: b,
                                        alpha: _knockoutShapeOpaque ? 1 : br.alpha()))
             for line in lines where line.count >= 2 {
@@ -829,7 +825,7 @@ private func roundedRectPath(_ x: Double, _ y: Double, _ w: Double, _ h: Double,
 /// stroke in its place, where it can, and says whether it did.
 func drawShape(_ ctx: CGContext, _ shape: ShapeOutline, fill: Fill?, stroke: Stroke?,
                fillGradient: Gradient? = nil, strokeGradient: Gradient? = nil,
-               brushed: (CGContext) -> Bool = { _ in false }) {
+               brushed: (CGContext, Stroke) -> Bool = { _, _ in false }) {
     ctx.beginPath()
     if let g = fillGradient, makeCGGradient(g) != nil {
         ctx.addPath(shape.exact)
@@ -839,8 +835,8 @@ func drawShape(_ ctx: CGContext, _ shape: ShapeOutline, fill: Fill?, stroke: Str
         ctx.addPath(shape.exact)
         ctx.fillPath(using: cgFillRule(shape.rule))
     }
-    if brushed(ctx) { return }
-    if let stroke { drawStroke(ctx, shape, stroke, gradient: strokeGradient.flatMap { makeCGGradient($0) == nil ? nil : $0 }) }
+    guard let stroke, !brushed(ctx, stroke) else { return }
+    drawStroke(ctx, shape, stroke, gradient: strokeGradient.flatMap { makeCGGradient($0) == nil ? nil : $0 })
 }
 
 /// A stroke (STROKE.md, How a stroke is drawn): cut short where an arrowhead
@@ -2147,8 +2143,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             drawOutline(ctx, shape.exact)
         } else {
             drawShape(ctx, shape, fill: elem.fill, stroke: elem.stroke,
-                      fillGradient: elem.fillGradient, strokeGradient: elem.strokeGradient) { ctx in
-                if case .path(let v) = elem, v.strokeBrush != nil { return drawBrushedPath(ctx, v, box: shape.box) }
+                      fillGradient: elem.fillGradient, strokeGradient: elem.strokeGradient) { ctx, stroke in
+                if case .path(let v) = elem, v.strokeBrush != nil { return drawBrushedPath(ctx, v, stroke, box: shape.box) }
                 return false
             }
         }

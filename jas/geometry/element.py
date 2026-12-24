@@ -2691,6 +2691,16 @@ def with_stroke_brush(element: Element, slug: str | None) -> Element:
     return element
 
 
+def put_stroke_brush_on(element: Element, slug: str | None) -> Element:
+    """``with_stroke_brush`` where a person puts the brush on. A brush paints
+    with the stroke, so a path without one gets the app's own, black and 1 pt
+    (BRUSHES.md, Stroke styling interaction). Clearing gives no stroke."""
+    element = with_stroke_brush(element, slug)
+    if slug is not None and isinstance(element, Path) and element.stroke is None:
+        return with_stroke(element, Stroke(Color.BLACK))
+    return element
+
+
 def with_stroke_brush_overrides(element: Element, overrides: str | None) -> Element:
     """Return a copy of element with stroke_brush_overrides replaced. A
     Line or open Polyline is promoted to a Path first when the value is not

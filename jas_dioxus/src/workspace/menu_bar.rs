@@ -809,7 +809,7 @@ fn build_menu_ctx(st: &AppState) -> serde_json::Value {
                 "can_undo": m.edit_history().0,
                 "can_redo": m.edit_history().1,
                 "is_modified": m.is_modified(),
-                "has_filename": !m.filename.starts_with("Untitled-"),
+                "has_filename": m.has_filename(),
                 // §15's VISIBLE HALF: `paste` and `paste_in_place` grey out
                 // while the active layer is locked, so the refusal the paste
                 // body enforces is seen BEFORE the artist presses Cmd+V rather

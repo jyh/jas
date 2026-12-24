@@ -21,7 +21,7 @@ from workspace_interpreter.effects import run_effects
 from workspace_interpreter.loader import load_workspace
 from workspace_interpreter.state_store import StateStore
 from workspace_interpreter.tests.store_docs import (
-    Color, Fill, Layer, Line, LineTo, MoveTo, Path, Polyline, Stroke, store_doc)
+    Color, Fill, Group, Layer, Line, LineTo, MoveTo, Path, Polyline, Stroke, store_doc)
 
 
 def _doc_with_selected_path(brush: str | None = None) -> dict:
@@ -59,7 +59,7 @@ class TestBrushApplyValueForm:
             [{"doc.set_attr_on_selection": {"attr": "stroke_brush", "value": "null"}}],
             {}, store,
         )
-        assert store.get_element((0, 0))["stroke_brush"] is None
+        assert store.get_element((0, 0)).get("stroke_brush") is None
 
     def test_unknown_attr_is_a_hard_skip(self):
         store = StateStore(document=_doc_with_selected_path())
@@ -152,13 +152,46 @@ class TestBrushApplyPromotesLine:
         )
         elem = store.get_element((0, 0))
         assert elem["type"] == "line"
-        assert elem["stroke_brush"] is None
+        assert elem.get("stroke_brush") is None
         assert elem["x1"] == 10.0
 
 
 _BUNDLE = os.path.join(
     os.path.dirname(__file__), "..", "..", "workspace", "workspace.json"
 )
+
+
+class TestABrushPaintsWithTheStroke:
+    """Row 795 (BRUSHES.md, Stroke styling interaction): a brush put on a path
+    without a stroke gives it a black one of 1 pt, and a group passes the brush
+    to its members, as in both apps. The shared cases are
+    `test_fixtures/operations/set_attr_on_selection.json`."""
+
+    @staticmethod
+    def _apply(*children):
+        store = StateStore(document=store_doc(Layer(name="L", children=children), selected=[[0, 0]]))
+        run_effects(
+            [{"dispatch": {
+                "action": "apply_brush_to_selection",
+                "params": {"library": "'default_brushes'", "brush_slug": "'flat_10'"},
+            }}],
+            {}, store, actions=load_workspace(_BUNDLE)["actions"],
+        )
+        return store.get_element((0, 0))
+
+    def test_a_path_without_a_stroke_gets_a_black_one(self):
+        elem = self._apply(Path(d=(MoveTo(0.0, 0.0), LineTo(9.0, 9.0)), fill=Fill(color=Color.from_hex("#ff0000"))))
+        assert elem["stroke_brush"] == "default_brushes/flat_10"
+        assert (elem["stroke"]["width"], elem["stroke"]["opacity"]) == (1.0, 1.0)
+        assert [elem["stroke"]["color"][c] for c in "rgb"] == [0.0, 0.0, 0.0]
+
+    def test_a_group_passes_the_brush_to_its_members(self):
+        green = Stroke(color=Color.from_hex("#008000"), width=3.0)
+        d = (MoveTo(0.0, 0.0), LineTo(9.0, 9.0))
+        group = self._apply(Group(children=(Path(d=d, stroke=green), Path(d=d))))
+        assert "stroke_brush" not in group and "stroke" not in group
+        assert [m["stroke_brush"] for m in group["children"]] == ["default_brushes/flat_10"] * 2
+        assert [m["stroke"]["width"] for m in group["children"]] == [3.0, 1.0]
 
 
 class TestBrushApplyEndToEnd:
@@ -183,4 +216,4 @@ class TestBrushApplyEndToEnd:
         # apply_brush_to_selection also clears overrides. (doc.snapshot is a
         # native-transaction effect, a no-op on the semantic-oracle path, so
         # undo mechanics are pinned in the Rust/Swift suites, not here.)
-        assert elem["stroke_brush_overrides"] is None
+        assert elem.get("stroke_brush_overrides") is None

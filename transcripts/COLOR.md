@@ -256,7 +256,8 @@ weight, ends, corners, dashes, arrowheads). The tools read them off the
 document, so a document takes them when it is made or opened and each time it
 comes to the front: File > New, Open, a click on its tab, a close that leaves
 it in front, a restored session. An edit of the paint writes the document in
-front and the app together. So the next shape has the paint that the panels
+front and the app together; a colour that is being dragged is the document's
+alone until its release. So the next shape has the paint that the panels
 show, in every document, and on a first launch a closed shape is drawn with the
 white fill and the black stroke of 1 pt that the panels show there. A None is a
 paint in hand like any other. A line of the Pencil takes no fill whatever is in
@@ -264,6 +265,14 @@ hand (PENCIL_TOOL.md). One function an app does it: `AppState::show_tab` (web),
 `WorkspaceState.giveTheFrontThePaint` (Mac) and `JasEngine::put_in_front` (the
 engine, which keeps one document). Pinned by
 `test_fixtures/stroke_apply/paint_in_hand.json`, which all three read.
+
+**With no document open the panels show and edit the paint in hand**, and the
+next document takes it. A closed document takes its selection with it: no panel
+shows a closed shape's paint, and no edit starts from its stroke. The web asks
+the app tier; the Mac and the engine keep an empty document that is never shown
+(`WorkspaceState.appModel`, `jas_document_close`), whose file name is the empty
+one, so that it uses up no `Untitled-N`. Until 2026-12-24 (row 819) the engine
+kept the closed document itself.
 
 The tiers are selection → document default → app default. Which readers
 resolve all three is listed below rather than counted: four rounds of this
@@ -332,10 +341,10 @@ from the document's own default, never from the app tier (STROKE.md;
 
 **Read the document tier alone, rightly:** newly drawn elements
 (`buildElement` / `makePathFromCommands` in Swift, the same `model.default_*`
-reads in `yaml_tool.rs`). The document in front holds the paint in hand, so
-there is no second tier to ask. Until 2026-12-24 (row 787) it did not, and
-after File > New the panel showed a colour while a new rect was drawn with no
-fill. The defaults' RESET and SWAP are the actions `reset_fill_stroke` and
+reads in `interpreter/effects.rs`). The document in front holds the paint in
+hand, so there is no second tier to ask. Until 2026-12-24 (row 787) it did not,
+and after File > New the panel showed a colour while a new rect was drawn with
+no fill. The defaults' RESET and SWAP are the actions `reset_fill_stroke` and
 `swap_fill_stroke` everywhere since 2026-12-23 (rows 783 and 786), which write
 both tiers.
 

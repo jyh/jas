@@ -201,7 +201,7 @@ pub(crate) struct TabState {
     ///
     /// `None` means never opened and never saved, which is Revert's own guard:
     /// there is no saved version to return to. Same condition JasSwift spells
-    /// as `!model.filename.hasPrefix("Untitled-")`.
+    /// as `model.hasFilename`.
     pub(crate) saved_svg: Option<String>,
     /// Per-document values for the `workspace/state.yaml` keys with no typed
     /// slot on `AppState` (a tool's options, written by its dialog's OK), per
@@ -6467,6 +6467,19 @@ mod paint_in_hand {
         tool.on_release(&mut tab.model, 350.0, 340.0, false, false);
     }
 
+    /// What the panels show apart from `want`, a document open or none.
+    fn looks(st: &AppState, name: &str, want: &Value) -> Vec<String> {
+        let (state, panel) = (build_live_state_map(st), build_live_panel_overrides(st));
+        let mut bad = Vec::new();
+        for (key, want) in [("fill_color", &want["fill"]), ("stroke_color", &want["stroke"])] {
+            if state[key] != *want { bad.push(format!("{name}: {key} shows {}, not {want}", state[key])); }
+        }
+        if let Some(w) = want["width"].as_f64() && panel["weight"].as_f64() != Some(w) {
+            bad.push(format!("{name}: the panel shows a weight of {}, not {w}", panel["weight"]));
+        }
+        bad
+    }
+
     #[test]
     fn the_document_in_front_holds_the_paint_in_hand() {
         let corpus: Value = serde_json::from_str(include_str!(
@@ -6493,6 +6506,7 @@ mod paint_in_hand {
                         model.mark_saved();
                         assert!(crate::interpreter::renderer::request_close_tab(&mut st, i).is_empty(), "{name}: it asked to save");
                     }
+                    "show" => { bad.extend(looks(&st, name, arg)); shown += 1; }
                     "do" => {
                         let params = step.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
                         dispatch_action(arg.as_str().unwrap(), &params, &mut st);
@@ -6500,13 +6514,7 @@ mod paint_in_hand {
                     "commit" => st.commit_stroke_field(arg[0].as_str().unwrap(), &arg[1]),
                     "draw" => {
                         if st.tab().unwrap().model.document().selection.is_empty() {
-                            let (state, panel) = (build_live_state_map(&st), build_live_panel_overrides(&st));
-                            for (key, want) in [("fill_color", &arg["fill"]), ("stroke_color", &arg["stroke"])] {
-                                if state[key] != *want { bad.push(format!("{name}: {key} shows {}, not {want}", state[key])); }
-                            }
-                            if let Some(w) = arg["width"].as_f64() && panel["weight"].as_f64() != Some(w) {
-                                bad.push(format!("{name}: the panel shows a weight of {}, not {w}", panel["weight"]));
-                            }
+                            bad.extend(looks(&st, name, arg));
                             shown += 1;
                         }
                         let before = st.tab().unwrap().model.document().layers[0].children().unwrap().len();
@@ -6522,7 +6530,7 @@ mod paint_in_hand {
                 }
             }
         }
-        assert!(asked >= 19 && shown >= 18, "{asked} shapes drawn, {shown} times beside the panels");
+        assert!(asked >= 22 && shown >= 28, "{asked} shapes drawn, {shown} times beside the panels");
         assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
     }
 

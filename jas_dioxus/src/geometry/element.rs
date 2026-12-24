@@ -4442,6 +4442,24 @@ pub fn with_stroke_brush(elem: &Element, stroke_brush: Option<String>) -> Elemen
     }
 }
 
+/// The stroke of an element that needs one and has none: the app's own, black
+/// and 1 pt (`workspace/state.yaml`), and never another element's (RULED, JYH
+/// 2026-07-31: EYEDROPPER_TOOL.md, "A fabricated stroke seeds from the app default").
+pub fn fabricated_stroke() -> Stroke {
+    Stroke::new(Color::BLACK, 1.0)
+}
+
+/// [`with_stroke_brush`] where a person puts the brush on. A brush paints with
+/// the stroke, so a path without one gets [`fabricated_stroke`] (BRUSHES.md,
+/// Stroke styling interaction). Clearing gives no stroke.
+pub fn put_stroke_brush_on(elem: &Element, slug: Option<String>) -> Element {
+    let put = slug.is_some();
+    match with_stroke_brush(elem, slug) {
+        Element::Path(p) if put && p.stroke.is_none() => Element::Path(PathElem { stroke: Some(fabricated_stroke()), ..p }),
+        other => other,
+    }
+}
+
 /// Return a copy of the element with its stroke_brush_overrides
 /// replaced. A Path carries it directly; a Line / open Polyline is
 /// promoted to a Path first when the value is `Some` (mirrors

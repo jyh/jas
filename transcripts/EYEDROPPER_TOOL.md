@@ -157,6 +157,11 @@ deliberately deselected. Refusing to fabricate at all — the Preservation
 Law's "what it cannot preserve it must not guess" — was considered and
 rejected on usability: an artist ticks dash, clicks, and nothing happens.
 
+A brush copied alone is such a case: it paints with the stroke (`BRUSHES.md`,
+Stroke styling interaction), so a target without a stroke gets the app's
+default to carry it. A source with a brush and no stroke shows no brush, and
+gives its target the brush and no stroke.
+
 ### Opacity
 
 Master toggle `state.eyedropper_opacity` plus two sub-toggles:

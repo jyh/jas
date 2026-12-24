@@ -29,6 +29,8 @@ private func shippedWidget(_ id: String) -> [String: Any]? {
     let m = ws.dockModel
     #expect(m === ws.appModel)
     #expect(m.appDefaults === ws.appDefaults, "it shares the app default-paint tier")
+    // The panels fall back on the app tier, so no `show` of the corpus asks this.
+    #expect(m.defaultFill != nil && m.defaultFill == ws.appDefaults.fill, "and holds the paint in hand (row 819)")
     #expect(m.swatchLibraries === ws.swatchLibraries)
     #expect(m.gradientLibraries === ws.gradientLibraries)
     #expect(m.stateStore.sharedBrushLibraries === ws.brushLibraries)

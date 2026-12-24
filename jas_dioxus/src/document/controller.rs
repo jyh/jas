@@ -1326,7 +1326,7 @@ impl Controller {
                 new_doc = new_doc.replace_element(
                     &es.path,
                     crate::geometry::element::map_paintable(
-                        elem, &|e| crate::geometry::element::with_stroke_brush(e, slug.clone())),
+                        elem, &|e| crate::geometry::element::put_stroke_brush_on(e, slug.clone())),
                 );
             }
         }
