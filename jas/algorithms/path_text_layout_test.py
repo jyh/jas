@@ -126,6 +126,11 @@ def test_letters_off_the_path_are_hidden_and_take_no_click():
     assert [at("abcdefghijkl", 0.0).hit_test(x, 0.0) for x in (94.0, 96.0, 1000.0)] == [9, 10, 10]
     # None is shown.
     assert [at("abcd", -1.0).hit_test(x, 0.0) for x in (-50.0, 50.0)] == [0, 0]
+    # Row 788: the caret after the last letter stands past its spacing, and a
+    # click goes by the half of the letter and its spacing, as on a line.
+    spaced = layout_path_text(straight(), "ab", 0.1, 16.0, fixed(10.0), 6.0)
+    assert [round(spaced.cursor_pos(i)[0]) for i in range(3)] == [10, 26, 42]
+    assert [spaced.hit_test(x, 0.0) for x in (14.0, 17.0, 19.0, 25.0, 33.0, 35.0, 41.0)] == [0, 0, 1, 1, 1, 2, 2]
     # The letter is on the path and the accent it wears is past the end.
     accent = at("e\u0301a", 0.88)
     assert [g.overflow for g in accent.glyphs] == [False, True, True]

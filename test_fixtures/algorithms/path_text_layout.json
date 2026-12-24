@@ -136,6 +136,79 @@
         ],
         "caret": {"x": 0.0, "y": 0.0, "angle": 0.0}
       }
+    },
+    {
+      "name": "a_spaced_letter_whose_own_middle_is_on_the_path_and_not_its_spacings",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 100.0, "y": 0.0}],
+      "content": "ab",
+      "start_offset": 0.78,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "letter_spacing": 6.0,
+      "expected": {
+        "total_length": 100.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 83.0, "cy": 0.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 99.0, "cy": 0.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": 78.0, "y": 0.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_spaced_letter_whose_own_middle_is_before_the_path",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 100.0, "y": 0.0}],
+      "content": "ab",
+      "start_offset": -0.06,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "letter_spacing": 6.0,
+      "expected": {
+        "total_length": 100.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 0.0, "cy": 0.0, "angle": 0.0, "overflow": true},
+          {"idx": 1, "cx": 15.0, "cy": 0.0, "angle": 0.0, "overflow": false}
+        ],
+        "caret": {"x": -5.0, "y": 0.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "a_letter_set_closer_whose_own_middle_is_past_the_path",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 100.0, "y": 0.0}],
+      "content": "ab",
+      "start_offset": 0.92,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "letter_spacing": -6.0,
+      "expected": {
+        "total_length": 100.0,
+        "char_count": 2,
+        "glyphs": [
+          {"idx": 0, "cx": 97.0, "cy": 0.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 100.0, "cy": 0.0, "angle": 0.0, "overflow": true}
+        ],
+        "caret": {"x": 92.0, "y": 0.0, "angle": 0.0}
+      }
+    },
+    {
+      "name": "spaced_letters_turn_at_their_own_middle",
+      "path": [{"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 20.0, "y": 0.0}, {"cmd": "L", "x": 20.0, "y": 80.0}],
+      "content": "abc",
+      "start_offset": 0.12,
+      "font_size": 16.0,
+      "char_width": 10.0,
+      "letter_spacing": 12.0,
+      "expected": {
+        "total_length": 100.0,
+        "char_count": 3,
+        "glyphs": [
+          {"idx": 0, "cx": 17.0, "cy": 0.0, "angle": 0.0, "overflow": false},
+          {"idx": 1, "cx": 20.0, "cy": 19.0, "angle": 1.5707963267948966, "overflow": false},
+          {"idx": 2, "cx": 20.0, "cy": 41.0, "angle": 1.5707963267948966, "overflow": false}
+        ],
+        "caret": {"x": 12.0, "y": 0.0, "angle": 0.0}
+      }
     }
 ]
 }

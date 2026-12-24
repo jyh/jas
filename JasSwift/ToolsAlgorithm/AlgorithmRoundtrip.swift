@@ -872,7 +872,7 @@ func runPathTextLayout(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let measure = fixedCharWidthMeasure(charWidth, tc["pairs"] as? [String: Double] ?? [:])
         let layout = layoutPathText(pathCmds, content: content,
                                     startOffset: startOffset, fontSize: fontSize,
-                                    measure: measure)
+                                    spacing: tc["letter_spacing"] as? Double ?? 0, measure: measure)
         let glyphs: [[String: Any]] = layout.glyphs.map { g in
             ["idx": g.idx, "cx": g.cx, "cy": g.cy, "angle": g.angle,
              "overflow": g.overflow] as [String: Any]

@@ -61,7 +61,12 @@ the path is there. A range is in its own face and size, in its case, and
 spaced, underlined and struck through as the Character panel says; each
 letter has its piece of the line, turned with it. What would move a letter
 off the path is not drawn: a baseline shift, a scale, a turn of its own.
-The letters past either end of the path are not drawn.
+The letters past either end of the path are not drawn: those whose own
+middle is off it. The spacing after a letter is no part of the letter, so it
+moves the next one and turns none (SVG 2, text on a path; a browser may take
+the middle of both, and a widely spaced line leans there). The tools go by the
+same middle: what is drawn is what is lit and clicked, and the caret and the
+highlights reach over the spacing.
 
 The curve is no part of the artwork: it is not drawn, printed or
 exported. While Type on Path is the tool, each selected text on a

@@ -279,7 +279,7 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
         let perCharSpacings = (wSpaced.reduce(0, +) - wNoLig.reduce(0, +)) / spacingPx
         #expect(abs(perCharSpacings - wantSpacings) < 1e-4, "\(name): textPerCharWidths spacings=\(perCharSpacings), want \(wantSpacings)")
 
-        // Type on a path: textPerCharWidths(_:element: TextPath) advance matches expected_spacings.
+        // Type on a path: pathLetterWidths advance matches expected_spacings.
         let lineD: [PathCommand] = [.moveTo(0, 0), .lineTo(2000, 0)]
         let tpPlain = TextPath(
             d: lineD, tspans: plain.tspans, startOffset: 0.0,
@@ -293,8 +293,8 @@ private func readFixture(_ rel: String) throws -> [String: Any] {
             fontWeight: spaced.fontWeight, fontStyle: spaced.fontStyle,
             letterSpacing: lsAttr
         )
-        let tpPlainW = textPerCharWidths(tpPlain.tspans, element: tpPlain).reduce(0, +)
-        let tpSpacedW = textPerCharWidths(tpSpaced.tspans, element: tpSpaced).reduce(0, +)
+        let tpPlainW = pathLetterWidths(tpPlain).reduce(0) { $0 + $1.width + $1.after }
+        let tpSpacedW = pathLetterWidths(tpSpaced).reduce(0) { $0 + $1.width + $1.after }
         let tpSpacings = (tpSpacedW - tpPlainW) / spacingPx
         #expect(abs(tpSpacings - wantSpacings) < 1e-4, "\(name): TextPath spacings=\(tpSpacings), want \(wantSpacings)")
 

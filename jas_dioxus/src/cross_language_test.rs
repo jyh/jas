@@ -11498,8 +11498,8 @@ pub(crate) mod tests {
             };
             let tp_plain = make_tp("");
             let tp_spaced = make_tp(&ls_attr);
-            let pw_plain: f64 = path_letter_widths(&tp_plain, &total_measurer).iter().sum();
-            let pw_spaced: f64 = path_letter_widths(&tp_spaced, &total_measurer).iter().sum();
+            let pw_plain: f64 = path_letter_widths(&tp_plain, &total_measurer).iter().map(|(w, after)| w + after).sum();
+            let pw_spaced: f64 = path_letter_widths(&tp_spaced, &total_measurer).iter().map(|(w, after)| w + after).sum();
             let tp_spacings = (pw_spaced - pw_plain) / spacing_px;
             assert!(
                 (tp_spacings - want_spacings).abs() < 1e-6,
@@ -11641,8 +11641,8 @@ pub(crate) mod tests {
                 (ap_spacings - want_spacings).abs() < 1e-6,
                 "{name}: along_path spacings={ap_spacings}, want {want_spacings}"
             );
-            let pw_plain: f64 = path_letter_widths(&tp_plain, &req_m).iter().sum();
-            let pw_spaced: f64 = path_letter_widths(&tp_spaced, &req_m).iter().sum();
+            let pw_plain: f64 = path_letter_widths(&tp_plain, &req_m).iter().map(|(w, after)| w + after).sum();
+            let pw_spaced: f64 = path_letter_widths(&tp_spaced, &req_m).iter().map(|(w, after)| w + after).sum();
             let pw_spacings = (pw_spaced - pw_plain) / spacing_px;
             assert!(
                 (pw_spacings - want_spacings).abs() < 1e-6,
