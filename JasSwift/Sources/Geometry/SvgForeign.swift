@@ -824,15 +824,15 @@ private func openUses(_ root: XMLElement, _ rootAbove: Above) {
     let opening = Opening(sourceRoot: source, rootAbove: rootAbove)
     var masters: [XMLElement] = []
     for child in elements(source) {
-        if hasTp { opening.parentOf[ObjectIdentifier(child)] = source }
+        opening.parentOf[ObjectIdentifier(child)] = source
         if child.tag == "defs" {
             for m in elements(child) {
-                if hasTp { opening.parentOf[ObjectIdentifier(m)] = child }
-                opening.nameAll(m, true, recordParents: hasTp)
+                opening.parentOf[ObjectIdentifier(m)] = child
+                opening.nameAll(m, true)
             }
             masters += elements(child).filter(isRead)
         } else {
-            opening.nameAll(child, true, recordParents: hasTp)
+            opening.nameAll(child, true)
             // A group here becomes a layer, which no live copy can draw. One
             // this app wrote as a layer was never drawn by its copy either, and
             // a paste makes it a group again, so that copy stays live.
@@ -856,8 +856,105 @@ private func openUses(_ root: XMLElement, _ rootAbove: Above) {
     opening.walk(root)
 }
 
-/// The paint and the font a drawing must say to look the same anywhere.
+/// The paint and the font a drawing must say to look the same anywhere, each a
+/// bit of `above` below.
 private let paintAndFont = ["fill", "stroke", "font-family", "font-size"]
+
+/// What a drawing takes from where it stands when it does not say it itself (row
+/// 796), each a bit above the four, with what it is where nobody says it: the paint
+/// of a fill, of a stroke, and the letters of a text.
+private let fromAbove: [(name: String, unsaid: String)] = [
+    ("fill-opacity", "1"), ("fill-rule", "nonzero"),
+    ("stroke-width", "1"), ("stroke-opacity", "1"), ("stroke-linecap", "butt"), ("stroke-linejoin", "miter"),
+    ("stroke-miterlimit", "4"), ("stroke-dasharray", "none"), ("stroke-dashoffset", "0"),
+    ("font-weight", "normal"), ("font-style", "normal"), ("font-variant", "normal"), ("text-transform", "none"),
+    ("text-anchor", "start"), ("text-decoration", "none"), ("letter-spacing", "normal"), ("line-height", "normal"),
+    ("dominant-baseline", "auto"),
+]
+private let takesFill: UInt32 = 1 << 4
+private let takesRule: UInt32 = 1 << 5
+private let takesStroke: UInt32 = 0x7f << 6
+private let takesLetters: UInt32 = 0x1ff << 13
+private let saysNoFill: UInt32 = 1 << 22
+private let saysNoStroke: UInt32 = 1 << 23
+/// Its spaces, the size of the letters round it, and the drawing it is in.
+private let takesSpaces: UInt32 = 1 << 24
+private let takesSize: UInt32 = 1 << 25
+private let takesBox: UInt32 = 1 << 26
+/// The attributes that hold a length.
+private let lengthNames = [
+    "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width",
+    "stroke-dasharray", "stroke-dashoffset",
+] + cssTransformPendingAttrs
+
+private func holdsPercent(_ v: String) -> Bool { v.utf8.contains(UInt8(ascii: "%")) }
+
+/// Whether a length goes by the size of the letters round it (`rem` goes by the root's).
+private func goesByLetters(_ v: String) -> Bool { cssHasUnit(v, ["em", "ex", "ch"]) }
+
+/// Whether a `font-size` goes by the size above it, and so says none by itself.
+private func sizeGoesByAbove(_ v: String) -> Bool {
+    let low = cssAsciiLower(trimSvgWs(v))
+    return cssSame(low, "smaller") || cssSame(low, "larger") || holdsPercent(v) || goesByLetters(v)
+}
+
+/// What a shape or a text takes from where it stands, `said` being what it and the
+/// groups round it say.
+private func leafTakes(_ tag: String, _ said: UInt32) -> UInt32 {
+    var takes: UInt32 = 0
+    if tag != "line", said & saysNoFill == 0 {
+        takes |= takesFill
+        if ["path", "polyline", "polygon"].contains(tag) { takes |= takesRule }
+    }
+    if said & saysNoStroke == 0 { takes |= takesStroke }
+    if tag == "text" { takes |= takesLetters | takesSpaces }
+    return takes & ~said
+}
+
+/// Take into `here` what `node` hands down to what stands in it: its named
+/// properties, its letters, its transform and its drawing. Not `sized`: how large it
+/// is is said elsewhere.
+private func stand(_ node: XMLElement, _ here: inout Above, root: Bool = false, sized: Bool = true) {
+    let node = shallowCloneXmlElement(node)
+    openFont(node)
+    takeNamed(node, &here)
+    if root { return }
+    let parentTf = nodeInheritedTransformValue(node, here.font, here.parentTf)
+    func byBox(_ p: String) -> Bool { node.said(p).map { cssSame(trimSvgWs($0), "objectBoundingBox") } ?? false }
+    if !sized {
+        (here.wide, here.tall) = (.nan, .nan)
+    } else if node.tag == "svg" {
+        let (_, wide, tall, _) = innerSvgViewport(node, parentW: here.wide, parentH: here.tall, font: here.font, rootFont: here.rootFont, rootVw: here.rootVw, rootVh: here.rootVh)
+        (here.wide, here.tall) = (wide, tall)
+    } else if (node.tag == "clipPath" && byBox("clipPathUnits")) || (node.tag == "mask" && byBox("maskContentUnits")) {
+        (here.wide, here.tall) = (1, 1)
+    }
+    here.parentTf = parentTf
+    if node.said("data-jas-live") != nil { here.named.removeAll() }
+}
+
+/// Whether what a drawing takes from above, `takes`, is one thing `here` and another
+/// `there`, its own place.
+private func parts(_ takes: UInt32, _ here: Above, _ there: Above) -> Bool {
+    let otherBox = here.wide != there.wide || here.tall != there.tall
+    if (there.hidden && !here.hidden)
+        || (takes & takesSpaces != 0 && here.keepSpaces != there.keepSpaces)
+        || (takes & takesSize != 0 && here.font != there.font)
+        || (takes & takesBox != 0 && otherBox) { return true }
+    for (i, p) in fromAbove.enumerated() where takes >> UInt32(i + paintAndFont.count) & 1 == 1 {
+        if p.name == "letter-spacing" {
+            if here.ls != there.ls { return true }
+            continue
+        }
+        let (a, b) = (here.named[p.name] ?? p.unsaid, there.named[p.name] ?? p.unsaid)
+        if cssSame(a, b) {
+            if otherBox && holdsPercent(a) { return true }
+            continue
+        }
+        guard let na = parseSvgNumberStrict(a), let nb = parseSvgNumberStrict(b), na == nb else { return true }
+    }
+    return false
+}
 
 /// A value that is no more than the one above it.
 private func takes(_ v: String) -> Bool { ["inherit", "unset", "revert"].contains(trimmed(v)) }
@@ -867,9 +964,12 @@ private final class Opening {
     /// under this id: it is drawn, or it is in a master (a child of the root's
     /// `<defs>`, SYMBOLS.md §5).
     var named: [String: (node: XMLElement, held: Bool)] = [:]
-    /// Of a target that says all its paint, `(liveUseHops, containerDepth)`,
-    /// or `nil` when it does not (cached as `Optional` inside dictionary).
-    var painted: [ObjectIdentifier: (Int, Int)?] = [:]
+    /// Of a target that says all its paint, `(liveUseHops, containerDepth, what it
+    /// takes from where it stands all the same)`, or `nil` when it does not (cached
+    /// as `Optional` inside dictionary).
+    var painted: [ObjectIdentifier: (Int, Int, UInt32)?] = [:]
+    /// What each container of the source hands down, asked once.
+    var stands: [ObjectIdentifier: Above] = [:]
     /// The ids being opened, so one that draws itself stops.
     var inside: [String] = []
     var room = useRoom
@@ -883,7 +983,7 @@ private final class Opening {
         self.rootAbove = rootAbove
     }
 
-    func nameAll(_ root: XMLElement, _ rootAbove: Bool, recordParents: Bool = false) {
+    func nameAll(_ root: XMLElement, _ rootAbove: Bool) {
         var stack: [(XMLElement, Bool)] = [(root, rootAbove)]
         while let (node, above) = stack.popLast() {
             let held = above && isRead(node)
@@ -892,7 +992,7 @@ private final class Opening {
             let insideKids = elements(node)
             let drawn = node.tag == "switch" ? firstDrawn(insideKids) : nil
             for c in insideKids.reversed() {
-                if recordParents { parentOf[ObjectIdentifier(c)] = node }
+                parentOf[ObjectIdentifier(c)] = node
                 stack.append((c, held && (node.tag != "switch" || c === drawn)))
             }
         }
@@ -917,6 +1017,14 @@ private final class Opening {
         enum WFrame {
             case children(parent: XMLElement, kids: [XMLElement], idx: Int, groups: Int)
             case finalizeUse(useNode: XMLElement, copy: XMLElement)
+
+            /// The element whose children stand in the frame, and whether a use opened it.
+            var node: (XMLElement, opens: Bool) {
+                switch self {
+                case .children(let parent, _, _, _): return (parent, false)
+                case .finalizeUse(let useNode, _): return (useNode, true)
+                }
+            }
         }
 
         func isContainerTag(_ t: String) -> Bool {
@@ -953,15 +1061,29 @@ private final class Opening {
         }
 
         var stack: [WFrame] = [.children(parent: root, kids: elements(root), idx: 0, groups: 0)]
+        // What the first frames hand down, as many as were asked; a frame that goes
+        // takes its own along.
+        var handed: [Above] = [standsIn(sourceRoot)]
+        func standsHere() -> Above {
+            for i in handed.count..<stack.count {
+                var here = handed[i - 1]
+                let (node, _) = stack[i].node
+                stand(node, &here, sized: !(node.tag == "symbol" || (node.tag == "svg" && stack[i - 1].node.opens)))
+                handed.append(here)
+            }
+            return handed[handed.count - 1]
+        }
         while !stack.isEmpty {
             switch stack[stack.count - 1] {
             case .finalizeUse(let useNode, let copy):
                 stack.removeLast()
+                handed.removeLast(max(0, handed.count - stack.count))
                 inside.removeLast()
                 finishUse(useNode, copy)
             case .children(let parent, let kids, let idx, let parentGroups):
                 if idx >= kids.count {
                     stack.removeLast()
+                    handed.removeLast(max(0, handed.count - stack.count))
                     for child in elements(parent) where child.tag == nothingTag { child.detach() }
                     continue
                 }
@@ -981,7 +1103,8 @@ private final class Opening {
                             cur.say("display", "none")
                         }
                         // Its place waits for the walk, which knows what a percentage is of.
-                        if held, let (_, tg) = targetPainted(target, 0), curGroups + tg <= maxGroupDepth { break }
+                        if held, let (_, tg, takes) = targetPainted(target, 0), curGroups + tg <= maxGroupDepth,
+                           staysLive(cur, target, takes, standsHere()) { break }
                         let id = target.said("id") ?? ""
                         guard inside.count < deepest, !inside.contains(id), takeRoom(target) else {
                             become(cur, nil)
@@ -1012,6 +1135,33 @@ private final class Opening {
         }
     }
 
+    /// What `node` of the source hands down to what stands in it.
+    private func standsIn(_ node: XMLElement?) -> Above {
+        var chain: [XMLElement] = []
+        var cur = node
+        var here = rootAbove
+        while let node = cur {
+            if let known = stands[ObjectIdentifier(node)] {
+                here = known
+                break
+            }
+            chain.append(node)
+            cur = parentOf[ObjectIdentifier(node)]
+        }
+        for node in chain.reversed() {
+            stand(node, &here, root: node === sourceRoot)
+            stands[ObjectIdentifier(node)] = here
+        }
+        return here
+    }
+
+    /// Whether `target` looks where a use stands, in `above`, as it does in its own place.
+    private func staysLive(_ useNode: XMLElement, _ target: XMLElement, _ takes: UInt32, _ above: Above) -> Bool {
+        var here = above
+        stand(useNode, &here)
+        return !parts(takes, here, standsIn(parentOf[ObjectIdentifier(target)]))
+    }
+
     private func settlePathTransform(_ target: XMLElement) -> String? {
         if let disp = target.said("display") {
             let t = trimSvgWs(disp)
@@ -1020,48 +1170,15 @@ private final class Opening {
         if target.said("transform") == nil && !cssTransformPendingAttrs.contains(where: { target.said($0) != nil }) {
             return nil
         }
-        var ancestors: [XMLElement] = []
-        var cur = parentOf[ObjectIdentifier(target)]
-        while let a = cur {
-            ancestors.append(a)
-            cur = parentOf[ObjectIdentifier(a)]
-        }
         var child = target
-        for node in [target] + ancestors {
+        var cur: XMLElement? = target
+        while let node = cur {
             if !pathStandsIn.contains(node.tag) { return nil }
             if node.tag == "switch" && firstDrawn(elements(node)) !== child { return nil }
             child = node
+            cur = parentOf[ObjectIdentifier(node)]
         }
-        ancestors.reverse()
-        var here = rootAbove
-        for anc in ancestors {
-            let isAncRoot = (anc === sourceRoot)
-            let aClone = shallowCloneXmlElement(anc)
-            openFont(aClone)
-            takeNamed(aClone, &here)
-            let nextParentTf = isAncRoot ? nil : nodeInheritedTransformValue(aClone, here.font, here.parentTf)
-            if !isAncRoot {
-                switch aClone.tag {
-                case "svg":
-                    let (_, cw, ch, _) = innerSvgViewport(aClone, parentW: here.wide, parentH: here.tall, font: here.font, rootFont: here.rootFont, rootVw: here.rootVw, rootVh: here.rootVh)
-                    here.wide = cw
-                    here.tall = ch
-                case "clipPath":
-                    if let u = aClone.said("clipPathUnits"), trimSvgWs(u).utf8.elementsEqual("objectBoundingBox".utf8) {
-                        here.wide = 1.0
-                        here.tall = 1.0
-                    }
-                case "mask":
-                    if let u = aClone.said("maskContentUnits"), trimSvgWs(u).utf8.elementsEqual("objectBoundingBox".utf8) {
-                        here.wide = 1.0
-                        here.tall = 1.0
-                    }
-                default:
-                    break
-                }
-            }
-            here.parentTf = nextParentTf
-        }
+        var here = standsIn(parentOf[ObjectIdentifier(target)])
         let pClone = shallowCloneXmlElement(target)
         openFont(pClone)
         takeNamed(pClone, &here)
@@ -1092,21 +1209,22 @@ private final class Opening {
     /// `maxGroupDepth` (64).
     func paintsItself(_ node: XMLElement) -> Bool { targetPainted(node, 0) != nil }
 
-    private func targetPainted(_ node: XMLElement, _ depth: Int) -> (Int, Int)? {
+    private func targetPainted(_ node: XMLElement, _ depth: Int) -> (Int, Int, UInt32)? {
         let asked = ObjectIdentifier(node)
         if let cached = painted[asked] { return cached }
         // One that draws itself never gets to say.
         painted[asked] = .some(nil)
-        let all = allPainted(node, [], depth)
+        let all = allPainted(node, 0, depth)
         painted[asked] = .some(all)
         return all
     }
 
-    private func allPainted(_ root: XMLElement, _ initAbove: Set<String>, _ depth: Int) -> (Int, Int)? {
+    private func allPainted(_ root: XMLElement, _ initAbove: UInt32, _ depth: Int) -> (Int, Int, UInt32)? {
         if inheritsTransform(root) { return nil }
-        var stack: [(XMLElement, Set<String>, Int)] = [(root, initAbove, 0)]
+        var stack: [(XMLElement, UInt32, Int)] = [(root, initAbove, 0)]
         var maxHops = 0
         var maxGroups = 0
+        var taken: UInt32 = 0
         while let (node, above, relGroups) = stack.popLast() {
             if node.said(cssUseVarsAttr) != nil { return nil }
             func says(_ p: String) -> Bool {
@@ -1114,35 +1232,57 @@ private final class Opening {
                     !takes($0)
                         && !paintUsesCurrentColor($0)
                         && (!(p == "fill" || p == "stroke") || isValidSvgPaintValue($0))
+                        && (p != "font-size" || !sizeGoesByAbove($0))
                 } ?? false
             }
             // One that says itself whether it is seen is opened: a live copy of a
             // hidden thing is drawn.
             if let v = node.said("visibility"), !takes(v) { return nil }
-            let said = above.union(paintAndFont.filter(says))
+            var said = above
+            for (i, p) in paintAndFont.enumerated() where says(p) {
+                said |= 1 << UInt32(i)
+                guard i < 2 else { continue }
+                let no = i == 0 ? saysNoFill : saysNoStroke
+                let none = node.said(p).map { cssSame(cssAsciiLower(trimSvgWs($0)), "none") } ?? false
+                said = none ? said | no : said & ~no
+            }
+            for (i, p) in fromAbove.enumerated() {
+                if let v = node.said(p.name), !takesFromAbove(p.name, v) { said |= 1 << UInt32(i + paintAndFont.count) }
+            }
             let tag = node.tag
+            let lengths = lengthNames.compactMap { node.said($0) }
+            if lengths.contains(where: holdsPercent) || (tag == "svg" && (node.said("width") == nil || node.said("height") == nil)) {
+                taken |= takesBox
+            }
+            if said & 0b1000 == 0, lengths.contains(where: goesByLetters) { taken |= takesSize }
             let isContainer = tag == "g" || tag == "a" || tag == "switch" || tag == "svg"
             let g = relGroups + (isContainer ? 1 : 0)
             if g > maxGroupDepth { return nil }
             switch tag {
             case "line":
-                guard said.contains("stroke") else { return nil }
+                guard said & 0b10 != 0 else { return nil }
+                taken |= leafTakes(tag, said)
                 if g > maxGroups { maxGroups = g }
             case "text":
-                guard said.count == paintAndFont.count else { return nil }
+                guard said & 0b1111 == 0b1111 else { return nil }
+                taken |= leafTakes(tag, said)
                 if g > maxGroups { maxGroups = g }
             case let t where shapeTags.contains(t):
-                guard said.isSuperset(of: ["fill", "stroke"]) else { return nil }
+                guard said & 0b11 == 0b11 else { return nil }
+                taken |= leafTakes(tag, said)
                 if g > maxGroups { maxGroups = g }
             case "use":
-                // A live copy takes nothing from where it stands.
+                // A live copy takes nothing from where it stands, so it is one only
+                // where that is all the same.
                 guard let t = target(node), t.node.said(undrawnAttr) == nil else {
                     if g > maxGroups { maxGroups = g }
                     continue
                 }
-                guard t.held, depth < liveDepth, let (subHops, subG) = targetPainted(t.node, depth + 1) else {
+                guard t.held, depth < liveDepth, let (subHops, subG, takes) = targetPainted(t.node, depth + 1),
+                      !parts(takes, standsIn(node), standsIn(parentOf[ObjectIdentifier(t.node)])) else {
                     return nil
                 }
+                taken |= takes & ~(said | (said & 0b1000 != 0 ? takesSize : 0))
                 let totalHops = subHops + 1
                 let totalG = g + subG
                 guard totalHops <= liveDepth, totalG <= maxGroupDepth else { return nil }
@@ -1155,7 +1295,7 @@ private final class Opening {
                 }
             }
         }
-        return (maxHops, maxGroups)
+        return (maxHops, maxGroups, taken)
     }
 
     /// Count what a copy will hold against the room; `false` past it.

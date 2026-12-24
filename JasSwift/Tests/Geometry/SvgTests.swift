@@ -3346,6 +3346,24 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Row 796: `svg_symbols/live_uses.json`, a `<use>` that stays live only where its
+/// source looks there as in its own place.
+@Test func svgLiveUsesCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_symbols/live_uses.json"))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(json["cases"] as? [[String: Any]])
+    #expect(cases.count >= 58)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
+        let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
+        #expect(got == want, "\(name): differs from its twin")
+    }
+}
+
 /// Rows 627 and 641: `svg_symbols/unsized_symbols.json`, a symbol and what its `<use>` wears.
 @Test func svgUnsizedSymbolsCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)

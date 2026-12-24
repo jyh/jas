@@ -12043,6 +12043,33 @@ _SETTLE_FONT_PROPS = (
 _SETTLE_SHAPES = frozenset({"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"})
 _SETTLE_READABLE = _SETTLE_SHAPES | frozenset({"g", "a", "switch", "svg", "use", "text"})
 _SETTLE_FOUR = ("fill", "stroke", "font-family", "font-size")
+# What a drawing takes from where it stands when it does not say it itself (row 796),
+# each a bit above the four.
+_SETTLE_FROM_ABOVE = tuple(p for p in (*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS) if p not in _SETTLE_FOUR)
+_SETTLE_SAYS = (*_SETTLE_FOUR, *_SETTLE_FROM_ABOVE)
+
+
+def _settle_says(*props: str) -> int:
+    return sum(1 << _SETTLE_SAYS.index(p) for p in props)
+
+
+_TAKES_FILL = _settle_says("fill-opacity")
+_TAKES_RULE = _settle_says("fill-rule")
+_TAKES_STROKE = _settle_says(*(p for p in _SETTLE_FROM_ABOVE if p.startswith("stroke-")))
+_TAKES_LETTERS = _settle_says(*(p for p in _SETTLE_FROM_ABOVE if p in _SETTLE_FONT_PROPS))
+_SAYS_NO_FILL, _SAYS_NO_STROKE, _TAKES_SPACES, _TAKES_SIZE, _TAKES_BOX = (1 << (len(_SETTLE_SAYS) + i) for i in range(5))
+# What each is where nobody says it.
+_SETTLE_UNSAID = {
+    "fill-opacity": "1", "fill-rule": "nonzero", "stroke-width": "1", "stroke-opacity": "1",
+    "stroke-linecap": "butt", "stroke-linejoin": "miter", "stroke-miterlimit": "4",
+    "stroke-dasharray": "none", "stroke-dashoffset": "0", "font-weight": "normal",
+    "font-style": "normal", "font-variant": "normal", "text-transform": "none",
+    "text-anchor": "start", "text-decoration": "none", "line-height": "normal", "dominant-baseline": "auto",
+}
+_SETTLE_LENGTHS = (
+    "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2",
+    "stroke-width", "stroke-dasharray", "stroke-dashoffset", *_CSS_TRANSFORM_PENDING_ATTRS,
+)
 _SETTLE_TAKES = frozenset({"inherit", "unset", "revert"})
 _SETTLE_INHERITED_PROPS = frozenset((*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, "color", "visibility"))
 _USE_DEEPEST = 100
@@ -12084,6 +12111,85 @@ def _settle_font_size(
         return parent * 1.2
     v = _flatten_svg_length_px(s, parent, parent, root_font, root_vw, root_vh, clamp_non_neg=True)
     return v if (v is not None and v >= 0.0) else None
+
+
+def _settle_stand(node: ET.Element, here: "_SettleAbove", is_root: bool, sized: bool = True) -> None:
+    """Take into `here` what `node` hands down to what stands in it: its named properties,
+    its letters, its transform and its drawing. `node` is not changed. Not `sized`: how
+    large it is is said elsewhere."""
+    node = ET.Element(node.tag, dict(node.attrib))
+    _settle_open_font(node)
+    _settle_take_named(node, here)
+    if is_root:
+        return
+    next_parent_tf = _node_inherited_transform_value(node, here.font, here.parent_tf)
+    local = _strip_ns(node.tag)
+    if not sized:
+        here.wide = here.tall = math.nan
+    elif local == "svg":
+        _, here.wide, here.tall, _ = _flatten_inner_svg_viewport(
+            node.attrib, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
+    elif (
+        (local == "clipPath" and _trim_svg_ws(node.attrib.get("clipPathUnits") or "") == "objectBoundingBox")
+        or (local == "mask" and _trim_svg_ws(node.attrib.get("maskContentUnits") or "") == "objectBoundingBox")
+    ):
+        here.wide, here.tall = 1.0, 1.0
+    here.parent_tf = next_parent_tf
+    if "data-jas-live" in node.attrib:
+        here.named.clear()
+
+
+def _settle_parts(takes: int, here: "_SettleAbove", there: "_SettleAbove") -> bool:
+    """Whether what a drawing takes from above, `takes`, is one thing `here` and another `there`."""
+    box = (here.wide, here.tall) != (there.wide, there.tall)
+    if (
+        (there.hidden and not here.hidden)
+        or (takes & _TAKES_SPACES and here.keep_spaces != there.keep_spaces)
+        or (takes & _TAKES_SIZE and here.font != there.font)
+        or (takes & _TAKES_BOX and box)
+    ):
+        return True
+    for i, p in enumerate(_SETTLE_FROM_ABOVE, len(_SETTLE_FOUR)):
+        if not takes >> i & 1:
+            continue
+        if p == "letter-spacing":
+            if here.ls != there.ls:
+                return True
+            continue
+        a, b = (h.named.get(p, _SETTLE_UNSAID[p]) for h in (here, there))
+        if a != b:
+            na, nb = _parse_svg_number_strict(a), _parse_svg_number_strict(b)
+            if na is None or na != nb:
+                return True
+        elif box and "%" in a:
+            return True
+    return False
+
+
+def _settle_leaf_takes(node: ET.Element, tag: str, said: int) -> int:
+    """What a shape or a text takes from where it stands, `said` being what it and
+    the groups round it say."""
+    takes = 0
+    if tag != "line" and not said & _SAYS_NO_FILL:
+        takes |= _TAKES_FILL | (_TAKES_RULE if tag in ("path", "polyline", "polygon") else 0)
+    if not said & _SAYS_NO_STROKE:
+        takes |= _TAKES_STROKE
+    if tag == "text":
+        takes |= _TAKES_LETTERS | _TAKES_SPACES
+    return takes & ~said
+
+
+_SETTLE_LETTER_UNITS = frozenset({"em", "ex", "ch"})
+
+
+def _settle_goes_by_letters(raw: str) -> bool:
+    """Whether a length goes by the size of the letters round it (`rem` goes by the root's)."""
+    return any(_ascii_lower(m.group(1)) in _SETTLE_LETTER_UNITS for m in _CSS_NUM_UNIT_RE.finditer(raw))
+
+
+def _settle_size_goes_by_above(raw: str) -> bool:
+    """Whether a `font-size` goes by the size above it, and so says none by itself."""
+    return raw.lower() in ("smaller", "larger") or "%" in raw or _settle_goes_by_letters(raw)
 
 
 def _use_href_id(node: ET.Element) -> str | None:
@@ -12448,19 +12554,18 @@ def _open_uses(root: ET.Element) -> bool:
     root_font = 16.0
     root_vw = 300.0
     root_vh = 150.0
-    if has_tp:
-        _settle_open_font(source)
-        _rf = _settle_plain_size(source, 16.0, 16.0, *_root_viewport_size(source.attrib, 16.0))
-        root_font = _rf if _rf is not None else 16.0
-        root_vw, root_vh = _root_viewport_size(source.attrib, root_font)
-        _vb = _flatten_view_box(source.attrib)
-        if _vb is not None:
-            root_w, root_h = _vb[2], _vb[3]
-        else:
-            _rw = _flatten_svg_length_px(source.attrib.get("width"), 300.0, root_font, root_font, root_vw, root_vh)
-            _rh = _flatten_svg_length_px(source.attrib.get("height"), 150.0, root_font, root_font, root_vw, root_vh)
-            root_w = _rw if _rw is not None else 300.0
-            root_h = _rh if _rh is not None else 150.0
+    _settle_open_font(source)
+    _rf = _settle_plain_size(source, 16.0, 16.0, *_root_viewport_size(source.attrib, 16.0))
+    root_font = _rf if _rf is not None else 16.0
+    root_vw, root_vh = _root_viewport_size(source.attrib, root_font)
+    _vb = _flatten_view_box(source.attrib)
+    if _vb is not None:
+        root_w, root_h = _vb[2], _vb[3]
+    else:
+        _rw = _flatten_svg_length_px(source.attrib.get("width"), 300.0, root_font, root_font, root_vw, root_vh)
+        _rh = _flatten_svg_length_px(source.attrib.get("height"), 150.0, root_font, root_font, root_vw, root_vh)
+        root_w = _rw if _rw is not None else 300.0
+        root_h = _rh if _rh is not None else 150.0
 
     def name_all(start_node: ET.Element, root_held: bool) -> None:
         st: list[tuple[ET.Element, bool]] = [(start_node, root_held)]
@@ -12474,22 +12579,18 @@ def _open_uses(root: ET.Element) -> bool:
             if _strip_ns(nd.tag) == "switch":
                 chosen = _flatten_first_drawn(kids)
                 for c in reversed(kids):
-                    if has_tp:
-                        parent_of[id(c)] = nd
+                    parent_of[id(c)] = nd
                     st.append((c, held and (c is chosen)))
             else:
                 for c in reversed(kids):
-                    if has_tp:
-                        parent_of[id(c)] = nd
+                    parent_of[id(c)] = nd
                     st.append((c, held))
 
     for child in source:
-        if has_tp:
-            parent_of[id(child)] = source
+        parent_of[id(child)] = source
         if _strip_ns(child.tag) == "defs":
             for m in child:
-                if has_tp:
-                    parent_of[id(m)] = child
+                parent_of[id(m)] = child
                 name_all(m, True)
                 if _strip_ns(m.tag) in _SETTLE_READABLE:
                     masters.append(m)
@@ -12505,7 +12606,23 @@ def _open_uses(root: ET.Element) -> bool:
             if cid is not None and becomes_layer and cid in named and named[cid][0] is child:
                 named[cid][1] = False
 
-    painted_cache: dict[int, tuple[int, int] | None] = {}
+    painted_cache: dict[int, tuple[int, int, int] | None] = {}
+    # What each container of the source hands down, asked once.
+    stands: dict[int, _SettleAbove] = {}
+
+    def stands_in(node: ET.Element | None) -> _SettleAbove:
+        """What `node` of the source hands down to what stands in it."""
+        chain: list[ET.Element] = []
+        while node is not None and id(node) not in stands:
+            chain.append(node)
+            node = parent_of.get(id(node))
+        here = stands[id(node)] if node is not None else _SettleAbove(
+            {}, root_w, root_h, root_font, False, False, _USER_UNIT_SCALE, root_font, None, root_vw, root_vh)
+        for nd in reversed(chain):
+            here = here.clone()
+            _settle_stand(nd, here, nd is source)
+            stands[id(nd)] = here
+        return here
     inside: list[str] = []
     room = [_FLATTEN_USE_CLONE_LIMIT]
     opened_any = [False]
@@ -12526,7 +12643,7 @@ def _open_uses(root: ET.Element) -> bool:
                 named[nid][1] = False
             st.extend(nd)
 
-    def target_painted(nd: ET.Element, depth: int) -> tuple[int, int] | None:
+    def target_painted(nd: ET.Element, depth: int) -> tuple[int, int, int] | None:
         key = id(nd)
         if key in painted_cache:
             return painted_cache[key]
@@ -12535,13 +12652,16 @@ def _open_uses(root: ET.Element) -> bool:
         painted_cache[key] = res
         return res
 
-    def all_painted(start_node: ET.Element, init_above: int, depth: int) -> tuple[int, int] | None:
+    def all_painted(start_node: ET.Element, init_above: int, depth: int) -> tuple[int, int, int] | None:
+        """Of a drawing that says all its own paint: how deep its uses go, how deep its
+        groups, and what it takes from where it stands all the same. None of another."""
         raw_tf = start_node.attrib.get(_CSS_TRANSFORM_ATTR)
         if raw_tf is not None and _trim_svg_ws(raw_tf).lower() == "inherit":
             return None
         st: list[tuple[ET.Element, int, int]] = [(start_node, init_above, 0)]
         max_hops = 0
         max_groups = 0
+        takes = 0
         while st:
             nd, above, rel_groups = st.pop()
             if _CSS_USE_VARS_ATTR in nd.attrib:
@@ -12558,25 +12678,41 @@ def _open_uses(root: ET.Element) -> bool:
                         v_s not in _SETTLE_TAKES
                         and not _paint_uses_current_color(v_s)
                         and (prop not in ("fill", "stroke") or _is_valid_paint_value(val))
+                        and (prop != "font-size" or not _settle_size_goes_by_above(v_s))
                     ):
                         said |= 1 << bit_idx
+                        if bit_idx < 2:
+                            no = (_SAYS_NO_FILL, _SAYS_NO_STROKE)[bit_idx]
+                            said = said | no if v_s.lower() == "none" else said & ~no
+            for bit_idx, prop in enumerate(_SETTLE_FROM_ABOVE, len(_SETTLE_FOUR)):
+                val = nd.attrib.get(prop)
+                if val is not None and not _takes_from_above(prop, val):
+                    said |= 1 << bit_idx
             tag = _strip_ns(nd.tag)
+            lengths = [nd.attrib[p] for p in _SETTLE_LENGTHS if p in nd.attrib]
+            if any("%" in v for v in lengths) or (tag == "svg" and not ("width" in nd.attrib and "height" in nd.attrib)):
+                takes |= _TAKES_BOX
+            if not said & 0b1000 and any(_settle_goes_by_letters(v) for v in lengths):
+                takes |= _TAKES_SIZE
             g = rel_groups + (1 if tag in ("g", "a", "switch", "svg") else 0)
             if g > _MAX_GROUP_DEPTH:
                 return None
             if tag == "line":
                 if (said & 0b10) == 0:
                     return None
+                takes |= _settle_leaf_takes(nd, tag, said)
                 if g > max_groups:
                     max_groups = g
             elif tag == "text":
-                if said != 0b1111:
+                if (said & 0b1111) != 0b1111:
                     return None
+                takes |= _settle_leaf_takes(nd, tag, said)
                 if g > max_groups:
                     max_groups = g
             elif tag in _SETTLE_SHAPES:
                 if (said & 0b11) != 0b11:
                     return None
+                takes |= _settle_leaf_takes(nd, tag, said)
                 if g > max_groups:
                     max_groups = g
             elif tag == "use":
@@ -12588,8 +12724,9 @@ def _open_uses(root: ET.Element) -> bool:
                     t_node, t_held = tgt
                     if t_held and depth < _USE_LIVE_LIMIT:
                         sub = target_painted(t_node, depth + 1)
-                        if sub is None:
+                        if sub is None or _settle_parts(sub[2], stands_in(nd), stands_in(parent_of.get(id(t_node)))):
                             return None
+                        takes |= sub[2] & ~(said | (_TAKES_SIZE if said & 0b1000 else 0))
                         total_hops = sub[0] + 1
                         total_g = g + sub[1]
                         if total_hops > _USE_LIVE_LIMIT or total_g > _MAX_GROUP_DEPTH:
@@ -12605,7 +12742,7 @@ def _open_uses(root: ET.Element) -> bool:
                     max_groups = g
                 for c in reversed(list(nd)):
                     st.append((c, said, g))
-        return (max_hops, max_groups)
+        return (max_hops, max_groups, takes)
 
     # Prune <defs> masters that do not paint themselves (fixed-point loop).
     round_num = 0
@@ -12705,34 +12842,7 @@ def _open_uses(root: ET.Element) -> bool:
             if tag == "switch" and _flatten_first_drawn(list(node)) is not child:
                 return None
             child = node
-        ancestors.reverse()
-        here = _SettleAbove(
-            {}, root_w, root_h, root_font, False, False, _USER_UNIT_SCALE,
-            root_font, None, root_vw, root_vh,
-        )
-        for anc in ancestors:
-            is_anc_root = anc is source
-            a_clone = ET.Element(anc.tag, dict(anc.attrib))
-            _settle_open_font(a_clone)
-            _settle_take_named(a_clone, here)
-            next_parent_tf = (
-                None
-                if is_anc_root
-                else _node_inherited_transform_value(a_clone, here.font, here.parent_tf)
-            )
-            if not is_anc_root:
-                alocal = _strip_ns(a_clone.tag)
-                if alocal == "svg":
-                    _, cw, ch, _ = _flatten_inner_svg_viewport(
-                        a_clone.attrib, here.wide, here.tall, here.font,
-                        here.root_font, here.root_vw, here.root_vh,
-                    )
-                    here.wide, here.tall = cw, ch
-                elif alocal == "clipPath" and _trim_svg_ws(a_clone.attrib.get("clipPathUnits") or "") == "objectBoundingBox":
-                    here.wide, here.tall = 1.0, 1.0
-                elif alocal == "mask" and _trim_svg_ws(a_clone.attrib.get("maskContentUnits") or "") == "objectBoundingBox":
-                    here.wide, here.tall = 1.0, 1.0
-            here.parent_tf = next_parent_tf
+        here = stands_in(parent_of.get(id(target_node))).clone()
         p_clone = ET.Element(target_node.tag, dict(target_node.attrib))
         _settle_open_font(p_clone)
         _settle_take_named(p_clone, here)
@@ -12763,9 +12873,26 @@ def _open_uses(root: ET.Element) -> bool:
                 tp_node.attrib[_TEXTPATH_PATH_LENGTH_ATTR] = raw_pl
 
     # Iterative tree walk matching Rust Opening::walk.
-    # Frame forms: ("children", elem_or_None, iter_kids, done_list, groups)
-    #              ("finalize", use_node)
-    wstack: list = [("children", None, iter(list(root)), [], 0)]
+    # Frame forms: ["children", elem_or_None, iter_kids, done_list, groups, above]
+    #              ["finalize", use_node, above]
+    # `above` is what the frame's element hands down, None until it is asked.
+    wstack: list = [["children", None, iter(list(root)), [], 0, stands_in(source)]]
+
+    def stays_live(use_node: ET.Element, t_node: ET.Element, takes: int) -> bool:
+        """Whether the target looks where the use stands as it does in its own place."""
+        at = len(wstack)
+        while wstack[at - 1][-1] is None:
+            at -= 1
+        here = wstack[at - 1][-1]
+        for i in range(at, len(wstack)):
+            here = here.clone()
+            nd = wstack[i][1]
+            tag = _strip_ns(nd.tag)
+            _settle_stand(nd, here, False, not (tag == "symbol" or (tag == "svg" and wstack[i - 1][0] == "finalize")))
+            wstack[i][-1] = here
+        here = here.clone()
+        _settle_stand(use_node, here, False)
+        return not _settle_parts(takes, here, stands_in(parent_of.get(id(t_node))))
 
     def finish_node(finished: ET.Element | None) -> None:
         cur = finished
@@ -12812,7 +12939,10 @@ def _open_uses(root: ET.Element) -> bool:
                 if _trim_svg_ws(t_node.attrib.get("display", "")) == "none" and t_node.attrib.get(_CSS_USE_VARS_ATTR) != "d":
                     child.attrib["display"] = "none"
                 tp_res = target_painted(t_node, 0) if t_held else None
-                if t_held and tp_res is not None and cur_groups + tp_res[1] <= _MAX_GROUP_DEPTH:
+                if (
+                    t_held and tp_res is not None and cur_groups + tp_res[1] <= _MAX_GROUP_DEPTH
+                    and stays_live(child, t_node, tp_res[2])
+                ):
                     finish_node(child)
                     break
                 tid = t_node.attrib.get("id", "")
@@ -12825,13 +12955,13 @@ def _open_uses(root: ET.Element) -> bool:
                     break
                 opened_any[0] = True
                 inside.append(tid)
-                wstack.append(("finalize", child))
+                wstack.append(["finalize", child, None])
                 cur_groups += 1
                 child = cloned
                 if _strip_ns(child.tag) == "use":
                     continue
                 c_is_container = _strip_ns(child.tag) in ("g", "a", "switch", "svg")
-                wstack.append(("children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0)))
+                wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), None])
                 break
             elif tag == "textPath":
                 bring_path(child)
@@ -12839,7 +12969,7 @@ def _open_uses(root: ET.Element) -> bool:
                 break
             else:
                 c_is_container = tag in ("g", "a", "switch", "svg")
-                wstack.append(("children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0)))
+                wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), None])
                 break
 
     return opened_any[0]

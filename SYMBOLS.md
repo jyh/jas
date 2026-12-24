@@ -129,7 +129,15 @@ store is non-empty (mirroring `print_preferences`):
   open identically.
   **A foreign `<use>` is a live reference only where that draws what the file
   draws:** the document holds the target, and the target says all its own paint
-  (this app's masters always do). A target that takes its paint from each use, a
+  (this app's masters always do). What such a target does not say beside its paint
+  (the width, the ends and the dashes of a stroke, an opacity, the weight of a text,
+  a length in the size of the letters or in percent) it takes from where it stands,
+  and a live copy takes nothing. So a `<use>` stays live only where all that is the
+  same as in the target's own place, whether the use says it, something round the
+  use, or something round the target; where it is not, it is opened. Said again in
+  other words (`stroke-width="1"`), or of what the target does not have (a width
+  where there is no stroke), it stays live. Pinned by
+  `test_fixtures/svg_symbols/live_uses.json`. A target that takes its paint from each use, a
   `<symbol>`, or one in a `<defs>` below the root is opened at import as the
   shapes it draws, each wearing what its use wears; a definition only such uses
   name is not a master, and nothing in it is held by the document, so a use of

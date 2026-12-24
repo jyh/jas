@@ -7542,7 +7542,10 @@ private enum SubstFnKind {
     case attr
 }
 
-private func cssHasRelativeLengthUnit(_ s: String) -> Bool {
+private func cssHasRelativeLengthUnit(_ s: String) -> Bool { cssHasUnit(s, cssRelLenUnits) }
+
+/// Whether `s` holds a number whose unit, in small letters, is one of `units`.
+func cssHasUnit(_ s: String, _ units: Set<String>) -> Bool {
     let b = Array(s.utf8)
     let n = b.count
     var i = 0
@@ -7561,7 +7564,7 @@ private func cssHasRelativeLengthUnit(_ s: String) -> Bool {
             while i < n && ((b[i] >= 65 && b[i] <= 90) || (b[i] >= 97 && b[i] <= 122)) { i += 1 }
             if i > uStart {
                 let u = String(decoding: b[uStart..<i], as: UTF8.self).lowercased()
-                if cssRelLenUnits.contains(u) { return true }
+                if units.contains(u) { return true }
             }
         } else {
             i += 1
