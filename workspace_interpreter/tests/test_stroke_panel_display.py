@@ -169,8 +169,8 @@ def test_edits_one_after_another(case, wired):
 
 
 def test_a_write_to_the_global_alone_stays_as_written():
-    """`reset_fill_stroke` writes the globals and no panel field: the apply
-    after one of them must not put the panel's lengths back over it."""
+    """A write to a global that leaves the panel's field alone: the apply after
+    it must not put the panel's lengths back over it."""
     from document.controller import Controller
 
     store, model = _store(), _model(_stroke({"dash": [3.0, 1.0]}))

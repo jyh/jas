@@ -524,9 +524,9 @@
       "active_tab": "state.tab_count"
     },
     "set_panel_state": {
-      "panel": "color",
-      "key": "mode",
-      "value": "param.mode"
+      "panel": "stroke",
+      "key": "weight",
+      "value": 1.0
     },
     "show_panel": {
       "panel": "param.panel",

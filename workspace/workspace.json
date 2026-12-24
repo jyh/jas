@@ -541,9 +541,150 @@
       ]
     },
     "reset_fill_stroke": {
-      "description": "Reset colors and stroke attributes to defaults: white fill (#ffffff), black stroke (#000000), 1pt stroke width, butt cap, miter join, limit 10, center alignment, no dashing, no arrowheads, 100% scale, tip-at-end alignment, uniform profile, and fill swatch on top. The toolbar swatches update immediately.\n",
+      "description": "Reset colors and stroke attributes to defaults: white fill (#ffffff), black stroke (#000000), 1pt stroke width, butt cap, miter join, limit 10, center alignment, no dashing, no arrowheads, 100% scale, tip-at-end alignment, uniform profile, and fill swatch on top. The toolbar swatches update immediately. The Stroke panel's own fields are reset with them, so the panel shows the plain stroke and an edit made there before does not come back. Every selected element takes the fill and the stroke; it keeps its opacities. It is one undo step, and none with nothing selected.\n",
       "category": "fill_stroke",
       "effects": [
+        "snapshot",
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "weight",
+            "value": 1.0
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "cap",
+            "value": "\"butt\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "join",
+            "value": "\"miter\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "miter_limit",
+            "value": 10
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "align_stroke",
+            "value": "\"center\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "dashed",
+            "value": false
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "dash_1",
+            "value": 12
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "gap_1",
+            "value": 12
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "dash_2",
+            "value": null
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "gap_2",
+            "value": null
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "dash_3",
+            "value": null
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "gap_3",
+            "value": null
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "start_arrowhead",
+            "value": "\"none\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "end_arrowhead",
+            "value": "\"none\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "start_arrowhead_scale",
+            "value": 100
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "end_arrowhead_scale",
+            "value": 100
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "link_arrowhead_scale",
+            "value": false
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "arrow_align",
+            "value": "\"tip_at_end\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "profile",
+            "value": "\"uniform\""
+          }
+        },
+        {
+          "set_panel_state": {
+            "panel": "stroke",
+            "key": "profile_flipped",
+            "value": false
+          }
+        },
         {
           "set": {
             "fill_color": "#ffffff",

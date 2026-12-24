@@ -121,6 +121,96 @@
     ],
     "expected_json": "reset_fill_stroke_makes_the_selection_plain_expected.json",
     "expected_can_undo": true,
+    "expected_can_redo": false,
+    "expected_panel_state": {
+      "fill_color": "#ffffff",
+      "stroke_color": "#000000",
+      "stroke_align": "center",
+      "stroke_cap": "butt"
+    }
+  },
+  {
+    "name": "reset_fill_stroke_is_one_undo_step",
+    "setup_svg": "rect_with_stroke.svg",
+    "selection": [
+      [
+        0,
+        0
+      ]
+    ],
+    "actions": [
+      {
+        "action": "reset_fill_stroke",
+        "params": {}
+      },
+      {
+        "action": "undo",
+        "params": {}
+      }
+    ],
+    "expected_json": "reset_fill_stroke_undone_expected.json",
+    "expected_can_undo": false,
+    "expected_can_redo": true
+  },
+  {
+    "name": "reset_fill_stroke_resets_every_field_of_the_stroke_panel",
+    "setup_svg": "rect_with_stroke.svg",
+    "panel_state": {
+      "stroke_panel_content": {
+        "weight": 5,
+        "cap": "round",
+        "join": "bevel",
+        "miter_limit": 4,
+        "align_stroke": "inside",
+        "dashed": true,
+        "dash_1": 3,
+        "gap_1": 2,
+        "dash_2": 4,
+        "gap_2": 1,
+        "dash_3": 6,
+        "gap_3": 5,
+        "start_arrowhead": "circle",
+        "end_arrowhead": "slash",
+        "start_arrowhead_scale": 50,
+        "end_arrowhead_scale": 150,
+        "link_arrowhead_scale": true,
+        "arrow_align": "center_at_end",
+        "profile": "bulge",
+        "profile_flipped": true
+      }
+    },
+    "actions": [
+      {
+        "action": "reset_fill_stroke",
+        "params": {}
+      }
+    ],
+    "expected_json": "open_print_dialog_expected.json",
+    "expected_panel_scope": {
+      "stroke_panel_content": {
+        "weight": 1,
+        "cap": "butt",
+        "join": "miter",
+        "miter_limit": 10,
+        "align_stroke": "center",
+        "dashed": false,
+        "dash_1": 12,
+        "gap_1": 12,
+        "dash_2": null,
+        "gap_2": null,
+        "dash_3": null,
+        "gap_3": null,
+        "start_arrowhead": "none",
+        "end_arrowhead": "none",
+        "start_arrowhead_scale": 100,
+        "end_arrowhead_scale": 100,
+        "link_arrowhead_scale": false,
+        "arrow_align": "tip_at_end",
+        "profile": "uniform",
+        "profile_flipped": false
+      }
+    },
+    "expected_can_undo": false,
     "expected_can_redo": false
   }
 ]
