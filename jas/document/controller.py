@@ -2016,11 +2016,22 @@ class Controller:
         each its own two (``geometry.element.swap_paint``). No undo step when
         nothing changes. Mirrors the Rust ``Controller::swap_selection_paint``."""
         from geometry.element import swap_paint
+        return self._map_selection_leaves(swap_paint)
+
+    def swap_selection_arrowheads(self) -> bool:
+        """Exchange the two arrowheads of every selected stroke, each its own
+        two (``geometry.element.swap_arrowheads``). No undo step when nothing
+        changes. Mirrors the Rust ``Controller::swap_selection_arrowheads``."""
+        from geometry.element import swap_arrowheads
+        return self._map_selection_leaves(swap_arrowheads)
+
+    def _map_selection_leaves(self, fn) -> bool:
+        """Pass every selected paintable leaf, as it was, through ``fn``."""
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
             elem = doc.get_element(es.path)
-            new_elem = map_paintable(elem, swap_paint)
+            new_elem = map_paintable(elem, fn)
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
         if new_doc is doc:

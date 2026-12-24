@@ -103,7 +103,7 @@ def _shown(store):
 def test_the_corpus_is_whole():
     assert len(CORPUS["cases"]) >= 12 and len(CORPUS["edits"]) >= 7
     assert len(CORPUS["typed"]) >= 10 and len(CORPUS["mixed"]) >= 35
-    assert len(CORPUS["defaults"]) >= 20
+    assert len(CORPUS["defaults"]) >= 26
 
 
 @pytest.mark.parametrize("case", CORPUS["cases"], ids=lambda c: c["name"])
@@ -280,6 +280,7 @@ def test_with_no_stroke_to_show_the_panel_shows_the_default(case):
     """The default stroke is the one the next line takes. An edit, and a press
     that reads the panel, start from what is shown."""
     from document.controller import Controller
+    from document.op_apply import op_apply
     from workspace_interpreter.effects import run_effects, subscribe_stroke_panel
     from workspace_interpreter.loader import load_workspace
 
@@ -300,10 +301,10 @@ def test_with_no_stroke_to_show_the_panel_shows_the_default(case):
         assert case["press"] == "stk_swap_arrowheads"
         actions = load_workspace(os.path.join(_ROOT, "workspace"))["actions"]
         store.set_active_panel(PANEL)
-        model.begin_txn()  # an action is one transaction, as the app runs it
-        run_effects(actions["swap_arrowheads"]["effects"], {}, store, model=model,
+        store.apply_op = lambda op: op_apply(model, op)  # this model is the document
+        run_effects(actions["swap_arrowheads"]["effects"],
+                    {"active_document": {"has_selection": bool(case["select"])}}, store, model=model,
                     action_name="swap_arrowheads")
-        model.commit_txn()
     else:
         field, value = case["commit"]
         store.set_panel(PANEL, field, value)
@@ -319,7 +320,9 @@ def test_with_no_stroke_to_show_the_panel_shows_the_default(case):
         model.redo()
     model._document = dataclasses.replace(model.document, selection=frozenset())
     sync_stroke_panel_from_selection(store, model)
-    assert _shown(store) == shown
+    assert _shown(store) == {**CORPUS["own"], **case.get("cleared", case["then"])}
+    if "cleared" in case:
+        return  # nothing was written for the next line
     for f in case.get("commit", ["start_arrowhead", "end_arrowhead"])[:2]:
         if f in shown:
             assert store.get(GLOBAL.get(f, "stroke_" + f)) == shown[f], f

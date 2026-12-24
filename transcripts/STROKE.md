@@ -278,9 +278,16 @@ The renderer flips shapes so they point outward from each end — the
 same shape value, selected for start vs end, produces a mirrored
 rendering as appropriate.
 
-`SWAP_ARROWHEADS_BUTTON` exchanges both the shape selections and the
-scale values between the two ends, as the panel shows them; it does
-not toggle `LINK_SCALES_TOGGLE`. One press is one undo step.
+`SWAP_ARROWHEADS_BUTTON` exchanges the two ends, shape and scale; it does
+not toggle `LINK_SCALES_TOGGLE`. With elements selected, each selected stroke
+exchanges its OWN two (the op `swap_selection_arrowheads`), so a second press
+gives a mixed selection back. An element without a stroke gets none, a stroke
+without arrowheads stays as it is, and a text's ranges have none to exchange.
+The next line's stroke does not change. One press is one undo step, and none
+when nothing changes. With nothing selected the default stroke's two ends
+change places, as the panel shows them, and with no default stroke the panel's
+own two. (Until 2026-12-23 every selected stroke, and the next line's, took
+the first one's ends, exchanged; an element without a stroke got one.)
 
 Arrow alignment (`panel.arrow_align`) governs where the arrowhead
 sits relative to the path endpoint:

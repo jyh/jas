@@ -714,8 +714,9 @@ content:
           icon: swap
           summary: "Swap arrowheads"
           description: >
-            Swap start and end arrowhead selections, including both
-            the shape and the scale values.
+            Swap the start and the end arrowhead, shape and scale: each
+            selected stroke its own two, or with nothing selected those of
+            the next line.
           style: { size: 16, min_width: 16 }
           behavior:
             - event: click
