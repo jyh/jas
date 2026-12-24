@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — Smooth and the Paintbrush's edit keep to one piece of a path (web, Mac and Windows)
+
+**Affects:** the Smooth tool and the Paintbrush's edit of a selected path, where the path is of several pieces (two lines in one path, a square with a hole), and the Paintbrush's edit of any path from its first point.
+
+**Before:** an edit that began at a path's first point took away the move that begins the path, and a path without it is not drawn by a browser. An edit that ended nearer to another piece of the same path replaced everything between the two. Smooth refitted the first piece to its end when the cursor reached from it to the next, and left the next as it was.
+
+**Now:** the edit stays on the piece the press was on, and every piece keeps its beginning. Smooth goes over each piece under the cursor by itself.
+
+**Pinned by** the fifteen cases of `test_fixtures/gestures/smooth_pieces.json` and `test_fixtures/gestures/paintbrush_edit_pieces.json`. The rules are in `transcripts/SMOOTH_TOOL.md`, "Algorithm", and `transcripts/PAINTBRUSH_TOOL.md`, "Edit gesture".
+
 ## 2026-12-24 — The Path Eraser takes what is under it, and nothing else (every app)
 
 **Affects:** the Path Eraser on a closed path, on a path of several pieces (a square with a hole, two lines in one path), and wherever one move goes over a line twice.
