@@ -2568,7 +2568,9 @@ mod tests {
         // same edit.
         // ⛔ 153 → 154 (2026-12-24, row 795): `brush_without_a_stroke` (paths, a line and a polyline without a stroke, one
         // with a brush). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
-        assert_eq!(total, 154, "the fixture corpus changed size");
+        // ⛔ 154 → 155 (2026-12-24, row 832): `path_eraser_shapes` (paths alone: two pieces, closed ones, a curve, a move with
+        // nothing drawn after it). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        assert_eq!(total, 155, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2780,6 +2782,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 154, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 155, "the whole corpus presents");
     }
 }

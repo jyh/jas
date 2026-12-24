@@ -624,7 +624,8 @@ func erasePiece(
     }
     func drawn(_ d: [PathCommand]) -> [(Double, Double)] { flattenPathCommands(d).map { place($0.0, $0.1) } }
     let flat = drawn(cmds)
-    // What is under the eraser, from one place on the piece to another.
+    // What is under the eraser, line by line, from one place on the piece to another. Where one
+    // goes on from the one before, nothing is between them, and that goes below as a speck.
     var under: [(from: PathPlace, to: PathPlace)] = []
     var at = 0
     for k in cmds.indices.dropFirst() {
@@ -634,16 +635,12 @@ func erasePiece(
         default: parts = 1
         }
         for i in 0..<parts {
-            defer { at += 1 }
-            guard let (a, b) = lineInside(flat[at], flat[at + 1], rect) else { continue }
-            let from: PathPlace = (k, (Double(i) + a) / Double(parts))
-            let to: PathPlace = (k, (Double(i) + b) / Double(parts))
-            if let last = under.last,
-               last.to == from || (last.to == (k - 1, 1) && from.t == 0) {
-                under[under.count - 1].to = to
-            } else {
+            if let (a, b) = lineInside(flat[at], flat[at + 1], rect) {
+                let from: PathPlace = (k, (Double(i) + a) / Double(parts))
+                let to: PathPlace = (k, (Double(i) + b) / Double(parts))
                 under.append((from, to))
             }
+            at += 1
         }
     }
     guard let one = under.first, let last = under.last else { return nil }

@@ -30,7 +30,7 @@ here.*
 
 **Now:** every part of the line that is under the eraser goes, on each side it crosses, and the rest stays. A path of several pieces stays one element, and the pieces that were not touched stay closed. Of what it touches, the eraser leaves nothing smaller than itself: a short end beside a cut goes with it.
 
-**Pinned by** the twelve cases of `test_fixtures/gestures/path_eraser_pieces.json`. The rule is in `transcripts/PATH_ERASER_TOOL.md`, "Algorithm".
+**Pinned by** the fourteen cases of `test_fixtures/gestures/path_eraser_pieces.json`. The rule is in `transcripts/PATH_ERASER_TOOL.md`, "Algorithm".
 
 ## 2026-12-24 — A compound shape has every piece of its paths (web, Mac and Windows)
 

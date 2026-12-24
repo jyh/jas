@@ -277,6 +277,11 @@ private func erase(_ d: [PathCommand], _ rect: (Double, Double, Double, Double),
     #expect(erase(line, (10, 6, 20, 9.5)) == nil)
     #expect(erase(line, (30, 6, 34, 14)) == nil, "the line's end is on the eraser's edge, and nothing of it inside")
     #expect(erase([.moveTo(0, 0), .lineTo(20, 20)], (10, 0, 20, 10)) == nil, "the line goes through the eraser's corner alone")
+    // A cut that ends at a corner of the path: the corner is said once, whichever way the path runs.
+    #expect(erase([.moveTo(0, 10), .lineTo(20, 10), .lineTo(40, 30)], (10, 8, 20, 12))
+            == [[.moveTo(0, 10), .lineTo(10, 10)], [.moveTo(20, 10), .lineTo(40, 30)]])
+    #expect(erase([.moveTo(40, 30), .lineTo(20, 10), .lineTo(0, 10)], (10, 8, 20, 12))
+            == [[.moveTo(40, 30), .lineTo(20, 10)], [.moveTo(10, 10), .lineTo(0, 10)]])
 }
 
 /// What is left of a touched piece and is no larger than the eraser, across and down, goes with the cut.
@@ -300,7 +305,10 @@ private func erase(_ d: [PathCommand], _ rect: (Double, Double, Double, Double),
     #expect(erase([.moveTo(5, 5), .closePath], (3, 3, 7, 7)) == [])
     #expect(erase([.moveTo(9, 9), .closePath], (3, 3, 7, 7)) == nil)
     #expect(erase([.closePath], (3, 3, 7, 7)) == nil)
-    #expect(erase([.lineTo(-5, 5), .lineTo(15, 5)], (3, 3, 7, 7)) == [[.moveTo(-5, 5), .lineTo(3, 5)], [.moveTo(7, 5), .lineTo(15, 5)]])
+    let curve = PathCommand.curveTo(x1: -1, y1: 1, x2: -3, y2: 3, x: -5, y: 5)
+    for first in [.lineTo(-5, 5), curve] {
+        #expect(erase([first, .lineTo(15, 5)], (3, 3, 7, 7)) == [[.moveTo(-5, 5), .lineTo(3, 5)], [.moveTo(7, 5), .lineTo(15, 5)]])
+    }
 }
 
 // MARK: - Path ↔ PolygonSet adapters

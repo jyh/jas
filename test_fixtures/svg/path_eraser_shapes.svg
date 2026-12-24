@@ -7,5 +7,7 @@
     <path id="back" d="M440 40 L520 40 L520 80 L440 40 Z" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
     <path id="crumb" d="M440 120 L520 120 M440 160 L443 160" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
     <path d="M200 200 C200 140 280 140 280 200" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path id="specks" d="M440 186.66666666666666 L444 186.66666666666666 M440 188 L444 188" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
+    <path d="M440 213.33333333333334 M453.3333333333333 213.33333333333334 L520 213.33333333333334" fill="none" stroke="rgb(0,0,0)" stroke-width="1"/>
   </g>
 </svg>

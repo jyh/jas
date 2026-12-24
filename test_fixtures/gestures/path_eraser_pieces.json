@@ -268,5 +268,47 @@
   "expected_json": "path_eraser_cuts_a_curve_twice_expected.json",
   "expected_can_undo": true,
   "expected_undo_steps": 1
+ },
+ {
+  "_doc": "Both pieces of a path are smaller than the eraser and under it: nothing is left of the path, and the element is gone.",
+  "name": "path_eraser_takes_every_piece",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 331,
+    "y": 140.5
+   },
+   {
+    "kind": "release",
+    "x": 331,
+    "y": 140.5
+   }
+  ],
+  "expected_json": "path_eraser_takes_every_piece_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
+ },
+ {
+  "_doc": "The path begins with a move that nothing is drawn after. It is no piece, so the line after it is the path's only one, and its two halves are two elements.",
+  "name": "path_eraser_does_not_count_a_move_alone",
+  "setup_svg": "path_eraser_shapes.svg",
+  "tool": "path_eraser",
+  "events": [
+   {
+    "kind": "press",
+    "x": 365,
+    "y": 160
+   },
+   {
+    "kind": "release",
+    "x": 365,
+    "y": 160
+   }
+  ],
+  "expected_json": "path_eraser_does_not_count_a_move_alone_expected.json",
+  "expected_can_undo": true,
+  "expected_undo_steps": 1
  }
 ]

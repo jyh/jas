@@ -357,7 +357,8 @@ pub fn erase_piece(
         flatten_path_commands(d).into_iter().map(|(x, y)| place(x, y)).collect()
     };
     let flat = drawn(&cmds);
-    // What is under the eraser, from one place on the piece to another.
+    // What is under the eraser, line by line, from one place on the piece to another. Where one
+    // goes on from the one before, nothing is between them, and that goes below as a speck.
     let mut under: Vec<[(usize, f64); 2]> = Vec::new();
     let mut lines = flat.windows(2);
     for (k, cmd) in cmds.iter().enumerate().skip(1) {
@@ -366,11 +367,8 @@ pub fn erase_piece(
             _ => 1,
         };
         for (i, line) in lines.by_ref().take(parts).enumerate() {
-            let Some((a, b)) = line_inside(line[0], line[1], rect) else { continue };
-            let [from, to] = [a, b].map(|t| (k, (i as f64 + t) / parts as f64));
-            match under.last_mut() {
-                Some(last) if last[1] == from || (last[1] == (k - 1, 1.0) && from.1 == 0.0) => last[1] = to,
-                _ => under.push([from, to]),
+            if let Some((a, b)) = line_inside(line[0], line[1], rect) {
+                under.push([a, b].map(|t| (k, (i as f64 + t) / parts as f64)));
             }
         }
     }
@@ -880,6 +878,12 @@ mod tests {
         assert_eq!(erase(&l, (10.0, 6.0, 20.0, 9.5)), None);
         assert_eq!(erase(&l, (30.0, 6.0, 34.0, 14.0)), None, "the line's end is on the eraser's edge, and nothing of it inside");
         assert_eq!(erase(&line(&[(0.0, 0.0), (20.0, 20.0)]), (10.0, 0.0, 20.0, 10.0)), None, "the line goes through the eraser's corner alone");
+        // A cut that ends at a corner of the path: the corner is said once, whichever way the path runs.
+        let corner = (10.0, 8.0, 20.0, 12.0);
+        assert_eq!(erase(&line(&[(0.0, 10.0), (20.0, 10.0), (40.0, 30.0)]), corner),
+            Some(vec![line(&[(0.0, 10.0), (10.0, 10.0)]), line(&[(20.0, 10.0), (40.0, 30.0)])]));
+        assert_eq!(erase(&line(&[(40.0, 30.0), (20.0, 10.0), (0.0, 10.0)]), corner),
+            Some(vec![line(&[(40.0, 30.0), (20.0, 10.0)]), line(&[(10.0, 10.0), (0.0, 10.0)])]));
     }
 
     /// What is left of a touched piece and is no larger than the eraser, across and down, goes with
@@ -908,8 +912,11 @@ mod tests {
         assert_eq!(erase(&[PathCommand::MoveTo { x: 5.0, y: 5.0 }, close], over), Some(vec![]));
         assert_eq!(erase(&[PathCommand::MoveTo { x: 9.0, y: 9.0 }, close], over), None);
         assert_eq!(erase(&[close], over), None);
-        assert_eq!(erase(&[PathCommand::LineTo { x: -5.0, y: 5.0 }, PathCommand::LineTo { x: 15.0, y: 5.0 }], over),
-            Some(vec![line(&[(-5.0, 5.0), (3.0, 5.0)]), line(&[(7.0, 5.0), (15.0, 5.0)])]));
+        let curve = PathCommand::CurveTo { x1: -1.0, y1: 1.0, x2: -3.0, y2: 3.0, x: -5.0, y: 5.0 };
+        for first in [PathCommand::LineTo { x: -5.0, y: 5.0 }, curve] {
+            assert_eq!(erase(&[first, PathCommand::LineTo { x: 15.0, y: 5.0 }], over),
+                Some(vec![line(&[(-5.0, 5.0), (3.0, 5.0)]), line(&[(7.0, 5.0), (15.0, 5.0)])]));
+        }
     }
 
     fn cubic_chain() -> Vec<PathCommand> {
