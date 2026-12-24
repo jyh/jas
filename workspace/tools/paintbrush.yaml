@@ -39,7 +39,8 @@ state:
   # Path whose closest flat point is within paintbrush_edit_within
   # of the press. edit_commit reads them on mouseup.
   #   edit_target_path   Path value (serialized __path__ dict)
-  #   edit_entry_idx     number (flat-polyline index on the target)
+  #   edit_entry_idx     number (flat-polyline index on the target, counted
+  #                      over all the target's pieces)
   edit_target_path: { default: null }
   edit_entry_idx: { default: 0 }
   # Latched Option/Alt state. Each mousemove writes event.modifiers.alt

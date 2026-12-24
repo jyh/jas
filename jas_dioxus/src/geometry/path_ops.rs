@@ -10,7 +10,8 @@
 //! The `interpreter::effects::doc.path.*` effects call into this
 //! module.
 
-use crate::geometry::element::{flatten_path_commands, PathCommand, FLATTEN_STEPS};
+use crate::algorithms::fit_curve::fit_curve;
+use crate::geometry::element::{flatten_path_commands, path_pieces, PathCommand, FLATTEN_STEPS};
 
 // ---------------------------------------------------------------------------
 // A path as it is opened: lines and curves that say all they are
@@ -118,8 +119,7 @@ fn arc_curves(
 
 /// Return the endpoint of a path command. For `ClosePath` the endpoint
 /// is the subpath's start (MoveTo), which this helper doesn't track —
-/// returns `None` and lets callers decide (Eraser treats it as "no
-/// more pen motion"; Smooth treats it as origin via unwrap_or).
+/// returns `None` and lets callers decide.
 pub fn cmd_endpoint(cmd: &PathCommand) -> Option<(f64, f64)> {
     match cmd {
         PathCommand::MoveTo { x, y }
@@ -131,16 +131,6 @@ pub fn cmd_endpoint(cmd: &PathCommand) -> Option<(f64, f64)> {
         | PathCommand::ArcTo { x, y, .. } => Some((*x, *y)),
         PathCommand::ClosePath => None,
     }
-}
-
-/// Start point of the single command at `cmd_idx` — pen position
-/// where that command begins. `(0, 0)` when `cmd_idx == 0` or the
-/// prior command has no endpoint (ClosePath).
-pub fn cmd_start_point(cmds: &[PathCommand], cmd_idx: usize) -> (f64, f64) {
-    if cmd_idx == 0 {
-        return (0.0, 0.0);
-    }
-    cmd_endpoint(&cmds[cmd_idx - 1]).unwrap_or((0.0, 0.0))
 }
 
 /// Flatten path commands into a polyline with a parallel command-
@@ -206,6 +196,55 @@ pub fn flatten_with_cmd_map(
         }
     }
     (pts, map)
+}
+
+/// One piece of a path (`path_pieces`) as Smooth and the Paintbrush's edit ask it: its
+/// commands, its flattened points where they are drawn, and which command each point is of.
+pub struct FlatPiece {
+    pub cmds: Vec<PathCommand>,
+    pub points: Vec<(f64, f64)>,
+    pub of: Vec<usize>,
+}
+
+/// The pieces of `d`, each flattened by itself. `place` says where a point of the path is
+/// drawn.
+pub fn flat_pieces(d: &[PathCommand], place: impl Fn((f64, f64)) -> (f64, f64)) -> Vec<FlatPiece> {
+    path_pieces(d)
+        .into_iter()
+        .map(|cmds| {
+            let (points, of) = flatten_with_cmd_map(&cmds);
+            FlatPiece { points: points.into_iter().map(&place).collect(), cmds, of }
+        })
+        .collect()
+}
+
+impl FlatPiece {
+    /// The piece with every command from the one its point `from` is of to the one its point
+    /// `to` is of replaced by curves fitted to `through`. The curves begin where the first of
+    /// those commands begins. The move that begins the piece is never replaced: from there, the
+    /// first command is the one after it.
+    ///
+    /// `through` and `error` are said where the path is drawn, as `points` is; `place` leads
+    /// there from the path's own coordinates, and `back` leads back.
+    pub fn refit(
+        &self,
+        (from, to): (usize, usize),
+        through: impl IntoIterator<Item = (f64, f64)>,
+        error: f64,
+        place: impl Fn((f64, f64)) -> (f64, f64),
+        back: impl Fn((f64, f64)) -> (f64, f64),
+    ) -> Vec<PathCommand> {
+        let (first, last) = (self.of[from].max(1), self.of[to]);
+        let mut points = vec![place(cmd_endpoint(&self.cmds[first - 1]).unwrap_or_default())];
+        points.extend(through);
+        let mut out = self.cmds[..first].to_vec();
+        for c in fit_curve(&points, error) {
+            let ((x1, y1), (x2, y2), (x, y)) = (back((c.2, c.3)), back((c.4, c.5)), back((c.6, c.7)));
+            out.push(PathCommand::CurveTo { x1, y1, x2, y2, x, y });
+        }
+        out.extend(&self.cmds[last + 1..]);
+        out
+    }
 }
 
 /// Split a cubic Bezier at parameter `t`, producing the two half

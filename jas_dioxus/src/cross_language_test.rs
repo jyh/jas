@@ -1974,6 +1974,8 @@ pub(crate) mod tests {
         // and dropped the fill. See PAINTBRUSH_TOOL.md.
         "paintbrush_paint_fill.json",
         "paintbrush_edit_in_scaled_group.json",
+        // An edit of one piece of a path of several, and from a path's first point (row 837).
+        "paintbrush_edit_pieces.json",
         "recorded_rect.json",
         "recorded_rect_panzoom.json",
         "recorded_blob_dot.json",
@@ -2070,6 +2072,8 @@ pub(crate) mod tests {
         "anchor_point_press_smooth_collapses.json",
         "smooth_zigzag.json",
         "smooth_zigzag_in_scaled_group.json",
+        // A path of several pieces, each refitted by itself (row 837).
+        "smooth_pieces.json",
         "path_eraser_cuts_line.json",
         "path_eraser_cuts_transformed_line.json",
         "path_eraser_cuts_line_in_scaled_group.json",

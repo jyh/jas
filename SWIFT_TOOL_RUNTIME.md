@@ -120,7 +120,7 @@ existing math / list / color primitives.
 deleteAnchorFromPath, lerp, evalCubic, closestOnLine,
 closestOnCubic, splitCubic, closestSegmentAndT,
 insertPointInPath + InsertAnchorResult,
-cmdEndpoint, cmdStartPoint, flattenWithCmdMap,
+cmdEndpoint, flattenWithCmdMap, flatPieces,
 splitCubicCmdAt, splitQuadCmdAt,
 entryCmd, exitCmd, erasePiece
 ```
