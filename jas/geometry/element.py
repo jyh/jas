@@ -2618,16 +2618,16 @@ def swap_paint(element: Element) -> Element:
     new_fill, new_stroke = _swapped_paints(fill, stroke)
     if isinstance(element, (Text, TextPath)):
         from geometry.tspan import TSPAN_FILL_NONE, TSPAN_STROKE_NONE, merge
-        tspans = []
+        tspans = []  # a range has no arrowheads, so it wears the element's stroke without them
+        bare = None if new_stroke is None else _strip_tspan_stroke_arrows(new_stroke)
         for t in element.tspans:
             f = fill if t.fill is None else None if t.fill == TSPAN_FILL_NONE else t.fill
             s = stroke if t.stroke is None else None if t.stroke == TSPAN_STROKE_NONE else t.stroke
             f, s = _swapped_paints(f, s, stroke)
-            if s is not None and s != new_stroke:
-                s = _strip_tspan_stroke_arrows(s)
+            s = None if s is None else _strip_tspan_stroke_arrows(s)
             tspans.append(dataclasses.replace(
                 t, fill=None if f == new_fill else TSPAN_FILL_NONE if f is None else f,
-                stroke=None if s == new_stroke else TSPAN_STROKE_NONE if s is None else s))
+                stroke=None if s == bare else TSPAN_STROKE_NONE if s is None else s))
         return dataclasses.replace(element, fill=new_fill, stroke=new_stroke, tspans=tuple(merge(tspans)))
     element = dataclasses.replace(element, fill=new_fill, stroke=new_stroke)
     return with_stroke_gradient(with_fill_gradient(element, along), over)

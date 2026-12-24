@@ -22,6 +22,14 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-23 — The swap of the fill and the stroke gives each element its own two colours (every app)
+
+**Affects:** What Shift+X, the arrow beside the two squares and the Color panel's arrow do to a selection, and what the D key and the Default button do. A saved drawing opens as it did.
+
+**What changed.** The swap took the two colours that a new element would get and gave them to everything selected, so each element's own colours were lost. It now exchanges the fill and the stroke of each selected element, gradients too, and in a text those of each range; a second press gives every colour back. A line, and an open path that has one colour, are left as they are. **A closed shape that has a stroke and no fill loses the stroke's width, caps and dashes at the first press, and a second press does not give them back.** With nothing selected the two colours for new elements change places, as before. The Default button and the D key now reset every setting of the Stroke panel with the two colours, in one undo step; the web app's Weight field shows the width that the next line will have.
+
+**Pinned by:** `test_fixtures/operations/swap_paint.json` (every kind of element with both colours, one and none), the swap and reset cases of `test_fixtures/actions/color_actions.json` and `stroke_actions.json`, read by Python, Rust and Swift.
+
 ## 2026-12-23 — SVG `<textPath>` `startOffset` length scaled by referenced `<path pathLength>` (every app)
 
 **Affects:** Saved SVG drawings where a `<textPath href="#id">` specifies a non-percentage `startOffset` length and references a `<path>` carrying a `pathLength` attribute.

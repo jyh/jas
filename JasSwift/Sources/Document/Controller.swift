@@ -2689,14 +2689,15 @@ public class Controller {
     }
 
     /// Exchange the fill and the stroke of every selected paintable leaf, each
-    /// its own two (`swapPaint`). No undo step when nothing changes.
+    /// its own two (`swapPaint`). When nothing changes the model drops the
+    /// undo step (`commitTxn`).
     public func swapSelectionPaint() {
         let doc = model.document
         var newDoc = doc
         for es in doc.selection {
             newDoc = newDoc.replaceElement(es.path, with: doc.getElement(es.path).mapPaintable(swapPaint))
         }
-        if newDoc.layers != doc.layers { model.editDocument(newDoc) }
+        model.editDocument(newDoc)
     }
 
     /// Set strokeBrush on every selected element (paths only). Used

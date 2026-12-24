@@ -542,7 +542,9 @@ would be taken away. That case is ruled by itself now: an element with no
 inside (`is_closed_shape` / `isClosedShape`) that has one paint is left
 alone. What a second press does not give back is the width, caps and dashes
 of a closed shape that had a stroke ALONE: the model has no stroke without a
-colour, and the None button loses them too. Resetting
+colour, and the None button loses them too. A range
+of a text has no arrowheads, so it wears its element's stroke without them.
+Resetting
 to defaults (`reset_fill_stroke`) is the one action that legitimately
 replaces the whole set of stroke attributes, and `workspace/actions.yaml`
 enumerates what it resets.

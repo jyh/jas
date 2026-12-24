@@ -4151,13 +4151,15 @@ pub fn swap_paint(elem: &Element) -> Element {
         return elem.clone();
     }
     let (new_fill, new_stroke) = swapped_paints(fill, stroke, None);
+    // A range has no arrowheads, so it wears the element's stroke without them.
+    let bare = new_stroke.map(strip_tspan_stroke_arrows);
     let ranges = |tspans: &[Tspan]| {
         merge(&tspans.iter().map(|t| {
             let (f, s) = swapped_paints(t.effective_fill(&fill), t.effective_stroke(&stroke), stroke);
-            let s = if s == new_stroke { s } else { s.map(strip_tspan_stroke_arrows) };
+            let s = s.map(strip_tspan_stroke_arrows);
             Tspan {
                 fill: (f != new_fill).then(|| f.map_or(TspanFill::None, TspanFill::Paint)),
-                stroke: (s != new_stroke).then(|| s.map_or(TspanStroke::None, TspanStroke::Paint)),
+                stroke: (s != bare).then(|| s.map_or(TspanStroke::None, TspanStroke::Paint)),
                 ..t.clone()
             }
         }).collect::<Vec<_>>())
@@ -4708,6 +4710,24 @@ pub fn with_width_points(elem: &Element, width_points: Vec<StrokeWidthPoint>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Row 786. A range has no arrowheads, so it wears its element's stroke
+    /// without them; two presses of the swap leave nothing written on it.
+    #[test]
+    fn a_text_with_an_arrowhead_comes_back_from_two_swaps() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="20" font-size="12" fill="rgb(0,0,0)" stroke="rgb(0,64,128)" stroke-width="2" xml:space="preserve"><tspan>a</tspan><tspan fill="rgb(255,0,0)">b</tspan></text></svg>"#;
+        let doc = crate::geometry::svg::svg_to_document(svg);
+        let mut text = doc.get_element(&vec![0, 0]).unwrap().clone();
+        let Element::Text(t) = &mut text else { panic!("a text") };
+        let s = t.stroke.as_mut().unwrap();
+        (s.start_arrow, s.start_arrow_scale) = (Arrowhead::Circle, 50.0);
+        let once = swap_paint(&text);
+        let Element::Text(t) = &once else { panic!("a text") };
+        assert_eq!(t.stroke.map(|s| (s.start_arrow, s.start_arrow_scale)), Some((Arrowhead::Circle, 50.0)));
+        let Some(crate::geometry::tspan::TspanStroke::Paint(b)) = t.tspans[1].stroke else { panic!("b has a stroke of its own") };
+        assert_eq!((b.color.to_hex().as_str(), b.start_arrow, b.start_arrow_scale), ("ff0000", Arrowhead::None, 100.0));
+        assert_eq!(swap_paint(&once), text);
+    }
 
     /// THE INVARIANT: for an ALL selection, moving is translating.
     ///

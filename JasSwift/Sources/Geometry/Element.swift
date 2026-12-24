@@ -2832,13 +2832,15 @@ public func swapPaint(_ element: Element) -> Element {
     let stroke = element.stroke ?? first(along).map { Stroke(color: $0) }
     if (fill == nil) != (stroke == nil) && (isCopy || !isClosedShape(element)) { return element }
     let (newFill, newStroke) = swappedPaints(fill, stroke)
+    // A range has no arrowheads, so it wears the element's stroke without them.
+    let bare = newStroke.map(stripTspanStrokeArrows)
     func ranges(_ tspans: [Tspan]) -> [Tspan] {
         mergeTspans(tspans.map { t in
-            var (f, s) = swappedPaints(t.effectiveFill(fill), t.effectiveStroke(stroke), like: stroke)
-            if s != newStroke { s = s.map(stripTspanStrokeArrows) }
+            let (f, worn) = swappedPaints(t.effectiveFill(fill), t.effectiveStroke(stroke), like: stroke)
+            let s = worn.map(stripTspanStrokeArrows)
             var nt = t
             nt.fill = f == newFill ? nil : f.map { .paint($0) } ?? .noFill
-            nt.stroke = s == newStroke ? nil : s.map { .paint($0) } ?? .noStroke
+            nt.stroke = s == bare ? nil : s.map { .paint($0) } ?? .noStroke
             return nt
         })
     }

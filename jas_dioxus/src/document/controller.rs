@@ -1596,7 +1596,8 @@ impl Controller {
     }
 
     /// Exchange the fill and the stroke of every selected paintable leaf, each
-    /// its own two (`element::swap_paint`). No undo step when nothing changes.
+    /// its own two (`element::swap_paint`). When nothing changes the model
+    /// drops the undo step (`commit_txn`).
     pub fn swap_selection_paint(model: &mut Model) {
         use crate::geometry::element::{map_paintable, swap_paint};
         let doc = model.document().clone();
@@ -1606,9 +1607,7 @@ impl Controller {
                 new_doc = new_doc.replace_element(&es.path, map_paintable(elem, &swap_paint));
             }
         }
-        if new_doc.layers != doc.layers {
-            model.edit_document(new_doc);
-        }
+        model.edit_document(new_doc);
     }
 
     /// Set the `fill_gradient` field of every selected element to the

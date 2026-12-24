@@ -194,3 +194,17 @@ private func clickColorPanel(_ id: String, _ model: Model) throws {
 @MainActor @Test func theWidgetsArrowIsTheYamlSwap() throws {
     try checkSwap("the arrow") { FillStrokeWidget(model: $0, onDoubleClick: { _ in }).swapColors() }
 }
+
+/// A range has no arrowheads, so it wears its element's stroke without them;
+/// two presses of the swap leave nothing written on it.
+@Test func aTextWithAnArrowheadComesBackFromTwoSwaps() throws {
+    let svg = #"<svg xmlns="http://www.w3.org/2000/svg"><text x="0" y="20" font-size="12" fill="rgb(0,0,0)" stroke="rgb(0,64,128)" stroke-width="2" xml:space="preserve"><tspan>a</tspan><tspan fill="rgb(255,0,0)">b</tspan></text></svg>"#
+    guard case .text(var t) = svgToDocument(svg).getElement([0, 0]) else { Issue.record("a text"); return }
+    let s = try #require(t.stroke)
+    t.stroke = Stroke(color: s.color, width: s.width, startArrow: .circle, startArrowScale: 50)
+    let once = swapPaint(.text(t))
+    guard case .text(let o) = once, case .paint(let b)? = o.tspans.last?.stroke else { Issue.record("b has a stroke of its own"); return }
+    #expect(o.stroke?.startArrow == .circle && o.stroke?.startArrowScale == 50)
+    #expect(b.color.toHex() == "ff0000" && b.startArrow == Arrowhead.none && b.startArrowScale == 100)
+    #expect(swapPaint(once) == .text(t))
+}
