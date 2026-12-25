@@ -851,6 +851,22 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
     return (true, targets)
 }
 
+/// The Layers panel's drop: the elements at `paths` under `parent`, by
+/// `LayersPanel.moved`. A move that the drawing's rules refuse changes nothing;
+/// nil when a path or a place does not exist. Returns (changed, targets): the
+/// moved elements' ids. Mirrors Rust `apply_move_elements`.
+func applyMoveElements(
+    _ model: Model, _ paths: [ElementPath], _ parent: ElementPath, _ index: Int
+) -> (Bool, [String])? {
+    switch LayersPanel.moved(model.document, paths, under: parent, at: index) {
+    case .notThere: return nil
+    case .refused: return (false, [])
+    case .moved(let doc, let landed):
+        model.setDocument(doc)
+        return (true, landed.compactMap { doc.tryGetElement($0).flatMap(elementId) })
+    }
+}
+
 /// Wrap the elements at `paths` in a new top-level Layer with the RESOLVED
 /// `name` LITERAL; always APPENDS the new Layer. Optional value-in-op `id`.
 /// Returns (changed, targets). Mirrors Rust `apply_wrap_in_layer`.
@@ -2166,13 +2182,11 @@ public func opApply(
             // Benign no-op (see wrap_in_group).
             return nil
         }
-        switch LayersPanel.moved(model.document, paths, under: parent, at: index) {
-        case .notThere: return .missingTarget(id: "\(paths) to \(index) of \(parent)")
-        case .refused: return nil
-        case .moved(let doc, let landed):
-            targets = landed.compactMap { doc.tryGetElement($0).flatMap(elementId) }
-            model.setDocument(doc)
+        guard let (changed, t) = applyMoveElements(model, paths, parent, index) else {
+            return .missingTarget(id: "\(paths) to \(index) of \(parent)")
         }
+        if !changed { return nil }
+        targets = t
     case "wrap_in_layer":
         guard let paths = parsePathList(op["paths"]) else { return reqErr(op, "paths") }
         if paths.isEmpty {

@@ -199,6 +199,17 @@
         "array"
       ]
     },
+    "move_elements": {
+      "index": [
+        "number"
+      ],
+      "parent": [
+        "array"
+      ],
+      "paths": [
+        "array"
+      ]
+    },
     "move_selection": {
       "dx": [
         "number"
@@ -645,6 +656,11 @@
       "dx": "witnessed",
       "dy": "witnessed",
       "ids": "witnessed"
+    },
+    "move_elements": {
+      "index": "witnessed",
+      "parent": "witnessed",
+      "paths": "witnessed"
     },
     "move_selection": {
       "dx": "witnessed",
