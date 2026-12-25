@@ -4496,3 +4496,24 @@ private func visName(_ v: Visibility) -> String {
     #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
     #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
 }
+
+@Test func dominantBaselineSecondSizeTspanAndMultiline() throws {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+      <text x="20" y="50" font-family="Helvetica" font-size="24" dominant-baseline="hanging">A<tspan font-size="12">B</tspan><tspan dominant-baseline="alphabetic">C</tspan></text>
+      <text x="20" y="50" font-family="Helvetica" font-size="24" dominant-baseline="hanging">D<tspan x="20" y="100">E</tspan></text>
+    </svg>
+    """
+    let doc = try svgToDocument(svg)
+    guard case .text(let t1) = doc.layers[0].children[0],
+          case .text(let t2) = doc.layers[0].children[1] else {
+        Issue.record("expected two Text elements")
+        return
+    }
+    #expect(t1.tspans.map(\.content) == ["A", "B", "C"])
+    #expect(t1.tspans[0].baselineShift == nil)
+    #expect(abs((t1.tspans[1].baselineShift ?? 0) - 6.75) < 1e-6)
+    #expect(abs((t1.tspans[2].baselineShift ?? 0) - 13.5) < 1e-6)
+    #expect(t2.content == "D\nE")
+    #expect(t2.lineHeight == "37.5pt")
+}

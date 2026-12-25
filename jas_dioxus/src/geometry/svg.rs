@@ -21320,4 +21320,26 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
     }
+
+    #[test]
+    fn dominant_baseline_second_size_tspan_and_multiline() {
+        let svg = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">"#,
+            r#"<text x="20" y="50" font-family="Helvetica" font-size="24" dominant-baseline="hanging">"#,
+            r#"A<tspan font-size="12">B</tspan><tspan dominant-baseline="alphabetic">C</tspan></text>"#,
+            r#"<text x="20" y="50" font-family="Helvetica" font-size="24" dominant-baseline="hanging">"#,
+            r#"D<tspan x="20" y="100">E</tspan></text>"#,
+            r#"</svg>"#,
+        );
+        let doc = svg_to_document(svg);
+        let Element::Text(t1) = doc.layers[0].children().unwrap()[0].as_ref() else { panic!("expected Text 1") };
+        let Element::Text(t2) = doc.layers[0].children().unwrap()[1].as_ref() else { panic!("expected Text 2") };
+        let contents1: Vec<&str> = t1.tspans.iter().map(|sp| sp.content.as_str()).collect();
+        assert_eq!(contents1, vec!["A", "B", "C"]);
+        assert!(t1.tspans[0].baseline_shift.is_none());
+        assert!((t1.tspans[1].baseline_shift.unwrap() - 6.75).abs() < 1e-6);
+        assert!((t1.tspans[2].baseline_shift.unwrap() - 13.5).abs() < 1e-6);
+        assert_eq!(t2.content(), "D\nE");
+        assert_eq!(t2.line_height, "37.5pt");
+    }
 }

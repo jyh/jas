@@ -2541,6 +2541,27 @@ class SettleTextFullTest(absltest.TestCase):
         self.assertIsNotNone(t.tspans[1].fill)
         self.assertAlmostEqual(t.tspans[1].fill.color.r, 1.0, places=6)
 
+    def test_dominant_baseline_second_size_tspan_and_multiline(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">'
+            '<text x="20" y="50" font-family="Helvetica" font-size="24" dominant-baseline="hanging">'
+            'A<tspan font-size="12">B</tspan><tspan dominant-baseline="alphabetic">C</tspan>'
+            '</text>'
+            '<text x="20" y="50" font-family="Helvetica" font-size="24" dominant-baseline="hanging">'
+            'D<tspan x="20" y="100">E</tspan>'
+            '</text>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        t1, t2 = doc.layers[0].children
+        self.assertEqual([sp.content for sp in t1.tspans], ["A", "B", "C"])
+        self.assertIsNone(t1.tspans[0].baseline_shift)
+        self.assertAlmostEqual(t1.tspans[1].baseline_shift, 6.75, places=6)  # +9px * 0.75
+        self.assertAlmostEqual(t1.tspans[2].baseline_shift, 13.5, places=6)  # +18px * 0.75
+        # Multi-line: Line 1 y=50+18=68, Line 2 y=100+18=118 -> pitch 50px = 37.5pt
+        self.assertEqual(t2.content, "D\nE")
+        self.assertEqual(t2.line_height, "37.5pt")
+
 
 if __name__ == "__main__":
     absltest.main()

@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `dominant-baseline` scales per span font size, honours span overrides, and carries onto explicit-`y` lines (every app)
+
+**Affects:** an opened or pasted SVG whose `<text>` or `<textPath>` sets `dominant-baseline` alongside a `<tspan>` of a different `font-size` or explicit `y`, or whose `<tspan>` sets or overrides `dominant-baseline`.
+
+**Before:** every span inherited the outer `<text>`'s baseline shift computed at the outer font size, `<tspan dominant-baseline="...">` was dropped, and subsequent lines with their own `y` lost the baseline offset.
+
+**Now:** each span's baseline shift uses its own effective `dominant-baseline` and font size (with `auto` keeping the enclosing `<text>`'s baseline), and explicit-`y` lines keep the baseline offset, matching Chrome.
+
+**Not changed:** single-size `<text>` with `dominant-baseline` opens and saves identically.
+
+**Pinned by** `dominant_baseline_second_font_size_on_tspan`, `dominant_baseline_on_tspan_inherit_override_and_auto`, `dominant_baseline_multiline_explicit_y_and_first_tspan_y`, and `dominant_baseline_textpath_inner_tspan_size_and_override` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.
