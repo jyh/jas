@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Attributes with undeclared XML prefixes no longer match unprefixed CSS selectors (web/Windows)
+
+In Rust's SVG CSS matcher, attributes carrying an undeclared prefix (such as `x-bind:class` or `v-bind:id` left in drawings copied from web templates) now stay in a distinct synthetic namespace rather than collapsing into the null namespace. They no longer trigger `.class`, `#id`, or `[class=...]` rules or overwrite a real `class` or `id` attribute.
+
 ## 2026-12-25 — What is typed in Document Setup, Print and the toolbar's colour picker is kept (Mac)
 
 **Affects:** the Mac app with a drawing open: File > Document Setup, File > Print, and the colour picker that a double click on the toolbar's fill or stroke square opens.

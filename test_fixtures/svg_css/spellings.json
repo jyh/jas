@@ -2335,6 +2335,11 @@
       "name": "r880_clip_rule_from_root_stylesheet",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>svg{clip-rule:evenodd}</style><clipPath id=\"k\"><path d=\"M70 10L100 100L20 40L120 40L40 100Z\"/></clipPath><rect clip-path=\"url(#k)\" width=\"240\" height=\"160\" fill=\"#a5a\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><clipPath id=\"k\"><path clip-rule=\"evenodd\" d=\"M70 10L100 100L20 40L120 40L40 100Z\"/></clipPath><rect clip-path=\"url(#k)\" width=\"240\" height=\"160\" fill=\"#a5a\"/></svg>"
+    },
+    {
+      "name": "r870_undeclared_attr_prefix_css",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"100\"><style>.a{fill:#ff0000} .b{fill:#00aa00} [class=\"a\"]{stroke:#0000ff} #x{opacity:0.3} #y{stroke-width:4} rect:lang(fr){fill:#ff0000} [*|class=\"a\"]{stroke-linecap:round}</style><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\" x-bind:class=\"a\"/><rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" x-bind:class=\"a\" class=\"b\" v-bind:id=\"x\" id=\"y\" stroke=\"#000000\"/><rect x=\"90\" y=\"10\" width=\"30\" height=\"30\" v-bind:class=\"a\" x-bind:class=\"c\" class=\"b\"/><rect x=\"130\" y=\"10\" width=\"30\" height=\"30\" x-bind:lang=\"fr\"/><rect x=\"170\" y=\"10\" width=\"30\" height=\"30\" x-bind:class=\"a\" stroke=\"#000000\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"100\"><rect x=\"10\" y=\"10\" width=\"30\" height=\"30\"/><rect x=\"50\" y=\"10\" width=\"30\" height=\"30\" id=\"y\" fill=\"#00aa00\" stroke=\"#000000\" stroke-width=\"4\" stroke-linecap=\"round\"/><rect x=\"90\" y=\"10\" width=\"30\" height=\"30\" fill=\"#00aa00\"/><rect x=\"130\" y=\"10\" width=\"30\" height=\"30\"/><rect x=\"170\" y=\"10\" width=\"30\" height=\"30\" stroke=\"#000000\" stroke-linecap=\"round\"/></svg>"
     }
   ]
 }

@@ -7695,6 +7695,31 @@ fn css_has_matches_dom(
     false
 }
 
+/// Synthetic namespace URI for an undeclared XML prefix (row 870), matching
+/// Python `_undeclared_prefix_uri` and Swift `undeclaredPrefixUri` so an
+/// undeclared prefix never collapses into the null namespace (`""`) for CSS.
+fn undeclared_prefix_uri(pfx: &str) -> String {
+    match pfx {
+        "xlink" => "http://www.w3.org/1999/xlink".to_string(),
+        "svg" => SVG_NS.to_string(),
+        "jas" => JAS_NS.to_string(),
+        "inkscape" => INKSCAPE_NS.to_string(),
+        "sodipodi" => SODIPODI_NS.to_string(),
+        _ => {
+            let mut out = String::from("urn:undeclared:");
+            for &b in pfx.as_bytes() {
+                if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                    out.push(b as char);
+                } else {
+                    use std::fmt::Write;
+                    let _ = write!(out, "%{b:02X}");
+                }
+            }
+            out
+        }
+    }
+}
+
 fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
     let mut dom: Vec<CssNode> = Vec::new();
     let mut stack: Vec<(&XmlNode, Option<usize>, XmlNsMap, Option<String>)> =
@@ -7705,9 +7730,15 @@ fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
             && let Some(end_ns) = rest.find('}')
         {
             (rest[..end_ns].to_string(), rest[end_ns + 1..].to_string())
+        } else if let Some((pfx, loc)) = node.tag.split_once(':') {
+            let tag_ns = ns_map
+                .get(pfx)
+                .filter(|u| !u.is_empty())
+                .cloned()
+                .unwrap_or_else(|| undeclared_prefix_uri(pfx));
+            (tag_ns, loc.to_string())
         } else {
-            let local = node.tag.split_once(':').map_or(node.tag.as_str(), |(_, l)| l);
-            (xml_ns_of(&node.tag, &ns_map).unwrap_or_default().to_string(), local.to_string())
+            (xml_ns_of(&node.tag, &ns_map).unwrap_or_default().to_string(), node.tag.clone())
         };
         let mut attrs: HashMap<(String, String), String> = HashMap::new();
         let mut own_lang: Option<String> = None;
@@ -7730,7 +7761,11 @@ fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
                 let a_ns = if pfx == "xml" {
                     "http://www.w3.org/XML/1998/namespace".to_string()
                 } else {
-                    ns_map.get(pfx).cloned().unwrap_or_default()
+                    ns_map
+                        .get(pfx)
+                        .filter(|u| !u.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| undeclared_prefix_uri(pfx))
                 };
                 if a_ns == "http://www.w3.org/XML/1998/namespace" && a_loc == "lang" {
                     own_lang = Some(v.clone());
@@ -19141,6 +19176,45 @@ mod damaged_path_data_tests {
             assert_eq!(p.stroke.as_ref().unwrap().miter_limit, 4.0);
         } else {
             panic!("expected Path inside undeclared inkscape layer, got {:?}", layer_kids[0]);
+        }
+    }
+
+    #[test]
+    fn svg_css_undeclared_attr_prefix_does_not_collide_with_unprefixed() {
+        // Row 870: `x-bind:class="a"` must not match `.a` or `[class="a"]` and
+        // must not overwrite a real `class` / `id` attribute in HashMap order.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80">
+            <style>
+                .a { fill: #ff0000; }
+                .b { fill: #00aa00; }
+                [class="a"] { stroke: #0000ff; }
+                #x { opacity: 0.3; }
+                #y { stroke-width: 4; }
+                [*|class="a"] { stroke-linecap: round; }
+            </style>
+            <rect x="0" y="0" width="20" height="20" x-bind:class="a"/>
+            <rect x="30" y="0" width="20" height="20" x-bind:class="a" v-bind:class="c" class="b" v-bind:id="x" id="y" stroke="#000000"/>
+        </svg>"##;
+        let doc = try_svg_to_document(svg).expect("opens");
+        let kids = doc.layers[0].children().unwrap();
+        assert_eq!(kids.len(), 2);
+        if let Element::Rect(r0) = &*kids[0] {
+            // Did not match `.a` (stays default black) or `[class="a"]` (no stroke).
+            assert_eq!(r0.fill.as_ref().unwrap().color, Color::rgb(0.0, 0.0, 0.0));
+            assert!(r0.stroke.is_none());
+        } else {
+            panic!("expected Rect 0, got {:?}", kids[0]);
+        }
+        if let Element::Rect(r1) = &*kids[1] {
+            // Matched `.b` (green), `#y` (width 4 px = 3 pt), `[*|class="a"]` (round cap), not `#x` (opacity 1).
+            let (r, g, b, _) = r1.fill.as_ref().unwrap().color.to_rgba();
+            assert!((r - 0.0).abs() < 1e-3 && (g - 170.0 / 255.0).abs() < 1e-3 && (b - 0.0).abs() < 1e-3);
+            assert!((r1.common.opacity - 1.0).abs() < 1e-6);
+            let s = r1.stroke.as_ref().unwrap();
+            assert!((s.width - 3.0).abs() < 1e-6);
+            assert_eq!(s.linecap, LineCap::Round);
+        } else {
+            panic!("expected Rect 1, got {:?}", kids[1]);
         }
     }
 
