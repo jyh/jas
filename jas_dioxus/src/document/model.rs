@@ -7,7 +7,7 @@
 //! In the Dioxus version, reactivity is handled by Dioxus signals rather than
 //! manual callbacks. The Model still owns undo/redo stacks and filename state.
 
-use super::document::{Document, ElementPath};
+use super::document::{outermost, Document, ElementPath};
 // Phase 4b: the persistent id->element index + its builders live in the CORE
 // `document::id_index` module (not the web-gated `canvas::render`), so the
 // Model — which is core — compiles under `--no-default-features` and the
@@ -869,7 +869,10 @@ impl Model {
     /// validates that the write really is selection-only. Both checks are
     /// debug/CI-only (never promoted to release — the O(document) compare
     /// shares the cost class of the existing debug id-index-rebuild gate).
-    pub fn set_document_unbracketed(&mut self, doc: Document, intent: NonUndoableIntent) {
+    ///
+    /// Every selection the artist makes is written here, so here it is made
+    /// [`outermost`] (LAYER_STRUCTURE.md §16.4), whoever built it.
+    pub fn set_document_unbracketed(&mut self, mut doc: Document, intent: NonUndoableIntent) {
         match intent {
             NonUndoableIntent::TestOnly => {
                 debug_assert!(
@@ -880,6 +883,7 @@ impl Model {
                 );
             }
             NonUndoableIntent::Selection => {
+                outermost(&mut doc.selection);
                 // Debug-only teeth: a Selection-intent write may change ONLY
                 // the `selection` field. Document has no derived PartialEq, so
                 // compare every other field explicitly (all are PartialEq).

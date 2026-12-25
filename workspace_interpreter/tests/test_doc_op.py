@@ -23,7 +23,7 @@ if _JAS_DIR not in sys.path:
 
 from dataclasses import replace
 
-from document.document import Document, ElementSelection
+from document.document import Document, ElementSelection, Selection
 from geometry.element import Layer, Rect, Visibility
 from geometry.test_json import document_to_test_json, test_json_to_document
 
@@ -180,7 +180,8 @@ def _ungroup_shape(doc: Document) -> str:
 
 def _ungroup_case(layers, selected):
     doc = Document(layers=tuple(Layer(name=f"L{i}", children=tuple(cs)) for i, cs in enumerate(layers)))
-    doc = replace(doc, selection=frozenset(ElementSelection.all(tuple(p)) for p in selected))
+    # As every write of a selection makes it (Model.set_document_unbracketed).
+    doc = replace(doc, selection=Selection(ElementSelection.all(tuple(p)) for p in selected).outermost())
     store = _store(doc)
     _run_yaml_action(store, "ungroup")
     after = _doc_of(store)
@@ -207,9 +208,9 @@ def _g(*cs):
     # C3: two groups in one parent.
     ([[_g(_r(0), _r(1)), _r(2), _g(_r(3), _r(4))]], [(0, 0), (0, 2)],
      "L[r0 r1 r2 r3 r4]", [(0, 0), (0, 1), (0, 3), (0, 4)]),
-    # C4: a group and its own ancestor: both dissolve.
+    # C4: a group and its own ancestor: the outer one stands for both (16.4).
     ([[_r(0), _g(_g(_r(1), _r(2)), _r(3)), _r(4)]], [(0, 1), (0, 1, 0)],
-     "L[r0 r1 r2 r3 r4]", [(0, 1), (0, 2), (0, 3)]),
+     "L[r0 G[r1 r2] r3 r4]", [(0, 1), (0, 2)]),
     # An empty group before a selected sibling.
     ([[_g(), _r(1), _g(_r(2), _r(3))]], [(0, 0), (0, 2)],
      "L[r1 r2 r3]", [(0, 1), (0, 2)]),

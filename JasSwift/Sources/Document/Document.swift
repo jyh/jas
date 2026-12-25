@@ -209,6 +209,18 @@ public struct ElementSelection: Equatable, Hashable {
 /// `test_fixtures/operations/select_all_top_level.json` is the case that reds.
 public typealias Selection = [ElementSelection]
 
+/// `selection` without the entries whose ancestor is in it too: to select a
+/// container is to select what is in it, so the outermost entry stands for both,
+/// and an operation that goes entry by entry reaches nothing twice
+/// (LAYER_STRUCTURE.md §16.4). What stays keeps its order. Twin of Rust `outermost`.
+public func outermost(_ selection: Selection) -> Selection {
+    // No entry of one depth covers another: the usual selection, and nothing is built.
+    guard let depth = selection.first?.path.count,
+          selection.contains(where: { $0.path.count != depth }) else { return selection }
+    let paths = Set(selection.map(\.path))
+    return selection.filter { es in !(1..<max(1, es.path.count)).contains { paths.contains(Array(es.path.prefix($0))) } }
+}
+
 /// A document consisting of an ordered list of layers, a selection,
 /// and a list of artboards (with document-global options).
 public struct Document: Equatable {
@@ -587,16 +599,8 @@ public struct Document: Equatable {
     public func insertElements(_ elems: [Element], at path: ElementPath) -> Document {
         guard let at = path.last, path.count >= 2 else { fatalError("Path must name a child") }
         let parent = Array(path.dropLast())
-        func spliced(_ children: [Element]) -> [Element] {
-            Array(children[..<at]) + elems + children[at...]
-        }
-        if parent.count == 1 {
-            var newLayers = layers
-            newLayers[parent[0]] = layers[parent[0]].withChildren(spliced(layers[parent[0]].children))
-            return replacing(layers: newLayers)
-        }
-        guard case .group(let g) = getElement(parent) else { return self }
-        return replaceElement(parent, with: .group(g.withChildren(spliced(g.children))))
+        guard let holder = tryGetElement(parent), let members = holder.members else { return self }
+        return replaceElement(parent, with: withChildren(holder, Array(members[..<at]) + elems + members[at...]))
     }
 
     /// Return a new document with the element at path replaced by newElem.

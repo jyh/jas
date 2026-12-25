@@ -1339,6 +1339,14 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("lock_toggle_no_materialization.json")
 }
 
+/// §16.4: a selection never holds an element and its own descendant, whoever
+/// wrote it, and a duplicate of it is one copy; and a layer in a layer answers
+/// as a group does. Rust `operation_outermost_selection`.
+@Test func operationOutermostSelection() throws {
+    try runOperationFixture("outermost_selection.json")
+    try runOperationFixture("layer_in_a_layer.json")
+}
+
 /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through
 /// `Document.cyclingElementVisibility` / `namingElement`. Rust
 /// `operation_layers_row_ops`.
@@ -4966,6 +4974,7 @@ private let gestureFixtures = [
     "path_eraser_cuts_radial_path.json",
     // Closed paths, paths of several pieces, and one move over two sides (row 832).
     "path_eraser_pieces.json",
+    "in_an_inner_layer.json",
     "hand_drag_pans.json",
     "zoom_click_zooms_in.json",
 ]

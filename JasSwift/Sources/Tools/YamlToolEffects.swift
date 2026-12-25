@@ -101,12 +101,9 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         if let pos = sel.firstIndex(where: { $0.path == path }) {
             sel.remove(at: pos)
         } else {
-            // §16.4: a path covered by a selected ANCESTOR toggles to nothing
-            // rather than being added. This is the seam that was reachable —
-            // shift-click a group, then shift-click a member inside it — and it
-            // rebuilt the shape §20 had just removed from every other producer.
-            guard let next = selectionWithPathAdded(sel, path) else { return nil }
-            sel = next
+            // A path covered by a selected ANCESTOR toggles to nothing (§16.4,
+            // `outermost`, at the write).
+            sel.append(ElementSelection.all(path))
         }
         Controller(model: model).setSelection(sel)
         return nil
@@ -2200,6 +2197,10 @@ private func pathEraseAtRect(
                 if let rebuilt = eraseInChildren(g.children, path, vis) {
                     replaced = [.group(g.withChildren(rebuilt))]
                 }
+            case .layer(let l):
+                if let rebuilt = eraseInChildren(l.children, path, vis) {
+                    replaced = [.layer(l.withChildren(rebuilt))]
+                }
             case .path(let pe):
                 replaced = eraseOnePath(pe, path)
             default:
@@ -2296,9 +2297,9 @@ private func findInEditablePaths<R>(
         if case .live(.transformed(let t)) = elem, isolated == path {
             return walk(t.child, path + [0], compose(frame, elem.childFrameTransform))
         }
-        if case .group(let g) = elem {
-            let childFrame = compose(frame, g.transform)
-            for (i, child) in g.children.enumerated() {
+        if let members = elem.members {
+            let childFrame = compose(frame, elem.transform)
+            for (i, child) in members.enumerated() {
                 if let r = walk(child, path + [i], childFrame) { return r }
             }
             return nil
@@ -2539,9 +2540,9 @@ private func findElementCpNear(
             if t.child.isLocked { return nil }
             return recurse(t.child, path + [0], compose(frame, elem.childFrameTransform))
         }
-        if case .group(let g) = elem {
-            let childFrame = compose(frame, g.transform)
-            for (i, child) in g.children.enumerated().reversed() {
+        if let members = elem.members {
+            let childFrame = compose(frame, elem.transform)
+            for (i, child) in members.enumerated().reversed() {
                 if child.isLocked { continue }
                 if let r = recurse(child, path + [i], childFrame) { return r }
             }

@@ -1,0 +1,95 @@
+[
+ {
+  "_doc": [
+   "A LAYER IN A LAYER (a sublayer of an Inkscape file) ANSWERS AS A GROUP DOES. The drawing is the one that",
+   "outermost_selection.json describes: 'Inner' [0,0] holds a at x 0-12 and b at x 48-60, y 0-12; 'pair' [0,1] is a group.",
+   "",
+   "A band asks the members and answers with the layer alone. Between them there is nothing."
+  ],
+  "name": "a_band_between_the_members_of_an_inner_layer_selects_nothing",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_rect", "x": 20, "y": 2, "width": 10, "height": 2, "extend": false}
+  ],
+  "expected_json": "layer_in_a_layer_nothing_selected_expected.json"
+ },
+ {
+  "name": "a_band_over_a_member_selects_the_inner_layer_alone",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_rect", "x": 50, "y": 2, "width": 2, "height": 2, "extend": false}
+  ],
+  "expected_json": "layer_in_a_layer_selected_expected.json"
+ },
+ {
+  "_doc": "The same with the outer layer as the root of an isolation: its children are asked in the same way.",
+  "name": "a_band_between_the_members_of_an_inner_layer_under_a_root",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_rect", "x": 20, "y": 2, "width": 10, "height": 2, "extend": false, "root": [0]}
+  ],
+  "expected_json": "layer_in_a_layer_nothing_selected_expected.json"
+ },
+ {
+  "_doc": "A locked member does not answer for its layer.",
+  "name": "a_band_over_a_locked_member_of_an_inner_layer_selects_nothing",
+  "setup_svg": "layer_in_a_layer.svg",
+  "txns": [
+   {"name": "lock", "ops": [
+    {"op": "toggle_element_lock", "path": [0, 0, 1]},
+    {"op": "select_rect", "x": 50, "y": 2, "width": 2, "height": 2, "extend": false}
+   ]}
+  ],
+  "expected_json": "layer_in_a_layer_locked_member_expected.json"
+ },
+ {
+  "_doc": "Nor does a hidden one, in a layer or in a group.",
+  "name": "a_band_over_hidden_members_selects_nothing",
+  "setup_svg": "layer_in_a_layer.svg",
+  "txns": [
+   {"name": "hide", "ops": [
+    {"op": "set_element_visibility", "path": [0, 1, 1], "visibility": "invisible"},
+    {"op": "set_element_visibility", "path": [0, 0, 1], "visibility": "invisible"},
+    {"op": "select_rect", "x": 50, "y": 2, "width": 2, "height": 32, "extend": false}
+   ]}
+  ],
+  "expected_json": "layer_in_a_layer_hidden_members_expected.json"
+ },
+ {
+  "_doc": "The inner layer as the root of the band: its member answers for itself.",
+  "name": "a_band_with_the_inner_layer_as_the_root_selects_the_member",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_rect", "x": 50, "y": 2, "width": 2, "height": 2, "extend": false, "root": [0, 0]}
+  ],
+  "expected_json": "layer_in_a_layer_member_selected_expected.json"
+ },
+ {
+  "_doc": "The second is laid on the first, so the product is one square (two apart are a path of two pieces in the apps, two polygons in the reference). Unite puts its product where the first operand stood, in their own layer. On the Mac the two were taken away and nothing was put there.",
+  "name": "a_unite_of_the_members_stays_in_the_inner_layer",
+  "setup_svg": "layer_in_a_layer.svg",
+  "txns": [
+   {"name": "boolean_union", "ops": [
+    {"op": "select_path", "path": [0, 0, 1]},
+    {"op": "move_selection", "dx": -48, "dy": 0},
+    {"op": "add_to_selection", "path": [0, 0, 0]},
+    {"op": "boolean_union"}
+   ]}
+  ],
+  "expected_json": "layer_in_a_layer_unite_expected.json"
+ },
+ {
+  "_doc": "Ungroup All goes into every layer: the group made in the inner one is dissolved with the other.",
+  "name": "ungroup_all_reaches_the_inner_layer",
+  "setup_svg": "layer_in_a_layer.svg",
+  "txns": [
+   {"name": "group_selection", "ops": [
+    {"op": "select_path", "path": [0, 0, 0]},
+    {"op": "add_to_selection", "path": [0, 0, 1]},
+    {"op": "group_selection"}
+   ]},
+   {"name": "ungroup_all", "ops": [{"op": "ungroup_all"}]}
+  ],
+  "expected_json": "layer_in_a_layer_ungroup_all_expected.json"
+ }
+]

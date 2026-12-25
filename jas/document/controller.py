@@ -131,32 +131,6 @@ def selection_to_ids(doc: Document) -> list[str]:
     return out
 
 
-def selection_with_path_added(sel: Selection,
-                              path: ElementPath) -> Selection | None:
-    """``sel`` with ``path`` added as a whole, keeping section 16.4: a
-    selection never holds an element and its own descendant. Returns None
-    when there is nothing to do.
-
-    * ALREADY COVERED by a selected (strict) ancestor: nothing to add.
-      Selecting a group selects its members "as if", and subtracting one
-      member from a selected group is partial group selection, which
-      section 16.3's "a group counts as ONE" does not permit. An exact
-      repeat is NOT caught here; the callers own that.
-    * COVERS existing entries: they are SUBSUMED and the ancestor stands,
-      "the outermost wins", as ``move_selection`` already applies.
-
-    Shared by both additive seams so they cannot drift. Mirrors Rust
-    ``Controller::selection_with_path_added`` and JasSwift
-    ``selectionWithPathAdded``.
-    """
-    n = len(path)
-    if any(len(es.path) < n and path[:len(es.path)] == es.path for es in sel):
-        return None
-    kept = [es for es in sel if not (len(es.path) > n and es.path[:n] == path)]
-    # D6: the survivors keep their order and the new entry APPENDS.
-    return Selection(kept + [ElementSelection.all(path)])
-
-
 _CHARACTER_ATTRIBUTES = ("font_family", "font_size", "font_weight", "font_style", "fill")
 
 
@@ -1235,12 +1209,13 @@ class Controller:
                                 key=lambda v: v.value)
                 if child_vis == Visibility.INVISIBLE:
                     continue
-                if isinstance(child, Group) and not isinstance(child, Layer):
-                    free = [gi for gi in range(len(child.children))
-                            if not doc.effective_locked((li, ci, gi))]
-                    # The band ASKS about members and ANSWERS with the group
-                    # alone (sections 16.4 / 20, as in the ports).
-                    if any(predicate(child.children[gi]) for gi in free):
+                if isinstance(child, Group):
+                    # The band ASKS about members and ANSWERS with the group,
+                    # or the layer in a layer, alone (sections 16.4 / 20). A
+                    # locked or a hidden member does not answer for it.
+                    if any(predicate(gc) for gi, gc in enumerate(child.children)
+                           if not doc.effective_locked((li, ci, gi))
+                           and gc.visibility != Visibility.INVISIBLE):
                         entries.append(ElementSelection.all((li, ci)))
                 elif predicate(child):
                     entries.append(ElementSelection.all((li, ci)))
@@ -1259,7 +1234,7 @@ class Controller:
         path; a root that does not resolve to a visible, unlocked container
         selects NOTHING, never the layer walk (a root naming nothing is a
         defect, and a fallback would hide it). Each child then answers as a
-        layer child does in ``_select_flat``: a group with the group alone
+        layer child does in ``_select_flat``: a group or a layer alone
         (section 16.4 / 20). The reference takes no parent frame here either;
         the ports compose the root's transforms (S6)."""
         entries: list[ElementSelection] = []
@@ -1286,11 +1261,10 @@ class Controller:
                 child_vis = min(vis, child.visibility, key=lambda v: v.value)
                 if child_vis == Visibility.INVISIBLE:
                     continue
-                if isinstance(child, Group) and not isinstance(child, Layer):
+                if isinstance(child, Group):
                     if any(predicate(gc) for gi, gc in enumerate(child.children)
                            if not doc.effective_locked(path + (gi,))
-                           and min(child_vis, gc.visibility,
-                                   key=lambda v: v.value) != Visibility.INVISIBLE):
+                           and gc.visibility != Visibility.INVISIBLE):
                         entries.append(ElementSelection.all(path))
                 elif predicate(child):
                     entries.append(ElementSelection.all(path))
@@ -1438,8 +1412,8 @@ class Controller:
     def add_to_selection(self, path: ElementPath) -> None:
         """Add ``path`` as a whole entry: shift-click's additive seam. A path
         already selected, in ANY kind, is a no-op, and so is one a selected
-        ancestor already covers (section 16.4, ``selection_with_path_added``).
-        Mirrors Rust ``Controller::add_to_selection``."""
+        ancestor covers (``Selection.outermost``, at the write). Mirrors Rust
+        ``Controller::add_to_selection``."""
         path = tuple(path)
         sel = self._model.document.selection
         # THIS GUARD IS LOAD-BEARING (D6's migration hazard): the selection
@@ -1449,26 +1423,21 @@ class Controller:
         # arms and the corpus's select_all_top_level.
         if any(es.path == path for es in sel):
             return
-        new_sel = selection_with_path_added(sel, path)
-        if new_sel is not None:
-            self.set_selection(new_sel)
+        self.set_selection(Selection((*sel, ElementSelection.all(path))))
 
     def toggle_selection(self, path: ElementPath) -> None:
         """Remove the entry on ``path`` if there is one, whatever its kind;
-        otherwise add ``path`` as a whole entry under section 16.4, so a
-        member of a selected group toggles to nothing. Mirrors Rust
-        ``Controller::toggle_selection`` (JasSwift runs the same body in its
-        ``doc.toggle_selection`` effect). Not the shift-marquee's XOR,
-        ``_toggle_selection``, which has no ancestor rule in any port."""
+        otherwise add ``path`` as a whole entry. A member of a selected group
+        toggles to nothing (``Selection.outermost``, at the write). Mirrors
+        Rust ``Controller::toggle_selection`` (JasSwift runs the same body in
+        its ``doc.toggle_selection`` effect)."""
         path = tuple(path)
         sel = self._model.document.selection
         existing = [es for es in sel if es.path == path]
         if existing:
             self.set_selection(sel - frozenset(existing))
             return
-        new_sel = selection_with_path_added(sel, path)
-        if new_sel is not None:
-            self.set_selection(new_sel)
+        self.set_selection(Selection((*sel, ElementSelection.all(path))))
 
     def select_element(self, path: ElementPath) -> None:
         """Select an element by path.
@@ -1774,7 +1743,8 @@ class Controller:
         (transcripts/LAYER_STRUCTURE.md section 13): a Group inside a locked
         layer or a locked group is kept, structure included, as one with its
         own flag set is. Clears the selection; one edit, or nothing when no
-        group was flattened. Mirrors Rust ``Controller::ungroup_all``.
+        group was flattened. A layer in a layer stays, and its groups go.
+        Mirrors Rust ``Controller::ungroup_all``.
         """
         doc = self._model.document
         changed = False
@@ -1784,7 +1754,7 @@ class Controller:
             result = []
             for child in children:
                 locked = ancestor_locked or child.locked
-                if isinstance(child, Group) and not locked:
+                if isinstance(child, Group) and not isinstance(child, Layer) and not locked:
                     changed = True
                     result.extend(_flatten(child.children, locked))
                 elif isinstance(child, Group):

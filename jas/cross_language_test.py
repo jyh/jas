@@ -1018,6 +1018,13 @@ class CrossLanguageTest(absltest.TestCase):
         # on lock. Needs the `toggle_element_lock` verb.
         self._run_operation_fixture("lock_toggle_no_materialization.json")
 
+    def test_operation_outermost_selection(self):
+        # Section 16.4: a selection never holds an element and its own
+        # descendant, whoever wrote it, and a duplicate of it is one copy; and
+        # a layer in a layer answers as a group does.
+        self._run_operation_fixture("outermost_selection.json")
+        self._run_operation_fixture("layer_in_a_layer.json")
+
     def test_operation_layers_row_ops(self):
         # STATUS-jas item 38 step 2: the Layers row's eye and rename ops.
         self._run_operation_fixture("layers_row_ops.json")

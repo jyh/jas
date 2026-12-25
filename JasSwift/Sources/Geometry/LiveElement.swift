@@ -2264,6 +2264,16 @@ extension Element {
         }
     }
 
+    /// What a group or a layer holds, a layer in a layer too; nil for any other
+    /// element. Rust `is_group_or_layer` and `children`.
+    public var members: [Element]? {
+        switch self {
+        case .group(let g): return g.children
+        case .layer(let l): return l.children
+        default: return nil
+        }
+    }
+
     /// The frame this element gives its path children: its own transform, and
     /// for a Transformed wrapper its transform after its matrix (`W·M`; the
     /// child is drawn at `W·M·C·p` under BOTH Scale Strokes values). `nil` is
