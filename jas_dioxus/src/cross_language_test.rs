@@ -6788,6 +6788,12 @@ pub(crate) mod tests {
         run_operation_fixture("operations/layer_in_a_layer.json");
     }
 
+    /// Row 810: marquee selection over TransformedElem elements.
+    #[test]
+    fn operation_marquee_transformed() {
+        run_operation_fixture("operations/marquee_transformed.json");
+    }
+
     /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through
     /// `Document::cycling_element_visibility` / `naming_element`.
     #[test]

@@ -796,7 +796,7 @@ fn color_rgb_alpha(c: Color) -> (Color, f64) {
     (Color::rgb(r, g, b), a.clamp(0.0, 1.0))
 }
 
-fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option<(Color, f64)> {
+fn node_current_color(node: &XmlNode, inherited: Option<color4::CssColor>) -> Option<color4::CssColor> {
     let Some(raw) = node.attrs.get("color").map(|s| trim_svg_ws(s)) else {
         return inherited;
     };
@@ -811,9 +811,15 @@ fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option
         return inherited;
     }
     if raw.eq_ignore_ascii_case("transparent") {
-        return Some((Color::BLACK, 0.0));
+        return Some(color4::parse_css_color4_raw("transparent", None).unwrap());
     }
-    parse_color(raw).map(color_rgb_alpha).or(inherited)
+    color4::parse_css_color4_raw(raw, Some(inherited.unwrap_or(color4::BLACK_CSS))).or(inherited)
+}
+
+#[derive(Clone)]
+enum StopColorVal {
+    Fixed(Color, f64),
+    Expr(String),
 }
 
 fn node_stop_opacity(node: &XmlNode, parent_so: f64) -> f64 {
@@ -833,43 +839,44 @@ fn node_stop_opacity(node: &XmlNode, parent_so: f64) -> f64 {
     parse_css_alpha(t).map(|v| v.clamp(0.0, 1.0)).unwrap_or(1.0)
 }
 
-/// The computed `stop-color`; `None` is the word `currentColor`, which goes down to what
-/// inherits it as the word: the stop's own `color` answers it.
-fn node_stop_color(node: &XmlNode, parent_sc: Option<(Color, f64)>) -> Option<(Color, f64)> {
+/// The computed `stop-color`; `Expr` holds a color expression using `currentColor`, which goes down
+/// to what inherits it unresolved so the stop's own `color` answers it.
+fn node_stop_color(node: &XmlNode, parent_sc: &StopColorVal) -> StopColorVal {
     let Some(raw) = node.attrs.get("stop-color") else {
-        return Some((Color::BLACK, 1.0));
+        return StopColorVal::Fixed(Color::BLACK, 1.0);
     };
     let s = trim_svg_ws(raw);
     if s.eq_ignore_ascii_case("inherit") {
-        return parent_sc;
+        return parent_sc.clone();
     }
     if s.eq_ignore_ascii_case("initial")
         || s.eq_ignore_ascii_case("unset")
         || s.eq_ignore_ascii_case("revert")
     {
-        return Some((Color::BLACK, 1.0));
+        return StopColorVal::Fixed(Color::BLACK, 1.0);
     }
     if s.eq_ignore_ascii_case("transparent") {
-        return Some((Color::BLACK, 0.0));
+        return StopColorVal::Fixed(Color::BLACK, 0.0);
     }
-    if s.eq_ignore_ascii_case("currentcolor") {
-        return None;
+    if color4::color_uses_current_color(s) && is_valid_color_value(s) {
+        return StopColorVal::Expr(s.to_string());
     }
-    Some(parse_color(s).map(color_rgb_alpha).unwrap_or((Color::BLACK, 1.0)))
+    let (c, a) = parse_color(s).map(color_rgb_alpha).unwrap_or((Color::BLACK, 1.0));
+    StopColorVal::Fixed(c, a)
 }
 
 fn collect_std_gradients(
     root: &XmlNode,
-    init_color: Option<(Color, f64)>,
+    init_color: Option<color4::CssColor>,
     out: &mut HashMap<String, StdGradientDef>,
 ) {
     let black_stop = (Color::BLACK, 1.0);
-    let mut stack: Vec<(&XmlNode, Option<(Color, f64)>, f64, Option<(Color, f64)>)> =
-        vec![(root, init_color, 1.0, Some(black_stop))];
+    let mut stack: Vec<(&XmlNode, Option<color4::CssColor>, f64, StopColorVal)> =
+        vec![(root, init_color, 1.0, StopColorVal::Fixed(Color::BLACK, 1.0))];
     while let Some((node, inherited_color, parent_so, parent_sc)) = stack.pop() {
         let here_color = node_current_color(node, inherited_color);
         let here_so = node_stop_opacity(node, parent_so);
-        let here_sc = node_stop_color(node, parent_sc);
+        let here_sc = node_stop_color(node, &parent_sc);
         let tag = strip_ns(&node.tag);
         if tag == "linearGradient" || tag == "radialGradient" {
             if let Some(id) = node.attrs.get("id") {
@@ -881,7 +888,16 @@ fn collect_std_gradients(
                         let offset = parse_svg_number_or_pct(raw).unwrap_or(0.0).clamp(0.0, 1.0).max(prev_off);
                         prev_off = offset;
                         let stop_cur = node_current_color(c, here_color);
-                        let (color, color_alpha) = node_stop_color(c, here_sc).or(stop_cur).unwrap_or(black_stop);
+                        let (color, color_alpha) = match node_stop_color(c, &here_sc) {
+                            StopColorVal::Fixed(col, a) => (col, a),
+                            StopColorVal::Expr(expr) => color4::parse_css_color4_with_current(
+                                &expr,
+                                true,
+                                Some(stop_cur.unwrap_or(color4::BLACK_CSS)),
+                            )
+                            .map(color_rgb_alpha)
+                            .unwrap_or(black_stop),
+                        };
                         let opacity = node_stop_opacity(c, here_so) * color_alpha;
                         GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
                                        midpoint_to_next: 50.0 }
@@ -896,7 +912,7 @@ fn collect_std_gradients(
             }
         }
         for c in node.children.iter().rev() {
-            stack.push((c, here_color, here_so, here_sc));
+            stack.push((c, here_color, here_so, here_sc.clone()));
         }
     }
 }
@@ -4701,30 +4717,22 @@ fn is_css_wide_keyword(s: &str) -> bool {
 
 /// Whether `s` is a valid CSS `color` value (not an unknown name).
 pub(super) fn is_valid_color_value(s: &str) -> bool {
-    let t = trim_svg_ws(s);
-    t.eq_ignore_ascii_case("transparent")
-        || t.eq_ignore_ascii_case("currentcolor")
-        || parse_color(t).is_some()
+    color4::parse_css_color4_raw(s, Some(color4::BLACK_CSS)).is_some()
 }
 
 /// Whether `s` is a valid SVG `fill`/`stroke` paint value.
 pub(super) fn is_valid_paint_value(s: &str) -> bool {
     let t = trim_svg_ws(s);
-    if t.eq_ignore_ascii_case("none")
-        || t.eq_ignore_ascii_case("transparent")
-        || t.eq_ignore_ascii_case("currentcolor")
-    {
+    if t.eq_ignore_ascii_case("none") {
         return true;
     }
     if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
         let Some((_, _, rest)) = split_paint_url(t) else { return false };
         return rest.is_empty()
             || rest.eq_ignore_ascii_case("none")
-            || rest.eq_ignore_ascii_case("transparent")
-            || rest.eq_ignore_ascii_case("currentcolor")
-            || parse_color(rest).is_some();
+            || is_valid_color_value(rest);
     }
-    parse_color(t).is_some()
+    is_valid_color_value(t)
 }
 
 /// Text elements (`<text>`, `<tspan>`, `<textPath>`) do not carry a
@@ -19136,7 +19144,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 444);
+        assert!(cases.len() >= 449);
         each_twin(cases);
     }
 

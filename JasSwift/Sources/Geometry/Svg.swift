@@ -824,18 +824,19 @@ private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
 }
 
-private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?) -> (Color, Double)? {
+private func nodeCurrentColor(_ node: XMLElement, _ inherited: C4CssColor?) -> C4CssColor? {
     guard let raw = node.attribute(forName: "color")?.stringValue else { return inherited }
     let t = trimSvgWs(raw)
     let low = t.lowercased()
     if low == "initial" { return nil }
     if low == "inherit" || low == "unset" || low == "revert" || low == "currentcolor" { return inherited }
-    if low == "transparent" { return (.black, 0) }
-    if let c = parseColorOpt(t) {
-        let (r, g, b, a) = c.toRgba()
-        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
-    }
-    return inherited
+    if low == "transparent" { return C4CssColor(space: "srgb", c0: 0.0, c1: 0.0, c2: 0.0, alpha: 0.0) }
+    return parseCssColor4Raw(t, currentColor: inherited ?? c4BlackCss) ?? inherited
+}
+
+private enum StopColorVal {
+    case fixed(Color, Double)
+    case expr(String)
 }
 
 private func nodeStopOpacity(_ node: XMLElement, _ parentSo: Double) -> Double {
@@ -850,32 +851,34 @@ private func nodeStopOpacity(_ node: XMLElement, _ parentSo: Double) -> Double {
     return 1.0
 }
 
-/// The computed `stop-color`; `nil` is the word `currentColor`, which goes down to what
-/// inherits it as the word: the stop's own `color` answers it.
-private func nodeStopColor(_ node: XMLElement, _ parentSc: (Color, Double)?) -> (Color, Double)? {
-    guard let raw = node.attribute(forName: "stop-color")?.stringValue else { return (.black, 1) }
+/// The computed `stop-color`; `.expr` holds an expression using `currentColor`, which goes down
+/// to what inherits it unresolved so the stop's own `color` answers it.
+private func nodeStopColor(_ node: XMLElement, _ parentSc: StopColorVal) -> StopColorVal {
+    guard let raw = node.attribute(forName: "stop-color")?.stringValue else { return .fixed(.black, 1) }
     let t = trimSvgWs(raw)
     if t.utf8.allSatisfy({ $0 < 128 }) {
         let low = t.lowercased()
         if low == "inherit" { return parentSc }
-        if low == "initial" || low == "unset" || low == "revert" { return (.black, 1) }
-        if low == "transparent" { return (.black, 0) }
-        if low == "currentcolor" { return nil }
+        if low == "initial" || low == "unset" || low == "revert" { return .fixed(.black, 1) }
+        if low == "transparent" { return .fixed(.black, 0) }
+    }
+    if colorUsesCurrentColor(t) && isValidSvgColorValue(t) {
+        return .expr(t)
     }
     if let c = parseColorOpt(t) {
         let (r, g, b, a) = c.toRgba()
-        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+        return .fixed(Color(r: r, g: g, b: b), min(max(a, 0), 1))
     }
-    return (.black, 1)
+    return .fixed(.black, 1)
 }
 
 func collectStdGradients(
     _ root: XMLElement,
-    inheritedColor: (Color, Double)? = nil,
+    inheritedColor: C4CssColor? = nil,
     into out: inout [String: StdGradientDef]
 ) {
     let blackStop: (Color, Double) = (.black, 1)
-    var stack: [(XMLElement, (Color, Double)?, Double, (Color, Double)?)] = [(root, inheritedColor, 1.0, blackStop)]
+    var stack: [(XMLElement, C4CssColor?, Double, StopColorVal)] = [(root, inheritedColor, 1.0, .fixed(.black, 1))]
     while let (node, parentColor, parentSo, parentSc) = stack.popLast() {
         let hereColor = nodeCurrentColor(node, parentColor)
         let hereSo = nodeStopOpacity(node, parentSo)
@@ -891,7 +894,18 @@ func collectStdGradients(
                 let off = max(min(max(parseSvgNumberOrPct(raw) ?? 0, 0), 1), prevOff)
                 prevOff = off
                 let stopCur = nodeCurrentColor(c, hereColor)
-                let (color, colorAlpha) = nodeStopColor(c, hereSc) ?? stopCur ?? blackStop
+                let (color, colorAlpha): (Color, Double)
+                switch nodeStopColor(c, hereSc) {
+                case .fixed(let col, let a):
+                    (color, colorAlpha) = (col, a)
+                case .expr(let expr):
+                    if let parsed = parseCssColor4WithCurrent(expr, allowTransparent: true, currentColor: stopCur ?? c4BlackCss) {
+                        let (r, g, b, a) = parsed.toRgba()
+                        (color, colorAlpha) = (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+                    } else {
+                        (color, colorAlpha) = blackStop
+                    }
+                }
                 let so = nodeStopOpacity(c, hereSo)
                 let opacity = so * colorAlpha
                 rawColors.append(color)
@@ -2695,16 +2709,13 @@ private func isCssWideKeyword(_ s: String) -> Bool {
 
 /// Whether `s` is a valid CSS `color` value (not an unknown name).
 func isValidSvgColorValue(_ s: String) -> Bool {
-    let t = trimSvgWs(s)
-    let low = t.lowercased()
-    return low == "transparent" || low == "currentcolor" || parseColorOpt(t) != nil
+    parseCssColor4Raw(s, currentColor: c4BlackCss) != nil
 }
 
 /// Whether `s` is a valid SVG `fill`/`stroke` paint value.
 func isValidSvgPaintValue(_ s: String) -> Bool {
     let t = trimSvgWs(s)
-    let low = t.lowercased()
-    if low == "none" || low == "transparent" || low == "currentcolor" { return true }
+    if t.lowercased() == "none" { return true }
     let tb = Array(t.utf8)
     if tb.count >= 4,
        (tb[0] | 0x20) == UInt8(ascii: "u"),
@@ -2712,11 +2723,10 @@ func isValidSvgPaintValue(_ s: String) -> Bool {
        (tb[2] | 0x20) == UInt8(ascii: "l"),
        tb[3] == UInt8(ascii: "(") {
         guard let sp = splitPaintUrl(t) else { return false }
-        if sp.rest.isEmpty { return true }
-        let rlow = sp.rest.lowercased()
-        return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(sp.rest) != nil
+        if sp.rest.isEmpty || sp.rest.lowercased() == "none" { return true }
+        return isValidSvgColorValue(sp.rest)
     }
-    return parseColorOpt(t) != nil
+    return isValidSvgColorValue(t)
 }
 
 /// Parse an SVG `<tspan>` child node into one or more Tspans. Only

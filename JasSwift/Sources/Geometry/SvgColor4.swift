@@ -9,7 +9,7 @@ private let color4MaxDepth = 16
 
 /// Uncut CSS Color 4/5 value in its own color space.
 /// `nil` in `c0`/`c1`/`c2`/`alpha` denotes a CSS missing (`none`) or powerless component.
-private struct C4CssColor {
+struct C4CssColor {
     var space: String
     var c0: Double?
     var c1: Double?
@@ -947,7 +947,18 @@ private func c4BuildEnv(_ conv: C4CssColor, _ k0: String, _ k1: String, _ k2: St
     return (env, envNone)
 }
 
-private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int) -> C4CssColor? {
+/// The value that `color` hands down: an `hsl()` or `hwb()` colour is plain sRGB
+/// there, so a grey hands down no hue (CSS Color 4, 15.1). One with a part missing keeps
+/// its own form (CSS Color 5), unless a part is negative, which that form cannot say.
+private func c4HandedDown(_ col: C4CssColor) -> C4CssColor? {
+    let parts = [col.c0, col.c1, col.c2]
+    let missing = col.alpha == nil || parts.contains { $0 == nil }
+    let negative = parts.contains { ($0 ?? 0.0) < 0.0 }
+    guard col.space == "hsl" || col.space == "hwb", !missing || negative else { return col }
+    return c4ConvertColor(col, to: "srgb")
+}
+
+private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int, currentColor: C4CssColor? = nil) -> C4CssColor? {
     guard depth <= color4MaxDepth else { return nil }
     let s = trimSvgWs(raw)
     guard !s.isEmpty else { return nil }
@@ -957,6 +968,7 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
         C4CssColor(space: "srgb", c0: r, c1: g, c2: b, alpha: a)
     }
     if low == "transparent" { return allowTransparent ? srgbOf(0.0, 0.0, 0.0, 0.0) : nil }
+    if s.utf8.allSatisfy({ $0 < 128 }) && low == "currentcolor" { return currentColor.flatMap(c4HandedDown) }
     if let (r, g, b) = lookupSvgNamedColor(low) {
         return srgbOf(Double(r) / 255.0, Double(g) / 255.0, Double(b) / 255.0, 1.0)
     }
@@ -1001,8 +1013,8 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
 
     if kind == "light-dark" {
         guard let parts = c4SplitTopCommas(body), parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
-        guard let c1 = c4ParseColorInner(parts[0], allowTransparent: true, depth: depth + 1),
-              c4ParseColorInner(parts[1], allowTransparent: true, depth: depth + 1) != nil else { return nil }
+        guard let c1 = c4ParseColorInner(parts[0], allowTransparent: true, depth: depth + 1, currentColor: currentColor),
+              c4ParseColorInner(parts[1], allowTransparent: true, depth: depth + 1, currentColor: currentColor) != nil else { return nil }
         return c1
     }
 
@@ -1035,16 +1047,16 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
         func parseStop(_ seg: String) -> (C4CssColor, Double?)? {
             guard let toks = c4SplitTopTokens(seg) else { return nil }
             if toks.count == 1 {
-                guard let c = c4ParseColorInner(toks[0], allowTransparent: true, depth: depth + 1) else { return nil }
+                guard let c = c4ParseColorInner(toks[0], allowTransparent: true, depth: depth + 1, currentColor: currentColor) else { return nil }
                 return (c, nil)
             }
             guard toks.count == 2 else { return nil }
             if let p0 = tryPct(toks[0]) {
-                guard let c = c4ParseColorInner(toks[1], allowTransparent: true, depth: depth + 1) else { return nil }
+                guard let c = c4ParseColorInner(toks[1], allowTransparent: true, depth: depth + 1, currentColor: currentColor) else { return nil }
                 return (c, p0)
             }
             if let p1 = tryPct(toks[1]) {
-                guard let c = c4ParseColorInner(toks[0], allowTransparent: true, depth: depth + 1) else { return nil }
+                guard let c = c4ParseColorInner(toks[0], allowTransparent: true, depth: depth + 1, currentColor: currentColor) else { return nil }
                 return (c, p1)
             }
             return nil
@@ -1161,7 +1173,7 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
     var idx = 0
     if lhs[0].lowercased() == "from" {
         guard lhs.count >= 5 else { return nil }
-        guard let orig = c4ParseColorInner(lhs[1], allowTransparent: true, depth: depth + 1) else { return nil }
+        guard let orig = c4ParseColorInner(lhs[1], allowTransparent: true, depth: depth + 1, currentColor: currentColor) else { return nil }
         origin = orig
         idx = 2
     }
@@ -1292,8 +1304,72 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
     }
 }
 
-func parseCssColor4(_ s: String) -> Color? {
-    guard let col = c4ParseColorInner(s, allowTransparent: false, depth: 0),
+let c4BlackCss = C4CssColor(space: "srgb", c0: 0.0, c1: 0.0, c2: 0.0, alpha: 1.0)
+
+func colorUsesCurrentColor(_ raw: String, depth: Int = 0) -> Bool {
+    guard depth <= color4MaxDepth else { return false }
+    let s = trimSvgWs(raw)
+    guard !s.isEmpty else { return false }
+    if s.utf8.allSatisfy({ $0 < 128 }) && s.lowercased() == "currentcolor" { return true }
+    guard let (kind, inner) = c4ExtractFnCall(s) else { return false }
+    let body = trimSvgWs(inner)
+    guard !body.isEmpty else { return false }
+    if kind == "light-dark" {
+        guard let parts = c4SplitTopCommas(body), parts.count == 2 else { return false }
+        return colorUsesCurrentColor(parts[0], depth: depth + 1) || colorUsesCurrentColor(parts[1], depth: depth + 1)
+    }
+    if kind == "color-mix" {
+        guard let parts = c4SplitTopCommas(body), parts.count == 3 else { return false }
+        for seg in [parts[1], parts[2]] {
+            if let toks = c4SplitTopTokens(seg), toks.count == 1 || toks.count == 2,
+               toks.contains(where: { colorUsesCurrentColor($0, depth: depth + 1) }) {
+                return true
+            }
+        }
+        return false
+    }
+    if ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color"].contains(kind) {
+        if !c4HasTopComma(body),
+           let (lhsS, _) = c4SplitTopSlash(body),
+           let lhs = c4SplitTopTokens(lhsS),
+           lhs.count >= 5, lhs[0].lowercased() == "from" {
+            return colorUsesCurrentColor(lhs[1], depth: depth + 1)
+        }
+    }
+    return false
+}
+
+func formatCssColor4(_ colIn: C4CssColor) -> String? {
+    guard var col = c4HandedDown(colIn) else { return nil }
+    let needsXyz = ((col.space == "lab" || col.space == "lch") && (col.c0.map { $0 < 0.0 || $0 > 100.0 } ?? false))
+        || ((col.space == "oklab" || col.space == "oklch") && (col.c0.map { $0 < 0.0 || $0 > 1.0 } ?? false))
+        || ((col.space == "lch" || col.space == "oklch") && (col.c1.map { $0 < 0.0 } ?? false))
+    if needsXyz {
+        guard let conv = c4ConvertColor(col, to: "xyz-d65") else { return nil }
+        col = conv
+    }
+    func fmt(_ v: Double?) -> String? {
+        guard let x = v else { return "none" }
+        guard x.isFinite else { return nil }
+        return String(x == 0.0 ? 0.0 : x)
+    }
+    guard let f0 = fmt(col.c0), let f1 = fmt(col.c1), let f2 = fmt(col.c2), let fa = fmt(col.alpha) else { return nil }
+    if col.space == "lab" || col.space == "lch" || col.space == "oklab" || col.space == "oklch" || col.space == "hsl" || col.space == "hwb" {
+        return "\(col.space)(\(f0) \(f1) \(f2) / \(fa))"
+    }
+    return "color(\(col.space) \(f0) \(f1) \(f2) / \(fa))"
+}
+
+func parseCssColor4Raw(_ s: String, currentColor: C4CssColor? = nil) -> C4CssColor? {
+    c4ParseColorInner(s, allowTransparent: true, depth: 0, currentColor: currentColor)
+}
+
+func parseCssColor4WithCurrent(_ s: String, allowTransparent: Bool = false, currentColor: C4CssColor? = nil) -> Color? {
+    guard let col = c4ParseColorInner(s, allowTransparent: allowTransparent, depth: 0, currentColor: currentColor),
           let (r, g, b, a) = c4CssColorToSrgbClamped(col) else { return nil }
     return Color(r: r, g: g, b: b, a: a)
+}
+
+func parseCssColor4(_ s: String) -> Color? {
+    parseCssColor4WithCurrent(s, allowTransparent: false, currentColor: nil)
 }
