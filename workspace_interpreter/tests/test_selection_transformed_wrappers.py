@@ -138,3 +138,36 @@ def test_live_copy_in_group_and_wrapper_cases():
         else:
             raise AssertionError(f"unknown kind {kind}")
         assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_scale_strokes_off_click_and_wand_wrapper_attrs():
+    from algorithms.magic_wand import magic_wand_select
+    from geometry.element import Stroke, Transform, TransformedElem
+    from geometry.transformed import map_element_geometry
+
+    data = _load_fixture()
+    click_doc = svg_to_document(data["scale_strokes_off_click_svg"])
+    with doc_primitives.with_doc(click_doc):
+        for c in data["scale_strokes_off_click_cases"]:
+            got = (
+                doc_primitives.hit_test_deep(c["x"], c["y"])
+                if c["deep"]
+                else doc_primitives.hit_test(c["x"], c["y"])
+            )
+            assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+    wand_doc = svg_to_document(data["wand_wrapper_attrs_svg"])
+    for c in data["wand_wrapper_attrs_cases"]:
+        cfg = MagicWandConfig(blending_mode=bool(c["blending_mode"]))
+        got = [list(p) for p in magic_wand_select(wand_doc, tuple(c["seed_path"]), cfg)]
+        assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+    inner = TransformedElem(
+        child=Rect(x=10.0, y=10.0, width=10.0, height=10.0,
+                   fill=Fill(color=Color.rgb(1.0, 0.0, 0.0)),
+                   stroke=Stroke(color=Color.rgb(0.0, 0.0, 0.0), width=2.0)),
+        matrix=Transform(a=2.0, d=2.0),
+        scale_strokes=True,
+        locked=True,
+    )
+    assert map_element_geometry(inner, Transform(a=2.0, d=2.0)).locked is True

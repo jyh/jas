@@ -6858,32 +6858,29 @@ fn magic_wand_apply(
     let Some(seed_elem) = doc.get_element(&seed_path_vec_for_get)
         .map(|e| (*e).clone())
     else { return; };
-    if seed_elem.locked()
-        || seed_elem.visibility() == crate::geometry::element::Visibility::Invisible
-        || (matches!(
-            seed_elem,
-            Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
-        ) && !has_eligible_leaf(&seed_elem))
-    {
+    let seed_leaves = unit_leaves(&seed_elem);
+    if seed_leaves.is_empty() {
         return;
     }
 
     // Read the nine state.magic_wand_* keys into a config.
     let cfg = read_magic_wand_config(store, ctx);
 
-    // Walk the document and collect every element path that is
-    // (a) eligible per §Eligibility filter, and (b) similar to
-    // the seed under cfg.
+    // Walk the document and collect every unit path that is
+    // (a) eligible per §Eligibility filter, and (b) has a leaf
+    // similar to any leaf of the seed unit under cfg.
     let mut matches: Vec<Vec<usize>> = Vec::new();
     let seed_path_vec = seed_path.to_vec();
-    walk_eligible(&doc, &mut Vec::new(), &mut |path, candidate| {
+    walk_eligible(&doc, &mut Vec::new(), &mut |path, cand_leaves| {
         // The seed itself is always part of its own wand result,
         // regardless of self-match (e.g. Fill enabled at tol 0
         // on a None-fill seed).
-        if path == seed_path_vec.as_slice() || magic_wand_match(&seed_elem, candidate, &cfg) {
-            if matches.last().map(|p| p.as_slice()) != Some(path) {
-                matches.push(path.to_vec());
-            }
+        if path == seed_path_vec.as_slice()
+            || seed_leaves.iter().any(|sl| {
+                cand_leaves.iter().any(|cl| magic_wand_match(sl, cl, &cfg))
+            })
+        {
+            matches.push(path.to_vec());
         }
     });
 
@@ -7109,80 +7106,92 @@ fn read_eyedropper_config(
     cfg
 }
 
-fn has_eligible_leaf(elem: &Element) -> bool {
-    use crate::geometry::element::Visibility;
-    if elem.locked() || elem.visibility() == Visibility::Invisible {
-        return false;
-    }
-    match elem {
-        Element::Group(g) => g.children.iter().any(|c| has_eligible_leaf(c)),
-        Element::Layer(l) => l.children.iter().any(|c| has_eligible_leaf(c)),
-        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
-            has_eligible_leaf(&t.child)
+/// Collect the eligible leaves of `elem` (a single leaf, group, or
+/// TransformedElem unit), composing each TransformedElem wrapper's opacity
+/// (product) and blend mode (where the child has normal) onto its leaves.
+fn unit_leaves(elem: &Element) -> Vec<Element> {
+    use crate::geometry::element::{BlendMode, Visibility};
+    fn collect(cur: &Element, op: f64, blend: BlendMode, out: &mut Vec<Element>) {
+        if cur.locked() || cur.visibility() == Visibility::Invisible {
+            return;
         }
-        _ => true,
+        match cur {
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+                let next_op = op * t.common.opacity;
+                let next_blend = if t.common.mode != BlendMode::Normal { t.common.mode } else { blend };
+                collect(&t.child, next_op, next_blend, out);
+            }
+            Element::Group(g) => {
+                for child in &g.children {
+                    collect(child, op, blend, out);
+                }
+            }
+            Element::Layer(l) => {
+                for child in &l.children {
+                    collect(child, op, blend, out);
+                }
+            }
+            _ => {
+                let mut leaf = cur.clone();
+                let common = leaf.common_mut();
+                common.opacity *= op;
+                if common.mode == BlendMode::Normal && blend != BlendMode::Normal {
+                    common.mode = blend;
+                }
+                out.push(leaf);
+            }
+        }
     }
+    let mut out = Vec::new();
+    collect(elem, 1.0, BlendMode::Normal, &mut out);
+    out
 }
 
-/// Walk the document and invoke `visit(path, element)` for every
-/// leaf element that passes the §Eligibility filter — locked /
-/// hidden / mask-subtree / Compound Shape operands / containers
-/// (Group / Layer themselves) are skipped. Containers descend
-/// into their children; TransformedElem wrappers descend into
-/// their child while keeping the wrapper's path as one unit (row 879).
-fn walk_eligible<F: FnMut(&[usize], &Element)>(
+/// Walk the document and invoke `visit(path, leaves)` for every
+/// eligible unit (a leaf or TransformedElem wrapper holding at least
+/// one eligible leaf) — locked / hidden / mask-subtree / Compound Shape
+/// operands / containers (Group / Layer themselves) are skipped.
+fn walk_eligible<F: FnMut(&[usize], &[Element])>(
     doc: &crate::document::document::Document,
     cur_path: &mut Vec<usize>,
     visit: &mut F,
 ) {
     for (li, layer) in doc.layers.iter().enumerate() {
         cur_path.push(li);
-        walk_eligible_in(layer, cur_path, false, visit);
+        walk_eligible_in(layer, cur_path, visit);
         cur_path.pop();
     }
 }
 
-fn walk_eligible_in<F: FnMut(&[usize], &Element)>(
-    elem: &Element, cur_path: &mut Vec<usize>, in_wrapper: bool, visit: &mut F,
+fn walk_eligible_in<F: FnMut(&[usize], &[Element])>(
+    elem: &Element, cur_path: &mut Vec<usize>, visit: &mut F,
 ) {
     use crate::geometry::element::Visibility;
-    if elem.locked() { return; }
-    if elem.visibility() == Visibility::Invisible { return; }
+    if elem.locked() || elem.visibility() == Visibility::Invisible { return; }
     match elem {
         Element::Group(g) => {
             for (i, child) in g.children.iter().enumerate() {
-                if !in_wrapper {
-                    cur_path.push(i);
-                }
-                walk_eligible_in(child, cur_path, in_wrapper, visit);
-                if !in_wrapper {
-                    cur_path.pop();
-                }
+                cur_path.push(i);
+                walk_eligible_in(child, cur_path, visit);
+                cur_path.pop();
             }
         }
         Element::Layer(l) => {
             for (i, child) in l.children.iter().enumerate() {
-                if !in_wrapper {
-                    cur_path.push(i);
-                }
-                walk_eligible_in(child, cur_path, in_wrapper, visit);
-                if !in_wrapper {
-                    cur_path.pop();
-                }
+                cur_path.push(i);
+                walk_eligible_in(child, cur_path, visit);
+                cur_path.pop();
             }
         }
-        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
-            walk_eligible_in(&t.child, cur_path, true, visit);
-        }
-        // Mask-subtree elements aren't reachable through
-        // doc.layers iteration — masks are stored on common.mask
-        // and never appear as document children. CompoundShape
-        // operands likewise live inside the live-element field
-        // and aren't iterated as candidates here. So the implicit
-        // policy is: a leaf reachable through doc.layers is
-        // eligible.
+        // Mask-subtree elements aren't reachable through doc.layers iteration.
+        // CompoundShape operands live inside the live-element field and aren't
+        // iterated as candidates. A leaf or TransformedElem unit reachable
+        // through doc.layers is eligible when it holds at least one leaf.
         _ => {
-            visit(cur_path, elem);
+            let leaves = unit_leaves(elem);
+            if !leaves.is_empty() {
+                visit(cur_path, &leaves);
+            }
         }
     }
 }
@@ -17131,6 +17140,71 @@ mod scale_drag_corpus_tests {
                     other => panic!("unknown kind {other}"),
                 }
             }
+        }
+
+        // 6. Scale Strokes OFF click geometry & nested locked ON wrapper
+        {
+            let click_doc = svg_to_document(fixture["scale_strokes_off_click_svg"].as_str().unwrap());
+            let _g = register_document(click_doc);
+            for c in fixture["scale_strokes_off_click_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let x = c["x"].as_f64().unwrap();
+                let y = c["y"].as_f64().unwrap();
+                let got = if c["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) };
+                let expect = parse_opt_path(&c["expect"]);
+                assert_eq!(got, expect, "scale_strokes_off {name}: got {got:?}, want {expect:?}");
+            }
+        }
+
+        // 7. Magic Wand wrapper opacity, blend mode, and wrapped group leaves
+        {
+            let wand_doc = svg_to_document(fixture["wand_wrapper_attrs_svg"].as_str().unwrap());
+            for c in fixture["wand_wrapper_attrs_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let mut model = Model::new(wand_doc.clone(), None);
+                let mut store = StateStore::new();
+                store.set("magic_wand_fill_color", serde_json::json!(true));
+                store.set("magic_wand_fill_tolerance", serde_json::json!(32));
+                store.set("magic_wand_stroke_color", serde_json::json!(true));
+                store.set("magic_wand_stroke_tolerance", serde_json::json!(32));
+                store.set("magic_wand_stroke_weight", serde_json::json!(true));
+                store.set("magic_wand_stroke_weight_tolerance", serde_json::json!(5.0));
+                store.set("magic_wand_opacity", serde_json::json!(true));
+                store.set("magic_wand_opacity_tolerance", serde_json::json!(5));
+                store.set("magic_wand_blending_mode", c["blending_mode"].clone());
+                let effects = vec![serde_json::json!({
+                    "doc.magic_wand.apply": {
+                        "seed": c["seed_path"],
+                        "mode": "'replace'",
+                    }
+                })];
+                run_effects(&effects, &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+                let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                got.sort();
+                let expect: Vec<Vec<usize>> = c["expect"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                    .collect();
+                assert_eq!(got, expect, "wand_attrs {name}: got {got:?}, want {expect:?}");
+            }
+        }
+
+        // 8. map_element_geometry preserves locked on nested scale_strokes=true TransformedElem
+        {
+            use crate::geometry::element::Transform;
+            use crate::geometry::live::{LiveVariant, TransformedElem};
+            use crate::geometry::transformed::map_element_geometry;
+            let child = Element::Rect(RectElem {
+                x: 10.0, y: 10.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::rgb(1.0, 0.0, 0.0))), stroke: None,
+                common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+            });
+            let mut inner = TransformedElem::new(std::rc::Rc::new(child), Transform::scale(2.0, 2.0), true);
+            inner.common.locked = true;
+            let mapped = map_element_geometry(&Element::Live(LiveVariant::Transformed(inner)), &Transform::scale(2.0, 2.0));
+            assert!(mapped.locked(), "map_element_geometry must keep lock on inner scale_strokes=true wrapper");
         }
     }
 }

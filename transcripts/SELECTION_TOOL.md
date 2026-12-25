@@ -54,6 +54,10 @@ is never hit, and neither is anything inside it.
   standing where the copy stands (SYMBOLS.md §3).
 - **Recorded and generated elements.** Their evaluated rings stand in for
   the outline, as a compound shape's do.
+- **Transformed wrapper.** When Scale Strokes is on, the point is mapped
+  back through the wrapper's matrix and tested against its child; when
+  Scale Strokes is off, hit-testing asks what is drawn — the child's
+  geometry mapped through the matrix with its stroke width kept.
 
 `HIT_TOLERANCE` is 3 document units. Curves are flattened with the
 path flattener's 20 steps per segment; ellipses and circles are tested

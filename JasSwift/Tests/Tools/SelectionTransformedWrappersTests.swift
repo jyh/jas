@@ -229,3 +229,60 @@ private func wandDefaults(_ store: StateStore) {
         }
     }
 }
+
+@Test func row879ScaleStrokesOffClickWandAttrsAndLock() throws {
+    let fixture = try loadSelectionTransformedWrappersFixture()
+
+    let clickSvg = try #require(fixture["scale_strokes_off_click_svg"] as? String)
+    let clickDoc = svgToDocument(clickSvg)
+    let clickCases = try #require(fixture["scale_strokes_off_click_cases"] as? [[String: Any]])
+    do {
+        let handle = registerDocument(clickDoc)
+        defer { _ = handle }
+        for c in clickCases {
+            let name = try #require(c["name"] as? String)
+            let x = (c["x"] as? NSNumber)?.doubleValue ?? 0
+            let y = (c["y"] as? NSNumber)?.doubleValue ?? 0
+            let deep = (c["deep"] as? Bool) ?? false
+            let got = deep ? docHitTestDeep(x, y) : docHitTest(x, y)
+            let expect: Value = (c["expect"] as? [Int]).map { .path($0) } ?? .null
+            #expect(got == expect, "\(name): got \(got), want \(expect)")
+        }
+    }
+
+    let wandSvg = try #require(fixture["wand_wrapper_attrs_svg"] as? String)
+    let wandDoc = svgToDocument(wandSvg)
+    let wandCases = try #require(fixture["wand_wrapper_attrs_cases"] as? [[String: Any]])
+    for c in wandCases {
+        let name = try #require(c["name"] as? String)
+        let model = Model(document: wandDoc)
+        let store = StateStore()
+        wandDefaults(store)
+        store.set("magic_wand_blending_mode", (c["blending_mode"] as? Bool) ?? false)
+        let seedPath = try #require(c["seed_path"] as? [Int])
+        let effects: [[String: Any]] = [[
+            "doc.magic_wand.apply": [
+                "seed": seedPath,
+                "mode": "'replace'",
+            ]
+        ]]
+        let handlers = buildYamlToolEffects(model: model)
+        var diags: [Diagnostic] = []
+        runEffects(effects, ctx: [:], store: store, platformEffects: handlers, diagnostics: &diags)
+        let got = model.document.selection
+            .map { $0.path }
+            .sorted { $0.lexicographicallyPrecedes($1) }
+        let expect = try #require(c["expect"] as? [[Int]])
+        #expect(got == expect, "\(name): got \(got), want \(expect)")
+    }
+
+    let child = Element.rect(Rect(
+        x: 10, y: 10, width: 10, height: 10,
+        fill: Fill(color: .rgb(r: 1, g: 0, b: 0, a: 1)),
+        stroke: nil
+    ))
+    var inner = TransformedElem(child: child, matrix: .scale(2, 2), scaleStrokes: true)
+    inner.locked = true
+    let mapped = mapElementGeometry(.live(.transformed(inner)), .scale(2, 2))
+    #expect(mapped.isLocked)
+}

@@ -12,7 +12,7 @@ ports.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from geometry.element import (
     BlendMode, Element, Fill, Group, Layer, Stroke, TransformedElem, Visibility,
@@ -141,39 +141,52 @@ def magic_wand_match(seed: Element, candidate: Element,
     return True
 
 
-def has_eligible_leaf(elem: Element) -> bool:
-    """Whether *elem* (a leaf, group, or TransformedElem wrapper) holds at
-    least one unlocked, visible leaf (row 879)."""
-    if elem.locked or elem.visibility == Visibility.INVISIBLE:
-        return False
-    if isinstance(elem, (Group, Layer)):
-        return any(has_eligible_leaf(c) for c in elem.children)
-    if isinstance(elem, TransformedElem):
-        return has_eligible_leaf(elem.child)
-    return True
-
-
-def _walk_eligible_in(elem: Element, cur_path: tuple[int, ...],
-                      in_wrapper: bool, visit) -> None:
-    if elem.locked or elem.visibility == Visibility.INVISIBLE:
-        return
-    if isinstance(elem, (Group, Layer)):
-        for i, child in enumerate(elem.children):
-            next_path = cur_path if in_wrapper else cur_path + (i,)
-            _walk_eligible_in(child, next_path, in_wrapper, visit)
-        return
-    if isinstance(elem, TransformedElem):
-        _walk_eligible_in(elem.child, cur_path, True, visit)
-        return
-    visit(cur_path, elem)
+def unit_leaves(elem: Element) -> list[Element]:
+    """Return the eligible leaves of *elem* (a single leaf, group, or
+    TransformedElem unit), composing each TransformedElem wrapper's opacity
+    (product) and blend mode (where the child has normal) onto its leaves."""
+    out: list[Element] = []
+    stack: list[tuple[Element, float, BlendMode]] = [(elem, 1.0, BlendMode.NORMAL)]
+    while stack:
+        cur, op, blend = stack.pop()
+        if cur.locked or cur.visibility == Visibility.INVISIBLE:
+            continue
+        if isinstance(cur, TransformedElem):
+            next_op = op * cur.opacity
+            next_blend = cur.blend_mode if cur.blend_mode != BlendMode.NORMAL else blend
+            stack.append((cur.child, next_op, next_blend))
+            continue
+        if isinstance(cur, (Group, Layer)):
+            for child in reversed(cur.children):
+                stack.append((child, op, blend))
+            continue
+        eff_op = cur.opacity * op
+        eff_blend = cur.blend_mode if cur.blend_mode != BlendMode.NORMAL else blend
+        if eff_op != cur.opacity or eff_blend != cur.blend_mode:
+            out.append(replace(cur, opacity=eff_op, blend_mode=eff_blend))
+        else:
+            out.append(cur)
+    return out
 
 
 def walk_eligible(doc, visit) -> None:
-    """Walk *doc* and invoke ``visit(path, leaf)`` for every eligible leaf
-    element. Descends into Group/Layer (extending path) and into
-    TransformedElem (keeping the wrapper's path as one unit, row 879)."""
-    for li, layer in enumerate(doc.layers):
-        _walk_eligible_in(layer, (li,), False, visit)
+    """Walk *doc* and invoke ``visit(path, leaves)`` for every eligible unit
+    (a leaf or a TransformedElem wrapper holding at least one eligible leaf).
+    Descends into Group/Layer (extending path)."""
+    stack: list[tuple[Element, tuple[int, ...]]] = [
+        (layer, (li,)) for li, layer in reversed(list(enumerate(doc.layers)))
+    ]
+    while stack:
+        elem, cur_path = stack.pop()
+        if elem.locked or elem.visibility == Visibility.INVISIBLE:
+            continue
+        if isinstance(elem, (Group, Layer)):
+            for i in range(len(elem.children) - 1, -1, -1):
+                stack.append((elem.children[i], cur_path + (i,)))
+            continue
+        leaves = unit_leaves(elem)
+        if leaves:
+            visit(cur_path, leaves)
 
 
 def magic_wand_select(doc, seed_path: tuple[int, ...],
@@ -184,22 +197,18 @@ def magic_wand_select(doc, seed_path: tuple[int, ...],
         seed_elem = doc.get_element(seed_path)
     except (IndexError, KeyError, TypeError):
         return []
-    if seed_elem.locked or seed_elem.visibility == Visibility.INVISIBLE:
+    seed_leaves = unit_leaves(seed_elem)
+    if not seed_leaves:
         return []
-    if isinstance(seed_elem, TransformedElem) and not has_eligible_leaf(seed_elem):
-        return []
-    # Unwrap nested TransformedElem on the seed for attribute comparison
-    # (Rust/Swift delegate fill/stroke on TransformedElem to its child).
-    cmp_seed = seed_elem
-    while isinstance(cmp_seed, TransformedElem):
-        cmp_seed = cmp_seed.child
 
     matches: list[tuple[int, ...]] = []
 
-    def _visit(path: tuple[int, ...], candidate: Element) -> None:
-        if path == seed_path or magic_wand_match(cmp_seed, candidate, cfg):
-            if not matches or matches[-1] != path:
-                matches.append(path)
+    def _visit(path: tuple[int, ...], leaves: list[Element]) -> None:
+        if path == seed_path or any(
+            magic_wand_match(sl, cl, cfg)
+            for sl in seed_leaves for cl in leaves
+        ):
+            matches.append(path)
 
     walk_eligible(doc, _visit)
     return matches

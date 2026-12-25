@@ -230,15 +230,22 @@ def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver) -> bool:
     px, py = local
     from geometry.element import ReferenceElem, TransformedElem, Visibility, Within
     if isinstance(elem, TransformedElem):
-        inv = elem.matrix.inverse()
-        if inv is None:
+        vis = Visibility.OUTLINE if outline_mode else Visibility.PREVIEW
+        if elem.scale_strokes:
+            inv = elem.matrix.inverse()
+            if inv is None:
+                return False
+            lx, ly = inv.apply_point(px, py)
+            return painted_hit(elem.child, lx, ly, vis, resolver)
+        if blocks_hit(elem.child, vis) is None:
             return False
-        lx, ly = inv.apply_point(px, py)
-        return painted_hit(
-            elem.child, lx, ly,
-            Visibility.OUTLINE if outline_mode else Visibility.PREVIEW,
-            resolver,
-        )
+        from geometry.live import DEFAULT_PRECISION
+        from geometry.transformed import drawn_kept
+        dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
+        if dk is None:
+            return False
+        drawn, within = dk
+        return painted_hit(drawn, px, py, vis, within)
     if isinstance(elem, ReferenceElem):
         original = elem.drawn(resolver)
         return original is not None and painted_hit(
@@ -295,11 +302,27 @@ def painted_hit(elem, px, py, cap, resolver) -> bool:
             local = to_local(cur, cx, cy)
             if local is None:
                 continue
-            inv = cur.matrix.inverse()
-            if inv is None:
+            if cur.scale_strokes:
+                inv = cur.matrix.inverse()
+                if inv is None:
+                    continue
+                lx, ly = inv.apply_point(local[0], local[1])
+                stack.append((cur.child, lx, ly, vis, cur_res, ref_depth))
                 continue
-            lx, ly = inv.apply_point(local[0], local[1])
-            stack.append((cur.child, lx, ly, vis, cur_res, ref_depth))
+            if blocks_hit(cur.child, vis) is None:
+                continue
+            is_ref = isinstance(cur.child, ReferenceElem)
+            if is_ref and ref_depth >= 64:
+                continue
+            from geometry.live import DEFAULT_PRECISION
+            from geometry.transformed import drawn_kept
+            dk = drawn_kept(cur, DEFAULT_PRECISION, cur_res)
+            if dk is not None:
+                drawn, within = dk
+                stack.append((
+                    drawn, local[0], local[1], vis, within,
+                    ref_depth + 1 if is_ref else ref_depth,
+                ))
             continue
         if isinstance(cur, ReferenceElem):
             if ref_depth >= 64:

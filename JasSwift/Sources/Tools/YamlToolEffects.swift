@@ -4027,23 +4027,24 @@ private func magicWandApply(
     let doc = model.document
     guard pathIsValid(doc, seedPath) else { return }
     let seed = doc.getElement(seedPath)
-    if seed.isLocked || seed.visibility == .invisible { return }
-    if case .live(.transformed) = seed, !hasEligibleLeaf(seed) { return }
+    let seedLeaves = unitLeaves(seed)
+    guard !seedLeaves.isEmpty else { return }
 
     // Read state.magic_wand_* keys into a config.
     let cfg = readMagicWandConfig(store: store, ctx: ctx)
 
-    // Walk the document and collect every leaf path that is (a)
-    // eligible per §Eligibility filter and (b) similar to the
-    // seed under cfg. The seed itself is always included
-    // regardless of self-match.
+    // Walk the document and collect every eligible unit path that has a
+    // leaf similar to any leaf of the seed unit under cfg. The seed
+    // itself is always included regardless of self-match.
     var matches: [ElementPath] = []
     var cur: ElementPath = []
-    walkEligible(doc: doc, cur: &cur) { path, candidate in
-        if path == seedPath || magicWandMatch(seed: seed, candidate: candidate, config: cfg) {
-            if matches.last != path {
-                matches.append(path)
-            }
+    walkEligible(doc: doc, cur: &cur) { path, candLeaves in
+        if path == seedPath || seedLeaves.contains(where: { sl in
+            candLeaves.contains(where: { cl in
+                magicWandMatch(seed: sl, candidate: cl, config: cfg)
+            })
+        }) {
+            matches.append(path)
         }
     }
 
@@ -4102,59 +4103,74 @@ private func readMagicWandConfig(
     return cfg
 }
 
-private func hasEligibleLeaf(_ elem: Element) -> Bool {
-    if elem.isLocked || elem.visibility == .invisible { return false }
-    switch elem {
-    case .group(let g):
-        return g.children.contains { hasEligibleLeaf($0) }
-    case .layer(let l):
-        return l.children.contains { hasEligibleLeaf($0) }
-    case .live(.transformed(let t)):
-        return hasEligibleLeaf(t.child)
-    default:
-        return true
+/// Collect the eligible leaves of `elem` (a single leaf, group, or
+/// TransformedElem unit), composing each TransformedElem wrapper's opacity
+/// (product) and blend mode (where the child has normal) onto its leaves.
+private func unitLeaves(_ elem: Element) -> [Element] {
+    var out: [Element] = []
+    func collect(_ cur: Element, _ op: Double, _ blend: BlendMode) {
+        if cur.isLocked || cur.visibility == .invisible { return }
+        switch cur {
+        case .live(.transformed(let t)):
+            let nextOp = op * t.opacity
+            let nextBlend = t.blendMode != .normal ? t.blendMode : blend
+            collect(t.child, nextOp, nextBlend)
+        case .group(let g):
+            for child in g.children { collect(child, op, blend) }
+        case .layer(let l):
+            for child in l.children { collect(child, op, blend) }
+        default:
+            let effOp = cur.opacity * op
+            let effBlend = cur.blendMode != .normal ? cur.blendMode : blend
+            if effOp != cur.opacity || effBlend != cur.blendMode {
+                out.append(cur.withCommon(opacity: effOp, blendMode: effBlend))
+            } else {
+                out.append(cur)
+            }
+        }
     }
+    collect(elem, 1.0, .normal)
+    return out
 }
 
-/// Walk the document tree, invoking visit(path, element) for every
-/// leaf element that passes the §Eligibility filter — locked /
-/// hidden elements skipped; Group / Layer containers descend into
-/// children; TransformedElem wrappers descend into their child while
-/// keeping the wrapper's path as one unit (row 879).
+/// Walk the document tree, invoking visit(path, leaves) for every
+/// eligible unit (a leaf or TransformedElem wrapper holding at least
+/// one eligible leaf) — locked / hidden elements skipped; Group / Layer
+/// containers descend into children.
 private func walkEligible(
     doc: Document, cur: inout ElementPath,
-    visit: (ElementPath, Element) -> Void
+    visit: (ElementPath, [Element]) -> Void
 ) {
     for (li, layer) in doc.layers.enumerated() {
         cur.append(li)
-        walkEligibleIn(.layer(layer), cur: &cur, inWrapper: false, visit: visit)
+        walkEligibleIn(.layer(layer), cur: &cur, visit: visit)
         cur.removeLast()
     }
 }
 
 private func walkEligibleIn(
-    _ elem: Element, cur: inout ElementPath, inWrapper: Bool,
-    visit: (ElementPath, Element) -> Void
+    _ elem: Element, cur: inout ElementPath,
+    visit: (ElementPath, [Element]) -> Void
 ) {
-    if elem.isLocked { return }
-    if elem.visibility == .invisible { return }
+    if elem.isLocked || elem.visibility == .invisible { return }
     switch elem {
     case .group(let g):
         for (i, child) in g.children.enumerated() {
-            if !inWrapper { cur.append(i) }
-            walkEligibleIn(child, cur: &cur, inWrapper: inWrapper, visit: visit)
-            if !inWrapper { cur.removeLast() }
+            cur.append(i)
+            walkEligibleIn(child, cur: &cur, visit: visit)
+            cur.removeLast()
         }
     case .layer(let l):
         for (i, child) in l.children.enumerated() {
-            if !inWrapper { cur.append(i) }
-            walkEligibleIn(child, cur: &cur, inWrapper: inWrapper, visit: visit)
-            if !inWrapper { cur.removeLast() }
+            cur.append(i)
+            walkEligibleIn(child, cur: &cur, visit: visit)
+            cur.removeLast()
         }
-    case .live(.transformed(let t)):
-        walkEligibleIn(t.child, cur: &cur, inWrapper: true, visit: visit)
     default:
-        visit(cur, elem)
+        let leaves = unitLeaves(elem)
+        if !leaves.isEmpty {
+            visit(cur, leaves)
+        }
     }
 }
 

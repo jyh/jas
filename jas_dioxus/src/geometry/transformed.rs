@@ -196,6 +196,70 @@ pub fn draw_kept(t: &TransformedElem, paint: impl FnOnce(&Element)) {
     }
 }
 
+/// Like [`draw_kept`], but resolves live copies, recorded, and generated
+/// children under the caller's `resolver` (rather than the thread-local
+/// document registry) and passes both the mapped element and its resolver to
+/// `f`. Mirrors Swift `drawnKept`.
+pub fn drawn_kept_with<R>(
+    t: &TransformedElem,
+    precision: f64,
+    resolver: &dyn crate::geometry::live::ElementResolver,
+    f: impl FnOnce(&Element, &dyn crate::geometry::live::ElementResolver) -> R,
+) -> Option<R> {
+    use crate::geometry::live::{VisitSet, Within};
+    match &*t.child {
+        Element::Live(LiveVariant::Reference(copy)) => {
+            let original = copy.drawn(resolver)?;
+            let there = Element::Group(GroupElem {
+                children: vec![original],
+                common: copy.common.clone(),
+                isolated_blending: false,
+                knockout_group: false,
+            });
+            let mapped = map_with(&there, &t.matrix, 1.0);
+            Some(f(&mapped, &Within { outside: resolver, original: &copy.target }))
+        }
+        Element::Live(LiveVariant::Recorded(r)) => {
+            let rings = r.evaluate_with(precision, resolver, &mut VisitSet::new());
+            let shape = Element::Path(PathElem {
+                d: crate::painter::element_render::live_rings_path(&rings),
+                fill: r.fill,
+                stroke: r.stroke,
+                width_points: Vec::new(),
+                common: r.common.clone(),
+                fill_gradient: None,
+                stroke_gradient: None,
+                fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE.into(),
+                stroke_brush: None,
+                stroke_brush_overrides: None,
+            });
+            let mapped = map_with(&shape, &t.matrix, 1.0);
+            Some(f(&mapped, resolver))
+        }
+        Element::Live(LiveVariant::Generated(g)) => {
+            let rings = g.evaluate_with(precision, resolver, &mut VisitSet::new());
+            let shape = Element::Path(PathElem {
+                d: crate::painter::element_render::live_rings_path(&rings),
+                fill: g.fill,
+                stroke: g.stroke,
+                width_points: Vec::new(),
+                common: g.common.clone(),
+                fill_gradient: None,
+                stroke_gradient: None,
+                fill_rule: crate::algorithms::boolean::RESULT_FILL_RULE.into(),
+                stroke_brush: None,
+                stroke_brush_overrides: None,
+            });
+            let mapped = map_with(&shape, &t.matrix, 1.0);
+            Some(f(&mapped, resolver))
+        }
+        child => {
+            let mapped = map_with(child, &t.matrix, 1.0);
+            Some(f(&mapped, resolver))
+        }
+    }
+}
+
 /// `elem` under `m_in`, its stroke scaled by `k_in`, and its mask with it: the
 /// artwork is mapped as the shape is, whether it follows the shape's transform
 /// or stands where it was unlinked. What is left on the transform (a text's
@@ -317,7 +381,11 @@ fn map_shape(elem: &Element, m_in: &Transform, k_in: f64) -> Element {
         Element::Live(LiveVariant::Transformed(t)) => {
             let worn = CommonProps { transform: None, ..t.common.clone() };
             if t.scale_strokes {
-                wearing(&worn, map_with(&t.child, &m.multiply(&t.matrix), k * uniform_scale(&t.matrix)))
+                let mut out = wearing(&worn, map_with(&t.child, &m.multiply(&t.matrix), k * uniform_scale(&t.matrix)));
+                if t.common.locked {
+                    out.common_mut().locked = true;
+                }
+                out
             } else {
                 Element::Live(LiveVariant::Transformed(TransformedElem { common: worn, ..kept(&t.child, &m.multiply(&t.matrix), k) }))
             }

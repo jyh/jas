@@ -66,6 +66,7 @@ element as a candidate, with these elements **filtered out**:
 | Path / Rect / Circle / Ellipse / Polygon / Polyline / Line | Yes | The five criteria all apply             |
 | Text / TextPath              | Yes       | Same five criteria                       |
 | CompoundShape (live element) | Yes       | Has its own fill/stroke/opacity/blend  |
+| TransformedElem (wrapper)    | Yes (unit)| Matches when any eligible leaf inside matches a leaf of the seed unit, composing wrapper opacity (product) and blend mode (where the child has normal); wrappers with no eligible leaf are skipped |
 | Group / Layer (containers)   | No        | Recurse into children; the container itself is not a candidate |
 | Mask-subtree element         | No        | These shape masks, not painted output  |
 | CompoundShape operand        | No        | Operands aren't independently selectable |
