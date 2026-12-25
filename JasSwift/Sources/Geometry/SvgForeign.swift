@@ -2191,16 +2191,59 @@ private final class Opening {
 
     func walk(_ root: XMLElement) {
         enum WFrame {
-            case children(parent: XMLElement, kids: [XMLElement], idx: Int, groups: Int)
+            case children(parent: XMLElement, kids: [XMLElement], idx: Int, groups: Int, inClip: Bool, clipEvenOdd: Bool)
             case finalizeUse(useNode: XMLElement, copy: XMLElement)
 
             /// The element whose children stand in the frame, and whether a use opened it.
             var node: (XMLElement, opens: Bool) {
                 switch self {
-                case .children(let parent, _, _, _): return (parent, false)
+                case .children(let parent, _, _, _, _, _): return (parent, false)
                 case .finalizeUse(let useNode, _): return (useNode, true)
                 }
             }
+        }
+
+        func clipUseSafe(_ useNode: XMLElement, _ target: XMLElement, _ clipEvenOdd: Bool) -> Bool {
+            let tTag = target.tag
+            guard cssSame(tTag, "rect") || cssSame(tTag, "circle") || cssSame(tTag, "ellipse")
+                || cssSame(tTag, "polygon") || cssSame(tTag, "polyline") || cssSame(tTag, "path") else {
+                return false
+            }
+            func val(_ nd: XMLElement, _ k: String) -> String? {
+                nd.said(k).map { cssAsciiLower(trimSvgWs($0)) }
+            }
+            guard let strokeVal = val(target, "stroke"), cssSame(strokeVal, "none") else { return false }
+            guard let fillVal = val(target, "fill"),
+                  cssSame(fillVal, "#fff") || cssSame(fillVal, "#ffffff") || cssSame(fillVal, "white")
+                    || cssSame(fillVal, "rgb(255,255,255)") || cssSame(fillVal, "rgb(255, 255, 255)") else {
+                return false
+            }
+            for attr in ["opacity", "fill-opacity"] {
+                if let v = val(target, attr), !cssSame(v, "1") { return false }
+            }
+            if let vis = val(target, "visibility"), !cssSame(vis, "visible") { return false }
+            if let disp = val(target, "display"), cssSame(disp, "none") { return false }
+            if let bm = val(target, "mix-blend-mode"), !cssSame(bm, "normal") { return false }
+            for attr in ["mask", "clip-path", "paint-order"] {
+                if target.said(attr) != nil { return false }
+            }
+            if cssSame(tTag, "path") || cssSame(tTag, "polygon") || cssSame(tTag, "polyline") {
+                let uCr = val(useNode, "clip-rule")
+                let effEo: Bool
+                if let uCr, cssSame(uCr, "evenodd") {
+                    effEo = true
+                } else if let uCr, cssSame(uCr, "nonzero") {
+                    effEo = false
+                } else {
+                    effEo = clipEvenOdd
+                }
+                if effEo
+                    || (val(target, "clip-rule").map { cssSame($0, "evenodd") } ?? false)
+                    || (val(target, "fill-rule").map { cssSame($0, "evenodd") } ?? false) {
+                    return false
+                }
+            }
+            return true
         }
 
         func isContainerTag(_ t: String) -> Bool {
@@ -2236,7 +2279,7 @@ private final class Opening {
             useNode.say(openedMark, "")
         }
 
-        var stack: [WFrame] = [.children(parent: root, kids: elements(root), idx: 0, groups: 0)]
+        var stack: [WFrame] = [.children(parent: root, kids: elements(root), idx: 0, groups: 0, inClip: false, clipEvenOdd: false)]
         // What the first frames hand down, as many as were asked; a frame that goes
         // takes its own along.
         var handed: [Above] = [standsIn(sourceRoot)]
@@ -2256,14 +2299,14 @@ private final class Opening {
                 handed.removeLast(max(0, handed.count - stack.count))
                 inside.removeLast()
                 finishUse(useNode, copy)
-            case .children(let parent, let kids, let idx, let parentGroups):
+            case .children(let parent, let kids, let idx, let parentGroups, let parentInClip, let parentClipEo):
                 if idx >= kids.count {
                     stack.removeLast()
                     handed.removeLast(max(0, handed.count - stack.count))
                     for child in elements(parent) where child.tag == nothingTag { child.detach() }
                     continue
                 }
-                stack[stack.count - 1] = .children(parent: parent, kids: kids, idx: idx + 1, groups: parentGroups)
+                stack[stack.count - 1] = .children(parent: parent, kids: kids, idx: idx + 1, groups: parentGroups, inClip: parentInClip, clipEvenOdd: parentClipEo)
                 var cur = kids[idx]
                 var curGroups = parentGroups
                 while true {
@@ -2279,7 +2322,10 @@ private final class Opening {
                             cur.say("display", "none")
                         }
                         // Its place waits for the walk, which knows what a percentage is of.
-                        if held, let (_, tg, takes) = targetPainted(target, 0), curGroups + tg <= maxGroupDepth,
+                        // Inside <clipPath>, keep <use> live only when the target is already
+                        // white opaque fill-only with matching clip-rule (row 868).
+                        if (!parentInClip || clipUseSafe(cur, target, parentClipEo)),
+                           held, let (_, tg, takes) = targetPainted(target, 0), curGroups + tg <= maxGroupDepth,
                            !useSizes(cur, target), staysLive(cur, target, takes, standsHere()) { break }
                         let id = target.said("id") ?? ""
                         guard inside.count < deepest, !inside.contains(id), takeRoom(target) else {
@@ -2294,15 +2340,25 @@ private final class Opening {
                             cur = copy
                             continue
                         }
+                        let cInClip = parentInClip || cssSame(copy.tag, "clipPath")
+                        let cClipEo = cssSame(copy.tag, "clipPath")
+                            ? (copy.said("clip-rule").map { cssAsciiLower(trimSvgWs($0)) } == "evenodd")
+                            : parentClipEo
                         stack.append(.children(parent: copy, kids: elements(copy), idx: 0,
-                                               groups: curGroups + (isContainerTag(copy.tag) ? 1 : 0)))
+                                               groups: curGroups + (isContainerTag(copy.tag) ? 1 : 0),
+                                               inClip: cInClip, clipEvenOdd: cClipEo))
                     case "textPath":
                         bringPath(cur)
                     default:
                         let sub = elements(cur)
                         if !sub.isEmpty {
+                            let cInClip = parentInClip || cssSame(cur.tag, "clipPath")
+                            let cClipEo = cssSame(cur.tag, "clipPath")
+                                ? (cur.said("clip-rule").map { cssAsciiLower(trimSvgWs($0)) } == "evenodd")
+                                : parentClipEo
                             stack.append(.children(parent: cur, kids: sub, idx: 0,
-                                                   groups: curGroups + (isContainerTag(cur.tag) ? 1 : 0)))
+                                                   groups: curGroups + (isContainerTag(cur.tag) ? 1 : 0),
+                                                   inClip: cInClip, clipEvenOdd: cClipEo))
                         }
                     }
                     break

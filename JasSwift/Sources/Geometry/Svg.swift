@@ -3978,6 +3978,10 @@ private func normalizeClipElement(_ elem: Element, clipRule: FillRule) -> Elemen
         v.children = v.children.map { normalizeClipElement($0, clipRule: clipRule) }
         v.opacity = 1.0; v.visibility = .preview; v.blendMode = .normal; v.id = nil
         return .layer(v)
+    case .live(.transformed(var t)):
+        t.child = normalizeClipElement(t.child, clipRule: clipRule)
+        t.opacity = 1.0; t.visibility = .preview; t.blendMode = .normal; t.id = nil
+        return .live(.transformed(t))
     case .live(let lv):
         return .live(lv.withFill(white).withStroke(nil).withOpacity(1.0).withVisibility(.preview).withBlendMode(.normal).withId(nil))
     }

@@ -155,6 +155,22 @@
       "expect_subtree_kind": "group",
       "expect_child_count": 2,
       "expect_nested_mask": false
+    },
+    {
+      "name": "clip_empty_use_is_white_fill_only",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><use/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "reference",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_missing_use_is_white_fill_only",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><clipPath id=\"c\"><use href=\"#missing\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#e00\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "reference",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
     }
   ]
 }

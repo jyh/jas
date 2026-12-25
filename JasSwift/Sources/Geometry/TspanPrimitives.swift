@@ -136,7 +136,6 @@ public func tspansToJsonClipboard(_ tspans: [Tspan]) -> String {
     return String(data: data, encoding: .utf8) ?? ""
 }
 
-/// Parse a rich-clipboard JSON payload back into a tspan list with
 /// Replace soft returns and non-LF line ends (U+000B, U+000C, U+0085, U+2028,
 /// U+2029, CRLF, CR) with U+000A so pasted or typed text breaks lines and
 /// survives XML 1.0 serialization. Iterates Unicode scalars so `\r\n` is
@@ -193,6 +192,7 @@ public func normalizeTspanLineBreaks(_ tspans: [Tspan]) -> [Tspan] {
     return out
 }
 
+/// Parse a rich-clipboard JSON payload back into a tspan list with
 /// fresh ids (0, 1, 2, …). Returns `nil` if the payload is malformed.
 public func tspansFromJsonClipboard(_ jsonStr: String) -> [Tspan]? {
     guard let data = jsonStr.data(using: .utf8),
