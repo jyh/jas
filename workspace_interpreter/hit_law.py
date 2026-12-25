@@ -54,6 +54,137 @@ def _dist_to_outline(px, py, polylines) -> float:
     return best
 
 
+def _compose_to_doc(to_doc, own):
+    """Compose an outer local-to-document transform with an inner one."""
+    if to_doc is None:
+        return own
+    if own is None:
+        return to_doc
+    return to_doc.multiply(own)
+
+
+def _dist_to_ellipse(vx: float, vy: float, a: float, b: float, c: float, d: float, r: float) -> float:
+    """Exact Euclidean distance from (vx, vy) to the ellipse M * disk(r),
+    where M = [[a, c], [b, d]]."""
+    s11 = a * a + c * c
+    s12 = a * b + c * d
+    s22 = b * b + d * d
+    tr = s11 + s22
+    diff = s11 - s22
+    h = math.hypot(diff, 2.0 * s12)
+    l1 = 0.5 * (tr + h)
+    l2 = max(0.0, 0.5 * (tr - h))
+    e0 = r * math.sqrt(l1)
+    e1 = r * math.sqrt(l2)
+    if e0 <= 1e-15:
+        return math.hypot(vx, vy)
+    if e0 - e1 <= 1e-12 * e0:
+        return max(0.0, math.hypot(vx, vy) - e0)
+    if s11 >= s22:
+        qx, qy = 0.5 * (h + diff), s12
+    else:
+        qx, qy = s12, 0.5 * (h - diff)
+    qlen = math.hypot(qx, qy)
+    if qlen <= 1e-15:
+        qx, qy = 1.0, 0.0
+    else:
+        qx, qy = qx / qlen, qy / qlen
+    y0 = abs(vx * qx + vy * qy)
+    y1 = abs(-vx * qy + vy * qx)
+    if e1 <= 1e-12 * e0:
+        return math.hypot(max(0.0, y0 - e0), y1)
+    z0 = y0 / e0
+    z1 = y1 / e1
+    if z0 * z0 + z1 * z1 <= 1.0:
+        return 0.0
+    if y1 == 0.0:
+        return y0 - e0
+    ratio = (e0 / e1) ** 2
+    lo = 0.0
+    hi = math.hypot(ratio * z0, z1) - 1.0
+    for _ in range(54):
+        mid = 0.5 * (lo + hi)
+        t0 = (ratio * z0) / (mid + ratio)
+        t1 = z1 / (mid + 1.0)
+        if t0 * t0 + t1 * t1 > 1.0:
+            lo = mid
+        else:
+            hi = mid
+    s = 0.5 * (lo + hi)
+    x0 = (ratio * y0) / (s + ratio)
+    x1 = y1 / (s + 1.0)
+    return math.hypot(x0 - y0, x1 - y1)
+
+
+def _dist_to_transformed_segment(
+    dx: float, dy: float, lx: float, ly: float,
+    ax: float, ay: float, bx: float, by: float,
+    t, r: float,
+) -> float:
+    """Document-space distance from (dx, dy) = t(lx, ly) to the transformed
+    stroke capsule t(capsule([A, B], r))."""
+    pax, pay = t.apply_point(ax, ay)
+    pbx, pby = t.apply_point(bx, by)
+    if r <= 0.0:
+        return _dist_to_segment(dx, dy, pax, pay, pbx, pby)
+    if _dist_to_segment(lx, ly, ax, ay, bx, by) <= r:
+        return 0.0
+    ux, uy = pbx - pax, pby - pay
+    seg_len = math.hypot(ux, uy)
+    if seg_len <= 1e-15:
+        return _dist_to_ellipse(dx - pax, dy - pay, t.a, t.b, t.c, t.d, r)
+    ex, ey = ux / seg_len, uy / seg_len
+    nx, ny = -ey, ex
+    vx, vy = dx - pax, dy - pay
+    if vx * nx + vy * ny < 0.0:
+        nx, ny = -nx, -ny
+    gx = t.a * nx + t.b * ny
+    gy = t.c * nx + t.d * ny
+    glen = math.hypot(gx, gy)
+    w_perp = r * glen
+    v_n = vx * nx + vy * ny
+    if v_n >= w_perp:
+        if glen > 1e-15:
+            ux_loc = r * gx / glen
+            uy_loc = r * gy / glen
+            del_x = t.a * ux_loc + t.c * uy_loc
+            del_y = t.b * ux_loc + t.d * uy_loc
+        else:
+            del_x = del_y = 0.0
+        s_par = (vx - del_x) * ex + (vy - del_y) * ey
+        if 0.0 <= s_par <= seg_len:
+            return v_n - w_perp
+    return min(
+        _dist_to_ellipse(dx - pax, dy - pay, t.a, t.b, t.c, t.d, r),
+        _dist_to_ellipse(dx - pbx, dy - pby, t.a, t.b, t.c, t.d, r),
+    )
+
+
+def _dist_to_transformed_outline(
+    dx: float, dy: float, lx: float, ly: float,
+    polylines, t, r: float,
+) -> float:
+    """Document-space distance from (dx, dy) to t(polylines) expanded in local
+    coordinates by stroke reach r."""
+    best = math.inf
+    for pts, closed in polylines:
+        n = len(pts)
+        if n == 1:
+            px0, py0 = t.apply_point(pts[0][0], pts[0][1])
+            d = (math.hypot(dx - px0, dy - py0) if r <= 0.0
+                 else _dist_to_ellipse(dx - px0, dy - py0, t.a, t.b, t.c, t.d, r))
+            best = min(best, d)
+            continue
+        last = n if closed else n - 1
+        for i in range(last):
+            ax, ay = pts[i]
+            bx, by = pts[(i + 1) % n]
+            best = min(best, _dist_to_transformed_segment(dx, dy, lx, ly, ax, ay, bx, by, t, r))
+            if best == 0.0:
+                return 0.0
+    return best
+
+
 def _winding(px, py, ring) -> int:
     """Winding number of `ring` (implicitly closed) around the point."""
     w = 0
@@ -221,13 +352,16 @@ def to_local(elem, px, py):
     return inv.apply_point(px, py)
 
 
-def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver) -> bool:
+def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver, to_doc=None) -> bool:
     """Whether a non-container element is hit at (px, py), given in its
-    PARENT's coordinates."""
+    PARENT's coordinates. ``to_doc`` maps parent coordinates into document
+    coordinates (``None`` for identity)."""
+    doc_x, doc_y = (px, py) if to_doc is None else to_doc.apply_point(px, py)
     local = to_local(elem, px, py)
     if local is None:
         return False
     px, py = local
+    leaf_to_doc = _compose_to_doc(to_doc, getattr(elem, "transform", None))
     from geometry.element import ReferenceElem, TransformedElem, Visibility, Within
     if isinstance(elem, TransformedElem):
         vis = Visibility.OUTLINE if outline_mode else Visibility.PREVIEW
@@ -236,7 +370,10 @@ def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver) -> bool:
             if inv is None:
                 return False
             lx, ly = inv.apply_point(px, py)
-            return painted_hit(elem.child, lx, ly, vis, resolver)
+            return painted_hit(
+                elem.child, lx, ly, vis, resolver,
+                _compose_to_doc(leaf_to_doc, elem.matrix),
+            )
         if blocks_hit(elem.child, vis) is None:
             return False
         from geometry.live import DEFAULT_PRECISION
@@ -245,22 +382,27 @@ def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver) -> bool:
         if dk is None:
             return False
         drawn, within = dk
-        return painted_hit(drawn, px, py, vis, within)
+        return painted_hit(drawn, px, py, vis, within, leaf_to_doc)
     if isinstance(elem, ReferenceElem):
         original = elem.drawn(resolver)
         return original is not None and painted_hit(
             original, px, py, Visibility.OUTLINE if outline_mode else Visibility.PREVIEW,
-            Within(resolver, elem.target))
+            Within(resolver, elem.target), leaf_to_doc)
     outline = _outline(elem, resolver)
     if outline is None:
         return _box_contains(elem, px, py)
     if outline_mode:
-        return _dist_to_outline(px, py, outline) <= HIT_TOLERANCE
+        if leaf_to_doc is None:
+            return _dist_to_outline(px, py, outline) <= HIT_TOLERANCE
+        return _dist_to_transformed_outline(doc_x, doc_y, px, py, outline, leaf_to_doc, 0.0) <= HIT_TOLERANCE
     if _has_fill(elem) and _inside_fill(elem, outline, px, py):
         return True
     stroke = getattr(elem, "stroke", None)
     if stroke is not None:
-        return _dist_to_outline(px, py, outline) <= _stroke_reach(stroke) + HIT_TOLERANCE
+        reach = _stroke_reach(stroke)
+        if leaf_to_doc is None:
+            return _dist_to_outline(px, py, outline) <= reach + HIT_TOLERANCE
+        return _dist_to_transformed_outline(doc_x, doc_y, px, py, outline, leaf_to_doc, reach) <= HIT_TOLERANCE
     return False
 
 
@@ -279,15 +421,16 @@ def blocks_hit(elem, cap):
     return None if vis == Visibility.INVISIBLE else vis
 
 
-def painted_hit(elem, px, py, cap, resolver) -> bool:
+def painted_hit(elem, px, py, cap, resolver, to_doc=None) -> bool:
     """Whether `elem` is hit at (px, py), given in its PARENT's
-    coordinates, under the inherited visibility `cap`. A group is hit
-    when any child is, a transformed wrapper when its child is (under
-    its own transform and matrix), and a live copy where what it draws is."""
+    coordinates, under the inherited visibility `cap`. ``to_doc`` maps parent
+    coordinates to document coordinates (``None`` for identity). A group is
+    hit when any child is, a transformed wrapper when its child is (under its
+    own transform and matrix), and a live copy where what it draws is."""
     from geometry.element import ReferenceElem, TransformedElem, Visibility, Within
-    stack = [(elem, px, py, cap, resolver, 0)]
+    stack = [(elem, px, py, cap, resolver, 0, to_doc)]
     while stack:
-        cur, cx, cy, cur_cap, cur_res, ref_depth = stack.pop()
+        cur, cx, cy, cur_cap, cur_res, ref_depth, cur_to_doc = stack.pop()
         vis = blocks_hit(cur, cur_cap)
         if vis is None:
             continue
@@ -295,19 +438,24 @@ def painted_hit(elem, px, py, cap, resolver) -> bool:
             local = to_local(cur, cx, cy)
             if local is None:
                 continue
+            next_to_doc = _compose_to_doc(cur_to_doc, getattr(cur, "transform", None))
             for c in cur.children:
-                stack.append((c, local[0], local[1], vis, cur_res, ref_depth))
+                stack.append((c, local[0], local[1], vis, cur_res, ref_depth, next_to_doc))
             continue
         if isinstance(cur, TransformedElem):
             local = to_local(cur, cx, cy)
             if local is None:
                 continue
+            after_own = _compose_to_doc(cur_to_doc, getattr(cur, "transform", None))
             if cur.scale_strokes:
                 inv = cur.matrix.inverse()
                 if inv is None:
                     continue
                 lx, ly = inv.apply_point(local[0], local[1])
-                stack.append((cur.child, lx, ly, vis, cur_res, ref_depth))
+                stack.append((
+                    cur.child, lx, ly, vis, cur_res, ref_depth,
+                    _compose_to_doc(after_own, cur.matrix),
+                ))
                 continue
             if blocks_hit(cur.child, vis) is None:
                 continue
@@ -321,7 +469,7 @@ def painted_hit(elem, px, py, cap, resolver) -> bool:
                 drawn, within = dk
                 stack.append((
                     drawn, local[0], local[1], vis, within,
-                    ref_depth + 1 if is_ref else ref_depth,
+                    ref_depth + 1 if is_ref else ref_depth, after_own,
                 ))
             continue
         if isinstance(cur, ReferenceElem):
@@ -330,26 +478,26 @@ def painted_hit(elem, px, py, cap, resolver) -> bool:
             local = to_local(cur, cx, cy)
             if local is None:
                 continue
+            after_own = _compose_to_doc(cur_to_doc, getattr(cur, "transform", None))
             original = cur.drawn(cur_res)
             if original is not None:
                 stack.append((
                     original, local[0], local[1],
                     Visibility.OUTLINE if vis == Visibility.OUTLINE else Visibility.PREVIEW,
-                    Within(cur_res, cur.target), ref_depth + 1,
+                    Within(cur_res, cur.target), ref_depth + 1, after_own,
                 ))
             continue
-        if leaf_painted_hit(cur, cx, cy, vis == Visibility.OUTLINE, cur_res):
+        if leaf_painted_hit(cur, cx, cy, vis == Visibility.OUTLINE, cur_res, cur_to_doc):
             return True
     return False
 
 
-def deep_hit(elem, path, px, py, cap, resolver):
+def deep_hit(elem, path, px, py, cap, resolver, to_doc=None):
     """The deepest painted leaf under (px, py) inside `elem`, as a path,
     or None. Coordinates are in `elem`'s PARENT's space."""
-    from geometry.element import Visibility
-    stack = [(elem, path, px, py, cap)]
+    stack = [(elem, path, px, py, cap, to_doc)]
     while stack:
-        cur, cur_path, cx, cy, cur_cap = stack.pop()
+        cur, cur_path, cx, cy, cur_cap, cur_to_doc = stack.pop()
         vis = blocks_hit(cur, cur_cap)
         if vis is None:
             continue
@@ -357,9 +505,10 @@ def deep_hit(elem, path, px, py, cap, resolver):
             local = to_local(cur, cx, cy)
             if local is None:
                 continue
+            next_to_doc = _compose_to_doc(cur_to_doc, getattr(cur, "transform", None))
             for i, c in enumerate(cur.children):
-                stack.append((c, cur_path + [i], local[0], local[1], vis))
+                stack.append((c, cur_path + [i], local[0], local[1], vis, next_to_doc))
             continue
-        if painted_hit(cur, cx, cy, vis, resolver):
+        if painted_hit(cur, cx, cy, vis, resolver, cur_to_doc):
             return cur_path
     return None
