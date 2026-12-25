@@ -6940,11 +6940,13 @@ fn is_valid_css_geometry_length(raw: &str, non_negative: bool, calc_allow_unitle
     let unit = &s[i..];
     matches!(
         unit.to_ascii_lowercase().as_str(),
-        "" | "px" | "in" | "cm" | "mm" | "q" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%"
+        "" | "px" | "in" | "cm" | "mm" | "q" | "pt" | "pc" | "%"
+            | "em" | "rem" | "ex" | "rex" | "ch" | "rch" | "ic" | "ric" | "lh" | "rlh" | "cap" | "rcap"
             | "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax"
             | "svw" | "svh" | "svi" | "svb" | "svmin" | "svmax"
             | "lvw" | "lvh" | "lvi" | "lvb" | "lvmin" | "lvmax"
             | "dvw" | "dvh" | "dvi" | "dvb" | "dvmin" | "dvmax"
+            | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
     )
 }
 
@@ -19144,7 +19146,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 449);
+        assert!(cases.len() >= 450);
         each_twin(cases);
     }
 
@@ -19316,7 +19318,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 128);
+        assert!(cases.len() >= 132);
         each_twin(cases);
     }
 
@@ -19430,7 +19432,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_geometry.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_geometry.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 137);
+        assert!(cases.len() >= 140);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — CSS Values 4 math functions, `clamp(none, ...)`, typed dimensional `calc()`, container/font-relative length units, comments/escapes, and depth 100 (every app)
+
+**Affects:** imported SVG drawings whose lengths, transforms, opacity, or stroke widths use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`), `clamp()` with `none` bounds, container-query or font-relative length units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`, `ic`, `ric`, `rch`, `rex`, `cap`, `rcap`, `lh`, `rlh`), intermediate dimensional products/quotients (`1px * 1px / 1px`, `1 / 1px * 1px`), CSS comments or backslash escapes inside math expressions, or nesting depths 33 through 100.
+
+**Before:** those math functions, `clamp(none, ...)`, units, dimensional products/quotients, comments/escapes, and depths 33..100 were rejected so fallback values stood instead.
+
+**Now:** Python, Rust, and Swift evaluate all 23 CSS Values 4 math functions, `clamp()` with `none` bounds, arbitrary intermediate `(length, angle)` integer powers, CSS comments and backslash escapes, container-query and font-relative length units (using metric-free fallbacks `0.5em`/`0.5rem` for `ex`/`rex`/`ch`/`rch`, `0.7em`/`0.7rem` for `cap`/`rcap`, `1.2em`/`1.2rem` for `lh`/`rlh`, and `1em`/`1rem` for `ic`/`ric`), and nesting depths up to 100 (matching Chrome 159's cutoff at 101).
+
+**Pinned by:** `r748_css_math_functions_lengths`, `r748_clamp_none_typed_dims_comments_escapes_and_depth`, and `r748_css_units_cq_and_font_relative` in `test_fixtures/svg_css/css_geometry.json`; `r748_transform_math_functions_and_typed_dims` in `test_fixtures/svg_css/css_transform.json`; and `r748_opacity_and_stroke_math_functions` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-24 — `currentColor` works inside CSS color functions (web, Mac and Windows)
 
 **Affects:** imported SVG drawings where `currentColor` appears inside `color-mix()`, relative colors (`rgb(from currentColor ...)`, `hsl(from ...)`, `color(from ...)`), or `light-dark()`, on fills, strokes, gradient stops, `url(...)` fallbacks, `<use>` targets, or `color` itself.
