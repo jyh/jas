@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — CSS `font` shorthand cascades in rule order and the `font` attribute is ignored (every app)
+
+**Affects:** an opened or pasted SVG that sets the CSS `font` shorthand beside `font-size` or other font longhands, uses `calc(...)` or `var(...)` inside `font`, or carries an XML `font="..."` attribute.
+
+**Before:** `font` was expanded after the CSS cascade and never overrode an earlier `font-size` declaration or attribute, `font: calc(...)` split on spaces inside parentheses, and an XML `font="..."` attribute was applied as if it were CSS.
+
+**Now:** CSS `font` shorthands expand into their longhands during the cascade so source order, specificity, `!important`, `@layer`/`revert-layer`, `var(...)`, and `calc(...)` match Chrome, and XML `font="..."` attributes are ignored.
+
+**Not changed:** valid CSS `font` shorthands without conflicting earlier declarations keep the same size, face, weight, style, and line height.
+
+**Pinned by** `r875_font_sheet_over_attr_rect` through `r875_font_resets_omitted_longhands` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — Non-ASCII XML element prefixes open cleanly on the Mac (Mac app)
 
 **Affects:** an opened or pasted SVG on the Mac that uses a non-ASCII XML namespace prefix on an element (such as `<é:rect/>`, `<日本:g/>`, or `<b🎨:c/>`).
