@@ -1890,8 +1890,63 @@ private func spelledMultiplier(_ v: Double) -> String {
         let text = Element.text(Text(x: 9, y: 20, tspans: [Tspan(id: 0, content: said)]))
         let saved = documentToSvg(Document(layers: [Layer(children: [text])]))
         #expect(saved.range(of: ">\(want)<", options: .literal) != nil, "\(name):\n\(saved)")
+        // Row 873(3): ask Foundation's strict XML parser too — trySvgToDocument
+        // strips bad XML 1.0 chars first, so it would hide a leaked control char.
+        #expect((try? XMLDocument(xmlString: saved, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil,
+                "\(name): saved SVG failed strict XMLDocument parse:\n\(saved)")
         #expect(trySvgToDocument(saved) != nil, "\(name): the saved drawing does not open")
     }
+    let attrCases = try #require(data["attribute_cases"] as? [[String: Any]])
+    for c in attrCases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let reqs = try #require(c["require"] as? [String])
+        let saved = documentToSvg(svgToDocument(svg))
+        #expect((try? XMLDocument(xmlString: saved, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil,
+                "\(name): saved SVG failed strict XMLDocument parse:\n\(saved)")
+        for req in reqs {
+            #expect(saved.range(of: req, options: .literal) != nil, "\(name): missing \(req) in:\n\(saved)")
+        }
+        #expect(trySvgToDocument(saved) != nil, "\(name): the saved drawing does not open")
+    }
+}
+
+@Test func row873AllTwelveAttributesEscapeQuotesAmpsAndBadChars() throws {
+    let poison = "a\"b&c\u{000B}d"
+    let escaped = "a&quot;b&amp;cd"
+    let baseDoc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><text x="10" y="30">hi</text><text><textPath path="M10,60 L180,60">hi</textPath></text></svg>"#)
+    var layer = baseDoc.layers[0]
+    layer.color = poison
+    guard case .text(var t) = layer.children[0],
+          case .textPath(var tp) = layer.children[1] else {
+        Issue.record("expected Text and TextPath")
+        return
+    }
+    t.fontWeight = poison; t.fontStyle = poison; t.textDecoration = poison
+    t.textTransform = poison; t.fontVariant = poison; t.baselineShift = poison
+    t.lineHeight = poison; t.letterSpacing = poison; t.rotate = poison
+    t.horizontalScale = poison; t.verticalScale = poison
+    var tJoin = t
+    tJoin.tspans = [Tspan(id: 0, content: "ab"), Tspan(id: 1, content: "cd", textDecoration: ["underline"])]
+    tp.fontWeight = poison; tp.fontStyle = poison; tp.textDecoration = poison
+    tp.textTransform = poison; tp.fontVariant = poison; tp.baselineShift = poison
+    tp.lineHeight = poison; tp.letterSpacing = poison; tp.rotate = poison
+    tp.horizontalScale = poison; tp.verticalScale = poison
+    layer.children = [.text(t), .textPath(tp), .text(tJoin)]
+    let saved = documentToSvg(Document(layers: [layer]))
+    #expect((try? XMLDocument(xmlString: saved, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil,
+            "saved SVG failed strict XMLDocument parse:\n\(saved)")
+    #expect(trySvgToDocument(saved) != nil, "saved SVG failed to reopen:\n\(saved)")
+    for attr in [
+        "jas:layer-color", "font-weight", "font-style", "text-decoration",
+        "text-transform", "font-variant", "baseline-shift", "line-height",
+        "letter-spacing", "rotate", "horizontal-scale", "vertical-scale",
+    ] {
+        #expect(saved.range(of: "\(attr)=\"\(escaped)\"", options: .literal) != nil,
+                "missing escaped \(attr) in:\n\(saved)")
+    }
+    #expect(saved.range(of: "<tspan text-decoration=\"\(escaped)\">", options: .literal) != nil,
+            "missing escaped joinRanges tspan in:\n\(saved)")
 }
 
 @Test func defaultAttrsIdempotenceCorpus() throws {
@@ -4344,4 +4399,100 @@ private func visName(_ v: Visibility) -> String {
     let elapsed = Date().timeIntervalSince(t0)
     #expect(mDeep.added.contains(Array("a".utf8)))
     #expect(elapsed < 2.0, "mendSvgNamespaces took \(elapsed)s for depth \(depth)")
+}
+
+@Test func fontShorthandCascadeAndAttrIgnored() throws {
+    func firstText(_ body: String) throws -> Text {
+        let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160">\#(body)</svg>"#)
+        guard case .text(let t) = try #require(doc.layers.first?.children.first) else {
+            throw NSError(domain: "SvgTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "expected Text"])
+        }
+        return t
+    }
+    let t1 = try firstText(#"<style>.t{font:18px serif}</style><text class="t" font-size="40" x="10" y="60">H</text>"#)
+    #expect(abs(t1.fontSize - 13.5) < 1e-6 && t1.fontFamily == "serif")
+    let t2 = try firstText(#"<style>.t{font-size:40px;font:18px serif}</style><text class="t" x="10" y="60">H</text>"#)
+    #expect(abs(t2.fontSize - 13.5) < 1e-6)
+    let t3 = try firstText(#"<style>.t{font:18px serif;font-size:40px}</style><text class="t" x="10" y="60">H</text>"#)
+    #expect(abs(t3.fontSize - 30.0) < 1e-6 && t3.fontFamily == "serif")
+    let tAttr = try firstText(#"<text font="18px serif" x="10" y="60">H</text>"#)
+    #expect(abs(tAttr.fontSize - 12.0) < 1e-6)
+    let tCalc = try firstText(#"<text style="font:bold calc(10px + 14px) / 1.5 serif" x="10" y="60">H</text>"#)
+    #expect(abs(tCalc.fontSize - 18.0) < 1e-6 && tCalc.fontWeight == "bold" && tCalc.fontFamily == "serif" && tCalc.lineHeight == "27pt")
+    let tVarOk = try firstText(#"<text style="font-size:40px;--f:italic 24px serif;font:var(--f)" x="10" y="60">H</text>"#)
+    #expect(abs(tVarOk.fontSize - 18.0) < 1e-6 && tVarOk.fontStyle == "italic" && tVarOk.fontFamily == "serif")
+    let tVarBad = try firstText(#"<text style="font-size:40px;--f:bogus;font:var(--f)" x="10" y="60">H</text>"#)
+    #expect(abs(tVarBad.fontSize - 12.0) < 1e-6)
+    let tRl = try firstText(#"<style>@layer a{text{font-size:36px;font-weight:bold}}@layer b{text{font:18px serif;font:revert-layer}}</style><text x="10" y="60">H</text>"#)
+    #expect(abs(tRl.fontSize - 27.0) < 1e-6 && tRl.fontWeight == "bold")
+    let tRlVar = try firstText(#"<style>@layer a{text{font-size:36px}}@layer b{text{font:18px serif;font:var(--undef, revert-layer)}}</style><text x="10" y="60">H</text>"#)
+    #expect(abs(tRlVar.fontSize - 27.0) < 1e-6)
+    let tFull = try firstText(#"<text style="font:normal small-caps condensed 300 20px/1.5 serif" x="10" y="60">H</text>"#)
+    #expect(abs(tFull.fontSize - 15.0) < 1e-6 && tFull.fontVariant == "small-caps" && tFull.fontWeight == "300" && tFull.lineHeight == "22.5pt")
+    let tObl = try firstText(#"<text style="font:oblique 15deg large/24px serif" x="10" y="60">H</text>"#)
+    #expect(abs(tObl.fontSize - 13.5) < 1e-6 && tObl.fontStyle == "oblique 15deg" && tObl.lineHeight == "18pt")
+    let tObl2 = try firstText(#"<text line-height="2" style="font:oblique 18px/normal serif" x="10" y="60">H</text>"#)
+    #expect(abs(tObl2.fontSize - 13.5) < 1e-6 && tObl2.fontStyle == "oblique" && tObl2.lineHeight.isEmpty)
+    let tZero = try firstText(#"<text font-size="40" style="font:0/0 serif" x="10" y="60">H</text>"#)
+    #expect(abs(tZero.fontSize - 0.0) < 1e-6 && tZero.fontFamily == "serif")
+    for bad in [
+        "20 serif", "20px/bogus serif", "italic oblique 20px serif", "bold 700 20px serif",
+        "small-caps small-caps 20px serif", "condensed expanded 20px serif",
+        "normal normal normal normal normal 20px serif", "bold", "18px",
+        "18px/ serif", "18px/-1 serif", "-10px serif", "calc(10 + 10) serif", "18px inherit",
+        "var(not-custom)",
+    ] {
+        let tb = try firstText(#"<text font-size="40" style="font:\#(bad)" x="10" y="60">H</text>"#)
+        #expect(abs(tb.fontSize - 30.0) < 1e-6, "\(bad): got \(tb.fontSize)")
+    }
+    let tRst = try firstText(#"<text font-weight="bold" font-style="italic" font-variant="small-caps" style="font:20px serif" x="10" y="60">H</text>"#)
+    #expect(abs(tRst.fontSize - 15.0) < 1e-6 && tRst.fontWeight == "normal" && tRst.fontStyle == "normal" && tRst.fontVariant.isEmpty)
+
+    // Row 875 v2: calc() numeric line-height, bogus/-1 line-height, no-space quote/paren,
+    // generic+word family rejection, oblique 0 rejection, and tspan CSS-wide keyword cleanup.
+    let tLhSh = try firstText(#"<text style="font:18px/calc(1 + 1) serif" x="10" y="60">H</text>"#)
+    #expect(abs(tLhSh.fontSize - 13.5) < 1e-6 && tLhSh.fontFamily == "serif" && tLhSh.lineHeight == "27pt")
+    let tLhLn = try firstText(#"<text style="font-size:18px;line-height:calc(1 + 1)" x="10" y="60">H</text>"#)
+    #expect(abs(tLhLn.fontSize - 13.5) < 1e-6 && tLhLn.lineHeight == "27pt")
+    let tLhBad = try firstText(#"<text style="font-size:18px;line-height:2;line-height:bogus;line-height:-1;line-height:calc(1 + 1px)" x="10" y="60">H</text>"#)
+    #expect(tLhBad.lineHeight == "27pt")
+    let tLhNeg = try firstText(#"<text style="font-size:18px;line-height:calc(-1)" x="10" y="60">H</text>"#)
+    #expect(tLhNeg.lineHeight == "0pt")
+
+    let tQ1 = try firstText(#"<text style="font:18px'Courier New'" x="10" y="60">H</text>"#)
+    #expect(abs(tQ1.fontSize - 13.5) < 1e-6 && tQ1.fontFamily == "'Courier New'")
+    let tQ2 = try firstText(#"<text style="font:18px/1.5'Courier New'" x="10" y="60">H</text>"#)
+    #expect(abs(tQ2.fontSize - 13.5) < 1e-6 && tQ2.lineHeight == "20.25pt" && tQ2.fontFamily == "'Courier New'")
+    let tQ3 = try firstText(#"<text style="font:calc(18px)serif" x="10" y="60">H</text>"#)
+    #expect(abs(tQ3.fontSize - 13.5) < 1e-6 && tQ3.fontFamily == "serif")
+
+    for badFam in ["serif serif", "serif sans", "math x", "system-ui x", "fantasy one", "-webkit-body x"] {
+        let tfSh = try firstText(#"<text font-size="40" font-family="Georgia" style="font:18px \#(badFam)" x="10" y="60">H</text>"#)
+        #expect(abs(tfSh.fontSize - 30.0) < 1e-6 && tfSh.fontFamily == "Georgia", "shorthand \(badFam)")
+        let tfLn = try firstText(#"<text style="font-family:Georgia;font-family:\#(badFam)" x="10" y="60">H</text>"#)
+        #expect(tfLn.fontFamily == "Georgia", "longhand \(badFam)")
+    }
+    let tfOk1 = try firstText(#"<text style="font:18px Arial serif" x="10" y="60">H</text>"#)
+    #expect(abs(tfOk1.fontSize - 13.5) < 1e-6 && tfOk1.fontFamily == "Arial serif")
+    let tfOk2 = try firstText(#"<text style="font:18px ui-serif x" x="10" y="60">H</text>"#)
+    #expect(abs(tfOk2.fontSize - 13.5) < 1e-6 && tfOk2.fontFamily == "ui-serif x")
+
+    let tOb0 = try firstText(#"<text font-size="40" style="font-style:italic;font-style:oblique 0;font:oblique 0 18px serif" x="10" y="60">H</text>"#)
+    #expect(abs(tOb0.fontSize - 30.0) < 1e-6 && tOb0.fontStyle == "italic")
+    let tOb0d = try firstText(#"<text style="font:oblique 0deg 18px serif" x="10" y="60">H</text>"#)
+    #expect(abs(tOb0d.fontSize - 13.5) < 1e-6 && tOb0d.fontStyle == "normal")
+
+    let tSp = try firstText(
+        #"<text font-family="Georgia" font-size="24" font-weight="bold" font-style="italic">"#
+        + #"A<tspan style="font:inherit">B</tspan><tspan style="font:unset">C</tspan>"#
+        + #"<tspan style="font:revert">D</tspan><tspan style="font:var(--missing)">E</tspan>"#
+        + #"<tspan style="font:initial">F</tspan></text>"#
+    )
+    for sp in tSp.tspans[1..<5] {
+        #expect(sp.fontFamily == nil && sp.fontWeight == nil && sp.fontStyle == nil && sp.fontVariant == nil)
+    }
+    let spInit = tSp.tspans[5]
+    #expect(spInit.fontFamily == "sans-serif")
+    #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
+    #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
 }

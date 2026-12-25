@@ -470,7 +470,7 @@ private func containerBlendAttrs(_ elem: Element) -> String {
 /// `layer_color_attr`.
 private func layerColorAttr(_ color: String?) -> String {
     guard let c = color else { return "" }
-    return " jas:layer-color=\"\(c)\""
+    return " jas:layer-color=\"\(escapeXml(c))\""
 }
 
 private func pathData(_ commands: [PathCommand]) -> String {
@@ -506,16 +506,16 @@ private func textExtraAttrs(textTransform: String, fontVariant: String,
                             horizontalScale: String, verticalScale: String,
                             kerning: String, textAnchor: String = "") -> String {
     var s = ""
-    if !textTransform.isEmpty { s += " text-transform=\"\(textTransform)\"" }
-    if !fontVariant.isEmpty { s += " font-variant=\"\(fontVariant)\"" }
-    if !baselineShift.isEmpty { s += " baseline-shift=\"\(baselineShift)\"" }
-    if !lineHeight.isEmpty { s += " line-height=\"\(lineHeight)\"" }
-    if !letterSpacing.isEmpty { s += " letter-spacing=\"\(letterSpacing)\"" }
+    if !textTransform.isEmpty { s += " text-transform=\"\(escapeXml(textTransform))\"" }
+    if !fontVariant.isEmpty { s += " font-variant=\"\(escapeXml(fontVariant))\"" }
+    if !baselineShift.isEmpty { s += " baseline-shift=\"\(escapeXml(baselineShift))\"" }
+    if !lineHeight.isEmpty { s += " line-height=\"\(escapeXml(lineHeight))\"" }
+    if !letterSpacing.isEmpty { s += " letter-spacing=\"\(escapeXml(letterSpacing))\"" }
     if !xmlLang.isEmpty { s += " xml:lang=\"\(escapeXml(xmlLang))\"" }
     if !aaMode.isEmpty { s += " jas:aa-mode=\"\(escapeXml(aaMode))\"" }
-    if !rotate.isEmpty { s += " rotate=\"\(rotate)\"" }
-    if !horizontalScale.isEmpty { s += " horizontal-scale=\"\(horizontalScale)\"" }
-    if !verticalScale.isEmpty { s += " vertical-scale=\"\(verticalScale)\"" }
+    if !rotate.isEmpty { s += " rotate=\"\(escapeXml(rotate))\"" }
+    if !horizontalScale.isEmpty { s += " horizontal-scale=\"\(escapeXml(horizontalScale))\"" }
+    if !verticalScale.isEmpty { s += " vertical-scale=\"\(escapeXml(verticalScale))\"" }
     // Point-text `text-anchor` sits just before the kerning mode, as in
     // Rust's writer; both are emitted only when set, so a file without
     // either is byte-identical to what this writer produced before.
@@ -638,7 +638,7 @@ private func joinRanges(_ line: String, _ tspans: [Tspan], _ write: (Tspan) -> S
     for t in tspans {
         if said, (t.textDecoration == nil) != inside {
             inside.toggle()
-            out += inside ? "<tspan text-decoration=\"\(line)\">" : "</tspan>"
+            out += inside ? "<tspan text-decoration=\"\(escapeXml(line))\">" : "</tspan>"
         }
         out += write(t)
     }
@@ -646,8 +646,13 @@ private func joinRanges(_ line: String, _ tspans: [Tspan], _ write: (Tspan) -> S
 }
 
 /// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
-/// run of them to one, drops those at either end, and has no tab.
-private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") || s.contains("\t") }
+/// run of them to one, drops those at either end, and has no tab and no line end.
+/// By bytes: to Swift a space with an accent on it, or `\r\n`, is one letter of its own.
+private func folds(_ s: String) -> Bool {
+    let b = s.utf8
+    return b.first == 0x20 || b.last == 0x20 || b.contains { $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }
+        || zip(b, b.dropFirst()).contains { $0 == 0x20 && $1 == 0x20 }
+}
 
 /// `tspanSvg` around its content already written as XML.
 private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool = false, parentStroke: Stroke? = nil) -> String {
@@ -1851,11 +1856,11 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let areaAttrs = v.isAreaText
             ? " style=\"inline-size: \(fmt(px(v.width)))px; white-space: pre-wrap;\" jas:box-height=\"\(fmt(px(v.height)))\""
             : ""
-        let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
-        let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
+        let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(escapeXml(v.fontWeight))\"" : ""
+        let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(escapeXml(v.fontStyle))\"" : ""
         let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
                       && !saysLineInRanges(v.textDecoration, v.tspans))
-            ? " text-decoration=\"\(v.textDecoration)\"" : ""
+            ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : ""
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
             baselineShift: v.baselineShift, lineHeight: v.lineHeight,
@@ -1886,11 +1891,11 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
 
     case .textPath(let v):
         let d = pathData(v.d)
-        let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
-        let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
+        let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(escapeXml(v.fontWeight))\"" : ""
+        let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(escapeXml(v.fontStyle))\"" : ""
         let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
                       && !saysLineInRanges(v.textDecoration, v.tspans))
-            ? " text-decoration=\"\(v.textDecoration)\"" : ""
+            ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : ""
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
             baselineShift: v.baselineShift, lineHeight: v.lineHeight,
@@ -5188,7 +5193,6 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     }
 
     // 1. Extract pre-order flat arena and detach children so re-parenting is O(N).
-    openFont(root)
     let initVp = rootViewportSize(root, 16.0)
     let rootFont = ownSize(root, 16, 16, initVp.0, initVp.1)
     let (rootVw, rootVh) = rootViewportSize(root, rootFont)
@@ -5217,7 +5221,6 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
         var font = outerFont
         if depth > 0 {
-            openFont(elem)
             font = ownSize(elem, local == "defs" || local == "symbol" ? .nan : outerFont, rootFont, rootVw, rootVh)
         }
         let svgVpTf: String?
@@ -5525,7 +5528,6 @@ private func parseSvgRootElement(
     if !deferFlatten {
         flattenDeepGroups(root)
     }
-    openFont(root)
     let unit = rootUserUnitPt(root)
     let sheet: Artboard? = captureSheet ? SvgImportUnit.$ptPerUnit.withValue(unit) { rootSheet(root) } : nil
     SvgImportUnit.$ptPerUnit.withValue(unit) {
@@ -5581,7 +5583,7 @@ private let presentationProperties: Set<String> = [
     "color", "color-interpolation", "color-interpolation-filters",
     "color-profile", "color-rendering", "cursor", "direction", "display",
     "dominant-baseline", "enable-background", "fill", "fill-opacity",
-    "fill-rule", "filter", "flood-color", "flood-opacity", "font",
+    "fill-rule", "filter", "flood-color", "flood-opacity",
     "font-family", "font-size", "font-size-adjust", "font-stretch",
     "font-style", "font-variant", "font-weight",
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
@@ -6953,7 +6955,7 @@ private func parseCssDeclarations(_ body: String) -> [CssDecl] {
         }
         let prop = cssUnescapePropName(rawProp)
         let (value, important) = stripTopLevelImportant(trimSvgWs(rawVal))
-        if value.isEmpty || (!presentationProperties.contains(prop) && !geometryProperties.contains(prop)) { continue }
+        if value.isEmpty || (!cssSame(prop, "font") && !presentationProperties.contains(prop) && !geometryProperties.contains(prop)) { continue }
         out.append(CssDecl(prop: prop, value: value, important: important))
     }
     return out
@@ -9954,17 +9956,191 @@ private func isValidCssFontWeight(_ raw: String) -> Bool {
     }
 }
 
+private func parseCssFontAngleDeg(_ raw: String) -> Double? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty || parseSvgNumberStrict(s) != nil { return nil }
+    return parseCssAngleDeg(s)
+}
+
 private func isValidCssFontStyle(_ raw: String) -> Bool {
     let s = trimSvgWs(raw)
     let low = cssAsciiLower(s)
-    if low == "normal" || low == "italic" || low == "oblique" { return true }
+    if cssSame(low, "normal") || cssSame(low, "italic") || cssSame(low, "oblique") { return true }
     let scalars = Array(s.unicodeScalars)
-    if low.hasPrefix("oblique"), scalars.count > 7, isSvgWsScalar(scalars[7]) {
+    if low.utf8.starts(with: "oblique".utf8), scalars.count > 7, isSvgWsScalar(scalars[7]) {
         let rest = String(String.UnicodeScalarView(scalars[7...]))
-        guard let ang = parseCssAngleDeg(rest) else { return false }
+        guard let ang = parseCssFontAngleDeg(rest) else { return false }
         return ang >= -90.0 && ang <= 90.0
     }
     return false
+}
+
+private func isValidCssLineHeight(_ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    if cssSame(cssAsciiLower(s), "normal") { return true }
+    if isCssCalc(s) {
+        if evalCssCalc(s, mode: .number, whole: 0.0, font: 16.0, rootFont: 16.0, rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: false, pctAsNumber: false) != nil {
+            return true
+        }
+        return evalCssCalc(s, mode: .length, whole: 100.0, font: 16.0, rootFont: 16.0, rootVw: 100.0, rootVh: 100.0, allowUnitless: false, allowPct: true, pctAsNumber: false) != nil
+    }
+    if let v = parseSvgNumberStrict(s) { return v >= 0.0 }
+    return isValidCssGeometryLength(s, nonNegative: true, calcAllowUnitless: false)
+}
+
+private let cssFontLonghands: [String] = [
+    "font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"
+]
+private let cssFontVarPrefix = "\0font:"
+
+private func isCssFontStretchWord(_ low: String) -> Bool {
+    switch low {
+    case "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+         "semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
+        return true
+    default:
+        return false
+    }
+}
+
+private func nextCssFontToken(_ scalars: [Unicode.Scalar], _ startIdx: Int) -> (String, Int) {
+    let n = scalars.count
+    var i = startIdx
+    while i < n && isSvgWsScalar(scalars[i]) { i += 1 }
+    let start = i
+    var depth = 0
+    while i < n {
+        let c = scalars[i]
+        if c == "(" {
+            depth += 1
+        } else if c == ")" && depth > 0 {
+            depth -= 1
+            if depth == 0 {
+                i += 1
+                break
+            }
+        } else if depth == 0 && (isSvgWsScalar(c) || c == "/" || c == "\"" || c == "'") {
+            break
+        }
+        i += 1
+    }
+    return (String(String.UnicodeScalarView(scalars[start..<i])), i)
+}
+
+private func expandCssFontShorthand(_ raw: String) -> [(String, String)]? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    let lowAll = cssAsciiLower(s)
+    if cssSame(lowAll, "inherit") || cssSame(lowAll, "initial") || cssSame(lowAll, "unset") || cssSame(lowAll, "revert") {
+        return cssFontLonghands.map { ($0, lowAll) }
+    }
+    let scalars = Array(s.unicodeScalars)
+    let n = scalars.count
+    var style = "normal"
+    var variant = "initial"
+    var weight = "normal"
+    var seenStyle = false
+    var seenVariant = false
+    var seenWeight = false
+    var seenStretch = false
+    var normals = 0
+    var i = 0
+    var sizeTok = ""
+    while true {
+        let (tok, nextI) = nextCssFontToken(scalars, i)
+        if tok.isEmpty { return nil }
+        let low = cssAsciiLower(tok)
+        if nextI < n && scalars[nextI] == "/" {
+            sizeTok = tok
+            i = nextI
+            break
+        }
+        if cssSame(low, "normal") {
+            let used = normals + (seenStyle ? 1 : 0) + (seenVariant ? 1 : 0) + (seenWeight ? 1 : 0) + (seenStretch ? 1 : 0)
+            if used >= 4 { return nil }
+            normals += 1
+            i = nextI
+        } else if cssSame(low, "italic") {
+            if seenStyle { return nil }
+            seenStyle = true
+            style = "italic"
+            i = nextI
+        } else if cssSame(low, "oblique") {
+            if seenStyle { return nil }
+            seenStyle = true
+            let (peek, peekEnd) = nextCssFontToken(scalars, nextI)
+            if !peek.isEmpty,
+               !(peekEnd < n && scalars[peekEnd] == "/"),
+               let ang = parseCssFontAngleDeg(peek), ang >= -90.0 && ang <= 90.0 {
+                style = ang == 0.0 ? "normal" : ("oblique " + cssAsciiLower(peek))
+                i = peekEnd
+            } else {
+                style = "oblique"
+                i = nextI
+            }
+        } else if cssSame(low, "small-caps") {
+            if seenVariant { return nil }
+            seenVariant = true
+            variant = "small-caps"
+            i = nextI
+        } else if cssSame(low, "bold") || cssSame(low, "bolder") || cssSame(low, "lighter") {
+            if seenWeight { return nil }
+            seenWeight = true
+            weight = low
+            i = nextI
+        } else if let wv = parseSvgNumberStrict(tok), wv >= 1.0 && wv <= 1000.0 {
+            if seenWeight { return nil }
+            seenWeight = true
+            weight = tok
+            i = nextI
+        } else if isCssFontStretchWord(low) {
+            if seenStretch { return nil }
+            seenStretch = true
+            i = nextI
+        } else {
+            sizeTok = tok
+            i = nextI
+            break
+        }
+    }
+    let sizeLow = cssAsciiLower(sizeTok)
+    let sizeNorm: String
+    switch sizeLow {
+    case "xx-small", "x-small", "small", "medium", "large",
+         "x-large", "xx-large", "xxx-large", "smaller", "larger":
+        sizeNorm = sizeLow
+    default:
+        if let bare = parseSvgNumberStrict(sizeTok), bare != 0.0 { return nil }
+        guard isValidCssGeometryLength(sizeTok, nonNegative: true, calcAllowUnitless: false) else { return nil }
+        sizeNorm = sizeTok
+    }
+    while i < n && isSvgWsScalar(scalars[i]) { i += 1 }
+    var lineNorm = "initial"
+    if i < n && scalars[i] == "/" {
+        i += 1
+        let (lhTok, nextI) = nextCssFontToken(scalars, i)
+        i = nextI
+        if lhTok.isEmpty { return nil }
+        let lhLow = cssAsciiLower(lhTok)
+        if cssSame(lhLow, "normal") {
+            lineNorm = "initial"
+        } else if isValidCssLineHeight(lhTok) {
+            lineNorm = lhTok
+        } else {
+            return nil
+        }
+    }
+    let family = trimSvgWs(String(String.UnicodeScalarView(scalars[i..<n])))
+    if family.isEmpty || !isValidCssFontFamily(family) { return nil }
+    return [
+        ("font-style", style),
+        ("font-variant", variant),
+        ("font-weight", weight),
+        ("font-size", sizeNorm),
+        ("line-height", lineNorm),
+        ("font-family", family),
+    ]
 }
 
 private func splitCssWsTokens(_ s: String) -> [String] {
@@ -10232,12 +10408,16 @@ private func isValidCssFontFamily(_ raw: String) -> Bool {
             if t.contains("'") || t.contains("\"") { return false }
             let toks = splitSvgWs(t)
             if toks.isEmpty { return false }
+            let firstLow = cssAsciiLower(toks[0])
             if toks.count == 1 {
-                switch cssAsciiLower(toks[0]) {
-                case "initial", "inherit", "unset", "revert", "revert-layer", "default":
+                if cssSame(firstLow, "initial") || cssSame(firstLow, "inherit") || cssSame(firstLow, "unset")
+                    || cssSame(firstLow, "revert") || cssSame(firstLow, "revert-layer") || cssSame(firstLow, "default") {
                     return false
-                default: break
                 }
+            } else if cssSame(firstLow, "serif") || cssSame(firstLow, "sans-serif") || cssSame(firstLow, "monospace")
+                || cssSame(firstLow, "cursive") || cssSame(firstLow, "fantasy") || cssSame(firstLow, "system-ui")
+                || cssSame(firstLow, "math") || cssSame(firstLow, "-webkit-body") {
+                return false
             }
             if !toks.allSatisfy(isValidCssIdent) { return false }
         }
@@ -10289,7 +10469,17 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         default: return isValidCssGeometryLength(s, nonNegative: true) ? s : nil
         }
     case "font-weight": return isValidCssFontWeight(s) ? low : nil
-    case "font-style": return isValidCssFontStyle(s) ? low : nil
+    case "font-style":
+        guard isValidCssFontStyle(s) else { return nil }
+        let scalars = Array(s.unicodeScalars)
+        if low.utf8.starts(with: "oblique".utf8), scalars.count > 7, isSvgWsScalar(scalars[7]) {
+            let rest = String(String.UnicodeScalarView(scalars[7...]))
+            if parseCssFontAngleDeg(rest) == 0.0 { return "normal" }
+        }
+        return low
+    case "line-height":
+        if cssSame(low, "normal") { return "normal" }
+        return isValidCssLineHeight(s) ? s : nil
     case "letter-spacing", "word-spacing":
         if low == "normal" { return "normal" }
         return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
@@ -10739,6 +10929,26 @@ private func cssStdValue(_ prop: String, _ substituted: String?, _ parentGeom: [
     substituted.flatMap { cssValidateStdProp(prop, $0, parentGeom)?.1 } ?? cssIacvtValue(prop)
 }
 
+/// Resolve a pending `var(...)` value for `prop`, including `font` shorthand
+/// pending-substitution values tagged with `cssFontVarPrefix`.
+private func cssResolveVarStd(_ prop: String, _ rawV: String, _ parentGeom: [String: String],
+                              lookup: (CssWord) -> String?) -> String {
+    if rawV.utf8.starts(with: cssFontVarPrefix.utf8) {
+        let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssFontVarPrefix.utf8.count), as: UTF8.self)
+        var budget = cssVarMaxBytes
+        let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+        if let expanded = sub.flatMap(expandCssFontShorthand) {
+            for (lp, lv) in expanded where cssSame(lp, prop) {
+                return lv
+            }
+        }
+        return cssIacvtValue(prop)
+    }
+    var budget = cssVarMaxBytes
+    let sub = cssSubstituteVars(rawV, lookup: lookup, depth: 0, budget: &budget)
+    return cssStdValue(prop, sub, parentGeom)
+}
+
 /// The declaration of a property that wins, `revert-layer` followed down the
 /// cascade; `nil` when every one is rolled back.
 private func cssPickDeclared(_ prop: String, _ cands: [CssCand], _ maxLayerRank: Int, _ parentGeom: [String: String],
@@ -10746,9 +10956,23 @@ private func cssPickDeclared(_ prop: String, _ cands: [CssCand], _ maxLayerRank:
     var declared = CssDeclared(cands, maxLayerRank)
     while let (key, value, isVar) = declared.standing() {
         if isVar {
-            var budget = cssVarMaxBytes
-            let sub = cssSubstituteVars(value, lookup: lookup, depth: 0, budget: &budget)
-            if sub.flatMap(cssWideKeyword) != "revert-layer" { return (key, cssStdValue(prop, sub, parentGeom)) }
+            if value.utf8.starts(with: cssFontVarPrefix.utf8) {
+                let shorthandRaw = String(decoding: value.utf8.dropFirst(cssFontVarPrefix.utf8.count), as: UTF8.self)
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+                if sub.flatMap(cssWideKeyword) != "revert-layer" {
+                    if let expanded = sub.flatMap(expandCssFontShorthand) {
+                        for (lp, lv) in expanded where cssSame(lp, prop) {
+                            return (key, lv)
+                        }
+                    }
+                    return (key, cssIacvtValue(prop))
+                }
+            } else {
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(value, lookup: lookup, depth: 0, budget: &budget)
+                if sub.flatMap(cssWideKeyword) != "revert-layer" { return (key, cssStdValue(prop, sub, parentGeom)) }
+            }
         } else if !cssSame(value, "revert-layer") {
             return (key, value)
         }
@@ -11021,28 +11245,41 @@ private struct PreCssRule {
     let isCtx: Bool
 }
 
-private func prenormalizeRuleDecl(_ prop: String, _ value: String) -> (String, String, Bool, Bool, Bool)? {
+private func prenormalizeRuleDecls(_ prop: String, _ value: String) -> [(String, String, Bool, Bool, Bool)] {
+    if cssSame(prop, "font") {
+        if cssHasVar(value) {
+            guard cssValidateVarSyntax(value) else { return [] }
+            let tagged = cssFontVarPrefix + value
+            return cssFontLonghands.map { ($0, tagged, false, false, true) }
+        }
+        let trimmed = trimSvgWs(value)
+        if cssSame(cssAsciiLower(trimmed), "revert-layer") {
+            return cssFontLonghands.map { ($0, "revert-layer", false, false, false) }
+        }
+        guard let expanded = expandCssFontShorthand(value) else { return [] }
+        return expanded.map { ($0.0, $0.1, false, false, false) }
+    }
     if prop.utf8.starts(with: "--".utf8) {
-        return (prop, value, false, true, false)
+        return [(prop, value, false, true, false)]
     }
     let dest = cssSame(prop, "text-decoration-line") ? "text-decoration" : prop
     if cssHasVar(value) {
-        guard cssValidateVarSyntax(value) else { return nil }
-        return (dest, value, false, false, true)
+        guard cssValidateVarSyntax(value) else { return [] }
+        return [(dest, value, false, false, true)]
     }
     let trimmed = trimSvgWs(value)
     if cssAsciiLower(trimmed) == "revert-layer" {
-        return (dest, "revert-layer", false, false, false)
+        return [(dest, "revert-layer", false, false, false)]
     }
     if geometryProperties.contains(prop) {
         if cssAsciiLower(trimmed) == "inherit" {
-            return (prop, value, true, false, false)
+            return [(prop, value, true, false, false)]
         }
-        guard let norm = resolveCssGeometryValue(prop, value, [:]) else { return nil }
-        return (prop, norm, false, false, false)
+        guard let norm = resolveCssGeometryValue(prop, value, [:]) else { return [] }
+        return [(prop, norm, false, false, false)]
     }
-    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
-    return (dest, n, false, false, false)
+    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return [] }
+    return [(dest, n, false, false, false)]
 }
 
 private struct PreRulesBundle {
@@ -11071,18 +11308,19 @@ private func buildPreRules(
         let lRank = layerRanks[rule.layerId]
         var preDecls: [PreCssDecl] = []
         for (idx, d) in rule.decls.enumerated() {
-            guard let (dest, norm, needsPg, isCustom, isVar) = prenormalizeRuleDecl(d.prop, d.value) else { continue }
-            if (!isCustom && !isVar && cssSame(norm, "revert-layer"))
-                || (isCustom && (cssAsciiLower(norm).contains("revert-layer") || norm.utf8.contains(UInt8(ascii: "\\"))))
-                || (isVar && (cssAsciiLower(norm).contains("revert-layer") || norm.utf8.contains(UInt8(ascii: "\\")))) {
-                anyDocRevertLayer = true
+            for (dest, norm, needsPg, isCustom, isVar) in prenormalizeRuleDecls(d.prop, d.value) {
+                if (!isCustom && !isVar && cssSame(norm, "revert-layer"))
+                    || (isCustom && (cssAsciiLower(norm).contains("revert-layer") || norm.utf8.contains(UInt8(ascii: "\\"))))
+                    || (isVar && (cssAsciiLower(norm).contains("revert-layer") || norm.utf8.contains(UInt8(ascii: "\\")))) {
+                    anyDocRevertLayer = true
+                }
+                let tier = d.important ? 3 : 1
+                let lKey = d.important ? (maxLayerRank - lRank) : lRank
+                preDecls.append(PreCssDecl(
+                    prop: dest, norm: norm, tier: tier, lKey: lKey, idx: idx,
+                    needsParentGeom: needsPg, isCustom: isCustom, isVar: isVar
+                ))
             }
-            let tier = d.important ? 3 : 1
-            let lKey = d.important ? (maxLayerRank - lRank) : lRank
-            preDecls.append(PreCssDecl(
-                prop: dest, norm: norm, tier: tier, lKey: lKey, idx: idx,
-                needsParentGeom: needsPg, isCustom: isCustom, isVar: isVar
-            ))
         }
         if preDecls.isEmpty { continue }
         hasActiveRules = true
@@ -11191,19 +11429,20 @@ private func applyCssNode(
     }
 
     func offer(_ prop: String, _ key: CssKey, _ value: String) {
-        guard let (dest, norm, needsPg, isCustom, isVar) = prenormalizeRuleDecl(prop, value) else { return }
-        if isCustom {
-            recordCustom(dest, key, norm)
-            return
+        for (dest, norm, needsPg, isCustom, isVar) in prenormalizeRuleDecls(prop, value) {
+            if isCustom {
+                recordCustom(dest, key, norm)
+                continue
+            }
+            let normUse: String
+            if needsPg {
+                guard let resolved = resolveCssGeometryValue(dest, norm, parentGeom) else { continue }
+                normUse = resolved
+            } else {
+                normUse = norm
+            }
+            recordStd(dest, key, normUse, isVar)
         }
-        let normUse: String
-        if needsPg {
-            guard let resolved = resolveCssGeometryValue(dest, norm, parentGeom) else { return }
-            normUse = resolved
-        } else {
-            normUse = norm
-        }
-        recordStd(dest, key, normUse, isVar)
     }
 
     if hasActiveRules {
@@ -11288,9 +11527,7 @@ private func applyCssNode(
         resolveStdCands("font-size", fsCands)
     }
     if let (fsKey, fsRawV) = pendingVars.removeValue(forKey: "font-size") {
-        var budget = cssVarMaxBytes
-        let sub = cssSubstituteVars(fsRawV, lookup: lookupMyCustom, depth: 0, budget: &budget)
-        let finalVal = sub.flatMap { cssValidateStdProp("font-size", $0, parentGeom)?.1 } ?? cssIacvtValue("font-size")
+        let finalVal = cssResolveVarStd("font-size", fsRawV, parentGeom, lookup: lookupMyCustom)
         winners["font-size"] = (fsKey, finalVal)
     }
     if winners["font-size"] == nil, let rawFs = node.said("font-size") {
@@ -11340,9 +11577,7 @@ private func applyCssNode(
     }
     if !pendingVars.isEmpty {
         for (dest, (key, rawV)) in pendingVars {
-            var budget = cssVarMaxBytes
-            let sub = cssSubstituteVars(rawV, lookup: lookupMyCustom, depth: 0, budget: &budget)
-            let finalVal = sub.flatMap { cssValidateStdProp(dest, $0, parentGeom)?.1 } ?? cssIacvtValue(dest)
+            let finalVal = cssResolveVarStd(dest, rawV, parentGeom, lookup: lookupMyCustom)
             winners[dest] = (key, finalVal)
         }
     }
@@ -12137,9 +12372,7 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
                     }
                 }
                 for (dest, rawV) in pending where cssSame(dest, "font-size") {
-                    var budget = cssVarMaxBytes
-                    let sub = cssSubstituteVars(rawV, lookup: lookupMyCustom, depth: 0, budget: &budget)
-                    node.say("font-size", cssStdValue("font-size", sub, parentGeom))
+                    node.say("font-size", cssResolveVarStd("font-size", rawV, parentGeom, lookup: lookupMyCustom))
                 }
 
                 let myFont: Double
@@ -12189,13 +12422,11 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
                     cssWritePropAttr(node, geomTag, outermost: false, item.0, value)
                 }
                 for (dest, rawV) in pending where !cssSame(dest, "font-size") {
-                    var budget = cssVarMaxBytes
-                    let sub = cssSubstituteVars(rawV, lookup: lookupMyCustom, depth: 0, budget: &budget)
-                    let (outProp, finalVal) = sub.flatMap { cssValidateStdProp(dest, $0, parentGeom) } ?? (dest, cssIacvtValue(dest))
-                    if geometryProperties.contains(outProp) {
-                        myGeom[outProp] = handedDown(outProp, finalVal)
+                    let finalVal = cssResolveVarStd(dest, rawV, parentGeom, lookup: lookupMyCustom)
+                    if geometryProperties.contains(dest) {
+                        myGeom[dest] = handedDown(dest, finalVal)
                     }
-                    cssWritePropAttr(node, geomTag, outermost: false, outProp, finalVal)
+                    cssWritePropAttr(node, geomTag, outermost: false, dest, finalVal)
                 }
 
                 for p in ["display", "visibility", "mix-blend-mode"] {

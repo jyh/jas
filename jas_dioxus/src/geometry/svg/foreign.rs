@@ -1397,40 +1397,6 @@ fn font_size(s: &str, parent: f64, root_font: f64) -> Option<f64> {
     font_size_vp(s, parent, root_font, 300.0, 150.0)
 }
 
-/// A `font` in one word: `[style] [variant] [weight] size[/line] family`. Each
-/// part it holds, or resets by leaving out, is written on the node unless the
-/// node says that part itself.
-pub(super) fn open_font(node: &mut XmlNode) {
-    let Some(font) = node.attrs.remove("font") else { return };
-    let mut parts: HashMap<&str, String> = HashMap::from([
-        ("font-style", "normal".into()), ("font-weight", "normal".into()), ("font-variant", "initial".into()), ("line-height", "".into()),
-    ]);
-    let mut rest = trim_svg_ws(&font);
-    let size = loop {
-        let end = rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len());
-        let word = &rest[..end];
-        if word.is_empty() { return; }
-        rest = rest[end..].trim_start_matches(super::SVG_WS);
-        match word {
-            "normal" => {}
-            "italic" | "oblique" => { parts.insert("font-style", word.into()); }
-            "small-caps" => { parts.insert("font-variant", word.into()); }
-            "bold" | "bolder" | "lighter" => { parts.insert("font-weight", word.into()); }
-            w if super::parse_svg_number_strict(w).is_some() => { parts.insert("font-weight", word.into()); }
-            w if w.ends_with("condensed") || w.ends_with("expanded") => {}
-            _ => break word,
-        }
-    };
-    let (size, line) = size.split_once('/').unwrap_or((size, ""));
-    if rest.is_empty() || font_size(size, 16.0, 16.0).is_none() { return; }
-    parts.insert("font-size", size.into());
-    parts.insert("line-height", line.into());
-    parts.insert("font-family", rest.into());
-    for (p, v) in parts {
-        node.attrs.entry(p.to_string()).or_insert(v);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Uses
 // ---------------------------------------------------------------------------
@@ -1650,7 +1616,6 @@ fn leaf_takes(tag: &str, said: u32) -> u32 {
 /// is is said elsewhere.
 fn stand(node: &XmlNode, here: &mut Above, is_root: bool, sized: bool) {
     let mut node = XmlNode { tag: node.tag.clone(), attrs: node.attrs.clone(), children: Vec::new(), text: String::new() };
-    open_font(&mut node);
     take_named(&mut node, here);
     let parent_tf = node_inherited_transform_value(&node, here.font, &here.parent_tf, is_root);
     if is_root {
@@ -1994,7 +1959,6 @@ impl<'a> Opening<'a> {
             children: Vec::new(),
             text: String::new(),
         };
-        open_font(&mut p_clone);
         take_named(&mut p_clone, &mut here);
         let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
         write_named(&mut p_clone, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
@@ -2277,7 +2241,6 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     { return false; }
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
-    open_font(&mut only);
     only.attrs.retain(|p, v| {
         !PAINT.iter().chain(FONT).chain(&["color", "visibility", "clip-rule"]).any(|q| q == p) || !takes_from_above(p, v)
     });
@@ -2388,7 +2351,6 @@ struct Above {
 
 /// Settle a whole file, its style sheet already applied.
 pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::CssUseContext>) {
-    open_font(root);
     let (init_vw, init_vh) = root_viewport_size(&root.attrs, 16.0);
     let root_font = plain_size(root, 16.0, 16.0, init_vw, init_vh).unwrap_or(16.0);
     let (root_vw, root_vh) = root_viewport_size(&root.attrs, root_font);
@@ -3964,7 +3926,6 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
         loop {
             let mut here = above.clone();
             if node.attrs.contains_key(CLIP_SKIP) { here.in_clip = false; }
-            open_font(node);
             take_named(node, &mut here);
             let tag = strip_ns(&node.tag).to_string();
             // Here it is known what a use's place is a part of, and what the shapes it
@@ -5067,11 +5028,11 @@ fn is_number(node: &XmlNode, p: &str, unit: &str) -> bool {
     node.attrs.get(p).is_none_or(|v| v.strip_suffix(unit).is_some_and(|v| super::parse_svg_number_strict(v).is_some()))
 }
 
-const LINK_LOOKS: &[&str] = &[
+const SPAN_LOOKS: &[&str] = &[
     "font-family", "font-size", "font-weight", "font-style",
     "font-variant", "letter-spacing", "line-height",
     "baseline-shift", "text-decoration", "text-transform",
-    "text-rendering", "xml:lang",
+    "text-rendering",
 ];
 
 fn is_display_none(node: &XmlNode) -> bool {
@@ -5137,12 +5098,55 @@ fn text_is_single_plain_textpath(node: &XmlNode) -> bool {
     tp_count == 1
 }
 
+fn resolve_line_height_px(raw: &str, font: f64, root_font: f64, root_vw: f64, root_vh: f64) -> Option<f64> {
+    let s = super::trim_svg_ws(raw);
+    if s.is_empty() || s.eq_ignore_ascii_case("normal") {
+        return None;
+    }
+    if is_css_calc(s) {
+        if let Some(num) = eval_css_calc(s, CalcMode::Number, 0.0, font, root_font, root_vw, root_vh, false, false, false) {
+            return Some(num.max(0.0) * font);
+        }
+        return eval_css_calc(s, CalcMode::Length, font, font, root_font, root_vw, root_vh, false, true, false)
+            .map(|px| px.max(0.0));
+    }
+    if let Some(num) = super::parse_svg_number_strict(s) {
+        return (num >= 0.0).then_some(num * font);
+    }
+    length_vp(s, font, font, root_font, root_vw, root_vh, false).filter(|v| *v >= 0.0)
+}
+
+/// What a `<tspan>` or a link says for its letters. A word that takes the value
+/// from above says nothing; `initial` says the first value of the property, or
+/// nothing where a span of ours has no word for it. A link says its looks alone.
+fn span_says(span: &XmlNode, link: bool, ours: bool) -> HashMap<String, String> {
+    let mut says = HashMap::new();
+    for (k, v) in &span.attrs {
+        let low = super::trim_svg_ws(v).to_ascii_lowercase();
+        let said = if SPAN_LOOKS.contains(&k.as_str()) {
+            match (low.as_str(), k.as_str()) {
+                ("initial", "font-family") => Some("sans-serif".to_string()),
+                ("initial", "letter-spacing" | "line-height") => None,
+                ("initial", _) => FROM_ABOVE.iter().find(|(p, _)| p == k).map(|(_, unsaid)| unsaid.to_string()),
+                _ => (!takes(&low)).then(|| v.clone()),
+            }
+        } else if link {
+            (k == "xml:lang" && !takes(&low)).then(|| v.clone())
+        } else {
+            (ours || !matches!(k.as_str(), "direction" | "text-anchor")).then(|| v.clone())
+        };
+        if let Some(said) = said {
+            says.insert(k.clone(), said);
+        }
+    }
+    says
+}
+
 fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_b: Option<&str>) -> f64 {
     tp.attrs.remove(TEXTPATH_EXTRA_OFFSET_ATTR);
     let tp_prev_font = here.font;
     let tp_own_ls = tp.attrs.get("letter-spacing").is_some_and(|v| !takes(v));
     let tp_own_lh = tp.attrs.get("line-height").is_some_and(|v| !takes(v));
-    open_font(tp);
     take_named(tp, here);
     let dom_b = here.named.remove("dominant-baseline"); // its own, or a link's round it
     if (!ours || tp_own_ls || here.font != tp_prev_font)
@@ -5152,9 +5156,7 @@ fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_
     }
     if tp_own_lh {
         if let Some(v) = here.named.get("line-height") {
-            let px = super::parse_svg_number(v)
-                .map(|n| n * here.font)
-                .or_else(|| length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false));
+            let px = resolve_line_height_px(v, here.font, here.root_font, here.root_vw, here.root_vh);
             here.named.insert("line-height", px.map(|v| points(v, here)).unwrap_or_default());
         }
     }
@@ -5181,13 +5183,7 @@ fn apply_textpath_baseline_shift(text_node: &mut XmlNode, tp_shift_up: f64, tp_h
     }
 }
 
-fn apply_textpath_runs_offsets(tp_node: &mut XmlNode, tp_runs: &mut [Run], tp_x: Option<f64>) {
-    if let Some(first) = tp_runs.iter().find(|r| !r.text.is_empty()) {
-        let extra_px = first.at.x.or(tp_x).unwrap_or(0.0) + first.at.dx;
-        if extra_px.abs() > 1e-9 {
-            tp_node.attrs.insert(TEXTPATH_EXTRA_OFFSET_ATTR.into(), extra_px.to_string());
-        }
-    }
+fn apply_textpath_runs_offsets(tp_node: &mut XmlNode, tp_runs: &mut Vec<Run>, tp_x: Option<f64>) {
     let mut now_dy = 0.0;
     for r in tp_runs.iter_mut() {
         now_dy += r.at.dy;
@@ -5206,6 +5202,22 @@ fn apply_textpath_runs_offsets(tp_node: &mut XmlNode, tp_runs: &mut [Run], tp_x:
                 r.attrs.insert("baseline-shift".into(), up.to_string());
                 r.bare = false;
             }
+        }
+    }
+    if let Some(first_letter) = tp_runs.iter().position(|r| !trim_svg_ws(&r.text).is_empty()) {
+        if first_letter > 0 {
+            if let Some(cut) = (1..=first_letter)
+                .rev()
+                .find(|&i| !tp_runs[i].text.is_empty() && tp_runs[i].at.x.is_some())
+            {
+                tp_runs.drain(..cut);
+            }
+        }
+    }
+    if let Some(first) = tp_runs.iter().find(|r| !r.text.is_empty()) {
+        let extra_px = first.at.x.or(tp_x).unwrap_or(0.0) + first.at.dx;
+        if extra_px.abs() > 1e-9 {
+            tp_node.attrs.insert(TEXTPATH_EXTRA_OFFSET_ATTR.into(), extra_px.to_string());
         }
     }
 }
@@ -5355,7 +5367,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             here.named.insert("letter-spacing", ls_to_em(here.ls, here.font));
         }
         if let Some(v) = here.named.get("line-height") {
-            let px = super::parse_svg_number(v).map(|n| n * here.font).or_else(|| length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false));
+            let px = resolve_line_height_px(v, here.font, here.root_font, here.root_vw, here.root_vh);
             here.named.insert("line-height", px.map(|v| points(v, &here)).unwrap_or_default());
         }
         text_dom_b = here.named.remove("dominant-baseline");
@@ -5467,15 +5479,8 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         a_cursor += 1;
                         if a_has_tp[aid] {
                             let mut inner = top.here.clone();
-                            open_font(&mut child);
                             take_named(&mut child, &mut inner);
-                            let mut says: HashMap<String, String> = child.attrs.iter()
-                                .filter(|(k, v)| {
-                                    LINK_LOOKS.contains(&k.as_str())
-                                        && !takes(super::trim_svg_ws(v))
-                                })
-                                .map(|(k, v)| (k.clone(), v.clone()))
-                                .collect();
+                            let mut says = span_says(&child, true, false);
                             say_lines(&mut says, &inner);
                             let link_has_looks = !says.is_empty();
                             if let Some(parent_outer) = &top.outer {
@@ -6364,7 +6369,6 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                     let link = strip_ns(&child.tag) == "a";
                     let place_before = *next;
                     let mut inner = top.here.clone();
-                    open_font(&mut child);
                     take_named(&mut child, &mut inner);
                     if !ours {
                         tspan_spacing(
@@ -6378,28 +6382,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                             *next = take_place(&mut child, &inner, *next, replace_deltas);
                         }
                     }
-                    const LINK_LOOKS: &[&str] = &[
-                        "font-family", "font-size", "font-weight", "font-style",
-                        "font-variant", "letter-spacing", "line-height",
-                        "baseline-shift", "text-decoration", "text-transform",
-                        "text-rendering", "xml:lang",
-                    ];
-                    let mut says: HashMap<String, String> = if link {
-                        child.attrs.iter()
-                            .filter(|(k, v)| {
-                                LINK_LOOKS.contains(&k.as_str())
-                                    && !takes(super::trim_svg_ws(v))
-                            })
-                            .map(|(k, v)| (k.clone(), v.clone()))
-                            .collect()
-                    } else {
-                        let mut m = child.attrs.clone();
-                        if !ours {
-                            m.remove("direction");
-                            m.remove("text-anchor");
-                        }
-                        m
-                    };
+                    let mut says = span_says(&child, link, ours);
                     if !ours { say_lines(&mut says, &inner); }
                     let link_has_looks = link && !says.is_empty();
                     if let Some(parent_outer) = &top.outer {
@@ -6474,7 +6457,12 @@ fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64, text_font: f64, 
             _ => {}
         }
     }
-    remake(node, "line-height", |s| length_vp(s, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false).filter(|_| here.font > 0.0).map(|v| v / here.font));
+    remake(node, "line-height", |s| {
+        (here.font > 0.0)
+            .then(|| resolve_line_height_px(s, here.font, here.root_font, here.root_vw, here.root_vh))
+            .flatten()
+            .map(|v| v / here.font)
+    });
     remake(node, "baseline-shift", |s| match s {
         "super" => Some(around / 3.0),
         "sub" => Some(-around / 5.0),
@@ -6844,7 +6832,7 @@ mod tests {
     #[test]
     fn a_font_in_one_word() {
         let t = text(r#"<text style="font: 300 italic 20px/1.5 'A B', serif" font-weight="bold">a</text>"#);
-        assert_eq!((t.font_size, t.font_family.as_str(), t.font_style.as_str(), t.line_height.as_str()), (15.0, "'A B', serif", "italic", "22.5pt"));
+        assert_eq!((t.font_size, t.font_family.as_str(), t.font_style.as_str(), t.font_weight.as_str(), t.line_height.as_str()), (15.0, "'A B', serif", "italic", "300", "22.5pt"));
         assert_eq!(text(r#"<text style="font: inherit">a</text>"#).font_size, 12.0);
         assert_eq!(text(r#"<text style="font: bold">a</text>"#).font_weight, "normal");
     }

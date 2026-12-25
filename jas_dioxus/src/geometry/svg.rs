@@ -603,7 +603,7 @@ fn container_blend_attrs(isolated_blending: bool, knockout_group: bool) -> Strin
 /// `_layer_color_attr` and JasSwift's `layerColorAttr`.
 fn layer_color_attr(color: &Option<String>) -> String {
     match color {
-        Some(c) => format!(" jas:layer-color=\"{}\"", c),
+        Some(c) => format!(" jas:layer-color=\"{}\"", escape_xml(c)),
         None => String::new(),
     }
 }
@@ -2072,29 +2072,29 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 );
             }
             let fw_attr = if e.font_weight != "normal" {
-                format!(" font-weight=\"{}\"", e.font_weight)
+                format!(" font-weight=\"{}\"", escape_xml(&e.font_weight))
             } else { String::new() };
             let fst_attr = if e.font_style != "normal" {
-                format!(" font-style=\"{}\"", e.font_style)
+                format!(" font-style=\"{}\"", escape_xml(&e.font_style))
             } else { String::new() };
             let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
                 && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
-                format!(" text-decoration=\"{}\"", e.text_decoration)
+                format!(" text-decoration=\"{}\"", escape_xml(&e.text_decoration))
             } else { String::new() };
             let tt_attr = if !e.text_transform.is_empty() {
-                format!(" text-transform=\"{}\"", e.text_transform)
+                format!(" text-transform=\"{}\"", escape_xml(&e.text_transform))
             } else { String::new() };
             let fv_attr = if !e.font_variant.is_empty() {
-                format!(" font-variant=\"{}\"", e.font_variant)
+                format!(" font-variant=\"{}\"", escape_xml(&e.font_variant))
             } else { String::new() };
             let bs_attr = if !e.baseline_shift.is_empty() {
-                format!(" baseline-shift=\"{}\"", e.baseline_shift)
+                format!(" baseline-shift=\"{}\"", escape_xml(&e.baseline_shift))
             } else { String::new() };
             let lh_attr = if !e.line_height.is_empty() {
-                format!(" line-height=\"{}\"", e.line_height)
+                format!(" line-height=\"{}\"", escape_xml(&e.line_height))
             } else { String::new() };
             let ls_attr = if !e.letter_spacing.is_empty() {
-                format!(" letter-spacing=\"{}\"", e.letter_spacing)
+                format!(" letter-spacing=\"{}\"", escape_xml(&e.letter_spacing))
             } else { String::new() };
             let lang_attr = if !e.xml_lang.is_empty() {
                 format!(" xml:lang=\"{}\"", escape_xml(&e.xml_lang))
@@ -2103,13 +2103,13 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 format!(" jas:aa-mode=\"{}\"", escape_xml(&e.aa_mode))
             } else { String::new() };
             let rotate_attr = if !e.rotate.is_empty() {
-                format!(" rotate=\"{}\"", e.rotate)
+                format!(" rotate=\"{}\"", escape_xml(&e.rotate))
             } else { String::new() };
             let hs_attr = if !e.horizontal_scale.is_empty() {
-                format!(" horizontal-scale=\"{}\"", e.horizontal_scale)
+                format!(" horizontal-scale=\"{}\"", escape_xml(&e.horizontal_scale))
             } else { String::new() };
             let vs_attr = if !e.vertical_scale.is_empty() {
-                format!(" vertical-scale=\"{}\"", e.vertical_scale)
+                format!(" vertical-scale=\"{}\"", escape_xml(&e.vertical_scale))
             } else { String::new() };
             let kern_attr = if !e.kerning.is_empty() {
                 format!(" jas:kerning-mode=\"{}\"", escape_xml(&e.kerning))
@@ -2157,29 +2157,29 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 format!(" startOffset=\"{offset_pct}%\"")
             } else { String::new() };
             let fw_attr = if e.font_weight != "normal" {
-                format!(" font-weight=\"{}\"", e.font_weight)
+                format!(" font-weight=\"{}\"", escape_xml(&e.font_weight))
             } else { String::new() };
             let fst_attr = if e.font_style != "normal" {
-                format!(" font-style=\"{}\"", e.font_style)
+                format!(" font-style=\"{}\"", escape_xml(&e.font_style))
             } else { String::new() };
             let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
                 && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
-                format!(" text-decoration=\"{}\"", e.text_decoration)
+                format!(" text-decoration=\"{}\"", escape_xml(&e.text_decoration))
             } else { String::new() };
             let tt_attr = if !e.text_transform.is_empty() {
-                format!(" text-transform=\"{}\"", e.text_transform)
+                format!(" text-transform=\"{}\"", escape_xml(&e.text_transform))
             } else { String::new() };
             let fv_attr = if !e.font_variant.is_empty() {
-                format!(" font-variant=\"{}\"", e.font_variant)
+                format!(" font-variant=\"{}\"", escape_xml(&e.font_variant))
             } else { String::new() };
             let bs_attr = if !e.baseline_shift.is_empty() {
-                format!(" baseline-shift=\"{}\"", e.baseline_shift)
+                format!(" baseline-shift=\"{}\"", escape_xml(&e.baseline_shift))
             } else { String::new() };
             let lh_attr = if !e.line_height.is_empty() {
-                format!(" line-height=\"{}\"", e.line_height)
+                format!(" line-height=\"{}\"", escape_xml(&e.line_height))
             } else { String::new() };
             let ls_attr = if !e.letter_spacing.is_empty() {
-                format!(" letter-spacing=\"{}\"", e.letter_spacing)
+                format!(" letter-spacing=\"{}\"", escape_xml(&e.letter_spacing))
             } else { String::new() };
             let lang_attr = if !e.xml_lang.is_empty() {
                 format!(" xml:lang=\"{}\"", escape_xml(&e.xml_lang))
@@ -2188,13 +2188,13 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 format!(" jas:aa-mode=\"{}\"", escape_xml(&e.aa_mode))
             } else { String::new() };
             let rotate_attr = if !e.rotate.is_empty() {
-                format!(" rotate=\"{}\"", e.rotate)
+                format!(" rotate=\"{}\"", escape_xml(&e.rotate))
             } else { String::new() };
             let hs_attr = if !e.horizontal_scale.is_empty() {
-                format!(" horizontal-scale=\"{}\"", e.horizontal_scale)
+                format!(" horizontal-scale=\"{}\"", escape_xml(&e.horizontal_scale))
             } else { String::new() };
             let vs_attr = if !e.vertical_scale.is_empty() {
-                format!(" vertical-scale=\"{}\"", e.vertical_scale)
+                format!(" vertical-scale=\"{}\"", escape_xml(&e.vertical_scale))
             } else { String::new() };
             let kern_attr = if !e.kerning.is_empty() {
                 format!(" jas:kerning-mode=\"{}\"", escape_xml(&e.kerning))
@@ -3643,7 +3643,6 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     }
 
     // 1. Move XmlNode tree into flat pre-order arena (parent index < child index).
-    foreign::open_font(root);
     let (init_vw, init_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
     let root_font = foreign::own_size(&root.attrs, 16.0, 16.0, init_vw, init_vh);
     let (root_vw, root_vh) = foreign::root_viewport_size(&root.attrs, root_font);
@@ -3672,7 +3671,6 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         let style_map = node.attrs.get("style").map(|s| parse_inline_style_map(s));
 
         if depth > 0 {
-            foreign::open_font(&mut node);
             if matches!(local.as_str(), "defs" | "symbol") { font = f64::NAN; }
             font = foreign::own_size(&node.attrs, font, root_font, root_vw, root_vh);
         }
@@ -4048,9 +4046,10 @@ fn unescape_xml(s: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
-/// run of them to one, drops those at either end, and has no tab.
+/// run of them to one, drops those at either end, and has no tab and no line end.
 fn folds(s: &str) -> bool {
     s.starts_with(' ') || s.ends_with(' ') || s.contains("  ") || s.contains('\t')
+        || s.contains('\n') || s.contains('\r')
 }
 
 /// A range's own stroke as attributes: its paint, and each property in which it
@@ -4175,7 +4174,7 @@ fn join_ranges(line: &str, tspans: &[crate::geometry::tspan::Tspan], mut write: 
     for t in tspans {
         if said && t.text_decoration.is_none() != inside {
             inside = !inside;
-            out.push_str(&if inside { format!("<tspan text-decoration=\"{line}\">") } else { "</tspan>".to_string() });
+            out.push_str(&if inside { format!("<tspan text-decoration=\"{}\">", escape_xml(line)) } else { "</tspan>".to_string() });
         }
         out.push_str(&write(t));
     }
@@ -7084,7 +7083,7 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "color", "color-interpolation", "color-interpolation-filters",
     "color-profile", "color-rendering", "cursor", "direction", "display",
     "dominant-baseline", "enable-background", "fill", "fill-opacity",
-    "fill-rule", "filter", "flood-color", "flood-opacity", "font",
+    "fill-rule", "filter", "flood-color", "flood-opacity",
     "font-family", "font-size", "font-size-adjust", "font-stretch",
     "font-style", "font-variant", "font-weight",
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
@@ -8410,7 +8409,8 @@ fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
         let prop = css_unescape_prop_name(raw_prop);
         let (value, important) = strip_top_level_important(trim_svg_ws(&item[colon + 1..]));
         if value.is_empty()
-            || (!PRESENTATION_PROPERTIES.contains(&prop.as_str())
+            || (prop != "font"
+                && !PRESENTATION_PROPERTIES.contains(&prop.as_str())
                 && !GEOMETRY_PROPERTIES.contains(&prop.as_str()))
         {
             continue;
@@ -11488,6 +11488,14 @@ fn is_valid_css_font_weight(raw: &str) -> bool {
     parse_svg_number_strict(s).is_some_and(|v| (1.0..=1000.0).contains(&v))
 }
 
+fn parse_css_font_angle_deg(raw: &str) -> Option<f64> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() || parse_svg_number_strict(s).is_some() {
+        return None;
+    }
+    foreign::parse_css_angle_deg(s)
+}
+
 fn is_valid_css_font_style(raw: &str) -> bool {
     let s = trim_svg_ws(raw);
     let low = s.to_ascii_lowercase();
@@ -11495,9 +11503,204 @@ fn is_valid_css_font_style(raw: &str) -> bool {
         return true;
     }
     if low.starts_with("oblique") && s.as_bytes().get(7).is_some_and(|b| is_svg_ws_char(*b as char)) {
-        return foreign::parse_css_angle_deg(&s[7..]).is_some_and(|a| (-90.0..=90.0).contains(&a));
+        return parse_css_font_angle_deg(&s[7..]).is_some_and(|a| (-90.0..=90.0).contains(&a));
     }
     false
+}
+
+fn is_valid_css_line_height(raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return false; }
+    if s.eq_ignore_ascii_case("normal") { return true; }
+    if foreign::is_css_calc(s) {
+        if foreign::eval_css_calc(s, foreign::CalcMode::Number, 0.0, 16.0, 16.0, 300.0, 150.0, false, false, false).is_some() {
+            return true;
+        }
+        return foreign::eval_css_calc(s, foreign::CalcMode::Length, 100.0, 16.0, 16.0, 100.0, 100.0, false, true, false).is_some();
+    }
+    if let Some(v) = parse_svg_number_strict(s) {
+        return v >= 0.0;
+    }
+    is_valid_css_geometry_length(s, true, false)
+}
+
+const CSS_FONT_STRETCH_WORDS: &[&str] = &[
+    "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+    "semi-expanded", "expanded", "extra-expanded", "ultra-expanded",
+];
+const CSS_FONT_LONGHANDS: [&str; 6] = [
+    "font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family",
+];
+const CSS_FONT_VAR_PREFIX: &str = "\0font:";
+
+fn next_css_font_token(s: &str, mut i: usize) -> (&str, usize) {
+    let b = s.as_bytes();
+    let n = b.len();
+    while i < n && is_svg_ws_char(b[i] as char) {
+        i += 1;
+    }
+    let start = i;
+    let mut depth = 0usize;
+    while i < n {
+        match b[i] {
+            b'(' => depth += 1,
+            b')' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    i += 1;
+                    break;
+                }
+            }
+            c if depth == 0 && (is_svg_ws_char(c as char) || matches!(c, b'/' | b'"' | b'\'')) => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    (&s[start..i], i)
+}
+
+fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    let low_all = s.to_ascii_lowercase();
+    if matches!(low_all.as_str(), "inherit" | "initial" | "unset" | "revert") {
+        return Some([
+            ("font-style", low_all.clone()),
+            ("font-variant", low_all.clone()),
+            ("font-weight", low_all.clone()),
+            ("font-size", low_all.clone()),
+            ("line-height", low_all.clone()),
+            ("font-family", low_all),
+        ]);
+    }
+    let mut style = "normal".to_string();
+    let mut variant = "initial".to_string();
+    let mut weight = "normal".to_string();
+    let mut seen_style = false;
+    let mut seen_variant = false;
+    let mut seen_weight = false;
+    let mut seen_stretch = false;
+    let mut normals = 0usize;
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    let size_tok = loop {
+        let (tok, next_i) = next_css_font_token(s, i);
+        if tok.is_empty() { return None; }
+        let low = tok.to_ascii_lowercase();
+        if next_i < n && b[next_i] == b'/' {
+            i = next_i;
+            break tok;
+        }
+        match low.as_str() {
+            "normal" => {
+                let used = normals + seen_style as usize + seen_variant as usize + seen_weight as usize + seen_stretch as usize;
+                if used >= 4 { return None; }
+                normals += 1;
+                i = next_i;
+            }
+            "italic" => {
+                if seen_style { return None; }
+                seen_style = true;
+                style = "italic".to_string();
+                i = next_i;
+            }
+            "oblique" => {
+                if seen_style { return None; }
+                seen_style = true;
+                let (peek, peek_end) = next_css_font_token(s, next_i);
+                if !peek.is_empty() && !(peek_end < n && b[peek_end] == b'/') {
+                    if let Some(a) = parse_css_font_angle_deg(peek).filter(|a| (-90.0..=90.0).contains(a)) {
+                        style = if a == 0.0 {
+                            "normal".to_string()
+                        } else {
+                            format!("oblique {}", peek.to_ascii_lowercase())
+                        };
+                        i = peek_end;
+                    } else {
+                        style = "oblique".to_string();
+                        i = next_i;
+                    }
+                } else {
+                    style = "oblique".to_string();
+                    i = next_i;
+                }
+            }
+            "small-caps" => {
+                if seen_variant { return None; }
+                seen_variant = true;
+                variant = "small-caps".to_string();
+                i = next_i;
+            }
+            "bold" | "bolder" | "lighter" => {
+                if seen_weight { return None; }
+                seen_weight = true;
+                weight = low;
+                i = next_i;
+            }
+            _ if parse_svg_number_strict(tok).is_some_and(|wv| (1.0..=1000.0).contains(&wv)) => {
+                if seen_weight { return None; }
+                seen_weight = true;
+                weight = tok.to_string();
+                i = next_i;
+            }
+            _ if CSS_FONT_STRETCH_WORDS.contains(&low.as_str()) => {
+                if seen_stretch { return None; }
+                seen_stretch = true;
+                i = next_i;
+            }
+            _ => {
+                i = next_i;
+                break tok;
+            }
+        }
+    };
+    let size_low = size_tok.to_ascii_lowercase();
+    let size_norm = if matches!(
+        size_low.as_str(),
+        "xx-small" | "x-small" | "small" | "medium" | "large"
+        | "x-large" | "xx-large" | "xxx-large" | "smaller" | "larger"
+    ) {
+        size_low
+    } else {
+        if parse_svg_number_strict(size_tok).is_some_and(|v| v != 0.0) {
+            return None;
+        }
+        if !is_valid_css_geometry_length(size_tok, true, false) {
+            return None;
+        }
+        size_tok.to_string()
+    };
+    while i < n && is_svg_ws_char(b[i] as char) {
+        i += 1;
+    }
+    let mut line_norm = "initial".to_string();
+    if i < n && b[i] == b'/' {
+        i += 1;
+        let (lh_tok, next_i) = next_css_font_token(s, i);
+        i = next_i;
+        if lh_tok.is_empty() { return None; }
+        let lh_low = lh_tok.to_ascii_lowercase();
+        if lh_low == "normal" {
+            line_norm = "initial".to_string();
+        } else if is_valid_css_line_height(lh_tok) {
+            line_norm = lh_tok.to_string();
+        } else {
+            return None;
+        }
+    }
+    let family = trim_svg_ws(&s[i..]);
+    if family.is_empty() || !is_valid_css_font_family(family) {
+        return None;
+    }
+    Some([
+        ("font-style", style),
+        ("font-variant", variant),
+        ("font-weight", weight),
+        ("font-size", size_norm),
+        ("line-height", line_norm),
+        ("font-family", family.to_string()),
+    ])
 }
 
 fn split_css_ws_tokens(s: &str) -> Vec<&str> {
@@ -11777,6 +11980,15 @@ fn is_valid_css_font_family(raw: &str) -> bool {
             {
                 return false;
             }
+            if toks.len() > 1
+                && matches!(
+                    toks[0].to_ascii_lowercase().as_str(),
+                    "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy"
+                        | "system-ui" | "math" | "-webkit-body"
+                )
+            {
+                return false;
+            }
             if !toks.into_iter().all(is_valid_css_ident) {
                 return false;
             }
@@ -11837,7 +12049,22 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             }
         }
         "font-weight" => is_valid_css_font_weight(s).then_some(low),
-        "font-style" => is_valid_css_font_style(s).then_some(low),
+        "font-style" => {
+            if !is_valid_css_font_style(s) {
+                None
+            } else if low.starts_with("oblique")
+                && s.as_bytes().get(7).is_some_and(|b| is_svg_ws_char(*b as char))
+                && parse_css_font_angle_deg(&s[7..]) == Some(0.0)
+            {
+                Some("normal".to_string())
+            } else {
+                Some(low)
+            }
+        }
+        "line-height" => {
+            if low == "normal" { Some("normal".to_string()) }
+            else { is_valid_css_line_height(s).then(|| s.to_string()) }
+        }
         "letter-spacing" | "word-spacing" => {
             if low == "normal" { Some("normal".to_string()) }
             else { is_valid_css_geometry_length(s, false, true).then(|| s.to_string()) }
@@ -12363,6 +12590,31 @@ fn css_std_value(prop: &str, substituted: Option<String>, parent_geom: &HashMap<
         .unwrap_or_else(|| css_iacvt_value(prop))
 }
 
+/// Resolve a pending `var(...)` value for `prop`, including `font` shorthand
+/// pending-substitution values tagged with `CSS_FONT_VAR_PREFIX`.
+fn css_resolve_var_std(
+    prop: &str,
+    raw_v: &str,
+    get_custom: &impl Fn(&str) -> Option<std::rc::Rc<str>>,
+    parent_geom: &HashMap<String, String>,
+) -> String {
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_FONT_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        if let Some(expanded) = sub.as_deref().and_then(expand_css_font_shorthand) {
+            for (lp, lv) in expanded {
+                if lp == prop {
+                    return lv;
+                }
+            }
+        }
+        return css_iacvt_value(prop);
+    }
+    let mut budget = CSS_VAR_MAX_BYTES;
+    let sub = css_substitute_vars(raw_v, get_custom, 0, &mut budget);
+    css_std_value(prop, sub, parent_geom)
+}
+
 /// The declaration of a property that wins, `revert-layer` followed down the
 /// cascade; `None` when every one is rolled back.
 fn css_pick_declared(
@@ -12375,10 +12627,25 @@ fn css_pick_declared(
     let mut declared = CssDeclared::new(cands, max_layer_rank);
     while let Some((key, value, is_var)) = declared.standing() {
         if *is_var {
-            let mut budget = CSS_VAR_MAX_BYTES;
-            let sub = css_substitute_vars(value, get_custom, 0, &mut budget);
-            if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
-                return Some((*key, css_std_value(prop, sub, parent_geom)));
+            if let Some(shorthand_raw) = value.strip_prefix(CSS_FONT_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    if let Some(expanded) = sub.as_deref().and_then(expand_css_font_shorthand) {
+                        for (lp, lv) in expanded {
+                            if lp == prop {
+                                return Some((*key, lv));
+                            }
+                        }
+                    }
+                    return Some((*key, css_iacvt_value(prop)));
+                }
+            } else {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(value, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    return Some((*key, css_std_value(prop, sub, parent_geom)));
+                }
             }
         } else if value != "revert-layer" {
             return Some((*key, value.clone()));
@@ -12675,29 +12942,42 @@ struct PreCssRule<'a> {
     is_ctx: bool,
 }
 
-fn prenormalize_css_rule_decl(prop: &str, value: &str) -> Option<(String, String, bool, bool, bool)> {
+fn prenormalize_css_rule_decls(prop: &str, value: &str) -> Vec<(String, String, bool, bool, bool)> {
+    if prop == "font" {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            let tagged = format!("{CSS_FONT_VAR_PREFIX}{value}");
+            return CSS_FONT_LONGHANDS.iter().map(|&p| (p.to_string(), tagged.clone(), false, false, true)).collect();
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            return CSS_FONT_LONGHANDS.iter().map(|&p| (p.to_string(), "revert-layer".to_string(), false, false, false)).collect();
+        }
+        let Some(expanded) = expand_css_font_shorthand(value) else { return Vec::new() };
+        return expanded.into_iter().map(|(p, v)| (p.to_string(), v, false, false, false)).collect();
+    }
     if prop.starts_with("--") {
-        return Some((prop.to_string(), value.to_string(), false, true, false));
+        return vec![(prop.to_string(), value.to_string(), false, true, false)];
     }
     let dest = if prop == "text-decoration-line" { "text-decoration" } else { prop };
     if css_has_var(value) {
-        if !css_validate_var_syntax(value) { return None; }
-        return Some((dest.to_string(), value.to_string(), false, false, true));
+        if !css_validate_var_syntax(value) { return Vec::new(); }
+        return vec![(dest.to_string(), value.to_string(), false, false, true)];
     }
     let trimmed = trim_svg_ws(value);
     if trimmed.eq_ignore_ascii_case("revert-layer") {
-        return Some((dest.to_string(), "revert-layer".to_string(), false, false, false));
+        return vec![(dest.to_string(), "revert-layer".to_string(), false, false, false)];
     }
     if GEOMETRY_PROPERTIES.contains(&prop) {
         if trimmed.eq_ignore_ascii_case("inherit") {
-            return Some((prop.to_string(), value.to_string(), true, false, false));
+            return vec![(prop.to_string(), value.to_string(), true, false, false)];
         }
         let empty = HashMap::new();
-        let norm = resolve_css_geometry_value(prop, value, &empty)?;
-        return Some((prop.to_string(), norm, false, false, false));
+        let Some(norm) = resolve_css_geometry_value(prop, value, &empty) else { return Vec::new() };
+        return vec![(prop.to_string(), norm, false, false, false)];
     }
-    let n = normalize_css_presentation_value(prop, value, true, true)?;
-    Some((dest.to_string(), n, false, false, false))
+    let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return Vec::new() };
+    vec![(dest.to_string(), n, false, false, false)]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -12815,22 +13095,21 @@ fn apply_css_node(
         for (i, d) in parse_css_declarations(&closed_style).iter().enumerate() {
             let tier = if d.important { 4u8 } else { 2u8 };
             let key = (tier, 0, 0, 0, 0, i);
-            let Some((dest, norm, needs_pg, is_custom, is_var)) = prenormalize_css_rule_decl(&d.prop, &d.value) else {
-                continue;
-            };
-            if is_custom {
-                record_custom(dest, key, norm);
-                continue;
-            }
-            let norm_use = if needs_pg {
-                let Some(resolved) = resolve_css_geometry_value(&dest, &norm, parent_geom) else {
+            for (dest, norm, needs_pg, is_custom, is_var) in prenormalize_css_rule_decls(&d.prop, &d.value) {
+                if is_custom {
+                    record_custom(dest, key, norm);
                     continue;
+                }
+                let norm_use = if needs_pg {
+                    let Some(resolved) = resolve_css_geometry_value(&dest, &norm, parent_geom) else {
+                        continue;
+                    };
+                    resolved
+                } else {
+                    norm
                 };
-                resolved
-            } else {
-                norm
-            };
-            record_std(dest, key, norm_use, is_var);
+                record_std(dest, key, norm_use, is_var);
+            }
         }
         if closed_style != style {
             node.attrs.insert("style".to_string(), closed_style);
@@ -12894,11 +13173,7 @@ fn apply_css_node(
         resolve_std_cands("font-size".to_string(), fs_cands, orig_fs, &own_resolved, &mut winners, &mut saved_rl_std);
     }
     if let Some((fs_key, fs_raw_v)) = pending_vars.remove("font-size") {
-        let mut budget = CSS_VAR_MAX_BYTES;
-        let sub = css_substitute_vars(&fs_raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-        let final_val = sub
-            .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
-            .unwrap_or_else(|| css_iacvt_value("font-size"));
+        let final_val = css_resolve_var_std("font-size", &fs_raw_v, &|nm| lookup_my_custom(nm, &own_resolved), parent_geom);
         winners.insert("font-size".to_string(), (fs_key, final_val));
     }
     if !winners.contains_key("font-size") && let Some(raw_fs) = node.attrs.get("font-size").cloned() {
@@ -12961,11 +13236,7 @@ fn apply_css_node(
     }
     if !pending_vars.is_empty() {
         for (dest, (key, raw_v)) in pending_vars {
-            let mut budget = CSS_VAR_MAX_BYTES;
-            let sub = css_substitute_vars(&raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-            let final_val = sub
-                .and_then(|sv| css_validate_std_prop(&dest, &sv, parent_geom).map(|(_, n)| n))
-                .unwrap_or_else(|| css_iacvt_value(&dest));
+            let final_val = css_resolve_var_std(&dest, &raw_v, &|nm| lookup_my_custom(nm, &own_resolved), parent_geom);
             winners.insert(dest, (key, final_val));
         }
     }
@@ -13107,24 +13378,23 @@ fn build_pre_rules<'a>(
         let l_rank = layer_ranks[rule.layer_id];
         let mut pre_decls = Vec::new();
         for (idx, d) in rule.decls.iter().enumerate() {
-            let Some((dest, norm, needs_pg, is_custom, is_var)) = prenormalize_css_rule_decl(&d.prop, &d.value) else {
-                continue;
-            };
-            if (!is_custom && !is_var && norm == "revert-layer")
-                || (is_custom && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
-                || (is_var && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
-            {
-                any_doc_revert_layer = true;
+            for (dest, norm, needs_pg, is_custom, is_var) in prenormalize_css_rule_decls(&d.prop, &d.value) {
+                if (!is_custom && !is_var && norm == "revert-layer")
+                    || (is_custom && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
+                    || (is_var && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
+                {
+                    any_doc_revert_layer = true;
+                }
+                let (tier, l_key) = if d.important {
+                    (3u8, max_layer_rank - l_rank)
+                } else {
+                    (1u8, l_rank)
+                };
+                pre_decls.push(PreCssDecl {
+                    prop: dest, norm, tier, l_key, idx,
+                    needs_parent_geom: needs_pg, is_custom, is_var,
+                });
             }
-            let (tier, l_key) = if d.important {
-                (3u8, max_layer_rank - l_rank)
-            } else {
-                (1u8, l_rank)
-            };
-            pre_decls.push(PreCssDecl {
-                prop: dest, norm, tier, l_key, idx,
-                needs_parent_geom: needs_pg, is_custom, is_var,
-            });
         }
         if pre_decls.is_empty() {
             continue;
@@ -13879,9 +14149,8 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                         }
                     }
                     for (dest, raw_v) in pending.iter().filter(|(dest, _)| dest == "font-size") {
-                        let mut budget = CSS_VAR_MAX_BYTES;
-                        let sub = css_substitute_vars(raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-                        node.attrs.insert(dest.clone(), css_std_value(dest, sub, parent_geom));
+                        let final_val = css_resolve_var_std(dest, raw_v, &|nm| lookup_my_custom(nm, &own_resolved), parent_geom);
+                        node.attrs.insert(dest.clone(), final_val);
                     }
 
                     let my_font = if let Some(raw) = node.attrs.get("font-size").map(String::as_str) {
@@ -13944,16 +14213,11 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                         css_write_prop_attr(&mut node, geom_tag, false, item.0.clone(), value);
                     }
                     for (dest, raw_v) in pending.iter().filter(|(dest, _)| dest != "font-size") {
-                        let mut budget = CSS_VAR_MAX_BYTES;
-                        let sub = css_substitute_vars(raw_v, &get_custom, 0, &mut budget);
-                        let (out_prop, final_val) = match sub.and_then(|sv| css_validate_std_prop(dest, &sv, parent_geom)) {
-                            Some((p, v)) => (p.to_string(), v),
-                            None => (dest.clone(), css_iacvt_value(dest)),
-                        };
-                        if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
-                            my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
+                        let final_val = css_resolve_var_std(dest, raw_v, &get_custom, parent_geom);
+                        if GEOMETRY_PROPERTIES.contains(&dest.as_str()) {
+                            my_geom.insert(dest.clone(), handed_down(dest, &final_val));
                         }
-                        css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
+                        css_write_prop_attr(&mut node, geom_tag, false, dest.clone(), final_val);
                     }
 
                     for p in ["display", "visibility", "mix-blend-mode"] {
@@ -14075,7 +14339,6 @@ fn try_svg_to_document_with_sheet(
     if !defer_flatten {
         flatten_deep_groups(&mut root);
     }
-    foreign::open_font(&mut root);
     let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
@@ -18299,6 +18562,16 @@ mod tests {
         assert_eq!(color_str(&Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 0.9999 }), "rgba(255,0,0,0.9999)");
     }
 
+    fn parse_xml_strict(input: &str) -> Option<XmlNode> {
+        // Row 873(3): `parse_xml` strips invalid XML 1.0 characters before
+        // parsing so old files still open; tests of the WRITER must refuse any
+        // invalid character anywhere in the saved text.
+        if !input.chars().all(|c| is_xml_char(c as u32)) {
+            return None;
+        }
+        parse_xml(input)
+    }
+
     #[test]
     fn characters_a_file_can_not_hold() {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/characters.json"));
@@ -18314,8 +18587,75 @@ mod tests {
             doc.layers[0].children_mut().unwrap()[0] = std::rc::Rc::new(Element::Text(text));
             let saved = document_to_svg(&doc);
             assert!(saved.contains(&format!(">{want}<")), "{name}:\n{saved}");
+            assert!(parse_xml_strict(&saved).is_some(), "{name}: saved SVG failed strict XML check:\n{saved}");
             assert!(try_svg_to_document(&saved).is_some(), "{name}: the saved drawing does not open");
         }
+        for case in data["attribute_cases"].as_array().expect("attribute_cases array") {
+            let name = case["name"].as_str().unwrap();
+            let saved = document_to_svg(&svg_to_document(case["svg"].as_str().unwrap()));
+            assert!(parse_xml_strict(&saved).is_some(), "{name}: saved SVG failed strict XML check:\n{saved}");
+            for req in case["require"].as_array().unwrap() {
+                let r = req.as_str().unwrap();
+                assert!(saved.contains(r), "{name}: missing {r:?} in:\n{saved}");
+            }
+            assert!(try_svg_to_document(&saved).is_some(), "{name}: the saved drawing does not open");
+        }
+    }
+
+    #[test]
+    fn row873_all_twelve_attributes_escape_quotes_amps_and_bad_chars() {
+        let poison = "a\"b&c\u{000b}d";
+        let escaped = "a&quot;b&amp;cd";
+        let mut doc = svg_to_document(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><text x="10" y="30">hi</text><text><textPath path="M10,60 L180,60">hi</textPath></text></svg>"#);
+        if let Element::Layer(l) = &mut doc.layers[0] {
+            l.color = Some(poison.to_string());
+        }
+        let kids = doc.layers[0].children_mut().unwrap();
+        let mut t = match kids[0].as_ref() { Element::Text(e) => e.clone(), _ => panic!("expected Text") };
+        t.font_weight = poison.to_string();
+        t.font_style = poison.to_string();
+        t.text_decoration = poison.to_string();
+        t.text_transform = poison.to_string();
+        t.font_variant = poison.to_string();
+        t.baseline_shift = poison.to_string();
+        t.line_height = poison.to_string();
+        t.letter_spacing = poison.to_string();
+        t.rotate = poison.to_string();
+        t.horizontal_scale = poison.to_string();
+        t.vertical_scale = poison.to_string();
+        let mut t_join = t.clone();
+        let mut s0 = crate::geometry::tspan::Tspan::default_tspan();
+        s0.id = 0; s0.content = "ab".to_string();
+        let mut s1 = crate::geometry::tspan::Tspan::default_tspan();
+        s1.id = 1; s1.content = "cd".to_string();
+        s1.text_decoration = Some(vec!["underline".to_string()]);
+        t_join.tspans = vec![s0, s1];
+        let mut tp = match kids[1].as_ref() { Element::TextPath(e) => e.clone(), _ => panic!("expected TextPath") };
+        tp.font_weight = poison.to_string();
+        tp.font_style = poison.to_string();
+        tp.text_decoration = poison.to_string();
+        tp.text_transform = poison.to_string();
+        tp.font_variant = poison.to_string();
+        tp.baseline_shift = poison.to_string();
+        tp.line_height = poison.to_string();
+        tp.letter_spacing = poison.to_string();
+        tp.rotate = poison.to_string();
+        tp.horizontal_scale = poison.to_string();
+        tp.vertical_scale = poison.to_string();
+        kids[0] = std::rc::Rc::new(Element::Text(t));
+        kids[1] = std::rc::Rc::new(Element::TextPath(tp));
+        kids.push(std::rc::Rc::new(Element::Text(t_join)));
+        let saved = document_to_svg(&doc);
+        assert!(parse_xml_strict(&saved).is_some(), "saved SVG failed strict XML check:\n{saved}");
+        assert!(try_svg_to_document(&saved).is_some(), "saved SVG failed to reopen:\n{saved}");
+        for attr in [
+            "jas:layer-color", "font-weight", "font-style", "text-decoration",
+            "text-transform", "font-variant", "baseline-shift", "line-height",
+            "letter-spacing", "rotate", "horizontal-scale", "vertical-scale",
+        ] {
+            assert!(saved.contains(&format!("{attr}=\"{escaped}\"")), "missing escaped {attr} in:\n{saved}");
+        }
+        assert!(saved.contains(&format!("<tspan text-decoration=\"{escaped}\">")), "missing escaped join_ranges tspan in:\n{saved}");
     }
 
     #[test]
@@ -20878,5 +21218,106 @@ mod clip_path_and_mask_save_tests {
         let svg_ns = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:b🎨="http://www.w3.org/2000/svg"><b🎨:rect width="10" height="10"/></svg>"#;
         let doc2 = try_svg_to_document(svg_ns).expect("emoji prefix on SVG element opens");
         assert_eq!(doc2.layers.iter().map(|l| l.children().map_or(0, |c| c.len())).sum::<usize>(), 1);
+    }
+
+    #[test]
+    fn svg_font_shorthand_cascade_and_attr_ignored() {
+        let text = |body: &str| {
+            let doc = svg_to_document(&format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160">{body}</svg>"#
+            ));
+            let Element::Text(t) = &*doc.layers[0].children().unwrap()[0] else {
+                panic!("expected Text for {body}");
+            };
+            t.clone()
+        };
+        let t1 = text(r#"<style>.t{font:18px serif}</style><text class="t" font-size="40" x="10" y="60">H</text>"#);
+        assert!((t1.font_size - 13.5).abs() < 1e-6 && t1.font_family == "serif", "got {:?}", (t1.font_size, &t1.font_family));
+        let t2 = text(r#"<style>.t{font-size:40px;font:18px serif}</style><text class="t" x="10" y="60">H</text>"#);
+        assert!((t2.font_size - 13.5).abs() < 1e-6);
+        let t3 = text(r#"<style>.t{font:18px serif;font-size:40px}</style><text class="t" x="10" y="60">H</text>"#);
+        assert!((t3.font_size - 30.0).abs() < 1e-6 && t3.font_family == "serif");
+        let t_attr = text(r#"<text font="18px serif" x="10" y="60">H</text>"#);
+        assert!((t_attr.font_size - 12.0).abs() < 1e-6);
+        let t_calc = text(r#"<text style="font:bold calc(10px + 14px) / 1.5 serif" x="10" y="60">H</text>"#);
+        assert!((t_calc.font_size - 18.0).abs() < 1e-6 && t_calc.font_weight == "bold" && t_calc.font_family == "serif" && t_calc.line_height == "27pt");
+        let t_var_ok = text(r#"<text style="font-size:40px;--f:italic 24px serif;font:var(--f)" x="10" y="60">H</text>"#); // css-shorthand-fixture
+        assert!((t_var_ok.font_size - 18.0).abs() < 1e-6 && t_var_ok.font_style == "italic" && t_var_ok.font_family == "serif");
+        let t_var_bad = text(r#"<text style="font-size:40px;--f:bogus;font:var(--f)" x="10" y="60">H</text>"#); // css-shorthand-fixture
+        assert!((t_var_bad.font_size - 12.0).abs() < 1e-6);
+        let t_rl = text(r#"<style>@layer a{text{font-size:36px;font-weight:bold}}@layer b{text{font:18px serif;font:revert-layer}}</style><text x="10" y="60">H</text>"#);
+        assert!((t_rl.font_size - 27.0).abs() < 1e-6 && t_rl.font_weight == "bold");
+        let t_rl_var = text(r#"<style>@layer a{text{font-size:36px}}@layer b{text{font:18px serif;font:var(--undef, revert-layer)}}</style><text x="10" y="60">H</text>"#); // css-shorthand-fixture
+        assert!((t_rl_var.font_size - 27.0).abs() < 1e-6);
+        let t_full = text(r#"<text style="font:normal small-caps condensed 300 20px/1.5 serif" x="10" y="60">H</text>"#);
+        assert!((t_full.font_size - 15.0).abs() < 1e-6 && t_full.font_variant == "small-caps" && t_full.font_weight == "300" && t_full.line_height == "22.5pt");
+        let t_obl = text(r#"<text style="font:oblique 15deg large/24px serif" x="10" y="60">H</text>"#);
+        assert!((t_obl.font_size - 13.5).abs() < 1e-6 && t_obl.font_style == "oblique 15deg" && t_obl.line_height == "18pt");
+        let t_obl2 = text(r#"<text line-height="2" style="font:oblique 18px/normal serif" x="10" y="60">H</text>"#);
+        assert!((t_obl2.font_size - 13.5).abs() < 1e-6 && t_obl2.font_style == "oblique" && t_obl2.line_height.is_empty());
+        let t_zero = text(r#"<text font-size="40" style="font:0/0 serif" x="10" y="60">H</text>"#);
+        assert!((t_zero.font_size - 0.0).abs() < 1e-6 && t_zero.font_family == "serif");
+        for bad in [
+            "20 serif", "20px/bogus serif", "italic oblique 20px serif", "bold 700 20px serif",
+            "small-caps small-caps 20px serif", "condensed expanded 20px serif",
+            "normal normal normal normal normal 20px serif", "bold", "18px",
+            "18px/ serif", "18px/-1 serif", "-10px serif", "calc(10 + 10) serif", "18px inherit",
+            "var(not-custom)",
+        ] {
+            let tb = text(&format!(r#"<text font-size="40" style="font:{bad}" x="10" y="60">H</text>"#));
+            assert!((tb.font_size - 30.0).abs() < 1e-6, "{bad}: got {}", tb.font_size);
+        }
+        let t_rst = text(r#"<text font-weight="bold" font-style="italic" font-variant="small-caps" style="font:20px serif" x="10" y="60">H</text>"#);
+        assert!((t_rst.font_size - 15.0).abs() < 1e-6 && t_rst.font_weight == "normal" && t_rst.font_style == "normal" && t_rst.font_variant.is_empty());
+
+        // Row 875 v2: calc() numeric line-height, bogus/-1 line-height, no-space quote/paren,
+        // generic+word family rejection, oblique 0 rejection, and tspan CSS-wide keyword cleanup.
+        let t_lh_sh = text(r#"<text style="font:18px/calc(1 + 1) serif" x="10" y="60">H</text>"#);
+        assert!((t_lh_sh.font_size - 13.5).abs() < 1e-6 && t_lh_sh.font_family == "serif" && t_lh_sh.line_height == "27pt");
+        let t_lh_ln = text(r#"<text style="font-size:18px;line-height:calc(1 + 1)" x="10" y="60">H</text>"#);
+        assert!((t_lh_ln.font_size - 13.5).abs() < 1e-6 && t_lh_ln.line_height == "27pt");
+        let t_lh_bad = text(r#"<text style="font-size:18px;line-height:2;line-height:bogus;line-height:-1;line-height:calc(1 + 1px)" x="10" y="60">H</text>"#);
+        assert_eq!(t_lh_bad.line_height, "27pt");
+        let t_lh_neg = text(r#"<text style="font-size:18px;line-height:calc(-1)" x="10" y="60">H</text>"#);
+        assert_eq!(t_lh_neg.line_height, "0pt");
+
+        let t_q1 = text(r#"<text style="font:18px'Courier New'" x="10" y="60">H</text>"#);
+        assert!((t_q1.font_size - 13.5).abs() < 1e-6 && t_q1.font_family == "'Courier New'");
+        let t_q2 = text(r#"<text style="font:18px/1.5'Courier New'" x="10" y="60">H</text>"#);
+        assert!((t_q2.font_size - 13.5).abs() < 1e-6 && t_q2.line_height == "20.25pt" && t_q2.font_family == "'Courier New'");
+        let t_q3 = text(r#"<text style="font:calc(18px)serif" x="10" y="60">H</text>"#);
+        assert!((t_q3.font_size - 13.5).abs() < 1e-6 && t_q3.font_family == "serif");
+
+        for bad_fam in ["serif serif", "serif sans", "math x", "system-ui x", "fantasy one", "-webkit-body x"] {
+            let tf_sh = text(&format!(r#"<text font-size="40" font-family="Georgia" style="font:18px {bad_fam}" x="10" y="60">H</text>"#));
+            assert!((tf_sh.font_size - 30.0).abs() < 1e-6 && tf_sh.font_family == "Georgia", "shorthand {bad_fam}");
+            let tf_ln = text(&format!(r#"<text style="font-family:Georgia;font-family:{bad_fam}" x="10" y="60">H</text>"#));
+            assert_eq!(tf_ln.font_family, "Georgia", "longhand {bad_fam}");
+        }
+        let tf_ok1 = text(r#"<text style="font:18px Arial serif" x="10" y="60">H</text>"#);
+        assert!((tf_ok1.font_size - 13.5).abs() < 1e-6 && tf_ok1.font_family == "Arial serif");
+        let tf_ok2 = text(r#"<text style="font:18px ui-serif x" x="10" y="60">H</text>"#);
+        assert!((tf_ok2.font_size - 13.5).abs() < 1e-6 && tf_ok2.font_family == "ui-serif x");
+
+        let t_ob0 = text(r#"<text font-size="40" style="font-style:italic;font-style:oblique 0;font:oblique 0 18px serif" x="10" y="60">H</text>"#);
+        assert!((t_ob0.font_size - 30.0).abs() < 1e-6 && t_ob0.font_style == "italic");
+        let t_ob0d = text(r#"<text style="font:oblique 0deg 18px serif" x="10" y="60">H</text>"#);
+        assert!((t_ob0d.font_size - 13.5).abs() < 1e-6 && t_ob0d.font_style == "normal");
+
+        let t_sp = text(concat!(
+            r#"<text font-family="Georgia" font-size="24" font-weight="bold" font-style="italic">"#,
+            r#"A<tspan style="font:inherit">B</tspan><tspan style="font:unset">C</tspan>"#,
+            r#"<tspan style="font:revert">D</tspan><tspan style="font:var(--missing)">E</tspan>"#, // css-shorthand-fixture
+            r#"<tspan style="font:initial">F</tspan></text>"#,
+        ));
+        for sp in &t_sp.tspans[1..5] {
+            assert!(sp.font_family.is_none() && sp.font_weight.is_none() && sp.font_style.is_none() && sp.font_variant.is_none());
+        }
+        let sp_init = &t_sp.tspans[5];
+        assert_eq!(sp_init.font_family.as_deref(), Some("sans-serif"));
+        assert!((sp_init.font_size.unwrap() - 12.0).abs() < 1e-6);
+        assert_eq!(sp_init.font_weight.as_deref(), Some("normal"));
+        assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
+        assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
     }
 }
