@@ -2596,12 +2596,13 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 63)
+    #expect(cases.count == 65)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
     let lines = try #require(notice["lines"] as? [String])
     // What the person is told, in the words of open_refused_notice.yaml.
-    let spec = try #require(try #require(WorkspaceData.load()).dialog("open_refused_notice"))
+    let ws = try #require(WorkspaceData.load())
+    let spec = try #require(ws.dialog("open_refused_notice"))
     #expect(spec["summary"] as? String == notice["summary"] as? String)
     let children = try #require((spec["content"] as? [String: Any])?["children"] as? [[String: Any]])
     let templates = children.filter { $0["type"] as? String == "text" }.compactMap { $0["content"] as? String }

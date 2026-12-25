@@ -258,7 +258,8 @@ def _escape_xml(s: str) -> str:
     """Escape XML special characters including double quotes, matching Rust
     ``escape_xml``. Used for every string emitted into XML by this serializer.
     A character no file can hold is left out: with it the saved drawing would
-    not open again."""
+    not open again. The readers leave one out too, for the drawings saved so
+    until 2026-12-24."""
     return _sax_escape(_NOT_XML.sub("", s), _QUOTE)
 
 
@@ -15957,7 +15958,7 @@ def try_svg_to_document(svg: str) -> Document | None:
     Mirrors Rust ``try_svg_to_document`` and Swift ``trySvgToDocument``.
     """
     try:
-        root = ET.fromstring(svg)
+        root = ET.fromstring(_NOT_XML.sub("", svg))
     except ET.ParseError:
         return None
     return _svg_root_to_document(root, svg)
@@ -15979,7 +15980,7 @@ def svg_to_document(svg: str) -> Document:
     """
     import logging
     try:
-        root = ET.fromstring(svg)
+        root = ET.fromstring(_NOT_XML.sub("", svg))
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(name="Layer", children=()),))

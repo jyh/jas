@@ -141,7 +141,7 @@ def test_broken_xml_corpus():
     with open(BROKEN_XML_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) == 63
+    assert len(cases) == 65
     notice = data["refused_notice"]
     for case in cases:
         name = case["name"]

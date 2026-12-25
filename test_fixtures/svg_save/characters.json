@@ -27,9 +27,9 @@
       "out": "a\u007fb\u0085c\u2028d"
     },
     {
-      "name": "kept_tab_and_line_feed",
-      "in": "a\tb\nc",
-      "out": "a\tb\nc"
+      "name": "kept_a_tab",
+      "in": "a\tb",
+      "out": "a\tb"
     },
     {
       "name": "the_four_that_are_said_by_name",

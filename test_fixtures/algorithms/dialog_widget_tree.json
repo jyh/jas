@@ -7718,6 +7718,102 @@
     ]
   },
   {
+    "name": "open_refused_notice",
+    "function": "widget_tree",
+    "args": {
+      "dialog": "open_refused_notice",
+      "ctx": {}
+    },
+    "expected": [
+      {
+        "path": [],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "gap",
+          "padding"
+        ]
+      },
+      {
+        "path": [
+          0
+        ],
+        "type": "text",
+        "id": "open_refused_notice_file",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          1
+        ],
+        "type": "text",
+        "id": "open_refused_notice_unchanged",
+        "kind": "text",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      },
+      {
+        "path": [
+          2
+        ],
+        "type": "container",
+        "id": "",
+        "kind": "container",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "alignment",
+          "gap"
+        ]
+      },
+      {
+        "path": [
+          2,
+          0
+        ],
+        "type": "spacer",
+        "id": "",
+        "kind": "spacer",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": [
+          "flex"
+        ]
+      },
+      {
+        "path": [
+          2,
+          1
+        ],
+        "type": "button",
+        "id": "open_refused_notice_ok_btn",
+        "kind": "button",
+        "col": 0,
+        "visible": true,
+        "dyn_visible": false,
+        "bind": [],
+        "style": []
+      }
+    ]
+  },
+  {
     "name": "open_unread_notice",
     "function": "widget_tree",
     "args": {

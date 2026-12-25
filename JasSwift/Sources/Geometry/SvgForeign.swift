@@ -54,11 +54,14 @@ let svgGapMark = "\u{FFFB}"
 /// memory. The parser is never shown a DOCTYPE, because it reads the files an
 /// external entity names. Mirrors Rust `parse_xml`.
 func svgForParser(_ svg: String) -> String? {
+    // A character no XML file can hold is left out: this app saved such files
+    // itself until 2026-12-24, and the drawing around it is whole.
+    let svg = svg.unicodeScalars.allSatisfy { isXmlChar($0.value) } ? svg
+        : String(String.UnicodeScalarView(svg.unicodeScalars.filter { isXmlChar($0.value) }))
     // Every line end is one line feed (XML 1.0 §2.11).
-    let svg = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    let one = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     var entities: [(String, String)] = []
-    guard let rest = afterProlog(svg, &entities),
-          svg[..<rest.startIndex].unicodeScalars.allSatisfy({ isXmlChar($0.value) }),
+    guard let rest = afterProlog(one, &entities),
           let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities),
           !holdsAStrayAmpersand(body) else { return nil }
     return markTextGaps(body)

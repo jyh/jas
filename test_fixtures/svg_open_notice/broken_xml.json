@@ -1,5 +1,5 @@
 {
-  "_doc": "Shared broken-XML corpus (row 825): ill-formed XML files must be refused by try_svg_to_document / trySvgToDocument (returning None / nil) and yield a single empty layer named \"Layer\" from svg_to_document / svgToDocument (never opening partial artwork or overwriting a duplicate attribute) across Rust, Swift, and Python. Positive controls pin valid XML shapes that must still open. File > Open asks open_svg_or_refuse / openSvgOrRefuse instead: a refused file opens no canvas at all, and `refused_notice` is what the person is told (workspace/dialogs/open_refused_notice.yaml), the same for every ill-formed case. The cases named stray_amp_in_* stop Foundation's own parser with a segmentation fault (macOS 27.3), so the Mac must refuse them before it.",
+  "_doc": "Shared broken-XML corpus (row 825): ill-formed XML files must be refused by try_svg_to_document / trySvgToDocument (returning None / nil) and yield a single empty layer named \"Layer\" from svg_to_document / svgToDocument (never opening partial artwork or overwriting a duplicate attribute) across Rust, Swift, and Python. Positive controls pin valid XML shapes that must still open. File > Open asks open_svg_or_refuse / openSvgOrRefuse instead: a refused file opens no canvas at all, and `refused_notice` is what the person is told (workspace/dialogs/open_refused_notice.yaml), the same for every ill-formed case. The cases named stray_amp_in_* stop Foundation's own parser with a segmentation fault (macOS 27.3), so the Mac must refuse them before it. One fault is mended and not refused (the cases opens_without_*): a raw character that no XML file can hold is left out before the file is read, because this app itself saved such files until 2026-12-24 (svg_save/characters.json).",
   "cases": [
     {
       "name": "duplicate_attr_on_child",
@@ -277,11 +277,6 @@
       "well_formed": false
     },
     {
-      "name": "control_char_in_prolog_comment",
-      "svg": "<!-- a\u000bb --><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
-      "well_formed": false
-    },
-    {
       "name": "valid_distinct_case_attrs",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"10\" X=\"20\" width=\"30\" height=\"30\"/></svg>",
       "well_formed": true,
@@ -320,6 +315,24 @@
     {
       "name": "valid_char_refs_in_default_namespace",
       "svg": "<svg xmlns=\"http:&#47;&#x2F;www.w3.org&#x2f;2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "opens_without_a_soft_return_in_a_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\">a\u000bb</text><rect width=\"9\" height=\"9\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 2
+    },
+    {
+      "name": "opens_without_a_control_char_in_an_attribute",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"a\u0001b\" width=\"9\" height=\"9\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "opens_without_a_noncharacter_in_a_prolog_comment",
+      "svg": "<!-- a\uffffb --><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"9\" height=\"9\"/></svg>",
       "well_formed": true,
       "expected_elements": 1
     }

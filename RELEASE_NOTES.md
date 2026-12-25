@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A file that is not whole is refused, and says so; no drawing saves what no file can hold (web, Mac and Windows)
+
+**Affects:** opening an SVG file that is not well-formed XML (cut short, a stray `&`, an attribute given twice), and any drawing whose text holds a control character, such as the soft return that a word processor puts on the clipboard.
+
+**Before:** the web and Windows opened a damaged file in part, up to the damage, with no word about the rest. The Mac opened an empty canvas under the file's own name, and File > Save would then write that empty drawing over the file. A stray `&` in `xmlns` or `xml:space` stopped the Mac app. And a text with a control character was saved as a file that is not well-formed: on the Mac the whole drawing opened empty the next time.
+
+**After:** a file that is not well-formed opens no canvas. On the web and the Mac a notice says which file, and that it was not changed; on Windows the open drawing stays, without a notice yet. Revert to such a file changes nothing. A character that no XML file can hold is left out when a drawing is saved, and when one is opened, so a drawing that was saved with one opens whole again, without it.
+
+**Where it is pinned:** `test_fixtures/svg_open_notice/broken_xml.json` (65 files, and the words of the notice) and `test_fixtures/svg_save/characters.json`, both read by the three ports; Revert by `no_saved_version_or_no_edit_reverts_to_nothing` (Rust) and `aSavedVersionThatDoesNotOpenRevertsToNothing` (Swift).
+
 ## 2026-12-24 — `currentColor` works inside CSS color functions (web, Mac and Windows)
 
 **Affects:** imported SVG drawings where `currentColor` appears inside `color-mix()`, relative colors (`rgb(from currentColor ...)`, `hsl(from ...)`, `color(from ...)`), or `light-dark()`, on fills, strokes, gradient stops, `url(...)` fallbacks, `<use>` targets, or `color` itself.

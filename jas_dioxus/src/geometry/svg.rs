@@ -2837,9 +2837,13 @@ fn is_valid_epilog(mut rest: &str) -> bool {
 /// trailing junk), plus comments, processing instructions and a DOCTYPE
 /// whose own entities are put in place of their names.
 fn parse_xml(input: &str) -> Option<XmlNode> {
-    if !input.chars().all(|c| is_xml_char(c as u32)) {
-        return None;
-    }
+    // A character no XML file can hold is left out: this app saved such files
+    // itself until 2026-12-24, and the drawing around it is whole.
+    let held: String;
+    let input = if input.chars().all(|c| is_xml_char(c as u32)) { input } else {
+        held = input.chars().filter(|&c| is_xml_char(c as u32)).collect();
+        &held
+    };
     // Every line end is one line feed (XML 1.0 §2.11).
     let one_line_end = input.contains('\r').then(|| input.replace("\r\n", "\n").replace('\r', "\n"));
     let mut entities: Vec<(String, String)> = Vec::new();
@@ -18537,7 +18541,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 63);
+        assert_eq!(cases.len(), 65);
         let notice = &data["refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
         // What the person is told, in the words of open_refused_notice.yaml.
