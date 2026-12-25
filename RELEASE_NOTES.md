@@ -40,7 +40,7 @@ here.*
 
 **Now:** the group stands for its members in every selection, and its duplicate is one group beside it. The group that was there stays as it was.
 
-**Pinned by** the six cases of `test_fixtures/operations/outermost_selection.json`. The rule is in `transcripts/LAYER_STRUCTURE.md`, section 16.4.
+**Pinned by** the seven cases of `test_fixtures/operations/outermost_selection.json`. The rule is in `transcripts/LAYER_STRUCTURE.md`, section 16.4.
 
 ## 2026-12-24 — An arrowhead leaves the other ends of a line their caps (web, Mac and Windows)
 

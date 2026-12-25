@@ -72,5 +72,15 @@
    {"op": "select_rect", "x": 50, "y": 26, "width": 2, "height": 2, "extend": true}
   ],
   "expected_json": "outermost_selection_nothing_expected.json"
+ },
+ {
+  "_doc": "Any ancestor covers, the parent or one further up: the outer layer stands for a member of its group.",
+  "name": "a_layer_stands_for_a_member_of_a_group_in_it",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_path", "path": [0]},
+   {"op": "add_to_selection", "path": [0, 1, 0]}
+  ],
+  "expected_json": "outermost_selection_the_layer_expected.json"
  }
 ]
