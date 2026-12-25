@@ -1043,6 +1043,17 @@ _COLOR_FN_SPACES = frozenset((
 ))
 
 
+def _handed_down(col: CssColor | None) -> CssColor | None:
+    """The value that ``color`` hands down: an ``hsl()`` or ``hwb()`` colour is plain sRGB
+    there, so a grey hands down no hue (CSS Color 4, 15.1). One with a part missing keeps
+    its own form (CSS Color 5), unless a part is negative, which that form cannot say."""
+    if col is None or col[0] not in ("hsl", "hwb"):
+        return col
+    if None in col and not any(v is not None and v < 0.0 for v in col[1:4]):
+        return col
+    return _convert_color(col, "srgb")
+
+
 def _parse_css_color4_raw(
     raw: str,
     *,
@@ -1064,7 +1075,7 @@ def _parse_css_color4_raw(
     if low == "transparent":
         return ("srgb", 0.0, 0.0, 0.0, 0.0) if allow_transparent else None
     if low == "currentcolor":
-        return current_color
+        return _handed_down(current_color)
     named = named_colors.get(low)
     if named is not None:
         return ("srgb", named[0] / 255.0, named[1] / 255.0, named[2] / 255.0, 1.0)
@@ -1516,16 +1527,11 @@ def color_uses_current_color(raw: str, depth: int = 0) -> bool:
 
 def format_css_color4(col: CssColor) -> str | None:
     """Format an uncut `CssColor` as a lossless CSS Color 4 string."""
+    col = _handed_down(col)
+    if col is None:
+        return None
     sp, c0, c1, c2, a = col
     if (
-        (sp == "hsl" and c1 is not None and c1 < 0.0)
-        or (sp == "hwb" and ((c1 is not None and c1 < 0.0) or (c2 is not None and c2 < 0.0)))
-    ):
-        conv = _convert_color(col, "srgb")
-        if conv is None:
-            return None
-        sp, c0, c1, c2, a = conv
-    elif (
         (sp in ("lab", "lch") and c0 is not None and (c0 < 0.0 or c0 > 100.0))
         or (sp in ("oklab", "oklch") and c0 is not None and (c0 < 0.0 or c0 > 1.0))
         or (sp in ("lch", "oklch") and c1 is not None and c1 < 0.0)

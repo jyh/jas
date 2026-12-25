@@ -947,6 +947,17 @@ private func c4BuildEnv(_ conv: C4CssColor, _ k0: String, _ k1: String, _ k2: St
     return (env, envNone)
 }
 
+/// The value that `color` hands down: an `hsl()` or `hwb()` colour is plain sRGB
+/// there, so a grey hands down no hue (CSS Color 4, 15.1). One with a part missing keeps
+/// its own form (CSS Color 5), unless a part is negative, which that form cannot say.
+private func c4HandedDown(_ col: C4CssColor) -> C4CssColor? {
+    let parts = [col.c0, col.c1, col.c2]
+    let missing = col.alpha == nil || parts.contains { $0 == nil }
+    let negative = parts.contains { ($0 ?? 0.0) < 0.0 }
+    guard col.space == "hsl" || col.space == "hwb", !missing || negative else { return col }
+    return c4ConvertColor(col, to: "srgb")
+}
+
 private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int, currentColor: C4CssColor? = nil) -> C4CssColor? {
     guard depth <= color4MaxDepth else { return nil }
     let s = trimSvgWs(raw)
@@ -957,7 +968,7 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
         C4CssColor(space: "srgb", c0: r, c1: g, c2: b, alpha: a)
     }
     if low == "transparent" { return allowTransparent ? srgbOf(0.0, 0.0, 0.0, 0.0) : nil }
-    if s.utf8.allSatisfy({ $0 < 128 }) && low == "currentcolor" { return currentColor }
+    if s.utf8.allSatisfy({ $0 < 128 }) && low == "currentcolor" { return currentColor.flatMap(c4HandedDown) }
     if let (r, g, b) = lookupSvgNamedColor(low) {
         return srgbOf(Double(r) / 255.0, Double(g) / 255.0, Double(b) / 255.0, 1.0)
     }
@@ -1329,16 +1340,11 @@ func colorUsesCurrentColor(_ raw: String, depth: Int = 0) -> Bool {
 }
 
 func formatCssColor4(_ colIn: C4CssColor) -> String? {
-    var col = colIn
-    let needsSrgb = (col.space == "hsl" && (col.c1.map { $0 < 0.0 } ?? false))
-        || (col.space == "hwb" && ((col.c1.map { $0 < 0.0 } ?? false) || (col.c2.map { $0 < 0.0 } ?? false)))
+    guard var col = c4HandedDown(colIn) else { return nil }
     let needsXyz = ((col.space == "lab" || col.space == "lch") && (col.c0.map { $0 < 0.0 || $0 > 100.0 } ?? false))
         || ((col.space == "oklab" || col.space == "oklch") && (col.c0.map { $0 < 0.0 || $0 > 1.0 } ?? false))
         || ((col.space == "lch" || col.space == "oklch") && (col.c1.map { $0 < 0.0 } ?? false))
-    if needsSrgb {
-        guard let conv = c4ConvertColor(col, to: "srgb") else { return nil }
-        col = conv
-    } else if needsXyz {
+    if needsXyz {
         guard let conv = c4ConvertColor(col, to: "xyz-d65") else { return nil }
         col = conv
     }

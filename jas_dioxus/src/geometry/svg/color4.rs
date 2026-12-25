@@ -1003,6 +1003,16 @@ fn build_env(
     (env, env_none)
 }
 
+/// The value that `color` hands down: an `hsl()` or `hwb()` colour is plain sRGB
+/// there, so a grey hands down no hue (CSS Color 4, 15.1). One with a part missing keeps
+/// its own form (CSS Color 5), unless a part is negative, which that form cannot say.
+fn handed_down(col: CssColor) -> Option<CssColor> {
+    let missing = col.alpha.is_none() || col.c.iter().any(Option::is_none);
+    let negative = col.c.iter().flatten().any(|v| *v < 0.0);
+    if !matches!(col.space, "hsl" | "hwb") || (missing && !negative) { return Some(col); }
+    convert_color(col, "srgb")
+}
+
 fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize, current_color: Option<CssColor>) -> Option<CssColor> {
     if depth > MAX_DEPTH { return None; }
     let s = trim_svg_ws(raw);
@@ -1015,7 +1025,7 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize, current_c
         alpha: Some(a),
     };
     if low == "transparent" { return allow_transparent.then_some(srgb_of(0.0, 0.0, 0.0, 0.0)); }
-    if low == "currentcolor" { return current_color; }
+    if low == "currentcolor" { return current_color.and_then(handed_down); }
     if let Some((r, g, b)) = lookup_named_color(&low) {
         return Some(srgb_of(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0, 1.0));
     }
@@ -1394,15 +1404,12 @@ fn color_uses_current_color_inner(raw: &str, depth: usize) -> bool {
     false
 }
 
-pub(super) fn format_css_color4(mut col: CssColor) -> Option<String> {
-    let needs_srgb = (col.space == "hsl" && col.c[1].is_some_and(|v| v < 0.0))
-        || (col.space == "hwb" && (col.c[1].is_some_and(|v| v < 0.0) || col.c[2].is_some_and(|v| v < 0.0)));
+pub(super) fn format_css_color4(col: CssColor) -> Option<String> {
+    let mut col = handed_down(col)?;
     let needs_xyz = (matches!(col.space, "lab" | "lch") && col.c[0].is_some_and(|v| !(0.0..=100.0).contains(&v)))
         || (matches!(col.space, "oklab" | "oklch") && col.c[0].is_some_and(|v| !(0.0..=1.0).contains(&v)))
         || (matches!(col.space, "lch" | "oklch") && col.c[1].is_some_and(|v| v < 0.0));
-    if needs_srgb {
-        col = convert_color(col, "srgb")?;
-    } else if needs_xyz {
+    if needs_xyz {
         col = convert_color(col, "xyz-d65")?;
     }
     let fmt = |v: Option<f64>| -> Option<String> {
