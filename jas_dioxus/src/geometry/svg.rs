@@ -2860,10 +2860,19 @@ fn is_xml_name_char(c: char) -> bool {
         || matches!(c as u32, 0xB7 | 0x0300..=0x036F | 0x203F..=0x2040)
 }
 
-/// Whether `s` is a valid non-empty XML 1.0 `Name`.
-fn is_valid_xml_name(s: &str) -> bool {
+/// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (`Name` with no `:`).
+fn is_valid_xml_ncname(s: &str) -> bool {
     let mut chars = s.chars();
-    chars.next().is_some_and(is_xml_name_start) && chars.all(is_xml_name_char)
+    chars.next().is_some_and(|c| c != ':' && is_xml_name_start(c))
+        && chars.all(|c| c != ':' && is_xml_name_char(c))
+}
+
+/// Whether `s` is a valid XML Namespaces 1.0 `QName` (`NCName` or `NCName ':' NCName`).
+fn is_valid_xml_qname(s: &str) -> bool {
+    match s.split_once(':') {
+        Some((prefix, local)) => is_valid_xml_ncname(prefix) && is_valid_xml_ncname(local),
+        None => is_valid_xml_ncname(s),
+    }
 }
 
 /// Whether what follows the root element is valid XML `Misc*` (whitespace,
@@ -2886,7 +2895,7 @@ fn is_valid_epilog(mut rest: &str) -> bool {
             let body = &after[..end];
             let target_end = body.find(XML_WS).unwrap_or(body.len());
             let target = &body[..target_end];
-            if !is_valid_xml_name(target) || target.eq_ignore_ascii_case("xml") {
+            if !is_valid_xml_ncname(target) || target.eq_ignore_ascii_case("xml") {
                 return false;
             }
             rest = &after[end + 2..];
@@ -2954,7 +2963,7 @@ fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Opt
             let body = &after[..end];
             let target_end = body.find(XML_WS).unwrap_or(body.len());
             let target = &body[..target_end];
-            if !is_valid_xml_name(target) {
+            if !is_valid_xml_ncname(target) {
                 return None;
             }
             if target.eq_ignore_ascii_case("xml") && (!at_start || target != "xml") {
@@ -3188,7 +3197,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
             let body = &after[..pos];
             let target_end = body.find(XML_WS).unwrap_or(body.len());
             let target = &body[..target_end];
-            if !is_valid_xml_name(target) || target.eq_ignore_ascii_case("xml") {
+            if !is_valid_xml_ncname(target) || target.eq_ignore_ascii_case("xml") {
                 return None;
             }
             rest = &after[pos + 2..];
@@ -3944,7 +3953,7 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
 fn parse_tag_name(input: &str) -> Option<(String, &str)> {
     let end = input.find(|c: char| XML_WS.contains(&c) || c == '/' || c == '>')?;
     let tag = &input[..end];
-    if !is_valid_xml_name(tag) {
+    if !is_valid_xml_qname(tag) {
         return None;
     }
     Some((tag.to_string(), &input[end..]))
@@ -3965,10 +3974,14 @@ fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, b
         if !had_ws {
             return None;
         }
-        // Parse attribute name (valid XML 1.0 Name)
+        // Parse attribute name (valid XML Namespaces 1.0 QName, plus the
+        // pre-2026-10-15 legacy `urn:jas:1:<NCName>` spelling this app wrote,
+        // matching Swift `normalizeLegacyJasAttributes`).
         let name_end = input.find(|c: char| !is_xml_name_char(c)).unwrap_or(input.len());
         let name = &input[..name_end];
-        if !is_valid_xml_name(name) {
+        if !is_valid_xml_qname(name)
+            && !name.strip_prefix("urn:jas:1:").is_some_and(is_valid_xml_ncname)
+        {
             return None;
         }
         input = input[name_end..].trim_start_matches(XML_WS);
@@ -19438,7 +19451,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 76);
+        assert_eq!(cases.len(), 91);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();

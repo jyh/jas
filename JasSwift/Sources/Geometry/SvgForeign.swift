@@ -195,9 +195,8 @@ func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, re
     }
     func isValidNcNameBytes(_ a: Int, _ b: Int) -> Bool {
         guard a < b else { return false }
-        for k in a..<b where bytes[k] == 0x3A { return false }
         let s = utf8Str(a, b)
-        return isValidXmlName(s[...])
+        return isValidXmlNcName(s[...])
     }
     func qnamePrefix(_ a: Int, _ b: Int) -> String? {
         var colon = -1
@@ -833,7 +832,7 @@ func beginsAnSvg(_ text: String) -> Bool {
     }) else { return false }
     let tag = rest[rest.utf8.index(after: rest.utf8.startIndex)..<end]
     let local = tag.utf8.split(separator: 0x3A, maxSplits: 1, omittingEmptySubsequences: false).last
-    return local?.elementsEqual("svg".utf8) == true && isValidXmlName(tag)
+    return local?.elementsEqual("svg".utf8) == true && isValidXmlQName(tag)
 }
 
 /// XML 1.0 §2.3 whitespace (`#x20 | #x9 | #xD | #xA`).
@@ -845,12 +844,12 @@ private func isXmlWsChar(_ c: Character) -> Bool {
     c.unicodeScalars.count == 1 && isXmlWsScalar(c.unicodeScalars.first!)
 }
 
-/// Whether `s` is a valid non-empty XML 1.0 `Name` (by Unicode scalar values).
-private func isValidXmlName(_ s: Substring) -> Bool {
+/// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (by Unicode scalar values).
+private func isValidXmlNcName(_ s: Substring) -> Bool {
     var it = s.unicodeScalars.makeIterator()
     guard let first = it.next() else { return false }
     func isStart(_ u: UInt32) -> Bool {
-        u == 0x3A || u == 0x5F
+        u == 0x5F
             || (0x41...0x5A).contains(u) || (0x61...0x7A).contains(u)
             || (0xC0...0xD6).contains(u) || (0xD8...0xF6).contains(u)
             || (0xF8...0x2FF).contains(u) || (0x370...0x37D).contains(u)
@@ -868,6 +867,15 @@ private func isValidXmlName(_ s: Substring) -> Bool {
         if !isChar(sc.value) { return false }
     }
     return true
+}
+
+/// Whether `s` is a valid XML Namespaces 1.0 `QName` (`NCName` or `NCName ':' NCName`).
+private func isValidXmlQName(_ s: Substring) -> Bool {
+    if let colon = s.utf8.firstIndex(of: 0x3A) {
+        let after = s.utf8.index(after: colon)
+        return isValidXmlNcName(s[..<colon]) && isValidXmlNcName(s[after...])
+    }
+    return isValidXmlNcName(s)
 }
 
 /// What follows the comments, instructions and DOCTYPE before a root.
@@ -897,7 +905,7 @@ private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) ->
             let body = after[..<end.lowerBound]
             let targetEnd = body.firstIndex(where: isXmlWsChar) ?? body.endIndex
             let target = body[..<targetEnd]
-            if !isValidXmlName(target) { return nil }
+            if !isValidXmlNcName(target) { return nil }
             let isXml = target.utf8.elementsEqual("xml".utf8)
             let isXmlCI = target.utf8.count == 3 && target.lowercased().utf8.elementsEqual("xml".utf8)
             if isXmlCI && (!atStart || !isXml) { return nil }
