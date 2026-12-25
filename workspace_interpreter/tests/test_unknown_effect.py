@@ -150,6 +150,31 @@ def test_every_shipped_verb_the_reference_does_not_run_is_declared_and_no_declar
     assert not stale, f"declared not-run, but the reference runs them now: drop the rows: {stale}"
 
 
+def test_every_schema_effect_key_is_used_by_the_shipped_workspace():
+    """Every effect key declared in `schema/action.schema.json` has a user in
+    the shipped workspace (`workspace/workspace.json`); an orphaned key with no
+    user fails by name (row 803)."""
+    props = _schema_one_key_verbs()
+    seen: set[str] = set()
+
+    def walk(x, in_list: bool) -> None:
+        if isinstance(x, dict):
+            if in_list and x and set(x).issubset(props | {"in"}):
+                for k in x:
+                    if k in props:
+                        seen.add(k)
+            for v in x.values():
+                walk(v, False)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, True)
+
+    walk(WORKSPACE, False)
+    unused = sorted(props - seen)
+    assert not unused, (
+        f"schema/action.schema.json declares effect keys no shipped workspace uses: {unused}")
+
+
 def test_reset_boolean_panel_forgets_the_last_operation():
     """Row 383: the Boolean panel's Reset Panel clears what Repeat replays
     (`state.last_boolean_op`), as Rust's engine does. Until row 383 the

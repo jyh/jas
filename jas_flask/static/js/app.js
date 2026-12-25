@@ -1053,30 +1053,6 @@
       return;
     }
 
-    // swap_panel_state: [key_a, key_b]  (active panel)
-    // swap_panel_state: { panel: <id>, keys: [a, b] }  (named panel)
-    // Used by the Stroke panel's swap_arrowheads button to exchange
-    // start/end shape and scale fields in one click.
-    if (effect.swap_panel_state) {
-      var sps = effect.swap_panel_state;
-      var swapKeyA, swapKeyB;
-      if (Array.isArray(sps) && sps.length === 2) {
-        swapKeyA = sps[0]; swapKeyB = sps[1];
-      } else if (sps && typeof sps === "object" && Array.isArray(sps.keys)
-                 && sps.keys.length === 2) {
-        // {panel, keys} form — Flask's panelState is the active
-        // panel's bucket; the panel field is informational only.
-        swapKeyA = sps.keys[0]; swapKeyB = sps.keys[1];
-      } else {
-        return;
-      }
-      var swapTmp = panelState[swapKeyA];
-      panelState[swapKeyA] = panelState[swapKeyB];
-      panelState[swapKeyB] = swapTmp;
-      updateBindings(null, null);
-      return;
-    }
-
     // increment: { key, by }
     if (effect.increment) {
       var incKey = effect.increment.key;
