@@ -949,13 +949,13 @@ def _self_test_hidden_lines(failures, tmp) -> None:
     enc_repo.mkdir()
     egit = lambda *a: _fixture_git(enc_repo, tmp / "no-hooks-hidden", *a)
     egit("init", "-q")
-    (enc_repo / "clean.txt").write_text("clean\n", encoding="utf-8")
+    (enc_repo / "clean.txt").write_bytes(b"clean\n")
     egit("add", "-A"); egit("commit", "-q", "--no-verify", "-m", "base"); ebase = egit("rev-parse", "HEAD")
     egit("-c", "i18n.commitEncoding=IBM037", "commit", "-q", "--allow-empty", "--no-verify", "-m", "enc")
     egit("config", "i18n.logOutputEncoding", "UTF-16")
     ehi = egit("rev-parse", "HEAD")
     ebase_tsv = tmp / "hidden-enc-base.tsv"
-    ebase_tsv.write_text("# empty\n", encoding="utf-8")
+    ebase_tsv.write_bytes(b"# empty\n")
     buf_r, buf_h = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(buf_r):
         rc_r = range_mode(f"{ebase}..{ehi}", cwd=str(enc_repo), baseline=str(ebase_tsv))
