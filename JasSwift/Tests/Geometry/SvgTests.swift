@@ -2651,7 +2651,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 91)
+    #expect(cases.count == 112)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
