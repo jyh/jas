@@ -66,6 +66,12 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\" data-jas-dash-align-anchors=\"true\"/></g></svg>",
       "expected_miter_limit": 10.0,
       "expected_written_attr": "stroke-miterlimit=\"10\""
+    },
+    {
+      "name": "undeclared_inkscape_layer_defaults_to_4",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Bg\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></g></svg>",
+      "expected_miter_limit": 4.0,
+      "expected_written_attr": "stroke-miterlimit=\"4\""
     }
   ]
 }
