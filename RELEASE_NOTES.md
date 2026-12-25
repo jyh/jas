@@ -38,9 +38,9 @@ here.*
 
 **Before:** all three SVG readers stripped the trailing space at the end of every line before a `<tspan x=...>`, shifting `middle`- and `end`-anchored lines slightly to the right compared with Chrome.
 
-**Now:** a line followed by another line keeps its folded trailing space when its LTR chunk anchor is `middle` or `end`, while `start`-anchored lines, `direction="rtl"` lines, and the last line of `<text>` still trim trailing spaces.
+**Now:** a line followed by another line keeps its folded trailing space when its LTR chunk anchor is `middle` or `end`, while `start`-anchored lines, `direction="rtl"` lines, and the last line of `<text>` still trim trailing spaces. A blank or an empty `<tspan>` with a place of its own no longer moves the lines beside it: the blank is not counted with the line before, and the empty one gives its place to nothing, so an empty line written as `<tspan x="0" dy="1.2em"></tspan>` steps down once, not twice.
 
-**Pinned by** `trailing_space_before_new_place_end_anchor` and `trailing_space_before_new_place_middle_anchor` in `test_fixtures/svg_css/spellings.json` (both 0 pixels apart from Chrome 159 across all 15 cells).
+**Pinned by** `trailing_space_before_new_place_end_anchor` and `trailing_space_before_new_place_middle_anchor` in `test_fixtures/svg_css/spellings.json` (both 0 pixels apart from Chrome 159 across all 15 cells), and `a_blank_or_an_empty_span_with_a_place_leaves_the_lines_beside_it` (its ten cells too).
 
 ## 2026-12-24 — A file that is not whole is refused, and says so; no drawing saves what no file can hold (web, Mac and Windows)
 
