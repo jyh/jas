@@ -360,15 +360,18 @@ enum CalcMode {
     case length
     case angle
     case number
+    case color
 }
 
 private struct CalcDim: Equatable {
     let len: Int
     let ang: Int
-    static let num = CalcDim(len: 0, ang: 0)
-    static let len = CalcDim(len: 1, ang: 0)
-    static let ang = CalcDim(len: 0, ang: 1)
-    var isCanonical: Bool { self == .num || self == .len || self == .ang }
+    let pct: Int
+    static let num = CalcDim(len: 0, ang: 0, pct: 0)
+    static let len = CalcDim(len: 1, ang: 0, pct: 0)
+    static let ang = CalcDim(len: 0, ang: 1, pct: 0)
+    static let pct = CalcDim(len: 0, ang: 0, pct: 1)
+    var isCanonical: Bool { self == .num || self == .len || self == .ang || self == .pct }
 }
 
 private enum CalcFn {
@@ -685,6 +688,7 @@ private struct CssCalcParser {
     let rootVh: Double
     let allowPct: Bool
     let pctAsNumber: Bool
+    let env: [String: Double]?
 
     @discardableResult
     mutating func skipWs() -> Bool {
@@ -736,6 +740,8 @@ private struct CssCalcParser {
             case .number where pctAsNumber:
                 let out = v / 100.0
                 return out.isFinite ? (out, .num) : nil
+            case .color where allowPct:
+                return v.isFinite ? (v, .pct) : nil
             default:
                 return nil
             }
@@ -992,10 +998,13 @@ private struct CssCalcParser {
             guard let res = parseExpr(depth + 1), closeParenOrEof() else { return nil }
             return res
         }
-        // CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN
+        // CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN (plus relative-color env)
         if let (kw, j) = calcReadIdent(b, pos, allowLeadingMinus: true) {
             if j < n && b[j] == 40 { return nil }
             pos = j
+            if let env = env, let ev = env[kw] {
+                return (ev, .num)
+            }
             switch kw {
             case "pi": return (Double.pi, .num)
             case "e": return (2.71828182845904523536, .num)
@@ -1053,12 +1062,12 @@ private struct CssCalcParser {
                 let val: Double
                 let dim: CalcDim
                 if op == 42 {
-                    dim = CalcDim(len: lhs.1.len + rhs.1.len, ang: lhs.1.ang + rhs.1.ang)
-                    if Swift.abs(dim.len) > 1000 || Swift.abs(dim.ang) > 1000 { return nil }
+                    dim = CalcDim(len: lhs.1.len + rhs.1.len, ang: lhs.1.ang + rhs.1.ang, pct: lhs.1.pct + rhs.1.pct)
+                    if Swift.abs(dim.len) > 1000 || Swift.abs(dim.ang) > 1000 || Swift.abs(dim.pct) > 1000 { return nil }
                     val = lhs.0 * rhs.0
                 } else {
-                    dim = CalcDim(len: lhs.1.len - rhs.1.len, ang: lhs.1.ang - rhs.1.ang)
-                    if Swift.abs(dim.len) > 1000 || Swift.abs(dim.ang) > 1000 { return nil }
+                    dim = CalcDim(len: lhs.1.len - rhs.1.len, ang: lhs.1.ang - rhs.1.ang, pct: lhs.1.pct - rhs.1.pct)
+                    if Swift.abs(dim.len) > 1000 || Swift.abs(dim.ang) > 1000 || Swift.abs(dim.pct) > 1000 { return nil }
                     val = lhs.0 / rhs.0
                 }
                 lhs = (val, dim)
@@ -1121,7 +1130,8 @@ func evalCssCalc(
         rootVw: rootVw,
         rootVh: rootVh,
         allowPct: allowPct,
-        pctAsNumber: pctAsNumber
+        pctAsNumber: pctAsNumber,
+        env: nil
     )
     guard let (val, dim) = parser.parseMathFn(0) else { return nil }
     parser.skipWs()
@@ -1131,6 +1141,7 @@ func evalCssCalc(
     case .length: dimOk = dim == .len || (dim == .num && allowUnitless)
     case .angle: dimOk = dim == .ang
     case .number: dimOk = dim == .num
+    case .color: dimOk = false
     }
     guard dimOk else { return nil }
     if val.isNaN { return 0.0 }
@@ -1143,6 +1154,50 @@ func evalCssCalc(
     }
     if val.isInfinite { return val > 0 ? calcMaxFinite : -calcMaxFinite }
     return val
+}
+
+/// Evaluate a CSS Values 4 math expression inside a CSS Color 4/5 channel, hue angle,
+/// or `color-mix()` percentage weight. Returns `(value, wasPercent)`.
+func evalCssCalcColor(
+    _ raw: String,
+    pctScale: Double?,
+    allowAngle: Bool,
+    env: [String: Double]?
+) -> (Double, Bool)? {
+    let s = trimSvgWs(raw)
+    let b = Array(s.utf8)
+    let (startPos, _) = calcSkipWsAndComments(b, 0)
+    guard matchCalcFnPrefix(b, startPos) != nil else { return nil }
+    var parser = CssCalcParser(
+        b: b,
+        pos: startPos,
+        mode: .color,
+        whole: 0.0,
+        font: 16.0,
+        rootFont: 16.0,
+        rootVw: 300.0,
+        rootVh: 150.0,
+        allowPct: pctScale != nil,
+        pctAsNumber: false,
+        env: env
+    )
+    guard let (rawVal, dim) = parser.parseMathFn(0) else { return nil }
+    parser.skipWs()
+    guard parser.pos == b.count else { return nil }
+    let dimOk = allowAngle ? (dim == .num || dim == .ang) : (dim == .num || dim == .pct)
+    guard dimOk else { return nil }
+    let isPct = dim == .pct
+    var val = rawVal
+    if isPct {
+        guard let ps = pctScale else { return nil }
+        val *= ps / 100.0
+    }
+    if val.isNaN { return (0.0, isPct) }
+    if val.isInfinite {
+        if allowAngle { return (0.0, isPct) }
+        return (val > 0.0 ? 1e9 : -1e9, isPct)
+    }
+    return (val, isPct)
 }
 
 func rootViewportSize(_ root: XMLElement, _ rootFont: Double) -> (Double, Double) {

@@ -652,211 +652,15 @@ private func c4HasTopComma(_ body: String) -> Bool {
     return false
 }
 
-private enum C4CalcFn { case calc, minFn, maxFn, clamp }
-private enum C4Dim { case num, pct, ang }
-
-private func c4MatchCalcPrefix(_ b: [UInt8], _ pos: Int) -> (C4CalcFn, Int)? {
-    let rem = b.count - pos
-    func eq(_ lit: StaticString) -> Bool {
-        let cnt = lit.utf8CodeUnitCount
-        guard rem >= cnt else { return false }
-        return lit.withUTF8Buffer { buf in
-            for i in 0..<cnt {
-                var c = b[pos + i]
-                if c >= 65 && c <= 90 { c += 32 }
-                if c != buf[i] { return false }
-            }
-            return true
-        }
-    }
-    if eq("-webkit-calc(") { return (.calc, 13) }
-    if eq("clamp(") { return (.clamp, 6) }
-    if eq("calc(") { return (.calc, 5) }
-    if eq("min(") { return (.minFn, 4) }
-    if eq("max(") { return (.maxFn, 4) }
-    return nil
-}
-
-/// `(value, was percent)`: a percentage is a kind of its own, never added to a number.
+/// Delegate color channel / hue / `color-mix()` math expressions to the shared
+/// CSS Values 4 evaluator in `SvgForeign.swift` (`evalCssCalcColor`).
 private func c4EvalColorCalc(
     _ raw: String,
     pctScale: Double?,
     allowAngle: Bool,
     env: [String: Double]?
 ) -> (Double, Bool)? {
-    let s = trimSvgWs(raw)
-    let b = Array(s.utf8)
-    guard c4MatchCalcPrefix(b, 0) != nil else { return nil }
-    let n = b.count
-    var pos = 0
-
-    func isAsciiAlpha(_ c: UInt8) -> Bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
-    func isAsciiAlnum(_ c: UInt8) -> Bool { isAsciiAlpha(c) || (c >= 48 && c <= 57) }
-    @discardableResult
-    func skipWs() -> Bool {
-        let st = pos
-        while pos < n && c4IsWs(b[pos]) { pos += 1 }
-        return pos > st
-    }
-    func closeParenOrEof() -> Bool {
-        skipWs()
-        if pos >= n { return true }
-        if b[pos] == 41 { pos += 1; return true }
-        return false
-    }
-    func parseMathFn(_ depth: Int) -> (Double, C4Dim)? {
-        guard depth <= 32, let (fk, plen) = c4MatchCalcPrefix(b, pos) else { return nil }
-        pos += plen
-        if fk == .calc {
-            guard let v = parseExpr(depth + 1), closeParenOrEof() else { return nil }
-            return v
-        }
-        var args: [(Double, C4Dim)] = []
-        while true {
-            guard let v = parseExpr(depth + 1) else { return nil }
-            args.append(v)
-            skipWs()
-            if pos < n && b[pos] == 44 { pos += 1; continue }
-            guard closeParenOrEof() else { return nil }
-            break
-        }
-        if fk == .clamp { guard args.count == 3 else { return nil } }
-        else { guard !args.isEmpty else { return nil } }
-        let d0 = args[0].1
-        if args.contains(where: { $0.1 != d0 }) { return nil }
-        if args.contains(where: { $0.0.isNaN }) { return (.nan, d0) }
-        switch fk {
-        case .minFn: return (args.map(\.0).min()!, d0)
-        case .maxFn: return (args.map(\.0).max()!, d0)
-        case .clamp: return (max(args[0].0, min(args[1].0, args[2].0)), d0)
-        case .calc: return nil
-        }
-    }
-    func parseFactor(_ depth: Int) -> (Double, C4Dim)? {
-        guard depth <= 32 else { return nil }
-        skipWs()
-        guard pos < n else { return nil }
-        if c4MatchCalcPrefix(b, pos) != nil { return parseMathFn(depth + 1) }
-        if b[pos] == 40 {
-            pos += 1
-            guard let v = parseExpr(depth + 1), closeParenOrEof() else { return nil }
-            return v
-        }
-        let i = pos
-        if isAsciiAlpha(b[i]) || (b[i] == 45 && i + 1 < n && isAsciiAlpha(b[i + 1])) {
-            var j = i + 1
-            while j < n && (isAsciiAlnum(b[j]) || b[j] == 45 || b[j] == 95) { j += 1 }
-            if j < n && b[j] == 40 { return nil }
-            let kw = cssAsciiLower(String(decoding: b[i..<j], as: UTF8.self))
-            pos = j
-            if let env = env, let ev = env[kw] { return (ev, .num) }
-            switch kw {
-            case "pi": return (.pi, .num)
-            case "e": return (M_E, .num)
-            case "infinity": return (.infinity, .num)
-            case "-infinity": return (-.infinity, .num)
-            case "nan": return (.nan, .num)
-            default: return nil
-            }
-        }
-        let numStart = i
-        var k = i
-        if k < n && (b[k] == 43 || b[k] == 45) { k += 1 }
-        let intStart = k
-        while k < n && b[k] >= 48 && b[k] <= 57 { k += 1 }
-        var hasD = k > intStart
-        if k < n && b[k] == 46 {
-            k += 1
-            let fStart = k
-            while k < n && b[k] >= 48 && b[k] <= 57 { k += 1 }
-            hasD = hasD || (k > fStart)
-        }
-        guard hasD else { return nil }
-        if k < n && (b[k] == 101 || b[k] == 69) {
-            var j = k + 1
-            if j < n && (b[j] == 43 || b[j] == 45) { j += 1 }
-            let eStart = j
-            while j < n && b[j] >= 48 && b[j] <= 57 { j += 1 }
-            if j > eStart { k = j }
-        }
-        guard let v = parseSvgNumberStrict(String(decoding: b[numStart..<k], as: UTF8.self)) else { return nil }
-        let uStart = k
-        if k < n && b[k] == 37 { k += 1 }
-        else { while k < n && isAsciiAlpha(b[k]) { k += 1 } }
-        let unit = cssAsciiLower(String(decoding: b[uStart..<k], as: UTF8.self))
-        pos = k
-        if unit.isEmpty { return (v, .num) }
-        if unit == "%" {
-            guard let ps = pctScale else { return nil }
-            return (v * (ps / 100.0), .pct)
-        }
-        if allowAngle {
-            switch unit {
-            case "deg": return (v, .ang)
-            case "rad": return (v * (180.0 / .pi), .ang)
-            case "grad": return (v * 0.9, .ang)
-            case "turn": return (v * 360.0, .ang)
-            default: return nil
-            }
-        }
-        return nil
-    }
-    func parseTerm(_ depth: Int) -> (Double, C4Dim)? {
-        guard var lhs = parseFactor(depth) else { return nil }
-        while true {
-            let saved = pos
-            skipWs()
-            if pos < n && (b[pos] == 42 || b[pos] == 47) {
-                let op = b[pos]
-                pos += 1
-                guard let rhs = parseFactor(depth) else { return nil }
-                if op == 42 {
-                    if lhs.1 == .num { lhs = (lhs.0 * rhs.0, rhs.1) }
-                    else if rhs.1 == .num { lhs = (lhs.0 * rhs.0, lhs.1) }
-                    else { return nil }
-                } else {
-                    let dim: C4Dim
-                    if rhs.1 == .num { dim = lhs.1 }
-                    else if lhs.1 == rhs.1 { dim = .num }
-                    else { return nil }
-                    lhs = (lhs.0 / rhs.0, dim)
-                }
-            } else {
-                pos = saved
-                break
-            }
-        }
-        return lhs
-    }
-    func parseExpr(_ depth: Int) -> (Double, C4Dim)? {
-        guard var lhs = parseTerm(depth) else { return nil }
-        while true {
-            let saved = pos
-            let wsB = skipWs()
-            if pos < n && (b[pos] == 43 || b[pos] == 45) {
-                if !wsB { return nil }
-                let op = b[pos]
-                pos += 1
-                if !skipWs() { return nil }
-                guard let rhs = parseTerm(depth), lhs.1 == rhs.1 else { return nil }
-                lhs = (op == 43 ? lhs.0 + rhs.0 : lhs.0 - rhs.0, lhs.1)
-            } else {
-                pos = saved
-                break
-            }
-        }
-        return lhs
-    }
-    guard let (val, dim) = parseMathFn(0) else { return nil }
-    skipWs()
-    guard pos == n else { return nil }
-    let isPct = dim == .pct
-    if val.isNaN { return (0.0, isPct) }
-    if val.isInfinite {
-        if allowAngle { return (0.0, isPct) }
-        return (val > 0.0 ? 1e9 : -1e9, isPct)
-    }
-    return (val, isPct)
+    evalCssCalcColor(raw, pctScale: pctScale, allowAngle: allowAngle, env: env)
 }
 
 private func c4ParseAngleTok(_ tok: String, allowNone: Bool, env: [String: Double]?, envNone: Set<String>?) -> Double?? {
@@ -866,7 +670,7 @@ private func c4ParseAngleTok(_ tok: String, allowNone: Bool, env: [String: Doubl
         if let en = envNone, en.contains(low) { return .some(nil) }
         return .some(v)
     }
-    if c4MatchCalcPrefix(Array(tok.utf8), 0) != nil {
+    if isCssCalc(tok) {
         return c4EvalColorCalc(tok, pctScale: nil, allowAngle: true, env: env).map { .some($0.0) }
     }
     for (suf, mult) in [("turn", 360.0), ("grad", 0.9), ("deg", 1.0)] {
@@ -887,7 +691,7 @@ private func c4ParseChannelTok(_ tok: String, pctScale: Double, allowNone: Bool,
         if let en = envNone, en.contains(low) { return (nil, false) }
         return (v, false)
     }
-    if c4MatchCalcPrefix(Array(tok.utf8), 0) != nil {
+    if isCssCalc(tok) {
         return c4EvalColorCalc(tok, pctScale: pctScale, allowAngle: false, env: env).map { ($0.0, $0.1) }
     }
     if tok.hasSuffix("%") {
@@ -1032,7 +836,7 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
         }
         func tryPct(_ t: String) -> Double? {
             let v: Double?
-            if c4MatchCalcPrefix(Array(t.utf8), 0) != nil {
+            if isCssCalc(t) {
                 // A sum is cut to 0 to 100 %, not refused.
                 guard let (c, isPct) = c4EvalColorCalc(t, pctScale: 100.0, allowAngle: false, env: nil), isPct else { return nil }
                 return c4CutPct(c)

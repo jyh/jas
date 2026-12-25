@@ -149,20 +149,23 @@ pub(super) enum CalcMode {
     Length,
     Angle,
     Number,
+    Color,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CalcDim {
     len: i32,
     ang: i32,
+    pct: i32,
 }
 
 impl CalcDim {
-    const NUM: Self = Self { len: 0, ang: 0 };
-    const LEN: Self = Self { len: 1, ang: 0 };
-    const ANG: Self = Self { len: 0, ang: 1 };
+    const NUM: Self = Self { len: 0, ang: 0, pct: 0 };
+    const LEN: Self = Self { len: 1, ang: 0, pct: 0 };
+    const ANG: Self = Self { len: 0, ang: 1, pct: 0 };
+    const PCT: Self = Self { len: 0, ang: 0, pct: 1 };
     fn is_canonical(self) -> bool {
-        self == Self::NUM || self == Self::LEN || self == Self::ANG
+        self == Self::NUM || self == Self::LEN || self == Self::ANG || self == Self::PCT
     }
 }
 
@@ -499,7 +502,7 @@ pub(super) fn is_css_calc(raw: &str) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn eval_css_calc(
+fn eval_css_calc_raw(
     raw: &str,
     mode: CalcMode,
     whole: f64,
@@ -507,10 +510,10 @@ pub(super) fn eval_css_calc(
     root_font: f64,
     root_vw: f64,
     root_vh: f64,
-    allow_unitless: bool,
     allow_pct: bool,
     pct_as_number: bool,
-) -> Option<f64> {
+    env: Option<&HashMap<&'static str, f64>>,
+) -> Option<(f64, CalcDim)> {
     let s = trim_svg_ws(raw);
     let (start_pos, _) = calc_skip_ws_and_comments(s.as_bytes(), 0);
     if match_calc_fn_prefix(s, start_pos).is_none() {
@@ -528,6 +531,7 @@ pub(super) fn eval_css_calc(
         root_vh: f64,
         allow_pct: bool,
         pct_as_number: bool,
+        env: Option<&'a HashMap<&'static str, f64>>,
     }
     impl<'a> Parser<'a> {
         fn skip_ws(&mut self) -> bool {
@@ -585,6 +589,9 @@ pub(super) fn eval_css_calc(
                     CalcMode::Number if self.pct_as_number => {
                         let out = v / 100.0;
                         out.is_finite().then_some((out, CalcDim::NUM))
+                    }
+                    CalcMode::Color if self.allow_pct => {
+                        v.is_finite().then_some((v, CalcDim::PCT))
                     }
                     _ => None,
                 };
@@ -996,12 +1003,17 @@ pub(super) fn eval_css_calc(
                 }
                 return Some(res);
             }
-            // CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN
+            // CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN (plus relative-color env)
             if let Some((kw, j)) = calc_read_ident(self.buf, self.pos, true) {
                 if self.b.get(j) == Some(&b'(') {
                     return None;
                 }
                 self.pos = j;
+                if let Some(env) = self.env
+                    && let Some(&ev) = env.get(kw.as_str())
+                {
+                    return Some((ev, CalcDim::NUM));
+                }
                 return match kw.as_str() {
                     "pi" => Some((std::f64::consts::PI, CalcDim::NUM)),
                     "e" => Some((std::f64::consts::E, CalcDim::NUM)),
@@ -1072,8 +1084,9 @@ pub(super) fn eval_css_calc(
                         let dim = CalcDim {
                             len: lhs.1.len.saturating_add(rhs.1.len),
                             ang: lhs.1.ang.saturating_add(rhs.1.ang),
+                            pct: lhs.1.pct.saturating_add(rhs.1.pct),
                         };
-                        if dim.len.abs() > 1000 || dim.ang.abs() > 1000 {
+                        if dim.len.abs() > 1000 || dim.ang.abs() > 1000 || dim.pct.abs() > 1000 {
                             return None;
                         }
                         (lhs.0 * rhs.0, dim)
@@ -1081,8 +1094,9 @@ pub(super) fn eval_css_calc(
                         let dim = CalcDim {
                             len: lhs.1.len.saturating_sub(rhs.1.len),
                             ang: lhs.1.ang.saturating_sub(rhs.1.ang),
+                            pct: lhs.1.pct.saturating_sub(rhs.1.pct),
                         };
-                        if dim.len.abs() > 1000 || dim.ang.abs() > 1000 {
+                        if dim.len.abs() > 1000 || dim.ang.abs() > 1000 || dim.pct.abs() > 1000 {
                             return None;
                         }
                         (lhs.0 / rhs.0, dim)
@@ -1134,16 +1148,46 @@ pub(super) fn eval_css_calc(
         root_vh,
         allow_pct,
         pct_as_number,
+        env,
     };
     let (val, dim) = p.parse_math_fn(0)?;
     p.skip_ws();
     if p.pos != p.b.len() {
         return None;
     }
+    Some((val, dim))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn eval_css_calc(
+    raw: &str,
+    mode: CalcMode,
+    whole: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+    allow_unitless: bool,
+    allow_pct: bool,
+    pct_as_number: bool,
+) -> Option<f64> {
+    let (val, dim) = eval_css_calc_raw(
+        raw,
+        mode,
+        whole,
+        font,
+        root_font,
+        root_vw,
+        root_vh,
+        allow_pct,
+        pct_as_number,
+        None,
+    )?;
     let dim_ok = match mode {
         CalcMode::Length => dim == CalcDim::LEN || (dim == CalcDim::NUM && allow_unitless),
         CalcMode::Angle => dim == CalcDim::ANG,
         CalcMode::Number => dim == CalcDim::NUM,
+        CalcMode::Color => false,
     };
     if !dim_ok {
         return None;
@@ -1164,6 +1208,57 @@ pub(super) fn eval_css_calc(
         val
     };
     Some(saturated)
+}
+
+/// Evaluate a CSS Values 4 math expression inside a CSS Color 4/5 channel, hue angle,
+/// or `color-mix()` percentage weight. Returns `(value, was_percent)`.
+pub(super) fn eval_css_calc_color(
+    raw: &str,
+    pct_scale: Option<f64>,
+    allow_angle: bool,
+    env: Option<&HashMap<&'static str, f64>>,
+) -> Option<(f64, bool)> {
+    let (mut val, dim) = eval_css_calc_raw(
+        raw,
+        CalcMode::Color,
+        0.0,
+        16.0,
+        16.0,
+        300.0,
+        150.0,
+        pct_scale.is_some(),
+        false,
+        env,
+    )?;
+    let dim_ok = if allow_angle {
+        dim == CalcDim::NUM || dim == CalcDim::ANG
+    } else {
+        dim == CalcDim::NUM || dim == CalcDim::PCT
+    };
+    if !dim_ok {
+        return None;
+    }
+    let is_pct = dim == CalcDim::PCT;
+    if is_pct {
+        let ps = pct_scale?;
+        val *= ps / 100.0;
+    }
+    if val.is_nan() {
+        return Some((0.0, is_pct));
+    }
+    if val.is_infinite() {
+        return Some((
+            if allow_angle {
+                0.0
+            } else if val.is_sign_positive() {
+                1e9
+            } else {
+                -1e9
+            },
+            is_pct,
+        ));
+    }
+    Some((val, is_pct))
 }
 
 pub(super) fn root_viewport_size(root_attrs: &HashMap<String, String>, root_font: f64) -> (f64, f64) {
