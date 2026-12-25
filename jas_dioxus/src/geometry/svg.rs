@@ -703,14 +703,19 @@ fn path_data(commands: &[PathCommand]) -> String {
 fn link_to(target: &str) -> String {
     let mut link = String::with_capacity(target.len() + 1);
     for (i, c) in target.char_indices() {
+        if c == '\r' {
+            link.push_str("%0D");
+            continue;
+        }
         link.push(c);
         let next = target.as_bytes().get(i + 1..i + 3);
         if c == '%' && next.is_some_and(|two| two.iter().all(u8::is_ascii_hexdigit)) {
             link.push_str("25");
         }
     }
-    // XML reads a tab or a line end in an id as a space.
-    if link.ends_with([' ', '\t', '\n', '\r']) {
+    // XML reads a tab or LF in an id as a space; CR is preserved as `&#13;` in
+    // `id="..."` and percent-encoded above as `%0D`.
+    if link.ends_with([' ', '\t', '\n']) {
         link.pop();
         link.push_str("%20");
     }
@@ -725,6 +730,8 @@ fn escape_xml(s: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            // XML 1.0 §2.11 normalizes raw CR / CRLF to LF on read.
+            '\r' => out.push_str("&#13;"),
             // A character no file can hold is left out: with it the saved
             // drawing would not open again.
             c if is_xml_char(c as u32) => out.push(c),
@@ -20610,8 +20617,13 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(link_fragment_id("#%FF").as_deref(), Some("\u{00ff}"));
         assert_eq!(link_fragment_id("#%C3%20").as_deref(), Some("\u{00c3} "));
         assert_eq!(link_fragment_id("#%EF%BB%BFa").as_deref(), Some("\u{feff}a"));
-        // An id that ends in a tab is read back from its own attribute with a space there.
+        // An id that ends in a tab is read back from its own attribute with a space there;
+        // a carriage return is escaped as `&#13;` in `id="..."` so `link_to` percent-encodes it as `%0D`.
         assert_eq!((link_to("a\t"), link_to("a\tb")), ("#a%20".to_string(), "#a\tb".to_string()));
+        assert_eq!((link_to("a\r"), link_to("a\rb"), link_to("a%0Db")), ("#a%0D".to_string(), "#a%0Db".to_string(), "#a%250Db".to_string()));
+        assert_eq!(link_fragment_id(&link_to("a\r")).as_deref(), Some("a\r"));
+        assert_eq!(link_fragment_id(&link_to("a\rb")).as_deref(), Some("a\rb"));
+        assert_eq!(link_fragment_id(&link_to("a%0Db")).as_deref(), Some("a%0Db"));
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##;
         assert!(svg_unread_parts(svg).contains(&"pattern"));
     }
@@ -21319,5 +21331,54 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(sp_init.font_weight.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
+    }
+
+    #[test]
+    fn kept_carriage_return_escaped_and_round_tripped() {
+        assert_eq!(escape_xml("a\r\nb"), "a&#13;\nb");
+        assert_eq!(escape_xml("a\rb"), "a&#13;b");
+        assert_eq!(escape_xml("&\r\""), "&amp;&#13;&quot;");
+
+        let content_of = |d: &Document| -> String {
+            match &**d.layers[0].children().unwrap().first().unwrap() {
+                Element::Text(t) => t.content(),
+                Element::TextPath(tp) => tp.content(),
+                other => panic!("expected Text/TextPath, got {other:?}"),
+            }
+        };
+
+        for (body, want) in [
+            (r#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b</text>"#, "a\r\nb"),
+            (r#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;b</text>"#, "a\rb"),
+            (r#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b&#10;c</text>"#, "a\r\nb\nc"),
+            (r#"<text font-family="sans-serif" font-size="16" xml:space="preserve"><textPath path="M10,50 L180,50">a&#13;&#10;b</textPath></text>"#, "a\r\nb"),
+            (r#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve"><tspan>a&#13;&#10;b</tspan><tspan fill="rgb(255,0,0)">c</tspan></text>"#, "a\r\nbc"),
+        ] {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">{body}</svg>"#);
+            let d1 = svg_to_document(&svg);
+            assert_eq!(content_of(&d1), want, "initial read for {body}");
+            let s1 = document_to_svg(&d1);
+            assert!(!s1.contains('\r'), "raw CR leaked in:\n{s1}");
+            assert!(s1.contains("&#13;"), "missing &#13; in:\n{s1}");
+            assert!(s1.chars().all(|c| is_xml_char(c as u32)) && parse_xml(&s1).is_some(), "strict XML check failed:\n{s1}");
+            let d2 = svg_to_document(&s1);
+            assert_eq!(content_of(&d2), want, "round-trip read for {body}");
+            assert_eq!(document_to_svg(&d2), s1, "save2 != save1 for {body}");
+        }
+
+        let attr_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 100 100"><g inkscape:groupmode="layer" inkscape:label="a&#13;b"><rect width="10" height="10"/></g></svg>"#;
+        let ad1 = svg_to_document(attr_svg);
+        let layer_name = |d: &Document| match &d.layers[0] {
+            Element::Layer(l) => l.name().to_string(),
+            other => panic!("expected Layer, got {other:?}"),
+        };
+        assert_eq!(layer_name(&ad1), "a\rb");
+        let as1 = document_to_svg(&ad1);
+        assert!(!as1.contains('\r'), "raw CR leaked in attr:\n{as1}");
+        assert!(as1.contains(r#"inkscape:label="a&#13;b""#), "missing escaped attr:\n{as1}");
+        assert!(as1.chars().all(|c| is_xml_char(c as u32)) && parse_xml(&as1).is_some(), "strict XML check failed:\n{as1}");
+        let ad2 = svg_to_document(&as1);
+        assert_eq!(layer_name(&ad2), "a\rb");
+        assert_eq!(document_to_svg(&ad2), as1);
     }
 }

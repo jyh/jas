@@ -270,11 +270,16 @@ func linkTo(_ target: String) -> String {
     }
     var link: [UInt8] = []
     for (i, b) in id.enumerated() {
+        if b == 0x0D {
+            link += Array("%0D".utf8)
+            continue
+        }
         link.append(b)
         if b == 0x25, isHex(i + 1), isHex(i + 2) { link += Array("25".utf8) }
     }
-    // XML reads a tab or a line end in an id as a space.
-    if let last = link.last, [0x20, 0x09, 0x0A, 0x0D].contains(last) {
+    // XML reads a tab or LF in an id as a space; CR is preserved as `&#13;` in
+    // `id="..."` and percent-encoded above as `%0D`.
+    if let last = link.last, [0x20, 0x09, 0x0A].contains(last) {
         link.removeLast()
         link += Array("%20".utf8)
     }
@@ -289,6 +294,8 @@ func escapeXml(_ s: String) -> String {
         case "<": out.append(contentsOf: "&lt;".unicodeScalars)
         case ">": out.append(contentsOf: "&gt;".unicodeScalars)
         case "\"": out.append(contentsOf: "&quot;".unicodeScalars)
+        // XML 1.0 §2.11 normalizes raw CR / CRLF to LF on read.
+        case "\r": out.append(contentsOf: "&#13;".unicodeScalars)
         // A character no file can hold is left out: with it the saved
         // drawing would not open again.
         default: if isXmlChar(c.value) { out.append(c) }

@@ -1966,13 +1966,14 @@ private func spelledMultiplier(_ v: Double) -> String {
         let svg = try #require(c["svg"] as? String)
         let saved1 = documentToSvg(svgToDocument(svg))
         let saved2 = documentToSvg(svgToDocument(saved1))
+        let saved1Bytes = Data(saved1.utf8)
         for bad in try #require(c["forbid"] as? [String]) {
-            #expect(!saved1.contains(bad), "\(name): forbidden \(bad) appeared in save1:\n\(saved1)")
+            #expect(saved1Bytes.range(of: Data(bad.utf8)) == nil, "\(name): forbidden \(bad) appeared in save1:\n\(saved1)")
         }
         for req in try #require(c["require"] as? [String]) {
-            #expect(saved1.contains(req), "\(name): missing \(req) in save1:\n\(saved1)")
+            #expect(saved1Bytes.range(of: Data(req.utf8)) != nil, "\(name): missing \(req) in save1:\n\(saved1)")
         }
-        #expect(saved1 == saved2, "\(name): save2 != save1")
+        #expect(saved1.utf8.elementsEqual(saved2.utf8), "\(name): save2 != save1")
     }
 }
 
@@ -3640,8 +3641,13 @@ private func visName(_ v: Visibility) -> String {
     #expect(linkFragmentId("#g%20") == "g ")
     #expect(linkFragmentId("#%FF") == "\u{00ff}")
     #expect(linkFragmentId("#%C3%20") == "\u{00c3} ")
-    // An id that ends in a tab is read back from its own attribute with a space there.
+    // An id that ends in a tab is read back from its own attribute with a space there;
+    // a carriage return is escaped as `&#13;` in `id="..."` so `linkTo` percent-encodes it as `%0D`.
     #expect(linkTo("a\t") == "#a%20" && linkTo("a\tb") == "#a\tb")
+    #expect(linkTo("a\r") == "#a%0D" && linkTo("a\rb") == "#a%0Db" && linkTo("a%0Db") == "#a%250Db")
+    #expect(linkFragmentId(linkTo("a\r")) == "a\r")
+    #expect(linkFragmentId(linkTo("a\rb")) == "a\rb")
+    #expect(linkFragmentId(linkTo("a%0Db")) == "a%0Db")
     #expect(linkFragmentId("#%EF%BB%BFa").map { Array($0.unicodeScalars) } == Array("\u{feff}a".unicodeScalars))
     let svg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><pattern id="p 1" width="4" height="4"/><g id="u 1"><rect width="10" height="10" fill="url(#p%201)"/></g></defs><use href="#u%201"/></svg>"##
     #expect(svgUnreadParts(svg).contains("pattern"))
@@ -4495,4 +4501,51 @@ private func visName(_ v: Visibility) -> String {
     #expect(spInit.fontFamily == "sans-serif")
     #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
     #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
+}
+
+@Test func keptCarriageReturnEscapedAndRoundTripped() throws {
+    #expect(escapeXml("a\r\nb").utf8.elementsEqual("a&#13;\nb".utf8))
+    #expect(escapeXml("a\rb").utf8.elementsEqual("a&#13;b".utf8))
+    #expect(escapeXml("&\r\"").utf8.elementsEqual("&amp;&#13;&quot;".utf8))
+
+    func contentOf(_ d: Document) throws -> String {
+        switch try #require(d.layers.first?.children.first) {
+        case .text(let t): return t.content
+        case .textPath(let tp): return tp.content
+        default: throw NSError(domain: "SvgTests", code: 1)
+        }
+    }
+
+    let cases: [(String, String)] = [
+        (#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b</text>"#, "a\r\nb"),
+        (#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;b</text>"#, "a\rb"),
+        (#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b&#10;c</text>"#, "a\r\nb\nc"),
+        (#"<text font-family="sans-serif" font-size="16" xml:space="preserve"><textPath path="M10,50 L180,50">a&#13;&#10;b</textPath></text>"#, "a\r\nb"),
+        (#"<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve"><tspan>a&#13;&#10;b</tspan><tspan fill="rgb(255,0,0)">c</tspan></text>"#, "a\r\nbc"),
+    ]
+    for (body, want) in cases {
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">"# + body + "</svg>"
+        let d1 = svgToDocument(svg)
+        #expect(try contentOf(d1).utf8.elementsEqual(want.utf8), "initial read for \(body)")
+        let s1 = documentToSvg(d1)
+        let s1Bytes = Data(s1.utf8)
+        #expect(!s1.utf8.contains(0x0D), "raw CR leaked in:\n\(s1)")
+        #expect(s1Bytes.range(of: Data("&#13;".utf8)) != nil, "missing &#13; in:\n\(s1)")
+        #expect((try? XMLDocument(xmlString: s1, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil,
+                "strict XML check failed:\n\(s1)")
+        let d2 = svgToDocument(s1)
+        #expect(try contentOf(d2).utf8.elementsEqual(want.utf8), "round-trip read for \(body)")
+        #expect(documentToSvg(d2).utf8.elementsEqual(s1.utf8), "save2 != save1 for \(body)")
+    }
+
+    let attrSvg = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 100 100"><g inkscape:groupmode="layer" inkscape:label="a&#13;b"><rect width="10" height="10"/></g></svg>"#
+    let ad1 = svgToDocument(attrSvg)
+    #expect(try #require(ad1.layers[0].name).utf8.elementsEqual("a\rb".utf8))
+    let as1 = documentToSvg(ad1)
+    #expect(!as1.utf8.contains(0x0D), "raw CR leaked in attr:\n\(as1)")
+    #expect(Data(as1.utf8).range(of: Data(#"inkscape:label="a&#13;b""#.utf8)) != nil, "missing escaped attr:\n\(as1)")
+    #expect((try? XMLDocument(xmlString: as1, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil)
+    let ad2 = svgToDocument(as1)
+    #expect(try #require(ad2.layers[0].name).utf8.elementsEqual("a\rb".utf8))
+    #expect(documentToSvg(ad2).utf8.elementsEqual(as1.utf8))
 }
