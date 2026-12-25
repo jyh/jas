@@ -171,8 +171,15 @@ def test_a_refused_file_says_so():
     ws = load_workspace(os.path.join(REPO_ROOT, "workspace"))
     spec = ws["dialogs"]["open_refused_notice"]
     assert spec["summary"] == want["summary"]
-    _, params = svg_mod.open_svg_or_refuse("<svg", want["filename"])
-    dlg = _open_dialog_state(ws, "open_refused_notice", params)
-    ctx = {"state": {}, "dialog": dlg["state"], "param": dlg["params"]}
-    lines = [evaluate_text(c["content"], ctx) for c in spec["content"]["children"] if c.get("type") == "text"]
-    assert lines == want["lines"]
+
+    def said(filename):
+        _, params = svg_mod.open_svg_or_refuse("<svg", filename)
+        dlg = _open_dialog_state(ws, "open_refused_notice", params)
+        ctx = {"state": {}, "dialog": dlg["state"], "param": dlg["params"]}
+        return [evaluate_text(c["content"], ctx) for c in spec["content"]["children"] if c.get("type") == "text"]
+
+    assert said(want["filename"]) == want["lines"]
+    # A file's name is a value, never an expression: "not finished.svg" is not `true`.
+    assert len(want["names"]) == 8
+    for name in want["names"]:
+        assert said(name) == [line.replace(want["filename"], name) for line in want["lines"]], name

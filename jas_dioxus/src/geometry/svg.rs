@@ -18556,6 +18556,17 @@ mod damaged_path_data_tests {
                 .map(|c| crate::interpreter::expr::eval_text(c["content"].as_str().unwrap(), &ctx).into()).collect()
         };
         let mut failed = Vec::new();
+        // A file's name is a value, never an expression: "not finished.svg" is not `true`.
+        let names = notice["names"].as_array().unwrap();
+        assert_eq!(names.len(), 8);
+        for name in names.iter().map(|n| n.as_str().unwrap()) {
+            let want: Vec<_> = notice["lines"].as_array().unwrap().iter()
+                .map(|l| serde_json::Value::from(l.as_str().unwrap().replace(filename, name))).collect();
+            let got = said(&open_svg_or_refuse("<svg", name).unwrap_err());
+            if got != want {
+                failed.push(format!("the name {name:?}: said {got:?}"));
+            }
+        }
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let svg = c["svg"].as_str().unwrap();

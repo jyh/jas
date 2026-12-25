@@ -18,7 +18,7 @@ enum DialogWidgetActions {
     static func openToolOptions(_ dialogId: String, model m: Model?) -> YamlDialogState? {
         guard let ws = WorkspaceData.load() else { return nil }
         guard let m = m else {
-            return openYamlDialog(dialogId: dialogId, rawParams: [:], liveState: ws.stateDefaults())
+            return openYamlDialog(dialogId: dialogId, params: [:], liveState: ws.stateDefaults())
         }
         runEffects([["open_dialog": ["id": dialogId]]], ctx: [:], store: m.stateStore,
                    actions: ws.actions(), dialogs: ws.dialogs(),
@@ -51,6 +51,24 @@ enum DialogWidgetActions {
         guard var now = yamlDialogStateFromStore(store) else { return nil }
         if now.id == shown?.id { now.anchor = shown?.anchor }
         return now
+    }
+
+    /// A dialog that the app itself opens (a menu command, a notice of File >
+    /// Open), with its params' VALUES. No document need be open: the Mac starts
+    /// with none, and a file that is refused then must say so too.
+    static func openFromHost(_ dialogId: String, params: [String: Any], model m: Model?) -> YamlDialogState? {
+        openYamlDialogWithOuter(dialogId: dialogId, params: params, liveState: dialogStateScope(model: m),
+                                outerScope: ["active_document": buildActiveDocumentView(model: m)])
+    }
+
+    /// A dialog's button: its node-level `action`, then the dialog that is shown
+    /// after it. With no document open there is no store to act on, and the one
+    /// act left is to close the dialog.
+    static func press(_ actionName: String, params: [String: Any], _ shown: YamlDialogState?, model m: Model?) -> YamlDialogState? {
+        if actionName == "dismiss_dialog" { return dismiss(shown, model: m) }
+        guard let m else { return shown }
+        run(actionName, params: params, model: m)
+        return openNow(shown, model: m)
     }
 
     /// Close the topmost dialog, as Cancel does: a preview it drew is put back,

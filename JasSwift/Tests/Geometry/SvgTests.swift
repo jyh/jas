@@ -2545,7 +2545,7 @@ private func everyFieldTspan() -> Tspan {
         }
         let nonNilParams = try #require(params, "\(name): expected dialog params")
         let ds = try #require(
-            openYamlDialog(dialogId: "open_unread_notice", rawParams: nonNilParams, liveState: [:]),
+            openYamlDialog(dialogId: "open_unread_notice", params: nonNilParams, liveState: [:]),
             "\(name): dialog failed to open"
         )
         let ctx: [String: Any] = [
@@ -2607,8 +2607,15 @@ private func everyFieldTspan() -> Tspan {
     let children = try #require((spec["content"] as? [String: Any])?["children"] as? [[String: Any]])
     let templates = children.filter { $0["type"] as? String == "text" }.compactMap { $0["content"] as? String }
     func said(_ params: [String: Any]) -> [String] {
-        guard let ds = openYamlDialog(dialogId: "open_refused_notice", rawParams: params, liveState: [:]) else { return [] }
+        guard let ds = openYamlDialog(dialogId: "open_refused_notice", params: params, liveState: [:]) else { return [] }
         return templates.map { evaluateText($0, context: ["state": [:] as [String: Any], "dialog": ds.state, "param": ds.params]) }
+    }
+    // A file's name is a value, never an expression: "not finished.svg" is not `true`.
+    let names = try #require(notice["names"] as? [String])
+    #expect(names.count == 8)
+    for name in names {
+        guard case .refused(let params) = openSvgOrRefuse("<svg", filename: name) else { Issue.record("\(name): opened"); continue }
+        #expect(said(params) == lines.map { $0.replacingOccurrences(of: filename, with: name) }, "the name \(name)")
     }
     for c in cases {
         let name = try #require(c["name"] as? String)

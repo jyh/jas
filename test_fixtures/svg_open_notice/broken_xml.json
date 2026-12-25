@@ -343,6 +343,16 @@
     "lines": [
       "my drawing.svg is not a complete SVG drawing. It may be damaged or cut short.",
       "The file itself was not changed."
+    ],
+    "names": [
+      "not finished.svg",
+      "10 - 5",
+      "true",
+      "a == b.svg",
+      "state.fill_color",
+      "'quoted'.svg",
+      "{{param.filename}}.svg",
+      "Sketch (1).svg"
     ]
   }
 }
