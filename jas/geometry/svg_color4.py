@@ -21,6 +21,11 @@ CssColor = tuple[str, float | None, float | None, float | None, float | None]
 
 _MAX_DEPTH = 16
 _SVG_WS = frozenset((" ", "\t", "\n", "\r", "\f"))
+_ASCII_LOWER_TRANS = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _ascii_lower(s: str) -> str:
+    return s.translate(_ASCII_LOWER_TRANS)
 
 # CSS Color 4 light-scheme system color defaults (matches Chrome 159).
 SYSTEM_COLORS: dict[str, tuple[int, int, int]] = {
@@ -562,9 +567,9 @@ def _extract_fn_call(s: str) -> tuple[str, str] | None:
     if close_idx >= 0:
         if close_idx != n - 1:
             return None
-        return (name.lower(), s[open_idx + 1:close_idx])
+        return (_ascii_lower(name), s[open_idx + 1:close_idx])
     # CSS EOF-auto-close: balance unclosed `(` at end of string
-    return (name.lower(), s[open_idx + 1:])
+    return (_ascii_lower(name), s[open_idx + 1:])
 
 
 def _split_top_commas(body: str) -> list[str] | None:
@@ -683,16 +688,9 @@ def _has_top_comma(body: str) -> bool:
     return False
 
 
-_COLOR_CALC_PREFIXES = ("-webkit-calc(", "clamp(", "calc(", "min(", "max(")
-
-
-def _match_calc_prefix(buf: str, pos: int) -> str | None:
-    rem = len(buf) - pos
-    for pref in _COLOR_CALC_PREFIXES:
-        plen = len(pref)
-        if rem >= plen and buf[pos:pos + plen].lower() == pref:
-            return pref
-    return None
+def _is_color_calc(tok: str) -> bool:
+    from .svg import _is_css_calc
+    return _is_css_calc(tok)
 
 
 def _eval_color_calc(
@@ -703,240 +701,11 @@ def _eval_color_calc(
     allow_angle: bool = False,
     env: dict[str, float] | None = None,
 ) -> tuple[float, bool] | None:
-    """Evaluate CSS `calc()`/`min()`/`max()`/`clamp()` inside a color channel,
-    angle, or `color-mix()` percentage (with optional relative-color `env`).
-    Returns `(value, was_percent)`: a percentage is a kind of its own, never added to a number."""
-    buf = _trim_ws(raw)
-    if _match_calc_prefix(buf, 0) is None:
-        return None
-    n = len(buf)
-    pos = [0]
-    # dim: 0=number, 1=pct, 2=angle
-    DIM_NUM, DIM_PCT, DIM_ANG = 0, 1, 2
-
-    def skip_ws() -> bool:
-        s = pos[0]
-        while pos[0] < n and buf[pos[0]] in _SVG_WS:
-            pos[0] += 1
-        return pos[0] > s
-
-    def close_paren_or_eof() -> bool:
-        skip_ws()
-        if pos[0] >= n:
-            return True
-        if buf[pos[0]] == ")":
-            pos[0] += 1
-            return True
-        return False
-
-    def parse_math_fn(depth: int) -> tuple[float, int] | None:
-        if depth > 32:
-            return None
-        pref = _match_calc_prefix(buf, pos[0])
-        if pref is None:
-            return None
-        pos[0] += len(pref)
-        if pref in ("calc(", "-webkit-calc("):
-            val = parse_expr(depth + 1)
-            if val is None or not close_paren_or_eof():
-                return None
-            return val
-        args: list[tuple[float, int]] = []
-        while True:
-            v = parse_expr(depth + 1)
-            if v is None:
-                return None
-            args.append(v)
-            skip_ws()
-            if pos[0] < n and buf[pos[0]] == ",":
-                pos[0] += 1
-                continue
-            if not close_paren_or_eof():
-                return None
-            break
-        if pref == "clamp(":
-            if len(args) != 3:
-                return None
-        elif not args:
-            return None
-        d0 = args[0][1]
-        if any(a[1] != d0 for a in args):
-            return None
-        vals = [a[0] for a in args]
-        if any(math.isnan(v) for v in vals):
-            return (math.nan, d0)
-        if pref == "min(":
-            return (min(vals), d0)
-        if pref == "max(":
-            return (max(vals), d0)
-        return (max(vals[0], min(vals[1], vals[2])), d0)
-
-    def parse_factor(depth: int) -> tuple[float, int] | None:
-        if depth > 32:
-            return None
-        skip_ws()
-        if pos[0] >= n:
-            return None
-        if _match_calc_prefix(buf, pos[0]) is not None:
-            return parse_math_fn(depth + 1)
-        if buf[pos[0]] == "(":
-            pos[0] += 1
-            v = parse_expr(depth + 1)
-            if v is None or not close_paren_or_eof():
-                return None
-            return v
-        i = pos[0]
-        if (buf[i].isascii() and buf[i].isalpha()) or (
-            buf[i] == "-" and i + 1 < n and buf[i + 1].isascii() and buf[i + 1].isalpha()
-        ):
-            j = i + 1
-            while j < n and buf[j].isascii() and (buf[j].isalnum() or buf[j] in "-_"):
-                j += 1
-            if j < n and buf[j] == "(":
-                return None
-            kw = buf[i:j].lower()
-            pos[0] = j
-            if env is not None and kw in env:
-                return (env[kw], DIM_NUM)
-            if kw == "pi":
-                return (math.pi, DIM_NUM)
-            if kw == "e":
-                return (math.e, DIM_NUM)
-            if kw == "infinity":
-                return (math.inf, DIM_NUM)
-            if kw == "-infinity":
-                return (-math.inf, DIM_NUM)
-            if kw == "nan":
-                return (math.nan, DIM_NUM)
-            return None
-        num_start = i
-        if i < n and buf[i] in "+-":
-            i += 1
-        int_start = i
-        while i < n and "0" <= buf[i] <= "9":
-            i += 1
-        has_d = i > int_start
-        if i < n and buf[i] == ".":
-            i += 1
-            f_start = i
-            while i < n and "0" <= buf[i] <= "9":
-                i += 1
-            has_d = has_d or (i > f_start)
-        if not has_d:
-            return None
-        if i < n and buf[i] in "eE":
-            j = i + 1
-            if j < n and buf[j] in "+-":
-                j += 1
-            e_start = j
-            while j < n and "0" <= buf[j] <= "9":
-                j += 1
-            if j > e_start:
-                i = j
-        v = num_strict(buf[num_start:i])
-        if v is None:
-            return None
-        u_start = i
-        if i < n and buf[i] == "%":
-            i += 1
-        else:
-            while i < n and buf[i].isascii() and buf[i].isalpha():
-                i += 1
-        unit = buf[u_start:i].lower()
-        pos[0] = i
-        if not unit:
-            return (v, DIM_NUM)
-        if unit == "%":
-            if pct_scale is None:
-                return None
-            return (v * (pct_scale / 100.0), DIM_PCT)
-        if allow_angle:
-            if unit == "deg":
-                return (v, DIM_ANG)
-            if unit == "rad":
-                return (v * (180.0 / math.pi), DIM_ANG)
-            if unit == "grad":
-                return (v * 0.9, DIM_ANG)
-            if unit == "turn":
-                return (v * 360.0, DIM_ANG)
-        return None
-
-    def parse_term(depth: int) -> tuple[float, int] | None:
-        lhs = parse_factor(depth)
-        if lhs is None:
-            return None
-        while True:
-            saved = pos[0]
-            skip_ws()
-            if pos[0] < n and buf[pos[0]] in "*/":
-                op = buf[pos[0]]
-                pos[0] += 1
-                rhs = parse_factor(depth)
-                if rhs is None:
-                    return None
-                if op == "*":
-                    if lhs[1] == DIM_NUM:
-                        lhs = (lhs[0] * rhs[0], rhs[1])
-                    elif rhs[1] == DIM_NUM:
-                        lhs = (lhs[0] * rhs[0], lhs[1])
-                    else:
-                        return None
-                else:
-                    if rhs[1] == DIM_NUM:
-                        dim = lhs[1]
-                    elif lhs[1] == rhs[1]:
-                        dim = DIM_NUM
-                    else:
-                        return None
-                    if rhs[0] == 0.0:
-                        if lhs[0] == 0.0 or math.isnan(lhs[0]):
-                            val = math.nan
-                        else:
-                            val = math.copysign(math.inf, lhs[0]) * math.copysign(1.0, rhs[0])
-                    else:
-                        val = lhs[0] / rhs[0]
-                    lhs = (val, dim)
-            else:
-                pos[0] = saved
-                break
-        return lhs
-
-    def parse_expr(depth: int) -> tuple[float, int] | None:
-        lhs = parse_term(depth)
-        if lhs is None:
-            return None
-        while True:
-            saved = pos[0]
-            ws_b = skip_ws()
-            if pos[0] < n and buf[pos[0]] in "+-":
-                if not ws_b:
-                    return None
-                op = buf[pos[0]]
-                pos[0] += 1
-                if not skip_ws():
-                    return None
-                rhs = parse_term(depth)
-                if rhs is None or lhs[1] != rhs[1]:
-                    return None
-                lhs = ((lhs[0] + rhs[0]) if op == "+" else (lhs[0] - rhs[0]), lhs[1])
-            else:
-                pos[0] = saved
-                break
-        return lhs
-
-    res = parse_math_fn(0)
-    skip_ws()
-    if res is None or pos[0] != n:
-        return None
-    val, dim = res
-    is_pct = dim == DIM_PCT
-    if math.isnan(val):
-        return (0.0, is_pct)
-    if math.isinf(val):
-        if allow_angle:
-            return (0.0, is_pct)
-        return (1e9 if val > 0.0 else -1e9, is_pct)
-    return (val, is_pct)
+    """Delegate color channel / hue / `color-mix()` math expressions to the shared
+    CSS Values 4 evaluator in `svg.py` (`_eval_css_calc_color`)."""
+    del num_strict
+    from .svg import _eval_css_calc_color
+    return _eval_css_calc_color(raw, pct_scale=pct_scale, allow_angle=allow_angle, env=env)
 
 
 # ---------------------------------------------------------------------------
@@ -951,14 +720,14 @@ def _parse_angle_tok(
     env_none: set[str] | None = None,
 ) -> tuple[float | None, bool] | None:
     """Return `(value_or_None_for_missing, True)` on valid token, or `None` on syntax error."""
-    low = tok.lower()
+    low = _ascii_lower(tok)
     if low == "none":
         return (None, True) if allow_none else None
     if env is not None and low in env:
         if env_none is not None and low in env_none:
             return (None, True)
         return (env[low], True)
-    if _match_calc_prefix(tok, 0) is not None:
+    if _is_color_calc(tok):
         v = _eval_color_calc(tok, num_strict=num_strict, pct_scale=None, allow_angle=True, env=env)
         return None if v is None else (v[0], True)
     for suf, mult in (("turn", 360.0), ("grad", 0.9), ("deg", 1.0), ("rad", 180.0 / math.pi)):
@@ -978,14 +747,14 @@ def _parse_channel_tok(
     env_none: set[str] | None = None,
 ) -> tuple[float | None, bool] | None:
     """Return `(value_or_None_for_missing, was_percent)` or `None` on syntax error."""
-    low = tok.lower()
+    low = _ascii_lower(tok)
     if low == "none":
         return (None, False) if allow_none else None
     if env is not None and low in env:
         if env_none is not None and low in env_none:
             return (None, False)
         return (env[low], False)
-    if _match_calc_prefix(tok, 0) is not None:
+    if _is_color_calc(tok):
         return _eval_color_calc(tok, num_strict=num_strict, pct_scale=pct_scale, env=env)
     if tok.endswith("%"):
         v = num_strict(tok[:-1])
@@ -1069,7 +838,7 @@ def _parse_css_color4_raw(
     s = _trim_ws(raw)
     if not s:
         return None
-    low = s.lower()
+    low = _ascii_lower(s)
     if low == "none":
         return None
     if low == "transparent":
@@ -1128,16 +897,16 @@ def _parse_css_color4_raw(
         if parts is None or len(parts) != 3:
             return None
         hdr = _split_top_tokens(parts[0])
-        if hdr is None or len(hdr) not in (2, 4) or hdr[0].lower() != "in":
+        if hdr is None or len(hdr) not in (2, 4) or _ascii_lower(hdr[0]) != "in":
             return None
-        space = hdr[1].lower()
+        space = _ascii_lower(hdr[1])
         if space not in _ALL_MIX_SPACES:
             return None
         hue_method = "shorter"
         if len(hdr) == 4:
-            if space not in _POLAR_SPACES or hdr[3].lower() != "hue":
+            if space not in _POLAR_SPACES or _ascii_lower(hdr[3]) != "hue":
                 return None
-            hm = hdr[2].lower()
+            hm = _ascii_lower(hdr[2])
             if hm not in ("shorter", "longer", "increasing", "decreasing"):
                 return None
             hue_method = hm
@@ -1150,7 +919,7 @@ def _parse_css_color4_raw(
                 c = rec(toks[0])
                 return None if c is None else (c, None)
             def try_pct(t: str) -> float | None:
-                if _match_calc_prefix(t, 0) is not None:
+                if _is_color_calc(t):
                     c = _eval_color_calc(t, num_strict=num_strict, pct_scale=100.0)
                     return _cut_pct(c[0]) if c is not None and c[1] else None  # a sum is cut to 0 to 100 %, not refused
                 if t.endswith("%"):
@@ -1300,7 +1069,7 @@ def _parse_css_color4_raw(
     env_none: set[str] | None = None
     origin: CssColor | None = None
     idx = 0
-    if lhs[0].lower() == "from":
+    if _ascii_lower(lhs[0]) == "from":
         if len(lhs) < 5:
             return None
         origin = rec(lhs[1])
@@ -1327,7 +1096,7 @@ def _parse_css_color4_raw(
     if kind == "color":
         if len(lhs) - idx != 4:
             return None
-        space = lhs[idx].lower()
+        space = _ascii_lower(lhs[idx])
         if space not in _COLOR_FN_SPACES:
             return None
         if origin is not None:
@@ -1489,7 +1258,7 @@ def color_uses_current_color(raw: str, depth: int = 0) -> bool:
     s = _trim_ws(raw)
     if not s:
         return False
-    if s.isascii() and s.lower() == "currentcolor":
+    if s.isascii() and _ascii_lower(s) == "currentcolor":
         return True
     call = _extract_fn_call(s)
     if call is None:
@@ -1520,7 +1289,7 @@ def color_uses_current_color(raw: str, depth: int = 0) -> bool:
             sl = _split_top_slash(body)
             if sl is not None:
                 lhs = _split_top_tokens(sl[0])
-                if lhs is not None and len(lhs) >= 5 and lhs[0].lower() == "from":
+                if lhs is not None and len(lhs) >= 5 and _ascii_lower(lhs[0]) == "from":
                     return color_uses_current_color(lhs[1], depth + 1)
     return False
 

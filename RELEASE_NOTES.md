@@ -22,6 +22,76 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — CSS Values 4 math functions and `clamp(none, ...)` inside CSS color values (every app)
+
+**Affects:** imported SVG drawings whose color channels, hue angles, alpha values, relative-color channel expressions, or `color-mix()` percentage weights (in presentation attributes, inline `style`, or `<style>` rules) use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`) or `clamp()` with `none` bounds.
+
+**Before:** CSS Color 4/5 color parsing only accepted `calc()`, `-webkit-calc()`, `min()`, `max()`, and 3-expression `clamp()`, rejecting the other CSS Values 4 math functions and `clamp(none, ...)` so colors fell back to inherited or default paint.
+
+**Now:** Python (`svg_color4.py`), Rust (`color4.rs`), and Swift (`SvgColor4.swift`) delegate color math evaluation directly to the shared CSS Values 4 math evaluator (`_eval_css_calc_color` / `eval_css_calc_color` / `evalCssCalcColor`) with percentage-dimension tracking and relative-color channel environments, matching Chrome 159 across attributes and `style`.
+
+**Pinned by:** `r762_color_css_values4_math_functions` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-24 — A translucent colour on a part of a text is kept as that part's opacity (web, Mac and Windows)
+
+**Affects:** texts, and texts on a path, in which a part has a translucent fill or stroke of its own (for example `<tspan fill="rgba(9,9,9,.5)">`).
+
+**Before:** the text's own translucent colour was kept as a solid colour with an opacity, and a part's as a translucent colour, so the panels showed the same paint in two ways and a part that repeated the text's stroke was kept as a difference.
+
+**Now:** both are a solid colour with an opacity, and a part that repeats the text's paint is no difference. What is drawn does not change.
+
+**Pinned by** `r763_text_range_translucent_color_folds_alpha_into_opacity` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-24 — CSS Values 4 math functions, `clamp(none, ...)`, typed dimensional `calc()`, container/font-relative length units, comments/escapes, and depth 100 (every app)
+
+**Affects:** imported SVG drawings whose lengths, transforms, opacity, or stroke widths use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`), `clamp()` with `none` bounds, container-query or font-relative length units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`, `ic`, `ric`, `rch`, `rex`, `cap`, `rcap`, `lh`, `rlh`), intermediate dimensional products/quotients (`1px * 1px / 1px`, `1 / 1px * 1px`), CSS comments or backslash escapes inside math expressions, or nesting depths 33 through 100.
+
+**Before:** those math functions, `clamp(none, ...)`, units, dimensional products/quotients, comments/escapes, and depths 33..100 were rejected so fallback values stood instead.
+
+**Now:** Python, Rust, and Swift evaluate all 23 CSS Values 4 math functions, `clamp()` with `none` bounds, arbitrary intermediate `(length, angle)` integer powers, CSS comments and backslash escapes, container-query and font-relative length units (using metric-free fallbacks `0.5em`/`0.5rem` for `ex`/`rex`/`ch`/`rch`, `0.7em`/`0.7rem` for `cap`/`rcap`, `1.2em`/`1.2rem` for `lh`/`rlh`, and `1em`/`1rem` for `ic`/`ric`), and nesting depths up to 100 (matching Chrome 159's cutoff at 101).
+
+**Pinned by:** `r748_css_math_functions_lengths`, `r748_clamp_none_typed_dims_comments_escapes_and_depth`, and `r748_css_units_cq_and_font_relative` in `test_fixtures/svg_css/css_geometry.json`; `r748_transform_math_functions_and_typed_dims` in `test_fixtures/svg_css/css_transform.json`; and `r748_opacity_and_stroke_math_functions` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-24 — `transform-box: fill-box` and `stroke-box` follow live `<use>` copies (web, Mac and Windows)
+
+**Affects:** imported SVG drawings with `transform-box: fill-box` or `stroke-box` (or `content-box` / `border-box`) on a `<use>` that stays live, or on a `<g>` that holds one.
+
+**Before:** reference bounding-box computation did not traverse into live `<use>` targets, returning an empty `(0, 0, 0, 0)` box so scales, rotations, and percentage translations resolved against the page origin; `<use x="…" y="…">` also applied its placement before resolving the CSS transform.
+
+**Now:** reference bounding-box computation follows live `<use>` targets (including nested `<use>` chains and forward references) and settles `<use>` placement after CSS transform resolution, matching Chrome.
+
+**Pinned by** `live_use_fill_box_scale`, `live_use_stroke_box_and_xy`, `group_holding_live_use_fill_box_and_stroke_box`, `group_holding_live_use_with_own_fill_box_and_xy`, and `live_use_forward_ref_and_nested_use_fill_box` in `test_fixtures/svg_css/css_transform.json`.
+
+## 2026-12-24 — Backslash-newline CSS escapes and ASCII-only keyword lowering (web, Mac and Windows)
+
+**Affects:** imported SVG drawings whose stylesheets or inline styles contain a backslash immediately before a newline followed by `var()` or `url(...)` (for example `a\<newline>var(--c)` or `a\<newline>url(a b)`), or CSS/SVG keywords written with non-ASCII lookalike characters such as the Kelvin sign `U+212A` (for example `mix-blend-mode: darKen` or `display: blocK`).
+
+**Before:** the CSS custom-property scanner treated a backslash before a newline as part of the preceding identifier and swallowed a following `var()` or `url(...)`, and the Python reference and Mac app used Unicode lowercasing instead of ASCII-only lowercasing for CSS/SVG keywords, accepting `U+212A` as `k`.
+
+**Now:** a backslash before a newline terminates any preceding identifier instead of swallowing the following function token, and all three ports use ASCII-only lowercasing for CSS/SVG keywords and color functions, matching Chrome.
+
+**Pinned by** the `r816_*` cases in `test_fixtures/svg_css/css_cascade.json` (`test_svg_css_cascade_corpus`, `svg_css_cascade_corpus`, `svgCssCascadeCorpus`).
+
+## 2026-12-24 — `paint-order` renders strokes under fills on import (web, Mac and Windows)
+
+**Affects:** imported SVG drawings using the `paint-order` presentation attribute or CSS property (including inheritance from `<g>`/`<svg>`, `<use href="#..." paint-order="stroke"/>`, CSS custom properties `var()`, and `<text>`) where `stroke` precedes `fill` on an element that has both fill and stroke.
+
+**Before:** `paint-order` was ignored on import, so strokes always painted on top of fills and a `<use>` setting `paint-order="stroke"` stayed a live reference with fill-first painting.
+
+**Now:** `paint-order` is validated per SVG 2, inherited through containers and `<use>` (opening a live `<use>` only when the effective stroke-before-fill order changes on a filled-and-stroked target), and any element whose stroke precedes its fill is lowered on import into a stroke-only element beneath a fill-only element inside a group carrying its opacity, blend mode, transform, clip-path, and mask, matching Chrome 159.
+
+**Pinned by** `paint_order_on_use_opens`, `paint_order_fill_stays_live`, `paint_order_stroke_only_stays_live`, `paint_order_on_source_stays_live` in `test_fixtures/svg_symbols/live_uses.json`, and the `r812_paint_order_*` cases in `test_fixtures/svg_css/css_cascade.json`.
+
+## 2026-12-24 — CSS EOF backslash, unclosed `<style media>` queries, and comment/unread-parts parity (web, Mac and Windows)
+
+**Affects:** imported SVG drawings with a trailing backslash at EOF outside a CSS string (e.g. `var(--c, #0a0\`), an unclosed `(` in `<style media="...">`, a CSS comment before a combining mark on Mac, a `var()` expansion crossing the 65,536-byte limit with multibyte UTF-8 text, or unread-parts detection on unclosed `<style>` comments and deeply nested elements with cut-off inline `style` attributes.
+
+**Before:** a trailing backslash at EOF outside a string escaped the auto-closed delimiter instead of becoming U+FFFD; `<style media="(min-width: 1px">` dropped the whole stylesheet; Swift's comment pre-check skipped comments before combining marks; the reference counted code points instead of UTF-8 bytes for the 65,536-byte `var()` budget and re-scanned unclosed `<style>` comments for unread parts; and Rust/Swift kept unclosed inline `style` text during deep-group flattening.
+
+**Now:** all three readers replace a trailing backslash outside a string with U+FFFD before closing open delimiters, close open delimiters in `<style media="...">`, scan comments by UTF-8 bytes, count the 65,536-byte `var()` budget in UTF-8 bytes, and report identical unread parts.
+
+**Pinned by** `r799_eof_trailing_backslash_var_fallback_iacvt`, `r799_eof_trailing_backslash_defined_var_and_sheet`, `r799_style_media_unclosed_paren`, and `r799_comment_before_combining_mark` in `test_fixtures/svg_css/css_cascade.json`, `deep_groups_unclosed_inline_clip_path`, `unclosed_comment_in_style_no_filter`, and `unclosed_comment_after_comma_in_style_no_filter` in `test_fixtures/svg_open_notice/unread_parts.json`, and `css_var_budget_counts_utf8_bytes` in Python, Rust, and Swift.
+
 ## 2026-12-24 — CSS-wide keywords on `transform-origin`, `transform-box`, `rotate`, `scale`, and `translate` match Chrome (every app)
 
 **Affects:** opening SVG files that use `initial`, `unset`, `inherit`, or `revert` (directly or through `var()`, including invalid `var()` fallback to `unset`) on `transform-origin`, `transform-box`, `rotate`, `scale`, or `translate`.

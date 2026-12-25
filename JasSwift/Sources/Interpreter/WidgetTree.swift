@@ -43,7 +43,7 @@ public enum WidgetTree {
         "color_swatch", "color_gradient", "color_hue_bar", "color_bar",
         "radio_group", "radio", "gradient_tile", "gradient_slider",
         "separator", "spacer", "disclosure", "panel",
-        "fill_stroke_widget", "tree_view", "element_preview", "tabs",
+        "tree_view", "element_preview", "tabs",
         "icon_button_group", "reference_point_widget",
         "brush_preview",
         "placeholder",

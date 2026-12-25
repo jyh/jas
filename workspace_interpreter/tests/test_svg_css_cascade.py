@@ -18,7 +18,57 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 276)
+    _each_twin(FIXTURE_PATH, 297)
+
+
+def test_css_var_budget_counts_utf8_bytes():
+    """Row 799: the 65,536-byte var() expansion budget counts UTF-8 bytes
+    consistently across Python, Rust, and Swift (not Unicode code points)."""
+    # 15 two-byte chars + 2 commas = 17 code points, 32 UTF-8 bytes.
+    # Doubling 4^5 = 1024 -> --f is 17,408 code points / 32,768 UTF-8 bytes.
+    # --h (2x --f) = 34,816 code points / 65,536 bytes (fits -> IACVT black).
+    # --g (3x --f) = 52,224 code points (< 65,536!) / 98,304 bytes (> 65,536 -> fallback #0a0).
+    base = "," + ("\u00e9" * 15) + ","
+    decls = (
+        f"--a:{base};"
+        "--b:var(--a)var(--a)var(--a)var(--a);"
+        "--c:var(--b)var(--b)var(--b)var(--b);"
+        "--d:var(--c)var(--c)var(--c)var(--c);"
+        "--e:var(--d)var(--d)var(--d)var(--d);"
+        "--f:var(--e)var(--e)var(--e)var(--e);"
+        "--h:var(--f)var(--f);"
+        "--g:var(--f)var(--f)var(--f);"
+    )
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40">'
+        f'<rect x="4" y="4" width="16" height="16" fill="#c00" style="{decls}fill:var(--g,#0a0)"/>'
+        f'<rect x="28" y="4" width="16" height="16" fill="#c00" style="{decls}fill:var(--h,#0a0)"/>'
+        "</svg>"
+    )
+    twin = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40">'
+        '<rect x="4" y="4" width="16" height="16" fill="#0a0"/>'
+        '<rect x="28" y="4" width="16" height="16" fill="#000"/>'
+        "</svg>"
+    )
+    assert document_to_test_json(svg_to_document(svg)) == document_to_test_json(svg_to_document(twin))
+
+
+def test_r791_and_r816_pairs_fail_when_styles_dropped():
+    """Row 816: every r791_* and r816_* cascade pair must fail a reader that drops <style> and style=''."""
+    import re
+    with open(FIXTURE_PATH, encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    vacuous = []
+    for c in cases:
+        name = c["name"]
+        if not (name.startswith("r791_") or name.startswith("r816_")):
+            continue
+        bare = re.sub(r"<style\b[^>]*>.*?</style>|<style\b[^>]*/>", "", c["svg"], flags=re.S)
+        bare = re.sub(r'\sstyle\s*=\s*("[^"]*"|\'[^\']*\')', "", bare)
+        if document_to_test_json(svg_to_document(bare)) == document_to_test_json(svg_to_document(c["twin"])):
+            vacuous.append(name)
+    assert not vacuous, f"{len(vacuous)} pairs still pass with every style dropped: {vacuous}"
 
 
 def test_css_nesting_and_layers_cost_bounded():
@@ -123,7 +173,7 @@ def test_css_selector_combinator_cost_and_depth_bounded():
 
 
 def test_svg_css_geometry_corpus():
-    _each_twin(GEOMETRY_PATH, 137)
+    _each_twin(GEOMETRY_PATH, 140)
 
 
 def test_style_open_func_not_split_in_flatten_and_unread():
@@ -137,7 +187,42 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 453)
+    _each_twin(SPELLINGS_PATH, 456)
+
+
+def test_text_range_translucent_color_folds_alpha_into_opacity():
+    """Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity."""
+    from geometry.element import Text, TextPath
+    from geometry.svg import document_to_svg, svg_to_document
+
+    src = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100">'
+        '<text x="10" y="25" font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)">A'
+        '<tspan stroke-width="6" fill="rgba(9,9,9,.5)">B</tspan></text>'
+        '<text font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)">'
+        '<textPath path="M10 75 L150 75">C<tspan stroke-width="4" fill="rgba(9,9,9,.5)" stroke="rgba(200,0,0,.5)">D</tspan></textPath></text>'
+        '</svg>'
+    )
+    doc = svg_to_document(src)
+    text_el = next(el for el in doc.layers[0].children if isinstance(el, Text))
+    assert text_el.fill is not None and text_el.fill.color.alpha == 1.0 and abs(text_el.fill.opacity - 0.5) < 1e-9
+    assert text_el.stroke is not None and text_el.stroke.color.alpha == 1.0 and abs(text_el.stroke.opacity - 0.5) < 1e-9
+    ts = text_el.tspans[1]
+    assert ts.fill is not None and ts.fill != "none"
+    assert ts.fill.color.alpha == 1.0 and abs(ts.fill.opacity - 0.5) < 1e-9
+    assert ts.stroke is not None and ts.stroke != "none"
+    assert ts.stroke.color.alpha == 1.0 and abs(ts.stroke.opacity - 0.5) < 1e-9
+
+    tp_el = next(el for el in doc.layers[0].children if isinstance(el, TextPath))
+    tp_ts = tp_el.tspans[1]
+    assert tp_ts.fill is not None and tp_ts.fill != "none"
+    assert tp_ts.fill.color.alpha == 1.0 and abs(tp_ts.fill.opacity - 0.5) < 1e-9
+    assert tp_ts.stroke is not None and tp_ts.stroke != "none"
+    assert tp_ts.stroke.color.alpha == 1.0 and abs(tp_ts.stroke.opacity - 0.5) < 1e-9
+
+    saved1 = document_to_svg(doc)
+    saved2 = document_to_svg(svg_to_document(saved1))
+    assert saved1 == saved2
 
 
 def test_textpath_empty_path_stays_empty_and_empty_href_unread():
@@ -346,7 +431,7 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 
 def test_svg_css_transform_corpus():
-    _each_twin(TRANSFORM_PATH, 136)
+    _each_twin(TRANSFORM_PATH, 142)
 
 
 def _in_family(attribute):

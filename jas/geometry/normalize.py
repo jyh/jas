@@ -94,12 +94,23 @@ def _normalize_stroke(stroke: Stroke) -> Stroke:
                   arrow_align=stroke.arrow_align)
 
 
+def _normalize_tspan(ts):
+    kwargs = {}
+    if isinstance(ts.fill, Fill):
+        kwargs['fill'] = _normalize_fill(ts.fill)
+    if isinstance(ts.stroke, Stroke):
+        kwargs['stroke'] = _normalize_stroke(ts.stroke)
+    return replace(ts, **kwargs) if kwargs else ts
+
+
 def _normalize_element(elem):
     kwargs = {}
     if hasattr(elem, 'fill') and elem.fill is not None:
         kwargs['fill'] = _normalize_fill(elem.fill)
     if hasattr(elem, 'stroke') and elem.stroke is not None:
         kwargs['stroke'] = _normalize_stroke(elem.stroke)
+    if hasattr(elem, 'tspans') and elem.tspans:
+        kwargs['tspans'] = tuple(_normalize_tspan(ts) for ts in elem.tspans)
     if hasattr(elem, 'children'):
         kwargs['children'] = tuple(_normalize_element(c) for c in elem.children)
     return replace(elem, **kwargs) if kwargs else elem

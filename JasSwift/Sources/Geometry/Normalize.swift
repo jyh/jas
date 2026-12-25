@@ -64,7 +64,7 @@ private func normalizeFill(_ fill: Fill) -> Fill {
     Fill(color: fill.color.withAlpha(1.0), opacity: fill.opacity * fill.color.alpha)
 }
 
-private func normalizeStroke(_ stroke: Stroke) -> Stroke {
+func normalizeStroke(_ stroke: Stroke) -> Stroke {
     // Preserve every Stroke field — only the color alpha is folded
     // into opacity. Earlier versions of this function dropped
     // dashPattern / miterLimit / align / arrows / dashAlignAnchors,
@@ -80,6 +80,17 @@ private func normalizeStroke(_ stroke: Stroke) -> Stroke {
            endArrowScale: stroke.endArrowScale,
            arrowAlign: stroke.arrowAlign,
            opacity: stroke.opacity * stroke.color.alpha)
+}
+
+private func normalizeTspan(_ ts: Tspan) -> Tspan {
+    var out = ts
+    if case .paint(let f) = out.fill {
+        out.fill = .paint(normalizeFill(f))
+    }
+    if case .paint(let s) = out.stroke {
+        out.stroke = .paint(normalizeStroke(s))
+    }
+    return out
 }
 
 /// `elem` with its paint normalized and everything else as it was. Every arm
@@ -110,9 +121,11 @@ private func normalizeElement(_ elem: Element) -> Element {
         return .path(v)
     case .text(var v):
         (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
+        v.tspans = v.tspans.map(normalizeTspan)
         return .text(v)
     case .textPath(var v):
         (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
+        v.tspans = v.tspans.map(normalizeTspan)
         return .textPath(v)
     // Group and Layer carry no color of their own, so normalize touches
     // ONLY their children. Clone-then-mutate, not a rebuild: the memberwise

@@ -48,7 +48,7 @@ INTERACTIVE = frozenset({
     "radio_group", "number_input", "length_input", "text_input", "slider",
     "select", "icon_select", "combo_box", "color_swatch", "gradient_tile",
     "gradient_slider", "color_bar", "color_gradient", "color_hue_bar", "dropdown",
-    "reference_point_widget", "fill_stroke_widget",
+    "reference_point_widget",
 })
 CONTAINERS = frozenset({"container", "row", "col", "grid", "panel", "tabs",
                         "disclosure", "tree_view"})

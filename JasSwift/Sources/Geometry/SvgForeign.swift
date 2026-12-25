@@ -13,7 +13,7 @@ import Foundation
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
 private let paintNames = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
-                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset"]
+                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "paint-order"]
 /// The font and layout a text takes from above it. (A decoration is not
 /// inherited, it is drawn across everything inside: the same thing here.)
 private let fontNames = ["font-family", "font-size", "font-weight", "font-style", "font-variant", "text-transform",
@@ -360,12 +360,18 @@ enum CalcMode {
     case length
     case angle
     case number
+    case color
 }
 
-private enum CalcDim {
-    case num
-    case len
-    case ang
+private struct CalcDim: Equatable {
+    let len: Int
+    let ang: Int
+    let pct: Int
+    static let num = CalcDim(len: 0, ang: 0, pct: 0)
+    static let len = CalcDim(len: 1, ang: 0, pct: 0)
+    static let ang = CalcDim(len: 0, ang: 1, pct: 0)
+    static let pct = CalcDim(len: 0, ang: 0, pct: 1)
+    var isCanonical: Bool { self == .num || self == .len || self == .ang || self == .pct }
 }
 
 private enum CalcFn {
@@ -373,131 +379,421 @@ private enum CalcFn {
     case min
     case max
     case clamp
+    case abs
+    case sign
+    case round
+    case mod
+    case rem
+    case sin
+    case cos
+    case tan
+    case asin
+    case acos
+    case atan
+    case atan2
+    case pow
+    case sqrt
+    case hypot
+    case log
+    case exp
+}
+
+private enum CalcRoundStrategy {
+    case nearest
+    case up
+    case down
+    case toZero
 }
 
 /// Blink's saturated layout max (`kMaxLayoutUnit` = 2^25 - 4); exact in f32/f64 and pt (×0.75).
 private let calcMaxFinite: Double = 33_554_428.0
+private let calcMaxDepth: Int = 99
 
-private func matchCalcFnPrefix(_ b: [UInt8], _ pos: Int) -> (CalcFn, Int)? {
-    let rem = b.count - pos
-    func eqAscii(_ lit: StaticString) -> Bool {
-        let count = lit.utf8CodeUnitCount
-        guard rem >= count else { return false }
-        return lit.withUTF8Buffer { buf in
-            for i in 0..<count {
-                var c = b[pos + i]
-                if c >= 65 && c <= 90 { c += 32 }
-                if c != buf[i] { return false }
+private func calcIsWs(_ c: UInt8) -> Bool {
+    c == 32 || c == 9 || c == 10 || c == 13 || c == 12
+}
+
+/// Skip CSS whitespace and `/* ... */` comments. Returns `(newPos, hadRealWs)`
+/// (comments alone are NOT whitespace).
+private func calcSkipWsAndComments(_ b: [UInt8], _ startPos: Int) -> (Int, Bool) {
+    let n = b.count
+    var pos = startPos
+    var hadWs = false
+    while pos < n {
+        if calcIsWs(b[pos]) {
+            hadWs = true
+            pos += 1
+        } else if pos + 1 < n && b[pos] == 47 && b[pos + 1] == 42 {
+            pos += 2
+            while pos + 1 < n && !(b[pos] == 42 && b[pos + 1] == 47) {
+                pos += 1
             }
-            return true
+            pos = (pos + 1 < n) ? (pos + 2) : n
+        } else {
+            break
         }
     }
-    if eqAscii("-webkit-calc(") { return (.calc, 13) }
-    if eqAscii("clamp(") { return (.clamp, 6) }
-    if eqAscii("calc(") { return (.calc, 5) }
-    if eqAscii("min(") { return (.min, 4) }
-    if eqAscii("max(") { return (.max, 4) }
-    return nil
+    return (pos, hadWs)
+}
+
+private func calcIsValidEscapeAt(_ b: [UInt8], _ k: Int) -> Bool {
+    guard k < b.count && b[k] == 92 else { return false }
+    if k + 1 >= b.count { return true }
+    let nxt = b[k + 1]
+    return nxt != 10 && nxt != 13 && nxt != 12
+}
+
+private func calcIsAsciiAlpha(_ c: UInt8) -> Bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+}
+
+private func calcIsAsciiHex(_ c: UInt8) -> Bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+}
+
+private func calcHexVal(_ c: UInt8) -> UInt32 {
+    if c >= 48 && c <= 57 { return UInt32(c - 48) }
+    if c >= 65 && c <= 70 { return UInt32(c - 55) }
+    return UInt32(c - 87)
+}
+
+private func calcIsIdentStartPlain(_ c: UInt8) -> Bool {
+    calcIsAsciiAlpha(c) || c == 95 || c >= 0x80
+}
+
+private func calcIsIdentContPlain(_ c: UInt8) -> Bool {
+    calcIsAsciiAlpha(c) || (c >= 48 && c <= 57) || c == 95 || c == 45 || c >= 0x80
+}
+
+private func calcAppendScalarAsciiLower(_ scalar: UInt32, _ out: inout [UInt8]) {
+    if scalar >= 65 && scalar <= 90 {
+        out.append(UInt8(scalar + 32))
+    } else if scalar < 0x80 {
+        out.append(UInt8(scalar))
+    } else if let us = UnicodeScalar(scalar) {
+        out.append(contentsOf: String(us).utf8)
+    } else {
+        out.append(contentsOf: [0xEF, 0xBF, 0xBD])
+    }
+}
+
+/// Read a CSS identifier (with backslash escapes per CSS Syntax Level 3 §4.3.7)
+/// starting at `pos`. Returns `(asciiLowercasedIdent, endPos)` or `nil`.
+private func calcReadIdent(_ b: [UInt8], _ pos: Int, allowLeadingMinus: Bool) -> (String, Int)? {
+    let n = b.count
+    var i = pos
+    if i >= n { return nil }
+    var out: [UInt8] = []
+    if b[i] == 45 {
+        guard allowLeadingMinus && i + 1 < n else { return nil }
+        let nxt = b[i + 1]
+        if nxt == 45 {
+            out.append(45); out.append(45)
+            i += 2
+        } else if calcIsIdentStartPlain(nxt) || calcIsValidEscapeAt(b, i + 1) {
+            out.append(45)
+            i += 1
+        } else {
+            return nil
+        }
+    } else if !(calcIsIdentStartPlain(b[i]) || calcIsValidEscapeAt(b, i)) {
+        return nil
+    }
+    while i < n {
+        if calcIsIdentContPlain(b[i]) {
+            var c = b[i]
+            if c >= 65 && c <= 90 { c += 32 }
+            out.append(c)
+            i += 1
+        } else if calcIsValidEscapeAt(b, i) {
+            i += 1
+            if i >= n {
+                out.append(contentsOf: [0xEF, 0xBF, 0xBD])
+                break
+            }
+            if calcIsAsciiHex(b[i]) {
+                let hend = min(n, i + 6)
+                var cp: UInt32 = 0
+                while i < hend && calcIsAsciiHex(b[i]) {
+                    cp = (cp << 4) | calcHexVal(b[i])
+                    i += 1
+                }
+                if i < n {
+                    if b[i] == 13 && i + 1 < n && b[i + 1] == 10 {
+                        i += 2
+                    } else if calcIsWs(b[i]) {
+                        i += 1
+                    }
+                }
+                if cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+                    out.append(contentsOf: [0xEF, 0xBF, 0xBD])
+                } else {
+                    calcAppendScalarAsciiLower(cp, &out)
+                }
+            } else {
+                let c0 = b[i]
+                if c0 < 0x80 {
+                    out.append((c0 >= 65 && c0 <= 90) ? (c0 + 32) : c0)
+                    i += 1
+                } else {
+                    // Copy one UTF-8 multi-byte sequence verbatim
+                    let seqLen: Int
+                    if (c0 & 0xE0) == 0xC0 { seqLen = 2 }
+                    else if (c0 & 0xF0) == 0xE0 { seqLen = 3 }
+                    else if (c0 & 0xF8) == 0xF0 { seqLen = 4 }
+                    else { seqLen = 1 }
+                    let end = min(n, i + seqLen)
+                    out.append(contentsOf: b[i..<end])
+                    i = end
+                }
+            }
+        } else {
+            break
+        }
+    }
+    if out.isEmpty { return nil }
+    return (String(decoding: out, as: UTF8.self), i)
+}
+
+private func matchCalcFnPrefix(_ b: [UInt8], _ pos: Int) -> (CalcFn, Int)? {
+    guard let (name, end) = calcReadIdent(b, pos, allowLeadingMinus: true) else { return nil }
+    guard end < b.count && b[end] == 40 else { return nil }
+    let kind: CalcFn
+    switch name {
+    case "calc", "-webkit-calc": kind = .calc
+    case "min": kind = .min
+    case "max": kind = .max
+    case "clamp": kind = .clamp
+    case "abs": kind = .abs
+    case "sign": kind = .sign
+    case "round": kind = .round
+    case "mod": kind = .mod
+    case "rem": kind = .rem
+    case "sin": kind = .sin
+    case "cos": kind = .cos
+    case "tan": kind = .tan
+    case "asin": kind = .asin
+    case "acos": kind = .acos
+    case "atan": kind = .atan
+    case "atan2": kind = .atan2
+    case "pow": kind = .pow
+    case "sqrt": kind = .sqrt
+    case "hypot": kind = .hypot
+    case "log": kind = .log
+    case "exp": kind = .exp
+    default: return nil
+    }
+    return (kind, end + 1)
+}
+
+private func cssCalcRound(_ strategy: CalcRoundStrategy, _ a: Double, _ b: Double) -> Double {
+    if a.isNaN || b.isNaN { return .nan }
+    let step = abs(b)
+    if step == 0.0 { return .nan }
+    if a.isInfinite && step.isInfinite { return .nan }
+    if a.isInfinite { return a }
+    if step.isInfinite {
+        switch strategy {
+        case .nearest, .toZero:
+            return copysign(0.0, a)
+        case .up:
+            if a > 0.0 { return .infinity }
+            return a == 0.0 ? a : -0.0
+        case .down:
+            if a < 0.0 { return -.infinity }
+            return a == 0.0 ? a : 0.0
+        }
+    }
+    let q = a / step
+    if !q.isFinite { return a }
+    let lo = floor(q) * step
+    let hi = ceil(q) * step
+    let res: Double
+    switch strategy {
+    case .up: res = hi
+    case .down: res = lo
+    case .toZero: res = trunc(q) * step
+    case .nearest:
+        if lo == hi {
+            res = lo
+        } else {
+            res = (hi - a) <= (a - lo) ? hi : lo
+        }
+    }
+    return res == 0.0 ? copysign(0.0, a) : res
+}
+
+private func cssCalcMod(_ a: Double, _ b: Double) -> Double {
+    if a.isNaN || b.isNaN || a.isInfinite || b == 0.0 { return .nan }
+    if b.isInfinite {
+        if (a > 0.0 && b < 0.0) || (a < 0.0 && b > 0.0) { return .nan }
+        return a
+    }
+    let r = a - floor(a / b) * b
+    return r == 0.0 ? copysign(0.0, b) : r
+}
+
+private func cssCalcRem(_ a: Double, _ b: Double) -> Double {
+    if a.isNaN || b.isNaN || a.isInfinite || b == 0.0 { return .nan }
+    if b.isInfinite { return a }
+    return a.truncatingRemainder(dividingBy: b)
+}
+
+private func cssCalcTrig(_ kind: CalcFn, _ val: Double, _ isAngle: Bool) -> Double {
+    if val.isNaN || val.isInfinite { return .nan }
+    if isAngle {
+        if val == 0.0 { return kind == .cos ? 1.0 : val }
+        var d = val.truncatingRemainder(dividingBy: 360.0)
+        if d < 0.0 { d += 360.0 }
+        switch kind {
+        case .sin:
+            if d == 0.0 || d == 180.0 { return 0.0 }
+            if d == 90.0 { return 1.0 }
+            if d == 270.0 { return -1.0 }
+            return Foundation.sin(d * (Double.pi / 180.0))
+        case .cos:
+            if d == 0.0 { return 1.0 }
+            if d == 90.0 || d == 270.0 { return 0.0 }
+            if d == 180.0 { return -1.0 }
+            return Foundation.cos(d * (Double.pi / 180.0))
+        default:
+            if d == 0.0 || d == 180.0 { return 0.0 }
+            if d == 90.0 { return .infinity }
+            if d == 270.0 { return -.infinity }
+            return Foundation.tan(d * (Double.pi / 180.0))
+        }
+    }
+    switch kind {
+    case .sin: return Foundation.sin(val)
+    case .cos: return Foundation.cos(val)
+    default: return Foundation.tan(val)
+    }
 }
 
 func isCssCalc(_ raw: String) -> Bool {
     let s = trimSvgWs(raw)
-    return matchCalcFnPrefix(Array(s.utf8), 0) != nil
+    let b = Array(s.utf8)
+    let (pos, _) = calcSkipWsAndComments(b, 0)
+    return matchCalcFnPrefix(b, pos) != nil
 }
 
-func evalCssCalc(
-    _ raw: String,
-    mode: CalcMode,
-    whole: Double,
-    font: Double,
-    rootFont: Double,
-    rootVw: Double,
-    rootVh: Double,
-    allowUnitless: Bool,
-    allowPct: Bool,
-    pctAsNumber: Bool
-) -> Double? {
-    let s = trimSvgWs(raw)
-    let b = Array(s.utf8)
-    guard matchCalcFnPrefix(b, 0) != nil else { return nil }
-    let n = b.count
-    var pos = 0
+private struct CssCalcParser {
+    let b: [UInt8]
+    var pos: Int
+    let mode: CalcMode
+    let whole: Double
+    let font: Double
+    let rootFont: Double
+    let rootVw: Double
+    let rootVh: Double
+    let allowPct: Bool
+    let pctAsNumber: Bool
+    let env: [String: Double]?
 
-    func isWs(_ c: UInt8) -> Bool {
-        c == 32 || c == 9 || c == 10 || c == 13 || c == 12
-    }
     @discardableResult
-    func skipWs() -> Bool {
-        let start = pos
-        while pos < n && isWs(b[pos]) { pos += 1 }
-        return pos > start
+    mutating func skipWs() -> Bool {
+        let (newPos, hadWs) = calcSkipWsAndComments(b, pos)
+        pos = newPos
+        return hadWs
     }
-    func closeParenOrEof() -> Bool {
+
+    mutating func closeParenOrEof() -> Bool {
         skipWs()
-        if pos >= n { return true }
+        if pos >= b.count { return true }
         if b[pos] == 41 {
             pos += 1
             return true
         }
         return false
     }
+
+    mutating func tryConsumeNone(expectComma: Bool) -> Bool {
+        let saved = pos
+        skipWs()
+        if let (ident, end) = calcReadIdent(b, pos, allowLeadingMinus: false), ident == "none" {
+            let (after, _) = calcSkipWsAndComments(b, end)
+            if expectComma {
+                if after < b.count && b[after] == 44 {
+                    pos = after + 1
+                    return true
+                }
+            } else if after >= b.count {
+                pos = after
+                return true
+            } else if b[after] == 41 {
+                pos = after + 1
+                return true
+            }
+        }
+        pos = saved
+        return false
+    }
+
     func resolveUnit(_ v: Double, _ unit: String) -> (Double, CalcDim)? {
         if unit.isEmpty { return (v, .num) }
-        switch mode {
-        case .length:
-            if unit == "%" {
+        if unit == "%" {
+            switch mode {
+            case .length:
                 guard allowPct && whole.isFinite else { return nil }
                 let out = v * whole / 100.0
                 return out.isFinite ? (out, .len) : nil
-            }
-            let out: Double
-            switch unit.lowercased() {
-            case "px": out = v
-            case "in": out = v * 96.0
-            case "cm": out = v * (96.0 / 2.54)
-            case "mm": out = v * (96.0 / 25.4)
-            case "q": out = v * (96.0 / 101.6)
-            case "pt": out = v * (96.0 / 72.0)
-            case "pc": out = v * 16.0
-            case "em": out = v * font
-            case "rem": out = v * rootFont
-            case "ex", "ch": out = v * (font / 2.0)
-            case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi": out = v * rootVw / 100.0
-            case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb": out = v * rootVh / 100.0
-            case "vmin", "svmin", "lvmin", "dvmin": out = v * min(rootVw, rootVh) / 100.0
-            case "vmax", "svmax", "lvmax", "dvmax": out = v * max(rootVw, rootVh) / 100.0
-            default: return nil
-            }
-            return out.isFinite ? (out, .len) : nil
-        case .angle:
-            let out: Double
-            switch unit.lowercased() {
-            case "deg": out = v
-            case "grad": out = v * 0.9
-            case "rad": out = v * (180.0 / Double.pi)
-            case "turn": out = v * 360.0
-            default: return nil
-            }
-            return out.isFinite ? (out, .ang) : nil
-        case .number:
-            if unit == "%" && pctAsNumber {
+            case .number where pctAsNumber:
                 let out = v / 100.0
                 return out.isFinite ? (out, .num) : nil
+            case .color where allowPct:
+                return v.isFinite ? (v, .pct) : nil
+            default:
+                return nil
             }
-            return nil
         }
+        let out: Double
+        let dim: CalcDim
+        switch cssAsciiLower(unit) {
+        case "px": out = v; dim = .len
+        case "in": out = v * 96.0; dim = .len
+        case "cm": out = v * (96.0 / 2.54); dim = .len
+        case "mm": out = v * (96.0 / 25.4); dim = .len
+        case "q": out = v * (96.0 / 101.6); dim = .len
+        case "pt": out = v * (96.0 / 72.0); dim = .len
+        case "pc": out = v * 16.0; dim = .len
+        case "em", "ic": out = v * font; dim = .len
+        case "rem", "ric": out = v * rootFont; dim = .len
+        case "ex", "ch": out = v * (font * 0.5); dim = .len
+        case "rex", "rch": out = v * (rootFont * 0.5); dim = .len
+        case "cap": out = v * (font * 0.7); dim = .len
+        case "rcap": out = v * (rootFont * 0.7); dim = .len
+        case "lh": out = v * (font * 1.2); dim = .len
+        case "rlh": out = v * (rootFont * 1.2); dim = .len
+        case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi", "cqw", "cqi":
+            out = v * rootVw / 100.0; dim = .len
+        case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "cqh", "cqb":
+            out = v * rootVh / 100.0; dim = .len
+        case "vmin", "svmin", "lvmin", "dvmin", "cqmin":
+            guard rootVw.isFinite && rootVh.isFinite else { return nil }
+            out = v * min(rootVw, rootVh) / 100.0; dim = .len
+        case "vmax", "svmax", "lvmax", "dvmax", "cqmax":
+            guard rootVw.isFinite && rootVh.isFinite else { return nil }
+            out = v * max(rootVw, rootVh) / 100.0; dim = .len
+        case "deg": out = v; dim = .ang
+        case "grad": out = v * 0.9; dim = .ang
+        case "rad": out = v * (180.0 / Double.pi); dim = .ang
+        case "turn": out = v * 360.0; dim = .ang
+        default: return nil
+        }
+        return out.isFinite ? (out, dim) : nil
     }
-    /// The caller has counted this function: its inside is no level more.
-    func parseMathFn(_ depth: Int) -> (Double, CalcDim)? {
-        if depth > 32 { return nil }
-        guard let (kind, plen) = matchCalcFnPrefix(b, pos) else { return nil }
-        pos += plen
+
+    mutating func parseMathFn(_ depth: Int) -> (Double, CalcDim)? {
+        if depth > calcMaxDepth { return nil }
+        guard let (kind, afterLparen) = matchCalcFnPrefix(b, pos) else { return nil }
+        pos = afterLparen
+        let n = b.count
         switch kind {
         case .calc:
             guard let res = parseExpr(depth), closeParenOrEof() else { return nil }
             return res
         case .min, .max:
-            guard var (val, dim) = parseExpr(depth) else { return nil }
+            guard var (val, dim) = parseExpr(depth), dim.isCanonical else { return nil }
             while true {
                 skipWs()
                 if pos < n && b[pos] == 44 {
@@ -507,8 +803,8 @@ func evalCssCalc(
                         val = .nan
                     } else if kind == .min {
                         if v2 < val { val = v2 }
-                    } else {
-                        if v2 > val { val = v2 }
+                    } else if v2 > val {
+                        val = v2
                     }
                 } else {
                     break
@@ -517,35 +813,182 @@ func evalCssCalc(
             guard closeParenOrEof() else { return nil }
             return (val, dim)
         case .clamp:
-            guard let (lo, dim) = parseExpr(depth) else { return nil }
-            skipWs()
-            guard pos < n && b[pos] == 44 else { return nil }
-            pos += 1
-            guard let (mid, dMid) = parseExpr(depth), dMid == dim else { return nil }
-            skipWs()
-            guard pos < n && b[pos] == 44 else { return nil }
-            pos += 1
-            guard let (hi, dHi) = parseExpr(depth), dHi == dim else { return nil }
-            guard closeParenOrEof() else { return nil }
-            let val: Double
-            if lo.isNaN || mid.isNaN || hi.isNaN {
-                val = .nan
-            } else {
-                let clampedHi = mid < hi ? mid : hi
-                val = lo > clampedHi ? lo : clampedHi
+            var lo: (Double, CalcDim)? = nil
+            if !tryConsumeNone(expectComma: true) {
+                guard let loV = parseExpr(depth) else { return nil }
+                skipWs()
+                guard pos < n && b[pos] == 44 else { return nil }
+                pos += 1
+                lo = loV
             }
+            guard let (mid, dim) = parseExpr(depth), dim.isCanonical else { return nil }
+            if let loV = lo, loV.1 != dim { return nil }
+            skipWs()
+            guard pos < n && b[pos] == 44 else { return nil }
+            pos += 1
+            var hi: Double? = nil
+            if !tryConsumeNone(expectComma: false) {
+                guard let (hiV, dHi) = parseExpr(depth), dHi == dim, closeParenOrEof() else { return nil }
+                hi = hiV
+            }
+            if (lo?.0.isNaN ?? false) || mid.isNaN || (hi?.isNaN ?? false) {
+                return (.nan, dim)
+            }
+            var val = mid
+            if let h = hi, h < val { val = h }
+            if let l = lo?.0, l > val { val = l }
             return (val, dim)
+        case .abs:
+            guard let (v, dim) = parseExpr(depth), dim.isCanonical, closeParenOrEof() else { return nil }
+            return (Swift.abs(v), dim)
+        case .sign:
+            guard let (v, dim) = parseExpr(depth), dim.isCanonical, closeParenOrEof() else { return nil }
+            let out: Double
+            if v.isNaN { out = .nan }
+            else if v == 0.0 { out = v }
+            else { out = v > 0.0 ? 1.0 : -1.0 }
+            return (out, .num)
+        case .round:
+            var strategy: CalcRoundStrategy = .nearest
+            let saved = pos
+            skipWs()
+            if let (ident, end) = calcReadIdent(b, pos, allowLeadingMinus: false) {
+                let strat: CalcRoundStrategy?
+                switch ident {
+                case "nearest": strat = .nearest
+                case "up": strat = .up
+                case "down": strat = .down
+                case "to-zero": strat = .toZero
+                default: strat = nil
+                }
+                if let st = strat {
+                    let (after, _) = calcSkipWsAndComments(b, end)
+                    if after < n && b[after] == 44 {
+                        strategy = st
+                        pos = after + 1
+                    } else {
+                        pos = saved
+                    }
+                } else {
+                    pos = saved
+                }
+            } else {
+                pos = saved
+            }
+            guard let (a, dim) = parseExpr(depth), dim.isCanonical else { return nil }
+            skipWs()
+            let step: Double
+            if pos < n && b[pos] == 44 {
+                pos += 1
+                guard let (bv, dB) = parseExpr(depth), dB == dim else { return nil }
+                step = bv
+            } else if dim == .num {
+                step = 1.0
+            } else {
+                return nil
+            }
+            guard closeParenOrEof() else { return nil }
+            return (cssCalcRound(strategy, a, step), dim)
+        case .mod, .rem:
+            guard let (a, dim) = parseExpr(depth), dim.isCanonical else { return nil }
+            skipWs()
+            guard pos < n && b[pos] == 44 else { return nil }
+            pos += 1
+            guard let (bv, dB) = parseExpr(depth), dB == dim, closeParenOrEof() else { return nil }
+            let out = (kind == .mod) ? cssCalcMod(a, bv) : cssCalcRem(a, bv)
+            return (out, dim)
+        case .sin, .cos, .tan:
+            guard let (v, dim) = parseExpr(depth), (dim == .num || dim == .ang), closeParenOrEof() else { return nil }
+            return (cssCalcTrig(kind, v, dim == .ang), .num)
+        case .asin, .acos, .atan:
+            guard let (v, dim) = parseExpr(depth), dim == .num, closeParenOrEof() else { return nil }
+            let out: Double
+            if v.isNaN { out = .nan }
+            else if kind == .asin { out = Foundation.asin(v) * (180.0 / Double.pi) }
+            else if kind == .acos { out = Foundation.acos(v) * (180.0 / Double.pi) }
+            else { out = Foundation.atan(v) * (180.0 / Double.pi) }
+            return (out, .ang)
+        case .atan2:
+            guard let (y, dY) = parseExpr(depth) else { return nil }
+            skipWs()
+            guard pos < n && b[pos] == 44 else { return nil }
+            pos += 1
+            guard let (x, dX) = parseExpr(depth), dX == dY, closeParenOrEof() else { return nil }
+            let out = (y.isNaN || x.isNaN) ? .nan : (Foundation.atan2(y, x) * (180.0 / Double.pi))
+            return (out, .ang)
+        case .pow:
+            guard let (a, dA) = parseExpr(depth), dA == .num else { return nil }
+            skipWs()
+            guard pos < n && b[pos] == 44 else { return nil }
+            pos += 1
+            guard let (bv, dB) = parseExpr(depth), dB == .num, closeParenOrEof() else { return nil }
+            return (Foundation.pow(a, bv), .num)
+        case .sqrt:
+            guard let (v, dim) = parseExpr(depth), dim == .num, closeParenOrEof() else { return nil }
+            return (Foundation.sqrt(v), .num)
+        case .hypot:
+            guard let (v0, dim) = parseExpr(depth), dim.isCanonical else { return nil }
+            var vals: [Double] = [v0]
+            while true {
+                skipWs()
+                if pos < n && b[pos] == 44 {
+                    pos += 1
+                    guard let (vn, dn) = parseExpr(depth), dn == dim else { return nil }
+                    vals.append(vn)
+                } else {
+                    break
+                }
+            }
+            guard closeParenOrEof() else { return nil }
+            if vals.contains(where: { $0.isNaN }) { return (.nan, dim) }
+            if vals.contains(where: { $0.isInfinite }) { return (.infinity, dim) }
+            if vals.count == 1 { return (Swift.abs(vals[0]), dim) }
+            var m = 0.0
+            for v in vals { m = max(m, Swift.abs(v)) }
+            if m == 0.0 { return (0.0, dim) }
+            var sumSq = 0.0
+            for v in vals { let r = v / m; sumSq += r * r }
+            return (m * Foundation.sqrt(sumSq), dim)
+        case .log:
+            guard let (v, dV) = parseExpr(depth), dV == .num else { return nil }
+            skipWs()
+            var base: Double? = nil
+            if pos < n && b[pos] == 44 {
+                pos += 1
+                guard let (bv, dB) = parseExpr(depth), dB == .num else { return nil }
+                base = bv
+            }
+            guard closeParenOrEof() else { return nil }
+            let out: Double
+            if v.isNaN || v < 0.0 {
+                out = .nan
+            } else if let bv = base {
+                if bv.isNaN || bv <= 0.0 || bv == 1.0 || bv.isInfinite {
+                    out = .nan
+                } else {
+                    let lb = Foundation.log(bv)
+                    if v == 0.0 { out = lb > 0.0 ? -.infinity : .infinity }
+                    else if v.isInfinite { out = lb > 0.0 ? .infinity : -.infinity }
+                    else { out = Foundation.log(v) / lb }
+                }
+            } else if v == 0.0 {
+                out = -.infinity
+            } else if v.isInfinite {
+                out = .infinity
+            } else {
+                out = Foundation.log(v)
+            }
+            return (out, .num)
+        case .exp:
+            guard let (v, dim) = parseExpr(depth), dim == .num, closeParenOrEof() else { return nil }
+            return (Foundation.exp(v), .num)
         }
     }
-    func isAsciiAlpha(_ c: UInt8) -> Bool {
-        (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
-    }
-    func isAsciiAlnumOrIdent(_ c: UInt8) -> Bool {
-        isAsciiAlpha(c) || (c >= 48 && c <= 57) || c == 45 || c == 95
-    }
-    func parseFactor(_ depth: Int) -> (Double, CalcDim)? {
-        if depth > 32 { return nil }
+
+    mutating func parseFactor(_ depth: Int) -> (Double, CalcDim)? {
+        if depth > calcMaxDepth { return nil }
         skipWs()
+        let n = b.count
         if pos >= n { return nil }
         if matchCalcFnPrefix(b, pos) != nil {
             return parseMathFn(depth + 1)
@@ -555,14 +998,13 @@ func evalCssCalc(
             guard let res = parseExpr(depth + 1), closeParenOrEof() else { return nil }
             return res
         }
-        // CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN
-        if isAsciiAlpha(b[pos]) || (b[pos] == 45 && pos + 1 < n && isAsciiAlpha(b[pos + 1])) {
-            let start = pos
-            var j = start + 1
-            while j < n && isAsciiAlnumOrIdent(b[j]) { j += 1 }
+        // CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN (plus relative-color env)
+        if let (kw, j) = calcReadIdent(b, pos, allowLeadingMinus: true) {
             if j < n && b[j] == 40 { return nil }
-            let kw = String(decoding: b[start..<j], as: UTF8.self).lowercased()
             pos = j
+            if let env = env, let ev = env[kw] {
+                return (ev, .num)
+            }
             switch kw {
             case "pi": return (Double.pi, .num)
             case "e": return (2.71828182845904523536, .num)
@@ -593,18 +1035,23 @@ func evalCssCalc(
             if j > expStart { i = j }
         }
         guard let v = parseSvgNumberStrict(String(decoding: b[numStart..<i], as: UTF8.self)) else { return nil }
-        let unitStart = i
+        let unit: String
         if i < n && b[i] == 37 {
+            unit = "%"
             i += 1
+        } else if let (u, end) = calcReadIdent(b, i, allowLeadingMinus: false) {
+            unit = u
+            i = end
         } else {
-            while i < n && isAsciiAlpha(b[i]) { i += 1 }
+            unit = ""
         }
-        let unit = String(decoding: b[unitStart..<i], as: UTF8.self)
         pos = i
         return resolveUnit(v, unit)
     }
-    func parseTerm(_ depth: Int) -> (Double, CalcDim)? {
+
+    mutating func parseTerm(_ depth: Int) -> (Double, CalcDim)? {
         guard var lhs = parseFactor(depth) else { return nil }
+        let n = b.count
         while true {
             let saved = pos
             skipWs()
@@ -615,21 +1062,13 @@ func evalCssCalc(
                 let val: Double
                 let dim: CalcDim
                 if op == 42 {
-                    if lhs.1 == .num {
-                        val = lhs.0 * rhs.0; dim = rhs.1
-                    } else if rhs.1 == .num {
-                        val = lhs.0 * rhs.0; dim = lhs.1
-                    } else {
-                        return nil
-                    }
+                    dim = CalcDim(len: lhs.1.len + rhs.1.len, ang: lhs.1.ang + rhs.1.ang, pct: lhs.1.pct + rhs.1.pct)
+                    if Swift.abs(dim.len) > 1000 || Swift.abs(dim.ang) > 1000 || Swift.abs(dim.pct) > 1000 { return nil }
+                    val = lhs.0 * rhs.0
                 } else {
-                    if rhs.1 == .num {
-                        val = lhs.0 / rhs.0; dim = lhs.1
-                    } else if lhs.1 == rhs.1 {
-                        val = lhs.0 / rhs.0; dim = .num
-                    } else {
-                        return nil
-                    }
+                    dim = CalcDim(len: lhs.1.len - rhs.1.len, ang: lhs.1.ang - rhs.1.ang, pct: lhs.1.pct - rhs.1.pct)
+                    if Swift.abs(dim.len) > 1000 || Swift.abs(dim.ang) > 1000 || Swift.abs(dim.pct) > 1000 { return nil }
+                    val = lhs.0 / rhs.0
                 }
                 lhs = (val, dim)
             } else {
@@ -639,8 +1078,10 @@ func evalCssCalc(
         }
         return lhs
     }
-    func parseExpr(_ depth: Int) -> (Double, CalcDim)? {
+
+    mutating func parseExpr(_ depth: Int) -> (Double, CalcDim)? {
         guard var lhs = parseTerm(depth) else { return nil }
+        let n = b.count
         while true {
             let saved = pos
             let wsBefore = skipWs()
@@ -661,14 +1102,46 @@ func evalCssCalc(
         }
         return lhs
     }
-    guard let (val, dim) = parseMathFn(0) else { return nil }
-    skipWs()
-    guard pos == n else { return nil }
+}
+
+func evalCssCalc(
+    _ raw: String,
+    mode: CalcMode,
+    whole: Double,
+    font: Double,
+    rootFont: Double,
+    rootVw: Double,
+    rootVh: Double,
+    allowUnitless: Bool,
+    allowPct: Bool,
+    pctAsNumber: Bool
+) -> Double? {
+    let s = trimSvgWs(raw)
+    let b = Array(s.utf8)
+    let (startPos, _) = calcSkipWsAndComments(b, 0)
+    guard matchCalcFnPrefix(b, startPos) != nil else { return nil }
+    var parser = CssCalcParser(
+        b: b,
+        pos: startPos,
+        mode: mode,
+        whole: whole,
+        font: font,
+        rootFont: rootFont,
+        rootVw: rootVw,
+        rootVh: rootVh,
+        allowPct: allowPct,
+        pctAsNumber: pctAsNumber,
+        env: nil
+    )
+    guard let (val, dim) = parser.parseMathFn(0) else { return nil }
+    parser.skipWs()
+    guard parser.pos == b.count else { return nil }
     let dimOk: Bool
     switch mode {
     case .length: dimOk = dim == .len || (dim == .num && allowUnitless)
     case .angle: dimOk = dim == .ang
     case .number: dimOk = dim == .num
+    case .color: dimOk = false
     }
     guard dimOk else { return nil }
     if val.isNaN { return 0.0 }
@@ -681,6 +1154,50 @@ func evalCssCalc(
     }
     if val.isInfinite { return val > 0 ? calcMaxFinite : -calcMaxFinite }
     return val
+}
+
+/// Evaluate a CSS Values 4 math expression inside a CSS Color 4/5 channel, hue angle,
+/// or `color-mix()` percentage weight. Returns `(value, wasPercent)`.
+func evalCssCalcColor(
+    _ raw: String,
+    pctScale: Double?,
+    allowAngle: Bool,
+    env: [String: Double]?
+) -> (Double, Bool)? {
+    let s = trimSvgWs(raw)
+    let b = Array(s.utf8)
+    let (startPos, _) = calcSkipWsAndComments(b, 0)
+    guard matchCalcFnPrefix(b, startPos) != nil else { return nil }
+    var parser = CssCalcParser(
+        b: b,
+        pos: startPos,
+        mode: .color,
+        whole: 0.0,
+        font: 16.0,
+        rootFont: 16.0,
+        rootVw: 300.0,
+        rootVh: 150.0,
+        allowPct: pctScale != nil,
+        pctAsNumber: false,
+        env: env
+    )
+    guard let (rawVal, dim) = parser.parseMathFn(0) else { return nil }
+    parser.skipWs()
+    guard parser.pos == b.count else { return nil }
+    let dimOk = allowAngle ? (dim == .num || dim == .ang) : (dim == .num || dim == .pct)
+    guard dimOk else { return nil }
+    let isPct = dim == .pct
+    var val = rawVal
+    if isPct {
+        guard let ps = pctScale else { return nil }
+        val *= ps / 100.0
+    }
+    if val.isNaN { return (0.0, isPct) }
+    if val.isInfinite {
+        if allowAngle { return (0.0, isPct) }
+        return (val > 0.0 ? 1e9 : -1e9, isPct)
+    }
+    return (val, isPct)
 }
 
 func rootViewportSize(_ root: XMLElement, _ rootFont: Double) -> (Double, Double) {
@@ -744,7 +1261,7 @@ func lengthVp(_ s: String, _ whole: Double, _ font: Double, _ rootFont: Double, 
     }
     // Space before any unit (`2 px`, `50 %`) is invalid in CSS/SVG lengths (Row 702).
     if let first = rawUnit.unicodeScalars.first, isSvgWsScalar(first) { return nil }
-    let unit = rawUnit.lowercased()
+    let unit = cssAsciiLower(rawUnit)
     let out: Double
     switch unit {
     case "", "px": out = v
@@ -754,13 +1271,22 @@ func lengthVp(_ s: String, _ whole: Double, _ font: Double, _ rootFont: Double, 
     case "q": out = v * (96 / 101.6)
     case "pt": out = v * (96.0 / 72.0)
     case "pc": out = v * 16
-    case "em": out = v * font
-    case "rem": out = v * rootFont
-    case "ex", "ch": out = v * (font / 2)
-    case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi": out = v * rootVw / 100.0
-    case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb": out = v * rootVh / 100.0
-    case "vmin", "svmin", "lvmin", "dvmin": out = v * min(rootVw, rootVh) / 100.0
-    case "vmax", "svmax", "lvmax", "dvmax": out = v * max(rootVw, rootVh) / 100.0
+    case "em", "ic": out = v * font
+    case "rem", "ric": out = v * rootFont
+    case "ex", "ch": out = v * (font * 0.5)
+    case "rex", "rch": out = v * (rootFont * 0.5)
+    case "cap": out = v * (font * 0.7)
+    case "rcap": out = v * (rootFont * 0.7)
+    case "lh": out = v * (font * 1.2)
+    case "rlh": out = v * (rootFont * 1.2)
+    case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi", "cqw", "cqi": out = v * rootVw / 100.0
+    case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "cqh", "cqb": out = v * rootVh / 100.0
+    case "vmin", "svmin", "lvmin", "dvmin", "cqmin":
+        guard rootVw.isFinite && rootVh.isFinite else { return nil }
+        out = v * min(rootVw, rootVh) / 100.0
+    case "vmax", "svmax", "lvmax", "dvmax", "cqmax":
+        guard rootVw.isFinite && rootVh.isFinite else { return nil }
+        out = v * max(rootVw, rootVh) / 100.0
     default: return nil
     }
     return out.isFinite ? out : nil
@@ -769,7 +1295,7 @@ func lengthVp(_ s: String, _ whole: Double, _ font: Double, _ rootFont: Double, 
 /// A font size, in user units, inside a parent's.
 func fontSizeVp(_ s: String, _ parent: Double, _ rootFont: Double, _ rootVw: Double, _ rootVh: Double) -> Double? {
     let t = trimSvgWs(s)
-    switch t.lowercased() {
+    switch cssAsciiLower(t) {
     case "xx-small": return 9
     case "x-small": return 10
     case "small": return 13
@@ -974,18 +1500,19 @@ private let fromAbove: [(name: String, unsaid: String)] = [
     ("stroke-miterlimit", "4"), ("stroke-dasharray", "none"), ("stroke-dashoffset", "0"),
     ("font-weight", "normal"), ("font-style", "normal"), ("font-variant", "normal"), ("text-transform", "none"),
     ("text-anchor", "start"), ("text-decoration", "none"), ("letter-spacing", "normal"), ("line-height", "normal"),
-    ("dominant-baseline", "auto"), ("direction", "ltr"),
+    ("dominant-baseline", "auto"), ("direction", "ltr"), ("paint-order", "normal"),
 ]
 private let takesFill: UInt32 = 1 << 4
 private let takesRule: UInt32 = 1 << 5
 private let takesStroke: UInt32 = 0x7f << 6
 private let takesLetters: UInt32 = 0x3ff << 13
-private let saysNoFill: UInt32 = 1 << 23
-private let saysNoStroke: UInt32 = 1 << 24
+private let takesPaintOrder: UInt32 = 1 << 23
+private let saysNoFill: UInt32 = 1 << 24
+private let saysNoStroke: UInt32 = 1 << 25
 /// Its spaces, the size of the letters round it, and the drawing it is in.
-private let takesSpaces: UInt32 = 1 << 25
-private let takesSize: UInt32 = 1 << 26
-private let takesBox: UInt32 = 1 << 27
+private let takesSpaces: UInt32 = 1 << 26
+private let takesSize: UInt32 = 1 << 27
+private let takesBox: UInt32 = 1 << 28
 /// The attributes that hold a length.
 private let lengthNames = [
     "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width",
@@ -1012,6 +1539,7 @@ private func leafTakes(_ tag: String, _ said: UInt32) -> UInt32 {
         if ["path", "polyline", "polygon"].contains(tag) { takes |= takesRule }
     }
     if said & saysNoStroke == 0 { takes |= takesStroke }
+    if !cssSame(tag, "line"), said & saysNoFill == 0, said & saysNoStroke == 0 { takes |= takesPaintOrder }
     if tag == "text" { takes |= takesLetters | takesSpaces }
     return takes & ~said
 }
@@ -1275,7 +1803,7 @@ private final class Opening {
     private func settlePathTransform(_ target: XMLElement) -> String? {
         if let disp = target.said("display") {
             let t = trimSvgWs(disp)
-            if isAsciiOnly(t) && t.lowercased() == "none" { return nil }
+            if isAsciiOnly(t) && cssAsciiLower(t) == "none" { return nil }
         }
         if target.said("transform") == nil && !cssTransformPendingAttrs.contains(where: { target.said($0) != nil }) {
             return nil
@@ -1509,7 +2037,7 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
           !(node.said("color") != nil && only.said("color").map { v in
               let t = trimSvgWs(v)
-              return !(isAsciiOnly(t) && t.lowercased() == "currentcolor") && colorUsesCurrentColor(t)
+              return !(isAsciiOnly(t) && cssAsciiLower(t) == "currentcolor") && colorUsesCurrentColor(t)
           } == true),
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
@@ -1589,6 +2117,8 @@ private struct Above {
     var parentTf: ParentTransform = ParentTransform()
     /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
     var ls: LetterSpacing = .normal
+    /// Inside a `<clipPath>` subtree (geometry only; never split paint-order).
+    var inClip = false
 
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
@@ -1690,7 +2220,7 @@ private func parseCssLengthOrPct(_ raw: String, _ whole: Double, _ font: Double,
         return out.isFinite ? out : nil
     }
     let out: Double
-    switch unit.lowercased() {
+    switch cssAsciiLower(unit) {
     case "px": out = v
     case "in": out = v * 96.0
     case "cm": out = v * (96.0 / 2.54)
@@ -1698,13 +2228,22 @@ private func parseCssLengthOrPct(_ raw: String, _ whole: Double, _ font: Double,
     case "q": out = v * (96.0 / 101.6)
     case "pt": out = v * (96.0 / 72.0)
     case "pc": out = v * 16.0
-    case "em": out = v * font
-    case "rem": out = v * rootFont
-    case "ex", "ch": out = v * (font / 2.0)
-    case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi": out = v * rootVw / 100.0
-    case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb": out = v * rootVh / 100.0
-    case "vmin", "svmin", "lvmin", "dvmin": out = v * min(rootVw, rootVh) / 100.0
-    case "vmax", "svmax", "lvmax", "dvmax": out = v * max(rootVw, rootVh) / 100.0
+    case "em", "ic": out = v * font
+    case "rem", "ric": out = v * rootFont
+    case "ex", "ch": out = v * (font * 0.5)
+    case "rex", "rch": out = v * (rootFont * 0.5)
+    case "cap": out = v * (font * 0.7)
+    case "rcap": out = v * (rootFont * 0.7)
+    case "lh": out = v * (font * 1.2)
+    case "rlh": out = v * (rootFont * 1.2)
+    case "vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi", "cqw", "cqi": out = v * rootVw / 100.0
+    case "vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "cqh", "cqb": out = v * rootVh / 100.0
+    case "vmin", "svmin", "lvmin", "dvmin", "cqmin":
+        guard rootVw.isFinite && rootVh.isFinite else { return nil }
+        out = v * min(rootVw, rootVh) / 100.0
+    case "vmax", "svmax", "lvmax", "dvmax", "cqmax":
+        guard rootVw.isFinite && rootVh.isFinite else { return nil }
+        out = v * max(rootVw, rootVh) / 100.0
     default: return nil
     }
     return out.isFinite ? out : nil
@@ -1729,7 +2268,7 @@ func parseCssAngleDeg(_ raw: String) -> Double? {
         return v == 0.0 ? 0.0 : nil
     }
     let out: Double
-    switch unit.lowercased() {
+    switch cssAsciiLower(unit) {
     case "deg": out = v
     case "grad": out = v * 0.9
     case "rad": out = v * (180.0 / Double.pi)
@@ -1859,7 +2398,7 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
     var rest = trimSvgWs(val)
     if rest.isEmpty { return nil }
     if isAsciiOnly(rest) {
-        let low = rest.lowercased()
+        let low = cssAsciiLower(rest)
         if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
@@ -1907,7 +2446,7 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
             nextRest = ""
         }
         guard let parts = splitTopLevelCommas(inner), !parts.isEmpty, !parts.contains(where: { $0.isEmpty }) else { return nil }
-        let name = nameRaw.lowercased()
+        let name = cssAsciiLower(nameRaw)
         let m: [Double]
         switch (name, parts.count) {
         case ("matrix", 6):
@@ -2026,7 +2565,7 @@ private enum CssTransformBox {
 private func parseCssTransformBox(_ val: String) -> CssTransformBox? {
     let s = trimSvgWs(val)
     guard isAsciiOnly(s) else { return nil }
-    switch s.lowercased() {
+    switch cssAsciiLower(s) {
     case "view-box", "initial", "unset", "revert": return .viewBox
     case "fill-box", "content-box": return .fillBox
     case "stroke-box", "border-box": return .strokeBox
@@ -2061,7 +2600,7 @@ private func parseCssTransformOrigin(
     enum Kind { case h, v, c, l }
     func kindOf(_ tok: String) -> Kind {
         guard isAsciiOnly(tok) else { return .l }
-        switch tok.lowercased() {
+        switch cssAsciiLower(tok) {
         case "left", "right": return .h
         case "top", "bottom": return .v
         case "center": return .c
@@ -2070,7 +2609,7 @@ private func parseCssTransformOrigin(
     }
     func evalX(_ tok: String) -> Double? {
         if isAsciiOnly(tok) {
-            switch tok.lowercased() {
+            switch cssAsciiLower(tok) {
             case "left": return 0.0
             case "center": return 0.5 * refW
             case "right": return refW
@@ -2081,7 +2620,7 @@ private func parseCssTransformOrigin(
     }
     func evalY(_ tok: String) -> Double? {
         if isAsciiOnly(tok) {
-            switch tok.lowercased() {
+            switch cssAsciiLower(tok) {
             case "top": return 0.0
             case "center": return 0.5 * refH
             case "bottom": return refH
@@ -2139,7 +2678,7 @@ private func parseCssTranslateProp(_ val: String, _ refW: Double, _ refH: Double
     let s = trimSvgWs(val)
     if s.isEmpty { return nil }
     if isAsciiOnly(s) {
-        let low = s.lowercased()
+        let low = cssAsciiLower(s)
         if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
@@ -2173,7 +2712,7 @@ private func parseCssRotateProp(_ val: String) -> CssPropMatrix? {
     let s = trimSvgWs(val)
     if s.isEmpty { return nil }
     if isAsciiOnly(s) {
-        let low = s.lowercased()
+        let low = cssAsciiLower(s)
         if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
@@ -2186,7 +2725,7 @@ private func parseCssRotateProp(_ val: String) -> CssPropMatrix? {
     case 2:
         func axis(_ t: String) -> (Double, Double, Double)? {
             guard isAsciiOnly(t) else { return nil }
-            switch t.lowercased() {
+            switch cssAsciiLower(t) {
             case "x": return (1.0, 0.0, 0.0)
             case "y": return (0.0, 1.0, 0.0)
             case "z": return (0.0, 0.0, 1.0)
@@ -2223,7 +2762,7 @@ private func parseCssScaleProp(_ val: String) -> CssPropMatrix? {
     let s = trimSvgWs(val)
     if s.isEmpty { return nil }
     if isAsciiOnly(s) {
-        let low = s.lowercased()
+        let low = cssAsciiLower(s)
         if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
@@ -2696,19 +3235,19 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
     var activeStroke = false
     if includeStroke, let stRaw = node.said("stroke") {
         let st = trimSvgWs(stRaw)
-        if !st.isEmpty && st.lowercased() != "none" {
+        if !st.isEmpty && cssAsciiLower(st) != "none" {
             sw = node.said("stroke-width").flatMap(parseSvgNumberStrict) ?? 1.0
             if sw > 0.0 {
                 activeStroke = true
                 if let rawCap = node.said("stroke-linecap") {
-                    switch trimSvgWs(rawCap).lowercased() {
+                    switch cssAsciiLower(trimSvgWs(rawCap)) {
                     case "round": cap = .round
                     case "square": cap = .square
                     default: break
                     }
                 }
                 if let rawJoin = node.said("stroke-linejoin") {
-                    switch trimSvgWs(rawJoin).lowercased() {
+                    switch cssAsciiLower(trimSvgWs(rawJoin)) {
                     case "round": join = .round
                     case "bevel": join = .bevel
                     default: break
@@ -2800,32 +3339,78 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
 /// The outline of a stroke that draws nothing: at 0,0 and of no size.
 private let nothingDrawn = (0.0, 0.0, 0.0, 0.0)
 
+private func useHrefIdBytes(_ node: XMLElement) -> [UInt8]? {
+    guard let raw = node.said("href") ?? node.said("xlink:href"),
+          let id = linkFragmentId(raw) else { return nil }
+    return Array(id.utf8)
+}
+
+private func collectIdElements(_ root: XMLElement) -> [[UInt8]: XMLElement] {
+    var out: [[UInt8]: XMLElement] = [:]
+    var stack: [XMLElement] = [root]
+    while let node = stack.popLast() {
+        if let id = node.said("id") {
+            let key = Array(id.utf8)
+            if out[key] == nil { out[key] = node }
+        }
+        for c in elements(node).reversed() { stack.append(c) }
+    }
+    return out
+}
+
 /// The box of a node; a group's is that of its children, each level's boxed in turn, as Chrome has it.
-private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
+/// Follows live `<use>` targets via `byId` (Row 866).
+private func nodeRefBBox(
+    _ root: XMLElement,
+    includeStroke: Bool,
+    unit: Double,
+    byId: [[UInt8]: XMLElement]? = nil
+) -> (Double, Double, Double, Double)? {
     if shapeTags.contains(root.tag) {
         return leafRefBBox(root, includeStroke: includeStroke, unit: unit)
     }
     func flat(_ b: (Double, Double, Double, Double)) -> Bool { b.2 <= 0.0 || b.3 <= 0.0 }
-    // One frame a group: its children still to come, last first, its transform, its box so far.
-    typealias Frame = (left: [XMLElement], tf: Transform?, box: (Double, Double, Double, Double)?)
-    var frames: [Frame] = [(elements(root).reversed(), nil, nil)]
+    // One frame a group or live `<use>`: its children still to come, last first, its transform,
+    // its box so far, and the `<use>` target id entered (if any).
+    typealias Frame = (left: [XMLElement], tf: Transform?, box: (Double, Double, Double, Double)?, uid: [UInt8]?)
+    var activeUses: [[UInt8]] = []
+    var frames: [Frame]
+    if cssSame(root.tag, "use") {
+        guard let tid = useHrefIdBytes(root), let target = byId?[tid] else { return nil }
+        activeUses.append(tid)
+        frames = [([target], nil, nil, tid)]
+    } else {
+        frames = [(elements(root).reversed(), nil, nil, nil)]
+    }
     while true {
         let tf: Transform?
         let found: (Double, Double, Double, Double)?
         if let nd = frames[frames.count - 1].left.popLast() {
-            if flattenNonVisualTags.contains(nd.tag) || nd.tag == "symbol" { continue }
-            if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
+            if flattenNonVisualTags.contains(nd.tag) || cssSame(nd.tag, "symbol") { continue }
+            if let disp = nd.said("display"), cssSame(cssAsciiLower(trimSvgWs(disp)), "none") { continue }
             tf = nd.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
-            if !shapeTags.contains(nd.tag) {
-                frames.append((elements(nd).reversed(), tf, nil))
+            if cssSame(nd.tag, "use") {
+                if let map = byId,
+                   let tid = useHrefIdBytes(nd),
+                   let target = map[tid],
+                   !activeUses.contains(tid),
+                   activeUses.count < 16 {
+                    activeUses.append(tid)
+                    frames.append(([target], tf, nil, tid))
+                }
                 continue
             }
-            let area = nd.tag == "rect" || nd.tag == "circle" || nd.tag == "ellipse"
+            if !shapeTags.contains(nd.tag) {
+                frames.append((elements(nd).reversed(), tf, nil, nil))
+                continue
+            }
+            let area = cssSame(nd.tag, "rect") || cssSame(nd.tag, "circle") || cssSame(nd.tag, "ellipse")
             let box = leafRefBBox(nd, includeStroke: includeStroke, unit: unit)
             if area, let box, flat(box) { continue }
             found = box
         } else {
             let done = frames.removeLast()
+            if done.uid != nil { activeUses.removeLast() }
             if frames.isEmpty { return done.box }
             tf = done.tf
             found = done.box
@@ -2876,7 +3461,7 @@ private func nodeInheritedTransformValue(
     return ParentTransform(transform: transform, origin: origin, tbox: tbox, translate: translate, rotate: rotate, scale: scale)
 }
 
-private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ unit: Double, _ parentTf: ParentTransform, _ rootVw: Double, _ rootVh: Double) {
+private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ unit: Double, _ parentTf: ParentTransform, _ rootVw: Double, _ rootVh: Double, byId: [[UInt8]: XMLElement]? = nil) {
     guard cssTransformPendingAttrs.contains(where: { node.said($0) != nil }) else { return }
     let cssTf = node.said(cssTransformAttr); node.say(cssTransformAttr, nil)
     let cssOrigin = node.said(cssTransformOriginAttr); node.say(cssTransformOriginAttr, nil)
@@ -2890,8 +3475,8 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     let (rx, ry, rw, rh): (Double, Double, Double, Double)
     switch tbox {
     case .viewBox: (rx, ry, rw, rh) = (0.0, 0.0, refW, refH)
-    case .fillBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: false, unit: unit) ?? (0.0, 0.0, 0.0, 0.0)
-    case .strokeBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: true, unit: unit) ?? (0.0, 0.0, 0.0, 0.0)
+    case .fillBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: false, unit: unit, byId: byId) ?? (0.0, 0.0, 0.0, 0.0)
+    case .strokeBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: true, unit: unit, byId: byId) ?? (0.0, 0.0, 0.0, 0.0)
     }
 
     let tfOpt: Transform?
@@ -2971,19 +3556,32 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
 private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
     enum Step {
         case enter(XMLElement, Above, Bool)
-        case exit(XMLElement, Double, Double, Double, Double, Double, ParentTransform)
+        case exit(XMLElement, Double, Double, Double, Double, Double, ParentTransform, Bool)
     }
+    struct PendingBBox {
+        let node: XMLElement
+        let ow: Double
+        let oh: Double
+        let of: Double
+        let orf: Double
+        let ou: Double
+        let opt: ParentTransform
+        let moveAfter: Bool
+    }
+    var pendingBBox: [PendingBBox] = []
     var stack: [Step] = [.enter(root, rootAbove, isRoot)]
     while let step = stack.popLast() {
         switch step {
-        case .exit(let node, let ow, let oh, let of, let orf, let ou, let opt):
-            settleTransform(node, ow, oh, of, orf, ou, opt, rootAbove.rootVw, rootAbove.rootVh)
+        case .exit(let node, let ow, let oh, let of, let orf, let ou, let opt, let moveAfter):
+            pendingBBox.append(PendingBBox(node: node, ow: ow, oh: oh, of: of, orf: orf, ou: ou, opt: opt, moveAfter: moveAfter))
             continue
         case .enter(let node, let above, let nodeIsRoot):
             var here = above
             var settledLeaf = false
             var outerWide = above.wide
             var outerTall = above.tall
+            var needsBBox = false
+            var isUsePlace = false
             while true {
                 here = above
                 openFont(node)
@@ -3009,10 +3607,12 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                         }
                     }
                 }
-                if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && tag != "image" && !nodeNeedsBBoxTransform(node, here.parentTf) {
+                needsBBox = !nodeIsRoot && nodeNeedsBBoxTransform(node, here.parentTf)
+                isUsePlace = cssSame(tag, "use") || opened == ""
+                if !nodeIsRoot && !shapeTags.contains(tag) && !cssSame(tag, "text") && !cssSame(tag, "image") && !needsBBox {
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
                 }
-                if tag == "use" || opened == "" { moveToPlace(node, here) }
+                if isUsePlace && !needsBBox { moveToPlace(node, here) }
                 if opened != nil {
                     node.say(openedMark, "placed")
                     if foldIntoOnlyChild(node, here) { continue }
@@ -3020,7 +3620,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 }
                 // A group's `visibility` is for what is in it: here, each shape is hidden
                 // or it is not.
-                if here.hidden, shapeTags.contains(tag) || tag == "use" { node.say("display", "none") }
+                if here.hidden, shapeTags.contains(tag) || cssSame(tag, "use") { node.say("display", "none") }
                 outerWide = here.wide
                 outerTall = here.tall
                 switch tag {
@@ -3033,6 +3633,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 case "text":
                     settleText(node, here)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
+                    applyPaintOrderText(node, inClip: here.inClip)
                     settledLeaf = true
                 case "image":
                     plainLengths(node, here)
@@ -3046,10 +3647,12 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     writeNamed(node, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
                     settlePathLength(node, tag, here.unit)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
+                    applyPaintOrderShape(node, local: tag, inClip: here.inClip)
                     settledLeaf = true
                 default: break
                 }
                 if !settledLeaf {
+                    if cssSame(tag, "clipPath") { here.inClip = true }
                     let placed = tag == "linearGradient" || tag == "radialGradient"
                         || (tag == "mask" && ["x", "y", "width", "height"].contains { node.said($0) != nil })
                     if placed { settlePlace(node, tag, here) }
@@ -3060,14 +3663,87 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 break
             }
             if !settledLeaf {
-                if !nodeIsRoot && nodeNeedsBBoxTransform(node, above.parentTf) {
-                    stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, above.parentTf))
+                if needsBBox {
+                    stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, above.parentTf, isUsePlace))
                 }
                 if let kids = node.children {
                     for child in kids.reversed() {
                         if let sub = child as? XMLElement {
                             stack.append(.enter(sub, here, false))
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if !pendingBBox.isEmpty {
+        let byId = collectIdElements(root)
+        var pendingIdx: [ObjectIdentifier: Int] = [:]
+        pendingIdx.reserveCapacity(pendingBBox.count)
+        for (i, item) in pendingBBox.enumerated() {
+            pendingIdx[ObjectIdentifier(item.node)] = i
+        }
+        var state = Array(repeating: UInt8(0), count: pendingBBox.count)
+        for start in 0..<pendingBBox.count {
+            if state[start] == 2 { continue }
+            var rstack: [(Int, Bool)] = [(start, false)]
+            while let (idx, ready) = rstack.popLast() {
+                if state[idx] == 2 { continue }
+                let item = pendingBBox[idx]
+                if ready {
+                    settleTransform(
+                        item.node,
+                        item.ow,
+                        item.oh,
+                        item.of,
+                        item.orf,
+                        item.ou,
+                        item.opt,
+                        rootAbove.rootVw,
+                        rootAbove.rootVh,
+                        byId: byId
+                    )
+                    if item.moveAfter {
+                        let placeHere = Above(
+                            wide: item.ow,
+                            tall: item.oh,
+                            font: item.of,
+                            rootFont: item.orf,
+                            rootVw: rootAbove.rootVw,
+                            rootVh: rootAbove.rootVh,
+                            unit: item.ou
+                        )
+                        moveToPlace(item.node, placeHere)
+                    }
+                    state[idx] = 2
+                    continue
+                }
+                state[idx] = 1
+                rstack.append((idx, true))
+                var seen: Set<ObjectIdentifier> = [ObjectIdentifier(item.node)]
+                var scan: [XMLElement] = []
+                if cssSame(item.node.tag, "use") {
+                    if let tid = useHrefIdBytes(item.node), let t = byId[tid] {
+                        scan.append(t)
+                    }
+                } else {
+                    for c in elements(item.node).reversed() { scan.append(c) }
+                }
+                while let cur = scan.popLast() {
+                    let cid = ObjectIdentifier(cur)
+                    if !seen.insert(cid).inserted { continue }
+                    if flattenNonVisualTags.contains(cur.tag) || cssSame(cur.tag, "symbol") { continue }
+                    if let disp = cur.said("display"), cssSame(cssAsciiLower(trimSvgWs(disp)), "none") { continue }
+                    if let dep = pendingIdx[cid], state[dep] == 0 {
+                        rstack.append((dep, false))
+                    }
+                    if cssSame(cur.tag, "use") {
+                        if let tid = useHrefIdBytes(cur), let t = byId[tid] {
+                            scan.append(t)
+                        }
+                    } else if !shapeTags.contains(cur.tag) {
+                        for c in elements(cur).reversed() { scan.append(c) }
                     }
                 }
             }
@@ -3112,7 +3788,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     default: break
     }
     if let vis = node.said("visibility") {
-        switch trimSvgWs(vis).lowercased() {
+        switch cssAsciiLower(trimSvgWs(vis)) {
         case "hidden", "collapse": here.hidden = true
         case "visible", "initial": here.hidden = false
         default: break
@@ -3126,7 +3802,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     for p in ["opacity", "fill-opacity", "stroke-opacity"] {
         if let rawOp = node.said(p) {
             let opS = trimSvgWs(rawOp)
-            if !["inherit", "unset", "revert", "initial"].contains(opS.lowercased()) {
+            if !["inherit", "unset", "revert", "initial"].contains(cssAsciiLower(opS)) {
                 if let v = parseCssAlpha(opS) {
                     let clamped = min(max(v, 0.0), 1.0)
                     if clamped != v || parseSvgNumberStrict(opS) == nil {
@@ -3143,7 +3819,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     remakeKeepPct(node, "stroke-dashoffset", font, rootFont, rootVw, rootVh, nonNegative: false)
     if let rawDa = node.said("stroke-dasharray") {
         let daS = trimSvgWs(rawDa)
-        let daLow = daS.lowercased()
+        let daLow = cssAsciiLower(daS)
         if !["inherit", "unset", "revert", "initial", "none"].contains(daLow) {
             if let words = splitCommaWsp(daS), !words.isEmpty {
                 var changed = false
@@ -3180,7 +3856,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimSvgWs) else { continue }
-        let low = v.lowercased()
+        let low = cssAsciiLower(v)
         switch low {
         case "inherit", "unset", "revert": break
         case "initial": if p != lineName { here.named[p] = nil }
@@ -3200,7 +3876,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     }
     if let rawLs = node.said("letter-spacing") {
         let t = trimSvgWs(rawLs)
-        let low = t.lowercased()
+        let low = cssAsciiLower(t)
         switch low {
         case "inherit", "unset", "revert": break
         case "normal", "initial": here.ls = .normal
@@ -3227,7 +3903,7 @@ func ownSize(_ node: XMLElement, _ parent: Double, _ rootFont: Double, _ rootVw:
 private func remakeKeepPct(_ node: XMLElement, _ prop: String, _ font: Double, _ rootFont: Double, _ rootVw: Double, _ rootVh: Double, nonNegative: Bool) {
     if let raw = node.said(prop) {
         let s = trimSvgWs(raw)
-        if ["inherit", "unset", "revert", "initial"].contains(s.lowercased()) { return }
+        if ["inherit", "unset", "revert", "initial"].contains(cssAsciiLower(s)) { return }
         if s.hasSuffix("%") {
             let num = String(s.dropLast())
             if let v = parseSvgNumberStrict(num), !nonNegative || v >= 0 {
@@ -3414,7 +4090,7 @@ private func remakeNonNegative(_ node: XMLElement, _ p: String, _ read: (String)
 
 private func remakeChecked(_ node: XMLElement, _ p: String, nonNegative: Bool, _ read: (String) -> Double?) {
     guard let s = node.said(p).map(trimSvgWs),
-          !["inherit", "unset", "revert", "initial"].contains(s.lowercased()) else { return }
+          !["inherit", "unset", "revert", "initial"].contains(cssAsciiLower(s)) else { return }
     if let plain = parseSvgNumberStrict(s) {
         if nonNegative && plain < 0 { node.say(p, nil) }
         return
@@ -3452,7 +4128,7 @@ private func bothCorners(_ node: XMLElement) {
 
 private func resolveColorCurrentColor(_ val: String, _ current: String) -> String {
     let t = trimSvgWs(val)
-    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return current }
+    if isAsciiOnly(t) && cssAsciiLower(t) == "currentcolor" { return current }
     if !colorUsesCurrentColor(t) { return val }
     let curCss = parseCssColor4Raw(current) ?? c4BlackCss
     if let res = parseCssColor4Raw(t, currentColor: curCss), let formatted = formatCssColor4(res) {
@@ -3580,7 +4256,7 @@ private func settlePathLength(_ node: XMLElement, _ tag: String, _ unit: Double)
     guard let rawPl = node.said("pathLength") else { return }
     guard let rawDa = node.said("stroke-dasharray") else { return }
     let daTrim = trimSvgWs(rawDa)
-    if daTrim.isEmpty || (isAsciiOnly(daTrim) && daTrim.lowercased() == "none") { return }
+    if daTrim.isEmpty || (isAsciiOnly(daTrim) && cssAsciiLower(daTrim) == "none") { return }
     let pl = parseSvgNumberStrict(trimSvgWs(rawPl)) ?? 0.0
     if pl == 0.0 {
         node.say("stroke-dasharray", "none")
@@ -3616,7 +4292,7 @@ private func settlePathLength(_ node: XMLElement, _ tag: String, _ unit: Double)
 func systemLanguageOk(_ node: XMLElement) -> Bool {
     guard let raw = node.said("systemLanguage") else { return true }
     for part in raw.split(separator: ",", omittingEmptySubsequences: false) {
-        let tag = trimSvgWs(String(part)).lowercased()
+        let tag = cssAsciiLower(trimSvgWs(String(part)))
         if tag == "en" || tag.utf8.starts(with: "en-".utf8) {
             return true
         }
@@ -3754,7 +4430,8 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
           node.said("class") == nil,
           node.said("style").map(isOurTextStyle) ?? true,
           here.named["dominant-baseline"] == nil,
-          here.named["direction"] == nil else { return false }
+          here.named["direction"] == nil,
+          here.named["paint-order"].map({ !cssSame($0, "stroke") }) ?? true else { return false }
     var hasTp = false
     var stack = elements(node)
     while let c = stack.popLast() {
@@ -3823,7 +4500,7 @@ private func isNumber(_ node: XMLElement, _ p: String, _ unit: String) -> Bool {
 
 private func settleBsPx(_ raw: String?, _ here: Above) -> Double {
     guard let raw else { return 0.0 }
-    let s = trimSvgWs(raw).lowercased()
+    let s = cssAsciiLower(trimSvgWs(raw))
     switch s {
     case "", "baseline", "initial", "inherit", "unset", "revert": return 0.0
     case "super": return here.font / 3.0
@@ -3850,7 +4527,7 @@ private func isSvgTag(_ s: String, _ literal: String) -> Bool {
 private func isDisplayNone(_ node: XMLElement) -> Bool {
     guard let disp = node.said("display") else { return false }
     let t = trimSvgWs(disp)
-    return isAsciiOnly(t) && t.lowercased().utf8.elementsEqual("none".utf8)
+    return isAsciiOnly(t) && cssAsciiLower(t).utf8.elementsEqual("none".utf8)
 }
 
 /// Single O(N) iterative pass returning `ObjectIdentifier` for `node` and any
@@ -4410,6 +5087,102 @@ private func settleText(_ node: XMLElement, _ above: Above) {
 
 /// What a text says as an element, and not of its letters.
 private let groupsOwn: Set<String> = ["id", "transform", "opacity", "mix-blend-mode", "display", "inkscape:label", "jas:locked"]
+/// Wrapper attributes carried onto the `<g>` when splitting stroke-before-fill (row 812).
+private let splitGroupsOwn: Set<String> = ["id", "transform", "opacity", "mix-blend-mode", "display", "clip-path", "mask", "inkscape:label", "jas:locked"]
+
+private func hasActiveFillNode(_ node: XMLElement) -> Bool {
+    guard let f = node.said("fill") else { return false }
+    let low = cssAsciiLower(trimSvgWs(f))
+    return !low.isEmpty && !cssSame(low, "none")
+}
+
+private func hasActiveStrokeNode(_ node: XMLElement) -> Bool {
+    guard let st = node.said("stroke") else { return false }
+    let low = cssAsciiLower(trimSvgWs(st))
+    if low.isEmpty || cssSame(low, "none") { return false }
+    if let sw = node.said("stroke-width"), let v = parseSvgNumberStrict(trimSvgWs(sw)), v <= 0.0 {
+        return false
+    }
+    return true
+}
+
+private func applyPaintOrderShape(_ node: XMLElement, local: String, inClip: Bool) {
+    let po = node.said("paint-order")
+    node.say("paint-order", nil)
+    guard !inClip, let po, cssSame(po, "stroke"), !cssSame(local, "line") else { return }
+    guard hasActiveFillNode(node), hasActiveStrokeNode(node) else { return }
+    let origName = node.name ?? local
+    let each = (node.attributes ?? []).compactMap { a in a.name.map { ($0, a.stringValue ?? "") } }.filter { !splitGroupsOwn.contains($0.0) }
+    for (p, _) in each { node.removeAttribute(forName: p) }
+    let strokeEl = XMLElement(name: origName)
+    for (p, v) in each where !cssSame(p, "fill") && !cssSame(p, "fill-opacity") && !cssSame(p, "fill-rule") {
+        strokeEl.say(p, v)
+    }
+    strokeEl.say("fill", "none")
+    let fillEl = XMLElement(name: origName)
+    for (p, v) in each where !strokePropNames.contains(where: { cssSame($0, p) }) {
+        fillEl.say(p, v)
+    }
+    fillEl.say("stroke", "none")
+    node.name = "g"
+    node.setChildren([strokeEl, fillEl])
+}
+
+private func splitOnePaintOrderText(_ tNode: XMLElement, inClip: Bool) {
+    let po = tNode.said("paint-order")
+    tNode.say("paint-order", nil)
+    var hasFill = hasActiveFillNode(tNode)
+    var hasStroke = hasActiveStrokeNode(tNode)
+    var stack = elements(tNode)
+    while let d = stack.popLast() {
+        d.say("paint-order", nil)
+        if hasActiveFillNode(d) { hasFill = true }
+        if hasActiveStrokeNode(d) { hasStroke = true }
+        stack.append(contentsOf: elements(d))
+    }
+    guard !inClip, let po, cssSame(po, "stroke"), hasFill, hasStroke else { return }
+    let strokeT = cloneXmlElement(tNode, stripIds: false)
+    let fillT = cloneXmlElement(tNode, stripIds: false)
+    for p in splitGroupsOwn {
+        strokeT.removeAttribute(forName: p)
+        fillT.removeAttribute(forName: p)
+    }
+    strokeT.say("fill", "none")
+    strokeT.say("fill-opacity", nil)
+    strokeT.say("fill-rule", nil)
+    strokeT.say("text-decoration", nil)
+    var sStack = elements(strokeT)
+    while let d = sStack.popLast() {
+        d.say("fill", nil)
+        d.say("fill-opacity", nil)
+        d.say("fill-rule", nil)
+        d.say("text-decoration", nil)
+        sStack.append(contentsOf: elements(d))
+    }
+    for p in strokePropNames { fillT.say(p, nil) }
+    fillT.say("stroke", "none")
+    var fStack = elements(fillT)
+    while let d = fStack.popLast() {
+        for p in strokePropNames { d.say(p, nil) }
+        fStack.append(contentsOf: elements(d))
+    }
+    let keep = (tNode.attributes ?? []).compactMap { a in a.name.map { ($0, a.stringValue ?? "") } }.filter { splitGroupsOwn.contains($0.0) }
+    tNode.name = "g"
+    tNode.attributes = nil
+    for (p, v) in keep { tNode.say(p, v) }
+    tNode.setChildren([strokeT, fillT])
+}
+
+private func applyPaintOrderText(_ node: XMLElement, inClip: Bool) {
+    if cssSame(node.tag, "text") {
+        splitOnePaintOrderText(node, inClip: inClip)
+    } else {
+        node.say("paint-order", nil)
+        for ch in elements(node) where cssSame(ch.tag, "text") {
+            splitOnePaintOrderText(ch, inClip: inClip)
+        }
+    }
+}
 
 /// A length as this app writes a line height.
 private func points(_ v: Double, _ here: Above) -> String { svgFmt(v * here.unit) + "pt" }
@@ -4566,7 +5339,7 @@ private let strokeInitialValues: [String: String] = [
 ]
 
 private func strokeKey(_ paint: [String: String]) -> [String?]? {
-    guard let st = paint["stroke"], trimSvgWs(st).lowercased() != "none" else { return nil }
+    guard let st = paint["stroke"], cssAsciiLower(trimSvgWs(st)) != "none" else { return nil }
     return strokePropNames.map { paint[$0] }
 }
 
@@ -4576,7 +5349,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
     var named = here.named
     var runs = runs
     if !ours {
-        let dispIsNone = node.said("display").map { isAsciiOnly($0) && trimSvgWs($0).lowercased() == "none" } ?? false
+        let dispIsNone = node.said("display").map { isAsciiOnly($0) && cssAsciiLower(trimSvgWs($0)) == "none" } ?? false
         if !dispIsNone {
             let hasNonEmpty = runs.contains { !$0.text.isEmpty }
             let allHidden = !hasNonEmpty ? here.hidden : runs.filter { !$0.text.isEmpty }.allSatisfy { $0.hidden }
@@ -4585,7 +5358,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             } else if runs.contains(where: { $0.hidden }) {
                 let td = named["text-decoration"]
                 let pushTd = td.map {
-                    let low = trimSvgWs($0).lowercased()
+                    let low = cssAsciiLower(trimSvgWs($0))
                     return !low.isEmpty && low != "none"
                 } ?? false
                 if pushTd {
@@ -4615,7 +5388,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             } else {
                 func fillKey(_ p: [String: String]) -> [String?] {
                     let f = p["fill"]
-                    let op = (f?.lowercased() == "none") ? nil : p["fill-opacity"]
+                    let op = (f.map(cssAsciiLower) == "none") ? nil : p["fill-opacity"]
                     return [f, op]
                 }
                 let fk0 = fillKey(first)
@@ -4648,7 +5421,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
                 if let f = rp["fill"] {
                     runs[i].attrs["fill"] = f
                 }
-                if let op = rp["fill-opacity"], (rp["fill"]?.lowercased() != "none") {
+                if let op = rp["fill-opacity"], (rp["fill"].map(cssAsciiLower) != "none") {
                     runs[i].attrs["fill-opacity"] = op
                 } else {
                     runs[i].attrs.removeValue(forKey: "fill-opacity")
@@ -4780,7 +5553,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
                            at: letters ? next : Place(), font: here.font, hidden: here.hidden))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
-            if let disp = e.said("display"), isAsciiOnly(disp) && trimSvgWs(disp).lowercased() == "none" {
+            if let disp = e.said("display"), isAsciiOnly(disp) && cssAsciiLower(trimSvgWs(disp)) == "none" {
                 // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
                 // (SvgLines.swift) when an external editor stripped `jas:lines="placed"`.
                 let txt = svgOwnText(e)          // its own letters: a run of white space alone has the gap mark before it
@@ -4848,7 +5621,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
 private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _ textFont: Double, _ aroundLs: LetterSpacing) {
     if let v = node.said("letter-spacing") {
         node.say("letter-spacing", nil)
-        let low = trimSvgWs(v).lowercased()
+        let low = cssAsciiLower(trimSvgWs(v))
         if low == "normal" || low == "initial" {
             if aroundLs != .normal {
                 node.say("letter-spacing", "0em")

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use crate::document::document::Document;
 use crate::geometry::element::*;
-use crate::geometry::normalize::{normalize_document, dedupe_element_ids};
+use crate::geometry::normalize::{normalize_document, normalize_stroke, dedupe_element_ids};
 
 const PT_TO_PX: f64 = 96.0 / 72.0;
 const PX_TO_PT: f64 = 72.0 / 96.0;
@@ -4545,7 +4545,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
         arrow_align: ArrowAlign::TipAtEnd,
         opacity,
     };
-    if parent_stroke == Some(&resolved) {
+    if parent_stroke.is_some_and(|p| normalize_stroke(p) == normalize_stroke(&resolved)) {
         return None;
     }
     Some(crate::geometry::tspan::TspanStroke::Paint(resolved))
@@ -6950,7 +6950,7 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
     "image-rendering", "kerning", "letter-spacing", "lighting-color",
     "marker", "marker-end", "marker-mid", "marker-start", "mask", "opacity",
-    "overflow", "pointer-events", "shape-rendering", "stop-color",
+    "overflow", "paint-order", "pointer-events", "shape-rendering", "stop-color",
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
@@ -7098,11 +7098,13 @@ fn is_valid_css_geometry_length(raw: &str, non_negative: bool, calc_allow_unitle
     let unit = &s[i..];
     matches!(
         unit.to_ascii_lowercase().as_str(),
-        "" | "px" | "in" | "cm" | "mm" | "q" | "pt" | "pc" | "em" | "rem" | "ex" | "ch" | "%"
+        "" | "px" | "in" | "cm" | "mm" | "q" | "pt" | "pc" | "%"
+            | "em" | "rem" | "ex" | "rex" | "ch" | "rch" | "ic" | "ric" | "lh" | "rlh" | "cap" | "rcap"
             | "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax"
             | "svw" | "svh" | "svi" | "svb" | "svmin" | "svmax"
             | "lvw" | "lvh" | "lvi" | "lvb" | "lvmin" | "lvmax"
             | "dvw" | "dvh" | "dvi" | "dvb" | "dvmin" | "dvmax"
+            | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
     )
 }
 
@@ -7802,17 +7804,22 @@ fn skip_css_escape(s: &str, i: usize) -> usize {
 fn css_close_open_eof(s: &str) -> String {
     let b = s.as_bytes();
     let n = b.len();
-    if !b.iter().any(|&c| matches!(c, b'(' | b'[' | b'{' | b'\'' | b'"')) {
+    if b.last() != Some(&b'\\') && !b.iter().any(|&c| matches!(c, b'(' | b'[' | b'{' | b'\'' | b'"')) {
         return s.to_string();
     }
     let mut stack: Vec<u8> = Vec::new();
     let mut unclosed_quote: Option<u8> = None;
     let mut drop_trailing_bs = false;
+    let mut replace_trailing_bs = false;
     let mut unclosed_url = false;
     let mut i = 0;
     while i < n {
         let c = b[i];
         if c == b'\\' {
+            if i + 1 >= n {
+                replace_trailing_bs = true;
+                break;
+            }
             i = skip_css_escape(s, i);
             continue;
         }
@@ -7923,12 +7930,18 @@ fn css_close_open_eof(s: &str) -> String {
         }
         i += 1;
     }
-    if unclosed_quote.is_none() && !unclosed_url && stack.is_empty() {
+    if unclosed_quote.is_none() && !unclosed_url && stack.is_empty() && !replace_trailing_bs {
         return s.to_string();
     }
-    let base = if drop_trailing_bs { &s[..n - 1] } else { s };
-    let mut out = String::with_capacity(base.len() + stack.len() + 2);
-    out.push_str(base);
+    let mut out = String::with_capacity(s.len() + stack.len() + 4);
+    if drop_trailing_bs {
+        out.push_str(&s[..n - 1]);
+    } else if replace_trailing_bs {
+        out.push_str(&s[..n - 1]);
+        out.push('\u{FFFD}');
+    } else {
+        out.push_str(s);
+    }
     if let Some(q) = unclosed_quote {
         out.push(q as char);
     }
@@ -9119,11 +9132,16 @@ fn css_find_subst_open(s: &str, start: usize, end: usize) -> Option<(usize, usiz
                 i += 4;
                 continue;
             }
-            if c == b'\\' || s[i..n].chars().next().is_some_and(is_css_ident_start) {
+            if (c == b'\\' && i + 1 < n && !matches!(b[i + 1], b'\n' | b'\r' | b'\x0C'))
+                || (c != b'\\' && s[i..n].chars().next().is_some_and(is_css_ident_start))
+            {
                 let mut j = i;
                 let mut has_esc = false;
                 while j < n {
                     if b[j] == b'\\' {
+                        if j + 1 < n && matches!(b[j + 1], b'\n' | b'\r' | b'\x0C') {
+                            break;
+                        }
                         has_esc = true;
                         j = skip_css_escape(s, j);
                     } else if let Some(ch) = s[j..n].chars().next() && is_css_ident_char(ch) {
@@ -9312,7 +9330,11 @@ fn css_validate_var_syntax(s: &str) -> bool {
                     let mut j = i;
                     let mut has_esc = false;
                     while j < n {
-                        if b[j] == b'\\' { has_esc = true; j = skip_css_escape(s, j); }
+                        if b[j] == b'\\' {
+                            if j + 1 < n && matches!(b[j + 1], b'\n' | b'\r' | b'\x0C') { break; }
+                            has_esc = true;
+                            j = skip_css_escape(s, j);
+                        }
                         else if let Some(ch) = s[j..].chars().next() && is_css_ident_char(ch) { j += ch.len_utf8(); }
                         else { break; }
                     }
@@ -10115,7 +10137,7 @@ fn css_media_eval_single_query(q: &str, root_vw: f64, root_vh: f64) -> CssTri {
 }
 
 fn eval_css_media_query_list(text: &str, root_vw: f64, root_vh: f64) -> bool {
-    let stripped = strip_css_comments(text);
+    let stripped = css_close_open_eof(&strip_css_comments(text));
     let s = trim_css_tok_sep(&stripped);
     if s.is_empty() { return true; }
     split_css_top_level(s, b',').into_iter().any(|arm| css_media_eval_single_query(arm, root_vw, root_vh) == CssTri::True)
@@ -10138,7 +10160,7 @@ fn is_css_supports_extra_property(prop: &str) -> bool {
             | "overflow" | "overflow-x" | "overflow-y" | "box-sizing" | "box-shadow" | "outline"
             | "animation" | "animation-name" | "animation-duration" | "transition"
             | "font" | "line-height" | "text-align" | "white-space" | "cursor" | "pointer-events" | "user-select"
-            | "paint-order" | "vector-effect" | "shape-rendering" | "text-rendering" | "image-rendering"
+            | "vector-effect" | "shape-rendering" | "text-rendering" | "image-rendering"
             | "color-interpolation" | "color-interpolation-filters"
             | "mask" | "clip-path" | "filter" | "backdrop-filter" | "isolation" | "will-change" | "contain"
             | "aspect-ratio" | "container" | "container-type" | "container-name" | "content"
@@ -11410,8 +11432,36 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             low.as_str(),
             "horizontal-tb" | "vertical-rl" | "vertical-lr" | "lr" | "lr-tb" | "rl" | "rl-tb" | "tb" | "tb-rl"
         ).then_some(low),
+        "paint-order" => normalize_css_paint_order(s),
         _ => Some(s.to_string()),
     }
+}
+
+/// Validate SVG 2 `paint-order` (`normal | [ fill || stroke || markers ]`),
+/// normalizing to `"stroke"` when stroke precedes fill and `"normal"` otherwise.
+fn normalize_css_paint_order(raw: &str) -> Option<String> {
+    let low = raw.to_ascii_lowercase();
+    if low == "normal" {
+        return Some("normal".to_string());
+    }
+    let mut seen: Vec<&str> = Vec::with_capacity(3);
+    for tok in low.split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C')).filter(|t| !t.is_empty()) {
+        if !matches!(tok, "fill" | "stroke" | "markers") || seen.contains(&tok) {
+            return None;
+        }
+        seen.push(tok);
+    }
+    if seen.is_empty() {
+        return None;
+    }
+    for k in ["fill", "stroke", "markers"] {
+        if !seen.contains(&k) {
+            seen.push(k);
+        }
+    }
+    let s_pos = seen.iter().position(|&k| k == "stroke").unwrap();
+    let f_pos = seen.iter().position(|&k| k == "fill").unwrap();
+    Some(if s_pos < f_pos { "stroke" } else { "normal" }.to_string())
 }
 
 type XmlNsMap = std::rc::Rc<HashMap<String, String>>;
@@ -12309,8 +12359,8 @@ fn apply_css_node(
             }
         }
     }
-    if let Some(style) = node.attrs.get("style") {
-        let closed_style = css_close_open_eof(&strip_css_comments(style));
+    if let Some(style) = node.attrs.get("style").cloned() {
+        let closed_style = css_close_open_eof(&strip_css_comments(&style));
         for (i, d) in parse_css_declarations(&closed_style).iter().enumerate() {
             let tier = if d.important { 4u8 } else { 2u8 };
             let key = (tier, 0, 0, 0, 0, i);
@@ -12330,6 +12380,9 @@ fn apply_css_node(
                 norm
             };
             record_std(dest, key, norm_use, is_var);
+        }
+        if closed_style != style {
+            node.attrs.insert("style".to_string(), closed_style);
         }
     }
 
@@ -18444,7 +18497,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/unread_parts.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 14);
+        assert!(cases.len() >= 17);
 
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
         let dlg_spec = ws.dialog("open_unread_notice").expect("open_unread_notice dialog exists");
@@ -19368,7 +19421,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/live_uses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid live_uses.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 109);
+        assert!(cases.len() >= 113);
         each_twin(cases);
         // Two sides that both lost their copy are alike: the name says where one lives.
         for c in cases {
@@ -19405,8 +19458,36 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 453);
+        assert!(cases.len() >= 456);
         each_twin(cases);
+    }
+
+    /// Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity.
+    #[test]
+    fn text_range_translucent_color_folds_alpha_into_opacity() {
+        use crate::geometry::tspan::{TspanFill, TspanStroke};
+        let src = r#"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><text x="10" y="25" font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)">A<tspan stroke-width="6" fill="rgba(9,9,9,.5)">B</tspan></text><text font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)"><textPath path="M10 75 L150 75">C<tspan stroke-width="4" fill="rgba(9,9,9,.5)" stroke="rgba(200,0,0,.5)">D</tspan></textPath></text></svg>"#;
+        let doc = svg_to_document(src);
+        let children = doc.layers[0].children().unwrap();
+        let Element::Text(t) = &*children[0] else { panic!("expected Text") };
+        let tf = t.fill.as_ref().unwrap();
+        assert!((tf.color.alpha() - 1.0).abs() < 1e-9 && (tf.opacity - 0.5).abs() < 1e-9);
+        let ts_parent = t.stroke.as_ref().unwrap();
+        assert!((ts_parent.color.alpha() - 1.0).abs() < 1e-9 && (ts_parent.opacity - 0.5).abs() < 1e-9);
+        let Some(TspanFill::Paint(rf)) = &t.tspans[1].fill else { panic!("expected range fill") };
+        assert!((rf.color.alpha() - 1.0).abs() < 1e-9 && (rf.opacity - 0.5).abs() < 1e-9);
+        let Some(TspanStroke::Paint(rs)) = &t.tspans[1].stroke else { panic!("expected range stroke") };
+        assert!((rs.color.alpha() - 1.0).abs() < 1e-9 && (rs.opacity - 0.5).abs() < 1e-9);
+
+        let Element::TextPath(tp) = &*children[1] else { panic!("expected TextPath") };
+        let Some(TspanFill::Paint(tpf)) = &tp.tspans[1].fill else { panic!("expected textPath range fill") };
+        assert!((tpf.color.alpha() - 1.0).abs() < 1e-9 && (tpf.opacity - 0.5).abs() < 1e-9);
+        let Some(TspanStroke::Paint(tps)) = &tp.tspans[1].stroke else { panic!("expected textPath range stroke") };
+        assert!((tps.color.alpha() - 1.0).abs() < 1e-9 && (tps.opacity - 0.5).abs() < 1e-9);
+
+        let saved1 = document_to_svg(&doc);
+        let saved2 = document_to_svg(&svg_to_document(&saved1));
+        assert_eq!(saved1, saved2);
     }
 
     /// Row 798: `path="" href="#p"` stays empty (SVG 2), and `href="" xlink:href="#pat"` does not report pattern unread.
@@ -19577,7 +19658,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 136);
+        assert!(cases.len() >= 142);
         each_twin(cases);
     }
 
@@ -19595,13 +19676,37 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 276);
+        assert!(cases.len() >= 297);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
             assert_eq!(got, want, "{name}: parsed stylesheet differs from attribute-only twin");
         }
+    }
+
+    #[test]
+    fn css_var_budget_counts_utf8_bytes() {
+        let base = format!(",{},", "\u{00e9}".repeat(15));
+        let decls = format!(
+            "--a:{base};--b:var(--a)var(--a)var(--a)var(--a);--c:var(--b)var(--b)var(--b)var(--b);\
+             --d:var(--c)var(--c)var(--c)var(--c);--e:var(--d)var(--d)var(--d)var(--d);\
+             --f:var(--e)var(--e)var(--e)var(--e);--h:var(--f)var(--f);--g:var(--f)var(--f)var(--f);"
+        );
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\">\
+             <rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#c00\" style=\"{decls}fill:var(--g,#0a0)\"/>\
+             <rect x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#c00\" style=\"{decls}fill:var(--h,#0a0)\"/>\
+             </svg>"
+        );
+        let twin = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\">\
+             <rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#0a0\"/>\
+             <rect x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#000\"/>\
+             </svg>";
+        assert_eq!(
+            crate::geometry::test_json::document_to_test_json(&svg_to_document(&svg)),
+            crate::geometry::test_json::document_to_test_json(&svg_to_document(twin)),
+        );
     }
 
     #[test]
@@ -19691,7 +19796,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_geometry.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_geometry.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 137);
+        assert!(cases.len() >= 140);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

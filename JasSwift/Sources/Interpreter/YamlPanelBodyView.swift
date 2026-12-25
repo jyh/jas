@@ -542,8 +542,6 @@ struct YamlElementView: View {
             renderGradientTile()
         case "gradient_slider":
             renderGradientSlider()
-        case "fill_stroke_widget":
-            renderContainer()
         case "separator":
             renderSeparator()
         case "spacer":

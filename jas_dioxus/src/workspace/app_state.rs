@@ -1379,27 +1379,6 @@ impl AppState {
         true
     }
 
-    /// Set the active attribute (fill or stroke, per fill_on_top) to None.
-    pub(crate) fn set_active_to_none(&mut self) {
-        if self.fill_on_top && self.apply_fill_to_edit_session(None, false) {
-            return;
-        }
-        if self.fill_on_top { self.app_default_fill = None } else { self.app_default_stroke = None }
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            if self.fill_on_top {
-                tab.model.default_fill = None;
-                if !tab.model.document().selection.is_empty() {
-                    tab.model.with_txn(|m| Controller::set_selection_fill(m, None));
-                }
-            } else {
-                tab.model.default_stroke = None;
-                if !tab.model.document().selection.is_empty() {
-                    tab.model.with_txn(|m| Controller::set_selection_stroke(m, None));
-                }
-            }
-        }
-    }
-
     /// Set the active color (fill or stroke, per fill_on_top) and push to recent colors.
     ///
     /// A colour pick changes the COLOUR and nothing else: each selected
@@ -1699,7 +1678,7 @@ impl AppState {
     /// Get the active default paint color (fill or stroke, per fill_on_top):
     /// the per-document default, else the app default.
     ///
-    /// Read by the native `color_panel_view`. It used to reach the app tier
+    /// Used to reach the app tier
     /// only in the `else` of `if let Some(tab)` — i.e. only with NO document
     /// open — so after File > New, whose fresh tab starts with an empty
     /// per-document tier, callers fell back to None while the panel beside them
@@ -1715,8 +1694,8 @@ impl AppState {
     /// reads the selection's colour first and falls back to these same two
     /// default tiers, matching JasSwift (row 399) and `color_actions.json`.
     ///
-    /// A None reaches here as None: the YAML None route and
-    /// `set_active_to_none` each clear BOTH tiers.
+    /// A None reaches here as None: the YAML None route (`set_active_color_none`)
+    /// clears BOTH tiers.
     pub(crate) fn active_color(&self) -> Option<Color> {
         self.tab()
             .and_then(|tab| {
@@ -6160,8 +6139,8 @@ mod stroke_panel_field_scope_tests {
             );
         }
 
-        // Setting the selected range to None via `/` (`set_active_to_none`) suppresses ONLY that range.
-        st.set_active_to_none();
+        // Setting the selected range to None via `/` (`set_active_color_none`) suppresses ONLY that range.
+        crate::interpreter::renderer::dispatch_action("set_active_color_none", &serde_json::Map::new(), &mut st);
         assert_eq!(st.active_fill_summary(), FillSummary::Uniform(None));
         {
             let Element::Text(te) = st.tab().unwrap().model.document().get_element(&vec![0, 0]).unwrap() else {
@@ -6586,14 +6565,14 @@ mod paint_in_hand {
         st
     }
 
-    /// `set_active_to_none` is a None like the YAML's: the next document takes it.
+    /// `set_active_color_none` clears both tiers so the next document takes it.
     #[test]
-    fn a_native_none_is_in_hand_in_the_next_document() {
+    fn a_none_is_in_hand_in_the_next_document() {
         for fill_side in [true, false] {
             let mut st = empty_app();
             st.add_tab(TabState::new());
             st.fill_on_top = fill_side;
-            st.set_active_to_none();
+            crate::interpreter::renderer::dispatch_action("set_active_color_none", &serde_json::Map::new(), &mut st);
             st.add_tab(TabState::new());
             let next = &st.tab().unwrap().model;
             assert_eq!((next.default_fill.is_none(), next.default_stroke.is_none()), (fill_side, !fill_side));

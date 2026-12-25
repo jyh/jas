@@ -1443,7 +1443,7 @@ pub(crate) fn DockGroupsView(edge: DockEdge) -> Element {
     let _ = revision();
 
     // Extract everything we need from AppState, then drop the borrow
-    // so child components (e.g. FillStrokeWidgetView) can borrow it.
+    // so child components can borrow it.
     let (right_dock_snapshot, live_panel_overrides, panel_state_table,
          live_state_map, selection_preds, active_doc_view, active_appearance) = {
         let st = app.borrow();
@@ -2233,7 +2233,7 @@ mod stroke_panel_override_tests {
         // the panel, not another document's (STROKE.md).
         st.commit_stroke_field("weight", &serde_json::json!(4.0));
         st.fill_on_top = false;
-        st.set_active_to_none();
+        crate::interpreter::renderer::dispatch_action("set_active_color_none", &serde_json::Map::new(), &mut st);
         assert_eq!(both(&st), (Some(4.0), None), "no stroke");
         st.app_default_stroke = Some(Stroke::new(Color::BLACK, 9.0));
         assert_eq!(both(&st).0, Some(4.0), "no stroke here, one elsewhere");
