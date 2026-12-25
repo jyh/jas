@@ -8993,6 +8993,14 @@ fn layers_drop_mark<'a>(target: &Option<(Vec<usize>, crate::document::layers_dro
     Some(DropMark { over: over.clone(), zone: landing.zone, refused: landing.refused.is_some(), line_at, depth })
 }
 
+/// The line that says where dragged rows would land: at the top or the bottom
+/// edge of its row, from the depth `depth`. Both edges are always named: one
+/// that is absent from the new style stays from the old one (row 120).
+fn drop_line_style(top: bool, depth: usize) -> String {
+    let (t, b) = if top { ("0", "auto") } else { ("auto", "0") };
+    format!("position:absolute;left:{}px;right:0;height:2px;top:{t};bottom:{b};pointer-events:none;background-color:var(--jas-accent,#3a7bd5);", 4 + depth * 16)
+}
+
 /// A flattened row from the document tree, ready for rendering.
 #[derive(Clone)]
 struct TreeRow {
@@ -10122,9 +10130,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                     };
                     let drop_line = drop_mark.as_ref()
                         .filter(|m| m.line_at.as_ref() == Some(&row.path))
-                        .map(|m| format!(
-                            "position:absolute;left:{}px;right:0;height:2px;{}:0;pointer-events:none;background-color:var(--jas-accent,#3a7bd5);",
-                            4 + m.depth * 16, if m.zone == Zone::Before { "top" } else { "bottom" }));
+                        .map(|m| drop_line_style(m.zone == Zone::Before, m.depth));
 
                     let row_dom_id = format!("lp_row_{}", row.path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("_"));
                     // Row 316 (309d): the row's and its select square's
@@ -14472,6 +14478,15 @@ mod tests {
         st.layers_type_filter.insert("rectangle".into());
         drag(&mut st, &[1, 0], 0.1);
         assert_eq!(st.tabs[st.active_tab].model.document().layers, doc.layers);
+    }
+
+    #[test]
+    fn the_layers_drop_line_names_both_edges_in_both_states() {
+        let named = |css: &str| css.split(';').filter_map(|d| d.split_once(':').map(|(k, _)| k.to_string())).collect::<Vec<_>>();
+        let (top, bottom) = (drop_line_style(true, 1), drop_line_style(false, 1));
+        assert_eq!(named(&top), named(&bottom), "a property that one state leaves out is kept from the other");
+        assert!(top.contains(";top:0;bottom:auto;") && bottom.contains(";top:auto;bottom:0;"), "{top} | {bottom}");
+        assert!(top.contains("left:20px"), "{top}");
     }
 
     #[test]
