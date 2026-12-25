@@ -2563,6 +2563,34 @@ class SettleTextFullTest(absltest.TestCase):
         self.assertEqual([sp.content for sp in t2.tspans], ["E", "F"])
         self.assertIsNone(t2.tspans[0].baseline_shift)
         self.assertAlmostEqual(t2.tspans[1].baseline_shift, 8.1, places=6)
+        self.assertNotIn("alignment-baseline", document_to_svg(doc))
+
+        # MED-1: non-inherited alignment-baseline must not copy across <use>/<symbol> fold
+        # unless child says inherit; MED-2: <a baseline-shift alignment-baseline> round
+        # <textPath> applies baseline-shift (no alignment-baseline) to the path text and
+        # sums both on direct sibling text.
+        svg2 = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">'
+            '<defs>'
+            '<text id="u1" x="10" y="40" font-family="Helvetica" font-size="40">U</text>'
+            '<text id="u2" x="10" y="40" font-family="Helvetica" font-size="40" alignment-baseline="inherit">V</text>'
+            '<path id="p" d="M10 100 L210 100"/>'
+            '</defs>'
+            '<use href="#u1" alignment-baseline="middle"/>'
+            '<use href="#u2" alignment-baseline="middle"/>'
+            '<text x="10" y="100" font-family="Helvetica" font-size="40">'
+            '<a href="#x" baseline-shift="10px" alignment-baseline="middle">A<textPath href="#p">B</textPath></a>'
+            '</text>'
+            '</svg>'
+        )
+        doc2 = svg_to_document(svg2)
+        u1, u2 = doc2.layers[0].children[0], doc2.layers[0].children[1]
+        self.assertIsNone(u1.tspans[0].baseline_shift)
+        self.assertAlmostEqual(u2.tspans[0].baseline_shift, -8.1, places=6)
+        split_layer = doc2.layers[1]
+        sib_text, path_text = split_layer.children[0], split_layer.children[1]
+        self.assertAlmostEqual(sib_text.tspans[0].baseline_shift, -0.6, places=6)
+        self.assertAlmostEqual(path_text.tspans[0].baseline_shift, 7.5, places=6)
 
 
 if __name__ == "__main__":

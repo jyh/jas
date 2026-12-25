@@ -30,7 +30,7 @@ here.*
 
 **Now:** `alignment-baseline` is settled to the matching per-span vertical baseline shift (non-inherited unless `inherit` is specified, and overriding `dominant-baseline` when an explicit baseline keyword is given), matching Chrome.
 
-**Not changed:** text without `alignment-baseline` opens and saves identically.
+**Not changed:** text without `alignment-baseline` opens and saves identically, except that a `<tspan>` combining `baseline-shift` with `dy` now sums both vertical shifts instead of dropping `dy`.
 
 **Pinned by** `alignment_baseline_tspan_keywords`, `alignment_baseline_non_inherited_and_explicit_inherit`, `alignment_baseline_with_dominant_baseline_and_baseline_shift`, `alignment_baseline_css_and_invalid_fallback`, and `alignment_baseline_textpath_and_inner_tspan` in `test_fixtures/svg_css/spellings.json`.
 

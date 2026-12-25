@@ -2719,6 +2719,23 @@ private func inheritsTransform(_ node: XMLElement) -> Bool {
     }
 }
 
+/// Non-inherited presentation attributes that do not apply to a `<g>` wrapper
+/// and must not copy onto its sole child on fold unless the child explicitly
+/// asks for `inherit`. Mirrors Rust `NON_INHERITED_FOLD_DROP`.
+private let nonInheritedFoldDrop: [String] = [
+    "alignment-baseline",
+    "baseline-shift",
+    "overflow",
+    "unicode-bidi",
+    "vector-effect",
+    "clip",
+    "stop-color",
+    "stop-opacity",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+]
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -2748,6 +2765,17 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     // What it takes from above, and a size in the size above, are the group's.
     for p in paintNames + fontNames + ["color", "visibility", "clip-rule"] {
         if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
+    }
+    for p in nonInheritedFoldDrop {
+        if let parentV = node.said(p) {
+            node.say(p, nil)
+            if let childV = only.said(p) {
+                let s = trimSvgWs(childV)
+                if isAsciiOnly(s) && cssSame(cssAsciiLower(s), "inherit") {
+                    only.say(p, parentV)
+                }
+            }
+        }
     }
     if let a = node.said(lineName), let b = only.said(lineName) {
         only.say(lineName, addLines(linesSaid(a), linesSaid(b)))
@@ -5651,7 +5679,8 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     var tpRuns: [Run] = []
                     let tpX: Double? = seenLetters ? nil : rawStartX
                     var tpPlace = seenLetters ? Place() : Place(x: nil, y: nil, dx: rawStartDx, dy: rawStartDy)
-                    gatherWithFont(e, nil, tpHere, tpHere.font, false, &tpPlace, &tpRuns, replaceDeltas: true, beforeOut: lastRun(), baseDomDy: tpDomDy)
+                    let tpOuter: [String: String]? = outer?["baseline-shift"].map { ["baseline-shift": $0] }
+                    gatherWithFont(e, tpOuter, tpHere, tpHere.font, false, &tpPlace, &tpRuns, replaceDeltas: true, beforeOut: lastRun(), baseDomDy: tpDomDy)
                     // A last blank with an `x` of its own begins a new place: it is
                     // no part of the line on the path, which would move by it.
                     while tpRuns.count > 1, let last = tpRuns.last,
@@ -5667,10 +5696,19 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 } else if isSvgTag(e.tag, "a") && linksWithTp.contains(ObjectIdentifier(e)) {
                     var inner = topHere
                     takeNamed(e, &inner)
+                    tspanSpacing(e, inner, topHere.font, textFont, topHere.ls)
                     var says = spanSays(e, link: true, ours: false)
                     sayLines(&says, inner)
                     let linkHasLooks = !says.isEmpty
-                    for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
+                    for (p, v) in outer ?? [:] {
+                        if cssSame(p, "baseline-shift") && says[p] != nil {
+                            if let pv = parseSvgNumberStrict(v) {
+                                _ = addRunBaselineShift(&says, pv)
+                            }
+                        } else if says[p] == nil {
+                            says[p] = v
+                        }
+                    }
                     let nextOuter = (linkHasLooks || outer != nil) ? says : nil
                     stack.append(SFrame(pieces: takePieces(e), idx: 0, outer: nextOuter, here: inner, isRoot: false))
                 } else if isSvgTag(e.tag, "tspan") || isSvgTag(e.tag, "a") {

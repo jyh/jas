@@ -14320,6 +14320,21 @@ def _takes_from_above(prop: str, raw: str) -> bool:
     return _normalize_css_presentation_value(prop, s, allow_css_wide=False, is_css=False) is None
 
 
+_SETTLE_NON_INHERITED_FOLD_DROP: tuple[str, ...] = (
+    "alignment-baseline",
+    "baseline-shift",
+    "overflow",
+    "unicode-bidi",
+    "vector-effect",
+    "clip",
+    "stop-color",
+    "stop-opacity",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+)
+
+
 def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_vw: float, root_vh: float) -> bool:
     """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
     (mirroring Rust `foreign::fold_into_only_child`). Mutates `node` in place."""
@@ -14354,6 +14369,11 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
     for p in list(only.attrib.keys()):
         if p in _SETTLE_INHERITED_PROPS and _takes_from_above(p, only.attrib[p]):
             del only.attrib[p]
+    for p in _SETTLE_NON_INHERITED_FOLD_DROP:
+        if p in node.attrib:
+            parent_v = node.attrib.pop(p)
+            if p in only.attrib and _ascii_lower(_trim_svg_ws(only.attrib[p])) == "inherit":
+                only.attrib[p] = parent_v
     if "text-decoration" in node.attrib and "text-decoration" in only.attrib:
         only.attrib["text-decoration"] = _add_lines(_lines_said(node), _lines_said(only))
     _settle_plain_size(only, font, root_font, root_vw, root_vh)
@@ -16322,9 +16342,15 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     else:
                         tp_x = raw_start_x
                         tp_place = _SettlePlace(None, None, raw_start_dx, raw_start_dy)
+                    tp_outer = (
+                        {"baseline-shift": top[0]["baseline-shift"]}
+                        if top[0] is not None and "baseline-shift" in top[0]
+                        else None
+                    )
                     _settle_gather_runs(
                         child, tp_here, False, tp_place, tp_runs, tp_kept,
-                        replace_deltas=True, before_out=_last_run(), base_dom_dy=tp_dom_dy,
+                        initial_outer=tp_outer, replace_deltas=True,
+                        before_out=_last_run(), base_dom_dy=tp_dom_dy,
                     )
                     # A last blank with an `x` of its own begins a new place: it is
                     # no part of the line on the path, which would move by it.
@@ -16345,12 +16371,18 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     top_here = top[1]
                     inner = top_here.clone()
                     _settle_take_named(child, inner)
+                    _settle_tspan_spacing(child, inner, top_here.font, text_font, top_here.ls)
                     says = _settle_span_says(child, True, False)
                     _settle_say_lines(says, inner)
                     parent_outer = top[0]
                     if parent_outer is not None:
                         for p, v in parent_outer.items():
-                            says.setdefault(p, v)
+                            if p == "baseline-shift" and p in says:
+                                pv = _parse_svg_number_strict(v)
+                                if pv is not None:
+                                    _add_run_baseline_shift(says, pv)
+                            else:
+                                says.setdefault(p, v)
                     next_outer = None if (not says and parent_outer is None) else dict(says)
                     stack.append([next_outer, inner, _stream(child), 0, False])
                 elif ctag in ("tspan", "a"):

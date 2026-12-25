@@ -4518,4 +4518,30 @@ private func visName(_ v: Visibility) -> String {
     #expect(t2.tspans.map(\.content) == ["E", "F"])
     #expect(t2.tspans[0].baselineShift == nil)
     #expect(abs((t2.tspans[1].baselineShift ?? 0) - 8.1) < 1e-6)
+    #expect(!documentToSvg(doc).contains("alignment-baseline"))
+
+    let svg2 = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+      <defs>
+        <text id="u1" x="10" y="40" font-family="Helvetica" font-size="40">U</text>
+        <text id="u2" x="10" y="40" font-family="Helvetica" font-size="40" alignment-baseline="inherit">V</text>
+        <path id="p" d="M10 100 L210 100"/>
+      </defs>
+      <use href="#u1" alignment-baseline="middle"/>
+      <use href="#u2" alignment-baseline="middle"/>
+      <text x="10" y="100" font-family="Helvetica" font-size="40"><a href="#x" baseline-shift="10px" alignment-baseline="middle">A<textPath href="#p">B</textPath></a></text>
+    </svg>
+    """
+    let doc2 = try svgToDocument(svg2)
+    guard case .text(let u1) = doc2.layers[0].children[0],
+          case .text(let u2) = doc2.layers[0].children[1],
+          case .text(let sib) = doc2.layers[1].children[0],
+          case .textPath(let tp) = doc2.layers[1].children[1] else {
+        Issue.record("expected u1, u2, sib text, and textPath")
+        return
+    }
+    #expect(u1.tspans[0].baselineShift == nil)
+    #expect(abs((u2.tspans[0].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(abs((sib.tspans[0].baselineShift ?? 0) - (-0.6)) < 1e-6)
+    #expect(abs((tp.tspans[0].baselineShift ?? 0) - 7.5) < 1e-6)
 }

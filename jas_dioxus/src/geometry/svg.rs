@@ -21351,5 +21351,29 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(contents2, vec!["E", "F"]);
         assert!(t2.tspans[0].baseline_shift.is_none());
         assert!((t2.tspans[1].baseline_shift.unwrap() - 8.1).abs() < 1e-6);
+        assert!(!document_to_svg(&doc).contains("alignment-baseline"));
+
+        // MED-1 + MED-2: <use> fold does not leak non-inherited alignment-baseline,
+        // and <a baseline-shift alignment-baseline> round <textPath> applies shift
+        // (no alignment) to path text while summing both on direct sibling text.
+        let svg2 = concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160"><defs>"##,
+            r##"<text id="u1" x="10" y="40" font-family="Helvetica" font-size="40">U</text>"##,
+            r##"<text id="u2" x="10" y="40" font-family="Helvetica" font-size="40" alignment-baseline="inherit">V</text>"##,
+            r##"<path id="p" d="M10 100 L210 100"/></defs>"##,
+            r##"<use href="#u1" alignment-baseline="middle"/>"##,
+            r##"<use href="#u2" alignment-baseline="middle"/>"##,
+            r##"<text x="10" y="100" font-family="Helvetica" font-size="40">"##,
+            r##"<a href="#x" baseline-shift="10px" alignment-baseline="middle">A<textPath href="#p">B</textPath></a></text></svg>"##,
+        );
+        let doc2 = svg_to_document(svg2);
+        let Element::Text(u1) = doc2.layers[0].children().unwrap()[0].as_ref() else { panic!("expected u1") };
+        let Element::Text(u2) = doc2.layers[0].children().unwrap()[1].as_ref() else { panic!("expected u2") };
+        assert!(u1.tspans[0].baseline_shift.is_none());
+        assert!((u2.tspans[0].baseline_shift.unwrap() - (-8.1)).abs() < 1e-6);
+        let Element::Text(sib) = doc2.layers[1].children().unwrap()[0].as_ref() else { panic!("expected sib text") };
+        let Element::TextPath(tp) = doc2.layers[1].children().unwrap()[1].as_ref() else { panic!("expected textPath") };
+        assert!((sib.tspans[0].baseline_shift.unwrap() - (-0.6)).abs() < 1e-6);
+        assert!((tp.tspans[0].baseline_shift.unwrap() - 7.5).abs() < 1e-6);
     }
 }

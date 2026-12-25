@@ -2209,6 +2209,23 @@ fn inherits_transform(node: &XmlNode) -> bool {
     })
 }
 
+/// Non-inherited presentation attributes that do not apply to a `<g>` wrapper
+/// and must not copy onto its sole child on fold unless the child explicitly
+/// asks for `inherit`.
+const NON_INHERITED_FOLD_DROP: &[&str] = &[
+    "alignment-baseline",
+    "baseline-shift",
+    "overflow",
+    "unicode-bidi",
+    "vector-effect",
+    "clip",
+    "stop-color",
+    "stop-opacity",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+];
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -2245,6 +2262,13 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     only.attrs.retain(|p, v| {
         !PAINT.iter().chain(FONT).chain(&["color", "visibility", "clip-rule"]).any(|q| q == p) || !takes_from_above(p, v)
     });
+    for &p in NON_INHERITED_FOLD_DROP {
+        if let Some(parent_v) = node.attrs.remove(p) {
+            if only.attrs.get(p).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit")) {
+                only.attrs.insert(p.into(), parent_v);
+            }
+        }
+    }
     if let (Some(a), Some(b)) = (node.attrs.get(LINE), only.attrs.get(LINE)) {
         let both = add_lines(Some(&lines_said(Some(a))), lines_said(Some(b)));
         only.attrs.insert(LINE.into(), both);
@@ -5483,7 +5507,12 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         } else {
                             (raw_start_x, Place { x: None, y: None, dx: raw_start_dx, dy: raw_start_dy })
                         };
-                        gather_with_font(&mut child, None, &tp_here, tp_here.font, false, &mut tp_place, &mut tp_runs, true, last_run(&segments), tp_dom_dy);
+                        let tp_outer: Option<HashMap<String, String>> = top
+                            .outer
+                            .as_ref()
+                            .and_then(|o| o.get("baseline-shift"))
+                            .map(|bs| HashMap::from([("baseline-shift".to_string(), bs.clone())]));
+                        gather_with_font(&mut child, tp_outer.as_ref(), &tp_here, tp_here.font, false, &mut tp_place, &mut tp_runs, true, last_run(&segments), tp_dom_dy);
                         // A last blank with an `x` of its own begins a new place: it is
                         // no part of the line on the path, which would move by it.
                         while tp_runs.len() > 1
@@ -5513,12 +5542,19 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         if a_has_tp[aid] {
                             let mut inner = top.here.clone();
                             take_named(&mut child, &mut inner);
+                            tspan_spacing(&mut child, &inner, top.here.font, text_font, top.here.ls);
                             let mut says = span_says(&child, true, false);
                             say_lines(&mut says, &inner);
                             let link_has_looks = !says.is_empty();
                             if let Some(parent_outer) = &top.outer {
                                 for (p, v) in parent_outer {
-                                    says.entry(p.clone()).or_insert_with(|| v.clone());
+                                    if p == "baseline-shift" && says.contains_key(p) {
+                                        if let Some(pv) = super::parse_svg_number_strict(v) {
+                                            add_run_baseline_shift(&mut says, pv);
+                                        }
+                                    } else {
+                                        says.entry(p.clone()).or_insert_with(|| v.clone());
+                                    }
                                 }
                             }
                             let next_outer = (link_has_looks || top.outer.is_some()).then_some(says);
