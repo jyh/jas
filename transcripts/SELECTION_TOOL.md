@@ -116,7 +116,9 @@ translate.
   which only some points were selected becomes selected whole (a
   click with Shift takes such a path out instead). The rest of the
   selection stays. An element whose frame is singular is never
-  selected.
+  selected; a Transformed wrapper that keeps strokes (`scale_strokes=false`)
+  carries its matrix in its coordinates rather than its frame, so under a
+  singular matrix it answers along its mapped geometry.
 - **Drag on selected element** — translates the selection. The
   document is snapshotted once, at the first move, so the whole
   drag is a single undoable step, and the next drag is another.
@@ -176,7 +178,10 @@ rotated group is selected under the marquee the user drags, and
 nowhere else. A Transformed live element is one element unless it
 is the innermost isolation entry; then the probe and the marquee
 reach its child, under the frame the element gives its child. An
-element whose frame is singular is never selected by the marquee.
+element whose frame is singular is never selected by the marquee; a
+Transformed wrapper that keeps strokes (`scale_strokes=false`) carries its
+matrix in its coordinates rather than its frame, so under a singular matrix
+it answers along its mapped geometry.
 
 **Drag behavior:**
 
