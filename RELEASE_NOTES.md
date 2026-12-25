@@ -22,9 +22,17 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
-## 2026-12-25 — `clip-rule` inherited from ancestors above `<clipPath>` (every app)
+## 2026-12-25 — A `clip-rule` that stands above a `<clipPath>` is read (every app)
 
-Imported SVG drawings that set `clip-rule` on the root `<svg>`, a `<g>`, or a `<defs>` around a `<clipPath>` now inherit that winding rule into the clip's shapes (so even-odd clip holes stay cut out instead of filling solid, while `fill-rule` never stands in for `clip-rule`). Previously `clip-rule` was read only on the `<clipPath>` element and its direct shape child, ignoring any rule declared higher in the tree.
+**Affects:** an opened or pasted SVG that says `clip-rule` on its root, or on a `<g>` or `<defs>` around the `<clipPath>`, as an attribute, in a `style` or by a stylesheet.
+
+**Before:** the rule was read from the `<clipPath>` and its shape alone, so an even-odd clip was cut without its holes.
+
+**Now:** the shape takes the rule that stands nearest above it; `initial` is nonzero, and a word that is no rule counts as not said. `fill-rule` still says nothing about a clip.
+
+**Not changed:** a drawing that this app has already saved holds its clip as a mask, as it was read then; open the original file again to have the holes.
+
+**Pinned by** the fifteen new cases of `test_fixtures/svg_clips/clip_paths.json` (`clip_evenodd_from_root` and after) and three pairs of `test_fixtures/svg_css/spellings.json` (`r880_...`).
 
 ## 2026-12-25 — A soft return pasted or typed into a text begins a new line (every app)
 
