@@ -9130,11 +9130,16 @@ fn css_find_subst_open(s: &str, start: usize, end: usize) -> Option<(usize, usiz
                 i += 4;
                 continue;
             }
-            if c == b'\\' || s[i..n].chars().next().is_some_and(is_css_ident_start) {
+            if (c == b'\\' && i + 1 < n && !matches!(b[i + 1], b'\n' | b'\r' | b'\x0C'))
+                || (c != b'\\' && s[i..n].chars().next().is_some_and(is_css_ident_start))
+            {
                 let mut j = i;
                 let mut has_esc = false;
                 while j < n {
                     if b[j] == b'\\' {
+                        if j + 1 < n && matches!(b[j + 1], b'\n' | b'\r' | b'\x0C') {
+                            break;
+                        }
                         has_esc = true;
                         j = skip_css_escape(s, j);
                     } else if let Some(ch) = s[j..n].chars().next() && is_css_ident_char(ch) {
@@ -9323,7 +9328,11 @@ fn css_validate_var_syntax(s: &str) -> bool {
                     let mut j = i;
                     let mut has_esc = false;
                     while j < n {
-                        if b[j] == b'\\' { has_esc = true; j = skip_css_escape(s, j); }
+                        if b[j] == b'\\' {
+                            if j + 1 < n && matches!(b[j + 1], b'\n' | b'\r' | b'\x0C') { break; }
+                            has_esc = true;
+                            j = skip_css_escape(s, j);
+                        }
                         else if let Some(ch) = s[j..].chars().next() && is_css_ident_char(ch) { j += ch.len_utf8(); }
                         else { break; }
                     }
@@ -19637,7 +19646,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 286);
+        assert!(cases.len() >= 297);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

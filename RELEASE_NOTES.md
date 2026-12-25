@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — Backslash-newline CSS escapes and ASCII-only keyword lowering (web, Mac and Windows)
+
+**Affects:** imported SVG drawings whose stylesheets or inline styles contain a backslash immediately before a newline followed by `var()` or `url(...)` (for example `a\<newline>var(--c)` or `a\<newline>url(a b)`), or CSS/SVG keywords written with non-ASCII lookalike characters such as the Kelvin sign `U+212A` (for example `mix-blend-mode: darKen` or `display: blocK`).
+
+**Before:** the CSS custom-property scanner treated a backslash before a newline as part of the preceding identifier and swallowed a following `var()` or `url(...)`, and the Python reference and Mac app used Unicode lowercasing instead of ASCII-only lowercasing for CSS/SVG keywords, accepting `U+212A` as `k`.
+
+**Now:** a backslash before a newline terminates any preceding identifier instead of swallowing the following function token, and all three ports use ASCII-only lowercasing for CSS/SVG keywords and color functions, matching Chrome.
+
+**Pinned by** the `r816_*` cases in `test_fixtures/svg_css/css_cascade.json` (`test_svg_css_cascade_corpus`, `svg_css_cascade_corpus`, `svgCssCascadeCorpus`).
+
 ## 2026-12-24 — `paint-order` renders strokes under fills on import (web, Mac and Windows)
 
 **Affects:** imported SVG drawings using the `paint-order` presentation attribute or CSS property (including inheritance from `<g>`/`<svg>`, `<use href="#..." paint-order="stroke"/>`, CSS custom properties `var()`, and `<text>`) where `stroke` precedes `fill` on an element that has both fill and stroke.

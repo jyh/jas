@@ -29,6 +29,11 @@ from geometry.path_ops import plain_segments
 from geometry.transformed import map_path_commands
 
 _PT_TO_PX = 96.0 / 72.0
+_ASCII_LOWER_TRANS = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _ascii_lower(s: str) -> str:
+    return s.translate(_ASCII_LOWER_TRANS)
 
 
 def _px(v: float) -> float:
@@ -54,7 +59,7 @@ def fmt_matrix_entry(v: float) -> str:
     s = repr(v)
     if "e" not in s and "E" not in s:
         return s if "." in s else s + ".0"
-    mantissa, exp_s = s.lower().split("e", 1)
+    mantissa, exp_s = _ascii_lower(s).split("e", 1)
     exp = int(exp_s)
     neg = mantissa.startswith("-")
     if neg or mantissa.startswith("+"):
@@ -592,21 +597,21 @@ def _own_paint(elem: Element) -> str:
 
 
 def _blend_mode(node: ET.Element) -> BlendMode:
-    attr = _trim_svg_ws(node.get("mix-blend-mode") or "").lower()
+    attr = _ascii_lower(_trim_svg_ws(node.get("mix-blend-mode") or ""))
     if attr:
         try:
             return BlendMode(attr.replace("-", "_"))
         except ValueError:
             return BlendMode.NORMAL
-    said = re.search(r"mix-blend-mode[ \t\n\x0c\r]*:[ \t\n\x0c\r]*([a-z-]+)", node.get("style", ""), flags=re.IGNORECASE)
+    said = re.search(r"mix-blend-mode[ \t\n\x0c\r]*:[ \t\n\x0c\r]*([a-z-]+)", node.get("style", ""), flags=re.IGNORECASE | re.ASCII)
     try:
-        return BlendMode(said.group(1).lower().replace("-", "_")) if said else BlendMode.NORMAL
+        return BlendMode(_ascii_lower(said.group(1)).replace("-", "_")) if said else BlendMode.NORMAL
     except ValueError:
         return BlendMode.NORMAL
 
 
 def _visibility(node: ET.Element) -> Visibility:
-    if _trim_svg_ws(node.get("display", "")).lower() == "none":
+    if _ascii_lower(_trim_svg_ws(node.get("display", ""))) == "none":
         return Visibility.INVISIBLE
     return Visibility.OUTLINE if _jas_get(node, "visibility") == "outline" else Visibility.PREVIEW
 
@@ -1929,7 +1934,7 @@ def _parse_color_opt(s: str, current_color=None, allow_transparent: bool = False
 def _parse_color(s: str) -> Color | None:
     """Parse color string: rgb()/rgba(), #RRGGBB, #RGB, named colors, or 'none'."""
     s = _trim_svg_ws(s)
-    if s.lower() == "none":
+    if _ascii_lower(s) == "none":
         return None
     c = _parse_color_opt(s)
     if c is not None:
@@ -1951,7 +1956,7 @@ def _split_paint_url(v: str) -> tuple[str, str, str] | None:
     value closes what is still open, as in CSS."""
     t = _trim_svg_ws(v)
     n = len(t)
-    if n < 5 or not (t[:4].isascii() and t[:4].lower() == "url("):
+    if n < 5 or not (t[:4].isascii() and _ascii_lower(t[:4]) == "url("):
         return None
     i = 4
     while i < n and t[i] in _SVG_WS:
@@ -2002,14 +2007,14 @@ def _split_paint_url(v: str) -> tuple[str, str, str] | None:
 def _is_valid_paint_value(s: str) -> bool:
     """Whether ``s`` is a valid SVG ``fill``/``stroke`` paint value."""
     t = _trim_svg_ws(s)
-    if t.lower() == "none":
+    if _ascii_lower(t) == "none":
         return True
-    if len(t) >= 4 and t[:4].isascii() and t[:4].lower() == "url(":
+    if len(t) >= 4 and t[:4].isascii() and _ascii_lower(t[:4]) == "url(":
         sp = _split_paint_url(t)
         if sp is None:
             return False
         rest = sp[2]
-        if not rest or rest.lower() == "none":
+        if not rest or _ascii_lower(rest) == "none":
             return True
         return _is_valid_color_value(rest)
     return _is_valid_color_value(t)
@@ -2028,7 +2033,7 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
 
     def apply_prop(prop: str, raw: str) -> None:
         v = _trim_svg_ws(raw)
-        low = v.lower()
+        low = _ascii_lower(v)
         if low in ("inherit", "unset", "revert"):
             return
         if low == "initial":
@@ -2056,7 +2061,7 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
             if ":" not in decl:
                 continue
             k, v = decl.split(":", 1)
-            prop = _trim_svg_ws(k).lower()
+            prop = _ascii_lower(_trim_svg_ws(k))
             if prop not in ("fill", "stroke", "color"):
                 continue
             v, _ = _strip_top_level_important(_trim_svg_ws(v))
@@ -2071,7 +2076,7 @@ def _color_uses_current_color(val: str) -> bool:
 
 def _resolve_color_current_color(val: str, current: str) -> str:
     t = _trim_svg_ws(val)
-    if t.isascii() and t.lower() == "currentcolor":
+    if t.isascii() and _ascii_lower(t) == "currentcolor":
         return current
     if not _color_uses_current_color(t):
         return val
@@ -2122,7 +2127,7 @@ def _parse_text_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
     `parse_text_fill`."""
     if val is _PAINT_UNSET:
         val = node.get("fill")
-    if val is None or _trim_svg_ws(val).lower() == "none":
+    if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
     gid = _paint_url_id(val)
     if gid is not None and gid in _ACTIVE_STD_GRADIENTS:
@@ -2139,11 +2144,11 @@ def _parse_text_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
 def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
     if val is _PAINT_UNSET:
         val = node.get("fill")
-    if val is None or _trim_svg_ws(val).lower() == "none":
+    if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
     if _paint_url_id(val) is not None:
         fb = _paint_fallback(val)
-        if not fb or fb.lower() == "none":
+        if not fb or _ascii_lower(fb) == "none":
             return None
         val = fb
     c = _parse_color(val)
@@ -2156,11 +2161,11 @@ def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
 def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
     if val is _PAINT_UNSET:
         val = node.get("stroke")
-    if val is None or _trim_svg_ws(val).lower() == "none":
+    if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
     if _paint_url_id(val) is not None:
         fb = _paint_fallback(val)
-        c = (_parse_color(fb) if fb and fb.lower() != "none" else None) or RgbColor(0.0, 0.0, 0.0)
+        c = (_parse_color(fb) if fb and _ascii_lower(fb) != "none" else None) or RgbColor(0.0, 0.0, 0.0)
     else:
         c = _parse_color(val)
         if c is None:
@@ -2178,7 +2183,7 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
     # Mirrors the Rust `parse_stroke`.
     dashes: list[float] = []
     raw = node.get("stroke-dasharray", "")
-    if _trim_svg_ws(raw).lower() != "none":
+    if _ascii_lower(_trim_svg_ws(raw)) != "none":
         toks = _split_comma_wsp(raw)
         if toks is not None:
             for tok in toks:
@@ -2420,7 +2425,7 @@ def _inline_style_map(node: ET.Element) -> dict[str, str]:
             continue
         k, v = decl.split(":", 1)
         val, _ = _strip_top_level_important(_trim_svg_ws(v))
-        out[_trim_svg_ws(k).lower()] = val
+        out[_ascii_lower(_trim_svg_ws(k))] = val
     return out
 
 
@@ -2430,7 +2435,7 @@ def _node_current_color_css(node: ET.Element, inherited):
     if raw is None:
         return inherited
     t = _trim_svg_ws(raw)
-    low = t.lower()
+    low = _ascii_lower(t)
     if low == "initial":
         return None
     if low in ("inherit", "unset", "revert", "currentcolor"):
@@ -2443,7 +2448,7 @@ def _node_current_color_css(node: ET.Element, inherited):
 
 def _resolve_stop_color(raw: str | None, current: tuple[RgbColor, float] | None) -> tuple[RgbColor, float]:
     t = _trim_svg_ws(raw if raw is not None else "black")
-    low = t.lower()
+    low = _ascii_lower(t)
     if low == "transparent":
         return (RgbColor(0.0, 0.0, 0.0), 0.0)
     if low == "currentcolor":
@@ -2468,7 +2473,7 @@ def _node_stop_opacity(node: ET.Element, parent_so: float) -> float:
         if raw is None:
             continue
         t = _trim_svg_ws(raw)
-        low = t.lower() if t.isascii() else ""
+        low = _ascii_lower(t) if t.isascii() else ""
         if low == "inherit":
             return parent_so
         if low in ("initial", "unset", "revert"):
@@ -2490,7 +2495,7 @@ def _node_stop_color(
         if raw is None:
             continue
         t = _trim_svg_ws(raw)
-        low = t.lower() if t.isascii() else ""
+        low = _ascii_lower(t) if t.isascii() else ""
         if low == "inherit":
             return parent_sc
         if low in ("initial", "unset", "revert"):
@@ -3056,7 +3061,7 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
                     elem = dataclasses.replace(elem, stroke=None)
                 elif kind == "fallback":
                     fb = _paint_fallback(raw)
-                    has_fb = bool(fb) and fb.lower() != "none" and _parse_color(fb) is not None
+                    has_fb = bool(fb) and _ascii_lower(fb) != "none" and _parse_color(fb) is not None
                     if not has_fb:
                         elem = dataclasses.replace(elem, stroke=None)
     return elem
@@ -3469,7 +3474,7 @@ def _parse_text_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
     / unbacked fallback) just like `_parse_text_fill`."""
     if val is _PAINT_UNSET:
         val = node.get("stroke")
-    if val is None or _trim_svg_ws(val).lower() == "none":
+    if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
     gid = _paint_url_id(val)
     stop_alpha = 1.0
@@ -3482,12 +3487,12 @@ def _parse_text_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
                 return None
             else:
                 fb = _paint_fallback(val)
-                c = _parse_color(fb) if (fb and fb.lower() != "none") else None
+                c = _parse_color(fb) if (fb and _ascii_lower(fb) != "none") else None
                 if c is None:
                     return None
         else:
             fb = _paint_fallback(val)
-            c = _parse_color(fb) if (fb and fb.lower() != "none") else None
+            c = _parse_color(fb) if (fb and _ascii_lower(fb) != "none") else None
             if c is None:
                 return None
     else:
@@ -3513,7 +3518,7 @@ def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -
     raw_stroke = node.get("stroke")
     stop_alpha = 1.0
     if raw_stroke is not None:
-        low = _trim_svg_ws(raw_stroke).lower()
+        low = _ascii_lower(_trim_svg_ws(raw_stroke))
         if low == "none":
             return "none"
         gid = _paint_url_id(raw_stroke)
@@ -3526,12 +3531,12 @@ def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -
                     return "none" if parent_stroke is not None else None
                 else:
                     fb = _paint_fallback(raw_stroke)
-                    c = _parse_color(fb) if (fb and fb.lower() != "none") else None
+                    c = _parse_color(fb) if (fb and _ascii_lower(fb) != "none") else None
                     if c is None:
                         return "none" if parent_stroke is not None else None
             else:
                 fb = _paint_fallback(raw_stroke)
-                c = _parse_color(fb) if (fb and fb.lower() != "none") else None
+                c = _parse_color(fb) if (fb and _ascii_lower(fb) != "none") else None
                 if c is None:
                     if _is_valid_paint_value(raw_stroke):
                         return "none" if parent_stroke is not None else None
@@ -3577,7 +3582,7 @@ def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -
     raw_da = node.get("stroke-dasharray")
     if raw_da is not None:
         dashes: list[float] = []
-        if _trim_svg_ws(raw_da).lower() != "none":
+        if _ascii_lower(_trim_svg_ws(raw_da)) != "none":
             toks = _split_comma_wsp(raw_da)
             if toks is not None:
                 for tok in toks:
@@ -3647,7 +3652,7 @@ def _parse_tspan(node, parent_px: float = 16.0, parent_stroke: Stroke | None = N
     raw_fill = node.get("fill")
     if raw_fill is None:
         tspan_fill = None
-    elif _trim_svg_ws(raw_fill).lower() == "none":
+    elif _ascii_lower(_trim_svg_ws(raw_fill)) == "none":
         tspan_fill = "none"
     else:
         tspan_fill = _parse_text_fill(node)
@@ -3959,10 +3964,10 @@ def _collect_mask_defs(root: ET.Element) -> tuple[dict[str, ET.Element], dict[st
 
 def _is_clip_child_hidden(node: ET.Element) -> bool:
     styles = _inline_style_map(node)
-    disp = _trim_svg_ws(styles.get("display") or node.get("display") or "").lower()
+    disp = _ascii_lower(_trim_svg_ws(styles.get("display") or node.get("display") or ""))
     if disp == "none":
         return True
-    vis = _trim_svg_ws(styles.get("visibility") or node.get("visibility") or "").lower()
+    vis = _ascii_lower(_trim_svg_ws(styles.get("visibility") or node.get("visibility") or ""))
     return vis in ("hidden", "collapse")
 
 
@@ -4021,7 +4026,7 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
     try:
         is_obb = cp_node.get("clipPathUnits") == "objectBoundingBox"
         cp_styles = _inline_style_map(cp_node)
-        outer_rule_str = _trim_svg_ws(cp_styles.get("clip-rule") or cp_node.get("clip-rule") or "").lower()
+        outer_rule_str = _ascii_lower(_trim_svg_ws(cp_styles.get("clip-rule") or cp_node.get("clip-rule") or ""))
         outer_rule = FillRule.EVENODD if outer_rule_str == "evenodd" else FillRule.NONZERO
         # Parse `<clipPath transform="...">` in outer user units (Chrome-verified).
         cp_transform = _parse_transform(cp_node)
@@ -4033,7 +4038,7 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
             if _is_clip_child_hidden(child):
                 continue
             c_styles = _inline_style_map(child)
-            c_rule_str = _trim_svg_ws(c_styles.get("clip-rule") or child.get("clip-rule") or "").lower()
+            c_rule_str = _ascii_lower(_trim_svg_ws(c_styles.get("clip-rule") or child.get("clip-rule") or ""))
             if c_rule_str == "evenodd":
                 rule = FillRule.EVENODD
             elif c_rule_str == "nonzero":
@@ -4183,7 +4188,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
             combined_tf = None
 
         m_styles = _inline_style_map(m_node)
-        alpha_type = _trim_svg_ws(m_styles.get("mask-type") or m_node.get("mask-type") or "").lower() == "alpha"
+        alpha_type = _ascii_lower(_trim_svg_ws(m_styles.get("mask-type") or m_node.get("mask-type") or "")) == "alpha"
 
         if is_obb:
             _USER_UNIT_SCALE = 1.0
@@ -5100,7 +5105,7 @@ def _flatten_parse_style_map(style: str) -> dict[str, str]:
         if ":" not in item:
             continue
         k, v = item.split(":", 1)
-        k = _trim_svg_ws(k).lower()
+        k = _ascii_lower(_trim_svg_ws(k))
         v, _ = _strip_top_level_important(_trim_svg_ws(v))
         if k and v:
             out[k] = v
@@ -5109,14 +5114,14 @@ def _flatten_parse_style_map(style: str) -> dict[str, str]:
 
 def _flatten_strip_style_prop(style: str, prop: str) -> str:
     kept: list[str] = []
-    prop_low = prop.lower()
+    prop_low = _ascii_lower(prop)
     for item in _split_css_declarations(style):
         trimmed = _trim_svg_ws(item)
         if not trimmed:
             continue
         if ":" in trimmed:
             k, _ = trimmed.split(":", 1)
-            if _trim_svg_ws(k).lower() == prop_low:
+            if _ascii_lower(_trim_svg_ws(k)) == prop_low:
                 continue
         kept.append(trimmed)
     return "; ".join(kept)
@@ -5163,7 +5168,7 @@ def _flatten_non_none_prop(attrib: dict[str, str], style_map: dict[str, str] | N
     if raw is None:
         return None
     s = _trim_svg_ws(raw)
-    if not s or s.lower() == "none":
+    if not s or _ascii_lower(s) == "none":
         return None
     return s
 
@@ -5172,7 +5177,7 @@ def _flatten_nested_svg_clips(attrib: dict[str, str], style_map: dict[str, str] 
     """Whether a drawing in a drawing is cut at its edges: unless it says
     ``visible``, or ``auto``, which a browser draws whole too."""
     ov = _flatten_attr_or_style(attrib, style_map, "overflow")
-    return not (ov is not None and _trim_svg_ws(ov).lower() in ("visible", "auto"))
+    return not (ov is not None and _ascii_lower(_trim_svg_ws(ov)) in ("visible", "auto"))
 
 
 _CALC_DIM_NUM = 0
@@ -5187,7 +5192,7 @@ def _match_calc_fn_prefix(buf: str, pos: int) -> str | None:
     rem = len(buf) - pos
     for pref in _CALC_FN_PREFIXES:
         plen = len(pref)
-        if rem >= plen and buf[pos:pos + plen].lower() == pref:
+        if rem >= plen and _ascii_lower(buf[pos:pos + plen]) == pref:
             return pref
     return None
 
@@ -5229,7 +5234,7 @@ def _eval_css_calc(
                     return None
                 out = v * whole / 100.0
                 return (out, _CALC_DIM_LEN) if math.isfinite(out) else None
-            u = unit.lower()
+            u = _ascii_lower(unit)
             if u == "px":
                 out = v
             elif u == "in":
@@ -5262,7 +5267,7 @@ def _eval_css_calc(
                 return None
             return (out, _CALC_DIM_LEN) if math.isfinite(out) else None
         if mode == "angle":
-            u = unit.lower()
+            u = _ascii_lower(unit)
             if u == "deg":
                 out = v
             elif u == "grad":
@@ -5377,7 +5382,7 @@ def _eval_css_calc(
                 j += 1
             if j < n and buf[j] == "(":
                 return None
-            kw = buf[i:j].lower()
+            kw = _ascii_lower(buf[i:j])
             pos[0] = j
             if kw == "pi":
                 return (math.pi, _CALC_DIM_NUM)
@@ -5583,7 +5588,7 @@ def _flatten_svg_length_px(
     if v is None:
         return None
     sep = m.group(2)
-    unit = m.group(3).lower()
+    unit = _ascii_lower(m.group(3))
     if sep and unit:
         return None
     if unit == "%":
@@ -5687,7 +5692,7 @@ def _system_language_ok(node: ET.Element) -> bool:
     if raw is None:
         return True
     for part in raw.split(","):
-        tag = _trim_svg_ws(part).lower()
+        tag = _ascii_lower(_trim_svg_ws(part))
         if tag == "en" or tag.startswith("en-"):
             return True
     return False
@@ -5912,7 +5917,7 @@ def _parse_css_length_or_pct(
     if unit == "%":
         out = v * whole / 100.0
         return out if math.isfinite(out) else None
-    u = unit.lower()
+    u = _ascii_lower(unit)
     if u == "px":
         out = v
     elif u == "in":
@@ -5981,7 +5986,7 @@ def _parse_css_angle_deg(raw: str) -> float | None:
     v, unit = parsed
     if unit == "":
         return 0.0 if v == 0.0 else None
-    u = unit.lower()
+    u = _ascii_lower(unit)
     if u == "deg":
         out = v
     elif u == "grad":
@@ -6119,7 +6124,7 @@ def _parse_css_transform_list(
     rest = _trim_svg_ws(val)
     if not rest:
         return (False, None)
-    low = rest.lower() if rest.isascii() else ""
+    low = _ascii_lower(rest) if rest.isascii() else ""
     if low in ("none", "initial", "unset", "revert", "inherit"):
         return (True, None)
     acc: list[float] | None = None
@@ -6151,7 +6156,7 @@ def _parse_css_transform_list(
         parts = _split_top_level_commas(inner)
         if not parts or any(not p for p in parts):
             return (False, None)
-        name = name_raw.lower()
+        name = _ascii_lower(name_raw)
         if name == "matrix" and len(parts) == 6:
             nums = [_parse_css_number_arg(p) for p in parts]
             if any(x is None for x in nums):
@@ -6309,14 +6314,14 @@ def _parse_css_transform_origin(
     if not tokens or len(tokens) > 3:
         return None
     if len(tokens) == 1 and tokens[0].isascii():
-        low0 = tokens[0].lower()
+        low0 = _ascii_lower(tokens[0])
         if low0 in ("initial", "unset"):
             return (ref_x + 0.5 * ref_w, ref_y + 0.5 * ref_h)
         if low0 == "revert":
             return (ref_x, ref_y)
 
     def kind_of(tok: str) -> str:
-        low = tok.lower() if tok.isascii() else ""
+        low = _ascii_lower(tok) if tok.isascii() else ""
         if low in ("left", "right"):
             return "h"
         if low in ("top", "bottom"):
@@ -6326,7 +6331,7 @@ def _parse_css_transform_origin(
         return "l"
 
     def eval_x(tok: str) -> float | None:
-        low = tok.lower() if tok.isascii() else ""
+        low = _ascii_lower(tok) if tok.isascii() else ""
         if low == "left":
             return 0.0
         if low == "center":
@@ -6336,7 +6341,7 @@ def _parse_css_transform_origin(
         return _parse_css_length_or_pct(tok, ref_w, font, allow_unitless, root_font, root_vw, root_vh)
 
     def eval_y(tok: str) -> float | None:
-        low = tok.lower() if tok.isascii() else ""
+        low = _ascii_lower(tok) if tok.isascii() else ""
         if low == "top":
             return 0.0
         if low == "center":
@@ -6375,7 +6380,7 @@ def _parse_css_transform_box(val: str) -> str | None:
     s = _trim_svg_ws(val)
     if not s.isascii():
         return None
-    low = s.lower()
+    low = _ascii_lower(s)
     if low in ("view-box", "initial", "unset", "revert"):
         return "view-box"
     if low in ("fill-box", "content-box"):
@@ -6410,7 +6415,7 @@ def _parse_css_translate_prop(
     s = _trim_svg_ws(val)
     if not s:
         return (False, None)
-    low = s.lower() if s.isascii() else ""
+    low = _ascii_lower(s) if s.isascii() else ""
     if low in ("none", "initial", "unset", "revert", "inherit"):
         return (True, None)
     toks = _split_top_level_ws(s)
@@ -6436,7 +6441,7 @@ def _parse_css_rotate_prop(val: str) -> tuple[bool, list[float] | None]:
     s = _trim_svg_ws(val)
     if not s:
         return (False, None)
-    low = s.lower() if s.isascii() else ""
+    low = _ascii_lower(s) if s.isascii() else ""
     if low in ("none", "initial", "unset", "revert", "inherit"):
         return (True, None)
     toks = _split_top_level_ws(s)
@@ -6449,7 +6454,7 @@ def _parse_css_rotate_prop(val: str) -> tuple[bool, list[float] | None]:
         return (True, _m4_rotate3d(0.0, 0.0, 1.0, deg))
     if len(toks) == 2:
         axes = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
-        t0, t1 = toks[0].lower(), toks[1].lower()
+        t0, t1 = _ascii_lower(toks[0]), _ascii_lower(toks[1])
         if t0 in axes:
             deg = _parse_css_turn(toks[1])
             if deg is None:
@@ -6487,7 +6492,7 @@ def _parse_css_scale_prop(val: str) -> tuple[bool, list[float] | None]:
     s = _trim_svg_ws(val)
     if not s:
         return (False, None)
-    low = s.lower() if s.isascii() else ""
+    low = _ascii_lower(s) if s.isascii() else ""
     if low in ("none", "initial", "unset", "revert", "inherit"):
         return (True, None)
     toks = _split_top_level_ws(s)
@@ -6864,16 +6869,16 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
         active_stroke = False
         if include_stroke:
             st = _trim_svg_ws(node.attrib.get("stroke") or "")
-            if st and st.lower() != "none":
+            if st and _ascii_lower(st) != "none":
                 raw_sw = node.attrib.get("stroke-width")
                 sw_v = _parse_svg_number_strict(_trim_svg_ws(raw_sw)) if raw_sw is not None else None
                 sw = 1.0 if sw_v is None else sw_v
                 if sw > 0.0:
                     active_stroke = True
-                    raw_cap = _trim_svg_ws(node.attrib.get("stroke-linecap") or "").lower()
+                    raw_cap = _ascii_lower(_trim_svg_ws(node.attrib.get("stroke-linecap") or ""))
                     if raw_cap in ("round", "square"):
                         cap = raw_cap
-                    raw_join = _trim_svg_ws(node.attrib.get("stroke-linejoin") or "").lower()
+                    raw_join = _ascii_lower(_trim_svg_ws(node.attrib.get("stroke-linejoin") or ""))
                     if raw_join in ("round", "bevel"):
                         join = raw_join
                     raw_ml = node.attrib.get("stroke-miterlimit")
@@ -6971,7 +6976,7 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
             if (
                 tag in _FLATTEN_NON_VISUAL_TAGS
                 or tag == "symbol"
-                or _trim_svg_ws(nd.attrib.get("display") or "").lower() == "none"
+                or _ascii_lower(_trim_svg_ws(nd.attrib.get("display") or "")) == "none"
             ):
                 continue
             tf = _parse_transform_str(nd.attrib["transform"], scale_lengths=False) if "transform" in nd.attrib else None
@@ -7094,7 +7099,7 @@ def _node_inherited_transform_value(
     next_tf = None
     if css_tf is not None:
         s = _trim_svg_ws(css_tf)
-        low = s.lower() if s.isascii() else ""
+        low = _ascii_lower(s) if s.isascii() else ""
         if low == "inherit":
             next_tf = p_tf
         elif low in ("none", "initial", "unset", "revert"):
@@ -7162,7 +7167,7 @@ def _settle_transform(
 
     tf: Transform | None
     if css_tf is not None:
-        if _trim_svg_ws(css_tf).lower() == "inherit":
+        if _ascii_lower(_trim_svg_ws(css_tf)) == "inherit":
             if p_tf is None:
                 tf = None
             elif p_tf[0] == "matrix":
@@ -7265,9 +7270,9 @@ _CSS_LINE_END_RE = re.compile(r"\r\n|[\n\f\r]")
 
 def _parse_css_path_d(raw: str) -> str | None:
     s = _trim_svg_ws(raw)
-    if s.lower() == "none":
+    if _ascii_lower(s) == "none":
         return ""
-    if len(s) < 6 or s[:5].lower() != "path(" or not s.endswith(")"):
+    if len(s) < 6 or _ascii_lower(s[:5]) != "path(" or not s.endswith(")"):
         return None
     inner = _trim_svg_ws(s[5:-1])
     if len(inner) < 2 or inner[0] not in ("'", '"') or inner[-1] != inner[0]:
@@ -7352,7 +7357,7 @@ def _is_valid_css_geometry_length(raw: str, non_negative: bool, calc_allow_unitl
         return False
     if non_negative and v < 0.0:
         return False
-    return s[i:].lower() in _CSS_GEOMETRY_LENGTH_UNITS
+    return _ascii_lower(s[i:]) in _CSS_GEOMETRY_LENGTH_UNITS
 
 
 def _css_geometry_initial(prop: str) -> str:
@@ -7363,7 +7368,7 @@ def _resolve_css_geometry_value(
     prop: str, raw: str, parent_geom: dict[str, str] | None = None
 ) -> str | None:
     s = _trim_svg_ws(raw)
-    low = s.lower()
+    low = _ascii_lower(s)
     if low == "inherit":
         if parent_geom is not None and prop in parent_geom:
             return parent_geom[prop]
@@ -7405,13 +7410,6 @@ def _css_string_end(s: str, start: int) -> int:
         else:
             i += 1
     return n
-
-
-_ASCII_LOWER_TRANS = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
-
-
-def _ascii_lower(s: str) -> str:
-    return s.translate(_ASCII_LOWER_TRANS)
 
 
 def _is_ascii_alnum_or_us(c: str) -> bool:
@@ -7647,7 +7645,7 @@ def _strip_top_level_important(value: str) -> tuple[str, bool]:
             i += 1
         else:
             i += 1
-    if last_bang >= 0 and _trim_svg_ws(value[last_bang + 1:]).lower() == "important":
+    if last_bang >= 0 and _ascii_lower(_trim_svg_ws(value[last_bang + 1:])) == "important":
         return (_trim_svg_ws(value[:last_bang]), True)
     return (value, False)
 
@@ -9094,7 +9092,10 @@ def _css_ident_func_at(s: str, i: int, n: int, start: int = 0) -> tuple[str | No
     by `'('`, `fn` is its lowercased name and the index is the `'('`; otherwise `fn` is `None` and
     the index is the end of the ident. Returns `None` if `s[i]` does not start a standalone ident."""
     c = s[i]
-    if c != "\\" and not _is_css_ident_start(c):
+    if c == "\\":
+        if i + 1 < n and s[i + 1] in ("\n", "\r", "\f"):
+            return None
+    elif not _is_css_ident_start(c):
         return None
     if i > start and (_is_css_ident_char(s[i - 1]) or s[i - 1] in ("\\", "#", "@")):
         return None
@@ -9102,6 +9103,8 @@ def _css_ident_func_at(s: str, i: int, n: int, start: int = 0) -> tuple[str | No
     while j < n:
         ch = s[j]
         if ch == "\\":
+            if j + 1 < n and s[j + 1] in ("\n", "\r", "\f"):
+                break
             j = _skip_css_escape(s, j)
         elif _is_css_ident_char(ch):
             j += 1
@@ -9215,8 +9218,7 @@ def _css_validate_var_syntax(s: str) -> bool:
         if c == "<" and s[i:i + 4] == "<!--":
             i += 4
             continue
-        # A backslash before a new line begins no name.
-        ident = None if c == "\\" and s[i + 1:i + 2] in ("\n", "\r", "\f") else _css_ident_func_at(s, i, n)
+        ident = _css_ident_func_at(s, i, n)
         if ident is not None:
             fn, j = ident
             if fn == "url":
@@ -11048,7 +11050,7 @@ def _is_valid_css_dasharray(raw: str) -> bool:
     s = _trim_svg_ws(raw)
     if not s:
         return False
-    if s.lower() == "none":
+    if _ascii_lower(s) == "none":
         return True
     toks = _split_comma_wsp(s)
     if not toks:
@@ -11060,7 +11062,7 @@ def _is_valid_css_font_weight(raw: str) -> bool:
     s = _trim_svg_ws(raw)
     if not s:
         return False
-    if s.lower() in _CSS_FONT_WEIGHT_WORDS:
+    if _ascii_lower(s) in _CSS_FONT_WEIGHT_WORDS:
         return True
     v = _parse_svg_number_strict(s)
     return v is not None and 1.0 <= v <= 1000.0
@@ -11068,7 +11070,7 @@ def _is_valid_css_font_weight(raw: str) -> bool:
 
 def _is_valid_css_font_style(raw: str) -> bool:
     s = _trim_svg_ws(raw)
-    low = s.lower()
+    low = _ascii_lower(s)
     if low in ("normal", "italic", "oblique"):
         return True
     if low.startswith("oblique") and len(s) > 7 and s[7] in _SVG_WS:
@@ -11116,7 +11118,7 @@ _CSS_LENGTH_UNITS: frozenset[str] = frozenset((
 
 
 def _is_valid_css_decoration_thickness(tok: str, is_css: bool) -> bool:
-    low = tok.lower()
+    low = _ascii_lower(tok)
     if low in ("auto", "from-font"):
         return True
     parsed = _split_css_number_and_unit(tok)
@@ -11124,7 +11126,7 @@ def _is_valid_css_decoration_thickness(tok: str, is_css: bool) -> bool:
         return False
     v, unit = parsed
     # A bare number is a length in an SVG attribute, and in CSS only zero is.
-    return unit.lower() in _CSS_LENGTH_UNITS or (unit == "" and (v == 0.0 or not is_css))
+    return _ascii_lower(unit) in _CSS_LENGTH_UNITS or (unit == "" and (v == 0.0 or not is_css))
 
 
 def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
@@ -11142,7 +11144,7 @@ def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
     has_thickness = False
     has_color = False
     for tok in toks:
-        low = tok.lower()
+        low = _ascii_lower(tok)
         if low == "none":
             if has_none or lines:
                 return None
@@ -11176,11 +11178,11 @@ def _parse_css_text_decoration_line(raw: str) -> str | None:
     toks = _split_css_ws_tokens(s)
     if not toks:
         return None
-    if len(toks) == 1 and toks[0].lower() == "none":
+    if len(toks) == 1 and _ascii_lower(toks[0]) == "none":
         return "none"
     lines: list[str] = []
     for tok in toks:
-        low = tok.lower()
+        low = _ascii_lower(tok)
         if low in _CSS_TEXT_DECORATION_WORDS and low not in lines:
             lines.append(low)
         else:
@@ -11275,7 +11277,7 @@ def _is_valid_css_font_family(raw: str) -> bool:
             toks = _split_svg_ws(t)
             if not toks:
                 return False
-            if len(toks) == 1 and toks[0].lower() in _CSS_FORBIDDEN_FAMILY_IDENTS:
+            if len(toks) == 1 and _ascii_lower(toks[0]) in _CSS_FORBIDDEN_FAMILY_IDENTS:
                 return False
             if not all(_is_valid_css_ident(tok) for tok in toks):
                 return False
@@ -11359,7 +11361,7 @@ def _normalize_css_presentation_value(
     s = _trim_svg_ws(raw)
     if not s:
         return None
-    low = s.lower()
+    low = _ascii_lower(s)
     if allow_css_wide and low in _CSS_WIDE_KEYWORDS:
         return low
     if prop in ("fill", "stroke"):
@@ -11695,7 +11697,7 @@ def _css_apply_node_style(
     # Compute this element's font-size so font-relative geometry lengths and registered
     # `<length>` custom properties resolve against the declarer's font-size (Chrome 159).
     fs_raw = winners["font-size"][1] if "font-size" in winners else node.attrib.get("font-size")
-    if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
+    if fs_raw is not None and _ascii_lower(_trim_svg_ws(fs_raw)) not in _SETTLE_TAKES:
         fs_val = _settle_font_size(fs_raw, parent_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
         my_font = fs_val if fs_val is not None else parent_font
     else:
@@ -11745,7 +11747,7 @@ def _css_apply_node_style(
 
     for prop in ("display", "visibility", "mix-blend-mode"):
         if prop in node.attrib:
-            node.attrib[prop] = node.attrib[prop].lower()
+            node.attrib[prop] = _ascii_lower(node.attrib[prop])
 
     my_custom_env = _css_push_custom_env(parent_custom, own_resolved, non_inheriting)
     return my_geom, my_font, my_custom_env, ctx_matches, saved_pending, custom_cands, saved_rl_std
@@ -12061,7 +12063,7 @@ def _css_write_prop_attr(node: ET.Element, tag: str, is_root_node: bool, prop: s
 
 
 def _css_handed_down_geom(prop: str, val: str, my_font: float, root_font: float, root_vw: float, root_vh: float) -> str:
-    if any(u in val.lower() for u in ("em", "ex", "ch")):
+    if any(u in _ascii_lower(val) for u in ("em", "ex", "ch")):
         px = _flatten_svg_length_px(
             val, math.nan, my_font, root_font, root_vw, root_vh,
             clamp_non_neg=prop in ("width", "height", "r", "rx", "ry"),
@@ -12693,7 +12695,7 @@ def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
             node.attrib["font-size"] = _css_resolve_var_std("font-size", fs_pending, my_custom_get, parent_geom)[1]
 
         fs_raw = node.attrib.get("font-size")
-        if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
+        if fs_raw is not None and _ascii_lower(_trim_svg_ws(fs_raw)) not in _SETTLE_TAKES:
             fs_val = _settle_font_size(fs_raw, parent_font, root_font, root_vw, root_vh)
             my_font = fs_val if fs_val is not None else parent_font
         else:
@@ -12805,7 +12807,7 @@ def _settle_font_size(
     root_vh: float = 150.0,
 ) -> float | None:
     s = _trim_svg_ws(raw)
-    low = s.lower()
+    low = _ascii_lower(s)
     if low in _SETTLE_FONT_SIZE_KEYWORDS:
         return _SETTLE_FONT_SIZE_KEYWORDS[low]
     if low == "smaller":
@@ -12895,7 +12897,7 @@ def _settle_goes_by_letters(raw: str) -> bool:
 
 def _settle_size_goes_by_above(raw: str) -> bool:
     """Whether a `font-size` goes by the size above it, and so says none by itself."""
-    return raw.lower() in ("smaller", "larger") or "%" in raw or _settle_goes_by_letters(raw)
+    return _ascii_lower(raw) in ("smaller", "larger") or "%" in raw or _settle_goes_by_letters(raw)
 
 
 def _use_href_id(node: ET.Element) -> str | None:
@@ -13085,7 +13087,7 @@ def _settle_remake(node: ET.Element, prop: str, read_fn, non_negative: bool = Fa
     if raw is None:
         return
     s = _trim_svg_ws(raw)
-    if s.lower() in _CSS_WIDE_KEYWORDS:
+    if _ascii_lower(s) in _CSS_WIDE_KEYWORDS:
         return
     plain = _parse_svg_number_strict(s)
     if plain is not None:
@@ -13212,7 +13214,7 @@ def _soft_symbol_crosses_viewport(node: ET.Element, wide: float, tall: float) ->
 
 def _inherits_transform_prop(node: ET.Element) -> bool:
     return any(
-        _trim_svg_ws(node.attrib.get(k) or "").lower() == "inherit"
+        _ascii_lower(_trim_svg_ws(node.attrib.get(k) or "")) == "inherit"
         for k in _CSS_TRANSFORM_PENDING_ATTRS
     )
 
@@ -13226,7 +13228,7 @@ def _takes_from_above(prop: str, raw: str) -> bool:
     """Whether an inherited attribute says nothing of its own: a word that hands down,
     the colour above by its name, or a value outside the grammar."""
     s = _trim_svg_ws(raw)
-    low = s.lower()
+    low = _ascii_lower(s)
     if low == "initial":
         return False
     if low in _SETTLE_TAKES or (prop == "color" and low == "currentcolor"):
@@ -13259,7 +13261,7 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
         or (
             "color" in node.attrib
             and "color" in only.attrib
-            and not (_trim_svg_ws(only.attrib["color"]).isascii() and _trim_svg_ws(only.attrib["color"]).lower() == "currentcolor")
+            and not (_trim_svg_ws(only.attrib["color"]).isascii() and _ascii_lower(_trim_svg_ws(only.attrib["color"])) == "currentcolor")
             and _color_uses_current_color(only.attrib["color"])
         )
         or (has_a_place and ("clip-path" in node.attrib or "mask" in node.attrib))
@@ -13469,7 +13471,7 @@ def _open_uses(root: ET.Element) -> bool:
                         said |= 1 << bit_idx
                         if bit_idx < 2:
                             no = (_SAYS_NO_FILL, _SAYS_NO_STROKE)[bit_idx]
-                            said = said | no if v_s.lower() == "none" else said & ~no
+                            said = said | no if _ascii_lower(v_s) == "none" else said & ~no
             for bit_idx, prop in enumerate(_SETTLE_FROM_ABOVE, len(_SETTLE_FOUR)):
                 val = nd.attrib.get(prop)
                 # A text that says a line has those of what stands round it too.
@@ -13618,7 +13620,7 @@ def _open_uses(root: ET.Element) -> bool:
         return use_node
 
     def settle_path_transform(target_node: ET.Element) -> str | None:
-        if _trim_svg_ws(target_node.attrib.get("display") or "").lower() == "none":
+        if _ascii_lower(_trim_svg_ws(target_node.attrib.get("display") or "")) == "none":
             return None
         if "transform" not in target_node.attrib and not any(
             k in target_node.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS
@@ -14054,7 +14056,7 @@ def _settle_remake_keep_pct(
     if raw is None:
         return
     s = _trim_svg_ws(raw)
-    if s.lower() in _CSS_WIDE_KEYWORDS:
+    if _ascii_lower(s) in _CSS_WIDE_KEYWORDS:
         return
     if s.endswith("%"):
         v = _parse_svg_number_strict(s[:-1])
@@ -14113,7 +14115,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     here.keep_spaces = _update_keep_spaces(node, here.keep_spaces)
     raw_vis = node.attrib.get("visibility")
     if raw_vis is not None:
-        vis_low = _trim_svg_ws(raw_vis).lower()
+        vis_low = _ascii_lower(_trim_svg_ws(raw_vis))
         if vis_low in ("hidden", "collapse"):
             here.hidden = True
         elif vis_low in ("visible", "initial"):
@@ -14127,7 +14129,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
         raw_op = node.attrib.get(p)
         if raw_op is not None:
             op_s = _trim_svg_ws(raw_op)
-            if op_s.lower() not in _CSS_WIDE_KEYWORDS:
+            if _ascii_lower(op_s) not in _CSS_WIDE_KEYWORDS:
                 v = _parse_css_alpha(op_s)
                 if v is None:
                     node.attrib.pop(p, None)
@@ -14141,7 +14143,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     raw_da = node.attrib.get("stroke-dasharray")
     if raw_da is not None:
         da_s = _trim_svg_ws(raw_da)
-        da_low = da_s.lower()
+        da_low = _ascii_lower(da_s)
         if da_low not in _CSS_WIDE_KEYWORDS and da_low != "none":
             toks = _split_comma_wsp(da_s)
             if not toks:
@@ -14167,7 +14169,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                         if v is None or v < 0.0:
                             valid_da = False
                             break
-                        if any("a" <= c.lower() <= "z" for c in t):
+                        if any("a" <= _ascii_lower(c) <= "z" for c in t):
                             changed_da = True
                         resolved_da.append(repr(v))
                 if valid_da:
@@ -14187,7 +14189,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
         if raw is None:
             continue
         vs = _trim_svg_ws(raw)
-        low = vs.lower()
+        low = _ascii_lower(vs)
         if low in _SETTLE_TAKES:
             continue
         if low == "initial":
@@ -14208,7 +14210,7 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     raw_ls = node.attrib.get("letter-spacing")
     if raw_ls is not None:
         ls_s = _trim_svg_ws(raw_ls)
-        ls_low = ls_s.lower()
+        ls_low = _ascii_lower(ls_s)
         if ls_low in ("inherit", "unset", "revert"):
             pass
         elif ls_low in ("normal", "initial"):
@@ -14278,7 +14280,7 @@ def _settle_tspan_spacing(
     """Mirror Rust `foreign::tspan_spacing`."""
     ls_raw = node.attrib.pop("letter-spacing", None)
     if ls_raw is not None:
-        ls_low = _trim_svg_ws(ls_raw).lower()
+        ls_low = _ascii_lower(_trim_svg_ws(ls_raw))
         if ls_low in ("normal", "initial"):
             if around_ls is not None:
                 node.attrib["letter-spacing"] = "0em"
@@ -14386,7 +14388,7 @@ def _settle_gather_runs(
                 ))
             else:
                 child = val  # type: ignore[assignment]
-                if _trim_svg_ws(child.attrib.get("display", "")).lower() == "none":
+                if _ascii_lower(_trim_svg_ws(child.attrib.get("display", ""))) == "none":
                     # Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
                     # when an external editor stripped `jas:lines="placed"`.
                     is_line_end_mark = (
@@ -14427,7 +14429,7 @@ def _settle_gather_runs(
                                 "text-rendering", "xml:lang",
                                 "{http://www.w3.org/XML/1998/namespace}lang",
                             )
-                            and _trim_svg_ws(v).lower() not in _SETTLE_TAKES
+                            and _ascii_lower(_trim_svg_ws(v)) not in _SETTLE_TAKES
                         }
                     else:
                         says = dict(child.attrib)
@@ -14632,7 +14634,7 @@ _SETTLE_STROKE_INITIALS = {
 
 def _settle_stroke_key(paint: dict[str, str]) -> tuple[str | None, ...] | None:
     st = paint.get("stroke")
-    if st is None or _trim_svg_ws(st).lower() == "none":
+    if st is None or _ascii_lower(_trim_svg_ws(st)) == "none":
         return None
     return tuple(paint.get(p) for p in _SETTLE_STROKE_PROPS)
 
@@ -14654,13 +14656,13 @@ def _settle_write_text(
         rh = here.clone()
         rh.font = r.font
         return _settle_paint_of(r.named, diagonal, rh)
-    if not ours and _trim_svg_ws(node.attrib.get("display", "")).lower() != "none":
+    if not ours and _ascii_lower(_trim_svg_ws(node.attrib.get("display", ""))) != "none":
         non_empty = [r for r in runs if r.text != ""]
         if (not non_empty and here.hidden) or (non_empty and all(r.hidden for r in non_empty)):
             node.attrib["display"] = "none"
         elif any(r.hidden for r in runs):
             td = named.get("text-decoration")
-            push_td = td is not None and _trim_svg_ws(td).lower() not in ("", "none")
+            push_td = td is not None and _ascii_lower(_trim_svg_ws(td)) not in ("", "none")
             if push_td:
                 named.pop("text-decoration", None)
                 node.attrib.pop("text-decoration", None)
@@ -14688,7 +14690,7 @@ def _settle_write_text(
                         named.pop(p, None)
             else:
                 fill_keys = [
-                    (p.get("fill"), p.get("fill-opacity") if (p.get("fill") or "").lower() != "none" else None)
+                    (p.get("fill"), p.get("fill-opacity") if _ascii_lower(p.get("fill") or "") != "none" else None)
                     for p in non_blank
                 ]
                 if all(k == fill_keys[0] for k in fill_keys[1:]):
@@ -14728,7 +14730,7 @@ def _settle_write_text(
                 if "fill" in rp:
                     r.attrs["fill"] = rp["fill"]
                 op = rp.get("fill-opacity")
-                if op is not None and rp.get("fill", "").lower() != "none":
+                if op is not None and _ascii_lower(rp.get("fill", "")) != "none":
                     r.attrs["fill-opacity"] = op
                 else:
                     r.attrs.pop("fill-opacity", None)
@@ -14780,7 +14782,7 @@ def _settle_bs_px(raw: str | None, here: _SettleAbove) -> float:
     """Resolve an SVG `baseline-shift` attribute value to upward user px."""
     if raw is None:
         return 0.0
-    s = _trim_svg_ws(raw).lower()
+    s = _ascii_lower(_trim_svg_ws(raw))
     if s in ("", "baseline", "initial", "inherit", "unset", "revert"):
         return 0.0
     if s == "super":
@@ -14801,7 +14803,7 @@ _SETTLE_LINK_LOOKS = (
 
 
 def _is_display_none(node: ET.Element) -> bool:
-    return _trim_svg_ws(node.attrib.get("display", "")).lower() == "none"
+    return _ascii_lower(_trim_svg_ws(node.attrib.get("display", ""))) == "none"
 
 
 def _textpath_links_set(node: ET.Element) -> set[int]:
@@ -15119,7 +15121,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     _settle_take_named(child, inner)
                     says = {
                         k: v for k, v in child.attrib.items()
-                        if k in _SETTLE_LINK_LOOKS and _trim_svg_ws(v).lower() not in _SETTLE_TAKES
+                        if k in _SETTLE_LINK_LOOKS and _ascii_lower(_trim_svg_ws(v)) not in _SETTLE_TAKES
                     }
                     _settle_say_lines(says, inner)
                     parent_outer = top[0]
@@ -15641,7 +15643,7 @@ def _settle_path_length(node: ET.Element, local: str, unit: float) -> None:
     if raw_pl is None:
         return
     raw_da = node.attrib.get("stroke-dasharray")
-    if raw_da is None or _trim_svg_ws(raw_da).lower() in ("", "none"):
+    if raw_da is None or _ascii_lower(_trim_svg_ws(raw_da)) in ("", "none"):
         return
     pl = _parse_svg_number_strict(_trim_svg_ws(raw_pl))
     if pl is None or not math.isfinite(pl) or pl == 0.0:
@@ -16019,7 +16021,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
                 v = _flatten_attr_or_style(attrib, style_map, attr)
                 if v is not None:
                     vs = _trim_svg_ws(v)
-                    if vs and vs.lower() != "inherit":
+                    if vs and _ascii_lower(vs) != "inherit":
                         self.inherited.setdefault(attr, []).append(
                             _flatten_carried(attr, vs, fonts[idx], root_font, root_vw, root_vh))
                         pushed_attrs.append(attr)
@@ -16035,7 +16037,7 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
 
             had_display_none = False
             disp = _flatten_attr_or_style(attrib, style_map, "display")
-            if disp is not None and _trim_svg_ws(disp).lower() == "none":
+            if disp is not None and _ascii_lower(_trim_svg_ws(disp)) == "none":
                 self.display_none_depth += 1
                 had_display_none = True
 
@@ -16099,11 +16101,11 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
             for attr, stack in self.inherited.items():
                 if stack:
                     cur = attrib.get(attr)
-                    if cur is None or not _trim_svg_ws(cur) or _trim_svg_ws(cur).lower() == "inherit":
+                    if cur is None or not _trim_svg_ws(cur) or _ascii_lower(_trim_svg_ws(cur)) == "inherit":
                         attrib[attr] = stack[-1]
                         if "style" in attrib:
                             sm = _flatten_parse_style_map(attrib["style"])
-                            if attr in sm and _trim_svg_ws(sm[attr]).lower() == "inherit":
+                            if attr in sm and _ascii_lower(_trim_svg_ws(sm[attr])) == "inherit":
                                 cleaned = _flatten_strip_style_prop(attrib["style"], attr)
                                 if cleaned:
                                     attrib["style"] = cleaned
@@ -16403,9 +16405,9 @@ _UNREAD_EMBEDDED_TAGS = frozenset({"foreignObject", "video", "audio"})
 
 def _unread_extract_url_id(val: str) -> str | None:
     low = _trim_svg_ws(val)
-    if not low or low.lower() == "none":
+    if not low or _ascii_lower(low) == "none":
         return None
-    idx = low.lower().find("url(")
+    idx = _ascii_lower(low).find("url(")
     if idx < 0:
         return None
     sp = _split_paint_url(low[idx:])
@@ -16422,7 +16424,7 @@ def _unread_extract_url_id(val: str) -> str | None:
 def _unread_has_url(val: str | None) -> bool:
     if not val:
         return False
-    low = _trim_svg_ws(val).lower()
+    low = _ascii_lower(_trim_svg_ws(val))
     return bool(low) and low != "none" and "url(" in low
 
 
@@ -16432,7 +16434,7 @@ def _unread_parse_css_decls(text: str) -> dict[str, str]:
         if ":" not in item:
             continue
         k, v = item.split(":", 1)
-        k = _trim_svg_ws(k).lower()
+        k = _ascii_lower(_trim_svg_ws(k))
         v = _trim_svg_ws(v)
         if k and v:
             decls[k] = v

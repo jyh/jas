@@ -21,6 +21,11 @@ CssColor = tuple[str, float | None, float | None, float | None, float | None]
 
 _MAX_DEPTH = 16
 _SVG_WS = frozenset((" ", "\t", "\n", "\r", "\f"))
+_ASCII_LOWER_TRANS = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def _ascii_lower(s: str) -> str:
+    return s.translate(_ASCII_LOWER_TRANS)
 
 # CSS Color 4 light-scheme system color defaults (matches Chrome 159).
 SYSTEM_COLORS: dict[str, tuple[int, int, int]] = {
@@ -562,9 +567,9 @@ def _extract_fn_call(s: str) -> tuple[str, str] | None:
     if close_idx >= 0:
         if close_idx != n - 1:
             return None
-        return (name.lower(), s[open_idx + 1:close_idx])
+        return (_ascii_lower(name), s[open_idx + 1:close_idx])
     # CSS EOF-auto-close: balance unclosed `(` at end of string
-    return (name.lower(), s[open_idx + 1:])
+    return (_ascii_lower(name), s[open_idx + 1:])
 
 
 def _split_top_commas(body: str) -> list[str] | None:
@@ -690,7 +695,7 @@ def _match_calc_prefix(buf: str, pos: int) -> str | None:
     rem = len(buf) - pos
     for pref in _COLOR_CALC_PREFIXES:
         plen = len(pref)
-        if rem >= plen and buf[pos:pos + plen].lower() == pref:
+        if rem >= plen and _ascii_lower(buf[pos:pos + plen]) == pref:
             return pref
     return None
 
@@ -794,7 +799,7 @@ def _eval_color_calc(
                 j += 1
             if j < n and buf[j] == "(":
                 return None
-            kw = buf[i:j].lower()
+            kw = _ascii_lower(buf[i:j])
             pos[0] = j
             if env is not None and kw in env:
                 return (env[kw], DIM_NUM)
@@ -842,7 +847,7 @@ def _eval_color_calc(
         else:
             while i < n and buf[i].isascii() and buf[i].isalpha():
                 i += 1
-        unit = buf[u_start:i].lower()
+        unit = _ascii_lower(buf[u_start:i])
         pos[0] = i
         if not unit:
             return (v, DIM_NUM)
@@ -951,7 +956,7 @@ def _parse_angle_tok(
     env_none: set[str] | None = None,
 ) -> tuple[float | None, bool] | None:
     """Return `(value_or_None_for_missing, True)` on valid token, or `None` on syntax error."""
-    low = tok.lower()
+    low = _ascii_lower(tok)
     if low == "none":
         return (None, True) if allow_none else None
     if env is not None and low in env:
@@ -978,7 +983,7 @@ def _parse_channel_tok(
     env_none: set[str] | None = None,
 ) -> tuple[float | None, bool] | None:
     """Return `(value_or_None_for_missing, was_percent)` or `None` on syntax error."""
-    low = tok.lower()
+    low = _ascii_lower(tok)
     if low == "none":
         return (None, False) if allow_none else None
     if env is not None and low in env:
@@ -1069,7 +1074,7 @@ def _parse_css_color4_raw(
     s = _trim_ws(raw)
     if not s:
         return None
-    low = s.lower()
+    low = _ascii_lower(s)
     if low == "none":
         return None
     if low == "transparent":
@@ -1128,16 +1133,16 @@ def _parse_css_color4_raw(
         if parts is None or len(parts) != 3:
             return None
         hdr = _split_top_tokens(parts[0])
-        if hdr is None or len(hdr) not in (2, 4) or hdr[0].lower() != "in":
+        if hdr is None or len(hdr) not in (2, 4) or _ascii_lower(hdr[0]) != "in":
             return None
-        space = hdr[1].lower()
+        space = _ascii_lower(hdr[1])
         if space not in _ALL_MIX_SPACES:
             return None
         hue_method = "shorter"
         if len(hdr) == 4:
-            if space not in _POLAR_SPACES or hdr[3].lower() != "hue":
+            if space not in _POLAR_SPACES or _ascii_lower(hdr[3]) != "hue":
                 return None
-            hm = hdr[2].lower()
+            hm = _ascii_lower(hdr[2])
             if hm not in ("shorter", "longer", "increasing", "decreasing"):
                 return None
             hue_method = hm
@@ -1300,7 +1305,7 @@ def _parse_css_color4_raw(
     env_none: set[str] | None = None
     origin: CssColor | None = None
     idx = 0
-    if lhs[0].lower() == "from":
+    if _ascii_lower(lhs[0]) == "from":
         if len(lhs) < 5:
             return None
         origin = rec(lhs[1])
@@ -1327,7 +1332,7 @@ def _parse_css_color4_raw(
     if kind == "color":
         if len(lhs) - idx != 4:
             return None
-        space = lhs[idx].lower()
+        space = _ascii_lower(lhs[idx])
         if space not in _COLOR_FN_SPACES:
             return None
         if origin is not None:
@@ -1489,7 +1494,7 @@ def color_uses_current_color(raw: str, depth: int = 0) -> bool:
     s = _trim_ws(raw)
     if not s:
         return False
-    if s.isascii() and s.lower() == "currentcolor":
+    if s.isascii() and _ascii_lower(s) == "currentcolor":
         return True
     call = _extract_fn_call(s)
     if call is None:
@@ -1520,7 +1525,7 @@ def color_uses_current_color(raw: str, depth: int = 0) -> bool:
             sl = _split_top_slash(body)
             if sl is not None:
                 lhs = _split_top_tokens(sl[0])
-                if lhs is not None and len(lhs) >= 5 and lhs[0].lower() == "from":
+                if lhs is not None and len(lhs) >= 5 and _ascii_lower(lhs[0]) == "from":
                     return color_uses_current_color(lhs[1], depth + 1)
     return False
 
