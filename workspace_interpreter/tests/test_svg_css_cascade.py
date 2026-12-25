@@ -396,7 +396,7 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 
 def test_svg_css_transform_corpus():
-    _each_twin(TRANSFORM_PATH, 136)
+    _each_twin(TRANSFORM_PATH, 141)
 
 
 def _in_family(attribute):

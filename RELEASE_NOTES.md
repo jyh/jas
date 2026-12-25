@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — `transform-box: fill-box` and `stroke-box` follow live `<use>` copies (web, Mac and Windows)
+
+**Affects:** imported SVG drawings with `transform-box: fill-box` or `stroke-box` (or `content-box` / `border-box`) on a `<use>` that stays live, or on a `<g>` that holds one.
+
+**Before:** reference bounding-box computation did not traverse into live `<use>` targets, returning an empty `(0, 0, 0, 0)` box so scales, rotations, and percentage translations resolved against the page origin; `<use x="…" y="…">` also applied its placement before resolving the CSS transform.
+
+**Now:** reference bounding-box computation follows live `<use>` targets (including nested `<use>` chains and forward references) and settles `<use>` placement after CSS transform resolution, matching Chrome.
+
+**Pinned by** `live_use_fill_box_scale`, `live_use_stroke_box_and_xy`, `group_holding_live_use_fill_box_and_stroke_box`, `group_holding_live_use_with_own_fill_box_and_xy`, and `live_use_forward_ref_and_nested_use_fill_box` in `test_fixtures/svg_css/css_transform.json`.
+
 ## 2026-12-24 — Backslash-newline CSS escapes and ASCII-only keyword lowering (web, Mac and Windows)
 
 **Affects:** imported SVG drawings whose stylesheets or inline styles contain a backslash immediately before a newline followed by `var()` or `url(...)` (for example `a\<newline>var(--c)` or `a\<newline>url(a b)`), or CSS/SVG keywords written with non-ASCII lookalike characters such as the Kelvin sign `U+212A` (for example `mix-blend-mode: darKen` or `display: blocK`).
