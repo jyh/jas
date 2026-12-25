@@ -5117,6 +5117,45 @@ private func textIsSinglePlainTextPath(_ node: XMLElement) -> Bool {
     return tpCount == 1
 }
 
+private func resolveLineHeightPx(_ raw: String, _ font: Double, _ rootFont: Double, _ rootVw: Double, _ rootVh: Double) -> Double? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty || cssSame(cssAsciiLower(s), "normal") { return nil }
+    if isCssCalc(s) {
+        if let num = evalCssCalc(s, mode: .number, whole: 0.0, font: font, rootFont: rootFont, rootVw: rootVw, rootVh: rootVh, allowUnitless: false, allowPct: false, pctAsNumber: false) {
+            return max(0.0, num) * font
+        }
+        if let px = evalCssCalc(s, mode: .length, whole: font, font: font, rootFont: rootFont, rootVw: rootVw, rootVh: rootVh, allowUnitless: false, allowPct: true, pctAsNumber: false) {
+            return max(0.0, px)
+        }
+        return nil
+    }
+    if let num = parseSvgNumberStrict(s) {
+        return num >= 0.0 ? num * font : nil
+    }
+    if let px = lengthVp(s, font, font, rootFont, rootVw, rootVh), px >= 0.0 {
+        return px
+    }
+    return nil
+}
+
+private func isSpanCleanKey(_ k: String) -> Bool {
+    cssSame(k, "font-family") || cssSame(k, "font-size") || cssSame(k, "font-weight")
+        || cssSame(k, "font-style") || cssSame(k, "font-variant") || cssSame(k, "letter-spacing")
+        || cssSame(k, "line-height") || cssSame(k, "baseline-shift") || cssSame(k, "text-decoration")
+        || cssSame(k, "text-transform") || cssSame(k, "text-rendering")
+}
+
+private func cleanSpanAttr(_ k: String, _ v: String) -> String? {
+    let low = cssAsciiLower(trimSvgWs(v))
+    if takes(low) { return nil }
+    if cssSame(low, "initial") {
+        if cssSame(k, "font-family") { return "sans-serif" }
+        if cssSame(k, "line-height") || cssSame(k, "baseline-shift") { return nil }
+        if let row = fromAbove.first(where: { cssSame($0.name, k) }) { return row.unsaid }
+    }
+    return v
+}
+
 private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool, _ textDomB: String?) -> Double {
     path.say(textPathExtraOffsetAttr, nil)
     let tpPrevFont = here.font
@@ -5128,7 +5167,7 @@ private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: 
         here.named["letter-spacing"] = lsToEm(here.ls, here.font)
     }
     if tpOwnLh, let v = here.named["line-height"] {
-        let px = parseSvgNumber(v).map { $0 * here.font } ?? lengthVp(v, here.font, here.font, here.rootFont, here.rootVw, here.rootVh)
+        let px = resolveLineHeightPx(v, here.font, here.rootFont, here.rootVw, here.rootVh)
         here.named["line-height"] = px.map { points($0, here) } ?? ""
     }
     settleStartOffset(path, here)
@@ -5278,7 +5317,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             here.named["letter-spacing"] = lsToEm(here.ls, here.font)
         }
         if let v = here.named["line-height"] {
-            let px = parseSvgNumber(v).map { $0 * here.font } ?? lengthVp(v, here.font, here.font, here.rootFont, here.rootVw, here.rootVh)
+            let px = resolveLineHeightPx(v, here.font, here.rootFont, here.rootVw, here.rootVh)
             here.named["line-height"] = px.map { points($0, here) } ?? ""
         }
         textDomB = here.named.removeValue(forKey: "dominant-baseline")
@@ -6191,25 +6230,27 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
                     next = takePlace(e, inner, next, replaceDeltas: replaceDeltas)
                 }
             }
-            let linkLooks: Set<String> = [
-                "font-family", "font-size", "font-weight", "font-style",
-                "font-variant", "letter-spacing", "line-height",
-                "baseline-shift", "text-decoration", "text-transform",
-                "text-rendering", "xml:lang",
-            ]
             var says: [String: String] = [:]
             if link {
                 for a in e.attributes ?? [] {
-                    if let n = a.name, linkLooks.contains(n) {
-                        let v = a.stringValue ?? ""
-                        if !takes(trimSvgWs(v)) { says[n] = v }
+                    guard let n = a.name else { continue }
+                    let v = a.stringValue ?? ""
+                    if isSpanCleanKey(n) {
+                        if let cleaned = cleanSpanAttr(n, v) { says[n] = cleaned }
+                    } else if cssSame(n, "xml:lang"), !takes(trimSvgWs(v)) {
+                        says[n] = v
                     }
                 }
             } else {
-                for a in e.attributes ?? [] { if let n = a.name { says[n] = a.stringValue ?? "" } }
-                if !ours {
-                    says.removeValue(forKey: "direction")
-                    says.removeValue(forKey: "text-anchor")
+                for a in e.attributes ?? [] {
+                    guard let n = a.name else { continue }
+                    if !ours && (cssSame(n, "direction") || cssSame(n, "text-anchor")) { continue }
+                    let v = a.stringValue ?? ""
+                    if isSpanCleanKey(n) {
+                        if let cleaned = cleanSpanAttr(n, v) { says[n] = cleaned }
+                    } else {
+                        says[n] = v
+                    }
                 }
             }
             if !ours { sayLines(&says, inner) }
@@ -6249,7 +6290,10 @@ private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _
         default: break
         }
     }
-    remake(node, "line-height") { lengthVp($0, here.font, here.font, here.rootFont, here.rootVw, here.rootVh).flatMap { here.font > 0 ? $0 / here.font : nil } }
+    remake(node, "line-height") {
+        guard here.font > 0 else { return nil }
+        return resolveLineHeightPx($0, here.font, here.rootFont, here.rootVw, here.rootVh).map { $0 / here.font }
+    }
     remake(node, "baseline-shift") {
         switch $0 {
         case "super": return around / 3

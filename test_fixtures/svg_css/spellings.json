@@ -2455,6 +2455,61 @@
       "name": "r875_font_resets_omitted_longhands",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-weight=\"bold\" font-style=\"italic\" font-variant=\"small-caps\" style=\"font:20px serif\" x=\"10\" y=\"60\">Hamburg</text></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"20\" font-family=\"serif\" x=\"10\" y=\"60\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_line_height_calc_number",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"Georgia\" font-size=\"36\" style=\"font:18px/calc(1 + 1) serif\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"serif\" font-size=\"18\" style=\"line-height:2\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_line_height_calc_number_longhand",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"serif\" style=\"font-size:18px;line-height:calc(1 + 1)\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"serif\" font-size=\"18\" style=\"line-height:2\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_line_height_bogus_and_negative_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"serif\" style=\"font-size:18px;line-height:2;line-height:bogus;line-height:-1\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"serif\" font-size=\"18\" style=\"line-height:2\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_no_space_quote",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"Georgia\" font-size=\"36\" style=\"font:18px'Courier New'\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"'Courier New'\" font-size=\"18\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_line_height_no_space_quote",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"Georgia\" font-size=\"36\" style=\"font:18px/1.5'Courier New'\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"'Courier New'\" font-size=\"18\" style=\"line-height:1.5\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_calc_no_space_family",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"Georgia\" font-size=\"36\" style=\"font:calc(18px)serif\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"serif\" font-size=\"18\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_generic_with_extra_word_dropped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"Georgia\" font-size=\"36\" style=\"font:18px serif serif;font:18px math x;font:18px system-ui x;font:18px fantasy one;font:18px -webkit-body x\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"Georgia\" font-size=\"36\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_family_generic_with_extra_word_dropped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-size=\"24\" style=\"font-family:Georgia;font-family:serif sans;font-family:math x\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-size=\"24\" font-family=\"Georgia\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_oblique_unitless_zero_dropped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"Georgia\" font-size=\"36\" style=\"font-style:italic;font-style:oblique 0;font:oblique 0 18px serif\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"Georgia\" font-size=\"36\" font-style=\"italic\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_tspan_font_inherit_unset_var",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\" font-family=\"Georgia\" font-size=\"24\"><text x=\"10\" y=\"60\" font-weight=\"bold\" font-style=\"italic\">A<tspan style=\"font:inherit\">B</tspan><tspan style=\"font:unset\">C</tspan><tspan style=\"font:revert\">D</tspan><tspan style=\"font:var(--missing)\">E</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\" font-family=\"Georgia\" font-size=\"24\"><text x=\"10\" y=\"60\" font-weight=\"bold\" font-style=\"italic\">A<tspan>B</tspan><tspan>C</tspan><tspan>D</tspan><tspan>E</tspan></text></svg>"
+    },
+    {
+      "name": "r875_tspan_font_initial_resets",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\" font-family=\"Georgia\" font-size=\"24\"><text x=\"10\" y=\"60\" font-weight=\"bold\" font-style=\"italic\" font-variant=\"small-caps\">A<tspan style=\"font:initial;font-family:Georgia\">B</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\" font-family=\"Georgia\" font-size=\"24\"><text x=\"10\" y=\"60\" font-weight=\"bold\" font-style=\"italic\" font-variant=\"small-caps\">A<tspan font-family=\"Georgia\" font-size=\"16\" font-weight=\"normal\" font-style=\"normal\" font-variant=\"normal\">B</tspan></text></svg>"
     }
   ]
 }

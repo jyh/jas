@@ -11923,6 +11923,10 @@ _CSS_WRITING_MODE_WORDS: frozenset[str] = frozenset({
 _CSS_FORBIDDEN_FAMILY_IDENTS: frozenset[str] = frozenset({
     "initial", "inherit", "unset", "revert", "revert-layer", "default",
 })
+_CSS_GENERIC_FONT_FAMILIES: frozenset[str] = frozenset({
+    "serif", "sans-serif", "monospace", "cursive", "fantasy",
+    "system-ui", "math", "-webkit-body",
+})
 
 
 def _parse_css_alpha(raw: str) -> float | None:
@@ -11952,20 +11956,86 @@ def _is_valid_css_font_weight(raw: str) -> bool:
     return v is not None and 1.0 <= v <= 1000.0
 
 
+def _parse_css_font_angle_deg(raw: str) -> float | None:
+    """Parse `<angle>` for `font-style: oblique <angle>` (unit required even for 0)."""
+    s = _trim_svg_ws(raw)
+    if not s or _parse_svg_number_strict(s) is not None:
+        return None
+    return _parse_css_angle_deg(s)
+
+
 def _is_valid_css_font_style(raw: str) -> bool:
     s = _trim_svg_ws(raw)
     low = _ascii_lower(s)
     if low in ("normal", "italic", "oblique"):
         return True
     if low.startswith("oblique") and len(s) > 7 and s[7] in _SVG_WS:
-        ang = _parse_css_angle_deg(s[7:])
+        ang = _parse_css_font_angle_deg(s[7:])
         return ang is not None and -90.0 <= ang <= 90.0
     return False
 
 
+def _is_valid_css_line_height(raw: str) -> bool:
+    s = _trim_svg_ws(raw)
+    if not s:
+        return False
+    if _ascii_lower(s) == "normal":
+        return True
+    if _is_css_calc(s):
+        if _eval_css_calc(s, mode="number", allow_pct=False, pct_as_number=False) is not None:
+            return True
+        return (
+            _eval_css_calc(
+                s,
+                mode="length",
+                whole=100.0,
+                font=16.0,
+                root_font=16.0,
+                root_vw=100.0,
+                root_vh=100.0,
+                allow_unitless=False,
+                allow_pct=True,
+            )
+            is not None
+        )
+    v = _parse_svg_number_strict(s)
+    if v is not None:
+        return v >= 0.0
+    return _is_valid_css_geometry_length(s, True, calc_allow_unitless=False)
+
+
+def _resolve_line_height_px(
+    raw: str, font: float, root_font: float, root_vw: float, root_vh: float
+) -> float | None:
+    s = _trim_svg_ws(raw)
+    if not s or _ascii_lower(s) == "normal":
+        return None
+    if _is_css_calc(s):
+        num = _eval_css_calc(s, mode="number", allow_pct=False, pct_as_number=False)
+        if num is not None:
+            return max(0.0, num) * font
+        px = _eval_css_calc(
+            s,
+            mode="length",
+            whole=font,
+            font=font,
+            root_font=root_font,
+            root_vw=root_vw,
+            root_vh=root_vh,
+            allow_unitless=False,
+            allow_pct=True,
+        )
+        return max(0.0, px) if px is not None else None
+    num = _parse_svg_number_strict(s)
+    if num is not None:
+        return num * font if num >= 0.0 else None
+    px = _flatten_svg_length_px(s, font, font, root_font, root_vw, root_vh)
+    return px if (px is not None and px >= 0.0) else None
+
+
 def _next_css_font_token(s: str, i: int) -> tuple[str, int]:
     """Read one CSS `font` shorthand token starting at `i`, stopping at
-    top-level ASCII whitespace or `/` (respecting `(...)`)."""
+    top-level ASCII whitespace, `/`, quotes, or immediately after a closing `)`."""
     n = len(s)
     while i < n and s[i] in _SVG_WS:
         i += 1
@@ -11977,7 +12047,10 @@ def _next_css_font_token(s: str, i: int) -> tuple[str, int]:
             depth += 1
         elif c == ")" and depth > 0:
             depth -= 1
-        elif depth == 0 and (c in _SVG_WS or c == "/"):
+            if depth == 0:
+                i += 1
+                break
+        elif depth == 0 and (c in _SVG_WS or c in ("/", '"', "'")):
             break
         i += 1
     return s[start:i], i
@@ -12026,9 +12099,9 @@ def _expand_css_font_shorthand(raw: str) -> list[tuple[str, str]] | None:
                 return None
             seen_style = True
             peek, peek_end = _next_css_font_token(s, next_i)
-            ang = _parse_css_angle_deg(peek) if peek else None
+            ang = _parse_css_font_angle_deg(peek) if peek else None
             if ang is not None and -90.0 <= ang <= 90.0 and not (peek_end < n and s[peek_end] == "/"):
-                style = f"oblique {_ascii_lower(peek)}"
+                style = "normal" if ang == 0.0 else f"oblique {_ascii_lower(peek)}"
                 i = peek_end
             else:
                 style = "oblique"
@@ -12079,9 +12152,7 @@ def _expand_css_font_shorthand(raw: str) -> list[tuple[str, str]] | None:
         if not lh_tok:
             return None
         if _ascii_lower(lh_tok) != "normal":
-            if (lv := _parse_svg_number_strict(lh_tok)) is not None and lv >= 0.0:
-                line_norm = lh_tok
-            elif _is_valid_css_geometry_length(lh_tok, True, calc_allow_unitless=False):
+            if _is_valid_css_line_height(lh_tok):
                 line_norm = lh_tok
             else:
                 return None
@@ -12298,6 +12369,8 @@ def _is_valid_css_font_family(raw: str) -> bool:
                 return False
             if len(toks) == 1 and _ascii_lower(toks[0]) in _CSS_FORBIDDEN_FAMILY_IDENTS:
                 return False
+            if len(toks) > 1 and _ascii_lower(toks[0]) in _CSS_GENERIC_FONT_FAMILIES:
+                return False
             if not all(_is_valid_css_ident(tok) for tok in toks):
                 return False
     return True
@@ -12431,7 +12504,15 @@ def _normalize_css_presentation_value(
     if prop == "font-weight":
         return low if _is_valid_css_font_weight(s) else None
     if prop == "font-style":
-        return low if _is_valid_css_font_style(s) else None
+        if not _is_valid_css_font_style(s):
+            return None
+        if low.startswith("oblique") and len(s) > 7 and s[7] in _SVG_WS and _parse_css_font_angle_deg(s[7:]) == 0.0:
+            return "normal"
+        return low
+    if prop == "line-height":
+        if low == "normal":
+            return "normal"
+        return s if _is_valid_css_line_height(s) else None
     if prop in ("letter-spacing", "word-spacing"):
         if low == "normal":
             return "normal"
@@ -15307,7 +15388,7 @@ def _settle_tspan_spacing(
     def _read_lh(s: str) -> float | None:
         if here.font <= 0.0:
             return None
-        v = _flatten_svg_length_px(s, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
+        v = _resolve_line_height_px(s, here.font, here.root_font, here.root_vw, here.root_vh)
         return (v / here.font) if v is not None else None
 
     def _read_bs(s: str) -> float | None:
@@ -15437,23 +15518,47 @@ def _settle_gather_runs(
                         if not link:
                             taken = _settle_take_place(child, inner, nxt, replace_deltas=replace_deltas)
                             nxt.x, nxt.y, nxt.dx, nxt.dy = taken.x, taken.y, taken.dx, taken.dy
+                    _SPAN_CLEAN_KEYS = (
+                        "font-family", "font-size", "font-weight", "font-style",
+                        "font-variant", "letter-spacing", "line-height",
+                        "baseline-shift", "text-decoration", "text-transform",
+                        "text-rendering",
+                    )
                     if link:
-                        says = {
-                            k: v for k, v in child.attrib.items()
-                            if k in (
-                                "font-family", "font-size", "font-weight", "font-style",
-                                "font-variant", "letter-spacing", "line-height",
-                                "baseline-shift", "text-decoration", "text-transform",
-                                "text-rendering", "xml:lang",
-                                "{http://www.w3.org/XML/1998/namespace}lang",
-                            )
-                            and _ascii_lower(_trim_svg_ws(v)) not in _SETTLE_TAKES
-                        }
+                        says = {}
+                        for k, v in child.attrib.items():
+                            if k in _SPAN_CLEAN_KEYS:
+                                low_v = _ascii_lower(_trim_svg_ws(v))
+                                if low_v in _SETTLE_TAKES:
+                                    continue
+                                if low_v == "initial":
+                                    if k == "font-family":
+                                        says[k] = "sans-serif"
+                                    elif k not in ("line-height", "baseline-shift") and k in _SETTLE_UNSAID:
+                                        says[k] = _SETTLE_UNSAID[k]
+                                else:
+                                    says[k] = v
+                            elif k in ("xml:lang", "{http://www.w3.org/XML/1998/namespace}lang"):
+                                if _ascii_lower(_trim_svg_ws(v)) not in _SETTLE_TAKES:
+                                    says[k] = v
                     else:
-                        says = dict(child.attrib)
-                        if not ours:
-                            says.pop("direction", None)
-                            says.pop("text-anchor", None)
+                        says = {}
+                        for k, v in child.attrib.items():
+                            if not ours and k in ("direction", "text-anchor"):
+                                continue
+                            if k in _SPAN_CLEAN_KEYS:
+                                low_v = _ascii_lower(_trim_svg_ws(v))
+                                if low_v in _SETTLE_TAKES:
+                                    continue
+                                if low_v == "initial":
+                                    if k == "font-family":
+                                        says[k] = "sans-serif"
+                                    elif k not in ("line-height", "baseline-shift") and k in _SETTLE_UNSAID:
+                                        says[k] = _SETTLE_UNSAID[k]
+                                else:
+                                    says[k] = v
+                            else:
+                                says[k] = v
                     if not ours:
                         _settle_say_lines(says, inner)
                     link_has_looks = link and bool(says)
@@ -15929,11 +16034,7 @@ def _settle_apply_textpath_here(
         here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
     if tp_own_lh and "line-height" in here.named:
         lh_raw = here.named["line-height"]
-        lh_num = _parse_svg_number(lh_raw)
-        if lh_num is not None:
-            lh_px: float | None = lh_num * here.font
-        else:
-            lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
+        lh_px = _resolve_line_height_px(lh_raw, here.font, here.root_font, here.root_vw, here.root_vh)
         here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
     _settle_start_offset(text_path, here)
     if ours:
@@ -16060,11 +16161,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
         if "line-height" in here.named:
             lh_raw = here.named["line-height"]
-            lh_num = _parse_svg_number(lh_raw)
-            if lh_num is not None:
-                lh_px: float | None = lh_num * here.font
-            else:
-                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
+            lh_px = _resolve_line_height_px(lh_raw, here.font, here.root_font, here.root_vw, here.root_vh)
             here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
         text_dom_b = here.named.pop("dominant-baseline", None)
     raw_start_x = start.x
