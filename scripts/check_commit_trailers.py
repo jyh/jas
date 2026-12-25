@@ -166,9 +166,12 @@ def tracked_files() -> list[tuple[str, str]]:
             continue
         path = ROOT / rel
         try:
-            text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, IsADirectoryError):
-            continue  # binary, or a submodule directory
+            # Both words (2026-12-25): a file with one byte that is not UTF-8 was skipped WHOLE, and so was every file
+            # in UTF-16; a forbidden line in either passed unread. `errors="replace"` reads the first, and with the
+            # NULs taken out the ASCII of the second stands in one piece.
+            text = path.read_text(encoding="utf-8", errors="replace").replace("\0", "")
+        except IsADirectoryError:
+            continue  # a submodule directory
         except FileNotFoundError:
             if path.is_symlink():
                 continue  # a symlink pointing nowhere is tracked but unreadable
@@ -564,9 +567,10 @@ def _scratch_repo(where: pathlib.Path, files: dict[str, bytes], message: str) ->
     for name, data in files.items():
         (where / name).parent.mkdir(parents=True, exist_ok=True)
         (where / name).write_bytes(data)
-    subprocess.run(["git", "add", "--", *files], cwd=where, check=True)
+    if files:
+        subprocess.run(["git", "add", "--", *files], cwd=where, check=True)
     subprocess.run(["git", "-c", "user.email=self@test", "-c", "user.name=self",
-                    "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify",
+                    "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty",
                     "-m", message], cwd=where, check=True)
 
 
@@ -620,7 +624,15 @@ def _verdict_arm() -> tuple[list[str], int]:
         # pattern's own echo is only its key (its `^\s*` swallows the line
         # break), so it is the URL finding beside it that would print the text.
         ("a trailer in a message", text, f"subject\n\n{_SESSION_KEY}: {url}\n", [], 1, None),
-        ("no readable text file", {"a.bin": b"\xff\xfe\x00"}, "clean", [], 1, None),
+        # A repository that tracks NOTHING: since 2026-12-25 every tracked file is read, so no file's bytes make
+        # the list empty any more.
+        ("no tracked file", {}, "clean", [], 1, None),
+        # The two rows the words of tracked_files() are for. Each has a clean text file beside it, so that without
+        # the words the verdict is OK (exit 0) and not the empty scan's FAIL.
+        ("a URL in a file with a byte that is not UTF-8", {**text, "bad-byte.txt": b"caf\xe9\n" + url.encode("ascii") + b"\n"},
+         "clean", [], 1, None),
+        ("a URL in a file in UTF-16", {**text, "wide.txt": b"\xff\xfe" + ("first\n" + url + "\n").encode("utf-16-le")},
+         "clean", [], 1, None),
         # Nested and longer than twelve characters, so a print that shortened
         # the path (to the sha's width, or to its basename) is caught by arm 8.
         ("a URL in a file", {"sub/planted-path-longer-than-twelve.txt": url.encode("ascii")}, "clean", [], 1, None),
@@ -646,7 +658,9 @@ def _verdict_arm() -> tuple[list[str], int]:
                 findings.append(f"arm 8, {name}: the matched text reached the output")
             head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True,
                                   text=True, encoding="utf-8", check=True).stdout.strip()
-            where = {"a trailer in a message": (head[:12], 3), "a URL in a file": ("sub/planted-path-longer-than-twelve.txt", 1)}
+            where = {"a trailer in a message": (head[:12], 3), "a URL in a file": ("sub/planted-path-longer-than-twelve.txt", 1),
+                     "a URL in a file with a byte that is not UTF-8": ("bad-byte.txt", 2),
+                     "a URL in a file in UTF-16": ("wide.txt", 2)}
             if name in where:
                 site, lineno = where[name]
                 if f"  {site}  " not in said:
