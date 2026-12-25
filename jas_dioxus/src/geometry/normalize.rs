@@ -88,7 +88,7 @@ fn normalize_fill(fill: &Fill) -> Fill {
     }
 }
 
-fn normalize_stroke(stroke: &Stroke) -> Stroke {
+pub(crate) fn normalize_stroke(stroke: &Stroke) -> Stroke {
     let alpha = stroke.color.alpha();
     let dash_offset = if stroke.dash_offset.is_finite() && stroke.dash_offset != 0.0 {
         stroke.dash_offset
@@ -100,6 +100,15 @@ fn normalize_stroke(stroke: &Stroke) -> Stroke {
         opacity: stroke.opacity * alpha,
         dash_offset,
         ..*stroke
+    }
+}
+
+fn normalize_tspan(ts: &mut crate::geometry::tspan::Tspan) {
+    if let Some(crate::geometry::tspan::TspanFill::Paint(f)) = &mut ts.fill {
+        *f = normalize_fill(f);
+    }
+    if let Some(crate::geometry::tspan::TspanStroke::Paint(s)) = &mut ts.stroke {
+        *s = normalize_stroke(s);
     }
 }
 
@@ -131,10 +140,12 @@ fn normalize_element_in_place(elem: &mut Element) {
         Element::Text(e) => {
             if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
             if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+            for ts in &mut e.tspans { normalize_tspan(ts); }
         }
         Element::TextPath(e) => {
             if let Some(f) = &mut e.fill { *f = normalize_fill(f); }
             if let Some(s) = &mut e.stroke { *s = normalize_stroke(s); }
+            for ts in &mut e.tspans { normalize_tspan(ts); }
         }
         Element::Group(_) | Element::Layer(_) => {}
         Element::Live(v) => match v {

@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape as _sax_escape
 
 from document.document import Document
-from geometry.normalize import dedupe_element_ids, normalize_document
+from geometry.normalize import _normalize_stroke, dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, ArrowAlign, Arrowhead, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
@@ -3633,7 +3633,7 @@ def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -
         dash_align_anchors=dash_align_anchors,
         dash_offset=dash_offset,
     )
-    if parent_stroke is not None and resolved == parent_stroke:
+    if parent_stroke is not None and _normalize_stroke(resolved) == _normalize_stroke(parent_stroke):
         return None
     return resolved
 

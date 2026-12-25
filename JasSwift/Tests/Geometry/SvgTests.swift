@@ -3323,13 +3323,39 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 454)
+    #expect(cases.count >= 455)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity.
+@Test func textRangeTranslucentColorFoldsAlphaIntoOpacity() throws {
+    let src = #"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><text x="10" y="25" font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)">A<tspan stroke-width="6" fill="rgba(9,9,9,.5)">B</tspan></text><text font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)"><textPath path="M10 75 L150 75">C<tspan stroke-width="4" fill="rgba(9,9,9,.5)" stroke="rgba(200,0,0,.5)">D</tspan></textPath></text></svg>"#
+    let doc = svgToDocument(src)
+    let children = doc.layers[0].children
+    guard case .text(let t) = children[0] else { Issue.record("expected Text"); return }
+    let tf = try #require(t.fill)
+    #expect(abs(tf.color.alpha - 1.0) < 1e-9 && abs(tf.opacity - 0.5) < 1e-9)
+    let tsParent = try #require(t.stroke)
+    #expect(abs(tsParent.color.alpha - 1.0) < 1e-9 && abs(tsParent.opacity - 0.5) < 1e-9)
+    guard case .paint(let rf) = t.tspans[1].fill else { Issue.record("expected range fill"); return }
+    #expect(abs(rf.color.alpha - 1.0) < 1e-9 && abs(rf.opacity - 0.5) < 1e-9)
+    guard case .paint(let rs) = t.tspans[1].stroke else { Issue.record("expected range stroke"); return }
+    #expect(abs(rs.color.alpha - 1.0) < 1e-9 && abs(rs.opacity - 0.5) < 1e-9)
+
+    guard case .textPath(let tp) = children[1] else { Issue.record("expected TextPath"); return }
+    guard case .paint(let tpf) = tp.tspans[1].fill else { Issue.record("expected textPath range fill"); return }
+    #expect(abs(tpf.color.alpha - 1.0) < 1e-9 && abs(tpf.opacity - 0.5) < 1e-9)
+    guard case .paint(let tps) = tp.tspans[1].stroke else { Issue.record("expected textPath range stroke"); return }
+    #expect(abs(tps.color.alpha - 1.0) < 1e-9 && abs(tps.opacity - 0.5) < 1e-9)
+
+    let saved1 = documentToSvg(doc)
+    let saved2 = documentToSvg(svgToDocument(saved1))
+    #expect(saved1 == saved2)
 }
 
 /// Row 798: `path="" href="#p"` stays empty (SVG 2), and `href="" xlink:href="#r"` does not report pattern unread.

@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use crate::document::document::Document;
 use crate::geometry::element::*;
-use crate::geometry::normalize::{normalize_document, dedupe_element_ids};
+use crate::geometry::normalize::{normalize_document, normalize_stroke, dedupe_element_ids};
 
 const PT_TO_PX: f64 = 96.0 / 72.0;
 const PX_TO_PT: f64 = 72.0 / 96.0;
@@ -4545,7 +4545,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
         arrow_align: ArrowAlign::TipAtEnd,
         opacity,
     };
-    if parent_stroke == Some(&resolved) {
+    if parent_stroke.is_some_and(|p| normalize_stroke(p) == normalize_stroke(&resolved)) {
         return None;
     }
     Some(crate::geometry::tspan::TspanStroke::Paint(resolved))
@@ -19458,8 +19458,36 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 454);
+        assert!(cases.len() >= 455);
         each_twin(cases);
+    }
+
+    /// Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity.
+    #[test]
+    fn text_range_translucent_color_folds_alpha_into_opacity() {
+        use crate::geometry::tspan::{TspanFill, TspanStroke};
+        let src = r#"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><text x="10" y="25" font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)">A<tspan stroke-width="6" fill="rgba(9,9,9,.5)">B</tspan></text><text font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)"><textPath path="M10 75 L150 75">C<tspan stroke-width="4" fill="rgba(9,9,9,.5)" stroke="rgba(200,0,0,.5)">D</tspan></textPath></text></svg>"#;
+        let doc = svg_to_document(src);
+        let children = doc.layers[0].children().unwrap();
+        let Element::Text(t) = &*children[0] else { panic!("expected Text") };
+        let tf = t.fill.as_ref().unwrap();
+        assert!((tf.color.alpha() - 1.0).abs() < 1e-9 && (tf.opacity - 0.5).abs() < 1e-9);
+        let ts_parent = t.stroke.as_ref().unwrap();
+        assert!((ts_parent.color.alpha() - 1.0).abs() < 1e-9 && (ts_parent.opacity - 0.5).abs() < 1e-9);
+        let Some(TspanFill::Paint(rf)) = &t.tspans[1].fill else { panic!("expected range fill") };
+        assert!((rf.color.alpha() - 1.0).abs() < 1e-9 && (rf.opacity - 0.5).abs() < 1e-9);
+        let Some(TspanStroke::Paint(rs)) = &t.tspans[1].stroke else { panic!("expected range stroke") };
+        assert!((rs.color.alpha() - 1.0).abs() < 1e-9 && (rs.opacity - 0.5).abs() < 1e-9);
+
+        let Element::TextPath(tp) = &*children[1] else { panic!("expected TextPath") };
+        let Some(TspanFill::Paint(tpf)) = &tp.tspans[1].fill else { panic!("expected textPath range fill") };
+        assert!((tpf.color.alpha() - 1.0).abs() < 1e-9 && (tpf.opacity - 0.5).abs() < 1e-9);
+        let Some(TspanStroke::Paint(tps)) = &tp.tspans[1].stroke else { panic!("expected textPath range stroke") };
+        assert!((tps.color.alpha() - 1.0).abs() < 1e-9 && (tps.opacity - 0.5).abs() < 1e-9);
+
+        let saved1 = document_to_svg(&doc);
+        let saved2 = document_to_svg(&svg_to_document(&saved1));
+        assert_eq!(saved1, saved2);
     }
 
     /// Row 798: `path="" href="#p"` stays empty (SVG 2), and `href="" xlink:href="#pat"` does not report pattern unread.
