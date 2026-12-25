@@ -7510,6 +7510,7 @@ def _css_close_open_eof(s: str) -> str:
     stack: list[str] = []
     unclosed_quote = ""
     drop_trailing_bs = False
+    replace_trailing_bs = False
     unclosed_url = False
     i = 0
     n = len(s)
@@ -7517,6 +7518,9 @@ def _css_close_open_eof(s: str) -> str:
     while i < n:
         c = s[i]
         if c == "\\":
+            if i + 1 >= n:
+                replace_trailing_bs = True
+                break
             i = _skip_css_escape(s, i)
             continue
         if c in ("'", '"'):
@@ -7560,7 +7564,12 @@ def _css_close_open_eof(s: str) -> str:
             if stack and stack[-1] == c:
                 stack.pop()
         i += 1
-    base = s[:-1] if drop_trailing_bs else s
+    if drop_trailing_bs:
+        base = s[:-1]
+    elif replace_trailing_bs:
+        base = s[:-1] + "\ufffd"
+    else:
+        base = s
     return base + unclosed_quote + (")" if unclosed_url else "") + "".join(reversed(stack))
 
 
@@ -9426,7 +9435,7 @@ def _css_substitute_vars(
         if last_char and _css_token_glue_char(last_char) and _css_token_glue_char(piece[0]):
             budget[0] -= 1
             out.append(" ")
-        budget[0] -= len(piece)
+        budget[0] -= len(piece.encode("utf-8"))
         if budget[0] < 0:
             return False
         out.append(piece)
@@ -10063,7 +10072,7 @@ def _css_media_eval_single_query(q: str, root_vw: float, root_vh: float) -> int:
 
 
 def _eval_css_media_query_list(text: str, root_vw: float, root_vh: float) -> bool:
-    s = _trim_css_tok_sep(_strip_css_comments(text))
+    s = _trim_css_tok_sep(_css_close_open_eof(_strip_css_comments(text)))
     if not s:
         return True
     for arm in _split_css_top_level(s, ","):
@@ -16302,36 +16311,6 @@ def _unread_parse_css_decls(text: str) -> dict[str, str]:
     return decls
 
 
-def _unread_collect_css_rules(root: ET.Element) -> list[tuple[str, dict[str, str]]]:
-    rules: list[tuple[str, dict[str, str]]] = []
-    for node in root.iter():
-        if _strip_ns(node.tag) != "style":
-            continue
-        css = "".join(node.itertext())
-        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-        for m in re.finditer(r"([^{}@]+)\{([^{}]*)\}", css):
-            sels, body = m.group(1), m.group(2)
-            decls = _unread_parse_css_decls(body)
-            if not decls:
-                continue
-            for sel in sels.split(","):
-                sel = _trim_svg_ws(sel)
-                if sel:
-                    rules.append((sel, decls))
-    return rules
-
-
-def _unread_selector_matches(sel: str, tag: str, elem_id: str, classes: set[str]) -> bool:
-    if sel.startswith("."):
-        return sel[1:] in classes
-    if sel.startswith("#"):
-        return sel[1:] == elem_id
-    if "." in sel:
-        t, c = sel.split(".", 1)
-        return t == tag and c in classes
-    return sel == tag
-
-
 def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     try:
         root = ET.fromstring(svg)
@@ -16340,7 +16319,6 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
 
     _apply_css_only(root)
     flat = _flatten_deep_groups(root)
-    css_rules = _unread_collect_css_rules(root)
     pattern_ids: set[str] = set()
     by_id: dict[str, ET.Element] = {}
     total_nodes = 0
@@ -16381,24 +16359,13 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         elif tag in _UNREAD_ANIMATION_TAGS:
             found.add("animation")
 
-        attrs: dict[str, str] = {}
-        elem_id = node.attrib.get("id", "")
-        classes = set(_split_svg_ws(node.attrib.get("class") or ""))
-        for sel, decls in css_rules:
-            if _unread_selector_matches(sel, tag, elem_id, classes):
-                attrs.update(decls)
-        for k, v in node.attrib.items():
-            attrs[_strip_ns(k).lower()] = v
-        if "style" in attrs:
-            attrs.update(_unread_parse_css_decls(attrs["style"]))
-
-        if _unread_has_url(attrs.get("filter")):
+        if _unread_has_url(node.attrib.get("filter")):
             found.add("filter")
         for mk in ("marker", "marker-start", "marker-mid", "marker-end"):
-            if _unread_has_url(attrs.get(mk)):
+            if _unread_has_url(node.attrib.get(mk)):
                 found.add("marker")
         for pk in ("fill", "stroke"):
-            val = attrs.get(pk)
+            val = node.attrib.get(pk)
             if val:
                 uid = _unread_extract_url_id(val)
                 if uid and uid in pattern_ids:

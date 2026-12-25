@@ -18,7 +18,40 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 276)
+    _each_twin(FIXTURE_PATH, 280)
+
+
+def test_css_var_budget_counts_utf8_bytes():
+    """Row 799: the 65,536-byte var() expansion budget counts UTF-8 bytes
+    consistently across Python, Rust, and Swift (not Unicode code points)."""
+    # 15 two-byte chars + 2 commas = 17 code points, 32 UTF-8 bytes.
+    # Doubling 4^5 = 1024 -> --f is 17,408 code points / 32,768 UTF-8 bytes.
+    # --h (2x --f) = 34,816 code points / 65,536 bytes (fits -> IACVT black).
+    # --g (3x --f) = 52,224 code points (< 65,536!) / 98,304 bytes (> 65,536 -> fallback #0a0).
+    base = "," + ("\u00e9" * 15) + ","
+    decls = (
+        f"--a:{base};"
+        "--b:var(--a)var(--a)var(--a)var(--a);"
+        "--c:var(--b)var(--b)var(--b)var(--b);"
+        "--d:var(--c)var(--c)var(--c)var(--c);"
+        "--e:var(--d)var(--d)var(--d)var(--d);"
+        "--f:var(--e)var(--e)var(--e)var(--e);"
+        "--h:var(--f)var(--f);"
+        "--g:var(--f)var(--f)var(--f);"
+    )
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40">'
+        f'<rect x="4" y="4" width="16" height="16" fill="#c00" style="{decls}fill:var(--g,#0a0)"/>'
+        f'<rect x="28" y="4" width="16" height="16" fill="#c00" style="{decls}fill:var(--h,#0a0)"/>'
+        "</svg>"
+    )
+    twin = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40">'
+        '<rect x="4" y="4" width="16" height="16" fill="#0a0"/>'
+        '<rect x="28" y="4" width="16" height="16" fill="#000"/>'
+        "</svg>"
+    )
+    assert document_to_test_json(svg_to_document(svg)) == document_to_test_json(svg_to_document(twin))
 
 
 def test_css_nesting_and_layers_cost_bounded():
