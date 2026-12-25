@@ -29,9 +29,11 @@ visibility (the minimum of its own and its ancestors') is invisible,
 is never hit, and neither is anything inside it.
 
 - **Transforms.** Each element's own transform, and every ancestor's,
-  places its geometry. The point is mapped back through them before
-  the tests below, so the tolerance is measured in the element's own
-  coordinates.
+  places its geometry. Fill and text-box tests map the point back
+  through them into the element's own coordinates; outline and stroke
+  hit-testing keep `HIT_TOLERANCE` at 3 document units regardless of
+  scale, while a stroke's own half-width stays in the shape's own
+  coordinates (transformed with the shape).
 - **Group, Layer.** Hit when any child is hit. The group's empty
   interior is not painted, so a click there passes through to what
   lies below.

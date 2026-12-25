@@ -25,8 +25,8 @@ private func paintedHitCorpus() -> [[String: Any]] {
 
 @Test func theSharedPaintedHitCorpus() throws {
     let cases = paintedHitCorpus()
-    // Anti-vacuity: the corpus is the reference's 49 rows (a floor).
-    #expect(cases.count >= 49, "corpus has \(cases.count) rows")
+    // Anti-vacuity: the corpus is the reference's 83 rows (a floor).
+    #expect(cases.count >= 83, "corpus has \(cases.count) rows")
     var failures: [String] = []
     for c in cases {
         let docData = try JSONSerialization.data(withJSONObject: c["document"]!)
@@ -64,4 +64,15 @@ private func paintedHitCorpus() -> [[String: Any]] {
         operation: .subtractFront, operands: [a, b], name: nil, fill: ink)))
     #expect(hitLawPaintedHit(cs, 5, 5, .preview, NullResolver()))
     #expect(!hitLawPaintedHit(cs, 20, 20, .preview, NullResolver()), "the hole")
+}
+
+@Test func toleranceStaysThreeDocUnitsWithIsolationRoot() {
+    let ink = Stroke(color: .black, width: 2.0)
+    let hollow = Element.rect(Rect(x: 10, y: 10, width: 10, height: 10, stroke: ink))
+    let grp = Element.group(Group(children: [hollow], transform: Transform.scale(10, 10)))
+    let doc = Document(layers: [Layer(name: "L", children: [grp])])
+    let handle = registerDocument(doc)
+    #expect(docHitTest(88, 150, root: [0, 0]) == .path([0, 0, 0]))
+    #expect(docHitTest(85, 150, root: [0, 0]) == .null)
+    _ = handle
 }

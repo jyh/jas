@@ -23,7 +23,7 @@ from geometry.test_json import document_to_test_json
 from geometry.element import (
     ClosePath, Ellipse, Color, CompoundShape, CompoundOperation, Fill,
     FillRule, Group, Layer, Line, LineTo, MoveTo, Path, Polyline, Rect,
-    Stroke, StrokeAlign, Text, Transform, Visibility,
+    Stroke, StrokeAlign, Text, Transform, TransformedElem, Visibility,
 )
 
 from workspace_interpreter import doc_primitives, hit_law
@@ -32,13 +32,14 @@ RED = Fill(color=Color.BLACK)
 INK = Stroke(color=Color.BLACK, width=2.0)
 
 
-def _doc(children, layer_vis):
+def _doc(children, layer_vis, layer_transform=None):
     return Document(layers=(Layer(name="L", children=tuple(children),
-                                  visibility=layer_vis),))
+                                  visibility=layer_vis,
+                                  transform=layer_transform),))
 
 
-def _hit(children, x, y, *, layer_vis=Visibility.PREVIEW, deep=False):
-    with doc_primitives.with_doc(_doc(children, layer_vis)):
+def _hit(children, x, y, *, layer_vis=Visibility.PREVIEW, deep=False, layer_transform=None):
+    with doc_primitives.with_doc(_doc(children, layer_vis, layer_transform)):
         r = (doc_primitives.hit_test_deep if deep else doc_primitives.hit_test)(x, y)
     return None if r is None else tuple(r)
 
@@ -50,12 +51,12 @@ def _hit(children, x, y, *, layer_vis=Visibility.PREVIEW, deep=False):
 _RECORDING: list | None = None
 
 
-def _check(children, x, y, *, expect, layer_vis=Visibility.PREVIEW, deep=False):
-    got = _hit(children, x, y, layer_vis=layer_vis, deep=deep)
+def _check(children, x, y, *, expect, layer_vis=Visibility.PREVIEW, deep=False, layer_transform=None):
+    got = _hit(children, x, y, layer_vis=layer_vis, deep=deep, layer_transform=layer_transform)
     assert got == expect, f"hit at ({x}, {y}) deep={deep}: got {got}, law says {expect}"
     if _RECORDING is not None:
         _RECORDING.append({
-            "document": json.loads(document_to_test_json(_doc(children, layer_vis))),
+            "document": json.loads(document_to_test_json(_doc(children, layer_vis, layer_transform))),
             "x": float(x), "y": float(y), "deep": deep,
             "expect": None if expect is None else list(expect),
         })
@@ -263,6 +264,107 @@ def test_open_subpaths_are_not_joined():
     _check([p], 20, 20, expect=None)   # the join 40,0 → 0,40 would pass here
 
 
+# ── Document-unit tolerance under scale (row 886) ────────
+
+
+def test_tolerance_stays_three_doc_units_at_scale_10():
+    # Hollow rect [10, 20]x[10, 20] with stroke width 2 (reach 1), scaled 10x:
+    # edges at [100, 200], painted stroke extends 10 doc units outside (to 90),
+    # plus 3 doc units tolerance -> hit to 87, miss past 87.
+    r = Rect(x=10, y=10, width=10, height=10, stroke=INK,
+             transform=Transform.scale(10, 10))
+    _check([r], 88, 150, expect=(0, 0))   # 2 doc units past painted stroke
+    _check([r], 85, 150, expect=None)     # 5 doc units past painted stroke
+    _check([r], 65, 150, expect=None)     # 25 doc units past painted stroke
+    _check([r], 112, 150, expect=(0, 0))  # 2 doc units inside painted stroke
+    _check([r], 115, 150, expect=None)    # 5 doc units inside painted stroke
+    # Outline mode ignores stroke width: 3 doc units from x=100 alone.
+    _check([r], 98, 150, layer_vis=Visibility.OUTLINE, expect=(0, 0))
+    _check([r], 95, 150, layer_vis=Visibility.OUTLINE, expect=None)
+
+
+def test_tolerance_stays_three_doc_units_at_scale_0_1():
+    # Hollow rect [10, 20]x[10, 20] with stroke width 2 (reach 1), scaled 0.1x:
+    # edges at [1, 2], painted stroke extends 0.1 doc units outside (to 0.9),
+    # plus 3 doc units tolerance -> hit to -2.1, miss past -2.1.
+    r = Rect(x=10, y=10, width=10, height=10, stroke=INK,
+             transform=Transform.scale(0.1, 0.1))
+    _check([r], 0.0, 1.5, expect=(0, 0))   # 0.9 doc units past painted stroke
+    _check([r], -1.5, 1.5, expect=(0, 0))  # 2.4 doc units past painted stroke
+    _check([r], -4.0, 1.5, expect=None)    # 4.9 doc units past painted stroke
+    # Outline mode: 3 doc units from x=1 alone.
+    _check([r], -1.0, 1.5, layer_vis=Visibility.OUTLINE, expect=(0, 0))
+    _check([r], -4.0, 1.5, layer_vis=Visibility.OUTLINE, expect=None)
+
+
+def test_tolerance_stays_three_doc_units_under_unequal_scale():
+    # Hollow rect [10, 20]x[100, 200] with stroke width 2 (reach 1), scaled (10, 0.1):
+    # doc edges at x in [100, 200], y in [10, 20].
+    # Left edge stroke reaches 10 doc units horizontally (+3 -> 13);
+    # top edge stroke reaches 0.1 doc units vertically (+3 -> 3.1).
+    r = Rect(x=10, y=100, width=10, height=100, stroke=INK,
+             transform=Transform.scale(10, 0.1))
+    _check([r], 88, 15, expect=(0, 0))    # 12 left of x=100 (2 past 10-unit stroke)
+    _check([r], 85, 15, expect=None)      # 15 left of x=100 (5 past 10-unit stroke)
+    _check([r], 150, 8, expect=(0, 0))    # 2 above y=10 (1.9 past 0.1-unit stroke)
+    _check([r], 150, 5, expect=None)      # 5 above y=10 (4.9 past 0.1-unit stroke)
+    # Diagonal line (0,0)-(10,10) with reach 1, scaled (10, 1): doc (0,0)-(100,10).
+    # Normal stroke half-width = 10*sqrt(2)/sqrt(101) ~= 1.407 (+3 -> 4.407).
+    # Endcap at (0,0) reaches 10 doc units along -x (+3 -> 13).
+    ln = Line(x1=0, y1=0, x2=10, y2=10, stroke=INK,
+              transform=Transform.scale(10, 1))
+    _check([ln], 49.65, 8.48, expect=(0, 0))  # ~3.5 doc units normal from (50, 5)
+    _check([ln], 49.5, 10.0, expect=None)     # ~5.0 doc units normal from (50, 5)
+    _check([ln], -12, 0, expect=(0, 0))       # 2 doc units past endcap at -10
+    _check([ln], -15, 0, expect=None)         # 5 doc units past endcap at -10
+
+
+def test_tolerance_stays_three_doc_units_through_scaled_ancestors_and_wrappers():
+    hollow = Rect(x=10, y=10, width=10, height=10, stroke=INK)
+    # Scaled group (normal and deep hit)
+    grp = Group(children=(hollow,), transform=Transform.scale(10, 10))
+    _check([grp], 88, 150, expect=(0, 0))
+    _check([grp], 85, 150, expect=None)
+    _check([grp], 88, 150, deep=True, expect=(0, 0, 0))
+    _check([grp], 85, 150, deep=True, expect=None)
+    # Scaled layer
+    _check([hollow], 88, 150, layer_transform=Transform.scale(10, 10), expect=(0, 0))
+    _check([hollow], 85, 150, layer_transform=Transform.scale(10, 10), expect=None)
+    # TransformedElem with scale_strokes=True at 10x and 0.1x
+    w10 = TransformedElem(child=hollow, matrix=Transform.scale(10, 10), scale_strokes=True)
+    _check([w10], 88, 150, expect=(0, 0))
+    _check([w10], 85, 150, expect=None)
+    w01 = TransformedElem(child=hollow, matrix=Transform.scale(0.1, 0.1), scale_strokes=True)
+    _check([w01], 0.0, 1.5, expect=(0, 0))
+    _check([w01], -4.0, 1.5, expect=None)
+
+
+def test_tolerance_stays_three_doc_units_under_shear():
+    # Vertical line (0,0)-(0,10) with stroke width 2 (reach 1), sheared by kx=5:
+    # doc line (0,0)-(50,10), normal half-width = 1/sqrt(26) ~= 0.196 (+3 -> 3.196).
+    ln = Line(x1=0, y1=0, x2=0, y2=10, stroke=INK, transform=Transform.shear(5.0, 0.0))
+    # 2 doc units normal to midpoint (25, 5) along (-1, 5)/sqrt(26) -> (24.61, 6.96)
+    _check([ln], 24.61, 6.96, expect=(0, 0))
+    # 5 doc units normal to midpoint (25, 5) -> (24.02, 9.90)
+    _check([ln], 24.02, 9.90, expect=None)
+    # Along centerline past (0,0): (-5, -1) is on the endcap boundary; (-10, -2) is 5.1 past it.
+    _check([ln], -5.0, -1.0, expect=(0, 0))
+    _check([ln], -10.0, -2.0, expect=None)
+
+
+def test_tolerance_stays_three_doc_units_with_isolation_root():
+    global _RECORDING
+    saved, _RECORDING = _RECORDING, None
+    try:
+        hollow = Rect(x=10, y=10, width=10, height=10, stroke=INK)
+        grp = Group(children=(hollow,), transform=Transform.scale(10, 10))
+        with doc_primitives.with_doc(_doc([grp], Visibility.PREVIEW)):
+            assert doc_primitives.hit_test(88, 150, root=[0, 0]) == [0, 0, 0]
+            assert doc_primitives.hit_test(85, 150, root=[0, 0]) is None
+    finally:
+        _RECORDING = saved
+
+
 # ── The shared corpus ────────────────────────────────────
 
 CORPUS = (pathlib.Path(__file__).resolve().parents[2]
@@ -302,4 +404,4 @@ def test_the_shared_corpus_is_current():
             f.write(text)
     assert CORPUS.read_text(encoding="utf-8") == text, "regenerate: JAS_WRITE_HIT_CORPUS=1 pytest " + __file__
     # Anti-vacuity: the corpus carries every row this file checks.
-    assert len(json.loads(text)["cases"]) >= 49
+    assert len(json.loads(text)["cases"]) >= 83

@@ -9,7 +9,7 @@
 
 use std::f64::consts::PI;
 
-use crate::geometry::element::{is_closed_shape, Element, FillRule, PathCommand, StrokeAlign, Visibility};
+use crate::geometry::element::{is_closed_shape, Element, FillRule, PathCommand, StrokeAlign, Transform, Visibility};
 use crate::geometry::live::{resolved_rings, ElementResolver, LiveVariant, Within};
 
 /// How far from a painted edge a click still hits, in document units.
@@ -50,6 +50,161 @@ fn dist_to_outline(px: f64, py: f64, polylines: &[Polyline]) -> f64 {
             let (ax, ay) = pts[i];
             let (bx, by) = pts[(i + 1) % n];
             best = best.min(dist_to_segment(px, py, ax, ay, bx, by));
+        }
+    }
+    best
+}
+
+/// Compose an outer local-to-document transform with an optional inner one.
+pub(crate) fn compose_to_doc(to_doc: Option<&Transform>, own: Option<&Transform>) -> Option<Transform> {
+    match (to_doc, own) {
+        (None, None) => None,
+        (Some(outer), None) => Some(outer.clone()),
+        (None, Some(inner)) => Some(inner.clone()),
+        (Some(outer), Some(inner)) => Some(outer.multiply(inner)),
+    }
+}
+
+/// Exact Euclidean distance from `(vx, vy)` to the ellipse `M * disk(r)`,
+/// where `M = [[a, c], [b, d]]`.
+fn dist_to_ellipse(vx: f64, vy: f64, a: f64, b: f64, c: f64, d: f64, r: f64) -> f64 {
+    let s11 = a * a + c * c;
+    let s12 = a * b + c * d;
+    let s22 = b * b + d * d;
+    let tr = s11 + s22;
+    let diff = s11 - s22;
+    let h = diff.hypot(2.0 * s12);
+    let l1 = 0.5 * (tr + h);
+    let l2 = (0.5 * (tr - h)).max(0.0);
+    let e0 = r * l1.sqrt();
+    let e1 = r * l2.sqrt();
+    if e0 <= 1e-15 {
+        return vx.hypot(vy);
+    }
+    if e0 - e1 <= 1e-12 * e0 {
+        return (vx.hypot(vy) - e0).max(0.0);
+    }
+    let (mut qx, mut qy) = if s11 >= s22 {
+        (0.5 * (h + diff), s12)
+    } else {
+        (s12, 0.5 * (h - diff))
+    };
+    let qlen = qx.hypot(qy);
+    if qlen <= 1e-15 {
+        qx = 1.0;
+        qy = 0.0;
+    } else {
+        qx /= qlen;
+        qy /= qlen;
+    }
+    let y0 = (vx * qx + vy * qy).abs();
+    let y1 = (-vx * qy + vy * qx).abs();
+    if e1 <= 1e-12 * e0 {
+        return (y0 - e0).max(0.0).hypot(y1);
+    }
+    let z0 = y0 / e0;
+    let z1 = y1 / e1;
+    if z0 * z0 + z1 * z1 <= 1.0 {
+        return 0.0;
+    }
+    if y1 == 0.0 {
+        return y0 - e0;
+    }
+    let ratio = (e0 / e1).powi(2);
+    let mut lo = 0.0;
+    let mut hi = (ratio * z0).hypot(z1) - 1.0;
+    for _ in 0..54 {
+        let mid = 0.5 * (lo + hi);
+        let t0 = (ratio * z0) / (mid + ratio);
+        let t1 = z1 / (mid + 1.0);
+        if t0 * t0 + t1 * t1 > 1.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let s = 0.5 * (lo + hi);
+    let x0 = (ratio * y0) / (s + ratio);
+    let x1 = y1 / (s + 1.0);
+    (x0 - y0).hypot(x1 - y1)
+}
+
+/// Document-space distance from `(dx, dy) = t(lx, ly)` to `t(capsule([A, B], r))`.
+#[allow(clippy::too_many_arguments)]
+fn dist_to_transformed_segment(
+    dx: f64, dy: f64, lx: f64, ly: f64,
+    ax: f64, ay: f64, bx: f64, by: f64,
+    t: &Transform, r: f64,
+) -> f64 {
+    let (pax, pay) = t.apply_point(ax, ay);
+    let (pbx, pby) = t.apply_point(bx, by);
+    if r <= 0.0 {
+        return dist_to_segment(dx, dy, pax, pay, pbx, pby);
+    }
+    if dist_to_segment(lx, ly, ax, ay, bx, by) <= r {
+        return 0.0;
+    }
+    let (ux, uy) = (pbx - pax, pby - pay);
+    let seg_len = ux.hypot(uy);
+    if seg_len <= 1e-15 {
+        return dist_to_ellipse(dx - pax, dy - pay, t.a, t.b, t.c, t.d, r);
+    }
+    let (ex, ey) = (ux / seg_len, uy / seg_len);
+    let (mut nx, mut ny) = (-ey, ex);
+    let (vx, vy) = (dx - pax, dy - pay);
+    if vx * nx + vy * ny < 0.0 {
+        nx = -nx;
+        ny = -ny;
+    }
+    let gx = t.a * nx + t.b * ny;
+    let gy = t.c * nx + t.d * ny;
+    let glen = gx.hypot(gy);
+    let w_perp = r * glen;
+    let v_n = vx * nx + vy * ny;
+    if v_n >= w_perp {
+        let (del_x, del_y) = if glen > 1e-15 {
+            let ux_loc = r * gx / glen;
+            let uy_loc = r * gy / glen;
+            (t.a * ux_loc + t.c * uy_loc, t.b * ux_loc + t.d * uy_loc)
+        } else {
+            (0.0, 0.0)
+        };
+        let s_par = (vx - del_x) * ex + (vy - del_y) * ey;
+        if (0.0..=seg_len).contains(&s_par) {
+            return v_n - w_perp;
+        }
+    }
+    dist_to_ellipse(dx - pax, dy - pay, t.a, t.b, t.c, t.d, r)
+        .min(dist_to_ellipse(dx - pbx, dy - pby, t.a, t.b, t.c, t.d, r))
+}
+
+/// Document-space distance from `(dx, dy)` to `t(polylines)` expanded in local
+/// coordinates by stroke reach `r`.
+fn dist_to_transformed_outline(
+    dx: f64, dy: f64, lx: f64, ly: f64,
+    polylines: &[Polyline], t: &Transform, r: f64,
+) -> f64 {
+    let mut best = f64::INFINITY;
+    for (pts, closed) in polylines {
+        let n = pts.len();
+        if n == 1 {
+            let (px0, py0) = t.apply_point(pts[0].0, pts[0].1);
+            let d = if r <= 0.0 {
+                (dx - px0).hypot(dy - py0)
+            } else {
+                dist_to_ellipse(dx - px0, dy - py0, t.a, t.b, t.c, t.d, r)
+            };
+            best = best.min(d);
+            continue;
+        }
+        let last = if *closed { n } else { n.saturating_sub(1) };
+        for i in 0..last {
+            let (ax, ay) = pts[i];
+            let (bx, by) = pts[(i + 1) % n];
+            best = best.min(dist_to_transformed_segment(dx, dy, lx, ly, ax, ay, bx, by, t, r));
+            if best == 0.0 {
+                return 0.0;
+            }
         }
     }
     best
@@ -226,11 +381,23 @@ pub fn to_local(elem: &Element, px: f64, py: f64) -> Option<(f64, f64)> {
 }
 
 /// Whether a non-container element is hit at (px, py), given in its
-/// PARENT's coordinates.
+/// PARENT's coordinates (document space when `to_doc` is `None`).
 pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool, resolver: &dyn ElementResolver) -> bool {
+    leaf_painted_hit_in(elem, px, py, outline_mode, resolver, None)
+}
+
+fn leaf_painted_hit_in(
+    elem: &Element, px: f64, py: f64, outline_mode: bool,
+    resolver: &dyn ElementResolver, to_doc: Option<&Transform>,
+) -> bool {
+    let (doc_x, doc_y) = match to_doc {
+        None => (px, py),
+        Some(t) => t.apply_point(px, py),
+    };
     let Some((px, py)) = to_local(elem, px, py) else {
         return false;
     };
+    let leaf_to_doc = compose_to_doc(to_doc, elem.transform());
     if let Element::Live(LiveVariant::Transformed(t)) = elem {
         let vis = if outline_mode { Visibility::Outline } else { Visibility::Preview };
         if t.scale_strokes {
@@ -238,7 +405,8 @@ pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool, re
                 return false;
             };
             let (lx, ly) = inv.apply_point(px, py);
-            return painted_hit(&t.child, lx, ly, vis, resolver);
+            let next_to_doc = compose_to_doc(leaf_to_doc.as_ref(), Some(&t.matrix));
+            return painted_hit_in(&t.child, lx, ly, vis, resolver, next_to_doc.as_ref());
         }
         if blocks_hit(&t.child, vis).is_none() {
             return false;
@@ -247,21 +415,28 @@ pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool, re
             t,
             crate::geometry::live::DEFAULT_PRECISION,
             resolver,
-            |drawn, within| painted_hit(drawn, px, py, vis, within),
+            |drawn, within| painted_hit_in(drawn, px, py, vis, within, leaf_to_doc.as_ref()),
         )
         .unwrap_or(false);
     }
     if let Element::Live(LiveVariant::Reference(r)) = elem {
         let vis = if outline_mode { Visibility::Outline } else { Visibility::Preview };
         return r.drawn(resolver).is_some_and(|original| {
-            painted_hit(&original, px, py, vis, &Within { outside: resolver, original: &r.target })
+            painted_hit_in(
+                &original, px, py, vis,
+                &Within { outside: resolver, original: &r.target },
+                leaf_to_doc.as_ref(),
+            )
         });
     }
     let Some(outline) = outline(elem, resolver) else {
         return box_contains(elem, px, py);
     };
     if outline_mode {
-        return dist_to_outline(px, py, &outline) <= HIT_TOLERANCE;
+        return match leaf_to_doc.as_ref() {
+            Some(t) => dist_to_transformed_outline(doc_x, doc_y, px, py, &outline, t, 0.0) <= HIT_TOLERANCE,
+            None => dist_to_outline(px, py, &outline) <= HIT_TOLERANCE,
+        };
     }
     let has_fill = elem.fill().is_some() || elem.fill_gradient().is_some();
     if has_fill && inside_fill(elem, &outline, px, py) {
@@ -269,7 +444,10 @@ pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool, re
     }
     if let Some(s) = elem.stroke() {
         let reach = if s.on(is_closed_shape(elem)) == StrokeAlign::Center { s.width / 2.0 } else { s.width };
-        return dist_to_outline(px, py, &outline) <= reach + HIT_TOLERANCE;
+        return match leaf_to_doc.as_ref() {
+            Some(t) => dist_to_transformed_outline(doc_x, doc_y, px, py, &outline, t, reach) <= HIT_TOLERANCE,
+            None => dist_to_outline(px, py, &outline) <= reach + HIT_TOLERANCE,
+        };
     }
     false
 }
@@ -284,10 +462,19 @@ pub fn blocks_hit(elem: &Element, cap: Visibility) -> Option<Visibility> {
     (vis != Visibility::Invisible).then_some(vis)
 }
 
-/// Whether `elem` is hit at (px, py), given in its PARENT's coordinates,
+/// Whether `elem` is hit at (px, py), given in document coordinates,
 /// under the inherited visibility `cap`. A group is hit when any child is, and
 /// a live copy where what it draws is.
 pub fn painted_hit(elem: &Element, px: f64, py: f64, cap: Visibility, resolver: &dyn ElementResolver) -> bool {
+    painted_hit_in(elem, px, py, cap, resolver, None)
+}
+
+/// Same as [`painted_hit`], with `(px, py)` in `elem`'s parent coordinates and
+/// `to_doc` mapping parent coordinates to document coordinates (`None` = identity).
+pub(crate) fn painted_hit_in(
+    elem: &Element, px: f64, py: f64, cap: Visibility,
+    resolver: &dyn ElementResolver, to_doc: Option<&Transform>,
+) -> bool {
     let Some(vis) = blocks_hit(elem, cap) else {
         return false;
     };
@@ -295,13 +482,14 @@ pub fn painted_hit(elem: &Element, px: f64, py: f64, cap: Visibility, resolver: 
         let Some((lx, ly)) = to_local(elem, px, py) else {
             return false;
         };
-        return children.iter().rev().any(|c| painted_hit(c, lx, ly, vis, resolver));
+        let next_to_doc = compose_to_doc(to_doc, elem.transform());
+        return children.iter().rev().any(|c| painted_hit_in(c, lx, ly, vis, resolver, next_to_doc.as_ref()));
     }
-    leaf_painted_hit(elem, px, py, vis == Visibility::Outline, resolver)
+    leaf_painted_hit_in(elem, px, py, vis == Visibility::Outline, resolver, to_doc)
 }
 
 /// The deepest painted leaf under (px, py) inside `elem`, as a path.
-/// Coordinates are in `elem`'s PARENT's space.
+/// Coordinates are in document space.
 pub fn deep_hit(
     elem: &Element,
     path: Vec<usize>,
@@ -310,19 +498,32 @@ pub fn deep_hit(
     cap: Visibility,
     resolver: &dyn ElementResolver,
 ) -> Option<Vec<usize>> {
+    deep_hit_in(elem, path, px, py, cap, resolver, None)
+}
+
+fn deep_hit_in(
+    elem: &Element,
+    path: Vec<usize>,
+    px: f64,
+    py: f64,
+    cap: Visibility,
+    resolver: &dyn ElementResolver,
+    to_doc: Option<&Transform>,
+) -> Option<Vec<usize>> {
     let vis = blocks_hit(elem, cap)?;
     if let (true, Some(children)) = (elem.is_group_or_layer(), elem.children()) {
         let (lx, ly) = to_local(elem, px, py)?;
+        let next_to_doc = compose_to_doc(to_doc, elem.transform());
         for (i, child) in children.iter().enumerate().rev() {
             let mut p = path.clone();
             p.push(i);
-            if let Some(r) = deep_hit(child, p, lx, ly, vis, resolver) {
+            if let Some(r) = deep_hit_in(child, p, lx, ly, vis, resolver, next_to_doc.as_ref()) {
                 return Some(r);
             }
         }
         return None;
     }
-    leaf_painted_hit(elem, px, py, vis == Visibility::Outline, resolver).then_some(path)
+    leaf_painted_hit_in(elem, px, py, vis == Visibility::Outline, resolver, to_doc).then_some(path)
 }
 
 #[cfg(test)]
@@ -340,8 +541,8 @@ mod tests {
             .expect("painted_hit.json");
         let corpus: serde_json::Value = serde_json::from_str(&text).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        // Anti-vacuity: the corpus is the reference's 49 rows (a floor).
-        assert!(cases.len() >= 49, "corpus has {} rows", cases.len());
+        // Anti-vacuity: the corpus is the reference's 83 rows (a floor).
+        assert!(cases.len() >= 83, "corpus has {} rows", cases.len());
         let mut failures = Vec::new();
         for case in cases {
             let doc = test_json_to_document(&case["document"].to_string());
@@ -414,5 +615,34 @@ mod tests {
         assert!(painted_hit(cs, 100.0, 25.0, Visibility::Preview, &resolver), "click inside live-copy operand");
         assert!(!painted_hit(cs, 55.0, 25.0, Visibility::Preview, &resolver), "gap between operands");
         assert!(element_intersects_rect_with(cs, 95.0, 20.0, 10.0, 10.0, &resolver), "marquee over live-copy operand");
+    }
+
+    #[test]
+    fn tolerance_stays_three_doc_units_with_isolation_root() {
+        use crate::document::document::Document;
+        use crate::geometry::element::{Color, CommonProps, Element, GroupElem, LayerElem, RectElem, Stroke, Transform};
+        use crate::interpreter::doc_primitives::hit_test_root;
+        let hollow = std::rc::Rc::new(Element::Rect(RectElem {
+            x: 10.0, y: 10.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: Some(Stroke::new(Color::BLACK, 2.0)),
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        }));
+        let grp = std::rc::Rc::new(Element::Group(GroupElem {
+            children: vec![hollow],
+            common: CommonProps { transform: Some(Transform::scale(10.0, 10.0)), ..CommonProps::default() },
+            isolated_blending: false,
+            knockout_group: false,
+        }));
+        let layer = Element::Layer(LayerElem {
+            color: None,
+            children: vec![grp],
+            common: CommonProps::default(),
+            isolated_blending: false,
+            knockout_group: false,
+        });
+        let doc = Document { layers: vec![layer], ..Document::default() };
+        let _g = register_document(doc);
+        assert_eq!(hit_test_root(88.0, 150.0, &[0, 0]), Value::Path(vec![0, 0, 0]));
+        assert_eq!(hit_test_root(85.0, 150.0, &[0, 0]), Value::Null);
     }
 }

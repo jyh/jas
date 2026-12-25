@@ -92,10 +92,11 @@ pub fn hit_test(x: f64, y: f64) -> Value {
             let Some((lx, ly)) = hit_law::to_local(layer, x, y) else {
                 continue;
             };
+            let to_doc = layer.transform();
             if let Some(children) = layer.children() {
                 // Top-down: last-drawn element is hit first.
                 for (ci, child) in children.iter().enumerate().rev() {
-                    if hit_law::painted_hit(child, lx, ly, vis, &resolver) {
+                    if hit_law::painted_hit_in(child, lx, ly, vis, &resolver, to_doc) {
                         return Value::Path(vec![li, ci]);
                     }
                 }
@@ -120,6 +121,7 @@ pub fn hit_test_root(x: f64, y: f64, root: &[usize]) -> Value {
         let Some(mut cur) = doc.layers.get(first) else { return Value::Null };
         let Some(mut vis) = hit_law::blocks_hit(cur, Visibility::Preview) else { return Value::Null };
         let Some(mut local) = hit_law::to_local(cur, x, y) else { return Value::Null };
+        let mut to_doc = cur.transform().cloned();
         for &idx in &root[1..] {
             let Some(next) = cur.children().and_then(|k| k.get(idx)) else { return Value::Null };
             cur = next.as_ref();
@@ -127,11 +129,12 @@ pub fn hit_test_root(x: f64, y: f64, root: &[usize]) -> Value {
             let Some(l) = hit_law::to_local(cur, local.0, local.1) else { return Value::Null };
             vis = v;
             local = l;
+            to_doc = hit_law::compose_to_doc(to_doc.as_ref(), cur.transform());
         }
         let Some(children) = cur.children() else { return Value::Null };
         let resolver = DocResolver::new(doc);
         for (ci, child) in children.iter().enumerate().rev() {
-            if hit_law::painted_hit(child, local.0, local.1, vis, &resolver) {
+            if hit_law::painted_hit_in(child, local.0, local.1, vis, &resolver, to_doc.as_ref()) {
                 let mut p = root.to_vec();
                 p.push(ci);
                 return Value::Path(p);
