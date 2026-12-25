@@ -3113,6 +3113,7 @@ private func visName(_ v: Visibility) -> String {
         case .rect: return "rect"
         case .ellipse: return "ellipse"
         case .path: return "path"
+        case .text: return "text"
         case .group: return "group"
         case .layer: return "layer"
         case .live(.reference): return "reference"
@@ -3148,6 +3149,7 @@ private func visName(_ v: Visibility) -> String {
         case .path(let v): fill = v.fill; stroke = v.stroke
         case .polygon(let v): fill = v.fill; stroke = v.stroke
         case .polyline(let v): fill = v.fill; stroke = v.stroke
+        case .text(let v): fill = v.fill; stroke = v.stroke
         case .live(.reference(let v)): fill = v.fill; stroke = v.stroke
         default: fill = nil; stroke = nil
         }
@@ -3187,7 +3189,13 @@ private func visName(_ v: Visibility) -> String {
             }
         }
         if let fr = c["expect_fill_rule"] as? String {
-            guard case .path(let p) = sub else { Issue.record("\(name): expected path for fill_rule"); continue }
+            let targetLeaf: Element
+            if case .group(let g) = sub, g.children.count == 1 {
+                targetLeaf = g.children[0]
+            } else {
+                targetLeaf = sub
+            }
+            guard case .path(let p) = targetLeaf else { Issue.record("\(name): expected path for fill_rule"); continue }
             let want: FillRule = fr == "evenodd" ? .evenodd : .nonzero
             #expect(p.fillRule == want, "\(name): fill_rule")
         }
@@ -3850,6 +3858,7 @@ private func visName(_ v: Visibility) -> String {
         case .rect: return "rect"
         case .ellipse: return "ellipse"
         case .path: return "path"
+        case .text: return "text"
         case .group: return "group"
         case .layer: return "layer"
         default: return "other"

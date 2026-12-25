@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `clip-rule` inherited from ancestors above `<clipPath>` (every app)
+
+Imported SVG drawings that set `clip-rule` on the root `<svg>`, a `<g>`, or a `<defs>` around a `<clipPath>` now inherit that winding rule into the clip's shapes (so even-odd clip holes stay cut out instead of filling solid, while `fill-rule` never stands in for `clip-rule`). Previously `clip-rule` was read only on the `<clipPath>` element and its direct shape child, ignoring any rule declared higher in the tree.
+
 ## 2026-12-25 — A soft return pasted or typed into a text begins a new line (every app)
 
 **Affects:** a text pasted from a word processor or another program that holds a soft return, a page break, or a line end other than a plain line feed.

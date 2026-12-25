@@ -171,6 +171,140 @@
       "expect_subtree_kind": "reference",
       "expect_child_count": 1,
       "expect_nested_mask": false
+    },
+    {
+      "name": "clip_evenodd_from_root",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\" clip-rule=\"evenodd\"><clipPath id=\"c\"><path d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_evenodd_from_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><g clip-rule=\"evenodd\"><clipPath id=\"c\"><path d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath></g><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_evenodd_from_g_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><g style=\"clip-rule:evenodd\"><clipPath id=\"c\"><polygon points=\"60,10 90,110 10,45 110,45 30,110\"/></clipPath></g><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_evenodd_from_defs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs clip-rule=\"evenodd\"><clipPath id=\"c\"><path d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_evenodd_from_root_css",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><style>svg{clip-rule:evenodd}</style><clipPath id=\"c\"><path d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_evenodd_unknown_word_inherits",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\" clip-rule=\"evenodd\"><clipPath id=\"c\"><path clip-rule=\"bogus\" d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_nonzero_overrides_root_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\" clip-rule=\"evenodd\"><clipPath id=\"c\"><path clip-rule=\"nonzero\" d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "nonzero",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_initial_resets_root_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\" clip-rule=\"evenodd\"><clipPath id=\"c\" clip-rule=\"initial\"><path d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "nonzero",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_fill_rule_never_sets_clip_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\" fill-rule=\"evenodd\"><clipPath id=\"c\"><path d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "nonzero",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_use_inherits_root_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\" clip-rule=\"evenodd\"><defs><path id=\"p\" d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></defs><clipPath id=\"c\"><use href=\"#p\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_use_target_inherit_takes_use_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><path id=\"p\" clip-rule=\"inherit\" d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></defs><clipPath id=\"c\"><use href=\"#p\" clip-rule=\"evenodd\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_use_unfolded_target_evenodd_wins",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><defs><path id=\"p\" opacity=\".5\" clip-rule=\"evenodd\" d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></defs><clipPath id=\"c\"><use href=\"#p\" opacity=\".5\" clip-rule=\"nonzero\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_text_under_root_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\" clip-rule=\"evenodd\"><clipPath id=\"c\"><text x=\"10\" y=\"60\" font-size=\"40\" font-family=\"Helvetica\">A</text></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "text",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_path_initial_overrides_clippath_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><clipPath id=\"c\" clip-rule=\"evenodd\"><path clip-rule=\"initial\" d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"/></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "nonzero",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
+    },
+    {
+      "name": "clip_path_with_title_child_keeps_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 120\" width=\"120\" height=\"120\"><clipPath id=\"c\"><path clip-rule=\"evenodd\" d=\"M60 10 L90 110 L10 45 L110 45 L30 110 Z\"><title>star</title></path></clipPath><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "path",
+      "expect_fill_rule": "evenodd",
+      "expect_child_count": 1,
+      "expect_nested_mask": false
     }
   ]
 }

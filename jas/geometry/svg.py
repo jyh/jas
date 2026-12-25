@@ -4075,8 +4075,9 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
         for child in cp_node:
             if _is_clip_child_hidden(child):
                 continue
-            c_styles = _inline_style_map(child)
-            c_rule_str = _ascii_lower(_trim_svg_ws(c_styles.get("clip-rule") or child.get("clip-rule") or ""))
+            rule_node = child[0] if _strip_ns(child.tag) == "g" and len(child) == 1 else child
+            c_styles = _inline_style_map(rule_node)
+            c_rule_str = _ascii_lower(_trim_svg_ws(c_styles.get("clip-rule") or rule_node.get("clip-rule") or ""))
             if c_rule_str == "evenodd":
                 rule = FillRule.EVENODD
             elif c_rule_str == "nonzero":
@@ -13659,7 +13660,7 @@ _SETTLE_LENGTHS = (
     "stroke-width", "stroke-dasharray", "stroke-dashoffset", *_CSS_TRANSFORM_PENDING_ATTRS,
 )
 _SETTLE_TAKES = frozenset({"inherit", "unset", "revert"})
-_SETTLE_INHERITED_PROPS = frozenset((*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, "color", "visibility"))
+_SETTLE_INHERITED_PROPS = frozenset((*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, "color", "visibility", "clip-rule"))
 _USE_DEEPEST = 100
 _USE_LIVE_LIMIT = 32
 _USE_OPENED_ATTR = "data-jas-opened"
@@ -14843,7 +14844,7 @@ def _ls_to_em(ls: tuple[str, float] | None, font: float) -> str:
 
 
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls", "in_clip")
+    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls", "in_clip", "clip_rule_evenodd")
 
     def __init__(
         self,
@@ -14860,6 +14861,7 @@ class _SettleAbove:
         root_vh: float = 150.0,
         ls: tuple[str, float] | None = None,
         in_clip: bool = False,
+        clip_rule_evenodd: bool = False,
     ) -> None:
         self.named = named
         self.wide = wide
@@ -14874,12 +14876,13 @@ class _SettleAbove:
         self.parent_tf = parent_tf
         self.ls = ls
         self.in_clip = in_clip
+        self.clip_rule_evenodd = clip_rule_evenodd
 
     def clone(self) -> "_SettleAbove":
         return _SettleAbove(
             dict(self.named), self.wide, self.tall, self.font,
             self.keep_spaces, self.hidden, self.unit, self.root_font, self.parent_tf,
-            self.root_vw, self.root_vh, self.ls, self.in_clip,
+            self.root_vw, self.root_vh, self.ls, self.in_clip, self.clip_rule_evenodd,
         )
 
 
@@ -15008,6 +15011,13 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
             here.hidden = True
         elif vis_low in ("visible", "initial"):
             here.hidden = False
+    raw_cr = node.attrib.get("clip-rule")
+    if raw_cr is not None:
+        cr_low = _ascii_lower(_trim_svg_ws(raw_cr))
+        if cr_low == "evenodd":
+            here.clip_rule_evenodd = True
+        elif cr_low in ("nonzero", "initial"):
+            here.clip_rule_evenodd = False
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
     font = here.font
     root_font = here.root_font
@@ -16410,6 +16420,8 @@ def _settle_node(
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
                 _settle_path_length(node, local, here.unit)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
+                if here.in_clip:
+                    node.attrib["clip-rule"] = "evenodd" if here.clip_rule_evenodd else "nonzero"
                 _settle_apply_paint_order_shape(node, local, g_tag, here.in_clip)
                 continue
 
