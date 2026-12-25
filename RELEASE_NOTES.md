@@ -40,11 +40,13 @@ here.*
 
 **Affects:** a drawing that holds a layer inside another layer, as a file from another program may.
 
-**Before:** on the Mac, Unite or another boolean of two shapes in the inner layer took the two away and put nothing back; the anchor tools and the partial selection found nothing there. In every app the Path Eraser passed the inner layer by, a marquee took it when it met the empty space between its shapes, and Ungroup All left the groups in it as they were.
+**Before:** on the Mac, Unite or another boolean of two shapes in the inner layer took the two away and put nothing back; the anchor tools and the partial selection found nothing there. Letters typed into a text in it, or on a path in it, were lost, and a group in it could not be isolated. In every app the Path Eraser passed the inner layer by, a marquee took it when it met the empty space between its shapes, and Ungroup All left the groups in it as they were.
 
-**Now:** an inner layer is reached as a group is. A boolean puts its result where the shapes were, the tools find what is in it, and Ungroup All ungroups what it holds and leaves the layer.
+**Now:** an inner layer is reached as a group is. A boolean puts its result where the shapes were, the tools find what is in it, what is typed there is kept, and Ungroup All ungroups what it holds and leaves the layer.
 
-**Pinned by** `test_fixtures/operations/layer_in_a_layer.json` and the nine cases of `test_fixtures/gestures/in_an_inner_layer.json`. The rule is in `transcripts/LAYER_STRUCTURE.md`, section 16.4.
+**Also on the Mac:** an eyedropper click changes a selected shape that stands inside a transformed wrapper (what Scale leaves where strokes keep their width). It changed nothing.
+
+**Pinned by** `test_fixtures/operations/layer_in_a_layer.json`, the nine cases of `test_fixtures/gestures/in_an_inner_layer.json`, three of `test_fixtures/text_session/opening.json` and `test_fixtures/gestures/eyedropper_click_copies_to_a_wrapped_shape.json`. The rule is in `transcripts/LAYER_STRUCTURE.md`, section 16.4.
 
 ## 2026-12-24 — A duplicate of a group no longer changes the group (web, Mac and Windows)
 

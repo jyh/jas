@@ -43,6 +43,25 @@ private func ctxFor(_ model: Model) -> ToolContext {
     #expect(model.layersIsolationStack == [[0, 0]], "PROBE: the stack after a tool-dispatched enter is \(model.layersIsolationStack)")
 }
 
+/// A group in a layer in a layer is isolated like any other (row 851): the path
+/// check entered a group alone, so the double-click did nothing there.
+@Test func aGroupInAnInnerLayerIsIsolated() throws {
+    let group = Element.group(Group(children: [.rect(Rect(x: 0, y: 0, width: 10, height: 10))]))
+    let model = Model(document: Document(layers: [Layer(children: [.layer(Layer(name: "Inner", children: [group]))])],
+                                         selectedLayer: 0, selection: []))
+    func enter(_ id: String) throws {
+        let tool = try #require(probeTool([
+            ["dispatch": ["action": "enter_isolation_mode", "params": ["container_id": "'\(id)'"]]],
+        ]))
+        tool.onDoubleClick(ctxFor(model), x: 5, y: 5)
+    }
+    try enter("0.0.1")
+    try enter("0.0.0.0")
+    #expect(model.layersIsolationStack == [], "CONTROL: no element, and a rect, are not entered")
+    try enter("0.0.0")
+    #expect(model.layersIsolationStack == [[0, 0, 0]])
+}
+
 @Test func g11ProbeAToolDispatchedExitReachesTheModelStack() throws {
     let model = isolationModel()
     model.layersIsolationStack = [[0, 0]]
