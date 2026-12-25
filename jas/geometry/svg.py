@@ -14947,6 +14947,13 @@ def _settle_gather_runs(
         return items
 
     text_font = here.font if text_font_override is None else text_font_override
+    prev_run = next((r for r in reversed(out) if r.text), None)
+    if prev_run is None:
+        after_space = True
+    elif prev_run.keep_spaces:
+        after_space = prev_run.text[-1] == " "
+    else:
+        after_space = prev_run.text[-1] in (" ", "\t", "\n", "\r")
     # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty, the place before it]
     stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None, None]]
     while stack:
@@ -14959,7 +14966,18 @@ def _settle_gather_runs(
                 text = val  # type: ignore[assignment]
                 top_here: _SettleAbove = top[1]
                 letters = (_trim_svg_ws(text) != "") or (top_here.keep_spaces and "\n" not in text)
-                if letters:
+                if not ours and not top_here.keep_spaces and not letters and after_space:
+                    # A collapsible blank after a space (or at start) vanishes:
+                    # it takes no place and emits no empty tspan (row 867).
+                    top[6] = False
+                    continue
+                if text:
+                    if top_here.keep_spaces:
+                        after_space = text[-1] == " "
+                    else:
+                        after_space = text[-1] in (" ", "\t", "\n", "\r")
+                has_pos = (not ours) and (nxt.x is not None or nxt.y is not None)
+                if letters or has_pos:
                     at = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
                     nxt.x = None
                     nxt.y = None
@@ -14967,9 +14985,6 @@ def _settle_gather_runs(
                     nxt.dy = 0.0
                 else:
                     at = _SettlePlace()
-                    # A blank at a new place of its own is no part of the line before it (row 824).
-                    if not ours and (nxt.x is not None or nxt.y is not None):
-                        text = ""
                 outer = top[0]
                 out.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},
@@ -15104,15 +15119,6 @@ def _settle_fold_spaces(runs: list[_SettleRun], placed: bool) -> None:
     _settle_fold_spaces_groups([runs], placed)
 
 
-def _line_keeps_trailing_space(runs: list[_SettleRun], fallback: dict[str, str]) -> bool:
-    """Whether a line followed by another line keeps its trailing space:
-    true for LTR text anchored at `middle` or `end` (row 824)."""
-    src = next((r.named for r in runs if r.text != ""), fallback)
-    if src.get("direction") == "rtl":
-        return False
-    return (src.get("text-anchor") or "") in ("middle", "end")
-
-
 def _settle_lines_of(
     runs: list[_SettleRun],
     x: float,
@@ -15136,20 +15142,84 @@ def _settle_lines_of(
         else:
             lx = (r.at.x if r.at.x is not None else x) + r.at.dx
             lines.append(_SettleLine(lx, now, [r]))
+    # Drop lines that hold only collapsible whitespace (e.g. a blank span with
+    # its own `x` followed by another placed span, row 824 / row 867).
+    lines = [
+        l for l in lines
+        if not all(not r.keep_spaces and _trim_svg_ws(r.text) == "" and (r.text != "" or r.bare) for r in l.runs)
+    ]
     last_idx = len(lines) - 1
     for i, line in enumerate(lines):
-        if i < last_idx:
-            keep = not (drop_first_anchor and i == 0) and _line_keeps_trailing_space(line.runs, fallback_named)
-        else:
-            keep = keep_last_space
-        if keep:
-            continue
-        while line.runs and not line.runs[-1].keep_spaces:
-            last = line.runs[-1]
-            last.text = last.text.rstrip(" ")
-            if last.text or len(line.runs) == 1:
+        # A trailing blank run with its own `y` started a separate chunk whose
+        # only content was collapsible space; drop it so it never sticks to the
+        # preceding chunk (row 824 / row 867).
+        while (
+            line.runs
+            and not line.runs[-1].keep_spaces
+            and line.runs[-1].at.y is not None
+            and _trim_svg_ws(line.runs[-1].text) == ""
+        ):
+            if len(line.runs) == 1:
+                line.runs[-1].text = ""
                 break
             line.runs.pop()
+        src = next((r.named for r in line.runs if r.text != ""), fallback_named)
+        is_rtl = src.get("direction") == "rtl"
+        va = "" if (drop_first_anchor and i == 0) else _visual_text_anchor(line.runs, fallback_named)
+        if not is_rtl:
+            if i < last_idx:
+                keep = va in ("middle", "end")
+            else:
+                keep = keep_last_space
+            if keep:
+                continue
+            while line.runs and not line.runs[-1].keep_spaces:
+                last = line.runs[-1]
+                last.text = last.text.rstrip(" ")
+                if last.text or len(line.runs) == 1:
+                    break
+                line.runs.pop()
+        elif any(_trim_svg_ws(r.text) != "" for r in line.runs):
+            # In RTL base direction, logical trailing spaces sit visually on the
+            # LEFT and logical leading spaces sit visually on the RIGHT. Since
+            # settling drops `direction="rtl"` and maps `text-anchor` to its
+            # visual LTR equivalent, swap edge spaces accordingly (row 867).
+            keep_trail = (i < last_idx and va in ("", "middle")) or (i == last_idx and keep_last_space)
+            keep_lead = va in ("middle", "end")
+            trail_spaces = ""
+            while line.runs:
+                last = line.runs[-1]
+                stripped = last.text.rstrip(" ")
+                n_sp = len(last.text) - len(stripped)
+                if n_sp == 0:
+                    break
+                if keep_trail or last.keep_spaces:
+                    trail_spaces = (" " * n_sp) + trail_spaces
+                last.text = stripped
+                if last.text:
+                    break
+                if len(line.runs) == 1:
+                    break
+                line.runs.pop()
+            lead_spaces = ""
+            while line.runs:
+                first = line.runs[0]
+                stripped = first.text.lstrip(" ")
+                n_sp = len(first.text) - len(stripped)
+                if n_sp == 0:
+                    break
+                if keep_lead or first.keep_spaces:
+                    lead_spaces += " " * n_sp
+                first.text = stripped
+                if first.text:
+                    break
+                if len(line.runs) == 1:
+                    break
+                line.runs.pop(0)
+            if trail_spaces and line.runs:
+                line.runs[0].text = trail_spaces + line.runs[0].text
+            if lead_spaces and line.runs:
+                line.runs[-1].text = line.runs[-1].text + lead_spaces
     return lines
 
 
@@ -15660,8 +15730,10 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                 txt = val  # type: ignore[assignment]
                 top_here: _SettleAbove = top[1]
                 letters = (_trim_svg_ws(txt) != "") or (top_here.keep_spaces and "\n" not in txt)
+                has_pos = nxt.x is not None or nxt.y is not None
                 if letters:
                     seen_letters = True
+                if letters or has_pos:
                     at = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
                     nxt.x = None
                     nxt.y = None
@@ -15669,15 +15741,12 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     nxt.dy = 0.0
                 else:
                     at = _SettlePlace()
-                    # A blank at a new place of its own is no part of the line before it (row 824).
-                    if nxt.x is not None or nxt.y is not None:
-                        txt = ""
                 outer = top[0]
                 cur_runs.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},
                     named=dict(top_here.named),
                     text=txt,
-                    bare=(outer is None),
+                    bare=(outer is None or txt == ""),
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,

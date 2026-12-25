@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `direction="rtl"` edge spaces and placed blank `<tspan>` followed by unplaced letters in imported `<text>` (every app)
+
+**Affects:** imported foreign SVG `<text>` elements with `direction="rtl"` that carry a trailing space before a new placed `<tspan>` or a leading space after one, and foreign `<text>` elements where a whitespace-only `<tspan x="..." y="..."> </tspan>` is followed by unplaced text (`AB<tspan x="70" y="40"> </tspan>CD`).
+
+**Before:** settling dropped `direction="rtl"` and stripped trailing spaces on RTL lines while leaving leading spaces on the left (wrong side under RTL base direction), and wiped the space inside a placed blank `<tspan>` so following unplaced letters shifted one space too far left (or jumped to the blank span's coordinates even after the space collapsed away).
+
+**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg/foreign.rs`), and Swift (`JasSwift/Sources/Geometry/SvgForeign.swift`) swap edge spaces on settled RTL lines so logical trailing spaces stand on the left and logical leading spaces stand on the right under the mapped visual anchor, and let a placed blank run consume its own `x`/`y` chunk (dropping all-blank lines and collapsed spaces, while preserving the leading space when unplaced letters follow), matching Chrome 159 across both surfaces.
+
+**Pinned by:** `r867_rtl_spaces_between_places` and `r867_blank_span_with_place_then_letters` in `test_fixtures/svg_css/spellings.json` (458 cases).
+
 ## 2026-12-24 — CSS Values 4 math functions and `clamp(none, ...)` inside CSS color values (every app)
 
 **Affects:** imported SVG drawings whose color channels, hue angles, alpha values, relative-color channel expressions, or `color-mix()` percentage weights (in presentation attributes, inline `style`, or `<style>` rules) use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`) or `clamp()` with `none` bounds.

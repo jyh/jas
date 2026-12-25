@@ -4811,18 +4811,17 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             let topHere = stack[topIdx].here
             let isRoot = stack[topIdx].isRoot
             if child.kind == .text {
-                var text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+                let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
                 if text.isEmpty { continue }
                 let letters = !trimmed(text).isEmpty || (topHere.keepSpaces && !text.contains("\n"))
-                if letters { seenLetters = true } else if nxt.x != nil || nxt.y != nil {
-                    text = ""  // A blank at a new place of its own is no part of the line before it (row 824).
-                }
+                let hasPos = nxt.x != nil || nxt.y != nil
+                if letters { seenLetters = true }
                 curRuns.append(Run(
                     attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil || text.isEmpty,
-                    keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
+                    keepSpaces: topHere.keepSpaces, at: (letters || hasPos) ? nxt : Place(), font: topHere.font,
                     hidden: topHere.hidden
                 ))
-                if letters { nxt = Place() }
+                if letters || hasPos { nxt = Place() }
             } else if let e = child as? XMLElement {
                 e.detach()
                 if isDisplayNone(e) { continue }
@@ -5218,15 +5217,6 @@ private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place, repla
                  dy: replaceDeltas ? (rdy ?? before.dy) : (before.dy + (rdy ?? 0)))
 }
 
-/// Whether a line followed by another line keeps its trailing space:
-/// true for LTR text anchored at `middle` or `end` (row 824).
-private func lineKeepsTrailingSpace(_ runs: [Run], _ fallback: [String: String]) -> Bool {
-    let src = runs.first(where: { !$0.text.isEmpty })?.named ?? fallback
-    if let dir = src["direction"], cssSame(dir, "rtl") { return false }
-    let anchor = src["text-anchor"] ?? ""
-    return cssSame(anchor, "middle") || cssSame(anchor, "end")
-}
-
 /// Part the runs wherever the file names a new `x`. A step up or down with no
 /// new `x` raises or lowers the letters, as a superscript written that way. A
 /// step to the side inside a line is not read: the Windows painter refuses a
@@ -5255,24 +5245,77 @@ private func linesOf(
             lines.append(PlacedRuns(x: (r.at.x ?? x) + r.at.dx, y: now, runs: [r]))
         }
     }
+    // Drop lines that hold only collapsible whitespace (e.g. a blank span with
+    // its own `x` followed by another placed span, row 824 / row 867).
+    lines.removeAll { l in
+        l.runs.allSatisfy { !$0.keepSpaces && trimmed($0.text).isEmpty && (!$0.text.isEmpty || $0.bare) }
+    }
     // The space between one line and the next is neither's — except the last
-    // line immediately before a `<textPath>`, and a line followed by another
-    // line whose LTR anchor is `middle` or `end` (row 824).
+    // line immediately before a `<textPath>`, a line followed by another line
+    // whose anchor keeps it (row 824), and RTL lines where edge spaces swap
+    // sides once `direction="rtl"` is settled to LTR (row 867).
     let lastIdx = lines.count - 1
     for i in lines.indices {
-        let keep: Bool
-        if i < lastIdx {
-            keep = !(dropFirstAnchor && i == 0) && lineKeepsTrailingSpace(lines[i].runs, fallbackNamed)
-        } else {
-            keep = keepLastSpace
-        }
-        if keep { continue }
-        while let last = lines[i].runs.last, !last.keepSpaces {
-            var text = Substring(last.text)
-            while text.hasSuffix(" ") { text = text.dropLast() }
-            lines[i].runs[lines[i].runs.count - 1].text = String(text)
-            if !text.isEmpty || lines[i].runs.count == 1 { break }
+        while let last = lines[i].runs.last, !last.keepSpaces, last.at.y != nil, trimmed(last.text).isEmpty {
+            if lines[i].runs.count == 1 {
+                lines[i].runs[0].text = ""
+                break
+            }
             lines[i].runs.removeLast()
+        }
+        let src = lines[i].runs.first(where: { !$0.text.isEmpty })?.named ?? fallbackNamed
+        let isRtl = src["direction"].map { cssSame($0, "rtl") } ?? false
+        let va = (dropFirstAnchor && i == 0) ? "" : visualTextAnchor(lines[i].runs, fallbackNamed)
+        if !isRtl {
+            let keep: Bool
+            if i < lastIdx {
+                keep = cssSame(va, "middle") || cssSame(va, "end")
+            } else {
+                keep = keepLastSpace
+            }
+            if keep { continue }
+            while let last = lines[i].runs.last, !last.keepSpaces {
+                var b = Array(last.text.utf8)
+                while b.last == 0x20 { b.removeLast() }
+                let s = String(decoding: b, as: UTF8.self)
+                lines[i].runs[lines[i].runs.count - 1].text = s
+                if !s.isEmpty || lines[i].runs.count == 1 { break }
+                lines[i].runs.removeLast()
+            }
+        } else if lines[i].runs.contains(where: { !trimmed($0.text).isEmpty }) {
+            let keepTrail = (i < lastIdx && (va.isEmpty || cssSame(va, "middle")))
+                || (i == lastIdx && keepLastSpace)
+            let keepLead = cssSame(va, "middle") || cssSame(va, "end")
+            var trailSpaces = 0
+            while let last = lines[i].runs.last {
+                var b = Array(last.text.utf8)
+                var nSp = 0
+                while b.last == 0x20 { b.removeLast(); nSp += 1 }
+                if nSp == 0 { break }
+                if keepTrail || last.keepSpaces { trailSpaces += nSp }
+                let s = String(decoding: b, as: UTF8.self)
+                lines[i].runs[lines[i].runs.count - 1].text = s
+                if !s.isEmpty || lines[i].runs.count == 1 { break }
+                lines[i].runs.removeLast()
+            }
+            var leadSpaces = 0
+            while let first = lines[i].runs.first {
+                let b = Array(first.text.utf8)
+                var nSp = 0
+                while nSp < b.count && b[nSp] == 0x20 { nSp += 1 }
+                if nSp == 0 { break }
+                if keepLead || first.keepSpaces { leadSpaces += nSp }
+                let s = String(decoding: b[nSp...], as: UTF8.self)
+                lines[i].runs[0].text = s
+                if !s.isEmpty || lines[i].runs.count == 1 { break }
+                lines[i].runs.removeFirst()
+            }
+            if trailSpaces > 0, !lines[i].runs.isEmpty {
+                lines[i].runs[0].text = String(repeating: " ", count: trailSpaces) + lines[i].runs[0].text
+            }
+            if leadSpaces > 0, !lines[i].runs.isEmpty {
+                lines[i].runs[lines[i].runs.count - 1].text += String(repeating: " ", count: leadSpaces)
+            }
         }
     }
     return lines
@@ -5501,7 +5544,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         let beforeLen: Int
         /// The place that waited for a letter when this span began.
         let placeBefore: Place
-        let emitEmpty: Bool
+        var emitEmpty: Bool
         let saysIfEmpty: [String: String]
     }
     func takePieces(_ node: XMLElement) -> [XMLNode] {
@@ -5521,6 +5564,10 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         }
         return pieces
     }
+    var afterSpace: Bool = {
+        guard let prev = out.last(where: { !$0.text.isEmpty }), let b = prev.text.utf8.last else { return true }
+        return prev.keepSpaces ? (b == 0x20) : (b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D)
+    }()
     var stack = [GFrame(
         pieces: takePieces(root), idx: 0, outer: rootOuter, here: rootHere,
         beforeLen: out.count, placeBefore: next, emitEmpty: false, saysIfEmpty: [:]
@@ -5542,16 +5589,26 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         let outer = stack[topIdx].outer
         let here = stack[topIdx].here
         if child.kind == .text {
-            var text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+            let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
             if text.isEmpty { continue }
-            // The file's indentation is no letter, and takes no place.
+            // The file's indentation is no letter, and takes no place — unless
+            // a foreign span gave it an explicit `x` or `y` (row 867).
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
-            if !ours && !letters && (next.x != nil || next.y != nil) {
-                text = ""  // A blank at a new place of its own is no part of the line before it (row 824).
+            if !ours && !here.keepSpaces && !letters && afterSpace {
+                // A collapsible blank after a space (or at start) vanishes:
+                // it takes no place and emits no empty tspan (row 867).
+                stack[topIdx].emitEmpty = false
+                continue
             }
+            if let lastB = text.utf8.last {
+                afterSpace = here.keepSpaces
+                    ? (lastB == 0x20)
+                    : (lastB == 0x20 || lastB == 0x09 || lastB == 0x0A || lastB == 0x0D)
+            }
+            let hasPos = !ours && (next.x != nil || next.y != nil)
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil || text.isEmpty, keepSpaces: here.keepSpaces,
-                           at: letters ? next : Place(), font: here.font, hidden: here.hidden))
-            if letters { next = Place() }
+                           at: (letters || hasPos) ? next : Place(), font: here.font, hidden: here.hidden))
+            if letters || hasPos { next = Place() }
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && cssAsciiLower(trimSvgWs(disp)) == "none" {
                 // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
