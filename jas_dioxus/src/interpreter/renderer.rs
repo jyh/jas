@@ -3384,7 +3384,10 @@ fn run_yaml_effect(
         .map(|m| m.keys().any(|k| k.starts_with("doc.")))
         .unwrap_or(false);
     if has_unhandled_doc_effect {
+        let mut opened_dialog: Option<serde_json::Value> = None;
         if let Some(tab) = st.tabs.get_mut(st.active_tab) {
+            let ws = crate::interpreter::workspace::Workspace::load();
+            let dialogs = ws.as_ref().and_then(|w| w.data().get("dialogs"));
             let mut store = super::state_store::StateStore::new();
             let report = super::effects::run_effects(
                 std::slice::from_ref(eff),
@@ -3392,7 +3395,7 @@ fn run_yaml_effect(
                 &mut store,
                 Some(&mut tab.model),
                 None,
-                None,
+                dialogs,
                 // OP_LOG.md §9: deliberately NOT named here — this is the
                 // renderer.rs throwaway-StateStore delegation path (view
                 // actions: fit_active_artboard, zoom_to_actual_size, …), not
@@ -3400,6 +3403,20 @@ fn run_yaml_effect(
                 // yaml_tool dispatch site instead.
                 None,
             );
+            // Row 862: if a doc.* effect (such as `doc.paste` refusing ill-formed
+            // SVG) opened a dialog in the shared runner's store, carry it out so
+            // the web shell presents it through the standard dialog path.
+            if let Some(dlg_id) = store.dialog_id() {
+                let mut rp = serde_json::Map::new();
+                if let Some(params) = store.dialog_params() {
+                    for (k, v) in params {
+                        rp.insert(k.clone(), v.clone());
+                    }
+                }
+                opened_dialog = Some(serde_json::json!({
+                    "open_dialog": { "id": dlg_id, "params": rp }
+                }));
+            }
             // The shared runner's word on a key it has no arm for is the
             // web's word (row 381): until then this report was dropped.
             use super::effects::Unhandled;
@@ -3407,6 +3424,14 @@ fn run_yaml_effect(
                 if let Unhandled::UnknownEffect(key) | Unhandled::UnknownDocEffect(key) = u {
                     report_unknown_effect(key);
                 }
+            }
+        }
+        if let Some(od) = opened_dialog {
+            if let Some(dlg_slot) = active_dialog.as_deref_mut() {
+                apply_deferred_dialog_effects_to(std::slice::from_ref(&od), st, dlg_slot);
+                sync_dialog_into_ctx(eval_ctx.to_mut(), dlg_slot.as_ref(), st);
+            } else {
+                deferred.push(od);
             }
         }
         return deferred;

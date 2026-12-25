@@ -176,7 +176,7 @@ pub(crate) fn MenuBarView(
                         "paste_in_place" => "paste_in_place",
                         _ => "paste_preserving_layers",
                     };
-                    clipboard_read_and_paste(app_for_menu.clone(), revision_for_menu, action);
+                    clipboard_read_and_paste(app_for_menu.clone(), revision_for_menu, yaml_dialog_sig, action);
                 }
                 // The menu's model verbs, as the web keyboard runs them
                 // ([`run_model_verb`]): each runs its declared action.
@@ -1109,6 +1109,43 @@ mod tests {
             .map(|e| match &**e { crate::geometry::element::Element::Rect(r) => r.x, o => panic!("{o:?}") })
             .collect();
         assert_eq!(xs, vec![24.0, 0.0, 48.0]);
+    }
+
+    /// Row 862: the web's paste route returns a deferred `open_refused_notice`
+    /// dialog when the clipboard begins as SVG yet is not well-formed XML, and
+    /// opens nothing for well-formed (including empty) SVG, locked layers, or
+    /// non-SVG text.
+    #[test]
+    fn the_web_paste_dispatch_opens_refused_notice_on_malformed_svg() {
+        let bad = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10""##;
+        for action in ["paste", "paste_in_place", "paste_preserving_layers"] {
+            let mut st = state_on(include_str!("../../../test_fixtures/svg/two_rects.svg"));
+            let before = st.tabs[st.active_tab].model.generation();
+            let mut params = serde_json::Map::new();
+            params.insert("clipboard".into(), serde_json::Value::String(bad.into()));
+            let deferred = crate::interpreter::renderer::dispatch_action(action, &params, &mut st);
+            assert_eq!(st.tabs[st.active_tab].model.generation(), before, "{action}");
+            let mut dlg = None;
+            assert!(crate::interpreter::renderer::apply_deferred_dialog_effects_to(&deferred, &st, &mut dlg), "{action}");
+            let ds = dlg.expect("open_refused_notice opened");
+            assert_eq!(ds.id, "open_refused_notice", "{action}");
+            assert_eq!(ds.state.get("filename").and_then(|v| v.as_str()), Some("The clipboard"), "{action}");
+            assert_eq!(ds.state.get("detail").and_then(|v| v.as_str()), Some("Nothing was pasted."), "{action}");
+        }
+        // Controls: empty SVG, valid SVG, plain text, empty/null, locked layer stay silent.
+        let mut st = state_on(include_str!("../../../test_fixtures/svg/two_rects.svg"));
+        for payload in [
+            serde_json::Value::Null,
+            serde_json::json!(""),
+            serde_json::json!("hello"),
+            serde_json::json!("<b>not svg</b>"),
+            serde_json::json!(r##"<svg xmlns="http://www.w3.org/2000/svg"/>"##),
+        ] {
+            let mut params = serde_json::Map::new();
+            params.insert("clipboard".into(), payload.clone());
+            let deferred = crate::interpreter::renderer::dispatch_action("paste", &params, &mut st);
+            assert!(deferred.is_empty(), "{payload:?}: {deferred:?}");
+        }
     }
 
     /// Row 532 (TYPE_TOOL.md, Edit commands while typing), the web's reader of

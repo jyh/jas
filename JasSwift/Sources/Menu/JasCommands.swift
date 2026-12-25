@@ -349,7 +349,11 @@ public struct JasCommands: Commands {
         // (LAYER_STRUCTURE.md), the separate, explicit command, is menu-only by
         // design (see workspace/shortcuts.yaml for why it takes no chord).
         case "paste", "paste_in_place", "paste_preserving_layers":
-            if let model = model { EditClipboard.paste(action: action, model: model) }
+            if let model = model {
+                EditClipboard.paste(action: action, model: model) { dialogId, params in
+                    openYamlDialogWithParams?(dialogId, params)
+                }
+            }
         // The Edit / Object model verbs run their declared action (`doc.op`,
         // or `doc.make_instance`), as the engine's door and the web menu do.
         case _ where MenuActions.yamlVerbs.contains(action):

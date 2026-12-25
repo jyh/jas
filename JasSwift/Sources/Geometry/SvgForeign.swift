@@ -105,13 +105,88 @@ func isXmlChar(_ c: UInt32) -> Bool {
         || (0x10000...0x10FFFF).contains(c)
 }
 
+/// Skip comments, instructions and `<!...>` declarations before the root element
+/// without enforcing XML 1.0 prolog well-formedness (which `afterProlog` checks).
+/// Mirrors Rust `skip_prolog_lenient` (row 862).
+private func skipPrologLenient(_ text: String) -> Substring? {
+    let bytes = Array(text.utf8)
+    let n = bytes.count
+    var i = 0
+    // Optional UTF-8 BOM (EF BB BF).
+    if n >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { i = 3 }
+    func isWs(_ b: UInt8) -> Bool { b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D }
+    func hasPrefix(_ pat: [UInt8], at pos: Int) -> Bool {
+        guard pos + pat.count <= n else { return false }
+        for k in 0..<pat.count { if bytes[pos + k] != pat[k] { return false } }
+        return true
+    }
+    func findSeq(_ pat: [UInt8], from start: Int) -> Int? {
+        guard start + pat.count <= n else { return nil }
+        var p = start
+        while p + pat.count <= n {
+            var ok = true
+            for k in 0..<pat.count {
+                if bytes[p + k] != pat[k] { ok = false; break }
+            }
+            if ok { return p }
+            p += 1
+        }
+        return nil
+    }
+    let commentOpen: [UInt8] = [0x3C, 0x21, 0x2D, 0x2D] // <!--
+    let commentClose: [UInt8] = [0x2D, 0x2D, 0x3E]      // -->
+    let piOpen: [UInt8] = [0x3C, 0x3F]                  // <?
+    let piClose: [UInt8] = [0x3F, 0x3E]                 // ?>
+    let declOpen: [UInt8] = [0x3C, 0x21]                // <!
+    while true {
+        while i < n && isWs(bytes[i]) { i += 1 }
+        if hasPrefix(commentOpen, at: i) {
+            guard let end = findSeq(commentClose, from: i + 4) else { return nil }
+            i = end + 3
+        } else if hasPrefix(piOpen, at: i) {
+            guard let end = findSeq(piClose, from: i + 2) else { return nil }
+            i = end + 2
+        } else if hasPrefix(declOpen, at: i) {
+            var p = i + 2
+            var inside = false
+            var closed = false
+            while p < n {
+                let b = bytes[p]
+                if b == 0x22 || b == 0x27 { // " or '
+                    p += 1
+                    while p < n && bytes[p] != b { p += 1 }
+                    guard p < n else { return nil }
+                    p += 1
+                } else if b == 0x5B { // [
+                    inside = true; p += 1
+                } else if b == 0x5D { // ]
+                    inside = false; p += 1
+                } else if b == 0x3E && !inside { // >
+                    i = p + 1; closed = true; break
+                } else if b == 0x3C && hasPrefix(commentOpen, at: p) {
+                    guard let end = findSeq(commentClose, from: p + 4) else { return nil }
+                    p = end + 3
+                } else {
+                    p += 1
+                }
+            }
+            guard closed else { return nil }
+        } else {
+            let idx = text.utf8.index(text.utf8.startIndex, offsetBy: i)
+            return text[idx...]
+        }
+    }
+}
+
 /// Whether the first element of `text` is an `<svg>`, whatever a program puts
 /// before it. A web page is not one, whatever it holds. Mirrors Rust.
 func beginsAnSvg(_ text: String) -> Bool {
-    var entities: [(String, String)] = []
-    guard let rest = afterProlog(text, &entities), rest.first == "<" else { return false }
-    let tag = rest.dropFirst().prefix { !isSvgWsChar($0) && $0 != "/" && $0 != ">" }
-    return tag.split(separator: ":").last == "svg"
+    guard let rest = skipPrologLenient(text), rest.utf8.first == 0x3C else { return false }
+    let tagBytes = rest.utf8.dropFirst().prefix { b in
+        b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D && b != 0x2F && b != 0x3E
+    }
+    let local = tagBytes.split(separator: 0x3A, omittingEmptySubsequences: false).last
+    return local?.elementsEqual("svg".utf8) == true
 }
 
 /// XML 1.0 §2.3 whitespace (`#x20 | #x9 | #xD | #xA`).

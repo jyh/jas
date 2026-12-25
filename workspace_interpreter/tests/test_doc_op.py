@@ -1012,6 +1012,44 @@ def test_only_paste_preserving_layers_brings_a_named_layer_across(name, layers):
     store = _store(Document(layers=(Layer(name="L", children=(_rect(),)),)))
     _run_yaml_action_with_params(store, name, {"clipboard": sky})
     assert sorted(l.name for l in _doc_of(store).layers) == sorted(layers)
+
+
+@pytest.mark.parametrize("action", ["paste", "paste_in_place", "paste_preserving_layers"])
+def test_malformed_svg_paste_opens_refused_notice(action):
+    """Row 862: pasting ill-formed XML that begins as SVG leaves the document
+    unchanged and opens ``open_refused_notice`` with clipboard wording."""
+    store = _store(Document(layers=(Layer(name="L", children=(_rect(),)),)))
+    before = json.dumps(store._document, sort_keys=True)
+    bad = '<svg xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10"'
+    _run_yaml_action_with_dialogs(store, action, {"param": {"clipboard": bad}})
+    assert json.dumps(store._document, sort_keys=True) == before
+    assert store.get_dialog_id() == "open_refused_notice", action
+    assert store.get_dialog("filename") == "The clipboard"
+    assert store.get_dialog("detail") == "Nothing was pasted."
+
+
+@pytest.mark.parametrize("payload", [
+    None,
+    "",
+    "plain text",
+    "<b>not svg</b>",
+    '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    _PASTE_SVG,
+])
+def test_well_formed_or_non_svg_paste_opens_no_refused_notice(payload):
+    """Row 862 controls: well-formed SVG (even empty), plain text, HTML, empty
+    and unreadable clipboards never open ``open_refused_notice``."""
+    store = _store(Document(layers=(Layer(name="L", children=(_rect(),)),)))
+    _run_yaml_action_with_dialogs(store, "paste", {"param": {"clipboard": payload}})
+    assert store.get_dialog_id() is None, repr(payload)
+
+
+def test_locked_layer_valid_svg_paste_opens_no_refused_notice():
+    """Row 862 control: a well-formed SVG refused only because the active layer
+    is locked does not open ``open_refused_notice``."""
+    store = _store(Document(layers=(Layer(name="L", children=(_rect(),), locked=True),)))
+    _run_yaml_action_with_dialogs(store, "paste", {"param": {"clipboard": _PASTE_SVG}})
+    assert store.get_dialog_id() is None
 def test_noop_does_nothing_by_declaration_and_is_never_enabled():
     """`noop` backs the Print dialog's disabled Page Setup... and Setup...
     buttons. It does nothing on purpose, so its YAML says so with an EMPTY

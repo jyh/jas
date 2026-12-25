@@ -82,6 +82,50 @@ import Foundation
         }
     }
 
+    /// Row 862: pasting ill-formed XML that begins as SVG leaves the document
+    /// unchanged, records no undo step, opens `open_refused_notice` with
+    /// clipboard wording, and notifies the shell callback. Well-formed (even
+    /// empty) SVG, locked-layer refusal, plain text, empty and unreadable
+    /// clipboards stay silent.
+    @Test func malformedSvgPasteOpensRefusedNotice() {
+        let bad = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect x=\"10\" y=\"10\""
+        for action in ["paste", "paste_in_place", "paste_preserving_layers"] {
+            let m = Self.emptyModel()
+            let before = m.document
+            var opened: (String, [String: Any])? = nil
+            EditClipboard.paste(action: action, model: m, pasteboard: Self.pasteboard(bad)) { id, params in
+                opened = (id, params)
+            }
+            #expect(m.document == before, "\(action)")
+            #expect(!m.canUndo, "\(action)")
+            #expect(m.stateStore.getDialogId() == "open_refused_notice", "\(action)")
+            #expect(m.stateStore.getDialogState()["filename"] as? String == "The clipboard", "\(action)")
+            #expect(m.stateStore.getDialogState()["detail"] as? String == "Nothing was pasted.", "\(action)")
+            #expect(opened?.0 == "open_refused_notice", "\(action)")
+            #expect(opened?.1["from_clipboard"] as? Bool == true, "\(action)")
+        }
+        // Controls: empty SVG, valid SVG, plain text, HTML, empty/nil stay silent.
+        for payload in [nil, "", "hello", "<b>not svg</b>", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>", Self.rect] as [String?] {
+            let m = Self.emptyModel()
+            var called = false
+            EditClipboard.paste(action: "paste", model: m, pasteboard: Self.pasteboard(payload)) { _, _ in
+                called = true
+            }
+            #expect(m.stateStore.getDialogId() == nil, "\(String(describing: payload))")
+            #expect(!called, "\(String(describing: payload))")
+        }
+        // Locked active layer with valid SVG stays silent.
+        let lockedDoc = Document(layers: [Layer(name: "L", children: [], locked: true)],
+                                 selectedLayer: 0, selection: [])
+        let locked = Model(document: lockedDoc)
+        var lockedCalled = false
+        EditClipboard.paste(action: "paste", model: locked, pasteboard: Self.pasteboard(Self.rect)) { _, _ in
+            lockedCalled = true
+        }
+        #expect(locked.stateStore.getDialogId() == nil)
+        #expect(!lockedCalled)
+    }
+
     /// Copy runs its YAML: the shared payload (``EditClipboard/selectionPayload(_:)``)
     /// lands on the pasteboard; nothing selected leaves the pasteboard alone,
     /// and a copy edits nothing.

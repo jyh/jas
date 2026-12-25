@@ -103,9 +103,14 @@ public enum EditClipboard {
     /// `doc.paste` there holds the offset and the layer choice, as the engine's
     /// door and the web do. A paste into an open text session never gets here:
     /// the type tool takes Cmd+V itself.
-    static func paste(action: String, model: Model, pasteboard: NSPasteboard = .general) {
+    static func paste(action: String, model: Model, pasteboard: NSPasteboard = .general,
+                      onDialogOpened: ((String, [String: Any]) -> Void)? = nil) {
         let clipboard: Any = pasteboard.string(forType: .string) ?? NSNull()
+        let beforeId = model.stateStore.getDialogId()
         LayersPanel.dispatchYamlAction(action, model: model, params: ["clipboard": clipboard])
+        if let id = model.stateStore.getDialogId(), id != beforeId {
+            onDialogOpened?(id, model.stateStore.getDialogParams() ?? [:])
+        }
     }
 
     /// R3 — "Paste, preserving layers": the SEPARATE, EXPLICIT command.

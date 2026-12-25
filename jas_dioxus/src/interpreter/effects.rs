@@ -747,7 +747,7 @@ fn run_one<'h>(
         .find(|(k, _)| k.starts_with("doc."))
     {
         match model.as_deref_mut() {
-            Some(m) => run_doc_effect(name, spec, ctx, store, m, report),
+            Some(m) => run_doc_effect(name, spec, ctx, store, m, dialogs, report),
             None => report.unhandled.push(Unhandled::NoModel(name.clone())),
         }
         return;
@@ -1744,6 +1744,7 @@ fn run_doc_effect(
     ctx: &serde_json::Value,
     store: &mut StateStore,
     model: &mut Model,
+    dialogs: Option<&serde_json::Value>,
     report: &mut EffectsReport,
 ) {
     // The Layers panel's structural verbs: one implementation, the web's too.
@@ -3177,8 +3178,31 @@ fn run_doc_effect(
                     let preserve = spec.get("preserve_layers").and_then(|v| v.as_bool()).unwrap_or(false);
                     let op = serde_json::json!({"op": "paste", "text": text, "offset": offset,
                                                 "preserve_layers": preserve});
+                    let gen_before = model.generation();
                     if crate::document::op_apply::op_apply(model, &op).is_err() {
                         report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.paste:{spec}")));
+                    } else if model.generation() == gen_before {
+                        // Row 862: a clipboard payload that begins as SVG yet is
+                        // not well-formed XML tells the person via
+                        // `open_refused_notice.yaml` instead of staying silent.
+                        if let Some(params) = crate::document::op_apply::paste_refused_notice_params(text.as_str()) {
+                            let ws_owned = dialogs
+                                .and_then(|d| d.get("open_refused_notice"))
+                                .is_none()
+                                .then(|| crate::interpreter::workspace::Workspace::load())
+                                .flatten();
+                            let dlg_def = dialogs
+                                .and_then(|d| d.get("open_refused_notice"))
+                                .or_else(|| ws_owned.as_ref().and_then(|ws| ws.dialog("open_refused_notice")));
+                            if let Some(dlg_def) = dlg_def {
+                                let resolved: std::collections::HashMap<String, serde_json::Value> =
+                                    params.into_iter().collect();
+                                open_dialog_in(
+                                    "open_refused_notice", dlg_def, Some(resolved),
+                                    None, ctx, store, Some(model),
+                                );
+                            }
+                        }
                     }
                 }
                 None => report.unhandled.push(Unhandled::UnknownDocEffect(format!("doc.paste:{spec}"))),
@@ -8597,6 +8621,75 @@ mod tests {
             run_paste_action(name, serde_json::json!(sky), &mut model);
             assert_eq!(model.document().layers.len(), layers, "{name}");
         }
+    }
+
+    /// Row 862: a clipboard payload that begins as SVG yet is not well-formed
+    /// XML opens `open_refused_notice` with clipboard wording, leaves the
+    /// document unchanged and records no undo step. Well-formed (including
+    /// empty) SVG, locked-layer refusal, plain text, empty and null stay silent.
+    #[test]
+    fn malformed_svg_paste_opens_refused_notice() {
+        let ws = crate::interpreter::workspace::Workspace::load().unwrap();
+        let bad = r##"<svg xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10""##;
+        for name in ["paste", "paste_in_place", "paste_preserving_layers"] {
+            let effects = ws.data()["actions"][name]["effects"].as_array().cloned().unwrap();
+            let mut model = make_model_two_rects();
+            let gen0 = model.generation();
+            let mut store = StateStore::new();
+            let report = run_effects(
+                &effects,
+                &serde_json::json!({"param": {"clipboard": bad}}),
+                &mut store,
+                Some(&mut model),
+                None,
+                ws.data().get("dialogs"),
+                None,
+            );
+            assert!(report.unhandled.is_empty(), "{name}: {:?}", report.unhandled);
+            assert_eq!(model.generation(), gen0, "{name}");
+            assert!(!model.can_undo(), "{name}");
+            assert_eq!(store.dialog_id(), Some("open_refused_notice"), "{name}");
+            assert_eq!(store.get_dialog("filename"), &serde_json::json!("The clipboard"), "{name}");
+            assert_eq!(store.get_dialog("detail"), &serde_json::json!("Nothing was pasted."), "{name}");
+        }
+        // Controls: well-formed SVG (including empty), plain text, HTML, empty/null stay silent.
+        let paste_effs = ws.data()["actions"]["paste"]["effects"].as_array().cloned().unwrap();
+        for payload in [
+            serde_json::Value::Null,
+            serde_json::json!(""),
+            serde_json::json!("plain text"),
+            serde_json::json!("<b>not svg</b>"),
+            serde_json::json!(r##"<svg xmlns="http://www.w3.org/2000/svg"/>"##),
+            serde_json::json!(PASTE_SVG),
+        ] {
+            let mut model = make_model_two_rects();
+            let mut store = StateStore::new();
+            run_effects(
+                &paste_effs,
+                &serde_json::json!({"param": {"clipboard": payload}}),
+                &mut store,
+                Some(&mut model),
+                None,
+                ws.data().get("dialogs"),
+                None,
+            );
+            assert_eq!(store.dialog_id(), None, "{payload:?}");
+        }
+        // Locked active layer with valid SVG stays silent.
+        let mut doc = make_model_two_rects().document().clone();
+        doc.layers[0].common_mut().locked = true;
+        let mut locked = Model::new(doc, None);
+        let mut store = StateStore::new();
+        run_effects(
+            &paste_effs,
+            &serde_json::json!({"param": {"clipboard": PASTE_SVG}}),
+            &mut store,
+            Some(&mut locked),
+            None,
+            ws.data().get("dialogs"),
+            None,
+        );
+        assert_eq!(store.dialog_id(), None, "locked layer with valid SVG");
     }
 
     // ── Scope-routed `set:` targets ────────────────────────────────
