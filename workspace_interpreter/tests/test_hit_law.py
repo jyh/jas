@@ -427,6 +427,51 @@ def test_a_turned_shape_in_an_unevenly_scaled_group():
     _check([grp], 0, 16, expect=None)      # 5 past it
 
 
+def test_clicks_that_tell_small_faults_apart():
+    # Found by a search over random clicks, one or more for each small fault of
+    # the distance that the cases above did not see; every expectation was
+    # measured by brute force too, and holds a quarter of a unit either way.
+    fat = Stroke(color=Color.BLACK, width=6.0)
+    corner = ((0, 0), (20, 0), (20, 20))
+    turned, sheared = Transform(0, 1, -1, 0, 0, 0), Transform(1, 0, -3, 1, 0, 0)
+    skewed = Transform(3, -4, -0.8, 0.6, 20, 0)
+
+    def two_lines(t, stroke=INK):
+        return Path(d=(MoveTo(0, 0), LineTo(20, 0), LineTo(20, 20), MoveTo(40, 0), LineTo(40, 20)),
+                    stroke=stroke, transform=t)
+
+    def square(stroke, t=None):
+        return Rect(x=10, y=10, width=10, height=10, stroke=stroke, transform=t)
+
+    def wrap(child, own, matrix, scale_strokes):
+        return TransformedElem(child=child, matrix=matrix, scale_strokes=scale_strokes, transform=own)
+
+    for elem, x, y, hit in (
+        (Group(children=(Polyline(points=corner, stroke=INK, transform=Transform.scale(40, 20)),),
+               transform=skewed), 33.0, -6.5, True),
+        (Line(x1=10, y1=10, x2=10, y2=10, stroke=fat, transform=Transform.scale(10, 2)), 99.5, 9.5, False),
+        (square(fat, sheared), -4.5, 15.0, False),
+        (wrap(square(fat), Transform.scale(2, 0.1), sheared, True), -18.0, -4.0, False),
+        (Line(x1=0, y1=0, x2=10, y2=10, stroke=fat, transform=Transform.scale(5, 10)), 48.5, 52.0, True),
+        (Polyline(points=corner, stroke=INK, transform=Transform(1, 0, 1, 1, 0, 0)), 31.5, 12.5, True),
+        (square(fat, Transform(0.6, -4, -0.8, 0.6, 20, -30)), -0.5, -54.5, False),
+        (Group(children=(square(INK, Transform.scale(0.5, 2)),),
+               transform=Transform(1, 0, 1, 1, 0, 0)), 29.0, 16.0, True),
+        (Group(children=(Polyline(points=corner, stroke=fat, transform=turned),),
+               transform=Transform(3, -4, -0.8, 0.6, 0, -30)), -14.0, -11.0, True),
+        (two_lines(Transform(3, -4, -0.8, 0.6, 20, -30), fat), 12.5, -25.5, True),
+        (square(INK, Transform(3, -4, -0.8, 0.6, 20, -30)), 78.0, -110.5, False),
+        (square(fat, Transform(0.6, 0.8, 8, 0.6, 20, -30)), 180.0, -18.0, False),
+        # The stroke is kept: the wrapper's own transform scales it, the matrix does not.
+        (wrap(two_lines(turned), Transform(3, 0.8, 8, 0.6, 0, 0), Transform.scale(0.5, 1), False), 16.5, 2.0, True),
+        (wrap(two_lines(sheared), Transform.scale(5, 20), Transform(1, 0, 20, 1, 0, 0), False), 517.5, 127.0, False),
+        # Stretched so far one way that the round end is a line of 100,000.
+        (Line(x1=0, y1=0, x2=10, y2=0, stroke=INK, transform=Transform.scale(1e5, 1e-4)), -100002, 0, True),
+        (Line(x1=0, y1=0, x2=10, y2=0, stroke=INK, transform=Transform.scale(1e5, 1e-4)), -100005, 0, False),
+    ):
+        _check([elem], x, y, expect=(0, 0) if hit else None)
+
+
 def test_tolerance_stays_three_doc_units_with_isolation_root():
     global _RECORDING
     saved, _RECORDING = _RECORDING, None
@@ -479,4 +524,4 @@ def test_the_shared_corpus_is_current():
             f.write(text)
     assert CORPUS.read_text(encoding="utf-8") == text, "regenerate: JAS_WRITE_HIT_CORPUS=1 pytest " + __file__
     # Anti-vacuity: the corpus carries every row this file checks.
-    assert len(json.loads(text)["cases"]) >= 112
+    assert len(json.loads(text)["cases"]) >= 128

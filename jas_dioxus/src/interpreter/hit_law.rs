@@ -65,8 +65,8 @@ pub(crate) fn compose_to_doc(to_doc: Option<&Transform>, own: Option<&Transform>
     }
 }
 
-/// Exact Euclidean distance from `(vx, vy)` to the ellipse `M * disk(r)`,
-/// where `M = [[a, c], [b, d]]`.
+/// Exact Euclidean distance from `(vx, vy)`, a point outside it, to the ellipse
+/// `M * disk(r)`, where `M = [[a, c], [b, d]]` has an inverse.
 fn dist_to_ellipse(vx: f64, vy: f64, a: f64, b: f64, c: f64, d: f64, r: f64) -> f64 {
     let s11 = a * a + c * c;
     let s12 = a * b + c * d;
@@ -78,9 +78,6 @@ fn dist_to_ellipse(vx: f64, vy: f64, a: f64, b: f64, c: f64, d: f64, r: f64) -> 
     let l2 = (0.5 * (tr - h)).max(0.0);
     let e0 = r * l1.sqrt();
     let e1 = r * l2.sqrt();
-    if e0 <= 1e-15 {
-        return vx.hypot(vy);
-    }
     if e0 - e1 <= 1e-12 * e0 {
         return (vx.hypot(vy) - e0).max(0.0);
     }
@@ -90,13 +87,8 @@ fn dist_to_ellipse(vx: f64, vy: f64, a: f64, b: f64, c: f64, d: f64, r: f64) -> 
         (s12, 0.5 * (h - diff))
     };
     let qlen = qx.hypot(qy);
-    if qlen <= 1e-15 {
-        qx = 1.0;
-        qy = 0.0;
-    } else {
-        qx /= qlen;
-        qy /= qlen;
-    }
+    qx /= qlen;
+    qy /= qlen;
     let y0 = (vx * qx + vy * qy).abs();
     let y1 = (-vx * qy + vy * qx).abs();
     if e1 <= 1e-12 * e0 {
@@ -104,12 +96,6 @@ fn dist_to_ellipse(vx: f64, vy: f64, a: f64, b: f64, c: f64, d: f64, r: f64) -> 
     }
     let z0 = y0 / e0;
     let z1 = y1 / e1;
-    if z0 * z0 + z1 * z1 <= 1.0 {
-        return 0.0;
-    }
-    if y1 == 0.0 {
-        return y0 - e0;
-    }
     let ratio = (e0 / e1).powi(2);
     let mut lo = 0.0;
     let mut hi = (ratio * z0).hypot(z1) - 1.0;
@@ -138,9 +124,6 @@ fn dist_to_transformed_segment(
 ) -> f64 {
     let (pax, pay) = t.apply_point(ax, ay);
     let (pbx, pby) = t.apply_point(bx, by);
-    if r <= 0.0 {
-        return dist_to_segment(dx, dy, pax, pay, pbx, pby);
-    }
     if dist_to_segment(lx, ly, ax, ay, bx, by) <= r {
         return 0.0;
     }
@@ -162,13 +145,10 @@ fn dist_to_transformed_segment(
     let w_perp = r * glen;
     let v_n = vx * nx + vy * ny;
     if v_n >= w_perp {
-        let (del_x, del_y) = if glen > 1e-15 {
-            let ux_loc = r * gx / glen;
-            let uy_loc = r * gy / glen;
-            (t.a * ux_loc + t.c * uy_loc, t.b * ux_loc + t.d * uy_loc)
-        } else {
-            (0.0, 0.0)
-        };
+        let ux_loc = r * gx / glen;
+        let uy_loc = r * gy / glen;
+        let del_x = t.a * ux_loc + t.c * uy_loc;
+        let del_y = t.b * ux_loc + t.d * uy_loc;
         let s_par = (vx - del_x) * ex + (vy - del_y) * ey;
         if (0.0..=seg_len).contains(&s_par) {
             return v_n - w_perp;
@@ -190,17 +170,8 @@ fn dist_to_transformed_outline(
     let mut best = f64::INFINITY;
     for (pts, closed) in polylines {
         let n = pts.len();
-        if n == 1 {
-            let (px0, py0) = t.apply_point(pts[0].0, pts[0].1);
-            let d = if r <= 0.0 {
-                (dx - px0).hypot(dy - py0)
-            } else {
-                dist_to_ellipse(dx - px0, dy - py0, t.a, t.b, t.c, t.d, r)
-            };
-            best = best.min(d);
-            continue;
-        }
-        let last = if *closed { n } else { n.saturating_sub(1) };
+        // A single point is a segment from it to itself.
+        let last = if *closed || n == 1 { n } else { n.saturating_sub(1) };
         for i in 0..last {
             let (ax, ay) = pts[i];
             let (bx, by) = pts[(i + 1) % n];
@@ -545,7 +516,7 @@ mod tests {
         let corpus: serde_json::Value = serde_json::from_str(&text).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
         // Anti-vacuity: the corpus is the reference's 99 rows (a floor).
-        assert!(cases.len() >= 112, "corpus has {} rows", cases.len());
+        assert!(cases.len() >= 128, "corpus has {} rows", cases.len());
         let mut failures = Vec::new();
         for case in cases {
             let doc = test_json_to_document(&case["document"].to_string());

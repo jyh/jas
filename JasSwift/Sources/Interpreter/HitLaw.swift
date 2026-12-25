@@ -59,8 +59,8 @@ func hitLawComposeToDoc(_ toDoc: Transform?, _ own: Transform?) -> Transform? {
     return outer.multiply(inner)
 }
 
-/// Exact Euclidean distance from `(vx, vy)` to the ellipse `M * disk(r)`,
-/// where `M = [[a, c], [b, d]]`.
+/// Exact Euclidean distance from `(vx, vy)`, a point outside it, to the ellipse
+/// `M * disk(r)`, where `M = [[a, c], [b, d]]` has an inverse.
 private func distToEllipse(_ vx: Double, _ vy: Double,
                            _ a: Double, _ b: Double, _ c: Double, _ d: Double,
                            _ r: Double) -> Double {
@@ -74,7 +74,6 @@ private func distToEllipse(_ vx: Double, _ vy: Double,
     let l2 = max(0.0, 0.5 * (tr - h))
     let e0 = r * sqrt(l1)
     let e1 = r * sqrt(l2)
-    if e0 <= 1e-15 { return hypot(vx, vy) }
     if e0 - e1 <= 1e-12 * e0 { return max(0.0, hypot(vx, vy) - e0) }
     var qx: Double
     var qy: Double
@@ -84,18 +83,12 @@ private func distToEllipse(_ vx: Double, _ vy: Double,
         qx = s12; qy = 0.5 * (h - diff)
     }
     let qlen = hypot(qx, qy)
-    if qlen <= 1e-15 {
-        qx = 1.0; qy = 0.0
-    } else {
-        qx /= qlen; qy /= qlen
-    }
+    qx /= qlen; qy /= qlen
     let y0 = abs(vx * qx + vy * qy)
     let y1 = abs(-vx * qy + vy * qx)
     if e1 <= 1e-12 * e0 { return hypot(max(0.0, y0 - e0), y1) }
     let z0 = y0 / e0
     let z1 = y1 / e1
-    if z0 * z0 + z1 * z1 <= 1.0 { return 0.0 }
-    if y1 == 0.0 { return y0 - e0 }
     let ratio = (e0 / e1) * (e0 / e1)
     var lo = 0.0
     var hi = hypot(ratio * z0, z1) - 1.0
@@ -123,7 +116,6 @@ private func distToTransformedSegment(_ dx: Double, _ dy: Double,
                                       _ t: Transform, _ r: Double) -> Double {
     let (pax, pay) = t.applyPoint(ax, ay)
     let (pbx, pby) = t.applyPoint(bx, by)
-    if r <= 0.0 { return distToSegment(dx, dy, pax, pay, pbx, pby) }
     if distToSegment(lx, ly, ax, ay, bx, by) <= r { return 0.0 }
     let ux = pbx - pax, uy = pby - pay
     let segLen = hypot(ux, uy)
@@ -142,16 +134,10 @@ private func distToTransformedSegment(_ dx: Double, _ dy: Double,
     let wPerp = r * glen
     let vN = vx * nx + vy * ny
     if vN >= wPerp {
-        let delX: Double
-        let delY: Double
-        if glen > 1e-15 {
-            let uxLoc = r * gx / glen
-            let uyLoc = r * gy / glen
-            delX = t.a * uxLoc + t.c * uyLoc
-            delY = t.b * uxLoc + t.d * uyLoc
-        } else {
-            delX = 0.0; delY = 0.0
-        }
+        let uxLoc = r * gx / glen
+        let uyLoc = r * gy / glen
+        let delX = t.a * uxLoc + t.c * uyLoc
+        let delY = t.b * uxLoc + t.d * uyLoc
         let sPar = (vx - delX) * ex + (vy - delY) * ey
         if sPar >= 0.0 && sPar <= segLen {
             return vN - wPerp
@@ -175,15 +161,8 @@ private func distToTransformedOutline(_ dx: Double, _ dy: Double,
     var best = Double.infinity
     for (pts, closed) in polylines {
         let n = pts.count
-        if n == 1 {
-            let (px0, py0) = t.applyPoint(pts[0].0, pts[0].1)
-            let d = r <= 0.0
-                ? hypot(dx - px0, dy - py0)
-                : distToEllipse(dx - px0, dy - py0, t.a, t.b, t.c, t.d, r)
-            best = min(best, d)
-            continue
-        }
-        let last = closed ? n : max(0, n - 1)
+        // A single point is a segment from it to itself.
+        let last = closed || n == 1 ? n : max(0, n - 1)
         for i in 0..<last {
             let (ax, ay) = pts[i]
             let (bx, by) = pts[(i + 1) % n]

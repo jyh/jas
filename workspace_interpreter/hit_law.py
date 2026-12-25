@@ -64,8 +64,8 @@ def _compose_to_doc(to_doc, own):
 
 
 def _dist_to_ellipse(vx: float, vy: float, a: float, b: float, c: float, d: float, r: float) -> float:
-    """Exact Euclidean distance from (vx, vy) to the ellipse M * disk(r),
-    where M = [[a, c], [b, d]]."""
+    """Exact Euclidean distance from (vx, vy), a point outside it, to the
+    ellipse M * disk(r), where M = [[a, c], [b, d]] has an inverse."""
     s11 = a * a + c * c
     s12 = a * b + c * d
     s22 = b * b + d * d
@@ -76,8 +76,6 @@ def _dist_to_ellipse(vx: float, vy: float, a: float, b: float, c: float, d: floa
     l2 = max(0.0, 0.5 * (tr - h))
     e0 = r * math.sqrt(l1)
     e1 = r * math.sqrt(l2)
-    if e0 <= 1e-15:
-        return math.hypot(vx, vy)
     if e0 - e1 <= 1e-12 * e0:
         return max(0.0, math.hypot(vx, vy) - e0)
     if s11 >= s22:
@@ -85,20 +83,13 @@ def _dist_to_ellipse(vx: float, vy: float, a: float, b: float, c: float, d: floa
     else:
         qx, qy = s12, 0.5 * (h - diff)
     qlen = math.hypot(qx, qy)
-    if qlen <= 1e-15:
-        qx, qy = 1.0, 0.0
-    else:
-        qx, qy = qx / qlen, qy / qlen
+    qx, qy = qx / qlen, qy / qlen
     y0 = abs(vx * qx + vy * qy)
     y1 = abs(-vx * qy + vy * qx)
     if e1 <= 1e-12 * e0:
         return math.hypot(max(0.0, y0 - e0), y1)
     z0 = y0 / e0
     z1 = y1 / e1
-    if z0 * z0 + z1 * z1 <= 1.0:
-        return 0.0
-    if y1 == 0.0:
-        return y0 - e0
     ratio = (e0 / e1) ** 2
     lo = 0.0
     hi = math.hypot(ratio * z0, z1) - 1.0
@@ -125,8 +116,6 @@ def _dist_to_transformed_segment(
     stroke capsule t(capsule([A, B], r))."""
     pax, pay = t.apply_point(ax, ay)
     pbx, pby = t.apply_point(bx, by)
-    if r <= 0.0:
-        return _dist_to_segment(dx, dy, pax, pay, pbx, pby)
     if _dist_to_segment(lx, ly, ax, ay, bx, by) <= r:
         return 0.0
     ux, uy = pbx - pax, pby - pay
@@ -144,13 +133,10 @@ def _dist_to_transformed_segment(
     w_perp = r * glen
     v_n = vx * nx + vy * ny
     if v_n >= w_perp:
-        if glen > 1e-15:
-            ux_loc = r * gx / glen
-            uy_loc = r * gy / glen
-            del_x = t.a * ux_loc + t.c * uy_loc
-            del_y = t.b * ux_loc + t.d * uy_loc
-        else:
-            del_x = del_y = 0.0
+        ux_loc = r * gx / glen
+        uy_loc = r * gy / glen
+        del_x = t.a * ux_loc + t.c * uy_loc
+        del_y = t.b * ux_loc + t.d * uy_loc
         s_par = (vx - del_x) * ex + (vy - del_y) * ey
         if 0.0 <= s_par <= seg_len:
             return v_n - w_perp
@@ -169,13 +155,8 @@ def _dist_to_transformed_outline(
     best = math.inf
     for pts, closed in polylines:
         n = len(pts)
-        if n == 1:
-            px0, py0 = t.apply_point(pts[0][0], pts[0][1])
-            d = (math.hypot(dx - px0, dy - py0) if r <= 0.0
-                 else _dist_to_ellipse(dx - px0, dy - py0, t.a, t.b, t.c, t.d, r))
-            best = min(best, d)
-            continue
-        last = n if closed else n - 1
+        # A single point is a segment from it to itself.
+        last = n if closed or n == 1 else n - 1
         for i in range(last):
             ax, ay = pts[i]
             bx, by = pts[(i + 1) % n]
