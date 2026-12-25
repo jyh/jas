@@ -2717,7 +2717,7 @@ private func everyFieldTspan() -> Tspan {
     }
 
     for badUri in ["http://x", "http://www.w3.org/1999/xlink/", "https://www.w3.org/1999/xlink", "h tp://x"] {
-        let svgBad = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="## + badUri + ##"" width="200" height="120"><defs><rect id="r" x="10" y="10" width="30" height="30" fill="#cc2222" stroke="none"/><linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><linearGradient id="g" xlink:href="#base" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse"/><path id="p" d="M10 90 L110 90"/><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#r"/><rect x="10" y="50" width="80" height="20" fill="url(#g)"/><text font-size="14"><textPath xlink:href="#p">Hi</textPath></text><use xlink:href="#im"/></svg>"##
+        let svgBad = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink=""## + badUri + ##"" width="200" height="120"><defs><rect id="r" x="10" y="10" width="30" height="30" fill="#cc2222" stroke="none"/><linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><linearGradient id="g" xlink:href="#base" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse"/><path id="p" d="M10 90 L110 90"/><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#r"/><rect x="10" y="50" width="80" height="20" fill="url(#g)"/><text font-size="14"><textPath xlink:href="#p">Hi</textPath></text><use xlink:href="#im"/></svg>"##
         let badDoc = try #require(trySvgToDocument(svgBad))
         let bkids = badDoc.layers[0].children
         if case .live(.reference(let ref)) = bkids[0] {
