@@ -18,7 +18,7 @@ enum DialogWidgetActions {
     static func openToolOptions(_ dialogId: String, model m: Model?) -> YamlDialogState? {
         guard let ws = WorkspaceData.load() else { return nil }
         guard let m = m else {
-            return openYamlDialog(dialogId: dialogId, rawParams: [:], liveState: ws.stateDefaults())
+            return openYamlDialog(dialogId: dialogId, params: [:], liveState: ws.stateDefaults())
         }
         runEffects([["open_dialog": ["id": dialogId]]], ctx: [:], store: m.stateStore,
                    actions: ws.actions(), dialogs: ws.dialogs(),
@@ -53,6 +53,22 @@ enum DialogWidgetActions {
         return now
     }
 
+    /// A dialog that the app itself opens (a menu command, a notice of File >
+    /// Open), with its params' VALUES. No document need be open: the Mac starts
+    /// with none, and a file that is refused then must say so too.
+    static func openFromHost(_ dialogId: String, params: [String: Any], model m: Model?) -> YamlDialogState? {
+        openYamlDialogWithOuter(dialogId: dialogId, params: params, liveState: dialogStateScope(model: m),
+                                outerScope: ["active_document": buildActiveDocumentView(model: m)])
+    }
+
+    /// A dialog's button: its node-level `action`, then the dialog that is shown
+    /// after it. With no document open there is no store to act on, and the one
+    /// act left is to close the dialog.
+    static func press(_ actionName: String, params: [String: Any], _ shown: YamlDialogState?, model m: Model?) -> YamlDialogState? {
+        let closed = run(actionName, params: params, model: m)
+        return m == nil && closed ? nil : openNow(shown, model: m)
+    }
+
     /// Close the topmost dialog, as Cancel does: a preview it drew is put back,
     /// and a nested dialog returns to its parent, which is answered.
     static func dismiss(_ shown: YamlDialogState?, model m: Model?) -> YamlDialogState? {
@@ -67,14 +83,16 @@ enum DialogWidgetActions {
     /// `close_dialog_in` does; until 2026-10-24 it was the store's bare
     /// `closeDialog()`, which left a live preview on the canvas. Any other
     /// action runs through ``LayersPanel/dispatchYamlAction``. Returns true
-    /// when no dialog is open afterwards.
+    /// when no dialog is open afterwards. With no document only a close acts.
     @discardableResult
-    static func run(_ actionName: String, params: [String: Any], model m: Model) -> Bool {
+    static func run(_ actionName: String, params: [String: Any], model m: Model?) -> Bool {
         if actionName == "dismiss_dialog" {
+            guard let m else { return true }
             runEffects([["close_dialog": NSNull()]], ctx: [:], store: m.stateStore,
                        platformEffects: buildYamlToolEffects(model: m), model: m)
             return m.stateStore.getDialogId() == nil
         }
+        guard let m else { return false }
         // The paragraph dialogs' OK (PARAGRAPH.md §Justification Dialog,
         // §Hyphenation Dialog) writes the fields to the selection's paragraph
         // wrappers HERE, before the action's YAML clears the preview snapshot

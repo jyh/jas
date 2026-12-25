@@ -282,10 +282,19 @@ func linkTo(_ target: String) -> String {
 }
 
 func escapeXml(_ s: String) -> String {
-    s.replacingOccurrences(of: "&", with: "&amp;")
-     .replacingOccurrences(of: "<", with: "&lt;")
-     .replacingOccurrences(of: ">", with: "&gt;")
-     .replacingOccurrences(of: "\"", with: "&quot;")
+    var out = String.UnicodeScalarView()
+    for c in s.unicodeScalars {
+        switch c {
+        case "&": out.append(contentsOf: "&amp;".unicodeScalars)
+        case "<": out.append(contentsOf: "&lt;".unicodeScalars)
+        case ">": out.append(contentsOf: "&gt;".unicodeScalars)
+        case "\"": out.append(contentsOf: "&quot;".unicodeScalars)
+        // A character no file can hold is left out: with it the saved
+        // drawing would not open again.
+        default: if isXmlChar(c.value) { out.append(c) }
+        }
+    }
+    return String(out)
 }
 
 private func hasFillOpacity(_ fill: Fill?) -> Bool {
@@ -5424,6 +5433,15 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     return outcome
 }
 
+/// Parse an SVG string and return a `Document`, or `nil` if the XML is
+/// ill-formed. Mirrors Rust `try_svg_to_document` and Python `try_svg_to_document`.
+public func trySvgToDocument(_ svg: String) -> Document? {
+    guard let root = svgRootElement(svg) else {
+        return nil
+    }
+    return parseSvgRootElement(root)
+}
+
 public func svgToDocument(_ svg: String) -> Document {
     guard let root = svgRootElement(svg) else {
         print("Warning: Failed to parse SVG XML")
@@ -5432,6 +5450,10 @@ public func svgToDocument(_ svg: String) -> Document {
         // seed a default on actual file open.
         return Document(layers: [Layer(name: "Layer", children: [])], artboards: [])
     }
+    return parseSvgRootElement(root)
+}
+
+private func parseSvgRootElement(_ root: XMLElement) -> Document {
 
     let useCssCtx = applyCssOnly(root, recordUseVars: true)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
@@ -12257,7 +12279,32 @@ private func rootSheet(_ root: XMLElement) -> Artboard? {
 /// codec stays a faithful read: the shared cross-language corpus pins that
 /// reading a file invents no page. Mirrors Rust `open_svg_document`.
 func documentForOpen(_ svgText: String) -> Document {
-    var doc = svgToDocument(svgText)
+    withPagesForOpen(svgToDocument(svgText), svgText)
+}
+
+/// `documentForOpen` for a caller that must REFUSE a file it cannot read: `nil`
+/// for text that is not well-formed XML. Mirrors Rust `try_open_svg_document`.
+func tryDocumentForOpen(_ svgText: String) -> Document? {
+    trySvgToDocument(svgText).map { withPagesForOpen($0, svgText) }
+}
+
+/// What File > Open does with a file's text.
+enum OpenedSvg {
+    case document(Document)
+    /// The parameters of `workspace/dialogs/open_refused_notice.yaml`.
+    case refused([String: Any])
+}
+
+/// The document, with its pages, or, for text that is not well-formed XML, what
+/// the person is told. A refused file opens NO canvas: an empty one under the
+/// file's own name looks like the drawing, and File > Save would put an empty
+/// drawing in its place. Mirrors Rust `open_svg_or_refuse`.
+func openSvgOrRefuse(_ svgText: String, filename: String) -> OpenedSvg {
+    tryDocumentForOpen(svgText).map(OpenedSvg.document) ?? .refused(["filename": filename])
+}
+
+private func withPagesForOpen(_ read: Document, _ svgText: String) -> Document {
+    var doc = read
     if doc.artboards.isEmpty,
        let root = svgRootElement(svgText),
        let sheet = SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root), operation: { rootSheet(root) }) {

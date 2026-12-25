@@ -250,10 +250,17 @@ def _svg_text_folds(s: str) -> bool:
     return s.startswith(" ") or s.endswith(" ") or "  " in s or "\t" in s
 
 
+# Every character XML 1.0 has no way to say (section 2.2), not even by its number.
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
 def _escape_xml(s: str) -> str:
     """Escape XML special characters including double quotes, matching Rust
-    ``escape_xml``. Used for every string emitted into XML by this serializer."""
-    return _sax_escape(s, _QUOTE)
+    ``escape_xml``. Used for every string emitted into XML by this serializer.
+    A character no file can hold is left out: with it the saved drawing would
+    not open again. The readers leave one out too, for the drawings saved so
+    until 2026-12-24."""
+    return _sax_escape(_NOT_XML.sub("", s), _QUOTE)
 
 
 def _stroke_profile_attrs(width_points, stroke_brush: str | None,
@@ -6301,8 +6308,12 @@ def _parse_css_transform_origin(
     tokens = _split_top_level_ws(s)
     if not tokens or len(tokens) > 3:
         return None
-    if len(tokens) == 1 and tokens[0].isascii() and tokens[0].lower() in ("initial", "unset", "revert"):
-        return (ref_x, ref_y)
+    if len(tokens) == 1 and tokens[0].isascii():
+        low0 = tokens[0].lower()
+        if low0 in ("initial", "unset"):
+            return (ref_x + 0.5 * ref_w, ref_y + 0.5 * ref_h)
+        if low0 == "revert":
+            return (ref_x, ref_y)
 
     def kind_of(tok: str) -> str:
         low = tok.lower() if tok.isascii() else ""
@@ -6981,35 +6992,139 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
             frames[-1][2] = _union_bbox(so_far, box)
 
 
-def _node_needs_bbox_transform(node: ET.Element) -> bool:
-    raw_box = node.attrib.get(_CSS_TRANSFORM_BOX_ATTR)
+_DEFAULT_PARENT_TF = (None, ("initial",), "view-box", None, None, None)
+
+
+def _resolve_css_transform_box_val(raw_box: str | None, parent_tbox: str) -> str:
     if raw_box is None:
-        return False
-    tb = _parse_css_transform_box(raw_box)
+        return "view-box"
+    s = _trim_svg_ws(raw_box)
+    if s.isascii() and s.lower() == "inherit":
+        return parent_tbox
+    return _parse_css_transform_box(s) or "view-box"
+
+
+def _resolve_css_origin_token(
+    raw: str, font: float, allow_unitless: bool, parent_origin, is_root: bool
+):
+    s = _trim_svg_ws(raw)
+    if not s:
+        return None
+    if s.isascii():
+        low = s.lower()
+        if low in ("initial", "unset"):
+            return ("initial",)
+        if low == "revert":
+            return ("initial",) if is_root else ("zero",)
+        if low == "inherit":
+            return parent_origin
+    if _parse_css_transform_origin(s, 0.0, 0.0, 100.0, 100.0, 16.0, allow_unitless, 16.0, 100.0, 100.0) is not None:
+        return ("css", s, font, allow_unitless)
+    return None
+
+
+def _resolve_node_origin(
+    css_origin: str | None, attr_origin: str | None, font: float, parent_origin, is_root: bool
+):
+    default_origin = ("initial",) if is_root else ("zero",)
+    if css_origin is not None:
+        got = _resolve_css_origin_token(css_origin, font, False, parent_origin, is_root)
+        if got is not None:
+            return got
+    if attr_origin is not None:
+        got = _resolve_css_origin_token(attr_origin, font, True, parent_origin, is_root)
+        if got is not None:
+            return got
+    return default_origin
+
+
+def _resolve_css_translate_val(css_tr: str | None, font: float, parent_tr):
+    if css_tr is None:
+        return None
+    s = _trim_svg_ws(css_tr)
+    if s.isascii():
+        low = s.lower()
+        if low == "inherit":
+            return parent_tr
+        if low in ("none", "initial", "unset", "revert"):
+            return None
+    return (s, font) if _is_valid_css_translate(s) else None
+
+
+def _resolve_css_rotate_val(css_rot: str | None, parent_rot):
+    if css_rot is None:
+        return None
+    s = _trim_svg_ws(css_rot)
+    if s.isascii():
+        low = s.lower()
+        if low == "inherit":
+            return parent_rot
+        if low in ("none", "initial", "unset", "revert"):
+            return None
+    return s if _is_valid_css_rotate(s) else None
+
+
+def _resolve_css_scale_val(css_sc: str | None, parent_sc):
+    if css_sc is None:
+        return None
+    s = _trim_svg_ws(css_sc)
+    if s.isascii():
+        low = s.lower()
+        if low == "inherit":
+            return parent_sc
+        if low in ("none", "initial", "unset", "revert"):
+            return None
+    return s if _is_valid_css_scale(s) else None
+
+
+def _node_needs_bbox_transform(node: ET.Element, parent_tf=None) -> bool:
+    pt = parent_tf if parent_tf is not None else _DEFAULT_PARENT_TF
+    tb = _resolve_css_transform_box_val(node.attrib.get(_CSS_TRANSFORM_BOX_ATTR), pt[2])
     return tb in ("fill-box", "stroke-box")
 
 
 def _node_inherited_transform_value(
-    node: ET.Element, font: float, parent_tf
+    node: ET.Element, font: float, parent_tf, is_root: bool = False
 ):
-    """Return this node's un-origined transform value for children that say
-    `transform: inherit`: `None`, `("matrix", Transform)`, or `("css", val, font)`."""
+    """Return this node's computed transform properties handed down to children
+    that declare `inherit`: `(transform, origin, tbox, translate, rotate, scale)`."""
+    pt = parent_tf if parent_tf is not None else _DEFAULT_PARENT_TF
+    p_tf, p_origin, p_box, p_tr, p_rot, p_sc = pt
     css_tf = node.attrib.get(_CSS_TRANSFORM_ATTR)
+    next_tf = None
     if css_tf is not None:
         s = _trim_svg_ws(css_tf)
         low = s.lower() if s.isascii() else ""
         if low == "inherit":
-            return parent_tf
-        if low in ("none", "initial", "unset", "revert"):
-            return None
-        if _is_valid_css_transform(css_tf):
-            return ("css", css_tf, font)
-    raw_attr = node.attrib.get("transform")
-    if raw_attr is not None:
-        m = _parse_transform_str(raw_attr, scale_lengths=False)
-        if m is not None:
-            return ("matrix", m)
-    return None
+            next_tf = p_tf
+        elif low in ("none", "initial", "unset", "revert"):
+            next_tf = None
+        elif _is_valid_css_transform(css_tf):
+            next_tf = ("css", css_tf, font)
+        else:
+            raw_attr = node.attrib.get("transform")
+            if raw_attr is not None:
+                m = _parse_transform_str(raw_attr, scale_lengths=False)
+                if m is not None:
+                    next_tf = ("matrix", m)
+    else:
+        raw_attr = node.attrib.get("transform")
+        if raw_attr is not None:
+            m = _parse_transform_str(raw_attr, scale_lengths=False)
+            if m is not None:
+                next_tf = ("matrix", m)
+    next_origin = _resolve_node_origin(
+        node.attrib.get(_CSS_TRANSFORM_ORIGIN_ATTR),
+        node.attrib.get("transform-origin"),
+        font,
+        p_origin,
+        is_root,
+    )
+    next_box = _resolve_css_transform_box_val(node.attrib.get(_CSS_TRANSFORM_BOX_ATTR), p_box)
+    next_tr = _resolve_css_translate_val(node.attrib.get(_CSS_TRANSLATE_ATTR), font, p_tr)
+    next_rot = _resolve_css_rotate_val(node.attrib.get(_CSS_ROTATE_ATTR), p_rot)
+    next_sc = _resolve_css_scale_val(node.attrib.get(_CSS_SCALE_ATTR), p_sc)
+    return (next_tf, next_origin, next_box, next_tr, next_rot, next_sc)
 
 
 def _settle_transform(
@@ -7027,6 +7142,8 @@ def _settle_transform(
     and `transform-box` into a plain SVG `transform` attribute."""
     if not any(k in node.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS):
         return
+    pt = parent_tf if parent_tf is not None else _DEFAULT_PARENT_TF
+    p_tf, p_origin, p_box, p_tr, p_rot, p_sc = pt
     css_tf = node.attrib.pop(_CSS_TRANSFORM_ATTR, None)
     css_origin = node.attrib.pop(_CSS_TRANSFORM_ORIGIN_ATTR, None)
     css_box = node.attrib.pop(_CSS_TRANSFORM_BOX_ATTR, None)
@@ -7035,7 +7152,7 @@ def _settle_transform(
     css_sc = node.attrib.pop(_CSS_SCALE_ATTR, None)
     attr_origin = node.attrib.pop("transform-origin", None)
 
-    tbox = _parse_css_transform_box(css_box) if css_box is not None else "view-box"
+    tbox = _resolve_css_transform_box_val(css_box, p_box)
     if tbox == "fill-box":
         rx, ry, rw, rh = _node_ref_bbox(node, False, unit) or (0.0, 0.0, 0.0, 0.0)
     elif tbox == "stroke-box":
@@ -7046,12 +7163,12 @@ def _settle_transform(
     tf: Transform | None
     if css_tf is not None:
         if _trim_svg_ws(css_tf).lower() == "inherit":
-            if parent_tf is None:
+            if p_tf is None:
                 tf = None
-            elif parent_tf[0] == "matrix":
-                tf = parent_tf[1]
+            elif p_tf[0] == "matrix":
+                tf = p_tf[1]
             else:
-                ok, parsed = _parse_css_transform_list(parent_tf[1], rw, rh, parent_tf[2], root_font, root_vw, root_vh)
+                ok, parsed = _parse_css_transform_list(p_tf[1], rw, rh, p_tf[2], root_font, root_vw, root_vh)
                 tf = parsed if ok else None
         else:
             ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font, root_font, root_vw, root_vh)
@@ -7066,16 +7183,19 @@ def _settle_transform(
 
     # CSS Transforms 2 §4: compose translate * rotate * scale * transform in 4x4.
     acc: list[float] | None = None
-    if css_tr is not None:
-        ok, m = _parse_css_translate_prop(css_tr, rw, rh, font, root_font, root_vw, root_vh)
+    eff_tr = _resolve_css_translate_val(css_tr, font, p_tr)
+    if eff_tr is not None:
+        ok, m = _parse_css_translate_prop(eff_tr[0], rw, rh, eff_tr[1], root_font, root_vw, root_vh)
         if ok and m is not None:
             acc = m if acc is None else _m4_mul(acc, m)
-    if css_rot is not None:
-        ok, m = _parse_css_rotate_prop(css_rot)
+    eff_rot = _resolve_css_rotate_val(css_rot, p_rot)
+    if eff_rot is not None:
+        ok, m = _parse_css_rotate_prop(eff_rot)
         if ok and m is not None:
             acc = m if acc is None else _m4_mul(acc, m)
-    if css_sc is not None:
-        ok, m = _parse_css_scale_prop(css_sc)
+    eff_sc = _resolve_css_scale_val(css_sc, p_sc)
+    if eff_sc is not None:
+        ok, m = _parse_css_scale_prop(eff_sc)
         if ok and m is not None:
             acc = m if acc is None else _m4_mul(acc, m)
     if tf is not None:
@@ -7091,10 +7211,13 @@ def _settle_transform(
         node.attrib.pop("transform", None)
         return
 
-    if css_origin is not None:
-        origin = _parse_css_transform_origin(css_origin, rx, ry, rw, rh, font, False, root_font, root_vw, root_vh) or (rx, ry)
-    elif attr_origin is not None:
-        origin = _parse_css_transform_origin(attr_origin, rx, ry, rw, rh, font, True, root_font, root_vw, root_vh) or (rx, ry)
+    eff_origin = _resolve_node_origin(css_origin, attr_origin, font, p_origin, False)
+    if eff_origin[0] == "initial":
+        origin = (rx + 0.5 * rw, ry + 0.5 * rh)
+    elif eff_origin[0] == "css":
+        origin = _parse_css_transform_origin(
+            eff_origin[1], rx, ry, rw, rh, eff_origin[2], eff_origin[3], root_font, root_vw, root_vh
+        ) or (rx, ry)
     else:
         origin = (rx, ry)
 
@@ -12651,9 +12774,10 @@ def _settle_stand(node: ET.Element, here: "_SettleAbove", is_root: bool, sized: 
     node = ET.Element(node.tag, dict(node.attrib))
     _settle_open_font(node)
     _settle_take_named(node, here)
+    next_parent_tf = _node_inherited_transform_value(node, here.font, here.parent_tf, is_root=is_root)
     if is_root:
+        here.parent_tf = next_parent_tf
         return
-    next_parent_tf = _node_inherited_transform_value(node, here.font, here.parent_tf)
     local = _strip_ns(node.tag)
     if not sized:
         here.wide = here.tall = math.nan
@@ -13035,10 +13159,16 @@ def _soft_symbol_crosses_viewport(node: ET.Element, wide: float, tall: float) ->
     return not _element_fits_in_rect(elem, 0.0, 0.0, _pt(wide), _pt(tall))
 
 
+def _inherits_transform_prop(node: ET.Element) -> bool:
+    return any(
+        _trim_svg_ws(node.attrib.get(k) or "").lower() == "inherit"
+        for k in _CSS_TRANSFORM_PENDING_ATTRS
+    )
+
+
 def _a_child_inherits_transform(node: ET.Element) -> bool:
-    """Whether a child of `node` declares `transform: inherit`: it takes the node's own,
-    and one further down takes its parent's, which a fold leaves alone."""
-    return any(_trim_svg_ws(c.attrib.get(_CSS_TRANSFORM_ATTR) or "").lower() == "inherit" for c in node)
+    """Whether a child of `node` declares `inherit` on any CSS transform property."""
+    return any(_inherits_transform_prop(c) for c in node)
 
 
 def _takes_from_above(prop: str, raw: str) -> bool:
@@ -13261,8 +13391,7 @@ def _open_uses(root: ET.Element) -> bool:
     def all_painted(start_node: ET.Element, init_above: int, depth: int) -> tuple[int, int, int] | None:
         """Of a drawing that says all its own paint: how deep its uses go, how deep its
         groups, and what it takes from where it stands all the same. None of another."""
-        raw_tf = start_node.attrib.get(_CSS_TRANSFORM_ATTR)
-        if raw_tf is not None and _trim_svg_ws(raw_tf).lower() == "inherit":
+        if _inherits_transform_prop(start_node):
             return None
         st: list[tuple[ET.Element, int, int]] = [(start_node, init_above, 0)]
         max_hops = 0
@@ -13297,7 +13426,12 @@ def _open_uses(root: ET.Element) -> bool:
                     said |= 1 << bit_idx
             tag = _strip_ns(nd.tag)
             lengths = [nd.attrib[p] for p in _SETTLE_LENGTHS if p in nd.attrib]
-            if any("%" in v for v in lengths) or (tag == "svg" and not ("width" in nd.attrib and "height" in nd.attrib)):
+            origin_takes_box = any(
+                _trim_svg_ws(nd.attrib[p]).lower() in ("initial", "unset")
+                for p in (_CSS_TRANSFORM_ORIGIN_ATTR, "transform-origin")
+                if p in nd.attrib
+            )
+            if origin_takes_box or any("%" in v for v in lengths) or (tag == "svg" and not ("width" in nd.attrib and "height" in nd.attrib)):
                 takes |= _TAKES_BOX
             if not said & 0b1000 and any(_settle_goes_by_letters(v) for v in lengths):
                 takes |= _TAKES_SIZE
@@ -14162,8 +14296,8 @@ def _settle_gather_runs(
         return items
 
     text_font = here.font if text_font_override is None else text_font_override
-    # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty]
-    stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None]]
+    # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty, the place before it]
+    stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None, None]]
     while stack:
         top = stack[-1]
         items = top[2]
@@ -14182,12 +14316,15 @@ def _settle_gather_runs(
                     nxt.dy = 0.0
                 else:
                     at = _SettlePlace()
+                    # A blank at a new place of its own is no part of the line before it (row 824).
+                    if not ours and (nxt.x is not None or nxt.y is not None):
+                        text = ""
                 outer = top[0]
                 out.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},
                     named=dict(top_here.named),
                     text=text,
-                    bare=(outer is None),
+                    bare=(outer is None or text == ""),
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,
@@ -14212,6 +14349,7 @@ def _settle_gather_runs(
                     link = ctag == "a"
                     top_here = top[1]
                     inner = top_here.clone()
+                    before = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
                     _settle_open_font(child)
                     _settle_take_named(child, inner)
                     if not ours:
@@ -14254,13 +14392,16 @@ def _settle_gather_runs(
                     emit_empty = parent_outer_none and not link
                     stack.append([
                         next_outer, inner, _stream(child), 0, False,
-                        len(out), emit_empty, says if emit_empty else None,
+                        len(out), emit_empty, says if emit_empty else None, before,
                     ])
                 else:
                     if top[4]:  # is_root
                         kept_non_text.append(child)
         else:
             done = stack.pop()
+            # A span with no letter names no place for the next one.
+            if done[8] is not None and len(out) == done[5]:
+                nxt.x, nxt.y, nxt.dx, nxt.dy = done[8].x, done[8].y, done[8].dx, done[8].dy
             if done[6] and len(out) == done[5]:
                 done_here: _SettleAbove = done[1]
                 out.append(_SettleRun(
@@ -14312,11 +14453,22 @@ def _settle_fold_spaces(runs: list[_SettleRun], placed: bool) -> None:
     _settle_fold_spaces_groups([runs], placed)
 
 
+def _line_keeps_trailing_space(runs: list[_SettleRun], fallback: dict[str, str]) -> bool:
+    """Whether a line followed by another line keeps its trailing space:
+    true for LTR text anchored at `middle` or `end` (row 824)."""
+    src = next((r.named for r in runs if r.text != ""), fallback)
+    if src.get("direction") == "rtl":
+        return False
+    return (src.get("text-anchor") or "") in ("middle", "end")
+
+
 def _settle_lines_of(
     runs: list[_SettleRun],
     x: float,
     y: float,
+    fallback_named: dict[str, str],
     keep_last_space: bool = False,
+    drop_first_anchor: bool = False,
 ) -> list[_SettleLine]:
     """Mirror Rust `foreign::lines_of`."""
     lines: list[_SettleLine] = []
@@ -14333,7 +14485,14 @@ def _settle_lines_of(
         else:
             lx = (r.at.x if r.at.x is not None else x) + r.at.dx
             lines.append(_SettleLine(lx, now, [r]))
-    for line in (lines[:-1] if keep_last_space else lines):
+    last_idx = len(lines) - 1
+    for i, line in enumerate(lines):
+        if i < last_idx:
+            keep = not (drop_first_anchor and i == 0) and _line_keeps_trailing_space(line.runs, fallback_named)
+        else:
+            keep = keep_last_space
+        if keep:
+            continue
         while line.runs and not line.runs[-1].keep_spaces:
             last = line.runs[-1]
             last.text = last.text.rstrip(" ")
@@ -14859,6 +15018,9 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     nxt.dy = 0.0
                 else:
                     at = _SettlePlace()
+                    # A blank at a new place of its own is no part of the line before it (row 824).
+                    if nxt.x is not None or nxt.y is not None:
+                        txt = ""
                 outer = top[0]
                 cur_runs.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},
@@ -15022,7 +15184,11 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                                 r.at.dy = 0.0
                             elif r.at.x is not None and r.at.y is None:
                                 r.at.y = prev_y
-                    lines = _settle_lines_of(seg_runs, cur_x, cur_y, keep_last_space=keep_last_space)
+                    lines = _settle_lines_of(
+                        seg_runs, cur_x, cur_y, here.named,
+                        keep_last_space=keep_last_space,
+                        drop_first_anchor=(after_tp and not first_had_x),
+                    )
                     seg_here = here.clone()
                     pitch = _settle_join_lines(lines, seg_here.font, seg_here.named)
                     if pitch is not None:
@@ -15065,7 +15231,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         if ours:
             _settle_write_text(node, None, here, runs, True, kept_non_text, tspan_tag)
             return
-    lines = _settle_lines_of(runs, x, y)
+    lines = _settle_lines_of(runs, x, y, here.named)
     pitch = _settle_join_lines(lines, here.font, here.named)
     if pitch is not None:
         here.named["line-height"] = _settle_points(pitch, here)
@@ -15131,7 +15297,7 @@ def _settle_node(
             _settle_take_named(node, here)
 
             local = _strip_ns(node.tag)
-            next_parent_tf = None if is_node_root else _node_inherited_transform_value(node, here.font, here.parent_tf)
+            next_parent_tf = _node_inherited_transform_value(node, here.font, here.parent_tf, is_root=is_node_root)
             opened = node.attrib.pop(_USE_OPENED_ATTR, None)
             if (
                 opened == ""
@@ -15147,7 +15313,7 @@ def _settle_node(
                     )
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
-            if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
+            if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node, here.parent_tf):
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
             if local == "use" or opened == "":
                 _move_to_place(node, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
@@ -15235,7 +15401,7 @@ def _settle_node(
         if "data-jas-live" in node.attrib:
             here.named.clear()
 
-        if not is_node_root and _node_needs_bbox_transform(node):
+        if not is_node_root and _node_needs_bbox_transform(node, here.parent_tf):
             stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)))
 
         here.parent_tf = next_parent_tf
@@ -15945,6 +16111,27 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     return outcome
 
 
+def try_svg_to_document(svg: str) -> Document | None:
+    """Parse an SVG string and return a Document, or ``None`` if the XML is ill-formed.
+
+    Mirrors Rust ``try_svg_to_document`` and Swift ``trySvgToDocument``.
+    """
+    try:
+        root = ET.fromstring(_NOT_XML.sub("", svg))
+    except ET.ParseError:
+        return None
+    return _svg_root_to_document(root, svg)
+
+
+def open_svg_or_refuse(svg: str, filename: str) -> tuple[Document | None, dict | None]:
+    """What File > Open does with a file's text: ``(document, None)``, or, for
+    text that is not well-formed XML, ``(None, params)`` for
+    ``workspace/dialogs/open_refused_notice.yaml``, and no canvas is opened.
+    Mirrors Rust and Swift."""
+    doc = try_svg_to_document(svg)
+    return (doc, None) if doc is not None else (None, {"filename": filename})
+
+
 def svg_to_document(svg: str) -> Document:
     """Parse an SVG string and return a Document.
 
@@ -15952,10 +16139,14 @@ def svg_to_document(svg: str) -> Document:
     """
     import logging
     try:
-        root = ET.fromstring(svg)
+        root = ET.fromstring(_NOT_XML.sub("", svg))
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(name="Layer", children=()),))
+    return _svg_root_to_document(root, svg)
+
+
+def _svg_root_to_document(root: ET.Element, svg: str) -> Document:
     use_css_ctx = _apply_css_only(root, record_use_vars=True)
     _set_aside_undrawn(root)
     _defer_flatten = bool(use_css_ctx and use_css_ctx.get("has_ctx_rules"))

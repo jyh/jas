@@ -1,0 +1,42 @@
+open_refused_notice:
+  summary: "The File Was Not Opened"
+  description: >
+    Notice shown on File > Open when the chosen file is not well-formed XML:
+    a drawing that was cut short while it was copied, one that was damaged
+    or badly edited by hand, or something that is no SVG file at all
+    (row 825).
+
+    A refused file opens no canvas. An empty canvas under the file's own
+    name would look like the drawing, and saving it where File > Save
+    writes to the file would put an empty drawing in its place. The
+    documents that were open stay as they are, and the file is not
+    written to.
+
+    All visible words live here; the app passes only the file's name.
+    Not shown on Revert: there a saved version that does not open changes
+    nothing.
+  modal: true
+  width: 420
+  params:
+    filename: { type: string, default: "" }
+  state:
+    filename: { type: string, default: "" }
+  init:
+    filename: "param.filename"
+  content:
+    type: container
+    layout: column
+    style: { gap: 12, padding: 16 }
+    children:
+      - id: open_refused_notice_file
+        type: text
+        content: "{{dialog.filename}} is not a complete SVG drawing. It may be damaged or cut short."
+      - id: open_refused_notice_unchanged
+        type: text
+        content: "The file itself was not changed."
+      - type: container
+        layout: row
+        style: { gap: 8, alignment: center }
+        children:
+          - { type: spacer, style: { flex: 1 } }
+          - { id: open_refused_notice_ok_btn, type: button, label: "OK", variant: primary, action: dismiss_dialog }

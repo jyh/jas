@@ -651,7 +651,8 @@ pub fn close_dialog_in(store: &mut StateStore, model: Option<&mut Model>) {
 /// the bytes the document was last opened from or saved as), the document
 /// becomes what OPENING those bytes gives (the root's sheet, the artboard
 /// invariant, nothing selected), as ONE undoable step, and reads clean.
-/// Otherwise nothing changes. Returns whether it ran.
+/// Otherwise nothing changes, nor when that version is not well-formed XML
+/// (reverting to an empty drawing would lose this one). Returns whether it ran.
 ///
 /// THE ORDER, the same in every port: a transaction still open when it runs
 /// holds an earlier edit, which is committed first as its own step (joined,
@@ -667,8 +668,8 @@ pub fn revert_document(model: &mut Model, saved_svg: Option<&str>) -> bool {
     if !model.is_modified() {
         return false;
     }
-    let Some(svg) = saved_svg else { return false };
-    model.edit_document(crate::geometry::svg::open_svg_document(svg));
+    let Some(saved) = saved_svg.and_then(crate::geometry::svg::try_open_svg_document) else { return false };
+    model.edit_document(saved);
     model.mark_saved();
     true
 }
@@ -984,32 +985,6 @@ fn run_one<'h>(
             store.set_panel(panel_id, key, value);
         } else if let Some(active) = store.active_panel_id().map(|s| s.to_string()) {
             store.set_panel(&active, key, value);
-        }
-        return;
-    }
-
-    // swap_panel_state: [a, b] (the ACTIVE panel) or { panel, keys: [a, b] }
-    // (the named panel). Exchanges the two keys' values in that panel's
-    // store state; anything but exactly two key names is a no-op. Mirrors the
-    // reference's arm. The web renderer still answers the array form on the
-    // Stroke panel's typed slot before this runner sees it; this arm is what
-    // the engine, and anything else running on the store, reaches.
-    if let Some(raw) = effect.get("swap_panel_state") {
-        let (keys, panel) = match raw {
-            serde_json::Value::Object(o) => (o.get("keys"), o.get("panel").and_then(|v| v.as_str())),
-            other => (Some(other), None),
-        };
-        let panel = panel.map(str::to_string).or_else(|| store.active_panel_id().map(str::to_string));
-        let names: Option<Vec<&str>> = keys.and_then(|k| k.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_str()).collect());
-        if let (Some(panel), Some(names)) = (panel, names) {
-            let arity = keys.and_then(|k| k.as_array()).map_or(0, |a| a.len());
-            if names.len() == 2 && arity == 2 {
-                let va = store.get_panel(&panel, names[0]).clone();
-                let vb = store.get_panel(&panel, names[1]).clone();
-                store.set_panel(&panel, names[0], vb);
-                store.set_panel(&panel, names[1], va);
-            }
         }
         return;
     }
@@ -16190,57 +16165,6 @@ mod tests {
         assert_eq!(store.get("missing"), &serde_json::Value::Null);
     }
 
-    /// swap_panel_state, both forms, as the reference's
-    /// `test_swap_panel_state.py` pins them. Until this arm only the web
-    /// renderer handled the array form (on the Stroke panel's typed slot), and
-    /// the engine refused the key by name.
-    #[test]
-    fn swap_panel_state_swaps_two_keys_of_the_active_or_named_panel() {
-        fn stroke_store() -> StateStore {
-            let mut store = StateStore::new();
-            let mut d = std::collections::HashMap::new();
-            d.insert("start_arrowhead".to_string(), serde_json::json!("simple_arrow"));
-            d.insert("end_arrowhead".to_string(), serde_json::json!("none"));
-            d.insert("start_arrowhead_scale".to_string(), serde_json::json!(100.0));
-            d.insert("end_arrowhead_scale".to_string(), serde_json::json!(150.0));
-            store.init_panel("stroke", d);
-            store.set_active_panel(Some("stroke"));
-            store
-        }
-        fn panel(store: &StateStore) -> Vec<serde_json::Value> {
-            ["start_arrowhead", "end_arrowhead", "start_arrowhead_scale", "end_arrowhead_scale"]
-                .iter().map(|k| store.get_panel("stroke", k).clone()).collect()
-        }
-        let run = |effects: Vec<serde_json::Value>, store: &mut StateStore| {
-            let r = run_effects(&effects, &serde_json::json!({}), store, None, None, None, None);
-            assert_eq!(r.unhandled, vec![]);
-        };
-        let untouched = serde_json::json!(["simple_arrow", "none", 100.0, 150.0]);
-
-        let mut s = stroke_store();
-        run(vec![serde_json::json!({"swap_panel_state": ["start_arrowhead", "end_arrowhead"]})], &mut s);
-        assert_eq!(serde_json::json!(panel(&s)), serde_json::json!(["none", "simple_arrow", 100.0, 150.0]));
-
-        let mut s = stroke_store();
-        s.set_active_panel(None);
-        run(vec![serde_json::json!({"swap_panel_state": {"panel": "stroke",
-            "keys": ["start_arrowhead_scale", "end_arrowhead_scale"]}})], &mut s);
-        assert_eq!(serde_json::json!(panel(&s)), serde_json::json!(["simple_arrow", "none", 150.0, 100.0]));
-
-        for keys in [serde_json::json!(["start_arrowhead"]),
-                     serde_json::json!(["start_arrowhead", "end_arrowhead", "x"]),
-                     serde_json::json!([]), serde_json::json!("start_arrowhead")] {
-            // One store PER FORM: on one store a wrongly accepted list swaps
-            // twice and restores itself (a mutant accepting 3 names survived).
-            for eff in [serde_json::json!({"swap_panel_state": keys.clone()}),
-                        serde_json::json!({"swap_panel_state": {"panel": "stroke", "keys": keys.clone()}})] {
-                let mut s = stroke_store();
-                run(vec![eff.clone()], &mut s);
-                assert_eq!(serde_json::json!(panel(&s)), untouched, "{eff}");
-            }
-        }
-    }
-
     #[test]
     fn real_stub_actions_report_as_not_done() {
         // A log-only body: the purest successful no-op. (`new_symbol` was the
@@ -16591,6 +16515,9 @@ mod revert_document_tests {
         let edited = document_to_test_json(m.document());
         assert!(m.is_modified(), "CONTROL: modified");
         assert!(!revert_document(&mut m, None), "no saved version");
+        assert_eq!(document_to_test_json(m.document()), edited);
+        // A saved version damaged since: an empty drawing in place of this one would lose it.
+        assert!(!revert_document(&mut m, Some(&svg[..svg.len() / 2])), "a saved version that does not open");
         assert_eq!(document_to_test_json(m.document()), edited);
         assert!(m.is_modified());
     }

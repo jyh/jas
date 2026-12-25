@@ -54,12 +54,55 @@ let svgGapMark = "\u{FFFB}"
 /// memory. The parser is never shown a DOCTYPE, because it reads the files an
 /// external entity names. Mirrors Rust `parse_xml`.
 func svgForParser(_ svg: String) -> String? {
+    // A character no XML file can hold is left out: this app saved such files
+    // itself until 2026-12-24, and the drawing around it is whole.
+    let svg = svg.unicodeScalars.allSatisfy { isXmlChar($0.value) } ? svg
+        : String(String.UnicodeScalarView(svg.unicodeScalars.filter { isXmlChar($0.value) }))
     // Every line end is one line feed (XML 1.0 §2.11).
-    let svg = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    let one = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     var entities: [(String, String)] = []
-    guard let rest = afterProlog(svg, &entities),
-          let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities) else { return nil }
+    guard let rest = afterProlog(one, &entities),
+          let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities),
+          !holdsAStrayAmpersand(body) else { return nil }
     return markTextGaps(body)
+}
+
+/// Whether an `&` of the file begins no reference XML has (`xmlns="a&b"`,
+/// `xml:space="&#0;"`). Such a file is malformed, and Foundation's parser does
+/// not always refuse it: in some attributes it STOPS THE APP (a segmentation
+/// fault, macOS 27.3, measured 2026-12-24). A comment, an instruction and a
+/// CDATA section may say what they like.
+private func holdsAStrayAmpersand(_ body: String) -> Bool {
+    func found(_ text: String) -> Bool {
+        // By bytes: a `&` and an accent after it are one letter to a String.
+        text.utf8.split(separator: 0x26, omittingEmptySubsequences: false).dropFirst().contains { !beginsAReference($0) }
+    }
+    guard found(body) else { return false }
+    return found(body.replacingOccurrences(of: #"(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>"#, with: "",
+                                           options: .regularExpression))
+}
+
+/// Whether what follows an `&` is one of XML's five names, or a character XML
+/// has by its number, and its `;`.
+private func beginsAReference(_ after: Substring.UTF8View) -> Bool {
+    guard let end = after.firstIndex(of: 0x3B) else { return false }
+    let name = after[..<end]
+    if ["amp", "lt", "gt", "quot", "apos"].contains(where: { name.elementsEqual($0.utf8) }) { return true }
+    guard name.first == 0x23 else { return false }
+    let hex = name.dropFirst().first == 0x78
+    var code: UInt32 = 0
+    let digits = name.dropFirst(hex ? 2 : 1)
+    for d in digits {
+        guard let v = Character(Unicode.Scalar(d)).hexDigitValue, hex || v < 10, code <= 0x10FFFF else { return false }
+        code = code * (hex ? 16 : 10) + UInt32(v)
+    }
+    return !digits.isEmpty && isXmlChar(code)
+}
+
+/// XML 1.0 §2.2 `Char`: every character a file can hold.
+func isXmlChar(_ c: UInt32) -> Bool {
+    c == 0x9 || c == 0xA || c == 0xD || (0x20...0xD7FF).contains(c) || (0xE000...0xFFFD).contains(c)
+        || (0x10000...0x10FFFF).contains(c)
 }
 
 /// Whether the first element of `text` is an `<svg>`, whatever a program puts
@@ -71,21 +114,80 @@ func beginsAnSvg(_ text: String) -> Bool {
     return tag.split(separator: ":").last == "svg"
 }
 
+/// XML 1.0 §2.3 whitespace (`#x20 | #x9 | #xD | #xA`).
+private func isXmlWsScalar(_ s: Unicode.Scalar) -> Bool {
+    s.value == 0x20 || s.value == 0x09 || s.value == 0x0A || s.value == 0x0D
+}
+
+private func isXmlWsChar(_ c: Character) -> Bool {
+    c.unicodeScalars.count == 1 && isXmlWsScalar(c.unicodeScalars.first!)
+}
+
+/// Whether `s` is a valid non-empty XML 1.0 `Name` (by Unicode scalar values).
+private func isValidXmlName(_ s: Substring) -> Bool {
+    var it = s.unicodeScalars.makeIterator()
+    guard let first = it.next() else { return false }
+    func isStart(_ u: UInt32) -> Bool {
+        u == 0x3A || u == 0x5F
+            || (0x41...0x5A).contains(u) || (0x61...0x7A).contains(u)
+            || (0xC0...0xD6).contains(u) || (0xD8...0xF6).contains(u)
+            || (0xF8...0x2FF).contains(u) || (0x370...0x37D).contains(u)
+            || (0x37F...0x1FFF).contains(u) || (0x200C...0x200D).contains(u)
+            || (0x2070...0x218F).contains(u) || (0x2C00...0x2FEF).contains(u)
+            || (0x3001...0xD7FF).contains(u) || (0xF900...0xFDCF).contains(u)
+            || (0xFDF0...0xFFFD).contains(u) || (0x10000...0xEFFFF).contains(u)
+    }
+    func isChar(_ u: UInt32) -> Bool {
+        isStart(u) || u == 0x2D || u == 0x2E || (0x30...0x39).contains(u)
+            || u == 0xB7 || (0x0300...0x036F).contains(u) || (0x203F...0x2040).contains(u)
+    }
+    if !isStart(first.value) { return false }
+    while let sc = it.next() {
+        if !isChar(sc.value) { return false }
+    }
+    return true
+}
+
 /// What follows the comments, instructions and DOCTYPE before a root.
 private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) -> Substring? {
     var rest = Substring(svg)
-    if rest.hasPrefix("\u{FEFF}") { rest = rest.dropFirst() }
+    if rest.unicodeScalars.first?.value == 0xFEFF {
+        rest = rest[rest.unicodeScalars.index(after: rest.unicodeScalars.startIndex)...]
+    }
+    var atStart = true
+    var seenDoctype = false
     while true {
-        rest = rest.drop(while: isSvgWsChar)
+        let trimmed = rest.drop(while: isXmlWsChar)
+        if trimmed.startIndex != rest.startIndex {
+            atStart = false
+            rest = trimmed
+        }
         if rest.hasPrefix("<!--") {
-            guard let end = rest.range(of: "-->") else { return nil }
-            rest = rest[end.upperBound...]
+            let after = rest.dropFirst(4)
+            guard let end = after.range(of: "-->") else { return nil }
+            let body = after[..<end.lowerBound]
+            if body.contains("--") || body.unicodeScalars.last?.value == 0x2D { return nil }
+            rest = after[end.upperBound...]
+            atStart = false
         } else if rest.hasPrefix("<?") {
-            guard let end = rest.range(of: "?>") else { return nil }
-            rest = rest[end.upperBound...]
-        } else if rest.hasPrefix("<!") {
+            let after = rest.dropFirst(2)
+            guard let end = after.range(of: "?>") else { return nil }
+            let body = after[..<end.lowerBound]
+            let targetEnd = body.firstIndex(where: isXmlWsChar) ?? body.endIndex
+            let target = body[..<targetEnd]
+            if !isValidXmlName(target) { return nil }
+            let isXml = target.utf8.elementsEqual("xml".utf8)
+            let isXmlCI = target.utf8.count == 3 && target.lowercased().utf8.elementsEqual("xml".utf8)
+            if isXmlCI && (!atStart || !isXml) { return nil }
+            rest = after[end.upperBound...]
+            atStart = false
+        } else if rest.hasPrefix("<!DOCTYPE") {
+            let afterKw = rest.dropFirst(9)
+            guard !seenDoctype, let first = afterKw.first, isXmlWsChar(first) else { return nil }
+            seenDoctype = true
             guard let after = skipDoctype(rest, &entities) else { return nil }
             rest = after
+            atStart = false
         } else {
             return rest
         }
@@ -108,12 +210,15 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
         case "]": inside = false
         case ">" where !inside: return rest
         case "<" where here.hasPrefix("<!--"):
-            guard let end = here.range(of: "-->") else { return nil }
-            rest = here[end.upperBound...]
+            let after = here.dropFirst(4)
+            guard let end = after.range(of: "-->") else { return nil }
+            let body = after[..<end.lowerBound]
+            if body.contains("--") || body.unicodeScalars.last?.value == 0x2D { return nil }
+            rest = after[end.upperBound...]
         case "<" where here.hasPrefix("<!ENTITY"):
-            let after = here.dropFirst(8).drop(while: isSvgWsChar)
-            guard let end = after.firstIndex(where: isSvgWsChar) else { return nil }
-            let value = after[end...].drop(while: isSvgWsChar)
+            let after = here.dropFirst(8).drop(while: isXmlWsChar)
+            guard let end = after.firstIndex(where: isXmlWsChar) else { return nil }
+            let value = after[end...].drop(while: isXmlWsChar)
             // A parameter entity (`%`) and an external one (`SYSTEM`) put
             // nothing in the document.
             if let q = value.first, q == "\"" || q == "'" {
@@ -918,8 +1023,11 @@ private func stand(_ node: XMLElement, _ here: inout Above, root: Bool = false, 
     let node = shallowCloneXmlElement(node)
     openFont(node)
     takeNamed(node, &here)
-    if root { return }
-    let parentTf = nodeInheritedTransformValue(node, here.font, here.parentTf)
+    let parentTf = nodeInheritedTransformValue(node, here.font, here.parentTf, isRoot: root)
+    if root {
+        here.parentTf = parentTf
+        return
+    }
     if !sized {
         (here.wide, here.tall) = (.nan, .nan)
     } else if node.tag == "svg" {
@@ -1259,7 +1367,13 @@ private final class Opening {
             }
             let tag = node.tag
             let lengths = lengthNames.compactMap { node.said($0) }
-            if lengths.contains(where: holdsPercent) || (tag == "svg" && (node.said("width") == nil || node.said("height") == nil)) {
+            let originTakesBox = [cssTransformOriginAttr, "transform-origin"].compactMap { node.said($0) }.contains { raw in
+                let s = trimSvgWs(raw)
+                if !isAsciiOnly(s) { return false }
+                let low = cssAsciiLower(s)
+                return cssSame(low, "initial") || cssSame(low, "unset")
+            }
+            if originTakesBox || lengths.contains(where: holdsPercent) || (tag == "svg" && (node.said("width") == nil || node.said("height") == nil)) {
                 taken |= takesBox
             }
             if said & 0b1000 == 0, lengths.contains(where: goesByLetters) { taken |= takesSize }
@@ -1363,9 +1477,13 @@ private func takesFromAbove(_ prop: String, _ raw: String) -> Bool {
         || normalizeCssPresentationValue(prop, s, allowCssWide: false, isCss: false) == nil
 }
 
-/// Whether `node` declares `transform: inherit`.
+/// Whether `node` declares `inherit` on any CSS transform property.
 private func inheritsTransform(_ node: XMLElement) -> Bool {
-    node.said(cssTransformAttr).map { trimmed($0).lowercased() } == "inherit"
+    cssTransformPendingAttrs.contains { k in
+        guard let v = node.said(k) else { return false }
+        let s = trimSvgWs(v)
+        return isAsciiOnly(s) && cssSame(cssAsciiLower(s), "inherit")
+    }
 }
 
 /// A group round one element is that element, wearing what the group wore: a
@@ -1419,6 +1537,21 @@ private enum InheritedTransform {
     case css(String, Double)
 }
 
+private enum InheritedOrigin {
+    case zero
+    case initial
+    case css(String, Double, Bool)
+}
+
+private struct ParentTransform {
+    var transform: InheritedTransform? = nil
+    var origin: InheritedOrigin = .initial
+    var tbox: CssTransformBox = .viewBox
+    var translate: (String, Double)? = nil
+    var rotate: String? = nil
+    var scale: String? = nil
+}
+
 private enum LetterSpacing: Equatable {
     case normal
     case px(Double)
@@ -1452,8 +1585,8 @@ private struct Above {
     var hidden = false
     /// Points in a user unit.
     var unit: Double
-    /// Parent element's un-origined transform value (for CSS `transform: inherit`).
-    var parentTf: InheritedTransform? = nil
+    /// Parent element's computed transform properties (for CSS `inherit`).
+    var parentTf: ParentTransform = ParentTransform()
     /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
     var ls: LetterSpacing = .normal
 
@@ -1917,8 +2050,11 @@ private func parseCssTransformOrigin(
     if s.isEmpty { return nil }
     guard let tokens = splitTopLevelWs(s), !tokens.isEmpty, tokens.count <= 3 else { return nil }
     if tokens.count == 1 && isAsciiOnly(tokens[0]) {
-        let low = tokens[0].lowercased()
-        if low == "initial" || low == "unset" || low == "revert" {
+        let low = cssAsciiLower(tokens[0])
+        if cssSame(low, "initial") || cssSame(low, "unset") {
+            return (refX + 0.5 * refW, refY + 0.5 * refH)
+        }
+        if cssSame(low, "revert") {
             return (refX, refY)
         }
     }
@@ -2124,8 +2260,86 @@ func isValidCssScale(_ val: String) -> Bool {
     parseCssScaleProp(val) != nil
 }
 
-private func nodeNeedsBBoxTransform(_ node: XMLElement) -> Bool {
-    guard let raw = node.said(cssTransformBoxAttr), let tb = parseCssTransformBox(raw) else { return false }
+private func resolveTransformBoxVal(_ rawBox: String?, _ parentTbox: CssTransformBox) -> CssTransformBox {
+    guard let raw = rawBox else { return .viewBox }
+    let s = trimSvgWs(raw)
+    if isAsciiOnly(s) && cssSame(cssAsciiLower(s), "inherit") { return parentTbox }
+    return parseCssTransformBox(s) ?? .viewBox
+}
+
+private func resolveOriginToken(
+    _ raw: String,
+    _ font: Double,
+    allowUnitless: Bool,
+    _ parentOrigin: InheritedOrigin,
+    isRoot: Bool
+) -> InheritedOrigin? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    if isAsciiOnly(s) {
+        let low = cssAsciiLower(s)
+        if cssSame(low, "initial") || cssSame(low, "unset") { return .initial }
+        if cssSame(low, "revert") { return isRoot ? .initial : .zero }
+        if cssSame(low, "inherit") { return parentOrigin }
+    }
+    if parseCssTransformOrigin(s, 0.0, 0.0, 100.0, 100.0, 16.0, 16.0, 100.0, 100.0, allowUnitless: allowUnitless) != nil {
+        return .css(s, font, allowUnitless)
+    }
+    return nil
+}
+
+private func resolveNodeOrigin(
+    _ cssOrigin: String?,
+    _ attrOrigin: String?,
+    _ font: Double,
+    _ parentOrigin: InheritedOrigin,
+    isRoot: Bool
+) -> InheritedOrigin {
+    let defaultOrigin: InheritedOrigin = isRoot ? .initial : .zero
+    if let co = cssOrigin, let got = resolveOriginToken(co, font, allowUnitless: false, parentOrigin, isRoot: isRoot) {
+        return got
+    }
+    if let ao = attrOrigin, let got = resolveOriginToken(ao, font, allowUnitless: true, parentOrigin, isRoot: isRoot) {
+        return got
+    }
+    return defaultOrigin
+}
+
+private func resolveTranslateVal(_ cssTr: String?, _ font: Double, _ parentTr: (String, Double)?) -> (String, Double)? {
+    guard let raw = cssTr else { return nil }
+    let s = trimSvgWs(raw)
+    if isAsciiOnly(s) {
+        let low = cssAsciiLower(s)
+        if cssSame(low, "inherit") { return parentTr }
+        if cssSame(low, "none") || cssSame(low, "initial") || cssSame(low, "unset") || cssSame(low, "revert") { return nil }
+    }
+    return isValidCssTranslate(s) ? (s, font) : nil
+}
+
+private func resolveRotateVal(_ cssRot: String?, _ parentRot: String?) -> String? {
+    guard let raw = cssRot else { return nil }
+    let s = trimSvgWs(raw)
+    if isAsciiOnly(s) {
+        let low = cssAsciiLower(s)
+        if cssSame(low, "inherit") { return parentRot }
+        if cssSame(low, "none") || cssSame(low, "initial") || cssSame(low, "unset") || cssSame(low, "revert") { return nil }
+    }
+    return isValidCssRotate(s) ? s : nil
+}
+
+private func resolveScaleVal(_ cssSc: String?, _ parentSc: String?) -> String? {
+    guard let raw = cssSc else { return nil }
+    let s = trimSvgWs(raw)
+    if isAsciiOnly(s) {
+        let low = cssAsciiLower(s)
+        if cssSame(low, "inherit") { return parentSc }
+        if cssSame(low, "none") || cssSame(low, "initial") || cssSame(low, "unset") || cssSame(low, "revert") { return nil }
+    }
+    return isValidCssScale(s) ? s : nil
+}
+
+private func nodeNeedsBBoxTransform(_ node: XMLElement, _ parentTf: ParentTransform) -> Bool {
+    let tb = resolveTransformBoxVal(node.said(cssTransformBoxAttr), parentTf.tbox)
     return tb == .fillBox || tb == .strokeBox
 }
 
@@ -2631,26 +2845,38 @@ private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) 
 private func nodeInheritedTransformValue(
     _ node: XMLElement,
     _ font: Double,
-    _ parentTf: InheritedTransform?
-) -> InheritedTransform? {
+    _ parentTf: ParentTransform,
+    isRoot: Bool = false
+) -> ParentTransform {
+    let transform: InheritedTransform?
     if let css = node.said(cssTransformAttr) {
         let s = trimSvgWs(css)
-        if isAsciiOnly(s) {
-            let low = s.lowercased()
-            if low == "inherit" { return parentTf }
-            if low == "none" || low == "initial" || low == "unset" || low == "revert" { return nil }
+        let low = isAsciiOnly(s) ? cssAsciiLower(s) : ""
+        if cssSame(low, "inherit") {
+            transform = parentTf.transform
+        } else if cssSame(low, "none") || cssSame(low, "initial") || cssSame(low, "unset") || cssSame(low, "revert") {
+            transform = nil
+        } else if isValidCssTransform(css) {
+            transform = .css(css, font)
+        } else if let raw = node.said("transform"), let m = parseTransformString(raw, scaleLengths: false) {
+            transform = .matrix(m)
+        } else {
+            transform = nil
         }
-        if isValidCssTransform(css) {
-            return .css(css, font)
-        }
+    } else if let raw = node.said("transform"), let m = parseTransformString(raw, scaleLengths: false) {
+        transform = .matrix(m)
+    } else {
+        transform = nil
     }
-    if let raw = node.said("transform"), let m = parseTransformString(raw, scaleLengths: false) {
-        return .matrix(m)
-    }
-    return nil
+    let origin = resolveNodeOrigin(node.said(cssTransformOriginAttr), node.said("transform-origin"), font, parentTf.origin, isRoot: isRoot)
+    let tbox = resolveTransformBoxVal(node.said(cssTransformBoxAttr), parentTf.tbox)
+    let translate = resolveTranslateVal(node.said(cssTranslateAttr), font, parentTf.translate)
+    let rotate = resolveRotateVal(node.said(cssRotateAttr), parentTf.rotate)
+    let scale = resolveScaleVal(node.said(cssScaleAttr), parentTf.scale)
+    return ParentTransform(transform: transform, origin: origin, tbox: tbox, translate: translate, rotate: rotate, scale: scale)
 }
 
-private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ unit: Double, _ parentTf: InheritedTransform?, _ rootVw: Double, _ rootVh: Double) {
+private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ unit: Double, _ parentTf: ParentTransform, _ rootVw: Double, _ rootVh: Double) {
     guard cssTransformPendingAttrs.contains(where: { node.said($0) != nil }) else { return }
     let cssTf = node.said(cssTransformAttr); node.say(cssTransformAttr, nil)
     let cssOrigin = node.said(cssTransformOriginAttr); node.say(cssTransformOriginAttr, nil)
@@ -2660,7 +2886,7 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     let cssSc = node.said(cssScaleAttr); node.say(cssScaleAttr, nil)
     let attrOrigin = node.said("transform-origin"); node.say("transform-origin", nil)
 
-    let tbox = cssBox.flatMap(parseCssTransformBox) ?? .viewBox
+    let tbox = resolveTransformBoxVal(cssBox, parentTf.tbox)
     let (rx, ry, rw, rh): (Double, Double, Double, Double)
     switch tbox {
     case .viewBox: (rx, ry, rw, rh) = (0.0, 0.0, refW, refH)
@@ -2671,8 +2897,8 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     let tfOpt: Transform?
     if let css = cssTf {
         let trimmedCss = trimSvgWs(css)
-        if isAsciiOnly(trimmedCss) && trimmedCss.lowercased() == "inherit" {
-            switch parentTf {
+        if isAsciiOnly(trimmedCss) && cssSame(cssAsciiLower(trimmedCss), "inherit") {
+            switch parentTf.transform {
             case .none: tfOpt = nil
             case .some(.matrix(let m)): tfOpt = m
             case .some(.css(let val, let pfont)):
@@ -2702,13 +2928,16 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
             acc = m
         }
     }
-    if let s = cssTr, case .some(.matrix(let m)) = parseCssTranslateProp(s, rw, rh, font, rootFont, rootVw, rootVh) {
+    if let (s, tfont) = resolveTranslateVal(cssTr, font, parentTf.translate),
+       case .some(.matrix(let m)) = parseCssTranslateProp(s, rw, rh, tfont, rootFont, rootVw, rootVh) {
         mulInto(m)
     }
-    if let s = cssRot, case .some(.matrix(let m)) = parseCssRotateProp(s) {
+    if let s = resolveRotateVal(cssRot, parentTf.rotate),
+       case .some(.matrix(let m)) = parseCssRotateProp(s) {
         mulInto(m)
     }
-    if let s = cssSc, case .some(.matrix(let m)) = parseCssScaleProp(s) {
+    if let s = resolveScaleVal(cssSc, parentTf.scale),
+       case .some(.matrix(let m)) = parseCssScaleProp(s) {
         mulInto(m)
     }
     if let t = tfOpt {
@@ -2726,12 +2955,11 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     }
 
     let (ox, oy): (Double, Double)
-    if let co = cssOrigin {
-        (ox, oy) = parseCssTransformOrigin(co, rx, ry, rw, rh, font, rootFont, rootVw, rootVh, allowUnitless: false) ?? (rx, ry)
-    } else if let ao = attrOrigin {
-        (ox, oy) = parseCssTransformOrigin(ao, rx, ry, rw, rh, font, rootFont, rootVw, rootVh, allowUnitless: true) ?? (rx, ry)
-    } else {
-        (ox, oy) = (rx, ry)
+    switch resolveNodeOrigin(cssOrigin, attrOrigin, font, parentTf.origin, isRoot: false) {
+    case .zero: (ox, oy) = (rx, ry)
+    case .initial: (ox, oy) = (rx + 0.5 * rw, ry + 0.5 * rh)
+    case .css(let val, let ofont, let allowUnitless):
+        (ox, oy) = parseCssTransformOrigin(val, rx, ry, rw, rh, ofont, rootFont, rootVw, rootVh, allowUnitless: allowUnitless) ?? (rx, ry)
     }
 
     if ox != 0.0 || oy != 0.0 {
@@ -2743,7 +2971,7 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
 private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
     enum Step {
         case enter(XMLElement, Above, Bool)
-        case exit(XMLElement, Double, Double, Double, Double, Double, InheritedTransform?)
+        case exit(XMLElement, Double, Double, Double, Double, Double, ParentTransform)
     }
     var stack: [Step] = [.enter(root, rootAbove, isRoot)]
     while let step = stack.popLast() {
@@ -2764,7 +2992,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 // Here it is known what a use's place is a part of, and what the shapes it
                 // opened into take.
                 let opened = node.said(openedMark)
-                let nextParentTf = nodeIsRoot ? nil : nodeInheritedTransformValue(node, here.font, here.parentTf)
+                let nextParentTf = nodeInheritedTransformValue(node, here.font, here.parentTf, isRoot: nodeIsRoot)
                 if opened == "" {
                     let kids = elements(node)
                     if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
@@ -2781,7 +3009,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                         }
                     }
                 }
-                if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && tag != "image" && !nodeNeedsBBoxTransform(node) {
+                if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && tag != "image" && !nodeNeedsBBoxTransform(node, here.parentTf) {
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
                 }
                 if tag == "use" || opened == "" { moveToPlace(node, here) }
@@ -2832,7 +3060,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 break
             }
             if !settledLeaf {
-                if !nodeIsRoot && nodeNeedsBBoxTransform(node) {
+                if !nodeIsRoot && nodeNeedsBBoxTransform(node, above.parentTf) {
                     stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, above.parentTf))
                 }
                 if let kids = node.children {
@@ -3906,12 +4134,14 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             let topHere = stack[topIdx].here
             let isRoot = stack[topIdx].isRoot
             if child.kind == .text {
-                let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+                var text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
                 if text.isEmpty { continue }
                 let letters = !trimmed(text).isEmpty || (topHere.keepSpaces && !text.contains("\n"))
-                if letters { seenLetters = true }
+                if letters { seenLetters = true } else if nxt.x != nil || nxt.y != nil {
+                    text = ""  // A blank at a new place of its own is no part of the line before it (row 824).
+                }
                 curRuns.append(Run(
-                    attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil,
+                    attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil || text.isEmpty,
                     keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
                     hidden: topHere.hidden
                 ))
@@ -4107,7 +4337,11 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         }
                         ownY = ownNow
                     }
-                    var lines = linesOf(segRuns, curX, curY, keepLastSpace: keepLastSpace)
+                    var lines = linesOf(
+                        segRuns, curX, curY, here.named,
+                        keepLastSpace: keepLastSpace,
+                        dropFirstAnchor: afterTp && !firstHadX
+                    )
                     var segHere = here
                     if let pitch = joinLines(&lines, segHere.font, segHere.named) {
                         segHere.named["line-height"] = points(pitch, segHere)
@@ -4148,7 +4382,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         runs.removeAll { $0.bare && $0.text.isEmpty }
         if ours { writeText(node, nil, here, runs, true); return }
     }
-    var lines = linesOf(runs, x, y)
+    var lines = linesOf(runs, x, y, here.named)
     if let pitch = joinLines(&lines, here.font, here.named) { here.named["line-height"] = points(pitch, here) }
     if lines.count <= 1 {
         let line = lines.first ?? PlacedRuns(x: x, y: y, runs: [])
@@ -4211,11 +4445,27 @@ private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place, repla
                  dy: replaceDeltas ? (rdy ?? before.dy) : (before.dy + (rdy ?? 0)))
 }
 
+/// Whether a line followed by another line keeps its trailing space:
+/// true for LTR text anchored at `middle` or `end` (row 824).
+private func lineKeepsTrailingSpace(_ runs: [Run], _ fallback: [String: String]) -> Bool {
+    let src = runs.first(where: { !$0.text.isEmpty })?.named ?? fallback
+    if let dir = src["direction"], cssSame(dir, "rtl") { return false }
+    let anchor = src["text-anchor"] ?? ""
+    return cssSame(anchor, "middle") || cssSame(anchor, "end")
+}
+
 /// Part the runs wherever the file names a new `x`. A step up or down with no
 /// new `x` raises or lowers the letters, as a superscript written that way. A
 /// step to the side inside a line is not read: the Windows painter refuses a
 /// page that holds one.
-private func linesOf(_ runs: [Run], _ x: Double, _ y: Double, keepLastSpace: Bool = false) -> [PlacedRuns] {
+private func linesOf(
+    _ runs: [Run],
+    _ x: Double,
+    _ y: Double,
+    _ fallbackNamed: [String: String],
+    keepLastSpace: Bool = false,
+    dropFirstAnchor: Bool = false
+) -> [PlacedRuns] {
     var lines: [PlacedRuns] = []
     var now = y
     for run in runs {
@@ -4232,10 +4482,18 @@ private func linesOf(_ runs: [Run], _ x: Double, _ y: Double, keepLastSpace: Boo
             lines.append(PlacedRuns(x: (r.at.x ?? x) + r.at.dx, y: now, runs: [r]))
         }
     }
-    // The space between one line and the next is neither's (except the last line
-    // immediately before a `<textPath>`, whose trailing space anchors the chunk).
-    let limit = (keepLastSpace && !lines.isEmpty) ? (lines.count - 1) : lines.count
-    for i in 0..<limit {
+    // The space between one line and the next is neither's — except the last
+    // line immediately before a `<textPath>`, and a line followed by another
+    // line whose LTR anchor is `middle` or `end` (row 824).
+    let lastIdx = lines.count - 1
+    for i in lines.indices {
+        let keep: Bool
+        if i < lastIdx {
+            keep = !(dropFirstAnchor && i == 0) && lineKeepsTrailingSpace(lines[i].runs, fallbackNamed)
+        } else {
+            keep = keepLastSpace
+        }
+        if keep { continue }
         while let last = lines[i].runs.last, !last.keepSpaces {
             var text = Substring(last.text)
             while text.hasSuffix(" ") { text = text.dropLast() }
@@ -4468,6 +4726,8 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         let outer: [String: String]?
         let here: Above
         let beforeLen: Int
+        /// The place that waited for a letter when this span began.
+        let placeBefore: Place
         let emitEmpty: Bool
         let saysIfEmpty: [String: String]
     }
@@ -4490,12 +4750,14 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
     }
     var stack = [GFrame(
         pieces: takePieces(root), idx: 0, outer: rootOuter, here: rootHere,
-        beforeLen: out.count, emitEmpty: false, saysIfEmpty: [:]
+        beforeLen: out.count, placeBefore: next, emitEmpty: false, saysIfEmpty: [:]
     )]
     while !stack.isEmpty {
         let topIdx = stack.count - 1
         if stack[topIdx].idx >= stack[topIdx].pieces.count {
             let done = stack.removeLast()
+            // A span with no letter names no place for the next one.
+            if !stack.isEmpty && out.count == done.beforeLen { next = done.placeBefore }
             // An empty tspan of the text's own: a paragraph mark.
             if done.emitEmpty && out.count == done.beforeLen {
                 out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces, font: done.here.font, hidden: done.here.hidden))
@@ -4507,11 +4769,14 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         let outer = stack[topIdx].outer
         let here = stack[topIdx].here
         if child.kind == .text {
-            let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+            var text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
             if text.isEmpty { continue }
             // The file's indentation is no letter, and takes no place.
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
-            out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
+            if !ours && !letters && (next.x != nil || next.y != nil) {
+                text = ""  // A blank at a new place of its own is no part of the line before it (row 824).
+            }
+            out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil || text.isEmpty, keepSpaces: here.keepSpaces,
                            at: letters ? next : Place(), font: here.font, hidden: here.hidden))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
@@ -4533,6 +4798,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             let link = e.tag == "a"
             guard link || e.tag == "tspan" else { continue }
             e.detach()
+            let placeBefore = next
             var inner = here
             openFont(e)
             takeNamed(e, &inner)
@@ -4570,7 +4836,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             let emitEmpty = (outer == nil && !link)
             stack.append(GFrame(
                 pieces: takePieces(e), idx: 0, outer: nextOuter, here: inner,
-                beforeLen: out.count, emitEmpty: emitEmpty, saysIfEmpty: emitEmpty ? says : [:]
+                beforeLen: out.count, placeBefore: placeBefore, emitEmpty: emitEmpty, saysIfEmpty: emitEmpty ? says : [:]
             ))
         }
     }

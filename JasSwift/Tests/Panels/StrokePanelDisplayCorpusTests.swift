@@ -426,3 +426,34 @@ private func everyCaseOfTheDisplayCorpus(globals: Bool) throws {
     }
     #expect([said(store.get("stroke_dash_1")), said(store.get("stroke_gap_1"))] == ["9.0", "8.0"])
 }
+
+private func findWidget(_ node: Any, _ id: String) -> [String: Any]? {
+    if let d = node as? [String: Any] {
+        if d["id"] as? String == id { return d }
+        for v in d.values { if let hit = findWidget(v, id) { return hit } }
+    } else if let a = node as? [Any] {
+        for v in a { if let hit = findWidget(v, id) { return hit } }
+    }
+    return nil
+}
+
+@Test func theRealSwapArrowheadsWidgetSwapsPanelAndGlobals() throws {
+    let ws = try #require(WorkspaceData.load())
+    let widget = try #require(findWidget(ws.data["panels"] as Any, "stk_swap_arrowheads"))
+    let behavior = try #require((widget["behavior"] as? [[String: Any]])?.first)
+    let effects = try #require(
+        (behavior["action"] as? String).flatMap { (ws.actions()[$0] as? [String: Any])?["effects"] as? [Any] }
+            ?? behavior["effects"] as? [Any])
+    let s = StateStore(defaults: [
+        "stroke_start_arrowhead": "simple_arrow", "stroke_end_arrowhead": "none",
+        "stroke_start_arrowhead_scale": 100.0, "stroke_end_arrowhead_scale": 150.0])
+    s.initPanel("stroke", defaults: [
+        "start_arrowhead": "simple_arrow", "end_arrowhead": "none",
+        "start_arrowhead_scale": 100.0, "end_arrowhead_scale": 150.0])
+    s.setActivePanel("stroke")
+    runEffects(effects, ctx: [:], store: s)
+    let ends = ["start_arrowhead", "end_arrowhead"].map { "\(s.getPanel("stroke", $0) ?? "nil")" }
+    #expect(ends == ["none", "simple_arrow"])
+    #expect(["start_arrowhead_scale", "end_arrowhead_scale"].map { jsonNumber(s.getPanel("stroke", $0)) } == [150, 100])
+    #expect(s.get("stroke_start_arrowhead") as? String == "none")
+}

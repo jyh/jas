@@ -22,6 +22,36 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — CSS-wide keywords on `transform-origin`, `transform-box`, `rotate`, `scale`, and `translate` match Chrome (every app)
+
+**Affects:** opening SVG files that use `initial`, `unset`, `inherit`, or `revert` (directly or through `var()`, including invalid `var()` fallback to `unset`) on `transform-origin`, `transform-box`, `rotate`, `scale`, or `translate`.
+
+**Before:** `transform-origin: initial` and `transform-origin: unset` resolved to `(0, 0)` of the reference box instead of its center (`50% 50%`); `transform-origin: inherit`, `transform-box: inherit`, `rotate: inherit`, `scale: inherit`, and `translate: inherit` ignored the parent's computed value; and `<use>` targets with `inherit` on those properties stayed live instead of inheriting from `<use>`.
+
+**Now:** `transform-origin: initial` and `unset` (and invalid `var()` fallback) resolve to `50% 50%` of the element's reference box while `revert` restores the SVG UA default (`0 0` on non-root elements, `50% 50%` on root `<svg>`). `inherit` on `transform-origin`, `transform-box`, `rotate`, `scale`, and `translate` hands down the parent's computed value (using the parent's font for `em` lengths, resolving `%` against the child's own box, and opening `<use>` targets that inherit any transform property).
+
+**Pinned by** five shared twin pairs in `test_fixtures/svg_css/css_transform.json` (`transform_origin_initial_and_unset_are_box_center`, `transform_origin_inherit_from_root_group_and_use`, `transform_origin_via_var_wide_and_iacvt`, `transform_box_inherit_from_group_and_nested_group`, `individual_rotate_scale_translate_inherit`; all 25 cells 0 pixels apart from Chrome 159) and all 22 transform questions of `ask791.py` at 0 pixels apart from Chrome 159.
+
+## 2026-12-24 — Trailing space before a new `<tspan x=...>` stays under `middle` and `end` anchors (every app)
+
+**Affects:** opening SVG `<text>` elements whose line ends with a space before a `<tspan x=...>` under `text-anchor="middle"` or `text-anchor="end"` (and saving them back with `xml:space="preserve"`).
+
+**Before:** all three SVG readers stripped the trailing space at the end of every line before a `<tspan x=...>`, shifting `middle`- and `end`-anchored lines slightly to the right compared with Chrome.
+
+**Now:** a line followed by another line keeps its folded trailing space when its LTR chunk anchor is `middle` or `end`, while `start`-anchored lines, `direction="rtl"` lines, and the last line of `<text>` still trim trailing spaces. A blank or an empty `<tspan>` with a place of its own no longer moves the lines beside it: the blank is not counted with the line before, and the empty one gives its place to nothing, so an empty line written as `<tspan x="0" dy="1.2em"></tspan>` steps down once, not twice.
+
+**Pinned by** `trailing_space_before_new_place_end_anchor` and `trailing_space_before_new_place_middle_anchor` in `test_fixtures/svg_css/spellings.json` (both 0 pixels apart from Chrome 159 across all 15 cells), and `a_blank_or_an_empty_span_with_a_place_leaves_the_lines_beside_it` (its ten cells too).
+
+## 2026-12-24 — A file that is not whole is refused, and says so; no drawing saves what no file can hold (web, Mac and Windows)
+
+**Affects:** opening an SVG file that is not well-formed XML (cut short, a stray `&`, an attribute given twice), and any drawing whose text holds a control character, such as the soft return that a word processor puts on the clipboard.
+
+**Before:** the web and Windows opened a damaged file in part, up to the damage, with no word about the rest. The Mac opened an empty canvas under the file's own name, and File > Save would then write that empty drawing over the file. A stray `&` in `xmlns` or `xml:space` stopped the Mac app. And a text with a control character was saved as a file that is not well-formed: on the Mac the whole drawing opened empty the next time.
+
+**After:** a file that is not well-formed opens no canvas. On the web and the Mac a notice says which file, and that it was not changed; on Windows the open drawing stays, without a notice yet. Revert to such a file changes nothing. A character that no XML file can hold is left out when a drawing is saved, and when one is opened, so a drawing that was saved with one opens whole again, without it.
+
+**Where it is pinned:** `test_fixtures/svg_open_notice/broken_xml.json` (65 files, and the words of the notice) and `test_fixtures/svg_save/characters.json`, both read by the three ports; Revert by `no_saved_version_or_no_edit_reverts_to_nothing` (Rust) and `aSavedVersionThatDoesNotOpenRevertsToNothing` (Swift).
+
 ## 2026-12-24 — `currentColor` works inside CSS color functions (web, Mac and Windows)
 
 **Affects:** imported SVG drawings where `currentColor` appears inside `color-mix()`, relative colors (`rgb(from currentColor ...)`, `hsl(from ...)`, `color(from ...)`), or `light-dark()`, on fills, strokes, gradient stops, `url(...)` fallbacks, `<use>` targets, or `color` itself.

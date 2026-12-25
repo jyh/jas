@@ -71,17 +71,13 @@ struct R9CallSitePinTests {
     }
 
     /// The same bridge on the dialog side (`valueToAnyDlg`), reached through the
-    /// param-expression pass of `openYamlDialog`. `rotate_options` is used only
-    /// because it exists in the bundle and its own init does not read `probe`.
-    @Test func dialogParamsBridgeAHugeIntegralValueAsADouble() {
-        let dlg = openYamlDialog(
-            dialogId: "rotate_options",
-            rawParams: ["probe": "1000000000000000000000000000000"],
-            liveState: [:]
-        )
+    /// init pass of `openYamlDialog`: `open_refused_notice` is used only because
+    /// its init copies its one param as it is.
+    @Test func dialogInitBridgesAHugeIntegralValueAsADouble() {
+        let dlg = openYamlDialog(dialogId: "open_refused_notice", params: ["filename": 1e30], liveState: [:])
         #expect(dlg != nil)
-        #expect(dlg?.params["probe"] as? Double == 1e30)
-        #expect(dlg?.params["probe"] as? Int == nil)
+        #expect(dlg?.state["filename"] as? Double == 1e30)
+        #expect(dlg?.state["filename"] as? Int == nil)
     }
 
     /// The bridge must still narrow an ordinary integral number, in both
@@ -98,9 +94,8 @@ struct R9CallSitePinTests {
         )
         #expect(store.getPanel("stroke_panel", "probe") as? Int == 4)
 
-        let dlg = openYamlDialog(dialogId: "rotate_options",
-                                 rawParams: ["probe": "4"], liveState: [:])
-        #expect(dlg?.params["probe"] as? Int == 4)
+        let dlg = openYamlDialog(dialogId: "open_refused_notice", params: ["filename": 4.0], liveState: [:])
+        #expect(dlg?.state["filename"] as? Int == 4)
     }
 
     // MARK: - Calligraphic outline sample count

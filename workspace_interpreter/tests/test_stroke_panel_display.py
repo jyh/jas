@@ -348,3 +348,61 @@ def _strokes_of(elem):
     if not isinstance(elem, (Text, TextPath)):
         return [elem.stroke]
     return [t.effective_stroke(elem.stroke) for t in elem.tspans for _ in t.content]
+
+
+def _find_widget(node, wid):
+    if isinstance(node, dict):
+        if node.get("id") == wid:
+            return node
+        node = list(node.values())
+    if isinstance(node, list):
+        for child in node:
+            hit = _find_widget(child, wid)
+            if hit is not None:
+                return hit
+    return None
+
+
+def _bare_arrowhead_store() -> StateStore:
+    store = StateStore({"stroke_start_arrowhead": "simple_arrow", "stroke_end_arrowhead": "none",
+                        "stroke_start_arrowhead_scale": 100.0, "stroke_end_arrowhead_scale": 150.0})
+    store.init_panel("stroke", {"start_arrowhead": "simple_arrow", "end_arrowhead": "none",
+                                "start_arrowhead_scale": 100.0, "end_arrowhead_scale": 150.0})
+    store.set_active_panel("stroke")
+    return store
+
+
+def _arrowhead_fields(store: StateStore) -> tuple:
+    return tuple(store.get_panel("stroke", k) for k in
+                 ("start_arrowhead", "end_arrowhead", "start_arrowhead_scale", "end_arrowhead_scale"))
+
+
+def test_the_real_swap_arrowheads_widget_swaps_panel_and_globals():
+    import yaml
+    from workspace_interpreter.effects import run_effects
+
+    with open(os.path.join(_ROOT, "workspace", "panels", "stroke.yaml"), encoding="utf-8") as f:
+        stroke_yaml = yaml.safe_load(f)
+    with open(os.path.join(_ROOT, "workspace", "actions.yaml"), encoding="utf-8") as f:
+        actions_yaml = yaml.safe_load(f)
+    widget = _find_widget(stroke_yaml, "stk_swap_arrowheads")
+    behavior = widget["behavior"][0]
+    effects = (actions_yaml["actions"][behavior["action"]]["effects"]
+               if "action" in behavior else behavior["effects"])
+    store = _bare_arrowhead_store()
+    run_effects(effects, {}, store)
+    assert _arrowhead_fields(store) == ("none", "simple_arrow", 150.0, 100.0)
+    assert store.get("stroke_start_arrowhead") == "none"
+    assert store.get("stroke_end_arrowhead_scale") == 100.0
+
+
+def test_the_real_swap_arrowheads_action_does_the_same():
+    import yaml
+    from workspace_interpreter.effects import run_effects
+
+    with open(os.path.join(_ROOT, "workspace", "actions.yaml"), encoding="utf-8") as f:
+        action = yaml.safe_load(f)["actions"]["swap_arrowheads"]
+    store = _bare_arrowhead_store()
+    run_effects(action["effects"], {}, store)
+    assert _arrowhead_fields(store) == ("none", "simple_arrow", 150.0, 100.0)
+    assert store.get("stroke_start_arrowhead") == "none"

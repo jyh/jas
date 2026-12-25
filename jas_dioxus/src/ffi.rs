@@ -12311,7 +12311,7 @@ mod tests {
     /// **Q5, and where its halves live now.** Q5 says a behavior that reaches an
     /// effect the engine cannot run is refused by name, and NO effect of its
     /// batch ran. This arm carried both halves on Stroke's `stk_swap_arrowheads`
-    /// until the engine hosted `swap_panel_state`; it now pins that widget
+    /// until the engine could run that widget's batch; it now pins that widget
     /// RUNNING through the door. A census of every widget event in every panel
     /// at this node found no other real batch with a visible write before a
     /// refused effect, so the halves moved:

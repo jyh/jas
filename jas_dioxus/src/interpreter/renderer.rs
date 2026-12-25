@@ -3301,31 +3301,6 @@ fn run_yaml_effect(
         return deferred;
     }
 
-    // swap_panel_state: [key_a, key_b]
-    if let Some(serde_json::Value::Array(keys)) = eff.get("swap_panel_state") {
-        if keys.len() == 2 {
-            let a = keys[0].as_str().unwrap_or("");
-            let b = keys[1].as_str().unwrap_or("");
-            let sp = &mut st.stroke_panel;
-            let a_val = get_stroke_field(sp, a);
-            let b_val = get_stroke_field(sp, b);
-            set_stroke_field(sp, a, &b_val);
-            set_stroke_field(sp, b, &a_val);
-        }
-        return deferred;
-    }
-
-    // swap_panel_state: { panel: stroke, keys: [a, b] } — a no-op HERE, on
-    // purpose. The web's Stroke panel IS the typed slot the global `stroke_*`
-    // keys write, and `swap_arrowheads` swaps those too, in the same batch:
-    // running this form as well swapped the slot back, and the button did
-    // nothing (2026-10-25; `the_stroke_swap_button_trades_start_and_end_once_
-    // on_the_typed_slot`). Explicit so the silence is the web's, not an unknown
-    // key's (row 381); another panel's is named below.
-    if eff.get("swap_panel_state").and_then(|s| s.get("panel")).and_then(|p| p.as_str()) == Some("stroke") {
-        return deferred;
-    }
-
     // open_dialog / close_dialog — apply live when a dialog stack is threaded
     // in (so a mid-batch close_dialog pops back to the parent dialog before a
     // following brush.options_confirm reads it), else defer for handling
@@ -20745,7 +20720,6 @@ mod unknown_effect_tests {
         for silent in [
             json!({"increment": {"key": "tab_count", "by": 1}}),
             json!({"decrement": {"key": "tab_count", "by": 1}}),
-            json!({"swap_panel_state": {"panel": "stroke", "keys": ["start_arrowhead", "end_arrowhead"]}}),
             json!({"log": "a message"}),
         ] {
             assert_eq!(unknown(&[silent.clone()]), Vec::<String>::new(), "{silent}");
@@ -20753,7 +20727,6 @@ mod unknown_effect_tests {
         for (named, key) in [
             (json!({"increment": {"key": "a_planted_count", "by": 1}}), "increment"),
             (json!({"decrement": {"key": "a_planted_count", "by": 1}}), "decrement"),
-            (json!({"swap_panel_state": {"panel": "a_planted_panel", "keys": ["a", "b"]}}), "swap_panel_state"),
         ] {
             assert_eq!(unknown(&[named.clone()]), vec![key], "{named}");
         }

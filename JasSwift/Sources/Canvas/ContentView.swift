@@ -481,7 +481,7 @@ public struct ContentView: View {
                         openYamlDialogFromMenu(dialogId)
                     })
                     .focusedSceneValue(\.openYamlDialogWithParams, { dialogId, params in
-                        openYamlDialogFromMenu(dialogId, rawParams: params)
+                        openYamlDialogFromMenu(dialogId, params: params)
                     })
                     .allowsHitTesting(false)
             }
@@ -606,7 +606,7 @@ public struct ContentView: View {
         let liveState = dialogStateScope(model: workspace.activeModel)
         yamlDialogState = openYamlDialog(
             dialogId: "color_picker",
-            rawParams: ["target": forFill ? "fill" : "stroke"],
+            params: ["target": forFill ? "fill" : "stroke"],
             liveState: liveState
         )
     }
@@ -838,22 +838,10 @@ public struct ContentView: View {
         workspace.addCanvas(model)
     }
 
-    /// Open a YAML dialog by id from a menu command. Builds liveState
-    /// from workspace defaults and threads `active_document` into the
-    /// outer scope so init: expressions can read persisted document
-    /// fields (PRINT.md §Phase 1B; matches the Rust dispatch path).
-    private func openYamlDialogFromMenu(_ dialogId: String, rawParams: [String: Any] = [:]) {
-        guard let model = workspace.activeModel else { return }
-        let liveState = dialogStateScope(model: model)
-        let outer: [String: Any] = [
-            "active_document": buildActiveDocumentView(model: model)
-        ]
-        yamlDialogState = openYamlDialogWithOuter(
-            dialogId: dialogId,
-            rawParams: rawParams,
-            liveState: liveState,
-            outerScope: outer
-        )
+    /// Open a YAML dialog by id from a menu command, its init reading the
+    /// document's persisted fields (PRINT.md §Phase 1B).
+    private func openYamlDialogFromMenu(_ dialogId: String, params: [String: Any] = [:]) {
+        yamlDialogState = DialogWidgetActions.openFromHost(dialogId, params: params, model: workspace.activeModel)
     }
 
     /// Close a canvas tab, prompting to save unsaved changes.

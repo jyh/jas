@@ -14,6 +14,8 @@ const here = (path) => new URL(path, import.meta.url);
 const SOURCE = readFileSync(here("../../static/js/app.js"), "utf8");
 const WORKSPACE = JSON.parse(
   readFileSync(here("../../../workspace/workspace.json"), "utf8"));
+const EXPR_CONFORMANCE = JSON.parse(
+  readFileSync(here("../../../test_fixtures/expressions/conformance.json"), "utf8"));
 
 // `  function name(` to the first line that is `  }` alone.
 function cutFunction(name) {
@@ -31,23 +33,35 @@ function cutVar(name) {
   return SOURCE.slice(start, SOURCE.indexOf(";\n", start) + 2);
 }
 
-const FUNCTIONS = ["_isBound", "_toCmpStr", "_splitTopLevel", "resolve", "evalExpr",
+// `  var name = {` to the first `\n  };\n` closing the top-level object literal.
+function cutObjectVar(name) {
+  const start = SOURCE.indexOf(`  var ${name} = {`);
+  assert.ok(start >= 0, `app.js has no object var ${name}`);
+  const end = SOURCE.indexOf("\n  };\n", start);
+  assert.ok(end > start, `app.js: ${name} has no closing };`);
+  return SOURCE.slice(start, end + 6);
+}
+
+const FUNCTIONS = ["parseColor", "rgbToHsb", "hsbToRgb", "cmykToRgb", "rgbToHexStr",
+  "rgbToCmyk", "_isBound", "_toCmpStr", "_splitTopLevel", "resolve", "evalExpr",
   "evalCondition", "setState", "runEffects", "runEffect", "dispatch"];
 
-function page(state, panelState, actions = {}) {
+function page(state, panelState, actions = {}, activeDocumentCtx = {}) {
   const body = [
-    "var colorFunctions = {}, activeDocumentCtx = {}, workspaceCtx = {};",
+    "var workspaceCtx = {};",
     "var dialogState = null;",
     "var console = { log() {}, warn() {} };",
     "function updateBindings() {}",
     "function syncPanelColorState() {}",
     cutVar("_NAMESPACES"),
+    cutVar("OUTER_WHITE_SPACE"),
     cutVar("STATE_TO_PANEL_FIELD"),
+    cutObjectVar("colorFunctions"),
     ...FUNCTIONS.map(cutFunction),
-    "return { runEffects, dispatch };",
+    "return { runEffects, dispatch, resolve, evalExpr };",
   ].join("\n");
-  const make = new Function("state", "panelState", "actions", body);
-  return { state, panelState, ...make(state, panelState, actions) };
+  const make = new Function("state", "panelState", "actions", "activeDocumentCtx", body);
+  return { state, panelState, activeDocumentCtx, ...make(state, panelState, actions, activeDocumentCtx) };
 }
 
 function run(effects, { state = {}, panel = {}, actions = {}, ctx = {} } = {}) {
@@ -222,5 +236,68 @@ describe("the Dashed box of the Stroke panel", () => {
       WORKSPACE.actions);
     p.dispatch("toggle_dashed_line", {});
     assert.deepEqual([p.panelState.dashed, p.state.stroke_dashed], [false, false]);
+  });
+});
+
+describe("Color menu: Invert and Complement (row 782)", () => {
+  const colorVectors = EXPR_CONFORMANCE.filter(
+    (v) => /^(invert|complement)\(/.test(v.expr));
+
+  it("matches every invert and complement vector in test_fixtures/expressions/conformance.json", () => {
+    assert.ok(colorVectors.length >= 11, `expected >= 11 vectors, got ${colorVectors.length}`);
+    for (const v of colorVectors) {
+      const p = page(Object.assign({}, v.state || {}), {});
+      const got = p.evalExpr(v.expr, {});
+      assert.equal(got, v.expected, `${v.expr} -> ${JSON.stringify(got)}, expected ${JSON.stringify(v.expected)}`);
+    }
+  });
+
+  it("invert_active_color inverts fill or stroke and pushes to recent_colors", () => {
+    const pFill = page(
+      { fill_on_top: true, fill_color: "#c86432", stroke_color: "#000000" },
+      {}, WORKSPACE.actions, { has_selection: false, recent_colors: [] });
+    pFill.dispatch("invert_active_color", {});
+    assert.equal(pFill.state.fill_color, "#379bcd");
+    assert.equal(pFill.state.stroke_color, "#000000");
+    assert.deepEqual(pFill.activeDocumentCtx.recent_colors, ["#379bcd"]);
+
+    const pStroke = page(
+      { fill_on_top: false, fill_color: "#c86432", stroke_color: "#000000" },
+      {}, WORKSPACE.actions, { has_selection: false, recent_colors: [] });
+    pStroke.dispatch("invert_active_color", {});
+    assert.equal(pStroke.state.fill_color, "#c86432");
+    assert.equal(pStroke.state.stroke_color, "#ffffff");
+    assert.deepEqual(pStroke.activeDocumentCtx.recent_colors, ["#ffffff"]);
+  });
+
+  it("complement_active_color rotates hue by 180° (exact form), leaves gray unchanged, and complements near-gray", () => {
+    const pFill = page(
+      { fill_on_top: true, fill_color: "#c86432", stroke_color: "#000000" },
+      {}, WORKSPACE.actions, { has_selection: false, recent_colors: [] });
+    pFill.dispatch("complement_active_color", {});
+    assert.equal(pFill.state.fill_color, "#3296c8");
+    assert.equal(pFill.state.stroke_color, "#000000");
+    assert.deepEqual(pFill.activeDocumentCtx.recent_colors, ["#3296c8"]);
+
+    const pStroke = page(
+      { fill_on_top: false, fill_color: "#000000", stroke_color: "#ff0000" },
+      {}, WORKSPACE.actions, { has_selection: false, recent_colors: [] });
+    pStroke.dispatch("complement_active_color", {});
+    assert.equal(pStroke.state.stroke_color, "#00ffff");
+    assert.deepEqual(pStroke.activeDocumentCtx.recent_colors, ["#00ffff"]);
+
+    const pGray = page(
+      { fill_on_top: true, fill_color: "#808080", stroke_color: "#000000" },
+      {}, WORKSPACE.actions, { has_selection: false, recent_colors: [] });
+    pGray.dispatch("complement_active_color", {});
+    assert.equal(pGray.state.fill_color, "#808080");
+    assert.deepEqual(pGray.activeDocumentCtx.recent_colors, []);
+
+    const pNearGray = page(
+      { fill_on_top: true, fill_color: "#fffefe", stroke_color: "#000000" },
+      {}, WORKSPACE.actions, { has_selection: false, recent_colors: [] });
+    pNearGray.dispatch("complement_active_color", {});
+    assert.equal(pNearGray.state.fill_color, "#feffff");
+    assert.deepEqual(pNearGray.activeDocumentCtx.recent_colors, ["#feffff"]);
   });
 });

@@ -96,7 +96,8 @@ actions:
       reload: the HOST holds the version to return to (the bytes the tab
       was last opened from or saved as) and opens it; the interpreter reads
       no file. When the document is not modified, or the host holds no
-      saved version, it changes nothing. A host may ask the artist to
+      saved version, or that version is not well-formed XML and so does not
+      open (the file was damaged since), it changes nothing. A host may ask the artist to
       confirm before it dispatches the action (the Mac and the browser do);
       the action itself never asks.
     category: file

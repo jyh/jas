@@ -655,10 +655,10 @@
       "checker_gap": "each case pins the unread SVG feature keys and the exact YAML-rendered notice sentence and overwrite-line visibility from workspace/dialogs/open_unread_notice.yaml; all three consumers assert against the corpus directly",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_open_unread_notice.py)",
-        "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus and svg_empty_svg_layer_name_corpus)",
-        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus and svgEmptySvgLayerNameCorpus)"
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus, svg_empty_svg_layer_name_corpus and svg_broken_xml_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus, svgEmptySvgLayerNameCorpus and svgBrokenXmlCorpus)"
       },
-      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations, deeply nested groups). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml. empty_svg_layer.json pins that an empty <svg> (or one whose children do not open) yields a single empty layer named \"Layer\" across Rust, Swift, and Python."
+      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations, deeply nested groups). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml. empty_svg_layer.json pins that an empty <svg> (or one whose children do not open) yields a single empty layer named \"Layer\" across Rust, Swift, and Python. broken_xml.json (row 825) pins XML 1.0 well-formedness refusal (duplicate attributes, unquoted/malformed attributes, bare `&`/unknown entities, mismatched end tags, truncated documents, bad comments/PIs/prolog/epilog) and valid-XML controls across Rust, Swift, and Python; its refused_notice pins what File > Open tells the person (workspace/dialogs/open_refused_notice.yaml), and that no canvas is opened."
     },
     "test_fixtures/svg_deep_groups": {
       "kind": "fixtures",
@@ -761,10 +761,10 @@
       "checker_gap": "each vector pins exact matrix-entry spelling bytes and transform/instance-transform output, and each default-attribute case pins save1==save2 idempotence and omission/presence of default-printing attributes across all three ports",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_save_spelling.py)",
-        "rust": "path literal (include_str! in src/geometry/svg.rs matrix_entry_spelling_corpus and default_attrs_idempotence_corpus)",
-        "swift": "path literal (Tests/Geometry/SvgTests.swift matrixEntrySpellingCorpus and defaultAttrsIdempotenceCorpus)"
+        "rust": "path literal (include_str! in src/geometry/svg.rs matrix_entry_spelling_corpus, default_attrs_idempotence_corpus and characters_a_file_can_not_hold)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift matrixEntrySpellingCorpus, defaultAttrsIdempotenceCorpus and charactersAFileCanNotHold)"
       },
-      "notes": "Shared SVG writer laws across Rust, Swift, and Python: matrix multiplier spelling (fmt_matrix_entry / fmtMatrixEntry) with 4dp translations, and save-1==save-2 idempotence for default-printing stroke-dashoffset/opacity/fill-opacity/stroke-opacity/rgba alpha."
+      "notes": "Shared SVG writer laws across Rust, Swift, and Python: matrix multiplier spelling (fmt_matrix_entry / fmtMatrixEntry) with 4dp translations, and save-1==save-2 idempotence for default-printing stroke-dashoffset/opacity/fill-opacity/stroke-opacity/rgba alpha. characters.json pins that a character XML 1.0 can not say is left out of the file (escape_xml / escapeXml / _escape_xml), and that a text holding one saves as a file that opens."
     },
     "test_fixtures/svg_masks": {
       "kind": "fixtures",

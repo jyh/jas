@@ -128,10 +128,14 @@ public struct FifoView: Equatable {
 /// `open <path>`: File > Open's document, without its dialog.
 public enum FifoOpen {
     /// The model File > Open builds for this file: `documentForOpen` over
-    /// its text, with the path as the filename. Throws if it cannot be read.
+    /// its text, with the path as the filename. Throws if it cannot be read,
+    /// or is refused (`openSvgOrRefuse`).
     public static func model(path: String) throws -> Model {
         let svg = try String(contentsOfFile: path, encoding: .utf8)
-        return Model(document: documentForOpen(svg), filename: path)
+        guard case .document(let document) = openSvgOrRefuse(svg, filename: path) else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: path])
+        }
+        return Model(document: document, filename: path)
     }
 }
 
