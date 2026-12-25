@@ -784,11 +784,7 @@ public class Controller {
         return poly.map { inv.applyPoint($0.0, $0.1) }
     }
 
-    /// The predicate's second argument is the element's PARENT frame: the
-    /// transform mapping its parent's space to document space (`nil` is the
-    /// identity) — the layer's transform for a layer child, layer · group for
-    /// a group member (transform-correct path verbs S6). Twin of Rust
-    /// `select_flat`.
+    /// `outer · inner`, where `nil` is the identity.
     private func composeSelectionFrame(_ outer: Transform?, _ inner: Transform?) -> Transform? {
         switch (outer, inner) {
         case let (o?, i?): return o.multiply(i)
@@ -796,9 +792,12 @@ public class Controller {
         }
     }
 
-    /// One selection rule for a group, sublayer, `TransformedElem` wrapper, and leaf (row 856).
-    /// Locked or invisible elements — and any locked/invisible members inside a group or
-    /// transformed wrapper — never answer for their unit. Twin of Rust `selectable_unit_hits`.
+    /// Whether a free, visible leaf of this unit is hit: one rule for a group,
+    /// a layer in a layer, a `TransformedElem` wrapper and a leaf (row 856). A
+    /// locked or hidden element never answers for its unit, and a lock binds
+    /// what is inside it (transcripts/LAYER_STRUCTURE.md section 13). The band
+    /// ASKS about members and ANSWERS with the unit alone (section 16.4), so
+    /// the caller appends one path. Twin of Rust `selectable_unit_hits`.
     private func selectableUnitHits(_ elem: Element, _ ancestorVis: Visibility, _ parentFrame: Transform?,
                                     _ predicate: (Element, Transform?) -> Bool) -> Bool {
         if elem.isLocked { return false }
@@ -815,6 +814,10 @@ public class Controller {
         return predicate(elem, parentFrame)
     }
 
+    /// The predicate's second argument is the element's PARENT frame: the
+    /// transform mapping its parent's space to document space (`nil` is the
+    /// identity), composed down through each group and wrapper
+    /// (transform-correct path verbs S6). Twin of Rust `select_flat`.
     private func selectFlat(_ model: Model, predicate: (Element, Transform?) -> Bool, extend: Bool) {
         let doc = model.document
         var selection: Selection = []

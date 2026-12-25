@@ -1192,10 +1192,13 @@ class Controller:
         parent_frame: Transform | None,
         predicate: Callable[[Element, Transform | None], bool],
     ) -> bool:
-        """One selection rule for a Group, Layer, TransformedElem wrapper, and leaf (row 856).
+        """Whether a free, visible leaf of this unit is hit: one rule for a group,
+        a layer in a layer, a TransformedElem wrapper and a leaf (row 856).
 
-        Locked or invisible elements (and any locked/invisible members inside a
-        group or transformed wrapper) never answer for their unit."""
+        A locked or hidden element never answers for its unit, and a lock binds
+        what is inside it (transcripts/LAYER_STRUCTURE.md section 13). The band
+        ASKS about members and ANSWERS with the unit alone (section 16.4), so
+        the caller adds one path."""
         if elem.locked:
             return False
         vis = min(ancestor_vis, elem.visibility, key=lambda v: v.value)
@@ -1216,11 +1219,11 @@ class Controller:
     def _select_flat(self, predicate: Callable[[Element, Transform | None], bool],
                      *, extend: bool = False,
                      root: ElementPath | None = None) -> None:
-        """Flat 2-level selection.
+        """The units are the direct children of each layer.
 
-        Iterates layers and their direct children. A group or transformed
-        wrapper containing at least one unlocked, visible hit is selected ALONE
-        (section 20 / row 856). Parameterized by *predicate*, which receives an
+        A group or transformed wrapper holding at least one free, visible hit,
+        at any depth, is selected ALONE (section 16.4; ``_selectable_unit_hits``).
+        Parameterized by *predicate*, which receives an
         element and its parent frame (mapping parent space to document space)."""
         doc = self._model.document
         if root:
@@ -1330,7 +1333,7 @@ class Controller:
         """Select all elements whose bounds intersect the given rectangle.
 
         A group or transformed wrapper answers alone when any free, visible
-        member intersects (section 16.4 / 20 / row 856). With ``root`` (the
+        member intersects (section 16.4, row 856). With ``root`` (the
         innermost isolation entry, G11) the units are that container's children;
         a band outside it selects nothing.
         """

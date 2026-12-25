@@ -63,5 +63,28 @@
    {"op": "select_rect", "x": 10, "y": 88, "width": 80, "height": 18, "extend": false}
   ],
   "expected_json": "marquee_transformed_hidden_locked_none_expected.json"
+ },
+ {
+  "_doc": [
+   "`#group-of-wrappers` [0,5] is a Group round a wrapper round a wrapper round a visible Rect,",
+   "drawn at x=150..168, y=84..96. No two of its four frames commute (the group's transform, the",
+   "outer wrapper's own transform, the two matrices), so a frame left out or two in the wrong",
+   "order draw the Rect elsewhere, and this band is empty."
+  ],
+  "name": "marquee_over_a_shape_in_two_wrappers_in_a_group_selects_the_group",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 154, "y": 87, "width": 10, "height": 6, "extend": false}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_two_wrappers_expected.json"
+ },
+ {
+  "_doc": "The same band with the group isolated: its child, the outer wrapper [0,5,0], is the unit.",
+  "name": "marquee_over_a_shape_in_two_wrappers_in_the_isolated_group_selects_the_wrapper",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 154, "y": 87, "width": 10, "height": 6, "extend": false, "root": [0, 5]}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_two_wrappers_isolated_expected.json"
  }
 ]

@@ -3539,11 +3539,7 @@ fn polygon_in_parent_space(
     Some(poly.iter().map(|&(x, y)| inv.apply_point(x, y)).collect())
 }
 
-/// The predicate's second argument is the element's PARENT frame: the
-/// transform mapping its parent's space to document space (`None` is the
-/// identity) — the layer's transform for a layer child, and the layer's
-/// composed with the group's for a group member (transform-correct path verbs
-/// S6). Twin of JasSwift `selectFlat`.
+/// `outer · inner`, where `None` is the identity.
 fn compose_selection_frame(
     outer: Option<crate::geometry::element::Transform>,
     inner: Option<crate::geometry::element::Transform>,
@@ -3554,9 +3550,12 @@ fn compose_selection_frame(
     }
 }
 
-/// One selection rule for a group, sublayer, `TransformedElem` wrapper, and leaf (row 856).
-/// Locked or invisible elements — and any locked/invisible members inside a group or
-/// transformed wrapper — never answer for their unit.
+/// Whether a free, visible leaf of this unit is hit: one rule for a group, a
+/// layer in a layer, a `TransformedElem` wrapper and a leaf (row 856). A locked
+/// or hidden element never answers for its unit, and a lock binds what is
+/// inside it (transcripts/LAYER_STRUCTURE.md section 13). The band ASKS about
+/// members and ANSWERS with the unit alone (section 16.4), so the caller pushes
+/// one path. Twin of JasSwift `selectableUnitHits`.
 fn selectable_unit_hits(
     elem: &Element,
     ancestor_vis: crate::geometry::element::Visibility,
@@ -3584,6 +3583,10 @@ fn selectable_unit_hits(
     predicate(elem, parent_frame)
 }
 
+/// The predicate's second argument is the element's PARENT frame: the
+/// transform mapping its parent's space to document space (`None` is the
+/// identity), composed down through each group and wrapper (transform-correct
+/// path verbs S6). Twin of JasSwift `selectFlat`.
 fn select_flat(
     model: &mut Model,
     predicate: impl Fn(&Element, Option<crate::geometry::element::Transform>) -> bool,

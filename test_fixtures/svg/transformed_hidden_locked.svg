@@ -41,5 +41,20 @@
       <rect display="none" x="16" y="120" width="32" height="16" fill="rgb(255,0,0)" stroke="none"/>
       <rect x="80" y="120" width="32" height="16" fill="rgb(0,128,0)" stroke="none" jas:locked="true"/>
     </g>
+    <g id="group-of-wrappers" transform="matrix(1.5,0.0,0.0,1.0,182,0)">
+      <g data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(1.0,0.0,0.0,2.0,0,4)" data-jas-own-transform="matrix(1.0,0.0,0.0,1.0,0,68)" transform="matrix(1.0,0.0,0.0,1.0,0,68)">
+        <g>
+          <rect x="12" y="44" width="16" height="16" fill="rgb(0,0,255)" stroke="none"/>
+        </g>
+        <g display="none" data-jas-transformed-source="true">
+          <g data-jas-live="transformed" data-jas-scale-strokes="false" data-jas-matrix="matrix(2.0,0.0,0.0,1.0,4,0)">
+            <rect x="12" y="20" width="16" height="8" fill="rgb(0,0,255)" stroke="none"/>
+            <g display="none" data-jas-transformed-source="true">
+              <rect x="4" y="20" width="8" height="8" fill="rgb(0,0,255)" stroke="none"/>
+            </g>
+          </g>
+        </g>
+      </g>
+    </g>
   </g>
 </svg>
