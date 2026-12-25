@@ -584,6 +584,55 @@ def test_font_shorthand_cascade_and_attr_ignored():
     t_rst = first_text('<text font-weight="bold" font-style="italic" font-variant="small-caps" style="font:20px serif" x="10" y="60">H</text>')
     assert abs(t_rst.font_size - 15.0) < 1e-6 and t_rst.font_weight == "normal" and t_rst.font_style == "normal" and t_rst.font_variant == ""
 
+    # Row 875 v2 (five review points + line-height bogus/negative):
+    # 1. Pure-number calc() line-height in shorthand and longhand, plus bogus/-1 dropped and calc(-1) -> 0pt.
+    t_lh_sh = first_text('<text style="font:18px/calc(1 + 1) serif" x="10" y="60">H</text>')
+    assert abs(t_lh_sh.font_size - 13.5) < 1e-6 and t_lh_sh.font_family == "serif" and t_lh_sh.line_height == "27pt"
+    t_lh_ln = first_text('<text style="font-size:18px;line-height:calc(1 + 1)" x="10" y="60">H</text>')
+    assert abs(t_lh_ln.font_size - 13.5) < 1e-6 and t_lh_ln.line_height == "27pt"
+    t_lh_bad = first_text('<text style="font-size:18px;line-height:2;line-height:bogus;line-height:-1;line-height:calc(1 + 1px)" x="10" y="60">H</text>')
+    assert t_lh_bad.line_height == "27pt"
+    t_lh_neg = first_text('<text style="font-size:18px;line-height:calc(-1)" x="10" y="60">H</text>')
+    assert t_lh_neg.line_height == "0pt"
+
+    # 2. No-space quote and closing-paren token boundaries.
+    t_q1 = first_text('<text style="font:18px&#39;Courier New&#39;" x="10" y="60">H</text>')
+    assert abs(t_q1.font_size - 13.5) < 1e-6 and t_q1.font_family == "'Courier New'"
+    t_q2 = first_text('<text style="font:18px/1.5&#39;Courier New&#39;" x="10" y="60">H</text>')
+    assert abs(t_q2.font_size - 13.5) < 1e-6 and t_q2.line_height == "20.25pt" and t_q2.font_family == "'Courier New'"
+    t_q3 = first_text('<text style="font:calc(18px)serif" x="10" y="60">H</text>')
+    assert abs(t_q3.font_size - 13.5) < 1e-6 and t_q3.font_family == "serif"
+
+    # 3. Generic family + trailing word rejected in font and font-family; non-generic + generic accepted.
+    for bad_fam in ("serif serif", "serif sans", "math x", "system-ui x", "fantasy one", "-webkit-body x"):
+        tf_sh = first_text(f'<text font-size="40" font-family="Georgia" style="font:18px {bad_fam}" x="10" y="60">H</text>')
+        assert abs(tf_sh.font_size - 30.0) < 1e-6 and tf_sh.font_family == "Georgia", f"shorthand {bad_fam}"
+        tf_ln = first_text(f'<text style="font-family:Georgia;font-family:{bad_fam}" x="10" y="60">H</text>')
+        assert tf_ln.font_family == "Georgia", f"longhand {bad_fam}"
+    tf_ok1 = first_text('<text style="font:18px Arial serif" x="10" y="60">H</text>')
+    assert abs(tf_ok1.font_size - 13.5) < 1e-6 and tf_ok1.font_family == "Arial serif"
+    tf_ok2 = first_text('<text style="font:18px ui-serif x" x="10" y="60">H</text>')
+    assert abs(tf_ok2.font_size - 13.5) < 1e-6 and tf_ok2.font_family == "ui-serif x"
+
+    # 4. `oblique 0` rejected in both font and font-style; `oblique 0deg` normalizes to `normal`.
+    t_ob0 = first_text('<text font-size="40" style="font-style:italic;font-style:oblique 0;font:oblique 0 18px serif" x="10" y="60">H</text>')
+    assert abs(t_ob0.font_size - 30.0) < 1e-6 and t_ob0.font_style == "italic"
+    t_ob0d = first_text('<text style="font:oblique 0deg 18px serif" x="10" y="60">H</text>')
+    assert abs(t_ob0d.font_size - 13.5) < 1e-6 and t_ob0d.font_style == "normal"
+
+    # 5. `<tspan style="font:inherit|unset|revert|var(--missing)|initial">` does not leak CSS-wide keywords.
+    t_sp = first_text(
+        '<text font-family="Georgia" font-size="24" font-weight="bold" font-style="italic">'
+        'A<tspan style="font:inherit">B</tspan><tspan style="font:unset">C</tspan>'
+        '<tspan style="font:revert">D</tspan><tspan style="font:var(--missing)">E</tspan>'
+        '<tspan style="font:initial">F</tspan></text>'
+    )
+    for sp in t_sp.tspans[1:5]:
+        assert sp.font_family is None and sp.font_weight is None and sp.font_style is None and sp.font_variant is None
+    sp_init = t_sp.tspans[5]
+    assert sp_init.font_family == "sans-serif" and abs(sp_init.font_size - 12.0) < 1e-6
+    assert sp_init.font_weight == "normal" and sp_init.font_style == "normal" and sp_init.font_variant == "normal"
+
 
 def _each_twin(path, floor):
     with open(path, encoding="utf-8") as f:

@@ -9951,17 +9951,37 @@ private func isValidCssFontWeight(_ raw: String) -> Bool {
     }
 }
 
+private func parseCssFontAngleDeg(_ raw: String) -> Double? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty || parseSvgNumberStrict(s) != nil { return nil }
+    return parseCssAngleDeg(s)
+}
+
 private func isValidCssFontStyle(_ raw: String) -> Bool {
     let s = trimSvgWs(raw)
     let low = cssAsciiLower(s)
-    if low == "normal" || low == "italic" || low == "oblique" { return true }
+    if cssSame(low, "normal") || cssSame(low, "italic") || cssSame(low, "oblique") { return true }
     let scalars = Array(s.unicodeScalars)
-    if low.hasPrefix("oblique"), scalars.count > 7, isSvgWsScalar(scalars[7]) {
+    if low.utf8.starts(with: "oblique".utf8), scalars.count > 7, isSvgWsScalar(scalars[7]) {
         let rest = String(String.UnicodeScalarView(scalars[7...]))
-        guard let ang = parseCssAngleDeg(rest) else { return false }
+        guard let ang = parseCssFontAngleDeg(rest) else { return false }
         return ang >= -90.0 && ang <= 90.0
     }
     return false
+}
+
+private func isValidCssLineHeight(_ raw: String) -> Bool {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    if cssSame(cssAsciiLower(s), "normal") { return true }
+    if isCssCalc(s) {
+        if evalCssCalc(s, mode: .number, whole: 0.0, font: 16.0, rootFont: 16.0, rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: false, pctAsNumber: false) != nil {
+            return true
+        }
+        return evalCssCalc(s, mode: .length, whole: 100.0, font: 16.0, rootFont: 16.0, rootVw: 100.0, rootVh: 100.0, allowUnitless: false, allowPct: true, pctAsNumber: false) != nil
+    }
+    if let v = parseSvgNumberStrict(s) { return v >= 0.0 }
+    return isValidCssGeometryLength(s, nonNegative: true, calcAllowUnitless: false)
 }
 
 private let cssFontLonghands: [String] = [
@@ -9991,7 +10011,11 @@ private func nextCssFontToken(_ scalars: [Unicode.Scalar], _ startIdx: Int) -> (
             depth += 1
         } else if c == ")" && depth > 0 {
             depth -= 1
-        } else if depth == 0 && (isSvgWsScalar(c) || c == "/") {
+            if depth == 0 {
+                i += 1
+                break
+            }
+        } else if depth == 0 && (isSvgWsScalar(c) || c == "/" || c == "\"" || c == "'") {
             break
         }
         i += 1
@@ -10042,9 +10066,9 @@ private func expandCssFontShorthand(_ raw: String) -> [(String, String)]? {
             seenStyle = true
             let (peek, peekEnd) = nextCssFontToken(scalars, nextI)
             if !peek.isEmpty,
-               let ang = parseCssAngleDeg(peek), ang >= -90.0 && ang <= 90.0,
-               !(peekEnd < n && scalars[peekEnd] == "/") {
-                style = "oblique " + cssAsciiLower(peek)
+               !(peekEnd < n && scalars[peekEnd] == "/"),
+               let ang = parseCssFontAngleDeg(peek), ang >= -90.0 && ang <= 90.0 {
+                style = ang == 0.0 ? "normal" : ("oblique " + cssAsciiLower(peek))
                 i = peekEnd
             } else {
                 style = "oblique"
@@ -10096,9 +10120,7 @@ private func expandCssFontShorthand(_ raw: String) -> [(String, String)]? {
         let lhLow = cssAsciiLower(lhTok)
         if cssSame(lhLow, "normal") {
             lineNorm = "initial"
-        } else if let lv = parseSvgNumberStrict(lhTok), lv >= 0.0 {
-            lineNorm = lhTok
-        } else if isValidCssGeometryLength(lhTok, nonNegative: true, calcAllowUnitless: false) {
+        } else if isValidCssLineHeight(lhTok) {
             lineNorm = lhTok
         } else {
             return nil
@@ -10381,12 +10403,16 @@ private func isValidCssFontFamily(_ raw: String) -> Bool {
             if t.contains("'") || t.contains("\"") { return false }
             let toks = splitSvgWs(t)
             if toks.isEmpty { return false }
+            let firstLow = cssAsciiLower(toks[0])
             if toks.count == 1 {
-                switch cssAsciiLower(toks[0]) {
-                case "initial", "inherit", "unset", "revert", "revert-layer", "default":
+                if cssSame(firstLow, "initial") || cssSame(firstLow, "inherit") || cssSame(firstLow, "unset")
+                    || cssSame(firstLow, "revert") || cssSame(firstLow, "revert-layer") || cssSame(firstLow, "default") {
                     return false
-                default: break
                 }
+            } else if cssSame(firstLow, "serif") || cssSame(firstLow, "sans-serif") || cssSame(firstLow, "monospace")
+                || cssSame(firstLow, "cursive") || cssSame(firstLow, "fantasy") || cssSame(firstLow, "system-ui")
+                || cssSame(firstLow, "math") || cssSame(firstLow, "-webkit-body") {
+                return false
             }
             if !toks.allSatisfy(isValidCssIdent) { return false }
         }
@@ -10438,7 +10464,17 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         default: return isValidCssGeometryLength(s, nonNegative: true) ? s : nil
         }
     case "font-weight": return isValidCssFontWeight(s) ? low : nil
-    case "font-style": return isValidCssFontStyle(s) ? low : nil
+    case "font-style":
+        guard isValidCssFontStyle(s) else { return nil }
+        let scalars = Array(s.unicodeScalars)
+        if low.utf8.starts(with: "oblique".utf8), scalars.count > 7, isSvgWsScalar(scalars[7]) {
+            let rest = String(String.UnicodeScalarView(scalars[7...]))
+            if parseCssFontAngleDeg(rest) == 0.0 { return "normal" }
+        }
+        return low
+    case "line-height":
+        if cssSame(low, "normal") { return "normal" }
+        return isValidCssLineHeight(s) ? s : nil
     case "letter-spacing", "word-spacing":
         if low == "normal" { return "normal" }
         return isValidCssGeometryLength(s, nonNegative: false) ? s : nil

@@ -11487,6 +11487,14 @@ fn is_valid_css_font_weight(raw: &str) -> bool {
     parse_svg_number_strict(s).is_some_and(|v| (1.0..=1000.0).contains(&v))
 }
 
+fn parse_css_font_angle_deg(raw: &str) -> Option<f64> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() || parse_svg_number_strict(s).is_some() {
+        return None;
+    }
+    foreign::parse_css_angle_deg(s)
+}
+
 fn is_valid_css_font_style(raw: &str) -> bool {
     let s = trim_svg_ws(raw);
     let low = s.to_ascii_lowercase();
@@ -11494,9 +11502,25 @@ fn is_valid_css_font_style(raw: &str) -> bool {
         return true;
     }
     if low.starts_with("oblique") && s.as_bytes().get(7).is_some_and(|b| is_svg_ws_char(*b as char)) {
-        return foreign::parse_css_angle_deg(&s[7..]).is_some_and(|a| (-90.0..=90.0).contains(&a));
+        return parse_css_font_angle_deg(&s[7..]).is_some_and(|a| (-90.0..=90.0).contains(&a));
     }
     false
+}
+
+fn is_valid_css_line_height(raw: &str) -> bool {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return false; }
+    if s.eq_ignore_ascii_case("normal") { return true; }
+    if foreign::is_css_calc(s) {
+        if foreign::eval_css_calc(s, foreign::CalcMode::Number, 0.0, 16.0, 16.0, 300.0, 150.0, false, false, false).is_some() {
+            return true;
+        }
+        return foreign::eval_css_calc(s, foreign::CalcMode::Length, 100.0, 16.0, 16.0, 100.0, 100.0, false, true, false).is_some();
+    }
+    if let Some(v) = parse_svg_number_strict(s) {
+        return v >= 0.0;
+    }
+    is_valid_css_geometry_length(s, true, false)
 }
 
 const CSS_FONT_STRETCH_WORDS: &[&str] = &[
@@ -11519,8 +11543,14 @@ fn next_css_font_token(s: &str, mut i: usize) -> (&str, usize) {
     while i < n {
         match b[i] {
             b'(' => depth += 1,
-            b')' if depth > 0 => depth -= 1,
-            c if depth == 0 && (is_svg_ws_char(c as char) || c == b'/') => break,
+            b')' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    i += 1;
+                    break;
+                }
+            }
+            c if depth == 0 && (is_svg_ws_char(c as char) || matches!(c, b'/' | b'"' | b'\'')) => break,
             _ => {}
         }
         i += 1;
@@ -11578,12 +11608,18 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
                 if seen_style { return None; }
                 seen_style = true;
                 let (peek, peek_end) = next_css_font_token(s, next_i);
-                if !peek.is_empty()
-                    && foreign::parse_css_angle_deg(peek).is_some_and(|a| (-90.0..=90.0).contains(&a))
-                    && !(peek_end < n && b[peek_end] == b'/')
-                {
-                    style = format!("oblique {}", peek.to_ascii_lowercase());
-                    i = peek_end;
+                if !peek.is_empty() && !(peek_end < n && b[peek_end] == b'/') {
+                    if let Some(a) = parse_css_font_angle_deg(peek).filter(|a| (-90.0..=90.0).contains(a)) {
+                        style = if a == 0.0 {
+                            "normal".to_string()
+                        } else {
+                            format!("oblique {}", peek.to_ascii_lowercase())
+                        };
+                        i = peek_end;
+                    } else {
+                        style = "oblique".to_string();
+                        i = next_i;
+                    }
                 } else {
                     style = "oblique".to_string();
                     i = next_i;
@@ -11646,9 +11682,7 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
         let lh_low = lh_tok.to_ascii_lowercase();
         if lh_low == "normal" {
             line_norm = "initial".to_string();
-        } else if parse_svg_number_strict(lh_tok).is_some_and(|v| v >= 0.0) {
-            line_norm = lh_tok.to_string();
-        } else if is_valid_css_geometry_length(lh_tok, true, false) {
+        } else if is_valid_css_line_height(lh_tok) {
             line_norm = lh_tok.to_string();
         } else {
             return None;
@@ -11945,6 +11979,15 @@ fn is_valid_css_font_family(raw: &str) -> bool {
             {
                 return false;
             }
+            if toks.len() > 1
+                && matches!(
+                    toks[0].to_ascii_lowercase().as_str(),
+                    "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy"
+                        | "system-ui" | "math" | "-webkit-body"
+                )
+            {
+                return false;
+            }
             if !toks.into_iter().all(is_valid_css_ident) {
                 return false;
             }
@@ -12005,7 +12048,22 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             }
         }
         "font-weight" => is_valid_css_font_weight(s).then_some(low),
-        "font-style" => is_valid_css_font_style(s).then_some(low),
+        "font-style" => {
+            if !is_valid_css_font_style(s) {
+                None
+            } else if low.starts_with("oblique")
+                && s.as_bytes().get(7).is_some_and(|b| is_svg_ws_char(*b as char))
+                && parse_css_font_angle_deg(&s[7..]) == Some(0.0)
+            {
+                Some("normal".to_string())
+            } else {
+                Some(low)
+            }
+        }
+        "line-height" => {
+            if low == "normal" { Some("normal".to_string()) }
+            else { is_valid_css_line_height(s).then(|| s.to_string()) }
+        }
         "letter-spacing" | "word-spacing" => {
             if low == "normal" { Some("normal".to_string()) }
             else { is_valid_css_geometry_length(s, false, true).then(|| s.to_string()) }
@@ -21133,5 +21191,55 @@ mod clip_path_and_mask_save_tests {
         }
         let t_rst = text(r#"<text font-weight="bold" font-style="italic" font-variant="small-caps" style="font:20px serif" x="10" y="60">H</text>"#);
         assert!((t_rst.font_size - 15.0).abs() < 1e-6 && t_rst.font_weight == "normal" && t_rst.font_style == "normal" && t_rst.font_variant.is_empty());
+
+        // Row 875 v2: calc() numeric line-height, bogus/-1 line-height, no-space quote/paren,
+        // generic+word family rejection, oblique 0 rejection, and tspan CSS-wide keyword cleanup.
+        let t_lh_sh = text(r#"<text style="font:18px/calc(1 + 1) serif" x="10" y="60">H</text>"#);
+        assert!((t_lh_sh.font_size - 13.5).abs() < 1e-6 && t_lh_sh.font_family == "serif" && t_lh_sh.line_height == "27pt");
+        let t_lh_ln = text(r#"<text style="font-size:18px;line-height:calc(1 + 1)" x="10" y="60">H</text>"#);
+        assert!((t_lh_ln.font_size - 13.5).abs() < 1e-6 && t_lh_ln.line_height == "27pt");
+        let t_lh_bad = text(r#"<text style="font-size:18px;line-height:2;line-height:bogus;line-height:-1;line-height:calc(1 + 1px)" x="10" y="60">H</text>"#);
+        assert_eq!(t_lh_bad.line_height, "27pt");
+        let t_lh_neg = text(r#"<text style="font-size:18px;line-height:calc(-1)" x="10" y="60">H</text>"#);
+        assert_eq!(t_lh_neg.line_height, "0pt");
+
+        let t_q1 = text(r#"<text style="font:18px'Courier New'" x="10" y="60">H</text>"#);
+        assert!((t_q1.font_size - 13.5).abs() < 1e-6 && t_q1.font_family == "'Courier New'");
+        let t_q2 = text(r#"<text style="font:18px/1.5'Courier New'" x="10" y="60">H</text>"#);
+        assert!((t_q2.font_size - 13.5).abs() < 1e-6 && t_q2.line_height == "20.25pt" && t_q2.font_family == "'Courier New'");
+        let t_q3 = text(r#"<text style="font:calc(18px)serif" x="10" y="60">H</text>"#);
+        assert!((t_q3.font_size - 13.5).abs() < 1e-6 && t_q3.font_family == "serif");
+
+        for bad_fam in ["serif serif", "serif sans", "math x", "system-ui x", "fantasy one", "-webkit-body x"] {
+            let tf_sh = text(&format!(r#"<text font-size="40" font-family="Georgia" style="font:18px {bad_fam}" x="10" y="60">H</text>"#));
+            assert!((tf_sh.font_size - 30.0).abs() < 1e-6 && tf_sh.font_family == "Georgia", "shorthand {bad_fam}");
+            let tf_ln = text(&format!(r#"<text style="font-family:Georgia;font-family:{bad_fam}" x="10" y="60">H</text>"#));
+            assert_eq!(tf_ln.font_family, "Georgia", "longhand {bad_fam}");
+        }
+        let tf_ok1 = text(r#"<text style="font:18px Arial serif" x="10" y="60">H</text>"#);
+        assert!((tf_ok1.font_size - 13.5).abs() < 1e-6 && tf_ok1.font_family == "Arial serif");
+        let tf_ok2 = text(r#"<text style="font:18px ui-serif x" x="10" y="60">H</text>"#);
+        assert!((tf_ok2.font_size - 13.5).abs() < 1e-6 && tf_ok2.font_family == "ui-serif x");
+
+        let t_ob0 = text(r#"<text font-size="40" style="font-style:italic;font-style:oblique 0;font:oblique 0 18px serif" x="10" y="60">H</text>"#);
+        assert!((t_ob0.font_size - 30.0).abs() < 1e-6 && t_ob0.font_style == "italic");
+        let t_ob0d = text(r#"<text style="font:oblique 0deg 18px serif" x="10" y="60">H</text>"#);
+        assert!((t_ob0d.font_size - 13.5).abs() < 1e-6 && t_ob0d.font_style == "normal");
+
+        let t_sp = text(concat!(
+            r#"<text font-family="Georgia" font-size="24" font-weight="bold" font-style="italic">"#,
+            r#"A<tspan style="font:inherit">B</tspan><tspan style="font:unset">C</tspan>"#,
+            r#"<tspan style="font:revert">D</tspan><tspan style="font:var(--missing)">E</tspan>"#, // css-shorthand-fixture
+            r#"<tspan style="font:initial">F</tspan></text>"#,
+        ));
+        for sp in &t_sp.tspans[1..5] {
+            assert!(sp.font_family.is_none() && sp.font_weight.is_none() && sp.font_style.is_none() && sp.font_variant.is_none());
+        }
+        let sp_init = &t_sp.tspans[5];
+        assert_eq!(sp_init.font_family.as_deref(), Some("sans-serif"));
+        assert!((sp_init.font_size.unwrap() - 12.0).abs() < 1e-6);
+        assert_eq!(sp_init.font_weight.as_deref(), Some("normal"));
+        assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
+        assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
     }
 }

@@ -4392,4 +4392,52 @@ private func visName(_ v: Visibility) -> String {
     }
     let tRst = try firstText(#"<text font-weight="bold" font-style="italic" font-variant="small-caps" style="font:20px serif" x="10" y="60">H</text>"#)
     #expect(abs(tRst.fontSize - 15.0) < 1e-6 && tRst.fontWeight == "normal" && tRst.fontStyle == "normal" && tRst.fontVariant.isEmpty)
+
+    // Row 875 v2: calc() numeric line-height, bogus/-1 line-height, no-space quote/paren,
+    // generic+word family rejection, oblique 0 rejection, and tspan CSS-wide keyword cleanup.
+    let tLhSh = try firstText(#"<text style="font:18px/calc(1 + 1) serif" x="10" y="60">H</text>"#)
+    #expect(abs(tLhSh.fontSize - 13.5) < 1e-6 && tLhSh.fontFamily == "serif" && tLhSh.lineHeight == "27pt")
+    let tLhLn = try firstText(#"<text style="font-size:18px;line-height:calc(1 + 1)" x="10" y="60">H</text>"#)
+    #expect(abs(tLhLn.fontSize - 13.5) < 1e-6 && tLhLn.lineHeight == "27pt")
+    let tLhBad = try firstText(#"<text style="font-size:18px;line-height:2;line-height:bogus;line-height:-1;line-height:calc(1 + 1px)" x="10" y="60">H</text>"#)
+    #expect(tLhBad.lineHeight == "27pt")
+    let tLhNeg = try firstText(#"<text style="font-size:18px;line-height:calc(-1)" x="10" y="60">H</text>"#)
+    #expect(tLhNeg.lineHeight == "0pt")
+
+    let tQ1 = try firstText(#"<text style="font:18px'Courier New'" x="10" y="60">H</text>"#)
+    #expect(abs(tQ1.fontSize - 13.5) < 1e-6 && tQ1.fontFamily == "'Courier New'")
+    let tQ2 = try firstText(#"<text style="font:18px/1.5'Courier New'" x="10" y="60">H</text>"#)
+    #expect(abs(tQ2.fontSize - 13.5) < 1e-6 && tQ2.lineHeight == "20.25pt" && tQ2.fontFamily == "'Courier New'")
+    let tQ3 = try firstText(#"<text style="font:calc(18px)serif" x="10" y="60">H</text>"#)
+    #expect(abs(tQ3.fontSize - 13.5) < 1e-6 && tQ3.fontFamily == "serif")
+
+    for badFam in ["serif serif", "serif sans", "math x", "system-ui x", "fantasy one", "-webkit-body x"] {
+        let tfSh = try firstText(#"<text font-size="40" font-family="Georgia" style="font:18px \#(badFam)" x="10" y="60">H</text>"#)
+        #expect(abs(tfSh.fontSize - 30.0) < 1e-6 && tfSh.fontFamily == "Georgia", "shorthand \(badFam)")
+        let tfLn = try firstText(#"<text style="font-family:Georgia;font-family:\#(badFam)" x="10" y="60">H</text>"#)
+        #expect(tfLn.fontFamily == "Georgia", "longhand \(badFam)")
+    }
+    let tfOk1 = try firstText(#"<text style="font:18px Arial serif" x="10" y="60">H</text>"#)
+    #expect(abs(tfOk1.fontSize - 13.5) < 1e-6 && tfOk1.fontFamily == "Arial serif")
+    let tfOk2 = try firstText(#"<text style="font:18px ui-serif x" x="10" y="60">H</text>"#)
+    #expect(abs(tfOk2.fontSize - 13.5) < 1e-6 && tfOk2.fontFamily == "ui-serif x")
+
+    let tOb0 = try firstText(#"<text font-size="40" style="font-style:italic;font-style:oblique 0;font:oblique 0 18px serif" x="10" y="60">H</text>"#)
+    #expect(abs(tOb0.fontSize - 30.0) < 1e-6 && tOb0.fontStyle == "italic")
+    let tOb0d = try firstText(#"<text style="font:oblique 0deg 18px serif" x="10" y="60">H</text>"#)
+    #expect(abs(tOb0d.fontSize - 13.5) < 1e-6 && tOb0d.fontStyle == "normal")
+
+    let tSp = try firstText(
+        #"<text font-family="Georgia" font-size="24" font-weight="bold" font-style="italic">"#
+        + #"A<tspan style="font:inherit">B</tspan><tspan style="font:unset">C</tspan>"#
+        + #"<tspan style="font:revert">D</tspan><tspan style="font:var(--missing)">E</tspan>"#
+        + #"<tspan style="font:initial">F</tspan></text>"#
+    )
+    for sp in tSp.tspans[1..<5] {
+        #expect(sp.fontFamily == nil && sp.fontWeight == nil && sp.fontStyle == nil && sp.fontVariant == nil)
+    }
+    let spInit = tSp.tspans[5]
+    #expect(spInit.fontFamily == "sans-serif")
+    #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
+    #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
 }
