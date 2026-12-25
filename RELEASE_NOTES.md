@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `fill-rule="evenodd"` on polygons and polylines is kept when opening and saving SVG (every app)
+
+**Affects:** an opened or pasted SVG in which a `<polygon>` or `<polyline>` uses `fill-rule="evenodd"` directly, through CSS, inherited from an ancestor, or via `<use>`.
+
+**Before:** `fill-rule="evenodd"` on `<polygon>` and `<polyline>` was ignored, so self-intersecting stars and similar shapes filled solid under the nonzero rule instead of leaving even-odd holes.
+
+**Now:** even-odd polygons and polylines are imported as even-odd paths (closed for polygons, open for polylines so strokes stay open) and saved with `fill-rule="evenodd"`, matching Chrome.
+
+**Not changed:** polygons and polylines with `fill-rule="nonzero"` or no `fill-rule`, and `clip-rule` precedence inside `<clipPath>`.
+
+**Pinned by** `item190_polygon_fill_rule_evenodd` and `item190_polyline_fill_rule_evenodd` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.

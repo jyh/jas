@@ -4465,14 +4465,24 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
             fill=fill, stroke=stroke, opacity=opacity, transform=transform,
             name=name, id=eid, locked=locked)
 
-    if tag == "polyline":
+    if tag in ("polyline", "polygon"):
         pts = _parse_points(node.get("points", ""))
-        return Polyline(points=pts, fill=fill, stroke=stroke,
+        if node.get("fill-rule") == "evenodd":
+            cmds: list[PathCommand] = []
+            if pts:
+                cmds.append(MoveTo(pts[0][0], pts[0][1]))
+                for px_pt, py_pt in pts[1:]:
+                    cmds.append(LineTo(px_pt, py_pt))
+                if tag == "polygon":
+                    cmds.append(ClosePath())
+            return Path(d=tuple(cmds), fill=fill, stroke=stroke,
                         opacity=opacity, transform=transform,
+                        fill_rule=FillRule.EVENODD,
                         name=name, id=eid, locked=locked)
-
-    if tag == "polygon":
-        pts = _parse_points(node.get("points", ""))
+        if tag == "polyline":
+            return Polyline(points=pts, fill=fill, stroke=stroke,
+                            opacity=opacity, transform=transform,
+                            name=name, id=eid, locked=locked)
         return Polygon(points=pts, fill=fill, stroke=stroke,
                        opacity=opacity, transform=transform,
                        name=name, id=eid, locked=locked)

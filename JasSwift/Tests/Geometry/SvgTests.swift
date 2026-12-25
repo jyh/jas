@@ -4496,3 +4496,90 @@ private func visName(_ v: Visibility) -> String {
     #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
     #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
 }
+
+@Test func polygonAndPolylineFillRuleEvenOdd() {
+    let pgSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="60,10 100,105 15,45 105,45 20,105" fill="#d33" fill-rule="evenodd"/></svg>"##
+    #expect(svgUnreadParts(pgSvg).isEmpty)
+    let pgDoc = svgToDocument(pgSvg)
+    guard case .path(let pg) = pgDoc.layers[0].children[0] else {
+        Issue.record("expected Path for evenodd polygon, got \(pgDoc.layers[0].children[0])")
+        return
+    }
+    #expect(pg.fillRule == .evenodd)
+    #expect(pg.d.count == 6)
+    if case .moveTo = pg.d[0] {} else { Issue.record("expected moveTo") }
+    if case .closePath = pg.d[5] {} else { Issue.record("expected closePath") }
+    let pgSaved = documentToSvg(pgDoc)
+    #expect(pgSaved.contains(#"fill-rule="evenodd""#))
+    let pgRt = svgToDocument(pgSaved)
+    guard case .path(let pg2) = pgRt.layers[0].children[0] else {
+        Issue.record("expected Path after round-trip")
+        return
+    }
+    #expect(pg2.fillRule == .evenodd)
+    if case .closePath = pg2.d.last {} else { Issue.record("expected closePath after round-trip") }
+
+    let plSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polyline points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="#115" stroke-width="4" fill-rule="evenodd"/></svg>"##
+    #expect(svgUnreadParts(plSvg).isEmpty)
+    let plDoc = svgToDocument(plSvg)
+    guard case .path(let pl) = plDoc.layers[0].children[0] else {
+        Issue.record("expected Path for evenodd polyline, got \(plDoc.layers[0].children[0])")
+        return
+    }
+    #expect(pl.fillRule == .evenodd)
+    #expect(pl.d.count == 5)
+    if case .moveTo = pl.d[0] {} else { Issue.record("expected moveTo") }
+    if case .lineTo = pl.d[4] {} else { Issue.record("expected lineTo") }
+    let plSaved = documentToSvg(plDoc)
+    #expect(plSaved.contains(#"fill-rule="evenodd""#))
+    #expect(!plSaved.contains("Z"))
+    let plRt = svgToDocument(plSaved)
+    guard case .path(let pl2) = plRt.layers[0].children[0] else {
+        Issue.record("expected Path after polyline round-trip")
+        return
+    }
+    #expect(pl2.fillRule == .evenodd)
+    #expect(!pl2.d.contains { if case .closePath = $0 { return true }; return false })
+
+    // Nonzero / omitted fill-rule stays Polygon / Polyline.
+    let keepSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="0,0 10,0 10,10" fill="#d33" fill-rule="nonzero"/><polyline points="0,0 10,0 10,10" fill="#d33"/></svg>"##
+    let keepDoc = svgToDocument(keepSvg)
+    if case .polygon = keepDoc.layers[0].children[0] {} else { Issue.record("expected Polygon") }
+    if case .polyline = keepDoc.layers[0].children[1] {} else { Issue.record("expected Polyline") }
+
+    // Empty and single-point evenodd polygon/polyline do not crash.
+    let edgeSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="" fill-rule="evenodd"/><polyline points="" fill-rule="evenodd"/><polygon points="10,20" fill-rule="evenodd"/><polyline points="10,20" fill-rule="evenodd"/></svg>"##
+    let edgeDoc = svgToDocument(edgeSvg)
+    let wantLens = [0, 0, 2, 1]
+    for (i, wantLen) in wantLens.enumerated() {
+        guard case .path(let p) = edgeDoc.layers[0].children[i] else {
+            Issue.record("edge \(i): expected Path")
+            return
+        }
+        #expect(p.fillRule == .evenodd)
+        #expect(p.d.count == wantLen)
+    }
+
+    // Inside <clipPath>, clip-rule (default nonzero) still overrides fill-rule="evenodd".
+    let clipSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><defs><clipPath id="c"><polygon points="60,10 100,105 15,45 105,45 20,105" fill-rule="evenodd"/></clipPath></defs><rect width="120" height="120" fill="#d33" clip-path="url(#c)"/></svg>"##
+    let clipDoc = svgToDocument(clipSvg)
+    guard case .rect(let r) = clipDoc.layers[0].children[0], let mask = r.mask else {
+        Issue.record("expected clipped Rect")
+        return
+    }
+    guard case .path(let cp) = mask.subtree.first else {
+        Issue.record("expected Path in clip mask")
+        return
+    }
+    #expect(cp.fillRule == .nonzero)
+
+    // Live <defs> polygon master with fill-rule="evenodd" keeps evenodd on the symbol master.
+    let symSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><defs><polygon id="star" points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="none" fill-rule="evenodd"/></defs><use href="#star"/></svg>"##
+    let symDoc = svgToDocument(symSvg)
+    #expect(symDoc.symbols.count == 1)
+    guard case .path(let sp) = symDoc.symbols[0] else {
+        Issue.record("expected Path symbol master")
+        return
+    }
+    #expect(sp.fillRule == .evenodd)
+}

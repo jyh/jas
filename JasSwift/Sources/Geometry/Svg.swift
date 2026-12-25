@@ -4567,17 +4567,32 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             fill: fill, stroke: stroke, opacity: opacity, transform: transform,
             name: name, id: id))
 
-    case "polyline":
+    case "polyline", "polygon":
         let pts = parsePoints(elem.attribute(forName: "points")?.stringValue ?? "")
-        return .polyline(Polyline(points: pts, fill: fill, stroke: stroke,
+        if let fr = elem.attribute(forName: "fill-rule")?.stringValue, cssSame(fr, "evenodd") {
+            var d: [PathCommand] = []
+            if let first = pts.first {
+                d.reserveCapacity(pts.count + (tag == "polygon" ? 1 : 0))
+                d.append(.moveTo(first.0, first.1))
+                for pt in pts.dropFirst() {
+                    d.append(.lineTo(pt.0, pt.1))
+                }
+                if tag == "polygon" {
+                    d.append(.closePath)
+                }
+            }
+            return .path(Path(d: d, fill: fill, stroke: stroke,
+                              opacity: opacity, transform: transform,
+                              name: name, id: id, fillRule: .evenodd))
+        }
+        if tag == "polyline" {
+            return .polyline(Polyline(points: pts, fill: fill, stroke: stroke,
                                       opacity: opacity, transform: transform,
                                       name: name, id: id))
-
-    case "polygon":
-        let pts = parsePoints(elem.attribute(forName: "points")?.stringValue ?? "")
+        }
         return .polygon(Polygon(points: pts, fill: fill, stroke: stroke,
-                                    opacity: opacity, transform: transform,
-                                    name: name, id: id))
+                                opacity: opacity, transform: transform,
+                                name: name, id: id))
 
     case "path":
         let d = parsePathD(elem.attribute(forName: "d")?.stringValue ?? "")
