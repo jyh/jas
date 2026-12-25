@@ -545,7 +545,7 @@ mod tests {
         let corpus: serde_json::Value = serde_json::from_str(&text).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
         // Anti-vacuity: the corpus is the reference's 99 rows (a floor).
-        assert!(cases.len() >= 99, "corpus has {} rows", cases.len());
+        assert!(cases.len() >= 112, "corpus has {} rows", cases.len());
         let mut failures = Vec::new();
         for case in cases {
             let doc = test_json_to_document(&case["document"].to_string());

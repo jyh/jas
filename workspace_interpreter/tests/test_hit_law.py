@@ -389,6 +389,44 @@ def test_tolerance_endcaps_nested_transforms_and_degenerate_segments():
     _check([w], 85, 150, expect=None)
 
 
+def test_a_click_on_a_scaled_stroke_itself():
+    # Line (0,0)-(10,0) with reach 1, scaled 10x: doc (0,0)-(100,0), reach 10,
+    # round at both ends (row 890: no case clicked the stroke's own middle).
+    ln = Line(x1=0, y1=0, x2=10, y2=0, stroke=INK, transform=Transform.scale(10, 10))
+    _check([ln], 50, 5, expect=(0, 0))     # on the stroke, 5 from its middle line
+    _check([ln], 50, 0, expect=(0, 0))     # on the middle line
+    r = Rect(x=10, y=10, width=10, height=10, stroke=INK,
+             transform=Transform.scale(10, 10))
+    _check([r], 95, 150, expect=(0, 0))    # on the left edge's stroke
+    # Past the second end, straight on: the stroke reaches 110.
+    _check([ln], 112, 0, expect=(0, 0))    # 2 past it
+    _check([ln], 115, 0, expect=None)      # 5 past it
+    # Past the second end and to the side: 16 from (100, 0), so 6 past the
+    # round end, though only 1.6 above the line that the long side lies on.
+    _check([ln], 111, 11.6, expect=None)
+    _check([ln], 90, 11.6, expect=(0, 0))  # the same height, beside the long side
+
+
+def test_a_round_end_scaled_unevenly_is_an_ellipse():
+    # Line (0,0)-(10,0) with reach 1, scaled (40, 2): the round end at (0, 0) is
+    # an ellipse of 40 by 2. Its nearest point to (-40, 2.5) is (-39.4, 0.35),
+    # 2.24 away, and to (-40, 6) it is 5.6 away.
+    ln = Line(x1=0, y1=0, x2=10, y2=0, stroke=INK, transform=Transform.scale(40, 2))
+    _check([ln], -40, 2.5, expect=(0, 0))
+    _check([ln], -40, 6, expect=None)
+
+
+def test_a_turned_shape_in_an_unevenly_scaled_group():
+    # Line (0,0)-(10,0) turned to (0,0)-(0,10), in a group scaled (10, 1): the
+    # group stretches the turned line's thickness, 10 to each side, not its length.
+    ln = Line(x1=0, y1=0, x2=10, y2=0, stroke=INK, transform=Transform(0, 1, -1, 0, 0, 0))
+    grp = Group(children=(ln,), transform=Transform.scale(10, 1))
+    _check([grp], 12, 5, expect=(0, 0))    # 2 past the side
+    _check([grp], 15, 5, expect=None)      # 5 past the side
+    _check([grp], 0, 13, expect=(0, 0))    # 2 past the second end, which reaches 11
+    _check([grp], 0, 16, expect=None)      # 5 past it
+
+
 def test_tolerance_stays_three_doc_units_with_isolation_root():
     global _RECORDING
     saved, _RECORDING = _RECORDING, None
@@ -441,4 +479,4 @@ def test_the_shared_corpus_is_current():
             f.write(text)
     assert CORPUS.read_text(encoding="utf-8") == text, "regenerate: JAS_WRITE_HIT_CORPUS=1 pytest " + __file__
     # Anti-vacuity: the corpus carries every row this file checks.
-    assert len(json.loads(text)["cases"]) >= 99
+    assert len(json.loads(text)["cases"]) >= 112

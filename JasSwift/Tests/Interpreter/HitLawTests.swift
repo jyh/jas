@@ -26,7 +26,7 @@ private func paintedHitCorpus() -> [[String: Any]] {
 @Test func theSharedPaintedHitCorpus() throws {
     let cases = paintedHitCorpus()
     // Anti-vacuity: the corpus is the reference's 99 rows (a floor).
-    #expect(cases.count >= 99, "corpus has \(cases.count) rows")
+    #expect(cases.count >= 112, "corpus has \(cases.count) rows")
     var failures: [String] = []
     for c in cases {
         let docData = try JSONSerialization.data(withJSONObject: c["document"]!)
