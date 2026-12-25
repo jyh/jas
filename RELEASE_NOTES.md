@@ -50,7 +50,9 @@ here.*
 
 The side goes by the direction of the `<text>` itself: `direction` on a `<tspan>` moves that line's anchor alone. Words right behind a `<textPath>` go on with its line, so the space before them stays where it is written; and a last blank with an `x` of its own is no part of the line on the path.
 
-**Pinned by:** `r867_rtl_spaces_between_places`, `r867_blank_span_with_place_then_letters`, `r867_textpath_and_edge_blanks` and `r867_the_texts_direction_and_a_path_line` in `test_fixtures/svg_css/spellings.json`.
+A space behind a space that is kept (`xml:space="preserve"`) stays, where it was dropped; a line of blanks alone leaves no empty text behind; and a `dx` on a span that holds a blank alone is kept.
+
+**Pinned by:** `r867_rtl_spaces_between_places`, `r867_blank_span_with_place_then_letters`, `r867_textpath_and_edge_blanks`, `r867_the_texts_direction_and_a_path_line`, `r867_kept_spaces_and_lines_of_blanks` and `r867_words_beside_a_path_and_their_blanks` in `test_fixtures/svg_css/spellings.json`.
 
 ## 2026-12-25 — A marquee and a lasso pass over a hidden or locked shape inside a transformed wrapper (web, Mac and Windows)
 

@@ -5808,7 +5808,8 @@ private func linesOf(
     // Drop lines that hold only collapsible whitespace (e.g. a blank span with
     // its own `x` followed by another placed span, row 824 / row 867).
     lines.removeAll { l in
-        l.runs.allSatisfy { !$0.keepSpaces && trimmed($0.text).isEmpty && !$0.text.isEmpty }
+        !l.runs.allSatisfy { $0.text.isEmpty }
+            && l.runs.allSatisfy { $0.text.isEmpty || !$0.keepSpaces && trimmed($0.text).isEmpty }
     }
     // The space between one line and the next is neither's — except the last
     // line immediately before a `<textPath>`, a line followed by another line
@@ -5826,13 +5827,12 @@ private func linesOf(
         while lines[i].runs.count > 1, isRtl, let first = lines[i].runs.first, first.text.isEmpty {
             lines[i].runs.removeFirst()
         }
-        while let last = lines[i].runs.last,
-              (!last.keepSpaces || lines[i].runs.count > 1), last.at.y != nil, trimmed(last.text).isEmpty {
-            if lines[i].runs.count == 1 {
-                lines[i].runs[0].text = ""
-                break
-            }
-            lines[i].runs.removeLast()
+        // Trailing blanks from a run with its own `y` on are a chunk of their own
+        // that draws nothing: they go, so that they never stick to the chunk
+        // before them (row 824 / row 867).
+        while let own = lines[i].runs.lastIndex(where: { $0.at.y != nil }), own > 0,
+              lines[i].runs[own...].allSatisfy({ trimmed($0.text).isEmpty }) {
+            lines[i].runs.removeSubrange(own...)
         }
         let va = visualTextAnchor(lines[i].runs, fallbackNamed)
         // Words right behind a `<textPath>` with no place of their own go on with
@@ -6093,11 +6093,11 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
     gatherWithFont(root, rootOuter, rootHere, rootHere.font, ours, &next, &out, replaceDeltas: replaceDeltas)
 }
 
-/// Whether a space that collapses vanishes right behind `text`. Behind a line
-/// end or a tab that is kept as it is, it stays.
+/// Whether a space that collapses vanishes right behind `text`. Behind a
+/// space, a tab or a line end that is kept as it is, it stays (CSS Text 3, 4.1.1).
 private func endsInSpace(_ text: String, _ keepSpaces: Bool) -> Bool {
-    guard let b = text.utf8.last else { return false }
-    return b == 0x20 || !keepSpaces && (b == 0x09 || b == 0x0A || b == 0x0D)
+    guard !keepSpaces, let b = text.utf8.last else { return false }
+    return b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
 }
 
 private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false, beforeOut: Run? = nil) {
@@ -6156,21 +6156,18 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         if child.kind == .text {
             let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
             if text.isEmpty { continue }
-            // The file's indentation is no letter, and takes no place — unless
-            // a foreign span gave it an explicit `x` or `y` (row 867).
-            let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
-            if !ours && !here.keepSpaces && !letters && afterSpace {
+            if !ours && !here.keepSpaces && afterSpace && trimmed(text).isEmpty {
                 // A collapsible blank after a space (or at start) vanishes:
                 // it takes no place and emits no empty tspan at any enclosing
                 // span frame (row 867).
                 for idx in stack.indices { stack[idx].emitEmpty = false }
                 continue
             }
-            if !text.isEmpty { afterSpace = endsInSpace(text, here.keepSpaces) }
-            let hasPos = next.x != nil || next.y != nil
-            out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil || text.isEmpty, keepSpaces: here.keepSpaces,
-                           at: (letters || hasPos) ? next : Place(), font: here.font, hidden: here.hidden))
-            if letters || hasPos { next = Place() }
+            afterSpace = endsInSpace(text, here.keepSpaces)
+            // What stays takes the place that waits, a blank too.
+            out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
+                           at: next, font: here.font, hidden: here.hidden))
+            next = Place()
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && cssAsciiLower(trimSvgWs(disp)) == "none" {
                 // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
@@ -6276,7 +6273,7 @@ private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _
 private func foldSpacesRun(_ run: inout Run, _ alone: Bool, _ placed: Bool, _ afterSpace: inout Bool) {
     if run.keepSpaces {
         if run.bare, !alone, !placed, run.text.contains("\n"), trimmed(run.text).isEmpty { run.text = "" }
-        if !run.text.isEmpty { afterSpace = endsInSpace(run.text, true) }
+        if !run.text.isEmpty { afterSpace = false }
         return
     }
     var folded = String.UnicodeScalarView()

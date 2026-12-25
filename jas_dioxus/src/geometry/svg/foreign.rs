@@ -5875,7 +5875,10 @@ fn lines_of_with_tail(
     }
     // Drop lines that hold only collapsible whitespace (e.g. a blank span with
     // its own `x` followed by another placed span, row 824 / row 867).
-    lines.retain(|l| !l.runs.iter().all(|r| !r.keep_spaces && trim_svg_ws(&r.text).is_empty() && !r.text.is_empty()));
+    lines.retain(|l| {
+        l.runs.iter().all(|r| r.text.is_empty())
+            || l.runs.iter().any(|r| !r.text.is_empty() && (r.keep_spaces || !trim_svg_ws(&r.text).is_empty()))
+    });
     // The space between one line and the next is neither's — except the last
     // line immediately before a `<textPath>`, a line followed by another line
     // whose anchor keeps it (row 824), and RTL lines where edge spaces swap
@@ -5893,14 +5896,14 @@ fn lines_of_with_tail(
         while line.runs.len() > 1 && is_rtl && line.runs.first().is_some_and(|r| r.text.is_empty()) {
             line.runs.remove(0);
         }
-        while line.runs.last().is_some_and(|r| {
-            (!r.keep_spaces || line.runs.len() > 1) && r.at.y.is_some() && trim_svg_ws(&r.text).is_empty()
-        }) {
-            if line.runs.len() == 1 {
-                line.runs[0].text.clear();
+        // Trailing blanks from a run with its own `y` on are a chunk of their own
+        // that draws nothing: they go, so that they never stick to the chunk
+        // before them (row 824 / row 867).
+        while let Some(own) = line.runs.iter().rposition(|r| r.at.y.is_some()) {
+            if own == 0 || line.runs[own..].iter().any(|r| !trim_svg_ws(&r.text).is_empty()) {
                 break;
             }
-            line.runs.pop();
+            line.runs.truncate(own);
         }
         let va = visual_text_anchor(&line.runs, fallback_named).to_string();
         // Words right behind a `<textPath>` with no place of their own go on with
@@ -6227,10 +6230,10 @@ fn paint_of(
     paint
 }
 
-/// Whether a space that collapses vanishes right behind `text`. Behind a line
-/// end or a tab that is kept as it is, it stays.
+/// Whether a space that collapses vanishes right behind `text`. Behind a
+/// space, a tab or a line end that is kept as it is, it stays (CSS Text 3, 4.1.1).
 fn ends_in_space(text: &str, keep_spaces: bool) -> bool {
-    text.ends_with(|c| c == ' ' || !keep_spaces && matches!(c, '\t' | '\n' | '\r'))
+    !keep_spaces && text.ends_with([' ', '\t', '\n', '\r'])
 }
 
 /// The last run with a letter or a space in it.
@@ -6300,10 +6303,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
             match strip_ns(&child.tag) {
                 TEXT => {
                     let text = std::mem::take(&mut child.text);
-                    // The file's indentation is no letter, and takes no place —
-                    // unless a foreign span gave it an explicit `x` or `y` (row 867).
-                    let letters = !trim_svg_ws(&text).is_empty() || (top.here.keep_spaces && !text.contains('\n'));
-                    if !ours && !top.here.keep_spaces && !letters && after_space {
+                    if !ours && !top.here.keep_spaces && after_space && trim_svg_ws(&text).is_empty() {
                         // A collapsible blank after a space (or at start) vanishes:
                         // it takes no place and emits no empty tspan at any enclosing
                         // span frame (row 867).
@@ -6312,17 +6312,18 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                         }
                         continue;
                     }
-                    if !text.is_empty() {
+                    // What stays takes the place that waits, a blank too.
+                    let at = if text.is_empty() { Place::default() } else {
                         after_space = ends_in_space(&text, top.here.keep_spaces);
-                    }
-                    let has_pos = next.x.is_some() || next.y.is_some();
+                        std::mem::take(next)
+                    };
                     out.push(Run {
                         attrs: top.outer.clone().unwrap_or_default(),
                         named: top.here.named.clone(),
                         bare: top.outer.is_none() || text.is_empty(),
                         text,
                         keep_spaces: top.here.keep_spaces,
-                        at: if letters || has_pos { std::mem::take(next) } else { Place::default() },
+                        at,
                         font: top.here.font,
                         hidden: top.here.hidden,
                     });
@@ -6457,7 +6458,7 @@ fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64, text_font: f64, 
 fn fold_spaces_run(r: &mut Run, alone: bool, placed: bool, after_space: &mut bool) {
     if r.keep_spaces {
         if r.bare && !alone && !placed && r.text.contains('\n') && trim_svg_ws(&r.text).is_empty() { r.text.clear(); }
-        if !r.text.is_empty() { *after_space = ends_in_space(&r.text, true); }
+        if !r.text.is_empty() { *after_space = false; }
         return;
     }
     let mut folded = String::with_capacity(r.text.len());

@@ -15218,9 +15218,9 @@ def _settle_paint_of(named: dict[str, str], diagonal: float = math.nan, here: _S
 
 
 def _settle_ends_in_space(text: str, keep_spaces: bool) -> bool:
-    """Whether a space that collapses vanishes right behind `text`. Behind a line
-    end or a tab that is kept as it is, it stays."""
-    return text[-1] == " " if keep_spaces else _trim_svg_ws(text[-1]) == ""
+    """Whether a space that collapses vanishes right behind `text`. Behind a
+    space, a tab or a line end that is kept as it is, it stays (CSS Text 3, 4.1.1)."""
+    return not keep_spaces and _trim_svg_ws(text[-1]) == ""
 
 
 def _settle_gather_runs(
@@ -15260,8 +15260,7 @@ def _settle_gather_runs(
             if kind == "text":
                 text = val  # type: ignore[assignment]
                 top_here: _SettleAbove = top[1]
-                letters = (_trim_svg_ws(text) != "") or (top_here.keep_spaces and "\n" not in text)
-                if not ours and not top_here.keep_spaces and not letters and after_space:
+                if not ours and not top_here.keep_spaces and after_space and _trim_svg_ws(text) == "":
                     # A collapsible blank after a space (or at start) vanishes:
                     # it takes no place and emits no empty tspan at any enclosing
                     # span frame (row 867).
@@ -15269,14 +15268,11 @@ def _settle_gather_runs(
                         fr[6] = False
                     continue
                 after_space = _settle_ends_in_space(text, top_here.keep_spaces)
-                if letters or nxt.x is not None or nxt.y is not None:
-                    at = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
-                    nxt.x = None
-                    nxt.y = None
-                    nxt.dx = 0.0
-                    nxt.dy = 0.0
-                else:
-                    at = _SettlePlace()
+                at = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
+                nxt.x = None
+                nxt.y = None
+                nxt.dx = 0.0
+                nxt.dy = 0.0
                 outer = top[0]
                 out.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},
@@ -15384,7 +15380,7 @@ def _settle_fold_spaces_groups(groups: list[list[_SettleRun]], placed: bool) -> 
                 if r.bare and not alone and not placed and "\n" in r.text and _trim_svg_ws(r.text) == "":
                     r.text = ""
                 if r.text:
-                    after_space = _settle_ends_in_space(r.text, True)
+                    after_space = False
                 continue
             folded_chars: list[str] = []
             for ch in r.text:
@@ -15438,7 +15434,8 @@ def _settle_lines_of(
     # its own `x` followed by another placed span, row 824 / row 867).
     lines = [
         l for l in lines
-        if not all(not r.keep_spaces and _trim_svg_ws(r.text) == "" and r.text != "" for r in l.runs)
+        if all(r.text == "" for r in l.runs)
+        or any(r.text != "" and (r.keep_spaces or _trim_svg_ws(r.text) != "") for r in l.runs)
     ]
     last_idx = len(lines) - 1
     # The side of an edge space goes by the direction of the TEXT; a span's own
@@ -15449,19 +15446,14 @@ def _settle_lines_of(
             line.runs.pop()
         while len(line.runs) > 1 and line.runs[0].text == "" and is_rtl:
             line.runs.pop(0)
-        # A trailing blank run with its own `y` started a separate chunk whose
-        # only content was collapsible space (or a trailing preserved blank line);
-        # drop it so it never sticks to the preceding chunk (row 824 / row 867).
-        while (
-            line.runs
-            and (not line.runs[-1].keep_spaces or len(line.runs) > 1)
-            and line.runs[-1].at.y is not None
-            and _trim_svg_ws(line.runs[-1].text) == ""
-        ):
-            if len(line.runs) == 1:
-                line.runs[-1].text = ""
+        # Trailing blanks from a run with its own `y` on are a chunk of their own
+        # that draws nothing: they go, so that they never stick to the chunk
+        # before them (row 824 / row 867).
+        while True:
+            own = next((k for k in reversed(range(len(line.runs))) if line.runs[k].at.y is not None), 0)
+            if own == 0 or any(_trim_svg_ws(r.text) != "" for r in line.runs[own:]):
                 break
-            line.runs.pop()
+            del line.runs[own:]
         va = _visual_text_anchor(line.runs, fallback_named)
         # Words right behind a `<textPath>` with no place of their own go on with
         # its line: there is no edge before them, so no space changes sides.
