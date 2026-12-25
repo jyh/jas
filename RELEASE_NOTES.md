@@ -30,6 +30,8 @@ here.*
 
 **Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg/foreign.rs`), and Swift (`JasSwift/Sources/Geometry/SvgForeign.swift`) swap edge spaces on settled RTL lines (ignoring empty edge spans) so logical trailing spaces stand on the left and logical leading spaces stand on the right under the mapped visual anchor, let a placed blank run consume its own `x`/`y` chunk (including behind or inside `<textPath>`, dropping all-blank lines, nested vanished spans, and trailing `y`-placed blank runs while preserving the leading space when unplaced letters follow), and preserve `text-anchor` on a placed line following `<textPath>` past intervening whitespace, matching Chrome 159 across these surfaces.
 
+The side goes by the direction of the `<text>` itself: `direction` on a `<tspan>` moves that line's anchor alone. Words right behind a `<textPath>` go on with its line, so the space before them stays where it is written; and a last blank with an `x` of its own is no part of the line on the path.
+
 **Pinned by:** `r867_rtl_spaces_between_places`, `r867_blank_span_with_place_then_letters`, and `r867_textpath_and_edge_blanks` in `test_fixtures/svg_css/spellings.json` (459 cases).
 
 ## 2026-12-25 — A marquee and a lasso pass over a hidden or locked shape inside a transformed wrapper (web, Mac and Windows)

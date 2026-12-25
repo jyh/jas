@@ -5383,6 +5383,12 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         return found
                     }()
                     gatherWithFont(e, nil, tpHere, tpHere.font, false, &tpPlace, &tpRuns, replaceDeltas: true, beforeOut: prevSegRun)
+                    // A last blank with an `x` of its own begins a new place: it is
+                    // no part of the line on the path, which would move by it.
+                    while tpRuns.count > 1, let last = tpRuns.last,
+                          !last.keepSpaces, last.at.x != nil, trimmed(last.text).isEmpty {
+                        tpRuns.removeLast()
+                    }
                     let endPt = textPathEndUserUnits(e, here.unit)
                     if tpRuns.contains(where: runHasLetters) {  // drawn or not
                         seenLetters = true
@@ -5816,14 +5822,15 @@ private func linesOf(
     // whose anchor keeps it (row 824), and RTL lines where edge spaces swap
     // sides once `direction="rtl"` is settled to LTR (row 867).
     let lastIdx = lines.count - 1
+    // The side of an edge space goes by the direction of the TEXT; a span's own
+    // direction moves the line's anchor alone (`visualTextAnchor`).
+    let isRtl = fallbackNamed["direction"].map { cssSame($0, "rtl") } ?? false
     for i in lines.indices {
-        let lineSrc = lines[i].runs.first(where: { !$0.text.isEmpty })?.named ?? fallbackNamed
-        let isRtlLine = lineSrc["direction"].map { cssSame($0, "rtl") } ?? false
         while lines[i].runs.count > 1,
-              let last = lines[i].runs.last, last.text.isEmpty, !(last.keepSpaces && !isRtlLine) {
+              let last = lines[i].runs.last, last.text.isEmpty, !(last.keepSpaces && !isRtl) {
             lines[i].runs.removeLast()
         }
-        while lines[i].runs.count > 1, isRtlLine, let first = lines[i].runs.first, first.text.isEmpty {
+        while lines[i].runs.count > 1, isRtl, let first = lines[i].runs.first, first.text.isEmpty {
             lines[i].runs.removeFirst()
         }
         while let last = lines[i].runs.last,
@@ -5834,10 +5841,10 @@ private func linesOf(
             }
             lines[i].runs.removeLast()
         }
-        let src = lines[i].runs.first(where: { !$0.text.isEmpty })?.named ?? fallbackNamed
-        let isRtl = src["direction"].map { cssSame($0, "rtl") } ?? false
         let va = (dropFirstAnchor && i == 0) ? "" : visualTextAnchor(lines[i].runs, fallbackNamed)
-        if !isRtl {
+        // Words right behind a `<textPath>` with no place of their own go on with
+        // its line: there is no edge before them, so no space changes sides.
+        if !isRtl || (dropFirstAnchor && i == 0) {
             let keep: Bool
             if i < lastIdx {
                 keep = cssSame(va, "middle") || cssSame(va, "end")

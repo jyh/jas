@@ -15434,11 +15434,13 @@ def _settle_lines_of(
         if not all(not r.keep_spaces and _trim_svg_ws(r.text) == "" and (r.text != "" or r.bare) for r in l.runs)
     ]
     last_idx = len(lines) - 1
+    # The side of an edge space goes by the direction of the TEXT; a span's own
+    # direction moves the line's anchor alone (`_visual_text_anchor`).
+    is_rtl = fallback_named.get("direction") == "rtl"
     for i, line in enumerate(lines):
-        is_rtl_line = _visual_rtl(line.runs, fallback_named)
-        while len(line.runs) > 1 and line.runs[-1].text == "" and not (line.runs[-1].keep_spaces and not is_rtl_line):
+        while len(line.runs) > 1 and line.runs[-1].text == "" and not (line.runs[-1].keep_spaces and not is_rtl):
             line.runs.pop()
-        while len(line.runs) > 1 and line.runs[0].text == "" and is_rtl_line:
+        while len(line.runs) > 1 and line.runs[0].text == "" and is_rtl:
             line.runs.pop(0)
         # A trailing blank run with its own `y` started a separate chunk whose
         # only content was collapsible space (or a trailing preserved blank line);
@@ -15453,10 +15455,10 @@ def _settle_lines_of(
                 line.runs[-1].text = ""
                 break
             line.runs.pop()
-        src = next((r.named for r in line.runs if r.text != ""), fallback_named)
-        is_rtl = src.get("direction") == "rtl"
         va = "" if (drop_first_anchor and i == 0) else _visual_text_anchor(line.runs, fallback_named)
-        if not is_rtl:
+        # Words right behind a `<textPath>` with no place of their own go on with
+        # its line: there is no edge before them, so no space changes sides.
+        if not is_rtl or (drop_first_anchor and i == 0):
             if i < last_idx:
                 keep = va in ("middle", "end")
             else:
@@ -15511,10 +15513,6 @@ def _settle_lines_of(
             if lead_spaces and line.runs:
                 line.runs[-1].text = line.runs[-1].text + lead_spaces
     return lines
-
-
-def _visual_rtl(runs: list[_SettleRun], fallback: dict[str, str]) -> bool:
-    return next((r.named for r in runs if r.text != ""), fallback).get("direction") == "rtl"
 
 
 def _visual_text_anchor(runs: list[_SettleRun], fallback: dict[str, str]) -> str:
@@ -16073,6 +16071,15 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         child, tp_here, False, tp_place, tp_runs, tp_kept,
                         replace_deltas=True, before_out=prev_seg_run,
                     )
+                    # A last blank with an `x` of its own begins a new place: it is
+                    # no part of the line on the path, which would move by it.
+                    while (
+                        len(tp_runs) > 1
+                        and not tp_runs[-1].keep_spaces
+                        and tp_runs[-1].at.x is not None
+                        and _trim_svg_ws(tp_runs[-1].text) == ""
+                    ):
+                        tp_runs.pop()
                     end_pt = _textpath_end_user_units(child, here.unit)
                     if any(_run_has_letters(r) for r in tp_runs):  # drawn or not
                         seen_letters = True

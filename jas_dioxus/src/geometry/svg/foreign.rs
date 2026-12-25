@@ -5398,6 +5398,13 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             TextSeg::Text(rs) | TextSeg::TextPath { runs: rs, .. } => rs.iter().rev(),
                         }).find(|r| !r.text.is_empty());
                         gather_with_font(&mut child, None, &tp_here, tp_here.font, false, &mut tp_place, &mut tp_runs, true, prev_seg_run);
+                        // A last blank with an `x` of its own begins a new place: it is
+                        // no part of the line on the path, which would move by it.
+                        while tp_runs.len() > 1
+                            && tp_runs.last().is_some_and(|r| !r.keep_spaces && r.at.x.is_some() && trim_svg_ws(&r.text).is_empty())
+                        {
+                            tp_runs.pop();
+                        }
                         let end_pt = textpath_end_user_units(&child, here.unit);
                         if tp_runs.iter().any(&run_has_letters) { // drawn or not
                             seen_letters = true;
@@ -5880,22 +5887,16 @@ fn lines_of_with_tail(
     // whose anchor keeps it (row 824), and RTL lines where edge spaces swap
     // sides once `direction="rtl"` is settled to LTR (row 867).
     let last_idx = lines.len().saturating_sub(1);
+    // The side of an edge space goes by the direction of the TEXT; a span's own
+    // direction moves the line's anchor alone (`visual_text_anchor`).
+    let is_rtl = fallback_named.get("direction").map(String::as_str) == Some("rtl");
     for (i, line) in lines.iter_mut().enumerate() {
-        let is_rtl_line = line
-            .runs
-            .iter()
-            .find(|r| !r.text.is_empty())
-            .map(|r| &r.named)
-            .unwrap_or(fallback_named)
-            .get("direction")
-            .map(String::as_str)
-            == Some("rtl");
         while line.runs.len() > 1
-            && line.runs.last().is_some_and(|r| r.text.is_empty() && !(r.keep_spaces && !is_rtl_line))
+            && line.runs.last().is_some_and(|r| r.text.is_empty() && !(r.keep_spaces && !is_rtl))
         {
             line.runs.pop();
         }
-        while line.runs.len() > 1 && is_rtl_line && line.runs.first().is_some_and(|r| r.text.is_empty()) {
+        while line.runs.len() > 1 && is_rtl && line.runs.first().is_some_and(|r| r.text.is_empty()) {
             line.runs.remove(0);
         }
         while line.runs.last().is_some_and(|r| {
@@ -5907,22 +5908,15 @@ fn lines_of_with_tail(
             }
             line.runs.pop();
         }
-        let is_rtl = line
-            .runs
-            .iter()
-            .find(|r| !r.text.is_empty())
-            .map(|r| &r.named)
-            .unwrap_or(fallback_named)
-            .get("direction")
-            .map(String::as_str)
-            == Some("rtl");
         let va = if drop_first_anchor && i == 0 {
             ""
         } else {
             visual_text_anchor(&line.runs, fallback_named)
         }
         .to_string();
-        if !is_rtl {
+        // Words right behind a `<textPath>` with no place of their own go on with
+        // its line: there is no edge before them, so no space changes sides.
+        if !is_rtl || (drop_first_anchor && i == 0) {
             let keep = if i < last_idx {
                 va == "middle" || va == "end"
             } else {
