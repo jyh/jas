@@ -325,6 +325,17 @@ private func elementIntersectsRectLocal(_ elem: Element,
     case .live(.reference(let r)):
         guard let original = r.drawn(resolver) else { return false }
         return elementIntersectsRectWith(original, rx, ry, rw, rh, Within(outside: resolver, original: r.target))
+    // A transformed wrapper places its child under `t.matrix` (the wrapper's
+    // own `transform` is already off the region).
+    case .live(.transformed(let t)):
+        guard let inv = t.matrix.inverse() else { return false }
+        let corners = [
+            inv.applyPoint(rx, ry),
+            inv.applyPoint(rx + rw, ry),
+            inv.applyPoint(rx + rw, ry + rh),
+            inv.applyPoint(rx, ry + rh),
+        ]
+        return elementIntersectsPolygonWith(t.child, corners, resolver)
     case .line(let v):
         return segmentIntersectsRect(v.x1, v.y1, v.x2, v.y2, rx, ry, rw, rh)
     case .rect(let v):
@@ -458,6 +469,12 @@ private func elementIntersectsPolygonLocal(_ elem: Element, _ poly: [(Double, Do
     case .live(.reference(let r)):
         guard let original = r.drawn(resolver) else { return false }
         return elementIntersectsPolygonWith(original, poly, Within(outside: resolver, original: r.target))
+    // A transformed wrapper places its child under `t.matrix` (the wrapper's
+    // own `transform` is already off `poly`).
+    case .live(.transformed(let t)):
+        guard let inv = t.matrix.inverse() else { return false }
+        let childPoly = poly.map { inv.applyPoint($0.0, $0.1) }
+        return elementIntersectsPolygonWith(t.child, childPoly, resolver)
     case .line(let v):
         return segmentIntersectsPolygon(v.x1, v.y1, v.x2, v.y2, poly)
     case .rect(let v):

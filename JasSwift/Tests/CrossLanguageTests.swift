@@ -1347,6 +1347,12 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("layer_in_a_layer.json")
 }
 
+/// Row 810: marquee selection over TransformedElem elements. Rust
+/// `operation_marquee_transformed`.
+@Test func operationMarqueeTransformed() throws {
+    try runOperationFixture("marquee_transformed.json")
+}
+
 /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through
 /// `Document.cyclingElementVisibility` / `namingElement`. Rust
 /// `operation_layers_row_ops`.

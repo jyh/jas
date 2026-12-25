@@ -1025,6 +1025,10 @@ class CrossLanguageTest(absltest.TestCase):
         self._run_operation_fixture("outermost_selection.json")
         self._run_operation_fixture("layer_in_a_layer.json")
 
+    def test_operation_marquee_transformed(self):
+        # Row 810: marquee selection over TransformedElem elements.
+        self._run_operation_fixture("marquee_transformed.json")
+
     def test_operation_layers_row_ops(self):
         # STATUS-jas item 38 step 2: the Layers row's eye and rename ops.
         self._run_operation_fixture("layers_row_ops.json")
