@@ -746,13 +746,16 @@ class Controller:
             if self._add_element_to_mask(element, target.mask_path):
                 return
         doc = self._model.document
-        idx = doc.selected_layer
+        if not doc.layers:
+            return
+        idx = min(max(0, doc.selected_layer), len(doc.layers) - 1)
         layer = doc.layers[idx]
         child_idx = len(layer.children)
         new_layer = replace(layer, children=layer.children + (element,))
         new_layers = doc.layers[:idx] + (new_layer,) + doc.layers[idx + 1:]
         es = ElementSelection.all((idx, child_idx))
         self._model.edit_document(replace(doc, layers=new_layers,
+                                       selected_layer=idx,
                                        selection=frozenset({es})))
 
     def set_character_attribute(self, path: ElementPath, char_start: int,
@@ -1606,7 +1609,8 @@ class Controller:
         # further than it. Mirrors the Rust `move_selection`.
         moves = moves_on_page(doc, [
             (es.path, (dx, dy)) for es in doc.selection
-            if selection_kind_is_all(es.kind, control_point_count(doc.get_element(es.path)))])
+            if (e := doc.get_element_opt(es.path)) is not None
+            and selection_kind_is_all(es.kind, control_point_count(e))])
         selected_paths = {es.path for es in doc.selection}
         replacements: list[tuple[ElementPath, Element]] = []
         new_selection = list(doc.selection)
@@ -1619,7 +1623,9 @@ class Controller:
             # the whole move. Mirrors the Rust and Swift `move_selection`.
             if any(es.path[:k] in selected_paths for k in range(len(es.path))):
                 continue
-            elem = doc.get_element(es.path)
+            elem = doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             ldx, ldy = _document_delta_to_local(
                 doc, es.path, dx, dy, elem, es.kind)
             new_elem = settle_copies(move_control_points(elem, es.kind, ldx, ldy), moves)
@@ -1662,7 +1668,9 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             if isinstance(elem, Polygon):
                 pts = [(p[0], p[1]) for p in elem.points]
                 cmds = simplify_polyline(pts, precision, True)
@@ -1733,7 +1741,9 @@ class Controller:
         # still to be walked.
         sorted_sels = sorted(doc.selection, key=lambda es: es.path, reverse=True)
         for es in sorted_sels:
-            elem = doc.get_element(es.path)
+            elem = doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             copied = move_control_points(elem, es.kind, dx, dy)
             # A copy must not inherit the source's stable id (no two elements
             # may share an identity); it is born id-less.
@@ -1873,7 +1883,9 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_doc = new_doc.replace_element(es.path, replace(elem, locked=True))
         self._model.edit_document(replace(new_doc, selection=frozenset()))
 
@@ -1918,7 +1930,9 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             hidden = replace(elem, visibility=Visibility.INVISIBLE)
             new_doc = new_doc.replace_element(es.path, hidden)
         self._model.edit_document(replace(new_doc, selection=frozenset()))
@@ -1965,7 +1979,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_fill(e, fill))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -1977,7 +1993,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_stroke(e, stroke))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -1994,7 +2012,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(
                 elem, lambda e: _with_fill(e, fn(_element_fill(e))))
             if new_elem is not elem:
@@ -2056,7 +2076,9 @@ class Controller:
         from geometry.element import map_element_strokes
         new_doc = doc
         for es in doc.selection:
-            elem = doc.get_element(es.path)  # as it was: a member named beside its group changes once
+            elem = doc.get_element_opt(es.path)  # as it was: a member named beside its group changes once
+            if elem is None:
+                continue
             if fill_on_top:
                 new_elem = map_paintable(
                     elem, lambda e: map_element_fills(e, _edit_fill))
@@ -2089,7 +2111,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = doc.get_element(es.path)
+            elem = doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, fn)
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2114,7 +2138,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(
                 elem, lambda e: map_element_strokes_opt(e, fn, clear_none=clear_none))
             if new_elem is not elem:
@@ -2137,7 +2163,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _put_stroke_brush_on(e, slug))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2148,7 +2176,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_stroke_brush_overrides(e, overrides))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2163,7 +2193,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_fill_gradient(e, gradient))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2178,7 +2210,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: promote_leaf_to_gradient(e, fill_on_top))
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2193,7 +2227,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: demote_leaf_to_solid(e, fill_on_top))
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2205,7 +2241,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_stroke_gradient(e, gradient))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2222,7 +2260,9 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(
                 elem, lambda leaf: _with_width_points(leaf, points_for(leaf)))
             if new_elem is not elem:
@@ -2243,8 +2283,8 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
-            if elem.mask is not None:
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None or elem.mask is not None:
                 continue
             m = Mask(
                 subtree=Group(),
@@ -2264,8 +2304,8 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
-            if elem.mask is None:
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None or elem.mask is None:
                 continue
             new_doc = new_doc.replace_element(es.path, _with_mask(elem, None))
         self._model.edit_document(new_doc)
@@ -2277,8 +2317,8 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
-            if elem.mask is None:
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None or elem.mask is None:
                 continue
             new_doc = new_doc.replace_element(es.path, _with_mask(elem, transform(elem.mask)))
         self._model.edit_document(new_doc)
@@ -2314,8 +2354,8 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
-            if elem.mask is None:
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None or elem.mask is None:
                 continue
             capture = None if new_linked else getattr(elem, 'transform', None)
             new_mask = dataclasses.replace(

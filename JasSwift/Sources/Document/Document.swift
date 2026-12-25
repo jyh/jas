@@ -698,15 +698,18 @@ public struct Document: Equatable {
     }
 
     public func deleteSelection() -> Document {
-        let sortedPaths = Set(selection.map { deletionTarget($0.path) })
+        let sortedPaths = Set(
+            selection.filter { tryGetElement($0.path) != nil }.map { deletionTarget($0.path) }
+        )
             .sorted { $0.lexicographicallyPrecedes($1) }.reversed()
         var doc = self
-        for path in sortedPaths {
+        for path in sortedPaths where doc.tryGetElement(path) != nil {
             doc = doc.deleteElement(path)
         }
+        let newLayer = doc.layers.isEmpty ? 0 : min(max(0, doc.selectedLayer), doc.layers.count - 1)
         return Document(layers: doc.layers,
                            symbols: symbols,
-                           selectedLayer: doc.selectedLayer,
+                           selectedLayer: newLayer,
                            selection: [],
                            artboards: artboards,
                            artboardOptions: artboardOptions,

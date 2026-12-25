@@ -388,7 +388,8 @@ public class Controller {
             }
         }
         let doc = model.document
-        let idx = doc.selectedLayer
+        guard !doc.layers.isEmpty else { return }
+        let idx = min(max(0, doc.selectedLayer), doc.layers.count - 1)
         let target = doc.layers[idx]
         let childIdx = target.children.count
         // T4: the layer names no part of this edit — the op only appends to it —
@@ -1295,7 +1296,7 @@ public class Controller {
             if (0..<es.path.count).contains(where: { selectedPaths.contains(Array(es.path.prefix($0))) }) {
                 continue
             }
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             // S-3: the delta arrives in DOCUMENT space; control points live in
             // the element's LOCAL space.
             let (ldx, ldy) = documentDeltaToLocal(doc, es.path, dx: dx, dy: dy, elem, es.kind)
@@ -1336,7 +1337,7 @@ public class Controller {
         guard !doc.selection.isEmpty else { return }
         var newDoc = doc
         for es in doc.selection {
-            let elem = newDoc.getElement(es.path)
+            guard let elem = newDoc.tryGetElement(es.path) else { continue }
             switch elem {
             case .polygon(let p):
                 let cmds = simplifyPolyline(p.points, precision: precision, closed: true)
@@ -1531,7 +1532,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             doc = doc.replaceElement(es.path, with: elem.withVisibility(.invisible))
         }
         model.editDocument(doc.replacing(selection: []))
@@ -1810,7 +1811,7 @@ public class Controller {
         // Collect selected paths that are Groups
         var groupPaths: [ElementPath] = []
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             if case .group = elem {
                 groupPaths.append(es.path)
             }
@@ -1825,7 +1826,7 @@ public class Controller {
         var newDoc = doc
         var recorded: [ElementPath] = []
         for gpath in groupPaths.reversed() where gpath.count >= 2 {
-            guard case .group(let g) = newDoc.getElement(gpath) else { continue }
+            guard case .group(let g)? = newDoc.tryGetElement(gpath) else { continue }
             let n = g.children.count
             let parent = Array(gpath.dropLast())
             let idx = gpath[gpath.count - 1]
@@ -1947,11 +1948,13 @@ public class Controller {
             }
         }
         var paths: [ElementPath] = []
-        for es in doc.selection { wrappers(doc.getElement(es.path), es.path, &paths) }
+        for es in doc.selection {
+            if let elem = doc.tryGetElement(es.path) { wrappers(elem, es.path, &paths) }
+        }
         guard !paths.isEmpty else { return }
         var newDoc = doc
         for path in Set(paths) {
-            if case .live(.transformed(let t)) = newDoc.getElement(path) {
+            if case .live(.transformed(let t))? = newDoc.tryGetElement(path) {
                 newDoc = newDoc.replaceElement(path, with: t.released())
             }
         }
@@ -2459,7 +2462,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return doc }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withFill($0, fill: fill) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2479,7 +2482,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return doc }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withStroke($0, stroke: stroke) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2536,7 +2539,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return nil }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             // The RECOLOUR path, and it must recurse too. `fillMapped` /
             // `strokeMapped` read each element's OWN paint and rewrite it, which
             // is how per-element opacity survives a colour change — and it is
@@ -2574,7 +2577,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return nil }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withFill($0, fill: f($0.fill)) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2635,7 +2638,7 @@ public class Controller {
         guard !doc.selection.isEmpty else { return false }
         var newDoc = doc
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem: Element
             if fillOnTop {
                 newElem = elem.mapPaintable { leaf in
@@ -2686,7 +2689,8 @@ public class Controller {
         let doc = model.document
         var newDoc = doc
         for es in doc.selection {
-            newDoc = newDoc.replaceElement(es.path, with: doc.getElement(es.path).mapPaintable(f))
+            guard let elem = doc.tryGetElement(es.path) else { continue }
+            newDoc = newDoc.replaceElement(es.path, with: elem.mapPaintable(f))
         }
         model.editDocument(newDoc)
     }
@@ -2697,7 +2701,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { putStrokeBrushOn($0, slug) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2709,7 +2713,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withStrokeBrushOverrides($0, overrides: overrides) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2723,7 +2727,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withFillGradient($0, fillGradient: gradient) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2774,7 +2778,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withStrokeGradient($0, strokeGradient: gradient) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2792,7 +2796,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             if elem.mask != nil { continue }
             let m = Mask(
                 subtreeElement: .group(Group(children: [])),
@@ -2812,7 +2816,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             if elem.mask == nil { continue }
             doc = doc.replaceElement(es.path, with: withMask(elem, mask: nil))
         }
@@ -2860,8 +2864,7 @@ public class Controller {
         let newLinked = !currentLinked
         var doc = model.document
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
-            guard let old = elem.mask else { continue }
+            guard let elem = doc.tryGetElement(es.path), let old = elem.mask else { continue }
             let newMask = Mask(
                 subtreeElement: old.subtreeElement,
                 clip: old.clip, invert: old.invert,
@@ -2879,8 +2882,7 @@ public class Controller {
     private func updateMaskOnSelection(_ transform: (Mask) -> Mask) {
         var doc = model.document
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
-            guard let old = elem.mask else { continue }
+            guard let elem = doc.tryGetElement(es.path), let old = elem.mask else { continue }
             doc = doc.replaceElement(es.path, with: withMask(elem, mask: transform(old)))
         }
         model.editDocument(doc)
@@ -2915,7 +2917,7 @@ public class Controller {
         if doc.selection.isEmpty { return }
         var changed = false
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let attrs = build(elem)
             let newElem: Element
             switch elem {
@@ -3012,7 +3014,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withWidthPoints($0, widthPoints: pointsFor($0)) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -3052,7 +3054,7 @@ public class Controller {
         // Sort paths in reverse so insertions don't shift the sources not yet read.
         let sortedSels = doc.selection.sorted { $0.path.lexicographicallyPrecedes($1.path) }.reversed()
         for es in sortedSels {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             // A copy must not inherit the source's stable id (no two
             // elements may share an identity); it is born id-less.
             let copied = elem.moveControlPoints(es.kind, dx: dx, dy: dy).clearingIds()
@@ -3173,7 +3175,8 @@ public func selectionFillSummary(_ doc: Document) -> FillSummary {
         }
     }
     for es in sel {
-        foldLeaf(doc.getElement(es.path))
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        foldLeaf(elem)
         if isMixed { return .mixed }
     }
     // `first` still true means the selection reached no paintable leaf at all
@@ -3482,7 +3485,8 @@ public func selectionEffectiveStrokes(_ doc: Document) -> (strokes: [Stroke?], h
     var out: [Stroke?] = []
     var hasText = false
     for es in doc.selection {
-        collectLeafStrokes(doc.getElement(es.path), &out, &hasText)
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        collectLeafStrokes(elem, &out, &hasText)
     }
     return (out, hasText)
 }
@@ -3525,7 +3529,8 @@ public func selectionPanelStrokes(_ doc: Document) -> (strokes: [Stroke?], range
                 if found == nil || strokes.contains(where: { $0 != nil }) { found = (strokes, isText) }
             }
         }
-        visit(doc.getElement(es.path))
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        visit(elem)
         if let f = found { return (f.strokes, f.isText && f.strokes.contains { $0 != f.strokes[0] }) }
     }
     return ([], false)

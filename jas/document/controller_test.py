@@ -2540,6 +2540,65 @@ class TransformedWrapperSelectionTest(absltest.TestCase):
         self.assertEqual(run_both(Group(children=(hid, seen_far)), (0.0, 0.0, 18.0, 40.0)), ([], []))
         self.assertEqual(run_both(Group(children=(lock, seen_far)), (0.0, 0.0, 18.0, 40.0)), ([], []))
 
+    def test_stale_selection_and_selected_layer_crash_guards(self):
+        """Defensive guards against stale selection paths and OOB selected_layer."""
+        from document.document import Selection
+        from geometry.element import Fill, Stroke, RgbColor
+
+        r0 = Rect(x=0, y=0, width=20, height=20, id="r0")
+        r1 = Rect(x=30, y=0, width=20, height=20, id="r1")
+
+        # 1. delete_selection skips stale paths, deletes valid ones, clears selection,
+        # and clamps selected_layer when the active last layer is deleted.
+        doc_stale = Document(
+            layers=(Layer(children=(r0, r1), name="L1"),),
+            selection=Selection((ElementSelection.all((0, 0)), ElementSelection.all((0, 5)))),
+        )
+        after_del = doc_stale.delete_selection()
+        self.assertEqual(len(after_del.layers[0].children), 1)
+        self.assertEqual(after_del.layers[0].children[0].id, "r1")
+        self.assertEqual(len(after_del.selection), 0)
+
+        doc_del_last_layer = Document(
+            layers=(Layer(children=(r0,), name="L1"), Layer(children=(r1,), name="L2")),
+            selected_layer=1,
+            selection=Selection((ElementSelection.all((1,)), ElementSelection.all((1, 0)))),
+        )
+        after_layer_del = doc_del_last_layer.delete_selection()
+        self.assertEqual(len(after_layer_del.layers), 1)
+        self.assertEqual(after_layer_del.selected_layer, 0)
+
+        # 2. add_element clamps OOB selected_layer and no-ops on empty layers.
+        m_oob = Model(Document(layers=(Layer(children=(r0,), name="L1"),), selected_layer=5))
+        Controller(m_oob).add_element(r1)
+        self.assertEqual(m_oob.document.selected_layer, 0)
+        self.assertEqual(len(m_oob.document.layers[0].children), 2)
+
+        m_empty = Model(Document(layers=(), selected_layer=0))
+        Controller(m_empty).add_element(r1)
+        self.assertEqual(len(m_empty.document.layers), 0)
+
+        # 3. Controller selection verbs ignore stale paths and still edit valid ones.
+        m = Model(Document(
+            layers=(Layer(children=(r0,), name="L1"),),
+            selection=Selection((ElementSelection.all((0, 0)), ElementSelection.all((0, 5)))),
+        ))
+        c = Controller(m)
+        c.move_selection(10.0, 5.0)
+        self.assertAlmostEqual(m.document.get_element((0, 0)).x, 10.0)
+        c.set_selection_fill(Fill(color=RgbColor(1.0, 0.0, 0.0)))
+        self.assertIsNotNone(m.document.get_element((0, 0)).fill)
+        c.set_selection_stroke(Stroke(color=RgbColor(0.0, 0.0, 1.0), width=2.0))
+        self.assertIsNotNone(m.document.get_element((0, 0)).stroke)
+        c.make_mask_on_selection(clip=True, invert=False)
+        self.assertIsNotNone(m.document.get_element((0, 0)).mask)
+        c.toggle_mask_disabled_on_selection()
+        self.assertTrue(m.document.get_element((0, 0)).mask.disabled)
+        c.release_mask_on_selection()
+        self.assertIsNone(m.document.get_element((0, 0)).mask)
+        c.copy_selection(5.0, 5.0)
+        self.assertEqual(len(m.document.layers[0].children), 2)
+
 
 if __name__ == "__main__":
     absltest.main()

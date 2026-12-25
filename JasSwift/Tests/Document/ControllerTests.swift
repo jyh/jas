@@ -2050,3 +2050,77 @@ private func setupTwoRectSelection() -> Controller {
     let (pgl1, pgl2) = runBoth(grp([lock, seenFar]), (0, 0, 18, 40))
     #expect(pgl1.isEmpty && pgl2.isEmpty)
 }
+
+@Test func staleSelectionAndSelectedLayerCrashGuards() {
+    let r0 = Element.rect(Rect(x: 0, y: 0, width: 20, height: 20, id: "r0"))
+    let r1 = Element.rect(Rect(x: 30, y: 0, width: 20, height: 20, id: "r1"))
+
+    // 1. deleteSelection skips stale paths, deletes valid ones, clears selection,
+    // and clamps selectedLayer when the active last layer is deleted.
+    let docStale = Document(
+        layers: [Layer(name: "L1", children: [r0, r1])],
+        selection: [ElementSelection.all([0, 0]), ElementSelection.all([0, 5])]
+    )
+    let afterDel = docStale.deleteSelection()
+    #expect(afterDel.layers[0].children.count == 1)
+    #expect(afterDel.layers[0].children[0].id == "r1")
+    #expect(afterDel.selection.isEmpty)
+
+    let docLastLayer = Document(
+        layers: [Layer(name: "L1", children: [r0]), Layer(name: "L2", children: [r1])],
+        selectedLayer: 1,
+        selection: [ElementSelection.all([1]), ElementSelection.all([1, 0])]
+    )
+    let afterLayer = docLastLayer.deleteSelection()
+    #expect(afterLayer.layers.count == 1)
+    #expect(afterLayer.selectedLayer == 0)
+
+    // 2. addElement clamps OOB selectedLayer and no-ops on empty layers.
+    let mOob = Model(document: Document(layers: [Layer(name: "L1", children: [r0])], selectedLayer: 5))
+    Controller(model: mOob).addElement(r1)
+    #expect(mOob.document.selectedLayer == 0)
+    #expect(mOob.document.layers[0].children.count == 2)
+
+    let mEmpty = Model(document: Document(layers: [], selectedLayer: 0))
+    Controller(model: mEmpty).addElement(r1)
+    #expect(mEmpty.document.layers.isEmpty)
+
+    // 3. Stale selection paths do not trap in selection verbs or mask/paint summaries.
+    let staleOnly = Document(
+        layers: [Layer(name: "L1", children: [r0])],
+        selection: [ElementSelection.all([0, 5])]
+    )
+    #expect(firstMask(staleOnly) == nil)
+    #expect(!selectionHasMask(staleOnly))
+    #expect(selectionFillSummary(staleOnly) == .uniform(nil))
+    #expect(selectionEffectiveStrokes(staleOnly).strokes.isEmpty)
+    #expect(selectionPanelStrokes(staleOnly).strokes.isEmpty)
+
+    let m = Model(document: Document(
+        layers: [Layer(name: "L1", children: [r0])],
+        selection: [ElementSelection.all([0, 0]), ElementSelection.all([0, 5])]
+    ))
+    let c = Controller(model: m)
+    c.moveSelection(dx: 10, dy: 5)
+    if case .rect(let moved) = m.document.getElement([0, 0]) {
+        #expect(moved.x == 10)
+    } else {
+        Issue.record("expected rect at [0, 0]")
+    }
+    c.setSelectionFill(Fill(color: Color.rgb(r: 1, g: 0, b: 0, a: 1)))
+    #expect(m.document.getElement([0, 0]).fill != nil)
+    c.mapSelectionFill { _ in Fill(color: Color.rgb(r: 0, g: 1, b: 0, a: 1)) }
+    #expect(m.document.getElement([0, 0]).fill != nil)
+    c.setSelectionStroke(Stroke(color: Color.rgb(r: 0, g: 0, b: 1, a: 1), width: 2))
+    #expect(m.document.getElement([0, 0]).stroke != nil)
+    c.makeMaskOnSelection(clip: true, invert: false)
+    #expect(m.document.getElement([0, 0]).mask != nil)
+    c.toggleMaskDisabledOnSelection()
+    #expect(m.document.getElement([0, 0]).mask?.disabled == true)
+    c.toggleMaskLinkedOnSelection()
+    #expect(m.document.getElement([0, 0]).mask?.linked == false)
+    c.releaseMaskOnSelection()
+    #expect(m.document.getElement([0, 0]).mask == nil)
+    c.copySelection(dx: 5, dy: 5)
+    #expect(m.document.layers[0].children.count == 2)
+}

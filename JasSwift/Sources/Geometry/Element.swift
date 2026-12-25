@@ -3331,7 +3331,7 @@ public func withStrokeBrushOverrides(_ element: Element, overrides: String?) -> 
 /// OPACITY.md § States).
 public func firstMask(_ document: Document) -> Mask? {
     guard let first = document.selection.first else { return nil }
-    return document.getElement(first.path).mask
+    return document.tryGetElement(first.path)?.mask
 }
 
 /// True when **every** selected element has an opacity mask attached.
@@ -3339,7 +3339,7 @@ public func firstMask(_ document: Document) -> Mask? {
 /// OPACITY.md § States.
 public func selectionHasMask(_ document: Document) -> Bool {
     if document.selection.isEmpty { return false }
-    return document.selection.allSatisfy { document.getElement($0.path).mask != nil }
+    return document.selection.allSatisfy { document.tryGetElement($0.path)?.mask != nil }
 }
 
 /// Return a copy of `element` with its opacity mask replaced. Passing

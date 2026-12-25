@@ -683,11 +683,16 @@ class Document:
     def delete_selection(self) -> "Document":
         """Return a new Document with all selected elements removed and selection cleared."""
         doc = self
-        # Sort paths in reverse so deletions don't shift earlier paths
-        paths = sorted((es.path for es in self.selection), reverse=True)
+        # Keep only paths that resolve, sorted in reverse so deletions don't shift earlier paths.
+        paths = sorted(
+            {es.path for es in self.selection if doc.get_element_opt(es.path) is not None},
+            reverse=True,
+        )
         for path in paths:
-            doc = doc.delete_element(path)
-        return dataclasses.replace(doc, selection=frozenset())
+            if doc.get_element_opt(path) is not None:
+                doc = doc.delete_element(path)
+        new_layer = 0 if not doc.layers else min(doc.selected_layer, len(doc.layers) - 1)
+        return dataclasses.replace(doc, selection=frozenset(), selected_layer=new_layer)
 
 
 def _expect_group(node: Element, context: str) -> Group:

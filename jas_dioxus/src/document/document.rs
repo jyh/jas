@@ -600,8 +600,9 @@ impl Document {
             return doc;
         }
         if path.len() == 1 {
-            doc.layers.insert(path[0] + 1, new_elem);
-        } else {
+            let idx = (path[0] + 1).min(doc.layers.len());
+            doc.layers.insert(idx, new_elem);
+        } else if path[0] < doc.layers.len() {
             insert_after_in_children(&mut doc.layers[path[0]], &path[1..], new_elem);
         }
         doc
@@ -614,8 +615,9 @@ impl Document {
             return doc;
         }
         if path.len() == 1 {
-            doc.layers.insert(path[0], new_elem);
-        } else {
+            let idx = path[0].min(doc.layers.len());
+            doc.layers.insert(idx, new_elem);
+        } else if path[0] < doc.layers.len() {
             insert_at_in_children(&mut doc.layers[path[0]], &path[1..], new_elem);
         }
         doc
@@ -629,8 +631,10 @@ impl Document {
         }
         let path = &self.deletion_target(path);
         if path.len() == 1 {
-            doc.layers.remove(path[0]);
-        } else {
+            if path[0] < doc.layers.len() {
+                doc.layers.remove(path[0]);
+            }
+        } else if path[0] < doc.layers.len() {
             remove_from_children(&mut doc.layers[path[0]], &path[1..]);
         }
         doc
@@ -657,14 +661,26 @@ impl Document {
     /// Return a new Document with all selected elements removed.
     pub fn delete_selection(&self) -> Self {
         let mut doc = self.clone();
-        let mut paths: Vec<ElementPath> = doc.selection.iter().map(|es| doc.deletion_target(&es.path)).collect();
+        let mut paths: Vec<ElementPath> = doc
+            .selection
+            .iter()
+            .filter(|es| doc.get_element(&es.path).is_some())
+            .map(|es| doc.deletion_target(&es.path))
+            .collect();
         paths.sort();
         paths.dedup();
         paths.reverse();
         for path in paths {
-            doc = doc.delete_element(&path);
+            if doc.get_element(&path).is_some() {
+                doc = doc.delete_element(&path);
+            }
         }
         doc.selection.clear();
+        doc.selected_layer = if doc.layers.is_empty() {
+            0
+        } else {
+            doc.selected_layer.min(doc.layers.len() - 1)
+        };
         doc
     }
 }
@@ -685,8 +701,9 @@ fn replace_in_children(node: &mut Element, rest: &[usize], new_elem: Element) {
 fn insert_at_in_children(node: &mut Element, rest: &[usize], new_elem: Element) {
     if let Some(children) = node.children_mut() {
         if rest.len() == 1 {
-            children.insert(rest[0], Rc::new(new_elem));
-        } else {
+            let idx = rest[0].min(children.len());
+            children.insert(idx, Rc::new(new_elem));
+        } else if rest[0] < children.len() {
             insert_at_in_children(Rc::make_mut(&mut children[rest[0]]), &rest[1..], new_elem);
         }
     }
@@ -695,8 +712,9 @@ fn insert_at_in_children(node: &mut Element, rest: &[usize], new_elem: Element) 
 fn insert_after_in_children(node: &mut Element, rest: &[usize], new_elem: Element) {
     if let Some(children) = node.children_mut() {
         if rest.len() == 1 {
-            children.insert(rest[0] + 1, Rc::new(new_elem));
-        } else {
+            let idx = (rest[0] + 1).min(children.len());
+            children.insert(idx, Rc::new(new_elem));
+        } else if rest[0] < children.len() {
             insert_after_in_children(Rc::make_mut(&mut children[rest[0]]), &rest[1..], new_elem);
         }
     }
@@ -705,8 +723,10 @@ fn insert_after_in_children(node: &mut Element, rest: &[usize], new_elem: Elemen
 fn remove_from_children(node: &mut Element, rest: &[usize]) {
     if let Some(children) = node.children_mut() {
         if rest.len() == 1 {
-            children.remove(rest[0]);
-        } else {
+            if rest[0] < children.len() {
+                children.remove(rest[0]);
+            }
+        } else if rest[0] < children.len() {
             remove_from_children(Rc::make_mut(&mut children[rest[0]]), &rest[1..]);
         }
     }
@@ -1232,5 +1252,97 @@ mod tests {
             layer_locked.effective_locked(&vec![0usize, 9usize]),
             "an out-of-range CHILD index still inherits what the walk already saw"
         );
+    }
+
+    #[test]
+    fn stale_selection_selected_layer_and_oob_insert_crash_guards() {
+        use crate::document::controller::Controller;
+        use crate::document::model::Model;
+
+        let r0 = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 20.0, height: 20.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+            common: CommonProps { id: Some("r0".into()), ..Default::default() },
+        });
+        let r1 = Element::Rect(RectElem {
+            x: 30.0, y: 0.0, width: 20.0, height: 20.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+            common: CommonProps { id: Some("r1".into()), ..Default::default() },
+        });
+
+        // 1. delete_selection skips stale paths, deletes valid ones, clears selection,
+        // and clamps selected_layer when deleting the active last layer.
+        let mut doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(r0.clone()), Rc::new(r1.clone())],
+                common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            })],
+            selection: vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 5]),
+            ],
+            ..Document::default()
+        };
+        let after_del = doc.delete_selection();
+        assert_eq!(after_del.layers[0].children().unwrap().len(), 1);
+        assert_eq!(after_del.layers[0].children().unwrap()[0].common().id.as_deref(), Some("r1"));
+        assert!(after_del.selection.is_empty());
+
+        let doc_last_layer = Document {
+            layers: vec![
+                Element::Layer(LayerElem {
+                    children: vec![Rc::new(r0.clone())],
+                    common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                }),
+                Element::Layer(LayerElem {
+                    children: vec![Rc::new(r1.clone())],
+                    common: CommonProps { name: Some("L2".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                }),
+            ],
+            selected_layer: 1,
+            selection: vec![
+                ElementSelection::all(vec![1]),
+                ElementSelection::all(vec![1, 0]),
+            ],
+            ..Document::default()
+        };
+        let after_layer = doc_last_layer.delete_selection();
+        assert_eq!(after_layer.layers.len(), 1);
+        assert_eq!(after_layer.selected_layer, 0);
+
+        // 2. add_element clamps OOB selected_layer and no-ops on empty layers.
+        doc.selection.clear();
+        doc.selected_layer = 5;
+        let mut model_oob = Model::new(doc, None);
+        Controller::add_element(&mut model_oob, r1.clone());
+        assert_eq!(model_oob.document().selected_layer, 0);
+        assert_eq!(model_oob.document().layers[0].children().unwrap().len(), 3);
+
+        let mut model_empty = Model::new(Document { layers: vec![], selected_layer: 0, ..Document::default() }, None);
+        Controller::add_element(&mut model_empty, r1.clone());
+        assert!(model_empty.document().layers.is_empty());
+
+        // 3. insert_element_at clamps OOB child index instead of panicking.
+        let base_doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(r0)],
+                common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            })],
+            ..Document::default()
+        };
+        let inserted = base_doc.insert_element_at(&vec![0, 99], r1);
+        assert_eq!(inserted.layers[0].children().unwrap().len(), 2);
     }
 }

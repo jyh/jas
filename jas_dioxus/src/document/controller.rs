@@ -448,9 +448,13 @@ impl Controller {
             // user's stroke isn't lost.
         }
         let doc = model.document().clone();
-        let idx = doc.selected_layer;
+        if doc.layers.is_empty() {
+            return;
+        }
+        let idx = doc.selected_layer.min(doc.layers.len() - 1);
         let _n = control_point_count(&element);
         let mut new_doc = doc;
+        new_doc.selected_layer = idx;
         let child_idx = if let Some(children) = new_doc.layers[idx].children_mut() {
             let ci = children.len();
             children.push(Rc::new(element));
