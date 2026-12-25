@@ -71,7 +71,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // repeated path here, so the choice is parity rather than measurement,
         // and it is stated rather than assumed (LAYER_STRUCTURE.md §10).
         var valid: Selection = []
-        for p in paths where isValidPath(doc, p) {
+        for p in paths where pathIsValid(doc, p) {
             valid.append(ElementSelection.all(p))
         }
         Controller(model: model).setSelection(valid)
@@ -3406,30 +3406,6 @@ private func blobBrushInsertAt(
     return doc.replacing(layers: layers)
 }
 
-// MARK: - Path validity
-
-/// True when `path` references an existing element in `doc`.
-/// Document's `getElement(_:)` fatalErrors on invalid input, so this
-/// helper does a defensive walk instead. `childrenOf` in Document is
-/// private, so we inline the switch. `internal` so the transform-tool
-/// overlay code in YamlTool.swift can reuse it.
-internal func isValidPath(_ doc: Document, _ path: ElementPath) -> Bool {
-    guard !path.isEmpty else { return false }
-    guard path[0] >= 0 && path[0] < doc.layers.count else { return false }
-    var node: Element = .layer(doc.layers[path[0]])
-    for idx in path.dropFirst() {
-        let children: [Element]
-        switch node {
-        case .group(let g): children = g.children
-        case .layer(let l): children = l.children
-        default: return false
-        }
-        guard idx >= 0 && idx < children.count else { return false }
-        node = children[idx]
-    }
-    return true
-}
-
 // MARK: - Arg helpers
 
 /// Evaluate a dx/dy/x1/... argument that may be a number literal, a
@@ -3652,7 +3628,7 @@ private func rotateApply(
 
     var newDoc = model.document
     for es in newDoc.selection {
-        guard isValidPath(newDoc, es.path) else { continue }
+        guard pathIsValid(newDoc, es.path) else { continue }
         let elem = newDoc.getElement(es.path)
         let newElem = elem.withTransformPremultiplied(matrix)
         newDoc = newDoc.replaceElement(es.path, with: newElem)
@@ -3677,7 +3653,7 @@ private func shearApply(
 
     var newDoc = model.document
     for es in newDoc.selection {
-        guard isValidPath(newDoc, es.path) else { continue }
+        guard pathIsValid(newDoc, es.path) else { continue }
         let elem = newDoc.getElement(es.path)
         let newElem = elem.withTransformPremultiplied(matrix)
         newDoc = newDoc.replaceElement(es.path, with: newElem)
@@ -4049,7 +4025,7 @@ private func magicWandApply(
 ) {
     // Resolve the seed Element. Stale paths bail silently.
     let doc = model.document
-    guard isValidPath(doc, seedPath) else { return }
+    guard pathIsValid(doc, seedPath) else { return }
     let seed = doc.getElement(seedPath)
 
     // Read state.magic_wand_* keys into a config.
@@ -4174,7 +4150,7 @@ private func eyedropperSample(
     sourcePath: ElementPath
 ) {
     let doc = model.document
-    guard isValidPath(doc, sourcePath) else { return }
+    guard pathIsValid(doc, sourcePath) else { return }
     let source = doc.getElement(sourcePath)
     guard isSourceEligible(source) else { return }
 
@@ -4226,7 +4202,7 @@ private func applyToTargetRecursive(
     appearance: EyedropperAppearance,
     config: EyedropperConfig
 ) -> Document {
-    guard isValidPath(doc, path) else { return doc }
+    guard pathIsValid(doc, path) else { return doc }
     let elem = doc.getElement(path)
     switch elem {
     case .group(let g):

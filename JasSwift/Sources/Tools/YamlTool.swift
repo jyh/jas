@@ -1691,7 +1691,7 @@ private func addOvalPath(
 /// what is applied read one box. Mirrors Rust `selected_box_on_page`.
 private func selectedBoxOnPage(_ model: Model) -> BBox? {
     let doc = model.document
-    guard doc.selection.contains(where: { isValidPath(doc, $0.path) }) else { return nil }
+    guard doc.selection.contains(where: { pathIsValid(doc, $0.path) }) else { return nil }
     return selectionEvaluatedBounds(doc)
 }
 

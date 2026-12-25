@@ -85,7 +85,8 @@ A press with either tool opens the uppermost text it may type in
 under the pointer: the Type tool a point or area text, by its box;
 Type on Path a path or a text on a path, by its curve. Upper means
 later in the document, across layers, and groups are searched at
-every depth.
+every depth, as is a layer in a layer. What is typed is written
+where the text stands.
 
 Text that is hidden or locked is passed over, whether it is so by
 itself or by a group or a layer above it, and the press reaches

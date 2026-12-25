@@ -404,13 +404,12 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
 /// `type_tool.rs`.
 @Test @MainActor func aClickOpensTheTextItCanTypeIn() throws {
     let cases = try #require(try readFixture("text_session/opening.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 42, "the corpus shrank")
+    #expect(cases.count >= 45, "the corpus shrank")
     func letters(_ e: Element) -> [String] {
         switch e {
         case .text(let t): return [t.content]
         case .textPath(let t): return [t.content]
-        case .group(let g): return g.children.flatMap(letters)
-        default: return []
+        default: return e.members?.flatMap(letters) ?? []
         }
     }
     for (c, view) in cases.flatMap({ c in views.map { (c, $0) } }) {
@@ -426,8 +425,7 @@ private func pressedOnHello(_ before: (Model) -> Void = { _ in }) -> (TypeTool, 
         // What each element that was there wears, whatever it became.
         func wears(_ e: Element) -> [String] {
             let own = "\(e.id ?? "-") \(e.name ?? "-") \(e.opacity) \(String(describing: e.transform)) \(e.blendMode)"
-            if case .group(let g) = e { return [own] + g.children.flatMap(wears) }
-            return [own]
+            return [own] + (e.members?.flatMap(wears) ?? [])
         }
         let was = doc.layers.flatMap { $0.children.flatMap(wears) }, now = model.document.layers.flatMap { $0.children.flatMap(wears) }
         var j = now.startIndex
