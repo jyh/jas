@@ -168,13 +168,25 @@ fn element_intersects_polygon_local(
             element_intersects_polygon_with(&original, poly, &Within { outside: resolver, original: &r.target })
         }),
         // A transformed wrapper places its child under `t.matrix` (the
-        // wrapper's own `common.transform` is already off `poly`).
-        Element::Live(LiveVariant::Transformed(t)) => t.matrix.inverse().is_some_and(|inv| {
-            let child_poly: Vec<(f64, f64)> = poly.iter()
-                .map(|&(x, y)| inv.apply_point(x, y))
-                .collect();
-            element_intersects_polygon_with(&t.child, &child_poly, resolver)
-        }),
+        // wrapper's own `common.transform` is already off `poly`). When
+        // `scale_strokes` is false and `t.matrix` is singular, the matrix is in
+        // the coordinates: ask the mapped shape it draws (row 889).
+        Element::Live(LiveVariant::Transformed(t)) => match t.matrix.inverse() {
+            Some(inv) => {
+                let child_poly: Vec<(f64, f64)> = poly.iter()
+                    .map(|&(x, y)| inv.apply_point(x, y))
+                    .collect();
+                element_intersects_polygon_with(&t.child, &child_poly, resolver)
+            }
+            None if !t.scale_strokes => crate::geometry::transformed::drawn_kept_with(
+                t,
+                crate::geometry::live::DEFAULT_PRECISION,
+                resolver,
+                |mapped, res| element_intersects_polygon_with(mapped, poly, res),
+            )
+            .unwrap_or(false),
+            None => false,
+        },
         Element::Line(e) => {
             segment_intersects_polygon(e.x1, e.y1, e.x2, e.y2, poly)
         }
@@ -309,7 +321,7 @@ pub fn ellipse_intersects_rect(
     cx: f64, cy: f64, erx: f64, ery: f64, rx: f64, ry: f64, rw: f64, rh: f64, filled: bool,
 ) -> bool {
     if erx == 0.0 || ery == 0.0 {
-        return false;
+        return segment_intersects_rect(cx - erx, cy - ery, cx + erx, cy + ery, rx, ry, rw, rh);
     }
     circle_intersects_rect(
         cx / erx, cy / ery, 1.0, rx / erx, ry / ery, rw / erx, rh / ery, filled,
@@ -390,7 +402,7 @@ pub fn ellipse_intersects_polygon(
     cx: f64, cy: f64, erx: f64, ery: f64, poly: &[(f64, f64)], filled: bool,
 ) -> bool {
     if erx == 0.0 || ery == 0.0 {
-        return false;
+        return segment_intersects_polygon(cx - erx, cy - ery, cx + erx, cy + ery, poly);
     }
     let unit: Vec<(f64, f64)> = poly.iter().map(|&(x, y)| (x / erx, y / ery)).collect();
     circle_intersects_polygon(cx / erx, cy / ery, 1.0, &unit, filled)
@@ -535,16 +547,28 @@ fn element_intersects_rect_local(
             element_intersects_rect_with(&original, rx, ry, rw, rh, &Within { outside: resolver, original: &r.target })
         }),
         // A transformed wrapper places its child under `t.matrix` (the
-        // wrapper's own `common.transform` is already off the region).
-        Element::Live(LiveVariant::Transformed(t)) => t.matrix.inverse().is_some_and(|inv| {
-            let corners = [
-                inv.apply_point(rx, ry),
-                inv.apply_point(rx + rw, ry),
-                inv.apply_point(rx + rw, ry + rh),
-                inv.apply_point(rx, ry + rh),
-            ];
-            element_intersects_polygon_with(&t.child, &corners, resolver)
-        }),
+        // wrapper's own `common.transform` is already off the region). When
+        // `scale_strokes` is false and `t.matrix` is singular, the matrix is in
+        // the coordinates: ask the mapped shape it draws (row 889).
+        Element::Live(LiveVariant::Transformed(t)) => match t.matrix.inverse() {
+            Some(inv) => {
+                let corners = [
+                    inv.apply_point(rx, ry),
+                    inv.apply_point(rx + rw, ry),
+                    inv.apply_point(rx + rw, ry + rh),
+                    inv.apply_point(rx, ry + rh),
+                ];
+                element_intersects_polygon_with(&t.child, &corners, resolver)
+            }
+            None if !t.scale_strokes => crate::geometry::transformed::drawn_kept_with(
+                t,
+                crate::geometry::live::DEFAULT_PRECISION,
+                resolver,
+                |mapped, res| element_intersects_rect_with(mapped, rx, ry, rw, rh, res),
+            )
+            .unwrap_or(false),
+            None => false,
+        },
         Element::Line(e) => {
             segment_intersects_rect(e.x1, e.y1, e.x2, e.y2, rx, ry, rw, rh)
         }
@@ -1155,8 +1179,9 @@ mod tests {
     }
 
     #[test]
-    fn ellipse_zero_radius_returns_false() {
-        assert!(!ellipse_intersects_rect(5.0, 5.0, 0.0, 5.0, 0.0, 0.0, 10.0, 10.0, true));
+    fn ellipse_zero_radius_acts_as_segment() {
+        assert!(ellipse_intersects_rect(5.0, 5.0, 0.0, 5.0, 0.0, 0.0, 10.0, 10.0, true));
+        assert!(!ellipse_intersects_rect(5.0, 5.0, 0.0, 5.0, 20.0, 20.0, 5.0, 5.0, true));
     }
 
     // ---- element-level circle/ellipse hit-testing ----
@@ -1316,10 +1341,12 @@ mod tests {
     }
 
     #[test]
-    fn zero_radius_ellipse_never_hits_a_polygon() {
+    fn zero_radius_ellipse_hits_polygon_as_segment() {
         let e = ellipse_at(10.0, 10.0, 0.0, 4.0, red_fill(), None);
         let lasso = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
-        assert!(!element_intersects_polygon(&e, &lasso));
+        assert!(element_intersects_polygon(&e, &lasso));
+        let away = [(25.0, 0.0), (35.0, 0.0), (35.0, 20.0), (25.0, 20.0)];
+        assert!(!element_intersects_polygon(&e, &away));
     }
 
     // ---- circle_intersects_polygon agrees with circle_intersects_rect ----

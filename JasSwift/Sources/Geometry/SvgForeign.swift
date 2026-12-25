@@ -21,13 +21,19 @@ private let fontNames = ["font-family", "font-size", "font-weight", "font-style"
 /// The shapes a reader reads, text aside.
 private let shapeTags: Set<String> = ["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"]
 
+let svgXlinkNs = "http://www.w3.org/1999/xlink"
+let svgXlinkHrefAttr = "_jas_xlink_href"
+
 extension XMLElement {
     func said(_ p: String) -> String? {
         guard let attrs = attributes, !attrs.isEmpty else { return nil }
-        for a in attrs where a.name == p {
+        for a in attrs where a.name?.utf8.elementsEqual(p.utf8) == true {
             return a.stringValue
         }
         return p.contains(":") ? attribute(forName: p)?.stringValue : nil
+    }
+    func svgHref() -> String? {
+        said("href") ?? said(svgXlinkHrefAttr)
     }
     func say(_ p: String, _ v: String?) {
         if let attrs = attributes, !attrs.isEmpty {
@@ -36,6 +42,77 @@ extension XMLElement {
         if let v { addAttribute(XMLNode.attribute(withName: p, stringValue: v) as! XMLNode) }
     }
     var tag: String { localName ?? name ?? "" }
+}
+
+/// Canonicalizes XLink `href` attributes (`<p>:href` whose namespace URI in
+/// scope is `http://www.w3.org/1999/xlink`) onto `svgXlinkHrefAttr` (after
+/// stripping any untrusted pre-existing attribute of that name) so every
+/// reader asks by namespace URI rather than literal `"xlink:href"` and
+/// survives tree cloning/flattening (rows 869, 882 MED-3).
+func canonicalizeXlinkHref(_ root: XMLElement) {
+    let xlinkNsBytes = Array(svgXlinkNs.utf8)
+    let hrefBytes = Array("href".utf8)
+    let xmlBytes = Array("xml".utf8)
+    let xmlnsBytes = Array("xmlns".utf8)
+    let xmlnsColonBytes = Array("xmlns:".utf8)
+    let synthBytes = Array(svgXlinkHrefAttr.utf8)
+
+    var stack: [(XMLElement, [[UInt8]: [UInt8]])] = [(root, [:])]
+    while let (el, prevNs) = stack.popLast() {
+        var nsMap = prevNs
+        for nsNode in el.namespaces ?? [] {
+            let pfx = Array((nsNode.name ?? "").utf8)
+            let uri = Array((nsNode.stringValue ?? "").utf8)
+            nsMap[pfx] = uri
+        }
+        for a in el.attributes ?? [] {
+            guard let rawName = a.name else { continue }
+            let nb = Array(rawName.utf8)
+            if nb == xmlnsBytes {
+                nsMap[[]] = Array((a.stringValue ?? "").utf8)
+            } else if nb.starts(with: xmlnsColonBytes) {
+                nsMap[Array(nb.dropFirst(xmlnsColonBytes.count))] = Array((a.stringValue ?? "").utf8)
+            }
+        }
+        var hasSpoof = false
+        var xlinkVal: String? = nil
+        for a in el.attributes ?? [] {
+            guard let rawName = a.name else { continue }
+            let nb = Array(rawName.utf8)
+            if nb == synthBytes {
+                hasSpoof = true
+                continue
+            }
+            if let colon = nb.firstIndex(of: 0x3A) {
+                let pfx = Array(nb[..<colon])
+                let loc = Array(nb[(colon + 1)...])
+                if loc == hrefBytes && pfx != xmlBytes && pfx != xmlnsBytes {
+                    let uriBytes: [UInt8]
+                    if let u = a.uri, !u.isEmpty {
+                        uriBytes = Array(u.utf8)
+                    } else {
+                        uriBytes = nsMap[pfx] ?? []
+                    }
+                    if uriBytes == xlinkNsBytes {
+                        xlinkVal = a.stringValue ?? ""
+                    }
+                }
+            }
+        }
+        if hasSpoof {
+            el.removeAttribute(forName: svgXlinkHrefAttr)
+        }
+        if let v = xlinkVal {
+            el.say(svgXlinkHrefAttr, v)
+        }
+        if let kids = el.children {
+            for ch in kids.reversed() {
+                if let childEl = ch as? XMLElement {
+                    stack.append((childEl, nsMap))
+                }
+            }
+        }
+    }
 }
 
 private func trimmed(_ s: String) -> String { trimSvgWs(s) }
@@ -2191,7 +2268,7 @@ private final class Opening {
     }
 
     func target(_ node: XMLElement) -> (node: XMLElement, held: Bool)? {
-        guard let raw = node.said("href") ?? node.said("xlink:href"),
+        guard let raw = node.svgHref(),
               let id = linkFragmentId(raw) else { return nil }
         return named[id]
     }
@@ -2233,7 +2310,7 @@ private final class Opening {
                 || (copy.tag == "symbol" && (copy.said("viewBox") != nil || sized && cuts))
             if boxed || copy.tag == "symbol" { copy.name = boxed ? "svg" : "g" }
             if softCut { copy.say(svgSoftVpClipAttr, "") }
-            for p in ["href", "xlink:href"] { useNode.removeAttribute(forName: p) }
+            for p in ["href", svgXlinkHrefAttr] { useNode.removeAttribute(forName: p) }
             for p in ["width", "height"] {
                 if boxed, let v = useNode.said(p) { copy.say(p, v) }
                 useNode.removeAttribute(forName: p)
@@ -3896,7 +3973,7 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
 private let nothingDrawn = (0.0, 0.0, 0.0, 0.0)
 
 private func useHrefIdBytes(_ node: XMLElement) -> [UInt8]? {
-    guard let raw = node.said("href") ?? node.said("xlink:href"),
+    guard let raw = node.svgHref(),
           let id = linkFragmentId(raw) else { return nil }
     return Array(id.utf8)
 }

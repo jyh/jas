@@ -592,7 +592,7 @@ pub(crate) fn build_live_state_map(st: &AppState) -> serde_json::Map<String, ser
         serde_json::json!(st.layers_panel_selection()),
     );
     if let Some(ref dt) = st.layers_drag_target {
-        m.insert("_layers_drag_target".into(), serde_json::json!(dt));
+        m.insert("_layers_drag_target".into(), serde_json::json!(format!("{dt:?}")));
     }
     if st.layers_context_menu().is_some() {
         m.insert("_layers_context_menu".into(), serde_json::Value::Bool(true));

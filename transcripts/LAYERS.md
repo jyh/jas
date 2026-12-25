@@ -74,9 +74,11 @@ Panel-selected elements are highlighted with the system selection color as a bac
 command-click apply.
 
 Panel-selected elements can be moved within the panel by dragging. This affects the ordering of elements in the document. When a selection is moved,
-the elements preserve their order, but move to the drop point, potentially changing layers. A horizontal line between rows indicates the drop insertion
- point. Hovering over a collapsed container auto-expands it after a delay. Layers can be dragged into other layers (nesting), but not into themselves.
-Non-layer elements can be dragged into layers and groups. Nothing can be dragged into a locked layer.
+the elements preserve their order, but move to the drop point, potentially changing layers. Over the top quarter of a layer or group the drop point is
+above it, over the bottom quarter below it, and over the middle inside it, on top; any other row has an upper and a lower half. A horizontal line shows a
+drop above or below a row, an outline a drop into one. Hovering over the middle of a collapsed container auto-expands it after a delay. Layers can be
+dragged into other layers (nesting), but not into themselves, nor into groups. Non-layer elements can be dragged into layers and groups. Nothing can be
+dragged into a locked layer.
 
 Panel Keyboard Shortcuts
 

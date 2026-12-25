@@ -487,19 +487,21 @@ If any P0 here fails, stop and flag.
 
 **P0**
 
-- [x] **LYR-120** [wired] Layer drops onto Layer (sibling reorder).
-      Setup: Two top-level layers A, B.
-      Do: Drag A onto / past B.
-      Expect: Order swaps; canvas re-renders accordingly.
-      — last: 2026-05-01 (Rust)
+- [ ] **LYR-120** [wired] Layer drops beside a Layer (sibling reorder).
+      Setup: Two top-level layers, A drawn above B.
+      Do: Drag A over the bottom quarter of B's row and let go.
+      Expect: A line under B and everything that B holds; order swaps;
+              canvas re-renders accordingly.
+      — last: 2026-05-01 (Rust), before its steps were reworded on 2026-12-25
 
 **P1**
 
-- [x] **LYR-121** [wired] Element / Group drops into a Layer.
+- [ ] **LYR-121** [wired] Element / Group drops into a Layer.
       Setup: Group inside Layer A; Layer B empty.
-      Do: Drag group onto Layer B.
-      Expect: Group reparents into Layer B; Layer A loses it.
-      — last: 2026-05-01 (Rust)
+      Do: Drag group onto the middle of Layer B's row.
+      Expect: An outline around B's row; group reparents into Layer B;
+              Layer A loses it.
+      — last: 2026-05-01 (Rust), before its steps were reworded on 2026-12-25
       regression: drop logic always treated target as a sibling-insert
         position, so element-onto-layer added the element at top-level
         rather than as a child of the layer. Now branches: container
@@ -514,12 +516,13 @@ If any P0 here fails, stop and flag.
       Expect: Drop refused (cursor reject icon); no reparenting.
       — last: 2026-05-01 (Rust)
 
-- [x] **LYR-123** [wired] Layer cannot drop into a Layer (no nesting layers).
+- [ ] **LYR-123** [wired] Layer drops into a Layer (nesting).
       Setup: Two top-level layers.
-      Do: Drag layer A INTO layer B (drop on B body, not between
-          siblings).
-      Expect: Drop refused.
-      — last: 2026-05-01 (Rust)
+      Do: Drag layer A onto the middle of layer B's row.
+      Expect: An outline around B's row; A becomes a layer inside B, on
+              top of what B holds.
+      — last: — (until 2026-12-25 this case asked that the drop be
+        refused, against LAYERS.md and layers.yaml)
 
 - [x] **LYR-124** [wired] Drop into self / descendant is refused.
       Setup: Group with children.
@@ -539,6 +542,19 @@ If any P0 here fails, stop and flag.
       Expect: All three move; their relative order preserved
               (1 before 3 before 5) at the destination.
       — last: 2026-05-01 (Rust)
+
+- [ ] **LYR-127** [wired] A row goes under the lowest one.
+      Setup: Layer with three shapes.
+      Do: Drag the top one over the lower half of the lowest row.
+      Expect: A line under the lowest row; the shape is drawn behind the
+              other two. Undo puts it back in one step.
+      — last: —
+
+- [ ] **LYR-128** [wired] Drop refused while a type filter is active.
+      Setup: Filter dropdown, Rectangle checked.
+      Do: Drag a row.
+      Expect: No line and no outline, the pointer says no; nothing moves.
+      — last: —
 
 **P2**
 

@@ -143,8 +143,25 @@ description: >
   === Drag-and-Drop ===
 
   Panel-selected elements can be dragged to reorder or reparent
-  elements in the document. A horizontal line between rows indicates
-  the drop insertion point.
+  elements in the document. A row that is not panel-selected becomes the
+  only panel-selected one when a drag begins on it.
+
+  Where the dragged rows land is said by the part of the row that the
+  pointer is over:
+  - The top quarter of a layer or group: before it, which is above it in
+    the panel and in the drawing.
+  - The bottom quarter: after it, which is below it and below everything
+    that it holds.
+  - The middle: into it, on top of what it holds.
+  - Any other row holds nothing to drop into, so its upper half is before
+    it and its lower half after. A scaled group is such a row.
+  A horizontal line shows a drop before or after a row, from the depth the
+  dragged rows would have; for a drop after an open layer or group the
+  line is under the last row that it holds. A drop into a layer or group
+  is shown by an outline around its row. Where the dragged rows may not
+  go, nothing is drawn and the pointer says so.
+  The place is a gap between the rows that stay: the dragged rows are not
+  counted, so a row let go over its own edge stays where it is.
 
   Constraints:
   - Layers can be dragged to the top level or into other layers.
@@ -164,12 +181,18 @@ description: >
     position).
 
   Hovering over a collapsed container for 500ms auto-expands it.
-  Elements preserve their relative order when moved. Drag-and-drop
-  is disabled while a search query is active.
+  Only the middle of its row does: a pointer over the edge of the row
+  means before or after it. Elements preserve their relative order when
+  moved. Drag-and-drop is disabled while a search query or a type filter
+  is active, because rows that are not shown lie between the shown ones.
+  A drop is one undo step, and a drop that moves nothing is none.
 
   After a drop the moved rows are the panel-selected rows, and the
   canvas selection keeps its elements: every selected element stays
-  selected wherever the drop moved it, a moved element included.
+  selected wherever the drop moved it, a moved element included. Nothing
+  is added to the canvas selection and nothing is taken from it: a
+  dragged element that was not selected on the canvas does not become
+  selected there. A refused drop changes nothing.
 
   === Search and Filter ===
 
@@ -721,10 +744,15 @@ content:
             # the element's own id, null on most elements (G6).
             params: { container_id: "'' + as_path(node.path)" }
           - event: drag_start
+            description: >-
+              A drag moves the panel-selected rows. One that begins on a row
+              that is not panel-selected makes that row the sole panel
+              selection first.
+            condition: "not node.panel_selected"
             action: layers_panel_select
-            params: { path: "node.path" }
+            params: { path: "node.path", modifier: "none" }
           - event: drag_move
-            description: "Show drop indicator; auto-expand after 500ms hover on collapsed container"
+            description: "Show where the rows would land; auto-expand after 500ms hover on the middle of a collapsed container"
           - event: drag_end
             description: "Validate constraints and reparent/reorder elements"
         children:

@@ -523,3 +523,91 @@ def _each_twin(path, floor):
         if got != want:
             wrong.append(f"{name}: differs from its twin\n  got ={got}\n  want={want}")
     assert not wrong, f"{len(wrong)}/{len(cases)} cases failed:\n" + "\n".join(wrong)
+
+
+def test_xlink_href_resolved_by_namespace_uri():
+    """Rows 869 & 882 MED-3: XLink href is resolved by namespace URI, not literal prefix."""
+    from geometry.element import ReferenceElem, Rect, TextPath
+    from geometry.svg import try_svg_to_document, svg_unread_parts
+
+    # Alternate prefix (ElementTree style: xmlns:ns1="http://www.w3.org/1999/xlink").
+    svg_ns1 = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:ns1="http://www.w3.org/1999/xlink" width="200" height="120">'
+        '<defs>'
+        '<rect id="r" x="10" y="10" width="30" height="30" fill="#cc2222" stroke="none"/>'
+        '<linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>'
+        '<linearGradient id="g" ns1:href="#base" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse"/>'
+        '<path id="p" d="M10 90 L110 90"/>'
+        '</defs>'
+        '<use ns1:href="#r"/>'
+        '<rect x="10" y="50" width="80" height="20" fill="url(#g)"/>'
+        '<text font-size="14"><textPath ns1:href="#p">Hi</textPath></text>'
+        '</svg>'
+    )
+    doc = try_svg_to_document(svg_ns1)
+    assert doc is not None
+    kids = doc.layers[0].children
+    assert isinstance(kids[0], ReferenceElem) and kids[0].target == "r"
+    assert isinstance(kids[1], Rect) and kids[1].fill_gradient is not None
+    assert len(kids[1].fill_gradient.stops) >= 2
+    assert isinstance(kids[2], TextPath) and len(kids[2].d) >= 2
+
+    # Wrong namespace URI on prefix `xlink` (including non-URI `h tp://x`): ignored everywhere.
+    for bad_uri in ("http://x", "http://www.w3.org/1999/xlink/", "https://www.w3.org/1999/xlink", "h tp://x"):
+        svg_bad = (
+            f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="{bad_uri}" width="200" height="120">'
+            '<defs>'
+            '<rect id="r" x="10" y="10" width="30" height="30" fill="#cc2222" stroke="none"/>'
+            '<linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient>'
+            '<linearGradient id="g" xlink:href="#base" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse"/>'
+            '<path id="p" d="M10 90 L110 90"/>'
+            '<image id="im" width="10" height="10" href="x.png"/>'
+            '</defs>'
+            '<use xlink:href="#r"/>'
+            '<rect x="10" y="50" width="80" height="20" fill="url(#g)"/>'
+            '<text font-size="14"><textPath xlink:href="#p">Hi</textPath></text>'
+            '<use xlink:href="#im"/>'
+            '</svg>'
+        )
+        bad_doc = try_svg_to_document(svg_bad)
+        assert bad_doc is not None, bad_uri
+        bkids = bad_doc.layers[0].children
+        assert isinstance(bkids[0], ReferenceElem) and bkids[0].target == "", bad_uri
+        assert isinstance(bkids[1], Rect) and bkids[1].fill_gradient is None, bad_uri
+        assert isinstance(bkids[2], TextPath) and len(bkids[2].d) == 0, bad_uri
+        assert svg_unread_parts(svg_bad) == [], bad_uri
+
+    # Internal marker name in raw SVG cannot be spoofed.
+    spoof = (
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs>'
+        '<rect id="r" width="10" height="10" fill="red" stroke="none"/>'
+        '</defs><use _jas_xlink_href="#r"/></svg>'
+    )
+    spoof_doc = try_svg_to_document(spoof)
+    assert spoof_doc is not None
+    assert isinstance(spoof_doc.layers[0].children[0], ReferenceElem)
+    assert spoof_doc.layers[0].children[0].target == ""
+
+    # Deep-group flattening preserves ns1:href target even after outer <g> disappears.
+    deep = (
+        '<svg xmlns="http://www.w3.org/2000/svg"><defs>'
+        '<rect id="r" width="10" height="10" fill="red" stroke="none"/>'
+        '</defs><g xmlns:ns1="http://www.w3.org/1999/xlink">'
+        + '<a ns1:href="https://example.com">' * 66
+        + '<use ns1:href="#r"/>'
+        + '</a>' * 66
+        + '</g></svg>'
+    )
+    deep_doc = try_svg_to_document(deep)
+    assert deep_doc is not None
+    found_ref = None
+    stack = list(deep_doc.layers)
+    while stack:
+        el = stack.pop()
+        if isinstance(el, ReferenceElem):
+            found_ref = el
+            break
+        for ch in getattr(el, "children", ()):
+            stack.append(ch)
+    assert found_ref is not None and found_ref.target == "r"
+

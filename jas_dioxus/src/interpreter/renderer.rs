@@ -8900,6 +8900,107 @@ fn iteration_layer_elements(
     }).collect()
 }
 
+/// The height of the pointer in the Layers row `path`, 0 at its top and 1 at its
+/// bottom, from the pointer's `y` in the window.
+fn height_in_layers_row(path: &[usize], y: f64) -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let id = format!("lp_row_{}", path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("_"));
+        if let Some(row) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(&id)) {
+            let r = row.get_bounding_client_rect();
+            return (y - r.top()) / r.height().max(1.0);
+        }
+    }
+    let _ = (path, y);
+    0.5
+}
+
+/// A drag from the pressed Layers row is over the row `row`, `at` of its height
+/// from its top: keep where the dragged rows would land. True when that changed.
+/// The dragged rows are the panel-selected ones; a pressed row that is not one
+/// of them becomes the one that is. A press that has not left its row is no drag.
+fn layers_drag_over(st: &mut crate::workspace::app_state::AppState, row: &[usize], at: f64) -> bool {
+    let Some(source) = st.layers_drag_source.clone() else { return false };
+    if st.layers_drag_target.is_none() && source == row {
+        return false;
+    }
+    if !st.layers_panel_selection().contains(&source) {
+        if let Some(sel) = st.panel_selections_mut() {
+            sel.layers = vec![source];
+        }
+    }
+    let filtering = !st.layers_search_query.is_empty() || !st.layers_type_filter.is_empty();
+    let next = st.tab().and_then(|t| crate::document::layers_drop::landing(
+        t.model.document(), st.layers_panel_selection(), &row.to_vec(), at, filtering))
+        .map(|l| (row.to_vec(), l));
+    let changed = st.layers_drag_target != next;
+    st.layers_drag_target = next;
+    changed
+}
+
+/// Whether the drag is over the middle of the container `row`.
+fn layers_drag_is_into(st: &crate::workspace::app_state::AppState, row: &[usize]) -> bool {
+    matches!(&st.layers_drag_target, Some((over, l))
+        if over == row && l.zone == crate::document::layers_drop::Zone::Into)
+}
+
+/// The end of a drag of Layers rows: `move_elements` puts them where they would
+/// land, one undo step, and the moved rows are the panel-selected ones. A drop
+/// that the rules refuse changes nothing.
+fn layers_drop_rows(st: &mut crate::workspace::app_state::AppState) {
+    use crate::document::layers_drop::{moved, Move};
+    st.layers_drag_source = None;
+    let Some((_, to)) = st.layers_drag_target.take().filter(|(_, l)| l.refused.is_none()) else { return };
+    let paths = st.layers_panel_selection().to_vec();
+    let Some(tab) = st.tab_mut() else { return };
+    let Move::Moved(_, landed) = moved(tab.model.document(), &paths, &to.parent, to.index) else { return };
+    tab.model.with_txn(|m| {
+        m.name_txn("move_elements");
+        let _ = crate::document::op_apply::op_apply(m, &serde_json::json!({
+            "op": "move_elements", "paths": paths, "parent": to.parent, "index": to.index}));
+    });
+    if let Some(sel) = st.panel_selections_mut() {
+        sel.layers = landed;
+    }
+}
+
+/// What the tree draws while rows are dragged over it.
+struct DropMark {
+    /// The row the pointer is over.
+    over: Vec<usize>,
+    zone: crate::document::layers_drop::Zone,
+    refused: bool,
+    /// The row that the line is drawn on, when there is one: a drop after a row
+    /// lands under everything that the row holds, so its line is under the last
+    /// row of these.
+    line_at: Option<Vec<usize>>,
+    /// The depth of the row the pointer is over, which a line starts at.
+    depth: usize,
+}
+
+/// The drag's mark over the rows `rows` (path and depth, in the order drawn).
+fn layers_drop_mark<'a>(target: &Option<(Vec<usize>, crate::document::layers_drop::Landing)>,
+                        rows: impl Iterator<Item = (&'a [usize], usize)> + Clone) -> Option<DropMark> {
+    use crate::document::layers_drop::Zone;
+    let (over, landing) = target.as_ref()?;
+    let (_, depth) = rows.clone().find(|(p, _)| p == over)?;
+    let line_at = match landing.zone {
+        _ if landing.refused.is_some() => None,
+        Zone::Into => None,
+        Zone::Before => Some(over.clone()),
+        Zone::After => rows.filter(|(p, _)| p.starts_with(over)).last().map(|(p, _)| p.to_vec()),
+    };
+    Some(DropMark { over: over.clone(), zone: landing.zone, refused: landing.refused.is_some(), line_at, depth })
+}
+
+/// The line that says where dragged rows would land: at the top or the bottom
+/// edge of its row, from the depth `depth`. Both edges are always named: one
+/// that is absent from the new style stays from the old one (row 120).
+fn drop_line_style(top: bool, depth: usize) -> String {
+    let (t, b) = if top { ("0", "auto") } else { ("auto", "0") };
+    format!("position:absolute;left:{}px;right:0;height:2px;top:{t};bottom:{b};pointer-events:none;background-color:var(--jas-accent,#3a7bd5);", 4 + depth * 16)
+}
+
 /// A flattened row from the document tree, ready for rendering.
 #[derive(Clone)]
 struct TreeRow {
@@ -9671,6 +9772,9 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
         });
     };
 
+    let drop_mark = layers_drop_mark(&rctx.app.borrow().layers_drag_target,
+                                     rows.iter().map(|r| (r.path.as_slice(), r.depth)));
+
     rsx! {
         div {
             id: "{id}",
@@ -9689,6 +9793,7 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                 style: "overflow-y:auto;flex:1;min-height:0;",
             for row in rows.iter() {
                 {
+                    use crate::document::layers_drop::Zone;
                     let indent_px = row.depth * 16;
                     let indent_style = format!("width:{}px;flex-shrink:0;display:inline-block", indent_px);
                     let name_color = if row.is_named { "var(--jas-text,#ccc)" } else { "var(--jas-text-dim,#999)" };
@@ -9925,273 +10030,107 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                         });
                     };
 
-                    // Drag handlers
+                    // Drag handlers: a press arms the drag, a move over another
+                    // row says where the dragged rows would land (`layers_drag_over`),
+                    // and the release drops them there (`layers_drop_rows`).
                     let drag_down_path = row.path.clone();
                     let drag_down_app = app.clone();
-                    let drag_down_selected = row.is_panel_selected;
                     let on_mousedown = move |evt: Event<MouseData>| {
-                        if drag_down_selected {
-                            evt.stop_propagation();
-                            let a = drag_down_app.clone();
-                            let p = drag_down_path.clone();
-                            spawn(async move {
-                                // Track the press row in BOTH source
-                                // and target. on_mouseenter overwrites
-                                // target to the new row when the mouse
-                                // crosses into a different row; if no
-                                // mouseenter fires (a pure click), the
-                                // target stays equal to source and
-                                // on_mouseup treats it as a no-drag.
-                                let mut st = a.borrow_mut();
-                                st.layers_drag_target = Some(p.clone());
-                                st.layers_drag_source = Some(p);
-                            });
+                        if evt.data().trigger_button() != Some(dioxus::html::input_data::MouseButton::Primary) {
+                            return;
                         }
-                    };
-
-                    let drag_enter_path = row.path.clone();
-                    let drag_enter_app = app.clone();
-                    let mut drag_enter_rev = revision;
-                    let drag_enter_is_container = row.is_container;
-                    let drag_enter_is_collapsed = row.is_collapsed;
-                    let on_mouseenter = move |_: Event<MouseData>| {
-                        let a = drag_enter_app.clone();
-                        let p = drag_enter_path.clone();
-                        let is_container = drag_enter_is_container;
-                        let is_collapsed = drag_enter_is_collapsed;
+                        let (a, p) = (drag_down_app.clone(), drag_down_path.clone());
                         spawn(async move {
                             let mut st = a.borrow_mut();
-                            if st.layers_drag_target.is_some() {
-                                st.layers_drag_target = Some(p.clone());
-                                drag_enter_rev += 1;
+                            st.layers_drag_target = None;
+                            st.layers_drag_source = st.layers_renaming().is_none().then_some(p);
+                        });
+                    };
+
+                    let drag_over_path = row.path.clone();
+                    let drag_over_app = app.clone();
+                    let mut drag_over_rev = revision;
+                    let drag_over_opens = row.is_container && row.is_collapsed;
+                    let on_mousemove = move |evt: Event<MouseData>| {
+                        if drag_over_app.try_borrow().map_or(true, |st| st.layers_drag_source.is_none()) {
+                            return;
+                        }
+                        let held = evt.data().held_buttons().contains(dioxus::html::input_data::MouseButton::Primary);
+                        let y = evt.data().client_coordinates().y;
+                        let (a, p) = (drag_over_app.clone(), drag_over_path.clone());
+                        spawn(async move {
+                            let mut st = a.borrow_mut();
+                            let changed = if held {
+                                layers_drag_over(&mut st, &p, height_in_layers_row(&p, y))
                             } else {
+                                // The button was let go outside the tree.
+                                st.layers_drag_source = None;
+                                st.layers_drag_target.take().is_some()
+                            };
+                            if !changed {
                                 return;
                             }
-                            drop(st);
-
-                            // If hovering a collapsed container during drag, schedule
-                            // an auto-expand after 500ms of continuous hover.
-                            if is_container && is_collapsed {
-                                #[cfg(target_arch = "wasm32")]
-                                {
-                                    use wasm_bindgen::prelude::*;
-                                    use wasm_bindgen::JsCast;
-                                    let a_for_cb = a.clone();
-                                    let p_for_cb = p.clone();
-                                    let mut rev_for_cb = drag_enter_rev;
-                                    let cb = Closure::once(move || {
-                                        let mut st = a_for_cb.borrow_mut();
-                                        // Only expand if still hovering the same row during drag
-                                        if st.layers_drag_target.as_ref() == Some(&p_for_cb) {
-                                            if let Some(v) = st.panel_view_mut() {
-                                                v.layers_collapsed.remove(&p_for_cb);
-                                            }
-                                            rev_for_cb += 1;
+                            // The middle of a collapsed container opens it after
+                            // 500 ms, while the pointer is still there.
+                            #[cfg(target_arch = "wasm32")]
+                            if drag_over_opens && layers_drag_is_into(&st, &p) {
+                                use wasm_bindgen::prelude::*;
+                                use wasm_bindgen::JsCast;
+                                let (a, p) = (a.clone(), p.clone());
+                                let mut rev = drag_over_rev;
+                                let open = Closure::once(move || {
+                                    let mut st = a.borrow_mut();
+                                    if layers_drag_is_into(&st, &p) {
+                                        if let Some(v) = st.panel_view_mut() {
+                                            v.layers_collapsed.remove(&p);
                                         }
-                                    });
-                                    if let Some(win) = web_sys::window() {
-                                        let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
-                                            cb.as_ref().unchecked_ref(),
-                                            500,
-                                        );
-                                        cb.forget();
+                                        drop(st);
+                                        rev += 1;
                                     }
+                                });
+                                if let Some(win) = web_sys::window() {
+                                    let _ = win.set_timeout_with_callback_and_timeout_and_arguments_0(
+                                        open.as_ref().unchecked_ref(), 500);
+                                    open.forget();
                                 }
                             }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let _ = drag_over_opens;
+                            drop(st);
+                            drag_over_rev += 1;
                         });
                     };
 
                     let drag_up_path = row.path.clone();
                     let drag_up_app = app.clone();
                     let mut drag_up_rev = revision;
-                    let on_mouseup = move |_: Event<MouseData>| {
-                        let a = drag_up_app.clone();
-                        let target = drag_up_path.clone();
+                    let on_mouseup = move |evt: Event<MouseData>| {
+                        let y = evt.data().client_coordinates().y;
+                        let (a, p) = (drag_up_app.clone(), drag_up_path.clone());
                         spawn(async move {
                             let mut st = a.borrow_mut();
-                            // Bail out if target == source: that means
-                            // the mouse never crossed into a different
-                            // row between mousedown and mouseup — it
-                            // was a click, not a drag. Without this,
-                            // a Cmd-click on an already-selected row
-                            // would invoke the drag-and-drop reorder
-                            // path and silently move siblings around.
-                            let source = st.layers_drag_source.take();
-                            let drag_target = st.layers_drag_target.take();
-                            let true_drag = matches!(
-                                (&source, &drag_target),
-                                (Some(s), Some(t)) if s != t,
-                            );
-                            if true_drag {
-                                // Move all panel-selected elements to a position
-                                // determined by the target row.
-                                let sources = st.layers_panel_selection().to_vec();
-                                let search_active = !st.layers_search_query.is_empty();
-                                // Determine drop semantics based on target type AND
-                                // whether any source is a Layer (Layers always sibling-
-                                // insert because they can't nest inside containers):
-                                //   - non-Layer source + container target: drop INTO
-                                //     the container as the first child.
-                                //   - Layer source, OR leaf target: sibling-insert at
-                                //     target's index in its parent.
-                                let (effective_parent, insert_index, target_is_container) = {
-                                    let is_container = st.tab()
-                                        .and_then(|t| t.model.document().get_element(&target))
-                                        .map(|e| e.is_group_or_layer())
-                                        .unwrap_or(false);
-                                    let any_source_is_layer = st.tab()
-                                        .map(|t| {
-                                            let doc = t.model.document();
-                                            sources.iter().any(|s| {
-                                                doc.get_element(s)
-                                                    .map(|e| e.is_layer()).unwrap_or(false)
-                                            })
-                                        })
-                                        .unwrap_or(false);
-                                    if is_container && !any_source_is_layer {
-                                        // Container drop: indicator sits just below
-                                        // the row header; visually the new child
-                                        // appears at the top of the container's
-                                        // children. Children render in reverse doc
-                                        // order, so visually-top corresponds to the
-                                        // LAST index in the document children list.
-                                        let child_count = st.tab()
-                                            .and_then(|t| t.model.document().get_element(&target))
-                                            .and_then(|e| e.children().map(|c| c.len()))
-                                            .unwrap_or(0);
-                                        (target.clone(), child_count, true)
-                                    } else {
-                                        // split_last avoids the len()-1 underflow /
-                                        // last().unwrap() panic on an empty path. `target`
-                                        // is a non-empty layer-row path today, so the None
-                                        // arm is defensive (no parent -> root, no-op idx).
-                                        match target.split_last() {
-                                            Some((&idx, parent)) => (parent.to_vec(), idx, false),
-                                            None => (Vec::new(), 0, false),
-                                        }
-                                    }
-                                };
-                                let allowed = {
-                                    if search_active {
-                                        // Reject reorder while a search filter is active —
-                                        // the visible row set is a non-contiguous subset
-                                        // of the document. Per LYR-103.
-                                        false
-                                    } else if sources.is_empty() || sources.contains(&target) {
-                                        false
-                                    } else if let Some(tab) = st.tab() {
-                                        let doc = tab.model.document();
-                                        // Check: no source is an ancestor of target.
-                                        let no_cycle = !sources.iter().any(|src| {
-                                            target.len() >= src.len() && target.starts_with(src)
-                                        });
-                                        // Check: effective parent isn't locked (i.e.,
-                                        // can't add a child to a locked container).
-                                        let parent_unlocked = if effective_parent.is_empty() {
-                                            true
-                                        } else {
-                                            doc.get_element(&effective_parent)
-                                                .map(|e| !e.locked())
-                                                .unwrap_or(true)
-                                        };
-                                        // Check: layers can only live at the top level.
-                                        // Reject if any source is a Layer and the
-                                        // effective parent isn't the doc root. Per
-                                        // LYR-122 (Layer into Group) + LYR-123 (Layer
-                                        // into Layer body).
-                                        let any_source_is_layer = sources.iter().any(|s| {
-                                            doc.get_element(s)
-                                                .map(|e| e.is_layer()).unwrap_or(false)
-                                        });
-                                        let layer_constraint_ok = !any_source_is_layer
-                                            || effective_parent.is_empty();
-                                        // Reject sibling-insert into top-level position
-                                        // for non-Layer sources: top-level slots are
-                                        // for layers only. (target_is_container=false +
-                                        // effective_parent.is_empty() = trying to drop
-                                        // a non-Layer at top-level next to a layer.)
-                                        let non_layer_top_ok = if !target_is_container
-                                            && effective_parent.is_empty()
-                                        {
-                                            // The only top-level non-container case is
-                                            // "drop on a layer's child but somehow at
-                                            // top level" — which can't happen. Permit.
-                                            true
-                                        } else if target_is_container && effective_parent.is_empty() {
-                                            // target is a top-level Layer; non-Layer
-                                            // sources will drop INTO it (handled above).
-                                            true
-                                        } else { true };
-                                        no_cycle && parent_unlocked
-                                            && layer_constraint_ok && non_layer_top_ok
-                                    } else {
-                                        false
-                                    }
-                                };
-                                if allowed {
-                                    let new_paths = if let Some(tab) = st.tab_mut() {
-                                        tab.model.begin_txn();
-                                        // Build insert path: effective_parent + insert_index.
-                                        // The edits, and the canvas selection carried
-                                        // through them (row 307), are layers_drop's.
-                                        let mut insert_path = effective_parent.clone();
-                                        insert_path.push(insert_index);
-                                        let (doc, new_paths) = crate::document::layers_drop::dropped(
-                                            tab.model.document(), &sources, &insert_path);
-                                        tab.model.set_document(doc);
-                                        tab.model.commit_txn();
-                                        Some(new_paths)
-                                    } else {
-                                        None
-                                    };
-                                    if let (Some(new_paths), Some(sel)) = (new_paths, st.panel_selections_mut()) {
-                                        sel.layers = new_paths;
-                                    }
-                                } else if let Some(sel) = st.panel_selections_mut() {
-                                    sel.layers.clear();
-                                }
-                            }
+                            layers_drag_over(&mut st, &p, height_in_layers_row(&p, y));
+                            layers_drop_rows(&mut st);
+                            drop(st);
                             drag_up_rev += 1;
                         });
                     };
 
-                    // Drop indicator. The line position signals where the
-                    // dropped row will land:
-                    //   - Container target (Group / Layer): indicator appears
-                    //     just BELOW the row, signalling "drop into as the
-                    //     first child" (visually the new row appears just
-                    //     below the container's header, indented).
-                    //   - Leaf target: indicator appears at the TOP of the
-                    //     row, signalling "insert above as a sibling".
-                    // (Layer source on Layer target is a sibling reorder,
-                    // also drawn as a top-border per the leaf rule below.)
-                    let is_drag_target = {
-                        let st = rctx.app.borrow();
-                        st.layers_drag_target.as_ref() == Some(&row.path) &&
-                        !st.layers_panel_selection().contains(&row.path)
+                    // Where the dragged rows would land: a line at the edge of
+                    // the row, from the depth they would have, or the outline of
+                    // the container they would go into. Where they may not go,
+                    // nothing but the pointer. Every state sets every property:
+                    // one absent from the new style is RESTORED by dioxus's style
+                    // update (row 120).
+                    let (drop_outline, drop_cursor) = match &drop_mark {
+                        Some(m) if m.over == row.path && m.refused => ("none", "not-allowed"),
+                        Some(m) if m.over == row.path && m.zone == Zone::Into =>
+                            ("solid", "default"),
+                        _ => ("none", "default"),
                     };
-                    let drop_indicator = if is_drag_target {
-                        let st = rctx.app.borrow();
-                        let any_source_is_layer = st.tab()
-                            .map(|t| {
-                                let doc = t.model.document();
-                                st.layers_panel_selection().iter().any(|s| {
-                                    doc.get_element(s)
-                                        .map(|e| e.is_layer()).unwrap_or(false)
-                                })
-                            })
-                            .unwrap_or(false);
-                        // Each state sets BOTH sides: a side absent from the new
-                        // style is RESTORED by dioxus's style update (row 120), so
-                        // an indicator left unset would stay drawn.
-                        if row.is_container && !any_source_is_layer {
-                            "border-top-width:0; border-bottom-width:2px; border-bottom-style:solid; border-bottom-color:var(--jas-accent,#3a7bd5);"
-                        } else {
-                            "border-bottom-width:0; border-top-width:2px; border-top-style:solid; border-top-color:var(--jas-accent,#3a7bd5);"
-                        }
-                    } else {
-                        "border-top-width:0; border-bottom-width:0;"
-                    };
+                    let drop_line = drop_mark.as_ref()
+                        .filter(|m| m.line_at.as_ref() == Some(&row.path))
+                        .map(|m| drop_line_style(m.zone == Zone::Before, m.depth));
 
                     let row_dom_id = format!("lp_row_{}", row.path.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("_"));
                     // Row 316 (309d): the row's and its select square's
@@ -10241,15 +10180,18 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                     rsx! {
                         div {
                             id: "{row_dom_id}",
-                            style: "display:flex;align-items:center;height:24px;padding:0 4px;gap:2px;font-size:11px;color:var(--jas-text,#ccc);cursor:default;user-select:none;{row_bg}{drop_indicator}",
+                            style: "display:flex;align-items:center;height:24px;padding:0 4px;gap:2px;font-size:11px;color:var(--jas-text,#ccc);position:relative;cursor:{drop_cursor};outline-style:{drop_outline};outline-width:2px;outline-color:var(--jas-accent,#3a7bd5);outline-offset:-2px;user-select:none;{row_bg}",
                             role: row_role,
                             "aria-label": row_name,
                             onclick: on_row_click,
                             oncontextmenu: on_row_contextmenu,
                             onmousedown: on_mousedown,
-                            onmouseenter: on_mouseenter,
+                            onmousemove: on_mousemove,
                             onmouseup: on_mouseup,
                             ondoubleclick: on_row_dblclick,
+                            if let Some(line) = drop_line {
+                                div { id: "lp_drop_line", style: "{line}" }
+                            }
                             // Indent
                             span { style: "{indent_style}" }
                             // Eye button
@@ -14472,6 +14414,98 @@ mod tests {
             other => panic!("expected Group at idx 0, got {:?}", other),
         }
         assert_eq!(tab_layer(&st, 1).name(), "B");
+    }
+
+    /// Back(wall pair(left right) Inner(deep)) Front(door): the drawing of
+    /// `algorithms/layers_drop_landing.json`.
+    fn state_with_the_drop_drawing() -> AppState {
+        let mut st = make_state_with_layers(vec![("A".into(), Visibility::Preview, false)]);
+        let doc = crate::geometry::svg::svg_to_document(include_str!("../../../test_fixtures/svg/layers_drop.svg"));
+        st.tabs[st.active_tab].model.set_document_for_test(doc);
+        st
+    }
+
+    fn undo_steps(st: &AppState) -> usize {
+        st.tabs[st.active_tab].model.journal().len()
+    }
+
+    /// Row 310: the web panel's drag, from the press to the release.
+    #[test]
+    fn a_dragged_layers_row_lands_where_the_line_said() {
+        use crate::document::layers_drop::Zone;
+        let mut st = state_with_the_drop_drawing();
+        let steps = undo_steps(&st);
+        // The door is pressed while the wall is the selected row: it becomes the one.
+        st.panel_selections_mut().unwrap().layers = vec![vec![0, 0]];
+        st.layers_drag_source = Some(vec![1, 0]);
+        assert!(!layers_drag_over(&mut st, &[1, 0], 0.9), "a press inside its own row is no drag");
+        assert_eq!(st.layers_panel_selection(), &[vec![0, 0]], "nor does it select");
+        assert!(layers_drag_over(&mut st, &[0, 1], 0.1));
+        assert_eq!(st.layers_panel_selection(), &[vec![1, 0]]);
+        assert!(!layers_drag_over(&mut st, &[0, 1], 0.2), "the same place again changes nothing");
+        assert!(!layers_drag_is_into(&st, &[0, 1]));
+        assert!(layers_drag_over(&mut st, &[0, 1], 0.5));
+        assert!(layers_drag_is_into(&st, &[0, 1]) && !layers_drag_is_into(&st, &[0, 2]));
+        assert!(layers_drag_over(&mut st, &[0, 1], 0.9));
+        assert_eq!(st.layers_drag_target.as_ref().unwrap().1.zone, Zone::After);
+        layers_drop_rows(&mut st);
+        assert!(st.layers_drag_source.is_none() && st.layers_drag_target.is_none());
+        assert_eq!(st.layers_panel_selection(), &[vec![0, 1]], "the moved row is the selected one");
+        let model = &st.tabs[st.active_tab].model;
+        assert_eq!(model.document().get_element(&vec![0, 1]).unwrap().common().id.as_deref(), Some("door"));
+        assert_eq!(undo_steps(&st), steps + 1);
+        assert_eq!(model.journal().last().unwrap().ops[0].op, "move_elements");
+    }
+
+    #[test]
+    fn a_dragged_layers_row_that_may_not_land_changes_nothing() {
+        let mut st = state_with_the_drop_drawing();
+        let (doc, steps) = (st.tabs[st.active_tab].model.document().clone(), undo_steps(&st));
+        let mut drag = |st: &mut AppState, row: &[usize], at: f64| {
+            st.panel_selections_mut().unwrap().layers = vec![vec![0, 0], vec![0, 1]];
+            st.layers_drag_source = Some(vec![0, 0]);
+            layers_drag_over(st, row, at);
+            layers_drop_rows(st);
+            assert_eq!(st.layers_panel_selection(), &[vec![0, 0], vec![0, 1]], "{row:?} {at}");
+            assert_eq!(undo_steps(st), steps, "{row:?} {at}");
+        };
+        drag(&mut st, &[1], 0.1); // two shapes to the top level
+        drag(&mut st, &[0, 1, 0], 0.1); // the pair into itself
+        drag(&mut st, &[0, 0], 0.9); // a click on the pressed row
+        st.layers_search_query = "door".into();
+        drag(&mut st, &[1, 0], 0.1);
+        st.layers_search_query.clear();
+        st.layers_type_filter.insert("rectangle".into());
+        drag(&mut st, &[1, 0], 0.1);
+        assert_eq!(st.tabs[st.active_tab].model.document().layers, doc.layers);
+    }
+
+    #[test]
+    fn the_layers_drop_line_names_both_edges_in_both_states() {
+        let named = |css: &str| css.split(';').filter_map(|d| d.split_once(':').map(|(k, _)| k.to_string())).collect::<Vec<_>>();
+        let (top, bottom) = (drop_line_style(true, 1), drop_line_style(false, 1));
+        assert_eq!(named(&top), named(&bottom), "a property that one state leaves out is kept from the other");
+        assert!(top.contains(";top:0;bottom:auto;") && bottom.contains(";top:auto;bottom:0;"), "{top} | {bottom}");
+        assert!(top.contains("left:20px"), "{top}");
+    }
+
+    #[test]
+    fn the_drop_mark_is_drawn_where_the_rows_would_land() {
+        // Front, door, Back, Inner, deep, pair, right, left, wall, as drawn.
+        let rows: Vec<(Vec<usize>, usize)> = [vec![1], vec![1, 0], vec![0], vec![0, 2], vec![0, 2, 0], vec![0, 1],
+            vec![0, 1, 1], vec![0, 1, 0], vec![0, 0]].into_iter().map(|p| { let d = p.len() - 1; (p, d) }).collect();
+        let mut st = state_with_the_drop_drawing();
+        st.layers_drag_source = Some(vec![1, 0]);
+        let mut mark = |row: &[usize], at: f64| {
+            layers_drag_over(&mut st, row, at);
+            layers_drop_mark(&st.layers_drag_target, rows.iter().map(|(p, d)| (p.as_slice(), *d)))
+                .map(|m| (m.refused, m.line_at, m.depth)).unwrap()
+        };
+        assert_eq!(mark(&[0, 1], 0.1), (false, Some(vec![0, 1]), 1));
+        assert_eq!(mark(&[0, 1], 0.5), (false, None, 1));
+        assert_eq!(mark(&[0, 1], 0.9), (false, Some(vec![0, 1, 0]), 1), "under everything that the pair holds");
+        assert_eq!(mark(&[0, 0], 0.9), (false, Some(vec![0, 0]), 1));
+        assert_eq!(mark(&[1], 0.1), (true, None, 0), "a shape may not stand at the top level");
     }
 
     /// The breadcrumb's action keeps `level_index` levels: the first crumb

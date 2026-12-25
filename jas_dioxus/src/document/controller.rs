@@ -3586,6 +3586,12 @@ fn selectable_unit_hits(
         });
     }
     if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem {
+        if !t.scale_strokes && t.matrix.inverse().is_none() {
+            // The matrix is in the coordinates: ask the shape it draws.
+            let mapped = crate::geometry::transformed::map_element_geometry(&t.child, &t.matrix);
+            let own_frame = compose_selection_frame(parent_frame, elem.transform().copied());
+            return selectable_unit_hits(&mapped, vis, own_frame, predicate);
+        }
         let child_frame = compose_selection_frame(parent_frame, elem.child_frame_transform());
         return selectable_unit_hits(&t.child, vis, child_frame, predicate);
     }

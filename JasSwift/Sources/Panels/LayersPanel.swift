@@ -49,74 +49,6 @@ public enum LayersPanel {
         menuItemsFromYaml("layers_panel_content")
     }
 
-    /// The document after the Layers panel's drag-and-drop moves the row at
-    /// `src` onto the row at `target`, or nil when the drop is refused (the
-    /// target is the source or inside it, or its parent is locked). The
-    /// panel view's `performDrop` commits the result as one undo step.
-    ///
-    /// Row 306 (the M9 sitting's crash): the canvas selection keeps its
-    /// ELEMENTS. Every selected path, and the target, is carried through the
-    /// removal and the insertion, so a selected element keeps its selection
-    /// at its new path, and the moved element too if it was selected. Before
-    /// this the paths were kept as they were, so a drop that moved an element
-    /// out of a group left the selection pointing through a sibling, and the
-    /// next `getElement` on it trapped.
-    public static func dropped(_ doc: Document, src: ElementPath, onto target: ElementPath) -> Document? {
-        guard src != target else { return nil }
-        let isCycle = target.count >= src.count && Array(target.prefix(src.count)) == src
-        let parentPath = Array(target.dropLast())
-        var parentLocked = false
-        if !parentPath.isEmpty {
-            parentLocked = doc.getElement(parentPath).isLocked
-        }
-        if isCycle || parentLocked { return nil }
-        let moved = doc.getElement(src)
-        // What deleteElement removes: `src`, or the Transformed wrapper that
-        // holds it.
-        let removed = doc.deletionTarget(src)
-        guard let tgt = pathAfterRemoving(target, removed) else { return nil }
-        // Row 359: the moved element lands at the target's level, and only a
-        // layer lives at the root (layers.yaml, Drag-and-Drop: "elements
-        // cannot be dragged to the root level unless they are layers"). A
-        // shape dropped on a top-level layer row trapped in
-        // `insertElementAfter`; the drop is refused. Where it should land is
-        // the landing rule (row 310).
-        if tgt.count == 1 {
-            guard case .layer = moved else { return nil }
-        }
-        var out = doc.deleteElement(src)
-        // Where the moved element lands: the target's slot, which pushes the
-        // target one up; at index 0, the slot after it.
-        let tl = tgt.last ?? 0
-        var landed = tgt
-        if tl > 0 {
-            var insertAfter = tgt
-            insertAfter[insertAfter.count - 1] = tl - 1
-            out = out.insertElementAfter(insertAfter, element: moved)
-        } else {
-            out = out.insertElementAfter(tgt, element: moved)
-            landed[landed.count - 1] = tl + 1
-        }
-        var selection: Selection = []
-        for es in doc.selection {
-            let p = es.path
-            let next: ElementPath
-            if p.starts(with: src) {
-                next = landed + p.dropFirst(src.count)
-            } else if p.starts(with: removed) {
-                next = landed          // the wrapper (or its frame) of the moved element
-            } else if let kept = pathAfterRemoving(p, removed) {
-                next = pathAfterInserting(kept, landed)
-            } else {
-                continue
-            }
-            selection.append(ElementSelection(path: next, kind: es.kind))
-        }
-        // Copy-with-selection, so every other field of the edited document
-        // is carried forward as it is.
-        return out.replacing(selection: selection)
-    }
-
     /// What `moved` answers.
     public enum Move {
         /// The document after the move, and the moved elements' new paths, in order.
@@ -128,8 +60,9 @@ public enum LayersPanel {
     }
 
     /// Why elements may not go under a parent: the rules of layers.yaml,
-    /// Drag-and-Drop, in its order.
-    public enum Refusal { case intoItselfOrDescendant, lockedParent, wrongParentKind }
+    /// Drag-and-Drop, in its order. The last is the panel's own: a search or a
+    /// type filter hides rows.
+    public enum Refusal { case intoItselfOrDescendant, lockedParent, wrongParentKind, filterActive }
 
     /// The row of the Layers panel that `path` names, or nil when it names
     /// nothing. A transformed wrapper is one row, whatever it holds, so a path
@@ -160,6 +93,57 @@ public enum LayersPanel {
         return nil
     }
 
+    /// Of the rows `named`, in document order, those that move by themselves:
+    /// one named beside its own container travels inside it.
+    private static func rootsOf(_ named: Set<ElementPath>) -> [ElementPath] {
+        named.filter { p in
+            !p.indices.dropFirst().contains { named.contains(ElementPath(p[..<$0])) }
+        }.sorted { $0.lexicographicallyPrecedes($1) }
+    }
+
+    /// The part of a row that a drop is over.
+    public enum Zone { case before, into, after }
+
+    /// Where dragged rows land: `move_elements`' `parent` and `index`, the part
+    /// of the row that says so, and the first rule that forbids it.
+    public struct Landing: Equatable {
+        public let zone: Zone
+        public let parent: ElementPath
+        public let index: Int
+        public let refused: Refusal?
+    }
+
+    /// Where the rows `dragged` land when they are let go over `row`, `at` of
+    /// its height from its top (0 to 1), or nil when `row` names nothing. The
+    /// top quarter of a layer or group is before it, the bottom quarter after,
+    /// and the middle into it, on top of what it holds; any other row has an
+    /// upper and a lower half. The panel draws the top of the drawing first, so
+    /// before is above in the drawing. `index` counts the children that are not
+    /// dragged. `filtering`: a search or a type filter hides rows. Twins: Rust
+    /// `layers_drop::landing`, the reference's `drop_landing`; the cases are
+    /// `algorithms/layers_drop_landing.json`.
+    public static func landing(_ doc: Document, _ dragged: Set<ElementPath>, over row: ElementPath,
+                               at: Double, filtering: Bool) -> Landing? {
+        guard let slot = row.last, let over = doc.tryGetElement(row) else { return nil }
+        let holds: Bool
+        switch over {
+        case .group, .layer: holds = true
+        default: holds = false
+        }
+        let edge = holds ? 0.25 : 0.5
+        let zone: Zone = at < edge ? .before : at < 1 - edge ? .into : .after
+        let parent = zone == .into ? row : ElementPath(row.dropLast())
+        let below = switch zone {
+        case .into: over.pathChildren.count
+        case .before: slot + 1
+        case .after: slot
+        }
+        let index = (0..<below).filter { !dragged.contains(parent + [$0]) }.count
+        return Landing(zone: zone, parent: parent, index: index,
+                       refused: moveRefusal(doc, rootsOf(dragged), under: parent)
+                           ?? (filtering ? .filterActive : nil))
+    }
+
     /// The elements at `paths` moved under `parent`, side by side in document
     /// order: the Layers panel's drop. Every path names a row of the panel in
     /// the document as it stands before the move. `index` counts the children
@@ -177,9 +161,7 @@ public enum LayersPanel {
             named.insert(row)
         }
         guard let parent = parent.isEmpty ? parent : panelRow(doc, parent) else { return .notThere }
-        let roots = named.filter { p in
-            !p.indices.dropFirst().contains { named.contains(ElementPath(p[..<$0])) }
-        }.sorted { $0.lexicographicallyPrecedes($1) }
+        let roots = rootsOf(named)
         if let why = moveRefusal(doc, roots, under: parent) { return .refused(why) }
         let kids = doc.tryGetElement(parent)?.pathChildren.count ?? doc.layers.count
         let leaving = roots.filter { $0.dropLast().elementsEqual(parent) }.count
@@ -210,27 +192,38 @@ public enum LayersPanel {
             selection: doc.selection.map { ElementSelection(path: after($0.path), kind: $0.kind) }), landed)
     }
 
-    /// `p` after the element at `removed` is taken out: nil when `p` is that
-    /// element or inside it; one lower where `p` passes through a later
-    /// sibling of it.
-    static func pathAfterRemoving(_ p: ElementPath, _ removed: ElementPath) -> ElementPath? {
-        guard let k = removed.indices.last, p.count > k,
-              p.prefix(k).elementsEqual(removed.prefix(k)) else { return p }
-        if p[k] == removed[k] { return nil }
-        guard p[k] > removed[k] else { return p }
-        var q = p
-        q[k] -= 1
-        return q
+    /// What the tree draws while rows are dragged over the row `over`.
+    struct DropMark: Equatable {
+        let over: ElementPath
+        let landing: Landing
+
+        /// The row that a line is drawn on, of the rows `rows` in the order
+        /// drawn: a drop after a row lands under everything that the row holds,
+        /// so its line is under the last row of these. Nil where none is drawn.
+        func lineAt(_ rows: [ElementPath]) -> ElementPath? {
+            guard landing.refused == nil else { return nil }
+            switch landing.zone {
+            case .into: return nil
+            case .before: return over
+            case .after: return rows.last { $0.starts(with: over) }
+            }
+        }
     }
 
-    /// `p` after an element is inserted to sit at `landed`: one higher where
-    /// `p` passes through that slot or a later sibling.
-    static func pathAfterInserting(_ p: ElementPath, _ landed: ElementPath) -> ElementPath {
-        guard let k = landed.indices.last, p.count > k,
-              p.prefix(k).elementsEqual(landed.prefix(k)), p[k] >= landed[k] else { return p }
-        var q = p
-        q[k] += 1
-        return q
+    /// The end of a drag of the rows `rows`: `move_elements` puts them where
+    /// they land, one undo step. Their new paths, or nil where nothing moves:
+    /// the rules refuse the drop, or it names what is not there.
+    static func drop(_ rows: Set<ElementPath>, to landing: Landing, model: Model) -> [ElementPath]? {
+        let paths = rows.sorted { $0.lexicographicallyPrecedes($1) }
+        guard landing.refused == nil,
+              case .moved(_, let landed) = moved(model.document, paths, under: landing.parent,
+                                                 at: landing.index) else { return nil }
+        model.withTxn {
+            model.nameTxn("move_elements")
+            _ = opApply(model, Controller(model: model), [
+                "op": "move_elements", "paths": paths, "parent": landing.parent, "index": landing.index])
+        }
+        return landed
     }
 
     public static func dispatch(_ cmd: String, addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {
