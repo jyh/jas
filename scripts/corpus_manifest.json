@@ -655,10 +655,10 @@
       "checker_gap": "each case pins the unread SVG feature keys and the exact YAML-rendered notice sentence and overwrite-line visibility from workspace/dialogs/open_unread_notice.yaml; all three consumers assert against the corpus directly",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_open_unread_notice.py)",
-        "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus and svg_empty_svg_layer_name_corpus)",
-        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus and svgEmptySvgLayerNameCorpus)"
+        "rust": "path literal (include_str! in src/geometry/svg.rs svg_open_unread_notice_corpus, svg_empty_svg_layer_name_corpus and svg_broken_xml_corpus)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift svgOpenUnreadNoticeCorpus, svgEmptySvgLayerNameCorpus and svgBrokenXmlCorpus)"
       },
-      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations, deeply nested groups). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml. empty_svg_layer.json pins that an empty <svg> (or one whose children do not open) yields a single empty layer named \"Layer\" across Rust, Swift, and Python."
+      "notes": "Row 552 (first half): one-shot open notice for SVG features left out on open (images, clipping paths, masks, filters, patterns, markers, embedded objects, animations, deeply nested groups). Unused <defs> stay silent; words and list joining live in workspace/dialogs/open_unread_notice.yaml. empty_svg_layer.json pins that an empty <svg> (or one whose children do not open) yields a single empty layer named \"Layer\" across Rust, Swift, and Python. broken_xml.json (row 825) pins XML 1.0 well-formedness refusal (duplicate attributes, unquoted/malformed attributes, bare `&`/unknown entities, mismatched end tags, truncated documents, bad comments/PIs/prolog/epilog) and valid-XML controls across Rust, Swift, and Python; its refused_notice pins what File > Open tells the person (workspace/dialogs/open_refused_notice.yaml), and that no canvas is opened."
     },
     "test_fixtures/svg_deep_groups": {
       "kind": "fixtures",
@@ -761,10 +761,10 @@
       "checker_gap": "each vector pins exact matrix-entry spelling bytes and transform/instance-transform output, and each default-attribute case pins save1==save2 idempotence and omission/presence of default-printing attributes across all three ports",
       "claim_style": {
         "reference": "os.path.join segments (workspace_interpreter/tests/test_svg_save_spelling.py)",
-        "rust": "path literal (include_str! in src/geometry/svg.rs matrix_entry_spelling_corpus and default_attrs_idempotence_corpus)",
-        "swift": "path literal (Tests/Geometry/SvgTests.swift matrixEntrySpellingCorpus and defaultAttrsIdempotenceCorpus)"
+        "rust": "path literal (include_str! in src/geometry/svg.rs matrix_entry_spelling_corpus, default_attrs_idempotence_corpus and characters_a_file_can_not_hold)",
+        "swift": "path literal (Tests/Geometry/SvgTests.swift matrixEntrySpellingCorpus, defaultAttrsIdempotenceCorpus and charactersAFileCanNotHold)"
       },
-      "notes": "Shared SVG writer laws across Rust, Swift, and Python: matrix multiplier spelling (fmt_matrix_entry / fmtMatrixEntry) with 4dp translations, and save-1==save-2 idempotence for default-printing stroke-dashoffset/opacity/fill-opacity/stroke-opacity/rgba alpha."
+      "notes": "Shared SVG writer laws across Rust, Swift, and Python: matrix multiplier spelling (fmt_matrix_entry / fmtMatrixEntry) with 4dp translations, and save-1==save-2 idempotence for default-printing stroke-dashoffset/opacity/fill-opacity/stroke-opacity/rgba alpha. characters.json pins that a character XML 1.0 can not say is left out of the file (escape_xml / escapeXml / _escape_xml), and that a text holding one saves as a file that opens."
     },
     "test_fixtures/svg_masks": {
       "kind": "fixtures",
@@ -1248,14 +1248,6 @@
       "evidence": "Element::bounds / Element.bounds IGNORE common.transform in both ports -- measured through the two roundtrip binaries, a 10x10 rect at the origin carrying translate(100,50) reports [0,0,10,10] from Rust and from Swift alike. Every vector of element_bounds.json used to carry \"transform\": null, so that contract was UNPINNED: a port that started folding the matrix moved no golden. As of 2026-07-27 the family is 22 vectors, the last five carrying a live matrix and expecting the UNTRANSFORMED box (rect translate, ellipse rotate 45, cubic under a general matrix, a stroked line under scale(3) where the stroke still inflates and the matrix still does not, and a group under translate). Discrimination measured: teaching Rust's Element::bounds to corner-map the matrix reds exactly those five on both legs (oracle-vs-golden and rust-vs-swift) and leaves all 17 older vectors green; reverted. The transform-aware function is element_evaluated_bbox / elementEvaluatedBBox, driven by the element_evaluated_bounds family, now 17 vectors: the original 9 (all RECTS -- translate, non-uniform scale, rotate 45, skewX, a full composed matrix, an ancestor-only layer transform, an element-then-layer composition-order vector, a stroked geometric-vs-preview vector, and a no-transform control) plus 8 NON-RECT ones added the same day (rotated ellipse, cubic under the composed matrix, arc under a layer rotation, scaled group, each with a null-transform control). The non-rect vectors are what make the family's central choice observable: it maps the four CORNERS of the geometric bbox, which on a rect is indistinguishable from bounding the transformed shape and on an ellipse or curve is not (rotate 45 on a 60x40 ellipse: corner-mapped 70.7107 square vs a true 50.9902 square). Reference, Rust and Swift all corner-map, so that is the ratified rule, not a shared slip.",
       "blocks": "One narrower thing than before. Every vector of the evaluated family is still placed as layers[0].children[0], so the ancestor walk is exercised at ONE level -- a nested group chain, and a group whose CHILDREN carry transforms (geometric_children_bounds does not fold those), are still ungated. Whether Element::bounds SHOULD stay transform-blind remains an open product question rather than a corpus one; both ports agree, and the corpus now genuinely pins that agreement instead of merely reporting it.",
       "unblock": "Extend element_evaluated_bounds with group-nesting vectors once the runners can express a nested document (both build a fixed layer/child pair today). Separately, a ruling on whether the untransformed bbox is the intended contract of Element::bounds -- the five is_ignored vectors record the behaviour, they do not settle the question.",
-      "census": "5.1"
-    },
-    {
-      "id": "flatten-wrong-flattener",
-      "title": "The flatten family gates flatten_path_commands; the flattener the boolean pipeline calls is in neither roundtrip binary",
-      "evidence": "Both harnesses call flatten_path_commands / flattenPathCommands (jas_dioxus/src/bin/algorithm_roundtrip.rs and JasSwift/ToolsAlgorithm/AlgorithmRoundtrip.swift). flatten_path_to_rings / flattenPathToRings have 6 references each across the two ports' sources and zero in either harness.",
-      "blocks": "A family-name audit reports flatten as covered while the subdivision the boolean pipeline depends on is uncovered.",
-      "unblock": "Either drive flatten_path_to_rings from a family of its own, or state in the manifest row that flatten covers the command-level flattener only.",
       "census": "5.1"
     },
     {

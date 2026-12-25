@@ -815,7 +815,8 @@ public class Controller {
                 if doc.effectiveLocked([li, ci]) { continue }
                 let childVis = min(layerVis, child.visibility)
                 if childVis == .invisible { continue }
-                if case .group(let g) = child {
+                // A layer in a layer answers as a group does.
+                if let members = child.members {
                     // A locked grandchild neither TRIGGERS the group selection
                     // nor JOINS it. Before §13 the predicate ran over every
                     // grandchild unguarded, so a rubber band that touched only
@@ -831,14 +832,14 @@ public class Controller {
                     // duplicate left the SOURCE holding four children instead
                     // of two. Move and delete survived it only by accident.
                     let groupFrame: Transform? = {
-                        switch (layerFrame, g.transform) {
+                        switch (layerFrame, child.transform) {
                         case let (l?, t?): return l.multiply(t)
                         case let (l, t): return l ?? t
                         }
                     }()
                     // A hidden member does not answer for its group
                     // (INVISIBLE, 2026-10-17). Twin of Rust `select_flat`.
-                    let anyHit = g.children.enumerated().contains {
+                    let anyHit = members.enumerated().contains {
                         !doc.effectiveLocked([li, ci, $0.offset])
                             && min(childVis, $0.element.visibility) != .invisible
                             && predicate($0.element, groupFrame)
@@ -879,12 +880,13 @@ public class Controller {
             let layer = doc.layers[root[0]]
             kids = layer.children; vis = layer.visibility; frame = layer.transform
             for idx in root.dropFirst() {
-                guard let k = kids, idx >= 0, idx < k.count, case .group(let g) = k[idx] else {
+                guard let k = kids, idx >= 0, idx < k.count, let members = k[idx].members else {
                     kids = nil; break
                 }
-                kids = g.children
-                vis = min(vis, g.visibility)
-                switch (frame, g.transform) {
+                let node = k[idx]
+                kids = members
+                vis = min(vis, node.visibility)
+                switch (frame, node.transform) {
                 case let (f?, t?): frame = f.multiply(t)
                 case let (f, t): frame = f ?? t
                 }
@@ -895,14 +897,14 @@ public class Controller {
             if doc.effectiveLocked(path) { continue }
             let childVis = min(vis, child.visibility)
             if childVis == .invisible { continue }
-            if case .group(let g) = child {
+            if let members = child.members {
                 let groupFrame: Transform? = {
-                    switch (frame, g.transform) {
+                    switch (frame, child.transform) {
                     case let (f?, t?): return f.multiply(t)
                     case let (f, t): return f ?? t
                     }
                 }()
-                let anyHit = g.children.enumerated().contains {
+                let anyHit = members.enumerated().contains {
                     !doc.effectiveLocked(path + [$0.offset])
                         && min(childVis, $0.element.visibility) != .invisible
                         && predicate($0.element, groupFrame)
@@ -1137,10 +1139,8 @@ public class Controller {
     public func addToSelection(_ path: ElementPath) {
         let doc = model.document
         if doc.selection.contains(where: { $0.path == path }) { return }
-        // §16.4: a selected ancestor already covers this path.
-        guard let sel = selectionWithPathAdded(doc.selection, path) else { return }
-        // Selection-only: a non-undoable write (OP_LOG.md §7/§8).
-        model.setDocumentUnbracketed(doc.replacing(selection: sel), intent: .selection)
+        // A selected ancestor covers the path (§16.4, `outermost`, at the write).
+        setSelection(doc.selection + [ElementSelection.all(path)])
     }
 
     public func selectElement(_ path: ElementPath) {
@@ -1655,6 +1655,9 @@ public class Controller {
                 case .group(let g):
                     // Locked group: recurse into children but keep the group
                     result.append(.group(g.withChildren(flatten(g.children, true))))
+                case .layer(let l):
+                    // A layer in a layer stays, and its groups are asked.
+                    result.append(.layer(l.withChildren(flatten(l.children, ancestorLocked || l.locked))))
                 default:
                     result.append(child)
                 }
@@ -2715,7 +2718,7 @@ public class Controller {
         if doc.selection.isEmpty { return }
         for es in doc.selection {
             let elem = doc.getElement(es.path)
-            let newElem = elem.mapPaintable { withStrokeBrush($0, strokeBrush: slug) }
+            let newElem = elem.mapPaintable { putStrokeBrushOn($0, slug) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
         model.editDocument(doc)
@@ -3449,36 +3452,6 @@ public func editFillInEditSession(model: Model, edit: String) -> Bool {
         }
     }
     return true
-}
-
-/// `sel` with `path` added, preserving §16.4 — a selection never holds an
-/// element and its own descendant. Returns nil when there is nothing to do.
-///
-/// Both halves are derived from rulings already taken, not invented here:
-///
-///   * ALREADY COVERED by a selected ancestor → nothing to add. Selecting a
-///     group selects its members "as if" (JYH, council 2026-07-29), so the
-///     member is already in play. Subtracting one member from a selected group
-///     is a different feature — partial group selection — which §16.3's "a group
-///     counts as ONE" does not permit.
-///   * COVERS existing entries → those are SUBSUMED and the ancestor stands.
-///     "The outermost wins", the rule `moveSelection` already applies.
-///
-/// Shared by both extend seams so they cannot drift. `doc.toggle_selection` is
-/// what shift-click runs, and it was the reachable producer: shift-click a
-/// group, then shift-click a member inside it. Twin: Rust
-/// `Controller::selection_with_path_added`.
-public func selectionWithPathAdded(_ sel: Selection, _ path: ElementPath) -> Selection? {
-    // A STRICT ancestor: an exact repeat is not caught here — callers own that.
-    if sel.contains(where: { $0.path.count < path.count
-                             && Array(path.prefix($0.path.count)) == $0.path }) {
-        return nil
-    }
-    var out = sel.filter { es in
-        !(es.path.count > path.count && Array(es.path.prefix(path.count)) == path)
-    }
-    out.append(ElementSelection.all(path))
-    return out
 }
 
 /// True when `path` is a selected path OR sits underneath one.

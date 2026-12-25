@@ -1,0 +1,50 @@
+{
+  "description": "What a file can not hold. XML 1.0 has no way to say most control characters, U+FFFE or U+FFFF, not even by number, so one of them in a text (a soft return pasted from a word processor is U+000B) made a saved drawing that no reader opens: the whole drawing was lost. The one function that puts a string in the file, escape_xml / escapeXml / _escape_xml, leaves them out, and nothing else. `in` is the string and `out` what the file holds. Each case is also saved as the content of a text, whose file must open again with the text as `out` says it.",
+  "cases": [
+    {
+      "name": "a_soft_return",
+      "in": "a\u000bb",
+      "out": "ab"
+    },
+    {
+      "name": "every_low_control_character",
+      "in": "0\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b1\u000b\f2\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f3",
+      "out": "0123"
+    },
+    {
+      "name": "the_two_that_are_no_characters",
+      "in": "a\ufffeb\uffffc",
+      "out": "abc"
+    },
+    {
+      "name": "the_last_and_the_first_a_file_can_hold",
+      "in": "a\ud7ffb\ue000c\ufffdd\ud800\udc00e\udbff\udffff",
+      "out": "a\ud7ffb\ue000c\ufffdd\ud800\udc00e\udbff\udffff"
+    },
+    {
+      "name": "kept_delete_next_line_and_line_separator",
+      "in": "a\u007fb\u0085c\u2028d",
+      "out": "a\u007fb\u0085c\u2028d"
+    },
+    {
+      "name": "kept_a_tab",
+      "in": "a\tb",
+      "out": "a\tb"
+    },
+    {
+      "name": "the_four_that_are_said_by_name",
+      "in": "<a & \"b\">",
+      "out": "&lt;a &amp; &quot;b&quot;&gt;"
+    },
+    {
+      "name": "an_ampersand_with_an_accent_after_it",
+      "in": "&\u0301 <\u0301 a",
+      "out": "&amp;\u0301 &lt;\u0301 a"
+    },
+    {
+      "name": "a_control_character_beside_an_ampersand",
+      "in": "&\u000bamp;",
+      "out": "&amp;amp;"
+    }
+  ]
+}

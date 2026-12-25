@@ -1043,6 +1043,17 @@ _COLOR_FN_SPACES = frozenset((
 ))
 
 
+def _handed_down(col: CssColor | None) -> CssColor | None:
+    """The value that ``color`` hands down: an ``hsl()`` or ``hwb()`` colour is plain sRGB
+    there, so a grey hands down no hue (CSS Color 4, 15.1). One with a part missing keeps
+    its own form (CSS Color 5), unless a part is negative, which that form cannot say."""
+    if col is None or col[0] not in ("hsl", "hwb"):
+        return col
+    if None in col and not any(v is not None and v < 0.0 for v in col[1:4]):
+        return col
+    return _convert_color(col, "srgb")
+
+
 def _parse_css_color4_raw(
     raw: str,
     *,
@@ -1050,6 +1061,7 @@ def _parse_css_color4_raw(
     num_strict: Callable[[str], float | None],
     allow_transparent: bool = False,
     depth: int = 0,
+    current_color: CssColor | None = None,
 ) -> CssColor | None:
     """Parse any CSS Color 4/5 color string into an UNCUT `CssColor` in its own space."""
     if depth > _MAX_DEPTH:
@@ -1062,6 +1074,8 @@ def _parse_css_color4_raw(
         return None
     if low == "transparent":
         return ("srgb", 0.0, 0.0, 0.0, 0.0) if allow_transparent else None
+    if low == "currentcolor":
+        return _handed_down(current_color)
     named = named_colors.get(low)
     if named is not None:
         return ("srgb", named[0] / 255.0, named[1] / 255.0, named[2] / 255.0, 1.0)
@@ -1094,6 +1108,7 @@ def _parse_css_color4_raw(
         return _parse_css_color4_raw(
             sub, named_colors=named_colors, num_strict=num_strict,
             allow_transparent=True, depth=depth + 1,
+            current_color=current_color,
         )
 
     # --- light-dark(c1, c2) ---
@@ -1463,6 +1478,104 @@ def _parse_css_color4_raw(
     return None
 
 
+_BLACK_CSS: CssColor = ("srgb", 0.0, 0.0, 0.0, 1.0)
+
+
+def color_uses_current_color(raw: str, depth: int = 0) -> bool:
+    """Whether a CSS `<color>` value uses `currentColor` (alone or inside `color-mix()`,
+    relative color `from`, or `light-dark()`)."""
+    if depth > _MAX_DEPTH:
+        return False
+    s = _trim_ws(raw)
+    if not s:
+        return False
+    if s.isascii() and s.lower() == "currentcolor":
+        return True
+    call = _extract_fn_call(s)
+    if call is None:
+        return False
+    kind, inner = call
+    body = _trim_ws(inner)
+    if not body:
+        return False
+    if kind == "light-dark":
+        parts = _split_top_commas(body)
+        return parts is not None and len(parts) == 2 and (
+            color_uses_current_color(parts[0], depth + 1)
+            or color_uses_current_color(parts[1], depth + 1)
+        )
+    if kind == "color-mix":
+        parts = _split_top_commas(body)
+        if parts is None or len(parts) != 3:
+            return False
+        for seg in (parts[1], parts[2]):
+            toks = _split_top_tokens(seg)
+            if toks is not None and len(toks) in (1, 2) and any(
+                color_uses_current_color(t, depth + 1) for t in toks
+            ):
+                return True
+        return False
+    if kind in ("rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color"):
+        if not _has_top_comma(body):
+            sl = _split_top_slash(body)
+            if sl is not None:
+                lhs = _split_top_tokens(sl[0])
+                if lhs is not None and len(lhs) >= 5 and lhs[0].lower() == "from":
+                    return color_uses_current_color(lhs[1], depth + 1)
+    return False
+
+
+def format_css_color4(col: CssColor) -> str | None:
+    """Format an uncut `CssColor` as a lossless CSS Color 4 string."""
+    col = _handed_down(col)
+    if col is None:
+        return None
+    sp, c0, c1, c2, a = col
+    if (
+        (sp in ("lab", "lch") and c0 is not None and (c0 < 0.0 or c0 > 100.0))
+        or (sp in ("oklab", "oklch") and c0 is not None and (c0 < 0.0 or c0 > 1.0))
+        or (sp in ("lch", "oklch") and c1 is not None and c1 < 0.0)
+    ):
+        conv = _convert_color(col, "xyz-d65")
+        if conv is None:
+            return None
+        sp, c0, c1, c2, a = conv
+
+    def fmt(v: float | None) -> str | None:
+        if v is None:
+            return "none"
+        if not math.isfinite(v):
+            return None
+        return f"{0.0 if v == 0.0 else v:.17g}"
+
+    f0, f1, f2, fa = fmt(c0), fmt(c1), fmt(c2), fmt(a)
+    if f0 is None or f1 is None or f2 is None or fa is None:
+        return None
+    if sp in ("lab", "lch", "oklab", "oklch", "hsl", "hwb"):
+        return f"{sp}({f0} {f1} {f2} / {fa})"
+    return f"color({sp} {f0} {f1} {f2} / {fa})"
+
+
+def parse_css_color4_raw(
+    raw: str,
+    *,
+    named_colors: dict[str, tuple[int, int, int]],
+    num_strict: Callable[[str], float | None],
+    allow_transparent: bool = True,
+    depth: int = 0,
+    current_color: CssColor | None = None,
+) -> CssColor | None:
+    """Parse any CSS Color 4/5 color string into an uncut `CssColor`."""
+    return _parse_css_color4_raw(
+        raw,
+        named_colors=named_colors,
+        num_strict=num_strict,
+        allow_transparent=allow_transparent,
+        depth=depth,
+        current_color=current_color,
+    )
+
+
 def parse_css_color4(
     raw: str,
     *,
@@ -1470,6 +1583,7 @@ def parse_css_color4(
     num_strict: Callable[[str], float | None],
     allow_transparent: bool = False,
     depth: int = 0,
+    current_color: CssColor | None = None,
 ) -> RGBA | None:
     """Parse any CSS Color 4/5 color string into sRGB `(r, g, b, a)` in `[0, 1]`.
 
@@ -1482,6 +1596,7 @@ def parse_css_color4(
         num_strict=num_strict,
         allow_transparent=allow_transparent,
         depth=depth,
+        current_color=current_color,
     )
     if col is None:
         return None

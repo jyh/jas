@@ -6,6 +6,8 @@ Mirrors jas_dioxus/src/document/controller.rs:
 - expand_compound_shape_replaces_with_polygons
 """
 
+import dataclasses
+
 from absl.testing import absltest
 
 from document.document import Document, ElementSelection
@@ -259,6 +261,24 @@ class DivideTrimMergeTest(absltest.TestCase):
         m = self._model(rects, [(0, 0), (0, 1)])
         apply_destructive_boolean(m, "merge")
         self.assertEqual(len(m.document.layers[0].children), 2)
+
+
+class ProductStaysWithItsOperandsTest(absltest.TestCase):
+
+    def test_a_product_stays_in_the_group_of_its_operands(self):
+        # It was put in the layer around the group, at the group's place.
+        from geometry.element import Group
+        square = lambda x: Rect(x=x, y=0, width=10, height=10)
+        group = Group(children=(square(50), square(0), square(5), square(90)))
+        doc = Document(layers=(Layer(name="L", children=(square(200), group)),))
+        model = Model(document=doc)
+        model.set_document_unbracketed(dataclasses.replace(doc, selection=frozenset(
+            {ElementSelection.all((0, 1, 1)), ElementSelection.all((0, 1, 2))})))
+        apply_destructive_boolean(model, "union", BooleanOptions())
+        outer = model.document.layers[0].children
+        self.assertEqual([type(e).__name__ for e in outer], ["Rect", "Group"])
+        self.assertEqual([e.bounds()[0::2] for e in outer[1].children], [(50, 10), (0, 15), (90, 10)])
+        self.assertEqual([es.path for es in model.document.selection], [(0, 1, 1)])
 
 
 class BooleanOptionsTest(absltest.TestCase):

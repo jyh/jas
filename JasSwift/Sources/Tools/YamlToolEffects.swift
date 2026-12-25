@@ -71,7 +71,7 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         // repeated path here, so the choice is parity rather than measurement,
         // and it is stated rather than assumed (LAYER_STRUCTURE.md §10).
         var valid: Selection = []
-        for p in paths where isValidPath(doc, p) {
+        for p in paths where pathIsValid(doc, p) {
             valid.append(ElementSelection.all(p))
         }
         Controller(model: model).setSelection(valid)
@@ -101,12 +101,9 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         if let pos = sel.firstIndex(where: { $0.path == path }) {
             sel.remove(at: pos)
         } else {
-            // §16.4: a path covered by a selected ANCESTOR toggles to nothing
-            // rather than being added. This is the seam that was reachable —
-            // shift-click a group, then shift-click a member inside it — and it
-            // rebuilt the shape §20 had just removed from every other producer.
-            guard let next = selectionWithPathAdded(sel, path) else { return nil }
-            sel = next
+            // A path covered by a selected ANCESTOR toggles to nothing (§16.4,
+            // `outermost`, at the write).
+            sel.append(ElementSelection.all(path))
         }
         Controller(model: model).setSelection(sel)
         return nil
@@ -2113,43 +2110,32 @@ private func pathEraseAtRect(
     // `erase_in_children` / `erase_one_path`.
     var aborted = false
 
-    /// One path: nil when not hit, its fragments when hit (empty when the
-    /// whole path fits inside the eraser). A failed mint sets `aborted`.
+    /// One path: nil when not hit, its fragments when hit (empty when nothing
+    /// larger than the eraser is left). A failed mint sets `aborted`.
     func eraseOnePath(_ pe: Path, _ path: ElementPath) -> [Element]? {
-        // The eraser sweeps DOCUMENT space, so the path is tested where it
-        // is DRAWN (transform-correct path verbs S5): flattened points go
-        // through its full frame. The hit's flat indices and t carry over
-        // (an affine map preserves ratios along a line); its entry and exit
-        // POINTS are mapped back to local space before the split. A
-        // singular frame is left alone. Twin of Rust `path_erase_at_rect`.
+        // The path's points are asked where they are DRAWN. Where a line is
+        // cut is said as how far along it, which a transform does not change,
+        // so nothing has to be brought back. A path with a singular frame is
+        // left alone. Twin of Rust `erase_one_path`.
         let frame = accumulatedTransform(model.document, path, includeOwn: true)
-        var inv: Transform? = nil
-        if let f = frame {
-            guard let i = f.inverse() else { return nil }
-            inv = i
+        if let f = frame, f.inverse() == nil { return nil }
+        // A move that nothing is drawn after is no piece.
+        let pieces = pathPieces(pe.d).filter { $0.count > 1 }
+        let left = pieces.map { piece in
+            erasePiece(piece, place: { x, y in frame.map { $0.applyPoint(x, y) } ?? (x, y) },
+                       rect: (minX, minY, maxX, maxY), size: eraserSize * 2)
         }
-        let localFlat = flattenPathCommands(pe.d)
-        let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
-        guard flat.count >= 2 else { return nil }
-        guard let docHit = findEraserHit(
-            flat, minX, minY, maxX, maxY
-        ) else { return nil }
-        let hit = inv.map { i in
-            EraserHit(firstFlatIdx: docHit.firstFlatIdx, lastFlatIdx: docHit.lastFlatIdx,
-                      entryTSeg: docHit.entryTSeg, entry: i.applyPoint(docHit.entry.0, docHit.entry.1),
-                      exitTSeg: docHit.exitTSeg, exitPt: i.applyPoint(docHit.exitPt.0, docHit.exitPt.1))
-        } ?? docHit
-        // "Fits inside the eraser" is a DOCUMENT-space size; gradients are
-        // resolved against the LOCAL bounds (`localBounds`), so keep both.
-        let localBounds = pe.bounds
-        let bounds = frame.map { aabbThrough(localBounds, $0) } ?? localBounds
-        if bounds.width <= eraserSize * 2 && bounds.height <= eraserSize * 2 {
-            // bbox fits inside the eraser — drop entirely.
-            return []
+        if left.allSatisfy({ $0 == nil }) { return nil }
+        // One piece: each stretch that is left is an element. Several pieces are
+        // one element whatever is cut out of them, a square and its hole say: a
+        // piece the eraser did not touch is as it was, its close too.
+        let results: [[PathCommand]]
+        if pieces.count == 1 {
+            results = left[0] ?? []
+        } else {
+            let d = zip(pieces, left).flatMap { piece, left in left.map { $0.flatMap { $0 } } ?? piece }
+            results = d.isEmpty ? [] : [d]
         }
-        let isClosed = pe.d.contains { if case .closePath = $0 { return true }; return false }
-        let results = splitPathAtEraser(pe.d, hit, isClosed)
-            .filter { $0.count >= 2 }
         // ERASE DOES NOT REMOVE IDENTITY — "it is still the same object."
         // Branch on the surviving-fragment count; Rust's path_erase_at_rect
         // branches identically so the two ports agree in BOTH arms. One
@@ -2168,10 +2154,10 @@ private func pathEraseAtRect(
             identities = minted.map { .splitFragment(id: $0) }
         }
         let severed = results.count > 1
+        let localBounds = pe.bounds
         var out: [Element] = []
         for (cmds, identity) in zip(results, identities) {
-            let open = cmds.filter { if case .closePath = $0 { return false }; return true }
-            var frag = pathWithCommands(pe, open, identity: identity, rings: .preserved)
+            var frag = pathWithCommands(pe, cmds, identity: identity, rings: .preserved)
             if severed {
                 // LINEAR and RADIAL GRADIENTS ARE REMAPPED on the severing arm
                 // (S-2, row 633): linear stops re-express on the fragment's
@@ -2210,6 +2196,10 @@ private func pathEraseAtRect(
             case .group(let g):
                 if let rebuilt = eraseInChildren(g.children, path, vis) {
                     replaced = [.group(g.withChildren(rebuilt))]
+                }
+            case .layer(let l):
+                if let rebuilt = eraseInChildren(l.children, path, vis) {
+                    replaced = [.layer(l.withChildren(rebuilt))]
                 }
             case .path(let pe):
                 replaced = eraseOnePath(pe, path)
@@ -2307,9 +2297,9 @@ private func findInEditablePaths<R>(
         if case .live(.transformed(let t)) = elem, isolated == path {
             return walk(t.child, path + [0], compose(frame, elem.childFrameTransform))
         }
-        if case .group(let g) = elem {
-            let childFrame = compose(frame, g.transform)
-            for (i, child) in g.children.enumerated() {
+        if let members = elem.members {
+            let childFrame = compose(frame, elem.transform)
+            for (i, child) in members.enumerated() {
                 if let r = walk(child, path + [i], childFrame) { return r }
             }
             return nil
@@ -2550,9 +2540,9 @@ private func findElementCpNear(
             if t.child.isLocked { return nil }
             return recurse(t.child, path + [0], compose(frame, elem.childFrameTransform))
         }
-        if case .group(let g) = elem {
-            let childFrame = compose(frame, g.transform)
-            for (i, child) in g.children.enumerated().reversed() {
+        if let members = elem.members {
+            let childFrame = compose(frame, elem.transform)
+            for (i, child) in members.enumerated().reversed() {
                 if child.isLocked { continue }
                 if let r = recurse(child, path + [i], childFrame) { return r }
             }
@@ -2613,10 +2603,9 @@ private func paintbrushEditStart(
         // frame is skipped. Twin of Rust `path_paintbrush_edit_start`.
         let frame = accumulatedTransform(model.document, es.path, includeOwn: true)
         if let f = frame, f.inverse() == nil { continue }
-        let (flat, _) = flattenWithCmdMap(pe.d)
-        guard !flat.isEmpty else { continue }
-        for (i, local) in flat.enumerated() {
-            let pt = frame.map { $0.applyPoint(local.0, local.1) } ?? local
+        let pieces = flatPieces(pe.d) { p in frame.map { $0.applyPoint(p.0, p.1) } ?? p }
+        // Counted over all the path's pieces.
+        for (i, pt) in pieces.flatMap(\.points).enumerated() {
             let dx = pt.0 - x, dy = pt.1 - y
             let dsq = dx * dx + dy * dy
             if dsq > withinSq { continue }
@@ -2640,7 +2629,7 @@ private func paintbrushEditCommit(
     guard let targetPath = decodePath(store.getTool("paintbrush", "edit_target_path")) else {
         return
     }
-    let entryIdx: Int = {
+    var entryIdx: Int = {
         jsonInt(store.getTool("paintbrush", "edit_entry_idx")) ?? -1
     }()
     guard entryIdx >= 0 else { return }
@@ -2660,14 +2649,22 @@ private func paintbrushEditCommit(
         guard let i = f.inverse() else { return }
         inv = i
     }
-    let (localFlat, cmdMap) = flattenWithCmdMap(targetPe.d)
-    let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
-    guard !flat.isEmpty, entryIdx < flat.count else { return }
+    func place(_ p: (Double, Double)) -> (Double, Double) { frame.map { $0.applyPoint(p.0, p.1) } ?? p }
+    func back(_ p: (Double, Double)) -> (Double, Double) { inv.map { $0.applyPoint(p.0, p.1) } ?? p }
+    var pieces = flatPieces(targetPe.d, place: place)
+    // The piece the press was on, and the press's place on it. The edit stays there: what
+    // is beside it in the same path is another line.
+    guard let k = pieces.firstIndex(where: { piece in
+        if entryIdx < piece.points.count { return true }
+        entryIdx -= piece.points.count
+        return false
+    }) else { return }
+    let piece = pieces[k]
 
     let last = dragPoints.last!
     let withinSq = within * within
     var best: (idx: Int, dsq: Double)? = nil
-    for (i, pt) in flat.enumerated() {
+    for (i, pt) in piece.points.enumerated() {
         let dx = pt.0 - last.0, dy = pt.1 - last.1
         let dsq = dx * dx + dy * dy
         if let b = best, b.dsq <= dsq { continue }
@@ -2675,36 +2672,16 @@ private func paintbrushEditCommit(
     }
     guard let b = best, b.dsq <= withinSq else { return }
     let exitIdx = b.idx
-    if exitIdx == entryIdx { return }
 
-    let loFlat = min(entryIdx, exitIdx), hiFlat = max(entryIdx, exitIdx)
-    let c0 = cmdMap[loFlat], c1 = cmdMap[hiFlat]
-    if c0 >= c1 || c1 >= targetPe.d.count { return }
+    let lo = min(entryIdx, exitIdx), hi = max(entryIdx, exitIdx)
+    if piece.of[lo] == piece.of[hi] { return }
 
     // Reverse drag if user dragged back-to-front so splice matches
     // the path's flow.
-    let orderedDrag: [(Double, Double)] =
-        exitIdx < entryIdx ? dragPoints.reversed() : dragPoints
-    let localStart = cmdStartPoint(targetPe.d, c0)
-    let startPt = frame.map { $0.applyPoint(localStart.0, localStart.1) } ?? localStart
-    var pointsToFit: [(Double, Double)] = [startPt]
-    pointsToFit.append(contentsOf: orderedDrag)
-    guard pointsToFit.count >= 2 else { return }
-
-    let segments = fitCurve(points: pointsToFit, error: fitError)
-    guard !segments.isEmpty else { return }
-
-    var newCmds: [PathCommand] = []
-    newCmds.append(contentsOf: targetPe.d[..<c0])
-    func back(_ x: Double, _ y: Double) -> (Double, Double) { inv.map { $0.applyPoint(x, y) } ?? (x, y) }
-    for seg in segments {
-        let p1 = back(seg.c1x, seg.c1y), p2 = back(seg.c2x, seg.c2y), p3 = back(seg.p2x, seg.p2y)
-        newCmds.append(.curveTo(
-            x1: p1.0, y1: p1.1,
-            x2: p2.0, y2: p2.1,
-            x: p3.0, y: p3.1))
-    }
-    newCmds.append(contentsOf: targetPe.d[(c1 + 1)...])
+    pieces[k].cmds = piece.refit(
+        from: lo, to: hi, through: exitIdx < entryIdx ? dragPoints.reversed() : dragPoints,
+        error: fitError, place: place, back: back)
+    let newCmds = pieces.flatMap(\.cmds)
 
     let newDoc = model.document.replaceElement(
         targetPath, with: .path(pathWithCommands(targetPe, newCmds, identity: .sameElement, rings: .preserved)))
@@ -2721,12 +2698,12 @@ private func pathSmoothAtCursor(
     for es in model.document.selection {
         let path = es.path
         guard case .path(let pe) = model.document.getElement(path),
-              !pe.locked, pe.d.count >= 2 else { continue }
+              !pe.locked else { continue }
         // Hit and fit where the path is DRAWN (transform-correct path verbs
         // S4, fork F4): the flattened points are mapped through the path's
         // full frame, so the radius and `fitError` are document-space
         // tolerances, and the fitted control points are mapped back through
-        // the inverse. `cmdMap` carries over (uniform flattening). A singular
+        // the inverse. `of` carries over (uniform flattening). A singular
         // frame is skipped; with no frame nothing is mapped. Twin of Rust
         // `path_smooth_at_cursor`.
         let frame = accumulatedTransform(model.document, path, includeOwn: true)
@@ -2735,55 +2712,35 @@ private func pathSmoothAtCursor(
             guard let i = f.inverse() else { continue }
             inv = i
         }
-        let (localFlat, cmdMap) = flattenWithCmdMap(pe.d)
-        let flat = frame.map { f in localFlat.map { f.applyPoint($0.0, $0.1) } } ?? localFlat
-        guard flat.count >= 2 else { continue }
-        var firstHit: Int? = nil
-        var lastHit: Int? = nil
-        for (i, pt) in flat.enumerated() {
-            let dx = pt.0 - x, dy = pt.1 - y
-            if dx * dx + dy * dy <= radiusSq {
-                if firstHit == nil { firstHit = i }
-                lastHit = i
+        func place(_ p: (Double, Double)) -> (Double, Double) { frame.map { $0.applyPoint(p.0, p.1) } ?? p }
+        func back(_ p: (Double, Double)) -> (Double, Double) { inv.map { $0.applyPoint(p.0, p.1) } ?? p }
+        func under(_ p: (Double, Double)) -> Bool {
+            let dx = p.0 - x, dy = p.1 - y
+            return dx * dx + dy * dy <= radiusSq
+        }
+        // Each piece by itself (SMOOTH_TOOL.md § Algorithm): from its first
+        // point under the cursor to its last, and only where that takes fewer
+        // commands than there were. Mirrors Rust.
+        var pieces = flatPieces(pe.d, place: place)
+        var refitted = false
+        for k in pieces.indices {
+            let piece = pieces[k]
+            guard let from = piece.points.firstIndex(where: under),
+                  let to = piece.points.lastIndex(where: under) else { continue }
+            let first = max(piece.of[from], 1), last = piece.of[to]
+            // Every point of those commands, the ones outside the cursor too. None when only
+            // the piece's first point is under it: `last` is before `first` then, which a
+            // range would stop the app for.
+            let through = zip(piece.points, piece.of).filter { $0.1 >= first && $0.1 <= last }.map(\.0)
+            let cmds = piece.refit(
+                from: from, to: to, through: through, error: fitError, place: place, back: back)
+            if cmds.count < piece.cmds.count {
+                pieces[k].cmds = cmds
+                refitted = true
             }
         }
-        guard let fh = firstHit, let lh = lastHit else { continue }
-        // The refit never replaces a MoveTo (SMOOTH_TOOL.md § Algorithm, step
-        // 3): the range starts at command 1 at the earliest, so the MoveTo
-        // survives as the prefix, and it stops before a later MoveTo, so two
-        // subpaths are never refitted into one. Mirrors Rust.
-        let firstCmd = max(cmdMap[fh], 1)
-        var lastCmd = cmdMap[lh]
-        if firstCmd + 1 <= lastCmd,
-           let m = (firstCmd + 1...lastCmd).first(where: { i in
-               if i < pe.d.count, case .moveTo = pe.d[i] { return true }
-               return false
-           }) {
-            lastCmd = m - 1
-        }
-        guard firstCmd < lastCmd else { continue }
-        let rangeFlat: [(Double, Double)] = flat.enumerated()
-            .filter { (i, _) in cmdMap[i] >= firstCmd && cmdMap[i] <= lastCmd }
-            .map { $0.1 }
-        let localStart = cmdStartPoint(pe.d, firstCmd)
-        let startPt = frame.map { $0.applyPoint(localStart.0, localStart.1) } ?? localStart
-        var pointsToFit = [startPt]
-        pointsToFit.append(contentsOf: rangeFlat)
-        guard pointsToFit.count >= 2 else { continue }
-        let segments = fitCurve(points: pointsToFit, error: fitError)
-        guard !segments.isEmpty else { continue }
-        var newCmds: [PathCommand] = []
-        newCmds.append(contentsOf: pe.d[..<firstCmd])
-        func back(_ x: Double, _ y: Double) -> (Double, Double) { inv.map { $0.applyPoint(x, y) } ?? (x, y) }
-        for seg in segments {
-            let c1 = back(seg.c1x, seg.c1y), c2 = back(seg.c2x, seg.c2y), p2 = back(seg.p2x, seg.p2y)
-            newCmds.append(.curveTo(
-                x1: c1.0, y1: c1.1,
-                x2: c2.0, y2: c2.1,
-                x: p2.0, y: p2.1))
-        }
-        newCmds.append(contentsOf: pe.d[(lastCmd + 1)...])
-        guard newCmds.count < pe.d.count else { continue }
+        guard refitted else { continue }
+        let newCmds = pieces.flatMap(\.cmds)
         newDoc = newDoc.replaceElement(
             path, with: .path(pathWithCommands(pe, newCmds, identity: .sameElement, rings: .preserved)))
         changed = true
@@ -3449,30 +3406,6 @@ private func blobBrushInsertAt(
     return doc.replacing(layers: layers)
 }
 
-// MARK: - Path validity
-
-/// True when `path` references an existing element in `doc`.
-/// Document's `getElement(_:)` fatalErrors on invalid input, so this
-/// helper does a defensive walk instead. `childrenOf` in Document is
-/// private, so we inline the switch. `internal` so the transform-tool
-/// overlay code in YamlTool.swift can reuse it.
-internal func isValidPath(_ doc: Document, _ path: ElementPath) -> Bool {
-    guard !path.isEmpty else { return false }
-    guard path[0] >= 0 && path[0] < doc.layers.count else { return false }
-    var node: Element = .layer(doc.layers[path[0]])
-    for idx in path.dropFirst() {
-        let children: [Element]
-        switch node {
-        case .group(let g): children = g.children
-        case .layer(let l): children = l.children
-        default: return false
-        }
-        guard idx >= 0 && idx < children.count else { return false }
-        node = children[idx]
-    }
-    return true
-}
-
 // MARK: - Arg helpers
 
 /// Evaluate a dx/dy/x1/... argument that may be a number literal, a
@@ -3695,7 +3628,7 @@ private func rotateApply(
 
     var newDoc = model.document
     for es in newDoc.selection {
-        guard isValidPath(newDoc, es.path) else { continue }
+        guard pathIsValid(newDoc, es.path) else { continue }
         let elem = newDoc.getElement(es.path)
         let newElem = elem.withTransformPremultiplied(matrix)
         newDoc = newDoc.replaceElement(es.path, with: newElem)
@@ -3720,7 +3653,7 @@ private func shearApply(
 
     var newDoc = model.document
     for es in newDoc.selection {
-        guard isValidPath(newDoc, es.path) else { continue }
+        guard pathIsValid(newDoc, es.path) else { continue }
         let elem = newDoc.getElement(es.path)
         let newElem = elem.withTransformPremultiplied(matrix)
         newDoc = newDoc.replaceElement(es.path, with: newElem)
@@ -4092,7 +4025,7 @@ private func magicWandApply(
 ) {
     // Resolve the seed Element. Stale paths bail silently.
     let doc = model.document
-    guard isValidPath(doc, seedPath) else { return }
+    guard pathIsValid(doc, seedPath) else { return }
     let seed = doc.getElement(seedPath)
 
     // Read state.magic_wand_* keys into a config.
@@ -4217,7 +4150,7 @@ private func eyedropperSample(
     sourcePath: ElementPath
 ) {
     let doc = model.document
-    guard isValidPath(doc, sourcePath) else { return }
+    guard pathIsValid(doc, sourcePath) else { return }
     let source = doc.getElement(sourcePath)
     guard isSourceEligible(source) else { return }
 
@@ -4269,7 +4202,7 @@ private func applyToTargetRecursive(
     appearance: EyedropperAppearance,
     config: EyedropperConfig
 ) -> Document {
-    guard isValidPath(doc, path) else { return doc }
+    guard pathIsValid(doc, path) else { return doc }
     let elem = doc.getElement(path)
     switch elem {
     case .group(let g):

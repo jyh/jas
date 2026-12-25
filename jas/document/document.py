@@ -200,6 +200,16 @@ class Selection(tuple):
             return Selection(sorted(entries, key=lambda e: getattr(e, "path", e)))
         return Selection(entries)
 
+    def outermost(self) -> "Selection":
+        """This selection without the entries whose ancestor is in it too: to
+        select a container is to select what is in it, so the outermost entry
+        stands for both, and an operation that goes entry by entry reaches
+        nothing twice (LAYER_STRUCTURE.md, 16.4). What stays keeps its order.
+        Rust ``outermost``, JasSwift ``outermost``."""
+        paths = {es.path for es in self}
+        return Selection(es for es in self
+                         if not any(es.path[:n] in paths for n in range(1, len(es.path))))
+
     def _merged(self, other) -> "Selection":
         tail = Selection.of(other)
         return Selection(tuple(self) + tuple(e for e in tail if e not in self))

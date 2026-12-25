@@ -22,6 +22,242 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — CSS-wide keywords on `transform-origin`, `transform-box`, `rotate`, `scale`, and `translate` match Chrome (every app)
+
+**Affects:** opening SVG files that use `initial`, `unset`, `inherit`, or `revert` (directly or through `var()`, including invalid `var()` fallback to `unset`) on `transform-origin`, `transform-box`, `rotate`, `scale`, or `translate`.
+
+**Before:** `transform-origin: initial` and `transform-origin: unset` resolved to `(0, 0)` of the reference box instead of its center (`50% 50%`); `transform-origin: inherit`, `transform-box: inherit`, `rotate: inherit`, `scale: inherit`, and `translate: inherit` ignored the parent's computed value; and `<use>` targets with `inherit` on those properties stayed live instead of inheriting from `<use>`.
+
+**Now:** `transform-origin: initial` and `unset` (and invalid `var()` fallback) resolve to `50% 50%` of the element's reference box while `revert` restores the SVG UA default (`0 0` on non-root elements, `50% 50%` on root `<svg>`). `inherit` on `transform-origin`, `transform-box`, `rotate`, `scale`, and `translate` hands down the parent's computed value (using the parent's font for `em` lengths, resolving `%` against the child's own box, and opening `<use>` targets that inherit any transform property).
+
+**Pinned by** five shared twin pairs in `test_fixtures/svg_css/css_transform.json` (`transform_origin_initial_and_unset_are_box_center`, `transform_origin_inherit_from_root_group_and_use`, `transform_origin_via_var_wide_and_iacvt`, `transform_box_inherit_from_group_and_nested_group`, `individual_rotate_scale_translate_inherit`; all 25 cells 0 pixels apart from Chrome 159) and all 22 transform questions of `ask791.py` at 0 pixels apart from Chrome 159.
+
+## 2026-12-24 — Trailing space before a new `<tspan x=...>` stays under `middle` and `end` anchors (every app)
+
+**Affects:** opening SVG `<text>` elements whose line ends with a space before a `<tspan x=...>` under `text-anchor="middle"` or `text-anchor="end"` (and saving them back with `xml:space="preserve"`).
+
+**Before:** all three SVG readers stripped the trailing space at the end of every line before a `<tspan x=...>`, shifting `middle`- and `end`-anchored lines slightly to the right compared with Chrome.
+
+**Now:** a line followed by another line keeps its folded trailing space when its LTR chunk anchor is `middle` or `end`, while `start`-anchored lines, `direction="rtl"` lines, and the last line of `<text>` still trim trailing spaces. A blank or an empty `<tspan>` with a place of its own no longer moves the lines beside it: the blank is not counted with the line before, and the empty one gives its place to nothing, so an empty line written as `<tspan x="0" dy="1.2em"></tspan>` steps down once, not twice.
+
+**Pinned by** `trailing_space_before_new_place_end_anchor` and `trailing_space_before_new_place_middle_anchor` in `test_fixtures/svg_css/spellings.json` (both 0 pixels apart from Chrome 159 across all 15 cells), and `a_blank_or_an_empty_span_with_a_place_leaves_the_lines_beside_it` (its ten cells too).
+
+## 2026-12-24 — A file that is not whole is refused, and says so; no drawing saves what no file can hold (web, Mac and Windows)
+
+**Affects:** opening an SVG file that is not well-formed XML (cut short, a stray `&`, an attribute given twice), and any drawing whose text holds a control character, such as the soft return that a word processor puts on the clipboard.
+
+**Before:** the web and Windows opened a damaged file in part, up to the damage, with no word about the rest. The Mac opened an empty canvas under the file's own name, and File > Save would then write that empty drawing over the file. A stray `&` in `xmlns` or `xml:space` stopped the Mac app. And a text with a control character was saved as a file that is not well-formed: on the Mac the whole drawing opened empty the next time.
+
+**After:** a file that is not well-formed opens no canvas. On the web and the Mac a notice says which file, and that it was not changed; on Windows the open drawing stays, without a notice yet. Revert to such a file changes nothing. A character that no XML file can hold is left out when a drawing is saved, and when one is opened, so a drawing that was saved with one opens whole again, without it.
+
+**Where it is pinned:** `test_fixtures/svg_open_notice/broken_xml.json` (65 files, and the words of the notice) and `test_fixtures/svg_save/characters.json`, both read by the three ports; Revert by `no_saved_version_or_no_edit_reverts_to_nothing` (Rust) and `aSavedVersionThatDoesNotOpenRevertsToNothing` (Swift).
+
+## 2026-12-24 — `currentColor` works inside CSS color functions (web, Mac and Windows)
+
+**Affects:** imported SVG drawings where `currentColor` appears inside `color-mix()`, relative colors (`rgb(from currentColor ...)`, `hsl(from ...)`, `color(from ...)`), or `light-dark()`, on fills, strokes, gradient stops, `url(...)` fallbacks, `<use>` targets, or `color` itself.
+
+**Before:** the SVG color parser only recognized `currentColor` as a standalone keyword, so any paint, `color`, or `stop-color` function containing `currentColor` was rejected and fell back to the inherited or default color.
+
+**Now:** `currentColor` resolves against the element's own `color` (or the inherited `color` when used inside `color` itself, keeping wide-gamut colors unclamped through mixing and relative-color math), `<use>` expands when a paint function depends on `currentColor`, and inherited `stop-color` functions resolve against each `<stop>`'s own `color`.
+
+**Pinned by** `currentcolor_in_color_mix_and_nested`, `currentcolor_in_relative_color_and_light_dark`, `currentcolor_in_color_property_inheritance_use_and_text`, `currentcolor_in_gradient_stops_and_inherited_stop_color`, and `currentcolor_handed_down_is_plain_srgb` in `test_fixtures/svg_css/spellings.json`.
+
+**Not as Chrome does it:** a grey said as `hsl()` or `hwb()` and handed down as `color` has no hue when a function reads it again, as CSS Color 4 says (15.1). Chrome still knows the hue that was typed.
+
+## 2026-12-24 — The marquee and the lasso select a shape inside a transformed wrapper (web, Mac and Windows)
+
+**Affects:** drawings with a shape or a group whose scale is kept beside it, as a file of ours may hold.
+
+**Before:** a marquee or a lasso over such a shape did not select it.
+
+**Now:** it is selected where it is drawn, by the same rule as any other shape: a line by its line, an empty shape by its edge.
+
+**Pinned by** `test_fixtures/operations/marquee_transformed.json` and the `live_transformed_` cases of `test_fixtures/algorithms/hit_test.json`.
+
+## 2026-12-24 — `direction="rtl"` swaps `start` and `end` text anchoring in opened SVG files (every app)
+
+**Affects:** opening SVG files that set `direction="rtl"` (by presentation attribute, inline `style`, stylesheet rule, or inherited from an ancestor `<svg>`, `<g>`, `<a>`, `<use>`, `<textPath>`, or `<tspan>`).
+
+**Before:** `direction="rtl"` was dropped by all three SVG readers, so right-to-left text (plain, multiline, and along a `<textPath>`) stayed left-anchored at `x` / `startOffset` instead of anchoring its right edge there.
+
+**Now:** `direction` inherits and cascades like other CSS text properties (`ltr` initial, `rtl` valid; `initial`, `inherit`, `unset`, `revert` honoured; invalid spellings ignored). For each settled text chunk (each line of `<text>` and each `<textPath>`), the first non-empty run's `direction` and `text-anchor` determine its visual anchor, with `direction="rtl"` swapping `start` and `end` while keeping `middle` centered and unanchored trailing text after `</textPath>` left-anchored. Lines with differing visual anchors stay separate rather than merging into one multiline element.
+
+**Also:** a `text-anchor` said on a `<tspan>` or a link inside a text was dropped too, in a file that says no direction as well. It counts now when it stands on the first letters of a line.
+
+**Not read:** the order that a browser gives to letters of both directions in one line, and to a full stop or an exclamation mark beside them. The whole of such a line stands in the right place; its parts keep the order they had.
+
+**Pinned by** five shared twin pairs in `test_fixtures/svg_css/spellings.json` (`direction_rtl_plain_text_anchors`, `direction_rtl_css_style_sheet_group_use_and_keywords`, `direction_rtl_multiline_and_tspan_overrides`, `direction_rtl_textpath_and_trailing_text`, `direction_rtl_root_link_empty_and_ours_children`).
+
+## 2026-12-24 — A drawing with a layer in a layer keeps its shapes (web, Mac and Windows)
+
+**Affects:** a drawing that holds a layer inside another layer, as a file from another program may.
+
+**Before:** on the Mac, Unite or another boolean of two shapes in the inner layer took the two away and put nothing back; the anchor tools and the partial selection found nothing there. Letters typed into a text in it, or on a path in it, were lost, and a group in it could not be isolated. In every app the Path Eraser passed the inner layer by, a marquee took it when it met the empty space between its shapes, and Ungroup All left the groups in it as they were.
+
+**Now:** an inner layer is reached as a group is. A boolean puts its result where the shapes were, the tools find what is in it, what is typed there is kept, and Ungroup All ungroups what it holds and leaves the layer.
+
+**Also on the Mac:** an eyedropper click changes a selected shape that stands inside a transformed wrapper (what Scale leaves where strokes keep their width). It changed nothing.
+
+**Pinned by** `test_fixtures/operations/layer_in_a_layer.json`, the nine cases of `test_fixtures/gestures/in_an_inner_layer.json`, three of `test_fixtures/text_session/opening.json` and `test_fixtures/gestures/eyedropper_click_copies_to_a_wrapped_shape.json`. The rule is in `transcripts/LAYER_STRUCTURE.md`, section 16.4.
+
+## 2026-12-24 — A duplicate of a group no longer changes the group (web, Mac and Windows)
+
+**Affects:** Duplicate, and Alt with a drag, when a group and one of its own members were selected together.
+
+**Before:** one member selected alone, and then its group met by a marquee or a lasso with Shift, left both selected; so did a press on a group's square in the Layers panel of the web app. Duplicate then put a copy of the member into the group it came from, beside the copy of the whole group.
+
+**Now:** the group stands for its members in every selection, and its duplicate is one group beside it. The group that was there stays as it was.
+
+**Pinned by** the seven cases of `test_fixtures/operations/outermost_selection.json`. The rule is in `transcripts/LAYER_STRUCTURE.md`, section 16.4.
+
+## 2026-12-24 — An arrowhead leaves the other ends of a line their caps (web, Mac and Windows)
+
+**Affects:** the picture of a stroke with an arrowhead and round or projecting caps. The drawing itself, and what is saved, do not change.
+
+**Before:** an arrowhead at one end made every end of the line square: the end with no head, the ends of the path's other pieces, and every dash. The dots of the dash-dot preset, which are round caps alone, were not drawn at all.
+
+**Now:** only the end that the head covers is square.
+
+**Pinned by** eleven cases of `test_fixtures/paint/strokes.json` (`an_arrow_on_a_round_cap` and the ten after it). `an_arrow_on_a_round_cap` had its other end square, as the apps drew it. The rule is in `transcripts/STROKE.md`, "How a stroke is drawn".
+
+## 2026-12-24 — The tool comes back when Space is let go elsewhere (web and Mac)
+
+**Affects:** the Hand tool while Space is held.
+
+**Before:** if Space was let go in another application or window, or on the Mac after a press in a text field, the Hand stayed. The next Space then lent no Hand, and letting it go brought back the tool of the first time and not the one chosen since. Another tool's key, pressed while Space was held, took the Hand away.
+
+**Now:** the tool before the Hand comes back as soon as the canvas can no longer hear Space. A tool's key does nothing while Space is held.
+
+**Pinned by** `SpaceHandTests.swift`, `row840_another_tools_key_does_nothing_while_space_lends_the_hand` and, in a browser, `row838_the_tool_comes_back_when_the_window_loses_the_keys`. The rule is in `transcripts/HAND_TOOL.md`, "Spacebar pass-through".
+
+## 2026-12-24 — Smooth and the Paintbrush's edit keep to one piece of a path (web, Mac and Windows)
+
+**Affects:** the Smooth tool and the Paintbrush's edit of a selected path, where the path is of several pieces (two lines in one path, a square with a hole), and the Paintbrush's edit of any path from its first point.
+
+**Before:** an edit that began at a path's first point took away the move that begins the path, and a path without it is not drawn by a browser. An edit that ended nearer to another piece of the same path replaced everything between the two. Smooth refitted the first piece to its end when the cursor reached from it to the next, and left the next as it was.
+
+**Now:** the edit stays on the piece the press was on, and every piece keeps its beginning. Smooth goes over each piece under the cursor by itself.
+
+**Pinned by** the fifteen cases of `test_fixtures/gestures/smooth_pieces.json` and `test_fixtures/gestures/paintbrush_edit_pieces.json`. The rules are in `transcripts/SMOOTH_TOOL.md`, "Algorithm", and `transcripts/PAINTBRUSH_TOOL.md`, "Edit gesture".
+
+## 2026-12-24 — The Path Eraser takes what is under it, and nothing else (every app)
+
+**Affects:** the Path Eraser on a closed path, on a path of several pieces (a square with a hole, two lines in one path), and wherever one move goes over a line twice.
+
+**Before:** a press on the side that closes a path ended the web app's session, and lost part of that side on the Mac. A path of several pieces was joined into one line, and a press between two pieces cut a line that is not there. A press on the corner where a closed path begins left a stub of it. One move over two sides cut the first alone, and a corner far from the eraser could go with the two sides that meet in it.
+
+**Now:** every part of the line that is under the eraser goes, on each side it crosses, and the rest stays. A path of several pieces stays one element, and the pieces that were not touched stay closed. Of what it touches, the eraser leaves nothing smaller than itself: a short end beside a cut goes with it.
+
+**Pinned by** the fourteen cases of `test_fixtures/gestures/path_eraser_pieces.json`. The rule is in `transcripts/PATH_ERASER_TOOL.md`, "Algorithm".
+
+## 2026-12-24 — A compound shape has every piece of its paths (web, Mac and Windows)
+
+**Affects:** a live compound shape, a boolean operation and the Blob Brush, where a
+path has something drawn right after a close with no move between them
+(`M10 10H40V40ZL50 20V50Z`, as another program may write it).
+
+**Before:** the piece after the close was measured without its first point: three
+corners became two, and the piece was left out of the shape, or it bent from the
+wrong place.
+
+**Now:** the piece begins where the closed one began, as the canvas already drew it.
+
+**Pinned by** the six `rings_…` cases of `test_fixtures/algorithms/flatten.json`.
+
+## 2026-12-24 — A percentage in a gradient's, a mask's or a clip's lengths, and along a path (every app)
+
+**Affects:** how an SVG file from another program is opened, where
+
+- a gradient or a mask is placed by a sum with a percentage in it (`x2="calc(60% + 10px)"`), or by a percentage inside a nested `<svg>`;
+- a shape inside a `<clipPath>` or a `<mask>` in parts of the shape (`objectBoundingBox`) has a length in percent;
+- a text begins along its path at a sum with a percentage in it (`startOffset="calc(50% + 10px)"`);
+- `path=""` stands beside `d`, `href=""` beside `xlink:href`, or a `path` that can not be read beside an `href`;
+- `maskUnits`, `maskContentUnits`, `clipPathUnits` or `gradientUnits` has a space round its word.
+
+**What changed.** A sum with a percentage in it was not read: the gradient, the mask or the text stood at its default place, or at the sum without its percentage. It is read. A percentage of a gradient or a mask in `userSpaceOnUse` was of the outer page; it is of the page the gradient or the mask is written in. A percentage inside a clip or a mask in parts of the shape was a part of the shape; it is of the page, as SVG 2 says (8.10). A `path` that can not be read gives way to the `href`; an empty one draws nothing. A units word with a space round it is as if it were not said, as in a browser. A drawing that is open, or saved by this app, does not change.
+
+**Pinned by:** 14 shared pairs in `test_fixtures/svg_css/spellings.json`, from `textpath_startoffset_calc_pct_and_length` on, and two live copies in `test_fixtures/svg_symbols/live_uses.json`, read by the reference, Rust and Swift. The nine from `mask_place_by_a_sum_with_a_percentage` on were each drawn beside its twin in Chrome 159, 0 px apart.
+
+## 2026-12-24 — A line under a text stays there when a word in it has another, or none (every app)
+
+**Affects:** how an SVG file from another program is opened, where a group, a `<use>`, a `<text>`, its `<textPath>`, a link or a `<tspan>` has a `text-decoration` and something inside it has one too, `none` included.
+
+**What changed.** We drew the innermost line alone: an underlined text with a struck-through word had no line under that word, and `none` on a word or on the text took away the line of what stood round it. SVG draws the line of each of them under all its letters, so such a word now has both lines and `none` takes nothing away, as in a browser. Files saved by our own apps mean what they meant.
+
+**Pinned by:** 9 shared pairs (`a_line_under_a_text_stays_under_a_range_that_says_another_or_none` through `a_line_round_a_use_and_every_word_a_line_is_said_in`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift.
+
+## 2026-12-24 — A word left out of an underline is left out in other programs too (every app)
+
+**Affects:** drawings we save, with a text that is underlined or struck through as a whole but for some of its words, or with another line on some of them.
+
+**What changed.** SVG draws the line of a whole text under all its letters, so in a browser or another program such a drawing showed the line under the words that have none in our apps, and two lines on a word with a line of its own. The file now says the line round the words that have it, in the colour it had. It opens in our apps as it was saved. An older file still opens as before; **save it once more to mend it** for other programs.
+
+**Pinned by:** 25 cases (`a_line_under_a_text_but_for_a_word` through `letters_after_a_range_inside_a_line_are_kept`) in `test_fixtures/svg_save/default_attrs_idempotence.json`, read by Python, Rust, and Swift.
+
+## 2026-12-24 — Place, baseline, side, and visibility of text on a path (every app)
+
+**Affects:** How an SVG file is opened when a `<text>` wrapping a `<textPath>` carries `x`, `dx`, `dy`, `dominant-baseline`, `side="right"`, negative `startOffset`, or `visibility="hidden"` on a `<textPath>` or `<tspan>`.
+
+**What changed.** Previously, `x`/`dx` on a `<text>` (or first `<tspan>`) along a path, `dominant-baseline` and cumulative `dy` inside `<textPath>`, `side="right"`, negative `startOffset`, and per-span `visibility="hidden"` were dropped or ignored. Now all three SVG readers add the first letter's `x` and `dx` (unscaled by `pathLength`) to `startOffset` and preserve negative `startOffset` on save; translate `dominant-baseline` and cumulative `dy` on a `<textPath>` into `baseline-shift` (note: native `TextPath` painters do not currently draw `baseline-shift`, while saved SVGs carry it for Chrome and other viewers); reverse the path geometry for `side="right"`; and represent hidden `<tspan>`/`<textPath>` runs with `fill="none" stroke="none"` (moving parent `text-decoration` onto visible runs) or `display="none"` when all runs are hidden. `direction="rtl"` is not held by the document model and remains tracked separately. `test_fixtures/svg/foreign_text_plain.svg` and `test_fixtures/expected/foreign_text*.json` reflect the raised `<tspan dy="-4">` and offset `<tspan x="5">` in `foreign_text.svg`.
+
+**Pinned by:** 27 shared pairs (`textpath_text_x_and_y_offset` through `textpath_x_is_spent_on_a_first_path_that_is_not_drawn`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift, plus `foreign_text` cross-language fixtures.
+
+## 2026-12-24 — A gradient fill keeps its own opacity (every app)
+
+**Affects:** an SVG from another program where a shape is filled by a gradient, has a `fill-opacity`, and names no colour after the gradient (`fill="url(#g)" fill-opacity="0.5"`).
+
+**What changed.** Such a shape was painted at full strength, and its opacity was lost when the file was saved. Now it is as faint as the file says, and stays so. A drawing already saved by this application is not changed: open the first file again to get the fade back.
+
+**Pinned by** `faded_fill_without_a_fallback_colour` and its neighbours in `test_fixtures/svg_gradients/stop_offsets_and_cut_color.json`, and by `gradient_without_a_fallback_colour` in `test_fixtures/paint/opacity.json`. The rule is in `transcripts/GRADIENT.md`, SVG attribute mapping.
+
+## 2026-12-24 — A brush runs over each piece of a path (every app)
+
+**Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a brush.
+
+**What changed.** A brush was drawn on the first piece and on no other, so a brushed ring had no stroke round its hole. Now every piece has the whole brush, as if it were a path of its own, and nothing is painted between them. Where two pieces of a faded round brush cross, the paint is no darker.
+
+**Pinned by** `a_brush_on_two_pieces` and the seven after it in `test_fixtures/paint/strokes.json`, which the browser, Windows and the Mac read. The rule is in `transcripts/BRUSHES.md`.
+
+## 2026-12-24 — A width profile runs over each piece of a path (every app)
+
+**Affects:** a path of several pieces (a ring with a hole, two lines in one path) whose stroke has a width profile; and a dashed stroke with *Align dashes to corners* on a path that goes on after a close with no move.
+
+**What changed.** The profile ran once over the whole path, and the way from the end of one piece to the beginning of the next was painted as if it were drawn: a band across the empty space. Now each piece has the whole profile and two ends of its own, as dashes do, and nothing is painted between the pieces. Where two pieces of a faded stroke cross, it is no darker. A path whose pieces should share one profile, so that the second begins as wide as the first ends, has to be drawn as one line. What is drawn right after a close, with no move, is a piece of its own, for the profile and for the dashes.
+
+**Pinned by:** five cases of `test_fixtures/paint/strokes.json` (`a_width_profile_on_two_pieces` and its neighbours), four of `test_fixtures/algorithms/offset_path.json` and one of `test_fixtures/algorithms/dash_renderer.json`. The rule is in `transcripts/STROKE.md`, "Stroke profile".
+
+## 2026-12-24 — A letter on a path is turned as the path is at its middle (every app)
+
+**Affects:** drawings with a text on a curved path, on a path with corners, or on a path of several pieces.
+
+**What changed.** A letter was turned towards the place where it ends, so on a tight curve it leaned too far, and at a corner it leaned round it. It is turned now as the path goes at the letter's own middle, as in Chrome. The jump from one piece of a path to the next was counted as if it were drawn: letters stood in the empty space between the pieces, and a text that begins some way along such a path began at another place. The jump has no length now, and a text goes from the end of one piece to the beginning of the next. A curve that follows a closed piece with no move between them was measured from the last corner of that piece; it is measured now from where the piece began, as it is drawn.
+
+**Pinned by:** twelve cases of `test_fixtures/algorithms/path_text_layout.json`, two pairs of `test_fixtures/svg_css/spellings.json`, and each app's own tests of the walk along a path. The rule is in `TYPE_TOOL.md`, "Type on Path tool".
+
+## 2026-12-24 — CSS selectors inside `<use>` shadow trees do not cross the shadow boundary (every app)
+
+**Affects:** How an SVG file is opened when `<style>` rules with combinators, structural pseudo-classes, `:root`, or `@scope` target shapes referenced through `<use>`.
+
+**What changed.** Stylesheet selectors previously matched `<use>` targets only once in the light DOM where the target was defined (for example under `<defs>` or a `<g>`), so rules such as `defs *`, `g > rect`, `svg rect`, `:root rect`, or `:nth-child(2)` either leaked from the definition's ancestors/siblings into every `<use>` copy or failed to match `:first-child` on the cloned root. Each opened `<use>` shadow tree now re-matches context-dependent stylesheet rules as a standalone shadow tree rooted at the cloned target (matching Chrome 159 / SVG 2): combinators and sibling/structural pseudo-classes stop at the shadow boundary, `:first-child`/`:only-child` match the cloned root, `:root` and unscoped `:scope` never match inside a shadow tree, and nested `<use>` elements start their own inner shadow trees while keeping inherited custom properties, font size, geometry, and `xml:lang`.
+
+**Pinned by:** `test_fixtures/svg_css/css_cascade.json` (`use_shadow_*`, 27 pairs, 276 total) and `test_fixtures/svg_symbols/live_uses.json` (5 pairs, 109 total), read by the reference, Rust, and Swift.
+
+## 2026-12-24 — Words beside a `<textPath>` in one `<text>` are kept (every app)
+
+**Affects:** How an SVG file is opened when a `<text>` holds words before, after, or between `<textPath>` elements, or more than one `<textPath>`.
+
+**What changed.** Opening such a `<text>` returned only the first `<textPath>` and dropped every word beside it as well as any second `<textPath>`. Each `<text>` with words beside a `<textPath>` or multiple `<textPath>` elements now opens as a group holding its plain `<text>` runs and each `<textPath>`, inheriting the `<text>`'s paint and font: words immediately following `</textPath>` without `x`/`y` start at the path's end point (left-aligned, ignoring `dx`/`dy` on that first run per SVG 2 §11.5 while keeping relative `dy` on later runs); a `<tspan x="...">` alone after a `<textPath>` stays on the `<text>`'s own line `y` (carrying the last `y`/`dy` before the path); a trailing space immediately before a `<textPath>` is preserved for middle/end anchoring; empty/whitespace-only sibling `<tspan>` segments are dropped; and a `<textPath>` with an unresolved or empty path beside other words is dropped so surrounding runs join (a lone unresolved `<textPath>` stays unchanged). Limit: a `<tspan y="...">` alone (without `x`) after a `<textPath>` still starts at the path's end `x` rather than measuring the width of preceding text. Flat `<textPath>` elements whose text begins or ends with spaces or contains repeated spaces now also save with `xml:space="preserve"`. A `<text>` holding a single `<textPath>` with only whitespace around it still opens as a single text-on-path element.
+
+**Pinned by:** 21 shared pairs (`textpath_words_before` through `textpath_after_leading_empty_tspan_and_own_y_tracking`) in `test_fixtures/svg_css/spellings.json`, read by Python, Rust, and Swift; 16 are verified against Chrome 159 and 5 hold cells that Chrome 159 does not judge, as their notes state.
+
+## 2026-12-24 — A path without a stroke draws no brush (every app)
+
+**Affects:** drawings with a path that has a brush and whose stroke is None.
+
+**What changed.** Such a path drew its brush in black, 1 pt wide, while the Stroke panel showed no stroke. It draws no brush now. It keeps the brush, so a stroke given to it is drawn with it again. A brush put on a path without a stroke, from the Brushes panel or with the Eyedropper, gives it a black stroke of 1 pt, so a new brush looks as it did.
+
+**Pinned by:** the four cases named `…_without_a_stroke` of `test_fixtures/paint/strokes.json`, and `test_fixtures/operations/set_attr_on_selection.json`. The rule is in `BRUSHES.md`, "Stroke styling interaction".
+
 ## 2026-12-24 — A copy of a shape in an SVG file wears what is said on it (every app)
 
 **Affects:** How an SVG file is opened that draws a shape again with `<use>`.

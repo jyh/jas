@@ -22,6 +22,29 @@ import Testing
                 "the view's state comes from the store's dialog, so it carries its fields")
     }
 
+    /// The Mac starts with no document. A dialog the app itself opens then (the
+    /// notice of a file that is not opened) is shown, and its OK closes it.
+    @Test func aNoticeOpensAndClosesWithNoDocument() throws {
+        for m in [nil, Model(document: Document())] {
+            let d = try #require(DialogWidgetActions.openFromHost("open_refused_notice", params: ["filename": "not finished.svg"], model: m))
+            #expect(d.state["filename"] as? String == "not finished.svg")
+            #expect(DialogWidgetActions.press("no_such_action", params: [:], d, model: nil)?.id == d.id, "no document: only a close acts")
+            #expect(DialogWidgetActions.press("dismiss_dialog", params: [:], d, model: m) == nil)
+        }
+    }
+
+    /// A param is a VALUE. The toolbar's Fill square opens the picker on the
+    /// fill: evaluated, the word `fill` was null, so the picker opened with the
+    /// stroke's colour and its OK, which asks for `fill` or `stroke`, set neither.
+    @Test func thePickerOfTheToolbarKnowsItsTarget() throws {
+        let live: [String: Any] = ["fill_color": "#112233", "stroke_color": "#445566"]
+        for (target, want) in [("fill", "#112233"), ("stroke", "#445566")] {
+            let d = try #require(openYamlDialog(dialogId: "color_picker", params: ["target": target], liveState: live))
+            #expect(d.params["target"] as? String == target)
+            #expect(d.state["color"] as? String == want)
+        }
+    }
+
     /// Opening through the store must not change what the dialog OPENS with:
     /// `init` now reads the model's store where it read `stateDefaults()`, so
     /// an unseeded store would open every field at null (the risk STATUS-jas
@@ -33,7 +56,7 @@ import Testing
         let ids = tools.values.compactMap { ($0 as? [String: Any])?["tool_options_dialog"] as? String }
         #expect(ids.count >= 6, "the bundle's tools declare \(ids.count) options dialogs")
         for id in Set(ids).sorted() {
-            let old = try #require(openYamlDialog(dialogId: id, rawParams: [:], liveState: ws.stateDefaults()))
+            let old = try #require(openYamlDialog(dialogId: id, params: [:], liveState: ws.stateDefaults()))
             let new = try #require(DialogWidgetActions.openToolOptions(id, model: Model(document: Document())))
             #expect(Set(new.state.keys) == Set(old.state.keys), "\(id): the same fields")
             for (k, v) in old.state {

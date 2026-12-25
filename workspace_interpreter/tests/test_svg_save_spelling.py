@@ -65,3 +65,38 @@ def test_default_attrs_idempotence_corpus():
         if saved1 != saved2:
             failures.append(f"{case['name']}: save2 != save1:\nSAVE1:\n{saved1}\nSAVE2:\n{saved2}")
     assert not failures, f"{len(failures)} failure(s):\n" + "\n".join(failures)
+
+
+def test_characters_a_file_can_not_hold():
+    """``svg_save/characters.json``: the one function that puts a string in the file, and a text saved and opened again."""
+    import dataclasses
+    from geometry.svg import _escape_xml, try_svg_to_document
+
+    with open(os.path.join(ROOT, "test_fixtures", "svg_save", "characters.json"), encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    assert len(cases) == 9
+    doc = svg_to_document('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><text x="9" y="20">-</text></svg>')
+    layer, text = doc.layers[0], doc.layers[0].children[0]
+    for case in cases:
+        assert _escape_xml(case["in"]) == case["out"], case["name"]
+        said = dataclasses.replace(text, content=case["in"],
+                                   tspans=tuple(dataclasses.replace(t, content=case["in"]) for t in text.tspans))
+        saved = document_to_svg(dataclasses.replace(doc, layers=(dataclasses.replace(layer, children=(said,)),)))
+        assert f">{case['out']}<" in saved, f"{case['name']}:\n{saved}"
+        assert try_svg_to_document(saved) is not None, f"{case['name']}: the saved drawing does not open"
+
+
+def test_an_empty_word_for_the_line_of_a_text_is_no_line():
+    """The panel's word for no line is empty; no SVG holds it, so no case above can."""
+    import dataclasses
+
+    look = 'font-family="sans-serif" font-size="16"'
+    ranges = '<tspan>AB</tspan><tspan text-decoration="underline">CD</tspan>'
+    for text in (f'<text x="10" y="50" {look} xml:space="preserve">{ranges}</text>',
+                 f'<text {look}><textPath path="M10,50 L200,50" xml:space="preserve">{ranges}</textPath></text>'):
+        doc = svg_to_document(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">{text}</svg>')
+        layer = doc.layers[0]
+        bare = dataclasses.replace(layer.children[0], text_decoration="")
+        saved = document_to_svg(dataclasses.replace(doc, layers=(dataclasses.replace(layer, children=(bare,)),)))
+        assert ranges in saved, saved
+        assert saved.count("text-decoration") == 1, saved

@@ -282,10 +282,19 @@ func linkTo(_ target: String) -> String {
 }
 
 func escapeXml(_ s: String) -> String {
-    s.replacingOccurrences(of: "&", with: "&amp;")
-     .replacingOccurrences(of: "<", with: "&lt;")
-     .replacingOccurrences(of: ">", with: "&gt;")
-     .replacingOccurrences(of: "\"", with: "&quot;")
+    var out = String.UnicodeScalarView()
+    for c in s.unicodeScalars {
+        switch c {
+        case "&": out.append(contentsOf: "&amp;".unicodeScalars)
+        case "<": out.append(contentsOf: "&lt;".unicodeScalars)
+        case ">": out.append(contentsOf: "&gt;".unicodeScalars)
+        case "\"": out.append(contentsOf: "&quot;".unicodeScalars)
+        // A character no file can hold is left out: with it the saved
+        // drawing would not open again.
+        default: if isXmlChar(c.value) { out.append(c) }
+        }
+    }
+    return String(out)
 }
 
 private func hasFillOpacity(_ fill: Fill?) -> Bool {
@@ -612,6 +621,30 @@ private func tspanStrokeAttrs(_ stroke: TspanStroke?, _ parentStroke: Stroke?) -
 
 func tspanSvg(_ t: Tspan) -> String { tspanSvg(t, around: escapeXml(t.content), parentStroke: nil) }
 
+/// Whether the line of a whole text is said round its ranges and not by the text
+/// (TSPAN.md): SVG draws a text's line under every letter, also under a range that
+/// says another or none. Mirrors Rust `says_line_in_ranges`.
+private func saysLineInRanges(_ line: String, _ tspans: [Tspan]) -> Bool {
+    line != "none" && !line.isEmpty && tspans.contains { $0.textDecoration != nil }
+}
+
+/// The ranges as `write` writes each. Where the text's `line` is said in them, each
+/// row of them that says none of its own is in one tspan with that line, which so
+/// keeps the text's colour. `takeLineUp` gives it back to the text. Mirrors Rust
+/// `join_ranges`.
+private func joinRanges(_ line: String, _ tspans: [Tspan], _ write: (Tspan) -> String) -> String {
+    let said = saysLineInRanges(line, tspans)
+    var out = "", inside = false
+    for t in tspans {
+        if said, (t.textDecoration == nil) != inside {
+            inside.toggle()
+            out += inside ? "<tspan text-decoration=\"\(line)\">" : "</tspan>"
+        }
+        out += write(t)
+    }
+    return inside ? out + "</tspan>" : out
+}
+
 /// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
 /// run of them to one, drops those at either end, and has no tab.
 private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") || s.contains("\t") }
@@ -794,26 +827,25 @@ struct StdGradientDef {
     let rawColors: [Color]
 }
 
-/// The standard gradients of the import in progress, by `id`, plus the root
-/// SVG viewport `(vw, vh)` in pt for `%` lengths in `userSpaceOnUse` gradients;
-/// bound only for the duration of `svgToDocument`, exactly as `SvgImportUnit` is.
+/// The standard gradients of the import in progress, by `id`; bound only for the
+/// duration of `svgToDocument`, exactly as `SvgImportUnit` is.
 private enum SvgStdGradients {
     @TaskLocal static var defs: [String: StdGradientDef] = [:]
-    @TaskLocal static var viewportPt: (Double, Double) = (300.0 * pxToPt, 150.0 * pxToPt)
 }
 
-private func nodeCurrentColor(_ node: XMLElement, _ inherited: (Color, Double)?) -> (Color, Double)? {
+private func nodeCurrentColor(_ node: XMLElement, _ inherited: C4CssColor?) -> C4CssColor? {
     guard let raw = node.attribute(forName: "color")?.stringValue else { return inherited }
     let t = trimSvgWs(raw)
     let low = t.lowercased()
     if low == "initial" { return nil }
     if low == "inherit" || low == "unset" || low == "revert" || low == "currentcolor" { return inherited }
-    if low == "transparent" { return (.black, 0) }
-    if let c = parseColorOpt(t) {
-        let (r, g, b, a) = c.toRgba()
-        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
-    }
-    return inherited
+    if low == "transparent" { return C4CssColor(space: "srgb", c0: 0.0, c1: 0.0, c2: 0.0, alpha: 0.0) }
+    return parseCssColor4Raw(t, currentColor: inherited ?? c4BlackCss) ?? inherited
+}
+
+private enum StopColorVal {
+    case fixed(Color, Double)
+    case expr(String)
 }
 
 private func nodeStopOpacity(_ node: XMLElement, _ parentSo: Double) -> Double {
@@ -828,32 +860,34 @@ private func nodeStopOpacity(_ node: XMLElement, _ parentSo: Double) -> Double {
     return 1.0
 }
 
-/// The computed `stop-color`; `nil` is the word `currentColor`, which goes down to what
-/// inherits it as the word: the stop's own `color` answers it.
-private func nodeStopColor(_ node: XMLElement, _ parentSc: (Color, Double)?) -> (Color, Double)? {
-    guard let raw = node.attribute(forName: "stop-color")?.stringValue else { return (.black, 1) }
+/// The computed `stop-color`; `.expr` holds an expression using `currentColor`, which goes down
+/// to what inherits it unresolved so the stop's own `color` answers it.
+private func nodeStopColor(_ node: XMLElement, _ parentSc: StopColorVal) -> StopColorVal {
+    guard let raw = node.attribute(forName: "stop-color")?.stringValue else { return .fixed(.black, 1) }
     let t = trimSvgWs(raw)
     if t.utf8.allSatisfy({ $0 < 128 }) {
         let low = t.lowercased()
         if low == "inherit" { return parentSc }
-        if low == "initial" || low == "unset" || low == "revert" { return (.black, 1) }
-        if low == "transparent" { return (.black, 0) }
-        if low == "currentcolor" { return nil }
+        if low == "initial" || low == "unset" || low == "revert" { return .fixed(.black, 1) }
+        if low == "transparent" { return .fixed(.black, 0) }
+    }
+    if colorUsesCurrentColor(t) && isValidSvgColorValue(t) {
+        return .expr(t)
     }
     if let c = parseColorOpt(t) {
         let (r, g, b, a) = c.toRgba()
-        return (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+        return .fixed(Color(r: r, g: g, b: b), min(max(a, 0), 1))
     }
-    return (.black, 1)
+    return .fixed(.black, 1)
 }
 
 func collectStdGradients(
     _ root: XMLElement,
-    inheritedColor: (Color, Double)? = nil,
+    inheritedColor: C4CssColor? = nil,
     into out: inout [String: StdGradientDef]
 ) {
     let blackStop: (Color, Double) = (.black, 1)
-    var stack: [(XMLElement, (Color, Double)?, Double, (Color, Double)?)] = [(root, inheritedColor, 1.0, blackStop)]
+    var stack: [(XMLElement, C4CssColor?, Double, StopColorVal)] = [(root, inheritedColor, 1.0, .fixed(.black, 1))]
     while let (node, parentColor, parentSo, parentSc) = stack.popLast() {
         let hereColor = nodeCurrentColor(node, parentColor)
         let hereSo = nodeStopOpacity(node, parentSo)
@@ -869,7 +903,18 @@ func collectStdGradients(
                 let off = max(min(max(parseSvgNumberOrPct(raw) ?? 0, 0), 1), prevOff)
                 prevOff = off
                 let stopCur = nodeCurrentColor(c, hereColor)
-                let (color, colorAlpha) = nodeStopColor(c, hereSc) ?? stopCur ?? blackStop
+                let (color, colorAlpha): (Color, Double)
+                switch nodeStopColor(c, hereSc) {
+                case .fixed(let col, let a):
+                    (color, colorAlpha) = (col, a)
+                case .expr(let expr):
+                    if let parsed = parseCssColor4WithCurrent(expr, allowTransparent: true, currentColor: stopCur ?? c4BlackCss) {
+                        let (r, g, b, a) = parsed.toRgba()
+                        (color, colorAlpha) = (Color(r: r, g: g, b: b), min(max(a, 0), 1))
+                    } else {
+                        (color, colorAlpha) = blackStop
+                    }
+                }
                 let so = nodeStopOpacity(c, hereSo)
                 let opacity = so * colorAlpha
                 rawColors.append(color)
@@ -1168,24 +1213,13 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
         if let (c, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .solid(c, a) }
         return .empty
     }
-    let (vpW, vpH) = SvgStdGradients.viewportPt
     // The exact word, as in a browser: anything else is a pad.
     let spread = def.attrs["spreadMethod"].flatMap(SpreadMethod.init(rawValue:)) ?? .pad
-    func numObb(_ k: String, _ d: Double) -> Double {
-        guard let raw = def.attrs[k], let v = parseSvgNumberOrPct(raw) else { return d }
-        return v
+    // `settlePlace` made each one a number.
+    func said(_ k: String) -> Double? {
+        def.attrs[k].flatMap(parseSvgNumberStrict).map { def.userSpace ? toPt($0) : $0 }
     }
-    func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
-        guard let raw = def.attrs[k] else {
-            return defaultFrac * refPt
-        }
-        let v = trimSvgWs(raw)
-        if v.hasSuffix("%") {
-            return parseSvgNumberStrict(String(v.dropLast()))
-                .map { ($0 / 100) * refPt } ?? (defaultFrac * refPt)
-        }
-        return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
-    }
+    func at(_ k: String) -> Double { said(k) ?? 0 }
     func degenerateSolid() -> StdGradientPaint {
         if spread == .pad {
             let rawLast = def.rawColors.count == def.stops.count ? def.rawColors.last : nil
@@ -1197,9 +1231,7 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
         return .empty
     }
     if !def.radial {
-        let (gx0, gy0, gx1, gy1): (Double, Double, Double, Double) = def.userSpace
-            ? (lenUsu("x1", 0, vpW), lenUsu("y1", 0, vpH), lenUsu("x2", 1, vpW), lenUsu("y2", 0, vpH))
-            : (numObb("x1", 0), numObb("y1", 0), numObb("x2", 1), numObb("y2", 0))
+        let (gx0, gy0, gx1, gy1) = (at("x1"), at("y1"), at("x2"), at("y2"))
         let vx = gx1 - gx0
         let vy = gy1 - gy0
         if vx * vx + vy * vy <= 0 { return degenerateSolid() }
@@ -1263,16 +1295,8 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
     }
     // The file's circle; `m` below lays it on the page: a gradient's own
     // transform, and the shape's box where the circle is said in parts of it.
-    let c: (Double, Double), f: (Double, Double), r: Double
-    if def.userSpace {
-        c = (lenUsu("cx", 0.5, vpW), lenUsu("cy", 0.5, vpH))
-        r = lenUsu("r", 0.5, hypot(vpW, vpH) / 2.0.squareRoot())
-        f = (def.attrs["fx"] == nil ? c.0 : lenUsu("fx", 0.5, vpW), def.attrs["fy"] == nil ? c.1 : lenUsu("fy", 0.5, vpH))
-    } else {
-        c = (numObb("cx", 0.5), numObb("cy", 0.5))
-        r = numObb("r", 0.5)
-        f = (numObb("fx", c.0), numObb("fy", c.1))
-    }
+    let c = (at("cx"), at("cy")), r = at("r")
+    let f = (said("fx") ?? c.0, said("fy") ?? c.1)
     if r <= 0 { return degenerateSolid() }
     guard let (bx, by, bw, bh) = bbox else {
         if let (col, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .firstStop(col, a) }
@@ -1673,6 +1697,15 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
     } else if !isText, let (paint, _) = standard("fill", out) {
         switch paint {
         case .gradient(let g):
+            // The fade of a fill lives on the Fill, which a gradient without a
+            // fallback colour does not have: it gets the solid under a gradient,
+            // the colour of the first stop (GRADIENT.md, Demotion to solid).
+            // First, for `withFill` takes a gradient away.
+            let opacity = attrF(node, "fill-opacity", 1.0)
+            if out.fill == nil, opacity < 1 {
+                let first = g.stops.first.flatMap { Color.fromHex($0.color) }
+                out = withFill(out, fill: first.map { Fill(color: $0, opacity: opacity) })
+            }
             out = withFillGradient(out, fillGradient: g)
         case .solid(let color, let stopAlpha), .firstStop(let color, let stopAlpha):
             let opacity = attrF(node, "fill-opacity", 1.0) * stopAlpha
@@ -1820,7 +1853,8 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             : ""
         let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
-        let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty)
+        let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
+                      && !saysLineInRanges(v.textDecoration, v.tspans))
             ? " text-decoration=\"\(v.textDecoration)\"" : ""
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
@@ -1838,7 +1872,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         var placed = SvgPlacedLines(v, baseline: svgY)
         func words(_ t: Tspan) -> String { placed?.write(t.content) ?? escapeXml(t.content) }
         let parentTranslucent = hasFillOpacity(v.fill)
-        let body = isFlat ? words(v.tspans[0]) : v.tspans.map { tspanSvg($0, around: words($0), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
+        let body = isFlat ? words(v.tspans[0]) : joinRanges(v.textDecoration, v.tspans) { tspanSvg($0, around: words($0), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }
         // Spaces a reader would fold are kept by saying so.
         let spaceAttr = (!isFlat || placed != nil || folds(v.content) ? " xml:space=\"preserve\"" : "")
             + (placed != nil ? " \(svgLinesMark)=\"placed\"" : "")
@@ -1854,7 +1888,8 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let d = pathData(v.d)
         let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
-        let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty)
+        let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
+                      && !saysLineInRanges(v.textDecoration, v.tspans))
             ? " text-decoration=\"\(v.textDecoration)\"" : ""
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
@@ -1869,17 +1904,20 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let parentTranslucent = hasFillOpacity(v.fill)
         if isFlat {
             tpBody = escapeXml(v.content)
-            tpSpaceAttr = ""
+            tpSpaceAttr = folds(v.content) ? " xml:space=\"preserve\"" : ""
         } else {
-            tpBody = v.tspans.map { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }.joined()
+            tpBody = joinRanges(v.textDecoration, v.tspans) { tspanSvg($0, around: escapeXml($0.content), parentTranslucent: parentTranslucent, parentStroke: v.stroke) }
             tpSpaceAttr = " xml:space=\"preserve\""
         }
+        let offsetPct = fmt(v.startOffset * 100)
+        let offsetAttr = (abs(v.startOffset) > 1e-12 && offsetPct != "0" && offsetPct != "-0")
+            ? " startOffset=\"\(offsetPct)%\"" : ""
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
             " font-family=\"\(escapeXml(familyToCss(v.fontFamily)))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
             "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
             "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))>" +
             "<textPath path=\"\(d)\"" +
-            (v.startOffset > 0 ? " startOffset=\"\(fmt(v.startOffset * 100))%\"" : "") +
+            offsetAttr +
             "\(tpSpaceAttr)>\(tpBody)</textPath></text>"
 
     case .group(let v):
@@ -2511,21 +2549,6 @@ private func rootUserUnitPt(_ root: XMLElement) -> Double {
     return pxPerUnit.isFinite && pxPerUnit > 0 ? pxPerUnit * pxToPt : pxToPt
 }
 
-/// Viewport size `(vw, vh)` in pt for resolving `%` lengths in
-/// `gradientUnits="userSpaceOnUse"` (SVG 1.1 §7.10, §13.2.2). Mirrors Rust's
-/// `root_viewport_pt`.
-private func rootViewportPt(_ root: XMLElement) -> (Double, Double) {
-    if let vbRaw = root.attribute(forName: "viewBox")?.stringValue,
-       let vb = parseViewBox(vbRaw) {
-        return (toPt(vb[2]), toPt(vb[3]))
-    }
-    let w = root.attribute(forName: "width")?.stringValue.flatMap(absoluteLengthPx)
-        .flatMap { $0 > 0 ? $0 : nil } ?? 300.0
-    let h = root.attribute(forName: "height")?.stringValue.flatMap(absoluteLengthPx)
-        .flatMap { $0 > 0 ? $0 : nil } ?? 150.0
-    return (w * pxToPt, h * pxToPt)
-}
-
 private let namedColors: [String: (Int, Int, Int)] = [
     "aliceblue": (240, 248, 255), "antiquewhite": (250, 235, 215), "aqua": (0, 255, 255),
     "aquamarine": (127, 255, 212), "azure": (240, 255, 255), "beige": (245, 245, 220),
@@ -2695,16 +2718,13 @@ private func isCssWideKeyword(_ s: String) -> Bool {
 
 /// Whether `s` is a valid CSS `color` value (not an unknown name).
 func isValidSvgColorValue(_ s: String) -> Bool {
-    let t = trimSvgWs(s)
-    let low = t.lowercased()
-    return low == "transparent" || low == "currentcolor" || parseColorOpt(t) != nil
+    parseCssColor4Raw(s, currentColor: c4BlackCss) != nil
 }
 
 /// Whether `s` is a valid SVG `fill`/`stroke` paint value.
 func isValidSvgPaintValue(_ s: String) -> Bool {
     let t = trimSvgWs(s)
-    let low = t.lowercased()
-    if low == "none" || low == "transparent" || low == "currentcolor" { return true }
+    if t.lowercased() == "none" { return true }
     let tb = Array(t.utf8)
     if tb.count >= 4,
        (tb[0] | 0x20) == UInt8(ascii: "u"),
@@ -2712,11 +2732,10 @@ func isValidSvgPaintValue(_ s: String) -> Bool {
        (tb[2] | 0x20) == UInt8(ascii: "l"),
        tb[3] == UInt8(ascii: "(") {
         guard let sp = splitPaintUrl(t) else { return false }
-        if sp.rest.isEmpty { return true }
-        let rlow = sp.rest.lowercased()
-        return rlow == "none" || rlow == "transparent" || rlow == "currentcolor" || parseColorOpt(sp.rest) != nil
+        if sp.rest.isEmpty || sp.rest.lowercased() == "none" { return true }
+        return isValidSvgColorValue(sp.rest)
     }
-    return parseColorOpt(t) != nil
+    return isValidSvgColorValue(t)
 }
 
 /// Parse an SVG `<tspan>` child node into one or more Tspans. Only
@@ -3460,6 +3479,87 @@ private func isPathCmd(_ c: UInt8) -> Bool {
     }
 }
 
+/// Reverse plain-segment path geometry for SVG 2 `<textPath side="right">`:
+/// reverse every subpath's segments and emit subpaths in reverse order so text
+/// flows from the end to the start (`parsePathD` expands S/T/A via
+/// `plainSegments`).
+func reversePathCommands(_ cmds: [PathCommand]) -> [PathCommand] {
+    struct Subpath {
+        let start: (Double, Double)
+        let end: (Double, Double)
+        let segs: [((Double, Double), PathCommand)]
+        let closed: Bool
+    }
+    var subpaths: [Subpath] = []
+    var curX = 0.0, curY = 0.0
+    var startX = 0.0, startY = 0.0
+    var hasSubpath = false
+    var curSegs: [((Double, Double), PathCommand)] = []
+
+    func flush(_ closed: Bool) {
+        guard hasSubpath else { return }
+        subpaths.append(Subpath(start: (startX, startY), end: (curX, curY), segs: curSegs, closed: closed))
+        curSegs = []
+        hasSubpath = false
+    }
+
+    for cmd in cmds {
+        switch cmd {
+        case .moveTo(let x, let y):
+            flush(false)
+            curX = x; curY = y; startX = x; startY = y
+            hasSubpath = true
+        case .lineTo(let x, let y),
+             .curveTo(_, _, _, _, let x, let y),
+             .quadTo(_, _, let x, let y):
+            if !hasSubpath {
+                startX = curX; startY = curY
+                hasSubpath = true
+            }
+            curSegs.append(((curX, curY), cmd))
+            curX = x; curY = y
+        case .closePath:
+            if hasSubpath {
+                if abs(curX - startX) > 1e-9 || abs(curY - startY) > 1e-9 {
+                    curSegs.append(((curX, curY), .lineTo(startX, startY)))
+                }
+                curX = startX; curY = startY
+                flush(true)
+            }
+        default:
+            break
+        }
+    }
+    flush(false)
+
+    if subpaths.contains(where: { !$0.segs.isEmpty }) {
+        subpaths.removeAll { $0.segs.isEmpty }
+    }
+
+    var out: [PathCommand] = []
+    out.reserveCapacity(cmds.count)
+    for sp in subpaths.reversed() {
+        let (mx, my) = sp.closed ? sp.start : sp.end
+        out.append(.moveTo(mx, my))
+        for ((p0x, p0y), seg) in sp.segs.reversed() {
+            switch seg {
+            case .lineTo:
+                out.append(.lineTo(p0x, p0y))
+            case .curveTo(let x1, let y1, let x2, let y2, _, _):
+                out.append(.curveTo(x1: x2, y1: y2, x2: x1, y2: y1, x: p0x, y: p0y))
+            case .quadTo(let x1, let y1, _, _):
+                out.append(.quadTo(x1: x1, y1: y1, x: p0x, y: p0y))
+            default:
+                break
+            }
+        }
+        if sp.closed {
+            out.append(.closePath)
+        }
+    }
+    return out
+}
+
 func parsePathD(_ d: String) -> [PathCommand] { readPathD(d).segments }
 
 /// The segments before the first fault, and whether there is no fault: the text is
@@ -4017,38 +4117,16 @@ private func maskHasAlphaType(_ node: XMLElement) -> Bool {
 private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Double, Double, Double, Double)? {
     let hasExplicit = ["x", "y", "width", "height"].contains { mNode.attribute(forName: $0) != nil }
     guard hasExplicit else { return nil }
-    let usu = mNode.attribute(forName: "maskUnits")?.stringValue.map(trimSvgWs) == "userSpaceOnUse"
-    let (vpW, vpH) = SvgStdGradients.viewportPt
-
-    func numFrac(_ k: String, _ d: Double) -> Double {
-        guard let raw = mNode.attribute(forName: k)?.stringValue,
-              let v = parseSvgNumberOrPct(raw) else { return d }
-        return v
-    }
-    func lenUsu(_ k: String, _ defaultFrac: Double, _ refPt: Double) -> Double {
-        guard let raw = mNode.attribute(forName: k)?.stringValue else {
-            return defaultFrac * refPt
-        }
-        let v = trimSvgWs(raw)
-        if v.hasSuffix("%") {
-            return parseSvgNumberStrict(String(v.dropLast()))
-                .map { ($0 / 100.0) * refPt } ?? (defaultFrac * refPt)
-        }
-        return absoluteLengthPx(v).map(toPt) ?? (defaultFrac * refPt)
-    }
-
+    let usu = mNode.attribute(forName: "maskUnits")?.stringValue == "userSpaceOnUse"
+    // `settlePlace` made each one a number.
+    func at(_ k: String) -> Double { mNode.attribute(forName: k)?.stringValue.flatMap(parseSvgNumberStrict) ?? 0 }
+    let x = at("x"), y = at("y"), w = at("width"), h = at("height")
     let (rx, ry, rw, rh): (Double, Double, Double, Double)
     if usu {
-        rx = lenUsu("x", -0.1, vpW)
-        ry = lenUsu("y", -0.1, vpH)
-        rw = lenUsu("width", 1.2, vpW)
-        rh = lenUsu("height", 1.2, vpH)
+        (rx, ry, rw, rh) = (toPt(x), toPt(y), toPt(w), toPt(h))
     } else {
         let (bx, by, bw, bh) = gradientBBox(target)
-        rx = bx + numFrac("x", -0.1) * bw
-        ry = by + numFrac("y", -0.1) * bh
-        rw = numFrac("width", 1.2) * bw
-        rh = numFrac("height", 1.2) * bh
+        (rx, ry, rw, rh) = (bx + x * bw, by + y * bh, w * bw, h * bh)
     }
     return (rw >= 0 && rh >= 0) ? (rx, ry, rw, rh) : nil
 }
@@ -4098,7 +4176,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     // External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified in
     // Chrome), `<mask>` itself does not take a `transform` attribute; child
     // elements inside `<mask>` carry their own transforms.
-    let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue.map(trimSvgWs) == "objectBoundingBox"
+    let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue == "objectBoundingBox"
     let combinedTransform: Transform?
     if isObb {
         let (bx, by, bw, bh) = gradientBBox(target)
@@ -4525,19 +4603,16 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
         if let children = elem.children {
             for child in children {
                 guard let tpElem = child as? XMLElement, tpElem.localName == "textPath" else { continue }
-                let dStr = tpElem.attribute(forName: "path")?.stringValue
-                        ?? tpElem.attribute(forName: "d")?.stringValue ?? ""
-                var d = parsePathD(dStr)
-                if let tfStr = tpElem.attribute(forName: textPathTransformAttr)?.stringValue,
-                   !d.isEmpty,
-                   let tf = parseTransformString(tfStr, scaleLengths: true),
-                   tf.a.isFinite && tf.b.isFinite && tf.c.isFinite && tf.d.isFinite && tf.e.isFinite && tf.f.isFinite {
-                    d = mapPathCommands(d, tf)
+                var d = textPathCommands(tpElem)
+                if let side = tpElem.attribute(forName: "side")?.stringValue,
+                   side.utf8.elementsEqual("right".utf8), !d.isEmpty {
+                    d = reversePathCommands(d)
                 }
                 // A share of the path's length. This app writes a percentage; a
                 // file may say how far along, in user units, scaled by the
                 // referenced path's `pathLength` when present.
                 var startOffset = 0.0
+                var totalLen: Double? = nil
                 let offsetStr = trimSvgWs(tpElem.attribute(forName: "startOffset")?.stringValue ?? "0")
                 if offsetStr.hasSuffix("%") {
                     startOffset = (parseSvgNumberStrict(String(offsetStr.dropLast())) ?? 0) / 100.0
@@ -4546,6 +4621,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                     if let rawPl = tpElem.attribute(forName: textPathPathLengthAttr)?.stringValue {
                         if let pl = parseSvgNumberStrict(trimSvgWs(rawPl)), pl.isFinite, pl > 0 {
                             let all = pathLength(d)
+                            totalLen = all
                             if all > 0 {
                                 let off = alongU / pl
                                 if !off.isFinite { return nil }
@@ -4555,6 +4631,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                             }
                         } else if let pl = parseSvgNumberStrict(trimSvgWs(rawPl)), pl.isFinite, pl < 0 {
                             let along = toPt(alongU), all = pathLength(d)
+                            totalLen = all
                             startOffset = all > 0 ? along / all : 0
                         } else {
                             if alongU != 0 { return nil }
@@ -4562,7 +4639,16 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
                         }
                     } else {
                         let along = toPt(alongU), all = pathLength(d)
+                        totalLen = all
                         startOffset = all > 0 ? along / all : 0
+                    }
+                }
+                if let extraRaw = tpElem.attribute(forName: textPathExtraOffsetAttr)?.stringValue,
+                   let extraPx = parseSvgNumberStrict(trimSvgWs(extraRaw)),
+                   extraPx.isFinite, extraPx != 0 {
+                    let all = totalLen ?? pathLength(d)
+                    if all > 0 {
+                        startOffset += toPt(extraPx) / all
                     }
                 }
                 let tpAnchor = textAnchorFromAttr(elem.attribute(forName: "text-anchor")?.stringValue ?? "")
@@ -4724,7 +4810,7 @@ private let flattenInheritedAttrs: [String] = [
     "color",
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
-    "dominant-baseline",
+    "dominant-baseline", "direction",
     "visibility",
 ]
 let flattenNonVisualTags: Set<String> = [
@@ -4766,7 +4852,7 @@ private func flattenParseOpacity(_ raw: String) -> Double? {
     return min(1.0, max(0.0, v))
 }
 
-private struct FlattenOutcome {
+struct FlattenOutcome {
     var flattened: Bool = false
     var droppedClip: Bool = false
     var droppedMask: Bool = false
@@ -4836,7 +4922,7 @@ private func hasDeepGroup(_ root: XMLElement) -> Bool {
 /// deeper than 64 levels (rows 615, 617, 618). Mirrors Rust `flatten_deep_groups`
 /// and Python `_flatten_deep_groups`.
 @discardableResult
-private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
+internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     guard hasDeepGroup(root) else { return FlattenOutcome() }
 
     enum RawChild {
@@ -5347,6 +5433,15 @@ private func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     return outcome
 }
 
+/// Parse an SVG string and return a `Document`, or `nil` if the XML is
+/// ill-formed. Mirrors Rust `try_svg_to_document` and Python `try_svg_to_document`.
+public func trySvgToDocument(_ svg: String) -> Document? {
+    guard let root = svgRootElement(svg) else {
+        return nil
+    }
+    return parseSvgRootElement(root)
+}
+
 public func svgToDocument(_ svg: String) -> Document {
     guard let root = svgRootElement(svg) else {
         print("Warning: Failed to parse SVG XML")
@@ -5355,11 +5450,18 @@ public func svgToDocument(_ svg: String) -> Document {
         // seed a default on actual file open.
         return Document(layers: [Layer(name: "Layer", children: [])], artboards: [])
     }
+    return parseSvgRootElement(root)
+}
+
+private func parseSvgRootElement(_ root: XMLElement) -> Document {
 
     let useCssCtx = applyCssOnly(root, recordUseVars: true)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
     setAsideUndrawn(root)
-    flattenDeepGroups(root)
+    let deferFlatten = useCssCtx?.hasCtxRules ?? false
+    if !deferFlatten {
+        flattenDeepGroups(root)
+    }
     let unit = rootUserUnitPt(root)
     SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
@@ -5378,10 +5480,8 @@ public func svgToDocument(_ svg: String) -> Document {
     return SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
-                SvgStdGradients.$viewportPt.withValue(rootViewportPt(root)) {
-                    SvgMaskDefs.$state.withValue(maskDefs) {
-                        svgRootToDocument(root)
-                    }
+                SvgMaskDefs.$state.withValue(maskDefs) {
+                    svgRootToDocument(root)
                 }
             }
         }
@@ -5743,9 +5843,10 @@ private final class CssNode {
     var typeCount: Int = 1
     let hasNonEmptyText: Bool
     let lang: String?
+    let isShadow: Bool
 
     init(tag: String, ns: String, id: String?, classes: Set<CssWord>, attrs: [CssAttrKey: String],
-         parent: Int?, childIndex: Int, hasNonEmptyText: Bool, lang: String?) {
+         parent: Int?, childIndex: Int, hasNonEmptyText: Bool, lang: String?, isShadow: Bool = false) {
         self.tag = tag
         self.ns = ns
         self.id = id
@@ -5755,6 +5856,7 @@ private final class CssNode {
         self.childIndex = childIndex
         self.hasNonEmptyText = hasNonEmptyText
         self.lang = lang
+        self.isShadow = isShadow
     }
 }
 
@@ -5887,12 +5989,12 @@ private func cssStepMatchesDom(
     }
     for ps in step.pseudos {
         switch ps {
-        case .root: if node.parent != nil { return false }
+        case .root: if node.parent != nil || node.isShadow { return false }
         case .scope, .whereScope:
             if let sr = scopeRoot {
                 if nid != sr { return false }
             } else {
-                if node.parent != nil { return false }
+                if node.parent != nil || node.isShadow { return false }
             }
         case .neverMatch: return false
         case .empty: if !node.children.isEmpty || node.hasNonEmptyText { return false }
@@ -8580,7 +8682,7 @@ private func cssScopeRootMatchesStart(
     if let startArms = scope.startArms {
         return startArms.contains(where: { cssSelectsDom($0, dom, rootNid, nil, cache, outerScopeRoot) })
     }
-    return scope.implicitNid == rootNid
+    return !dom[rootNid].isShadow && scope.implicitNid == rootNid
 }
 
 private func cssScopeNotLimited(
@@ -9843,6 +9945,7 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         if low == "normal" { return "normal" }
         return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
     case "text-anchor": return (low == "start" || low == "middle" || low == "end") ? low : nil
+    case "direction": return (cssSame(low, "ltr") || cssSame(low, "rtl")) ? low : nil
     case "text-decoration": return parseCssTextDecoration(s, isCss: isCss)
     case "text-decoration-line": return parseCssTextDecorationLine(s)
     case "font-variant":
@@ -10022,6 +10125,78 @@ private final class CssCustomEnv {
 let cssUseDataAttr = "_css_use_id"
 let cssUseEnvAttr = "_css_use_env"
 let cssUseVarsAttr = "_css_use_vars"
+let cssUseOrigAttr = "_css_use_orig"
+
+private func cssRuleIsContextDependent(_ rule: CssRule) -> Bool {
+    if !rule.scopeChain.scopes.isEmpty || rule.steps.count > 1 { return true }
+    guard let first = rule.steps.first else { return false }
+    var stack: [CssStep] = [first]
+    // A nested rule holds the selector around it once for each `&`, so what is shared is read once.
+    var seen: Set<ObjectIdentifier> = []
+    while let st = stack.popLast() {
+        for ps in st.pseudos {
+            switch ps {
+            case .firstChild, .lastChild, .onlyChild,
+                 .firstOfType, .lastOfType, .onlyOfType,
+                 .nthOfType, .nthLastOfType,
+                 .nthChild, .nthLastChild,
+                 .has, .lang:
+                return true
+            case .not(let box), .isAny(let box):
+                if !seen.insert(ObjectIdentifier(box)).inserted { continue }
+                for arm in box.arms {
+                    if arm.count > 1 { return true }
+                    if let s0 = arm.first { stack.append(s0) }
+                }
+            case .root, .scope, .whereScope, .empty, .neverMatch:
+                break
+            }
+        }
+    }
+    return false
+}
+
+private func cssRuleHasLang(_ rule: CssRule) -> Bool {
+    var stack: [CssStep] = rule.steps
+    for sc in rule.scopeChain.scopes {
+        if let arms = sc.startArms {
+            for arm in arms { stack.append(contentsOf: arm) }
+        }
+        if let arms = sc.endArms {
+            for arm in arms { stack.append(contentsOf: arm) }
+        }
+    }
+    var seen: Set<ObjectIdentifier> = []  // what is shared is read once, as above
+    while let st = stack.popLast() {
+        for ps in st.pseudos {
+            switch ps {
+            case .lang:
+                return true
+            case .not(let box), .isAny(let box):
+                if !seen.insert(ObjectIdentifier(box)).inserted { continue }
+                for arm in box.arms { stack.append(contentsOf: arm) }
+            case .has(_, let arms):
+                for (_, arm) in arms { stack.append(contentsOf: arm) }
+            case .nthChild(_, _, _, let arms?), .nthLastChild(_, _, _, let arms?):
+                for arm in arms { stack.append(contentsOf: arm) }
+            default:
+                break
+            }
+        }
+    }
+    return false
+}
+
+fileprivate struct CssOrigSnapshot {
+    let tag: String
+    let ns: String
+    let id: String?
+    let classes: Set<CssWord>
+    let cssAttrs: [CssAttrKey: String]
+    let ownLang: String?
+    let hasNonEmptyText: Bool
+    let attrs: [(String, String)]
+}
 
 fileprivate struct CssUseNodeData {
     let customNames: [CssWord]
@@ -10035,6 +10210,7 @@ fileprivate struct CssUseEnv {
     let custom: CssCustomEnv?
     let font: Double
     let geom: [String: String]
+    let lang: String?
 }
 
 final class CssUseContext {
@@ -10047,10 +10223,17 @@ final class CssUseContext {
     fileprivate let rootVh: Double
     fileprivate let records: [CssUseNodeData]
     fileprivate let useEnvs: [CssUseEnv]
+    internal let hasCtxRules: Bool
+    fileprivate let anyDocRevertLayer: Bool
+    fileprivate let rules: [CssRule]
+    fileprivate let layerRanks: [Int]
+    fileprivate let origSnapshots: [CssOrigSnapshot]
 
     fileprivate init(propDefs: [CssWord: CssPropertyDef], propInitials: [CssWord: String],
                      nonInheriting: Set<CssWord>, maxLayerRank: Int, rootFont: Double, rootVw: Double, rootVh: Double,
-                     records: [CssUseNodeData], useEnvs: [CssUseEnv]) {
+                     records: [CssUseNodeData], useEnvs: [CssUseEnv],
+                     hasCtxRules: Bool, anyDocRevertLayer: Bool,
+                     rules: [CssRule], layerRanks: [Int], origSnapshots: [CssOrigSnapshot]) {
         self.propDefs = propDefs
         self.propInitials = propInitials
         self.nonInheriting = nonInheriting
@@ -10060,6 +10243,11 @@ final class CssUseContext {
         self.rootVh = rootVh
         self.records = records
         self.useEnvs = useEnvs
+        self.hasCtxRules = hasCtxRules
+        self.anyDocRevertLayer = anyDocRevertLayer
+        self.rules = rules
+        self.layerRanks = layerRanks
+        self.origSnapshots = origSnapshots
     }
 }
 
@@ -10430,84 +10618,71 @@ private func cssWritePropAttr(_ node: XMLElement, _ tag: String, outermost: Bool
     }
 }
 
-private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int], _ propDefs: [CssWord: CssPropertyDef],
-                      recordUseVars: Bool = false) -> CssUseContext? {
-    enum Step {
-        case enter(XMLElement)
-        case exit
-    }
-    var propInitials: [CssWord: String] = [:]
-    var nonInheriting: Set<CssWord> = []
-    for (pk, pd) in propDefs {
-        if let iv = pd.initialValue { propInitials[pk] = iv }
-        if !pd.inherits { nonInheriting.insert(pk) }
-    }
+private struct PreCssDecl {
+    let prop: String
+    let norm: String
+    let tier: Int
+    let lKey: Int
+    let idx: Int
+    let needsParentGeom: Bool
+    let isCustom: Bool
+    let isVar: Bool
+}
 
-    var hasUse = false
-    if recordUseVars {
-        var scan: [XMLElement] = [root]
-        while let sn = scan.popLast() {
-            if cssSame(sn.localName ?? sn.name ?? "", "use") {
-                hasUse = true
-                break
-            }
-            if let kids = sn.children {
-                for c in kids {
-                    if let el = c as? XMLElement { scan.append(el) }
-                }
-            }
-        }
-    }
+private struct PreCssRule {
+    let steps: [CssStep]
+    let weight: Int
+    let decls: [PreCssDecl]
+    let order: Int
+    let scopeChain: CssScopeChainBox
+    let isCtx: Bool
+}
 
-    var useRecords: [CssUseNodeData] = []
-    var useEnvs: [CssUseEnv] = []
-    var useEnvNodes: [XMLElement] = []
+private func prenormalizeRuleDecl(_ prop: String, _ value: String) -> (String, String, Bool, Bool, Bool)? {
+    if prop.utf8.starts(with: "--".utf8) {
+        return (prop, value, false, true, false)
+    }
+    let dest = cssSame(prop, "text-decoration-line") ? "text-decoration" : prop
+    if cssHasVar(value) {
+        guard cssValidateVarSyntax(value) else { return nil }
+        return (dest, value, false, false, true)
+    }
+    let trimmed = trimSvgWs(value)
+    if cssAsciiLower(trimmed) == "revert-layer" {
+        return (dest, "revert-layer", false, false, false)
+    }
+    if geometryProperties.contains(prop) {
+        if cssAsciiLower(trimmed) == "inherit" {
+            return (prop, value, true, false, false)
+        }
+        guard let norm = resolveCssGeometryValue(prop, value, [:]) else { return nil }
+        return (prop, norm, false, false, false)
+    }
+    guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
+    return (dest, n, false, false, false)
+}
 
-    struct PreCssDecl {
-        let prop: String
-        let norm: String
-        let tier: Int
-        let lKey: Int
-        let idx: Int
-        let needsParentGeom: Bool
-        let isCustom: Bool
-        let isVar: Bool
-    }
-    struct PreCssRule {
-        let steps: [CssStep]
-        let weight: Int
-        let decls: [PreCssDecl]
-        let order: Int
-        let scopeChain: CssScopeChainBox
-    }
-    func prenormalizeRuleDecl(_ prop: String, _ value: String) -> (String, String, Bool, Bool, Bool)? {
-        if prop.utf8.starts(with: "--".utf8) {
-            return (prop, value, false, true, false)
-        }
-        let dest = prop == "text-decoration-line" ? "text-decoration" : prop
-        if cssHasVar(value) {
-            guard cssValidateVarSyntax(value) else { return nil }
-            return (dest, value, false, false, true)
-        }
-        let trimmed = trimSvgWs(value)
-        if cssAsciiLower(trimmed) == "revert-layer" {
-            return (dest, "revert-layer", false, false, false)
-        }
-        if geometryProperties.contains(prop) {
-            if cssAsciiLower(trimmed) == "inherit" {
-                return (prop, value, true, false, false)
-            }
-            guard let norm = resolveCssGeometryValue(prop, value, [:]) else { return nil }
-            return (prop, norm, false, false, false)
-        }
-        guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return nil }
-        return (dest, n, false, false, false)
-    }
+private struct PreRulesBundle {
+    let rulesByTag: [CssWord: [PreCssRule]]
+    let universalRules: [PreCssRule]
+    let hasActiveRules: Bool
+    let anyDocRevertLayer: Bool
+    let hasCtxAny: Bool
+    let ctxDispOrders: Set<Int>
+    let hasLangCtx: Bool
+}
 
-    let maxLayerRank = layerRanks.first ?? 0
+private func buildPreRules(
+    _ rules: [CssRule],
+    _ layerRanks: [Int],
+    _ maxLayerRank: Int
+) -> PreRulesBundle {
     var anyDocRevertLayer = false
     var rulesByTag: [CssWord: [PreCssRule]] = [:]
     var universalRules: [PreCssRule] = []
+    var hasCtxAny = false
+    var ctxDispOrders: Set<Int> = []
+    var hasLangCtx = false
     var hasActiveRules = false
     for rule in rules {
         let lRank = layerRanks[rule.layerId]
@@ -10528,14 +10703,544 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
         }
         if preDecls.isEmpty { continue }
         hasActiveRules = true
-        let entry = PreCssRule(steps: rule.steps, weight: rule.weight, decls: preDecls, order: rule.order, scopeChain: rule.scopeChain)
+        let isCtx = cssRuleIsContextDependent(rule)
+        if isCtx {
+            hasCtxAny = true
+            if preDecls.contains(where: { cssSame($0.prop, "display") }) {
+                ctxDispOrders.insert(rule.order)
+            }
+            if !hasLangCtx && cssRuleHasLang(rule) {
+                hasLangCtx = true
+            }
+        }
+        let entry = PreCssRule(steps: rule.steps, weight: rule.weight, decls: preDecls, order: rule.order, scopeChain: rule.scopeChain, isCtx: isCtx)
         if let lastTag = rule.steps.last?.tag {
-            rulesByTag[CssWord(text: lastTag), default: []].append(entry)
+            let cw = CssWord(text: lastTag)
+            rulesByTag[cw, default: []].append(entry)
         } else {
             universalRules.append(entry)
         }
     }
-    let dom = hasActiveRules ? buildCssDom(root) : []
+    return PreRulesBundle(
+        rulesByTag: rulesByTag,
+        universalRules: universalRules,
+        hasActiveRules: hasActiveRules,
+        anyDocRevertLayer: anyDocRevertLayer,
+        hasCtxAny: hasCtxAny,
+        ctxDispOrders: ctxDispOrders,
+        hasLangCtx: hasLangCtx
+    )
+}
+
+private func applyCssNode(
+    _ node: XMLElement,
+    rulesByTag: [CssWord: [PreCssRule]],
+    universalRules: [PreCssRule],
+    hasActiveRules: Bool,
+    maxLayerRank: Int,
+    anyDocRevertLayer: Bool,
+    propDefs: [CssWord: CssPropertyDef],
+    propInitials: [CssWord: String],
+    nonInheriting: Set<CssWord>,
+    dom: [CssNode],
+    nid: Int,
+    cssCache: CssMatchCache,
+    outermost: Bool,
+    parentGeom: [String: String],
+    parentFont: Double,
+    parentCustom: CssCustomEnv?,
+    rootFont: inout Double,
+    rootVw: inout Double,
+    rootVh: inout Double,
+    hasUse: Bool,
+    useRecords: inout [CssUseNodeData],
+    useEnvs: inout [CssUseEnv],
+    useEnvNodes: inout [XMLElement],
+    matchTagOverride: String? = nil,
+    geomTagOverride: String? = nil,
+    ctxMatchesOut: UnsafeMutablePointer<[(Int, Int)]>? = nil
+) -> ([String: String], Double, CssCustomEnv?) {
+    node.removeAttribute(forName: cssUseDataAttr)
+    node.removeAttribute(forName: cssUseEnvAttr)
+    node.removeAttribute(forName: cssUseVarsAttr)
+    let tag = matchTagOverride ?? (node.localName ?? node.name ?? "")
+    let geomTag = geomTagOverride ?? (node.localName ?? node.name ?? "")
+    let rawStyle = node.said("style")
+    let elemRl = anyDocRevertLayer || (rawStyle.map { cssAsciiLower($0).contains("revert-layer") || $0.utf8.contains(UInt8(ascii: "\\")) } ?? false)
+    var winners: [String: (CssKey, String)] = [:]
+    var customRaw: [CssWord: (CssKey, String)] = [:]
+    var pendingVars: [String: (CssKey, String)] = [:]
+    var candidates: [String: [CssCand]] = [:]
+    var customCands: [CssWord: [CssCand]] = [:]
+
+    func bestKey(_ dest: String) -> CssKey? {
+        switch (winners[dest]?.0, pendingVars[dest]?.0) {
+        case (let a?, let b?): return cssKeyGreater(a, b) ? a : b
+        case (let a?, nil): return a
+        case (nil, let b?): return b
+        case (nil, nil): return nil
+        }
+    }
+
+    func recordStd(_ dest: String, _ key: CssKey, _ val: String, _ isVar: Bool) {
+        if elemRl {
+            candidates[dest, default: []].append((key, val, isVar))
+            return
+        }
+        if let best = bestKey(dest), !cssKeyGreater(key, best) { return }
+        if isVar {
+            winners.removeValue(forKey: dest)
+            pendingVars[dest] = (key, val)
+        } else {
+            pendingVars.removeValue(forKey: dest)
+            winners[dest] = (key, val)
+        }
+    }
+
+    func recordCustom(_ prop: String, _ key: CssKey, _ val: String) {
+        let cw = CssWord(text: prop)
+        if elemRl {
+            customCands[cw, default: []].append((key, val, cssHasVar(val)))
+            return
+        }
+        if let (k, _) = customRaw[cw], !cssKeyGreater(key, k) { return }
+        customRaw[cw] = (key, val)
+    }
+
+    func offer(_ prop: String, _ key: CssKey, _ value: String) {
+        guard let (dest, norm, needsPg, isCustom, isVar) = prenormalizeRuleDecl(prop, value) else { return }
+        if isCustom {
+            recordCustom(dest, key, norm)
+            return
+        }
+        let normUse: String
+        if needsPg {
+            guard let resolved = resolveCssGeometryValue(dest, norm, parentGeom) else { return }
+            normUse = resolved
+        } else {
+            normUse = norm
+        }
+        recordStd(dest, key, normUse, isVar)
+    }
+
+    if hasActiveRules {
+        let tagBucket = rulesByTag[CssWord(text: tag)] ?? []
+        for bucket in [tagBucket, universalRules] {
+            for rule in bucket {
+                let negProx: Int
+                if !rule.scopeChain.scopes.isEmpty {
+                    guard let prox = cssMatchScopedRule(rule.steps, rule.scopeChain, dom, nid, cssCache) else { continue }
+                    negProx = max(0, 1_000_000_000 - prox)
+                } else {
+                    if !cssSelectsDom(rule.steps, dom, nid, nil, cssCache, nil) { continue }
+                    negProx = 0
+                }
+                if rule.isCtx, let out = ctxMatchesOut {
+                    out.pointee.append((rule.order, negProx))
+                }
+                for d in rule.decls {
+                    let key: CssKey = (d.tier, d.lKey, rule.weight, negProx, rule.order, d.idx)
+                    if d.isCustom {
+                        recordCustom(d.prop, key, d.norm)
+                    } else {
+                        let valUse: String
+                        if d.needsParentGeom {
+                            guard let r = resolveCssGeometryValue(d.prop, d.norm, parentGeom) else { continue }
+                            valUse = r
+                        } else {
+                            valUse = d.norm
+                        }
+                        recordStd(d.prop, key, valUse, d.isVar)
+                    }
+                }
+            }
+        }
+    }
+    if let style = rawStyle {
+        let closedStyle = cssCloseOpenEof(stripCssComments(style))
+        for (i, d) in parseCssDeclarations(closedStyle).enumerated() {
+            offer(d.prop, (d.important ? 4 : 2, 0, 0, 0, 0, i), d.value)
+        }
+    }
+
+    var savedRlCustom: [CssWord: [CssCand]] = [:]
+    var savedRlStd: [(String, String?, [CssCand])] = []
+    var savedPending: [(String, String)] = hasUse && !pendingVars.isEmpty
+        ? pendingVars.map { ($0.key, $0.value.1) } : []
+
+    var customNames: [CssWord] = []
+    var customVals: [String] = []
+    var ownResolved: [CssWord: CssCustomVal]? = nil
+    if elemRl && !customCands.isEmpty {
+        ownResolved = cssEvalRolling(customCands, maxLayerRank, parentCustom, propDefs, propInitials, nonInheriting)
+        if hasUse { savedRlCustom = customCands }
+    } else if !customRaw.isEmpty {
+        customNames.reserveCapacity(customRaw.count)
+        customVals.reserveCapacity(customRaw.count)
+        for (k, (_, v)) in customRaw {
+            customNames.append(k)
+            customVals.append(v)
+        }
+        ownResolved = cssEvalCustomProps(customNames, customVals, parentCustom, propDefs, propInitials, nonInheriting)
+    }
+
+    func lookupMyCustom(_ k: CssWord) -> String? {
+        if let own = ownResolved, let v = own[k] { return v.stringValue }
+        return cssEnvInheritedOrInitial(parentCustom, k, nonInheriting, propInitials)
+    }
+
+    func resolveStdCands(_ prop: String, _ cands: [CssCand]) {
+        if hasUse && cands.contains(where: { $0.2 }) {
+            savedRlStd.append((prop, node.said(prop), cands))
+        }
+        if let won = cssPickDeclared(prop, cands, maxLayerRank, parentGeom, lookup: lookupMyCustom) {
+            winners[prop] = won
+        }
+    }
+
+    if elemRl, let fsCands = candidates.removeValue(forKey: "font-size") {
+        resolveStdCands("font-size", fsCands)
+    }
+    if let (fsKey, fsRawV) = pendingVars.removeValue(forKey: "font-size") {
+        var budget = cssVarMaxBytes
+        let sub = cssSubstituteVars(fsRawV, lookup: lookupMyCustom, depth: 0, budget: &budget)
+        let finalVal = sub.flatMap { cssValidateStdProp("font-size", $0, parentGeom)?.1 } ?? cssIacvtValue("font-size")
+        winners["font-size"] = (fsKey, finalVal)
+    }
+    if winners["font-size"] == nil, let rawFs = node.said("font-size") {
+        let rawFsClean = stripCssComments(rawFs)
+        if cssHasVar(rawFsClean) {
+            let attrFs = cssCloseOpenEof(rawFsClean)
+            if cssValidateVarSyntax(attrFs) {
+                if hasUse { savedPending.append(("font-size", attrFs)) }
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(attrFs, lookup: lookupMyCustom, depth: 0, budget: &budget)
+                let finalVal = sub.flatMap { cssValidateStdProp("font-size", $0, parentGeom)?.1 } ?? cssIacvtValue("font-size")
+                node.say("font-size", finalVal)
+            }
+        }
+    }
+
+    let fsRaw = winners["font-size"]?.1 ?? node.said("font-size")
+    let myFont: Double
+    if let raw = fsRaw {
+        let low = trimSvgWs(raw).lowercased()
+        if low == "inherit" || low == "unset" || low == "revert" {
+            myFont = parentFont
+        } else {
+            myFont = fontSizeVp(raw, parentFont, rootFont, rootVw, rootVh) ?? parentFont
+        }
+    } else {
+        myFont = parentFont
+    }
+    if outermost {
+        rootFont = myFont
+    }
+
+    if !propDefs.isEmpty, var own = ownResolved {
+        for (cname, cvalOpt) in own {
+            if let cval = cvalOpt.stringValue, let pdef = propDefs[cname],
+               let abs = cssAbsolutizeRegisteredLength(cval, pdef.syntax, myFont: myFont, rootFont: rootFont, rootVw: rootVw, rootVh: rootVh) {
+                own[cname] = .value(abs)
+            }
+        }
+        ownResolved = own
+    }
+
+    if elemRl && !candidates.isEmpty {
+        for (dest, cands) in candidates {
+            resolveStdCands(dest, cands)
+        }
+    }
+    if !pendingVars.isEmpty {
+        for (dest, (key, rawV)) in pendingVars {
+            var budget = cssVarMaxBytes
+            let sub = cssSubstituteVars(rawV, lookup: lookupMyCustom, depth: 0, budget: &budget)
+            let finalVal = sub.flatMap { cssValidateStdProp(dest, $0, parentGeom)?.1 } ?? cssIacvtValue(dest)
+            winners[dest] = (key, finalVal)
+        }
+    }
+
+    if let attrs = node.attributes, !attrs.isEmpty {
+        var attrUpdates: [(String, String)] = []
+        for attr in attrs {
+            guard let attrK = attr.name,
+                  !cssSame(attrK, "d"),
+                  winners[attrK] == nil,
+                  (presentationProperties.contains(attrK) || geometryProperties.contains(attrK)),
+                  let rawAttrV = attr.stringValue else { continue }
+            let rawClean = stripCssComments(rawAttrV)
+            guard cssHasVar(rawClean) else { continue }
+            let attrV = cssCloseOpenEof(rawClean)
+            guard cssValidateVarSyntax(attrV) else { continue }
+            if hasUse { savedPending.append((attrK, attrV)) }
+            var budget = cssVarMaxBytes
+            let sub = cssSubstituteVars(attrV, lookup: lookupMyCustom, depth: 0, budget: &budget)
+            let finalVal = sub.flatMap { cssValidateStdProp(attrK, $0, parentGeom)?.1 } ?? cssIacvtValue(attrK)
+            attrUpdates.append((attrK, finalVal))
+        }
+        for (k, v) in attrUpdates {
+            node.say(k, v)
+        }
+    }
+
+    let hasKids = node.children?.contains(where: { $0 is XMLElement }) ?? false
+    let isUseNode = hasUse && cssSame(tag, "use")
+    let myCustom: CssCustomEnv? = (!hasKids && !isUseNode)
+        ? parentCustom
+        : cssPushCustomEnv(parentCustom, ownResolved, nonInheriting)
+
+    func handedDown(_ prop: String, _ value: String) -> String {
+        let low = value.lowercased()
+        guard !cssSame(prop, "d"), low != "auto", low.contains("em") || low.contains("ex") || low.contains("ch") else { return value }
+        let nonNeg = ["width", "height", "r", "rx", "ry"].contains(prop)
+        return lengthVp(value, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: nonNeg).map(fmtFull) ?? value
+    }
+    var myGeom: [String: String] = [:]
+    for gprop in geometryProperties {
+        let applies = cssGeometryApplies(geomTag, gprop, outermost: outermost) || (cssSame(geomTag, "svg") && (gprop == "x" || gprop == "y"))
+        if applies, let v = node.said(gprop) {
+            myGeom[gprop] = handedDown(gprop, v)
+        }
+    }
+    for (prop, (_, value)) in winners {
+        if geometryProperties.contains(prop) {
+            myGeom[prop] = handedDown(prop, value)
+        }
+        cssWritePropAttr(node, geomTag, outermost: outermost, prop, value)
+    }
+    if outermost {
+        (rootVw, rootVh) = rootViewportSize(node, rootFont)
+    }
+    for p in ["display", "visibility", "mix-blend-mode"] {
+        if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
+    }
+    if hasUse && (!customNames.isEmpty || !savedPending.isEmpty || !savedRlCustom.isEmpty || !savedRlStd.isEmpty) {
+        let rid = useRecords.count
+        let hasVars = !savedPending.isEmpty || !savedRlStd.isEmpty
+        let hasDisp = savedPending.contains { cssSame($0.0, "display") }
+            || savedRlStd.contains { cssSame($0.0, "display") }
+        useRecords.append(CssUseNodeData(
+            customNames: customNames, customVals: customVals, pendingVars: savedPending,
+            rlCustom: savedRlCustom, rlStd: savedRlStd
+        ))
+        node.say(cssUseDataAttr, String(rid))
+        if hasVars {
+            node.say(cssUseVarsAttr, hasDisp ? "d" : "1")
+        }
+    }
+    if isUseNode {
+        let eid = useEnvs.count
+        let lang = (nid < dom.count) ? dom[nid].lang : nil
+        useEnvs.append(CssUseEnv(custom: myCustom, font: myFont, geom: myGeom, lang: lang))
+        node.say(cssUseEnvAttr, String(eid))
+        useEnvNodes.append(node)
+    }
+    return (myGeom, myFont, myCustom)
+}
+
+private func useNodeHrefId(_ node: XMLElement) -> String? {
+    guard let raw = node.said("href") ?? node.said("xlink:href") else { return nil }
+    return linkFragmentId(raw)
+}
+
+private func cssOptSame(_ a: String?, _ b: String?) -> Bool {
+    switch (a, b) {
+    case (nil, nil): return true
+    case (let x?, let y?): return cssSame(x, y)
+    default: return false
+    }
+}
+
+private struct CssOrderProx: Hashable {
+    let order: Int
+    let negProx: Int
+}
+
+private func markDifferingUseTargets(
+    dom: [CssNode],
+    domXmlNodes: [XMLElement],
+    targetNids: [CssWord: Int],
+    useTargetLangs: [CssWord: [String?]],
+    useNidTarget: [Int: CssWord],
+    rulesByTag: [CssWord: [PreCssRule]],
+    universalRules: [PreCssRule],
+    ctxDispOrders: Set<Int>,
+    lightCtxMatches: [[(Int, Int)]],
+    hasLangCtx: Bool
+) {
+    var budget = max(2 * dom.count, 64)
+    let ctxHasDisplay = !ctxDispOrders.isEmpty
+    let sortedTargets = targetNids.sorted { $0.value < $1.value }
+
+    func markOpen(_ tNode: XMLElement, _ hasDisp: Bool) {
+        if hasDisp {
+            tNode.say(cssUseVarsAttr, "d")
+        } else if tNode.said(cssUseVarsAttr) == nil {
+            tNode.say(cssUseVarsAttr, "1")
+        }
+    }
+
+    var langMarked: Set<Int> = []
+    if hasLangCtx {
+        let xmlLangKey = CssAttrKey(ns: "http://www.w3.org/XML/1998/namespace", name: "lang")
+        let plainLangKey = CssAttrKey(ns: "", name: "lang")
+        var langQueue: [Int] = []
+        for (tid, tNid) in sortedTargets {
+            let parentLang = dom[tNid].parent.flatMap { dom[$0].lang }
+            if let langs = useTargetLangs[tid], langs.contains(where: { !cssOptSame($0, parentLang) }) {
+                markOpen(domXmlNodes[tNid], ctxHasDisplay)
+                langMarked.insert(tNid)
+                langQueue.append(tNid)
+            }
+        }
+        var langVisited: Set<Int> = []
+        while let rootTNid = langQueue.popLast() {
+            var descSt: [Int] = [rootTNid]
+            while let curNid = descSt.popLast() {
+                if !langVisited.insert(curNid).inserted { continue }
+                let curAttrs = dom[curNid].attrs
+                if curAttrs[xmlLangKey] != nil || curAttrs[plainLangKey] != nil { continue }
+                if let innerTid = useNidTarget[curNid],
+                   let innerNid = targetNids[innerTid],
+                   langMarked.insert(innerNid).inserted {
+                    markOpen(domXmlNodes[innerNid], ctxHasDisplay)
+                    langQueue.append(innerNid)
+                }
+                for chNid in dom[curNid].children.reversed() {
+                    descSt.append(chNid)
+                }
+            }
+        }
+    }
+
+    for (_, tNid) in sortedTargets {
+        if langMarked.contains(tNid) { continue }
+        let tNode = domXmlNodes[tNid]
+        var subOrig: [Int] = []
+        var miniDom: [CssNode] = []
+        var st: [(Int, Int?)] = [(tNid, nil)]
+        var overBudget = false
+        while let (origNid, miniParent) = st.popLast() {
+            budget -= 1
+            if budget < 0 {
+                overBudget = true
+                break
+            }
+            let src = dom[origNid]
+            let sNid = miniDom.count
+            subOrig.append(origNid)
+            if let mp = miniParent {
+                miniDom[mp].children.append(sNid)
+                let copy = CssNode(
+                    tag: src.tag, ns: src.ns, id: src.id, classes: src.classes, attrs: src.attrs,
+                    parent: mp, childIndex: src.childIndex, hasNonEmptyText: src.hasNonEmptyText,
+                    lang: src.lang, isShadow: true
+                )
+                copy.typeIndex = src.typeIndex
+                copy.typeCount = src.typeCount
+                miniDom.append(copy)
+            } else {
+                miniDom.append(CssNode(
+                    tag: src.tag, ns: src.ns, id: src.id, classes: src.classes, attrs: src.attrs,
+                    parent: nil, childIndex: 0, hasNonEmptyText: src.hasNonEmptyText,
+                    lang: src.lang, isShadow: true
+                ))
+            }
+            for chNid in src.children.reversed() {
+                st.append((chNid, sNid))
+            }
+        }
+        if overBudget {
+            if ctxHasDisplay {
+                tNode.say(cssUseVarsAttr, "d")
+            } else if tNode.said(cssUseVarsAttr) == nil {
+                tNode.say(cssUseVarsAttr, "1")
+            }
+            continue
+        }
+        let miniCache = CssMatchCache()
+        for (sNid, origNid) in subOrig.enumerated() {
+            let tagBucket = rulesByTag[CssWord(text: miniDom[sNid].tag)] ?? []
+            var shadowM: [(Int, Int)] = []
+            for bucket in [tagBucket, universalRules] {
+                for rule in bucket {
+                    if !rule.isCtx { continue }
+                    if !rule.scopeChain.scopes.isEmpty {
+                        guard let prox = cssMatchScopedRule(rule.steps, rule.scopeChain, miniDom, sNid, miniCache) else { continue }
+                        shadowM.append((rule.order, max(0, 1_000_000_000 - prox)))
+                    } else if cssSelectsDom(rule.steps, miniDom, sNid, nil, miniCache) {
+                        shadowM.append((rule.order, 0))
+                    }
+                }
+            }
+            let lightM = lightCtxMatches[origNid]
+            let same = shadowM.count == lightM.count
+                && zip(shadowM, lightM).allSatisfy { $0.0 == $1.0 && $0.1 == $1.1 }
+            if !same {
+                if sNid == 0 && !ctxDispOrders.isEmpty {
+                    let sSet = Set(shadowM.map { CssOrderProx(order: $0.0, negProx: $0.1) })
+                    let lSet = Set(lightM.map { CssOrderProx(order: $0.0, negProx: $0.1) })
+                    if sSet.symmetricDifference(lSet).contains(where: { ctxDispOrders.contains($0.order) }) {
+                        tNode.say(cssUseVarsAttr, "d")
+                        break
+                    }
+                }
+                if tNode.said(cssUseVarsAttr) == nil {
+                    tNode.say(cssUseVarsAttr, "1")
+                }
+                break
+            }
+        }
+    }
+}
+
+private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int], _ propDefs: [CssWord: CssPropertyDef],
+                      recordUseVars: Bool = false) -> CssUseContext? {
+    enum Step {
+        case enter(XMLElement)
+        case exit
+    }
+    var propInitials: [CssWord: String] = [:]
+    var nonInheriting: Set<CssWord> = []
+    for (pk, pd) in propDefs {
+        if let iv = pd.initialValue { propInitials[pk] = iv }
+        if !pd.inherits { nonInheriting.insert(pk) }
+    }
+
+    var hasUse = false
+    var usedIds: Set<CssWord> = []
+    if recordUseVars {
+        var scan: [XMLElement] = [root]
+        while let sn = scan.popLast() {
+            if cssSame(sn.localName ?? sn.name ?? "", "use") {
+                hasUse = true
+                if let tid = useNodeHrefId(sn) {
+                    usedIds.insert(CssWord(text: tid))
+                }
+            }
+            if let kids = sn.children {
+                for c in kids {
+                    if let el = c as? XMLElement { scan.append(el) }
+                }
+            }
+        }
+    }
+
+    var useRecords: [CssUseNodeData] = []
+    var useEnvs: [CssUseEnv] = []
+    var useEnvNodes: [XMLElement] = []
+    var origSnapshots: [CssOrigSnapshot] = []
+    var lightCtxMatches: [[(Int, Int)]] = []
+    var domXmlNodes: [XMLElement] = []
+    var targetNids: [CssWord: Int] = [:]
+    var useTargetLangs: [CssWord: [String?]] = [:]
+    var useNidTarget: [Int: CssWord] = [:]
+
+    let maxLayerRank = layerRanks.first ?? 0
+    let pre = buildPreRules(rules, layerRanks, maxLayerRank)
+    let hasCtxRules = !usedIds.isEmpty && pre.hasCtxAny
+    let dom = pre.hasActiveRules ? buildCssDom(root) : []
     let cssCache = CssMatchCache()
     var domCursor = 0
     var (rootVw, rootVh) = rootViewportSize(root, 16.0)
@@ -10544,6 +11249,8 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
     var fontStack: [Double] = []
     var customStack: [CssCustomEnv?] = []
     var work: [Step] = [.enter(root)]
+    let xmlLangKey = CssAttrKey(ns: "http://www.w3.org/XML/1998/namespace", name: "lang")
+    let plainLangKey = CssAttrKey(ns: "", name: "lang")
     while let step = work.popLast() {
         switch step {
         case .exit:
@@ -10551,293 +11258,115 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
             _ = fontStack.popLast()
             _ = customStack.popLast()
         case .enter(let node):
-            node.removeAttribute(forName: cssUseDataAttr)
-            node.removeAttribute(forName: cssUseEnvAttr)
-            node.removeAttribute(forName: cssUseVarsAttr)
-            let tag = node.localName ?? node.name ?? ""
+            node.removeAttribute(forName: cssUseOrigAttr)
             let nid = domCursor
             if !dom.isEmpty { domCursor += 1 }
             let outermost = (node === root)
+            let origOid: Int?
+            if hasCtxRules {
+                domXmlNodes.append(node)
+            }
+            if hasCtxRules && !outermost {
+                let d = dom[nid]
+                let ownLang = d.attrs[xmlLangKey] ?? d.attrs[plainLangKey]
+                var snapAttrs: [(String, String)] = []
+                for a in node.attributes ?? [] {
+                    if let n = a.name, let v = a.stringValue {
+                        snapAttrs.append((n, v))
+                    }
+                }
+                let oid = origSnapshots.count
+                origSnapshots.append(CssOrigSnapshot(
+                    tag: d.tag,
+                    ns: d.ns,
+                    id: d.id,
+                    classes: d.classes,
+                    cssAttrs: d.attrs,
+                    ownLang: ownLang,
+                    hasNonEmptyText: d.hasNonEmptyText,
+                    attrs: snapAttrs
+                ))
+                if let elId = d.id {
+                    let cw = CssWord(text: elId)
+                    if usedIds.contains(cw) && targetNids[cw] == nil {
+                        targetNids[cw] = nid
+                    }
+                }
+                origOid = oid
+            } else {
+                origOid = nil
+            }
+            if hasCtxRules && pre.hasLangCtx && cssSame(node.localName ?? node.name ?? "", "use"),
+               let tid = useNodeHrefId(node) {
+                let ul = (nid < dom.count) ? dom[nid].lang : nil
+                let cw = CssWord(text: tid)
+                useTargetLangs[cw, default: []].append(ul)
+                useNidTarget[nid] = cw
+            }
             let parentGeom = geomStack.last ?? [:]
             let parentFont = fontStack.last ?? 16.0
             let parentCustom: CssCustomEnv? = customStack.last ?? nil
-            let rawStyle = node.said("style")
-            let elemRl = anyDocRevertLayer || (rawStyle.map { cssAsciiLower($0).contains("revert-layer") || $0.utf8.contains(UInt8(ascii: "\\")) } ?? false)
-            var winners: [String: (CssKey, String)] = [:]
-            var customRaw: [CssWord: (CssKey, String)] = [:]
-            var pendingVars: [String: (CssKey, String)] = [:]
-            var candidates: [String: [CssCand]] = [:]
-            var customCands: [CssWord: [CssCand]] = [:]
-
-            func bestKey(_ dest: String) -> CssKey? {
-                switch (winners[dest]?.0, pendingVars[dest]?.0) {
-                case (let a?, let b?): return cssKeyGreater(a, b) ? a : b
-                case (let a?, nil): return a
-                case (nil, let b?): return b
-                case (nil, nil): return nil
+            var ctxM: [(Int, Int)] = []
+            let (myGeom, myFont, myCustom): ([String: String], Double, CssCustomEnv?)
+            if hasCtxRules {
+                (myGeom, myFont, myCustom) = withUnsafeMutablePointer(to: &ctxM) { ptr in
+                    applyCssNode(
+                        node,
+                        rulesByTag: pre.rulesByTag,
+                        universalRules: pre.universalRules,
+                        hasActiveRules: pre.hasActiveRules,
+                        maxLayerRank: maxLayerRank,
+                        anyDocRevertLayer: pre.anyDocRevertLayer,
+                        propDefs: propDefs,
+                        propInitials: propInitials,
+                        nonInheriting: nonInheriting,
+                        dom: dom,
+                        nid: nid,
+                        cssCache: cssCache,
+                        outermost: outermost,
+                        parentGeom: parentGeom,
+                        parentFont: parentFont,
+                        parentCustom: parentCustom,
+                        rootFont: &rootFont,
+                        rootVw: &rootVw,
+                        rootVh: &rootVh,
+                        hasUse: hasUse,
+                        useRecords: &useRecords,
+                        useEnvs: &useEnvs,
+                        useEnvNodes: &useEnvNodes,
+                        ctxMatchesOut: ptr
+                    )
                 }
-            }
-
-            func recordStd(_ dest: String, _ key: CssKey, _ val: String, _ isVar: Bool) {
-                if elemRl {
-                    candidates[dest, default: []].append((key, val, isVar))
-                    return
-                }
-                if let best = bestKey(dest), !cssKeyGreater(key, best) { return }
-                if isVar {
-                    winners.removeValue(forKey: dest)
-                    pendingVars[dest] = (key, val)
-                } else {
-                    pendingVars.removeValue(forKey: dest)
-                    winners[dest] = (key, val)
-                }
-            }
-
-            func recordCustom(_ prop: String, _ key: CssKey, _ val: String) {
-                let cw = CssWord(text: prop)
-                if elemRl {
-                    customCands[cw, default: []].append((key, val, cssHasVar(val)))
-                    return
-                }
-                if let (k, _) = customRaw[cw], !cssKeyGreater(key, k) { return }
-                customRaw[cw] = (key, val)
-            }
-
-            func offer(_ prop: String, _ key: CssKey, _ value: String) {
-                guard let (dest, norm, needsPg, isCustom, isVar) = prenormalizeRuleDecl(prop, value) else { return }
-                if isCustom {
-                    recordCustom(dest, key, norm)
-                    return
-                }
-                let normUse: String
-                if needsPg {
-                    guard let resolved = resolveCssGeometryValue(dest, norm, parentGeom) else { return }
-                    normUse = resolved
-                } else {
-                    normUse = norm
-                }
-                recordStd(dest, key, normUse, isVar)
-            }
-
-            if hasActiveRules {
-                let tagBucket = rulesByTag[CssWord(text: tag)] ?? []
-                for bucket in [tagBucket, universalRules] {
-                    for rule in bucket {
-                        let negProx: Int
-                        if !rule.scopeChain.scopes.isEmpty {
-                            guard let prox = cssMatchScopedRule(rule.steps, rule.scopeChain, dom, nid, cssCache) else { continue }
-                            negProx = max(0, 1_000_000_000 - prox)
-                        } else {
-                            if !cssSelectsDom(rule.steps, dom, nid, nil, cssCache, nil) { continue }
-                            negProx = 0
-                        }
-                        for d in rule.decls {
-                            let key: CssKey = (d.tier, d.lKey, rule.weight, negProx, rule.order, d.idx)
-                            if d.isCustom {
-                                recordCustom(d.prop, key, d.norm)
-                            } else {
-                                let valUse: String
-                                if d.needsParentGeom {
-                                    guard let r = resolveCssGeometryValue(d.prop, d.norm, parentGeom) else { continue }
-                                    valUse = r
-                                } else {
-                                    valUse = d.norm
-                                }
-                                recordStd(d.prop, key, valUse, d.isVar)
-                            }
-                        }
-                    }
-                }
-            }
-            if let style = rawStyle {
-                let closedStyle = cssCloseOpenEof(stripCssComments(style))
-                for (i, d) in parseCssDeclarations(closedStyle).enumerated() {
-                    offer(d.prop, (d.important ? 4 : 2, 0, 0, 0, 0, i), d.value)
-                }
-            }
-
-            var savedRlCustom: [CssWord: [CssCand]] = [:]
-            var savedRlStd: [(String, String?, [CssCand])] = []
-            var savedPending: [(String, String)] = hasUse && !pendingVars.isEmpty
-                ? pendingVars.map { ($0.key, $0.value.1) } : []
-
-            // Compute this element's custom properties iteratively via demand-driven Tarjan SCC.
-            var customNames: [CssWord] = []
-            var customVals: [String] = []
-            var ownResolved: [CssWord: CssCustomVal]? = nil
-            if elemRl && !customCands.isEmpty {
-                ownResolved = cssEvalRolling(customCands, maxLayerRank, parentCustom, propDefs, propInitials, nonInheriting)
-                if hasUse { savedRlCustom = customCands }
-            } else if !customRaw.isEmpty {
-                customNames.reserveCapacity(customRaw.count)
-                customVals.reserveCapacity(customRaw.count)
-                for (k, (_, v)) in customRaw {
-                    customNames.append(k)
-                    customVals.append(v)
-                }
-                ownResolved = cssEvalCustomProps(customNames, customVals, parentCustom, propDefs, propInitials, nonInheriting)
-            }
-
-            func lookupMyCustom(_ k: CssWord) -> String? {
-                if let own = ownResolved, let v = own[k] { return v.stringValue }
-                return cssEnvInheritedOrInitial(parentCustom, k, nonInheriting, propInitials)
-            }
-
-            func resolveStdCands(_ prop: String, _ cands: [CssCand]) {
-                if hasUse && cands.contains(where: { $0.2 }) {
-                    savedRlStd.append((prop, node.said(prop), cands))
-                }
-                if let won = cssPickDeclared(prop, cands, maxLayerRank, parentGeom, lookup: lookupMyCustom) {
-                    winners[prop] = won
-                }
-            }
-
-            // Resolve `font-size` first so registered `<length>` custom properties compute
-            // font-relative lengths against the declarer's font-size.
-            if elemRl, let fsCands = candidates.removeValue(forKey: "font-size") {
-                resolveStdCands("font-size", fsCands)
-            }
-            if let (fsKey, fsRawV) = pendingVars.removeValue(forKey: "font-size") {
-                var budget = cssVarMaxBytes
-                let sub = cssSubstituteVars(fsRawV, lookup: lookupMyCustom, depth: 0, budget: &budget)
-                let finalVal = sub.flatMap { cssValidateStdProp("font-size", $0, parentGeom)?.1 } ?? cssIacvtValue("font-size")
-                winners["font-size"] = (fsKey, finalVal)
-            }
-            if winners["font-size"] == nil, let rawFs = node.said("font-size") {
-                let rawFsClean = stripCssComments(rawFs)
-                if cssHasVar(rawFsClean) {
-                    let attrFs = cssCloseOpenEof(rawFsClean)
-                    if cssValidateVarSyntax(attrFs) {
-                        if hasUse { savedPending.append(("font-size", attrFs)) }
-                        var budget = cssVarMaxBytes
-                        let sub = cssSubstituteVars(attrFs, lookup: lookupMyCustom, depth: 0, budget: &budget)
-                        let finalVal = sub.flatMap { cssValidateStdProp("font-size", $0, parentGeom)?.1 } ?? cssIacvtValue("font-size")
-                        node.say("font-size", finalVal)
-                    }
-                }
-            }
-
-            // Compute this element's font-size so font-relative geometry lengths and registered
-            // `<length>` custom properties resolve against the declarer's font-size (Chrome 159).
-            let fsRaw = winners["font-size"]?.1 ?? node.said("font-size")
-            let myFont: Double
-            if let raw = fsRaw {
-                let low = trimSvgWs(raw).lowercased()
-                if low == "inherit" || low == "unset" || low == "revert" {
-                    myFont = parentFont
-                } else {
-                    myFont = fontSizeVp(raw, parentFont, rootFont, rootVw, rootVh) ?? parentFont
-                }
+                lightCtxMatches.append(ctxM)
             } else {
-                myFont = parentFont
+                (myGeom, myFont, myCustom) = applyCssNode(
+                    node,
+                    rulesByTag: pre.rulesByTag,
+                    universalRules: pre.universalRules,
+                    hasActiveRules: pre.hasActiveRules,
+                    maxLayerRank: maxLayerRank,
+                    anyDocRevertLayer: pre.anyDocRevertLayer,
+                    propDefs: propDefs,
+                    propInitials: propInitials,
+                    nonInheriting: nonInheriting,
+                    dom: dom,
+                    nid: nid,
+                    cssCache: cssCache,
+                    outermost: outermost,
+                    parentGeom: parentGeom,
+                    parentFont: parentFont,
+                    parentCustom: parentCustom,
+                    rootFont: &rootFont,
+                    rootVw: &rootVw,
+                    rootVh: &rootVh,
+                    hasUse: hasUse,
+                    useRecords: &useRecords,
+                    useEnvs: &useEnvs,
+                    useEnvNodes: &useEnvNodes
+                )
             }
-            if outermost {
-                rootFont = myFont
-            }
-
-            // Absolutize font-relative `<length>` values on registered `@property` declarations
-            // made on this element so children inherit the declarer's computed px length.
-            if !propDefs.isEmpty, var own = ownResolved {
-                for (cname, cvalOpt) in own {
-                    if let cval = cvalOpt.stringValue, let pdef = propDefs[cname],
-                       let abs = cssAbsolutizeRegisteredLength(cval, pdef.syntax, myFont: myFont, rootFont: rootFont, rootVw: rootVw, rootVh: rootVh) {
-                        own[cname] = .value(abs)
-                    }
-                }
-                ownResolved = own
-            }
-
-            if elemRl && !candidates.isEmpty {
-                for (dest, cands) in candidates {
-                    resolveStdCands(dest, cands)
-                }
-            }
-            if !pendingVars.isEmpty {
-                for (dest, (key, rawV)) in pendingVars {
-                    var budget = cssVarMaxBytes
-                    let sub = cssSubstituteVars(rawV, lookup: lookupMyCustom, depth: 0, budget: &budget)
-                    let finalVal = sub.flatMap { cssValidateStdProp(dest, $0, parentGeom)?.1 } ?? cssIacvtValue(dest)
-                    winners[dest] = (key, finalVal)
-                }
-            }
-
-            if let attrs = node.attributes, !attrs.isEmpty {
-                var attrUpdates: [(String, String)] = []
-                for attr in attrs {
-                    guard let attrK = attr.name,
-                          attrK != "d",
-                          winners[attrK] == nil,
-                          (presentationProperties.contains(attrK) || geometryProperties.contains(attrK)),
-                          let rawAttrV = attr.stringValue else { continue }
-                    let rawClean = stripCssComments(rawAttrV)
-                    guard cssHasVar(rawClean) else { continue }
-                    let attrV = cssCloseOpenEof(rawClean)
-                    guard cssValidateVarSyntax(attrV) else { continue }
-                    if hasUse { savedPending.append((attrK, attrV)) }
-                    var budget = cssVarMaxBytes
-                    let sub = cssSubstituteVars(attrV, lookup: lookupMyCustom, depth: 0, budget: &budget)
-                    let finalVal = sub.flatMap { cssValidateStdProp(attrK, $0, parentGeom)?.1 } ?? cssIacvtValue(attrK)
-                    attrUpdates.append((attrK, finalVal))
-                }
-                for (k, v) in attrUpdates {
-                    node.say(k, v)
-                }
-            }
-
-            let hasKids = node.children?.contains(where: { $0 is XMLElement }) ?? false
-            let isUseNode = hasUse && cssSame(tag, "use")
-            let myCustom: CssCustomEnv? = (!hasKids && !isUseNode)
-                ? parentCustom
-                : cssPushCustomEnv(parentCustom, ownResolved, nonInheriting)
-
-            // A length that goes by the letters goes by those of the element that says it.
-            func handedDown(_ prop: String, _ value: String) -> String {
-                let low = value.lowercased()
-                guard prop != "d", low != "auto", low.contains("em") || low.contains("ex") || low.contains("ch") else { return value }
-                let nonNeg = ["width", "height", "r", "rx", "ry"].contains(prop)
-                return lengthVp(value, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: nonNeg).map(fmtFull) ?? value
-            }
-            // What an attribute says is handed down as what CSS says is. A drawing inside
-            // the drawing hands down its place too, which CSS cannot move.
-            var myGeom: [String: String] = [:]
-            for gprop in geometryProperties {
-                let applies = cssGeometryApplies(tag, gprop, outermost: outermost) || (tag == "svg" && (gprop == "x" || gprop == "y"))
-                if applies, let v = node.said(gprop) {
-                    myGeom[gprop] = handedDown(gprop, v)
-                }
-            }
-            for (prop, (_, value)) in winners {
-                if geometryProperties.contains(prop) {
-                    myGeom[prop] = handedDown(prop, value)
-                }
-                cssWritePropAttr(node, tag, outermost: outermost, prop, value)
-            }
-            if outermost {
-                (rootVw, rootVh) = rootViewportSize(node, rootFont)
-            }
-            // A word of CSS is the same word in capitals.
-            for p in ["display", "visibility", "mix-blend-mode"] {
-                if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
-            }
-            if hasUse && (!customNames.isEmpty || !savedPending.isEmpty || !savedRlCustom.isEmpty || !savedRlStd.isEmpty) {
-                let rid = useRecords.count
-                let hasVars = !savedPending.isEmpty || !savedRlStd.isEmpty
-                let hasDisp = savedPending.contains { cssSame($0.0, "display") }
-                    || savedRlStd.contains { cssSame($0.0, "display") }
-                useRecords.append(CssUseNodeData(
-                    customNames: customNames, customVals: customVals, pendingVars: savedPending,
-                    rlCustom: savedRlCustom, rlStd: savedRlStd
-                ))
-                node.say(cssUseDataAttr, String(rid))
-                if hasVars {
-                    node.say(cssUseVarsAttr, hasDisp ? "d" : "1")
-                }
-            }
-            if isUseNode {
-                let eid = useEnvs.count
-                useEnvs.append(CssUseEnv(custom: myCustom, font: myFont, geom: myGeom))
-                node.say(cssUseEnvAttr, String(eid))
-                useEnvNodes.append(node)
+            if let oid = origOid {
+                node.say(cssUseOrigAttr, String(oid))
             }
             geomStack.append(myGeom)
             fontStack.append(myFont)
@@ -10851,7 +11380,22 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
         }
     }
 
-    if hasUse && !useRecords.isEmpty {
+    if hasCtxRules && !targetNids.isEmpty {
+        markDifferingUseTargets(
+            dom: dom,
+            domXmlNodes: domXmlNodes,
+            targetNids: targetNids,
+            useTargetLangs: useTargetLangs,
+            useNidTarget: useNidTarget,
+            rulesByTag: pre.rulesByTag,
+            universalRules: pre.universalRules,
+            ctxDispOrders: pre.ctxDispOrders,
+            lightCtxMatches: lightCtxMatches,
+            hasLangCtx: pre.hasLangCtx
+        )
+    }
+
+    if hasUse && (!useRecords.isEmpty || hasCtxRules) {
         return CssUseContext(
             propDefs: propDefs,
             propInitials: propInitials,
@@ -10861,7 +11405,12 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
             rootVw: rootVw,
             rootVh: rootVh,
             records: useRecords,
-            useEnvs: useEnvs
+            useEnvs: useEnvs,
+            hasCtxRules: hasCtxRules,
+            anyDocRevertLayer: pre.anyDocRevertLayer,
+            rules: hasCtxRules ? rules : [],
+            layerRanks: hasCtxRules ? layerRanks : [],
+            origSnapshots: origSnapshots
         )
     }
     for un in useEnvNodes {
@@ -10870,10 +11419,264 @@ private func applyCss(_ root: XMLElement, _ rules: [CssRule], _ layerRanks: [Int
     return nil
 }
 
+private func buildShadowCssDom(
+    _ shadowRoot: XMLElement,
+    _ origSnapshots: [CssOrigSnapshot],
+    _ initLang: String?
+) -> [CssNode] {
+    var dom: [CssNode] = []
+    var stack: [(XMLElement, Int?, String?)] = [(shadowRoot, nil, initLang)]
+    while let (node, parentId, inhLang) = stack.popLast() {
+        let snap: CssOrigSnapshot? = node.said(cssUseOrigAttr).flatMap(Int.init).flatMap {
+            ($0 >= 0 && $0 < origSnapshots.count) ? origSnapshots[$0] : nil
+        }
+        let local: String
+        let ns: String
+        let id: String?
+        let classes: Set<CssWord>
+        let attrs: [CssAttrKey: String]
+        let ownLang: String?
+        let hasText: Bool
+        if let sp = snap {
+            local = sp.tag
+            ns = sp.ns
+            id = sp.id
+            classes = sp.classes
+            attrs = sp.cssAttrs
+            ownLang = sp.ownLang
+            hasText = sp.hasNonEmptyText
+        } else {
+            local = node.localName ?? node.name ?? ""
+            ns = node.uri ?? ""
+            id = nil
+            classes = []
+            attrs = [:]
+            ownLang = nil
+            hasText = false
+        }
+        let lang = ownLang ?? inhLang
+        let isNestedUse = node.said(openedMark) != nil
+        var elemKids: [XMLElement] = []
+        if !isNestedUse {
+            for ch in node.children ?? [] {
+                if let e = ch as? XMLElement {
+                    elemKids.append(e)
+                }
+            }
+        }
+        let nid = dom.count
+        let childIndex: Int
+        if let pid = parentId {
+            childIndex = dom[pid].children.count
+            dom[pid].children.append(nid)
+        } else {
+            childIndex = 0
+        }
+        dom.append(CssNode(
+            tag: local, ns: ns, id: id, classes: classes, attrs: attrs,
+            parent: parentId, childIndex: childIndex, hasNonEmptyText: hasText, lang: lang, isShadow: true
+        ))
+        for ch in elemKids.reversed() {
+            stack.append((ch, nid, lang))
+        }
+    }
+    for entry in dom where !entry.children.isEmpty {
+        var counts: [CssAttrKey: Int] = [:]
+        for cid in entry.children {
+            let key = CssAttrKey(ns: dom[cid].ns, name: dom[cid].tag)
+            let idxT = counts[key] ?? 0
+            dom[cid].typeIndex = idxT
+            counts[key] = idxT + 1
+        }
+        for cid in entry.children {
+            let key = CssAttrKey(ns: dom[cid].ns, name: dom[cid].tag)
+            dom[cid].typeCount = counts[key] ?? 1
+        }
+    }
+    return dom
+}
+
+private func reapplyShadowRoot(
+    _ initialRoot: XMLElement,
+    useCustom: CssCustomEnv?,
+    useFont: Double,
+    useGeom: [String: String],
+    useLang: String?,
+    rulesByTag: [CssWord: [PreCssRule]],
+    universalRules: [PreCssRule],
+    hasActiveRules: Bool,
+    ctx: CssUseContext
+) {
+    enum SStep {
+        case enter(XMLElement)
+        case exit
+    }
+    var pendingShadows: [(XMLElement, CssCustomEnv?, Double, [String: String], String?)] = [
+        (initialRoot, useCustom, useFont, useGeom, useLang)
+    ]
+    var dummyRecords: [CssUseNodeData] = []
+    var dummyEnvs: [CssUseEnv] = []
+    var dummyEnvNodes: [XMLElement] = []
+    var rootFont = ctx.rootFont
+    var rootVw = ctx.rootVw
+    var rootVh = ctx.rootVh
+
+    while let (shadowRoot, sCustom, sFont, sGeom, sLang) = pendingShadows.popLast() {
+        let sdom = buildShadowCssDom(shadowRoot, ctx.origSnapshots, sLang)
+        let scache = CssMatchCache()
+        var domCursor = 0
+        var geomStack: [[String: String]] = [sGeom]
+        var fontStack: [Double] = [sFont]
+        var customStack: [CssCustomEnv?] = [sCustom]
+        var work: [SStep] = [.enter(shadowRoot)]
+
+        while let step = work.popLast() {
+            switch step {
+            case .exit:
+                _ = geomStack.popLast()
+                _ = fontStack.popLast()
+                _ = customStack.popLast()
+            case .enter(let node):
+                let nid = domCursor
+                domCursor += 1
+                let isOpenedUse = node.said(openedMark) != nil
+                let oid = node.said(cssUseOrigAttr).flatMap(Int.init)
+                node.removeAttribute(forName: cssUseOrigAttr)
+                node.removeAttribute(forName: cssUseEnvAttr)
+                node.removeAttribute(forName: cssUseDataAttr)
+                node.removeAttribute(forName: cssUseVarsAttr)
+                let origTag: String
+                if let i = oid, i >= 0, i < ctx.origSnapshots.count {
+                    let sp = ctx.origSnapshots[i]
+                    let softVp = node.said(svgSoftVpClipAttr)
+                    let tpTf = node.said(textPathTransformAttr)
+                    let tpPl = node.said(textPathPathLengthAttr)
+                    let tpPath = cssSame(sp.tag, "textPath") ? node.said("path") : nil
+                    let curTag = node.localName ?? node.name ?? ""
+                    let boxedWh: (String?, String?)? =
+                        ((cssSame(sp.tag, "symbol") || cssSame(sp.tag, "svg")) && cssSame(curTag, "svg"))
+                        ? (node.said("width"), node.said("height")) : nil
+                    for a in node.attributes ?? [] {
+                        if let n = a.name { node.removeAttribute(forName: n) }
+                    }
+                    for (k, v) in sp.attrs {
+                        if !cssSame(k, "id") && !cssSame(k, cssUseEnvAttr) && !cssSame(k, cssUseDataAttr)
+                            && !cssSame(k, cssUseVarsAttr) && !cssSame(k, cssUseOrigAttr) {
+                            node.say(k, v)
+                        }
+                    }
+                    if isOpenedUse {
+                        node.say(openedMark, "")
+                        for p in ["href", "xlink:href", "width", "height"] {
+                            node.removeAttribute(forName: p)
+                        }
+                    }
+                    if let v = softVp { node.say(svgSoftVpClipAttr, v) }
+                    if let v = tpTf { node.say(textPathTransformAttr, v) }
+                    if let v = tpPl { node.say(textPathPathLengthAttr, v) }
+                    if let v = tpPath { node.say("path", v) }
+                    if let (bw, bh) = boxedWh {
+                        if let w = bw { node.say("width", w) }
+                        if let h = bh { node.say("height", h) }
+                    }
+                    origTag = sp.tag
+                } else {
+                    origTag = node.localName ?? node.name ?? ""
+                }
+                let geomTag = isOpenedUse ? "use" : (node.localName ?? node.name ?? "")
+                let parentGeom = geomStack.last!
+                let parentFont = fontStack.last!
+                let parentCustom = customStack.last!
+                let (myGeom, myFont, myCustom) = applyCssNode(
+                    node,
+                    rulesByTag: rulesByTag,
+                    universalRules: universalRules,
+                    hasActiveRules: hasActiveRules,
+                    maxLayerRank: ctx.maxLayerRank,
+                    anyDocRevertLayer: ctx.anyDocRevertLayer,
+                    propDefs: ctx.propDefs,
+                    propInitials: ctx.propInitials,
+                    nonInheriting: ctx.nonInheriting,
+                    dom: sdom,
+                    nid: nid,
+                    cssCache: scache,
+                    outermost: false,
+                    parentGeom: parentGeom,
+                    parentFont: parentFont,
+                    parentCustom: parentCustom,
+                    rootFont: &rootFont,
+                    rootVw: &rootVw,
+                    rootVh: &rootVh,
+                    hasUse: false,
+                    useRecords: &dummyRecords,
+                    useEnvs: &dummyEnvs,
+                    useEnvNodes: &dummyEnvNodes,
+                    matchTagOverride: origTag,
+                    geomTagOverride: geomTag
+                )
+                geomStack.append(myGeom)
+                fontStack.append(myFont)
+                customStack.append(myCustom)
+                work.append(.exit)
+                if isOpenedUse {
+                    let nextLang = (nid < sdom.count) ? sdom[nid].lang : nil
+                    if let kids = node.children {
+                        for ch in kids.reversed() {
+                            if let e = ch as? XMLElement {
+                                pendingShadows.append((e, myCustom, myFont, myGeom, nextLang))
+                            }
+                        }
+                    }
+                } else if let kids = node.children {
+                    for ch in kids.reversed() {
+                        if let e = ch as? XMLElement { work.append(.enter(e)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Re-resolve custom properties and `var(...)` inside opened `<use>` shadow
 /// subtrees using each `<use>` element's own inherited custom property
-/// environment (Row 777), and strip all temporary `_css_use_*` attributes.
+/// environment (Row 777), and re-match context-dependent stylesheet selectors
+/// inside each `<use>` shadow tree as a standalone tree (Row 790).
 func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
+    if ctx.hasCtxRules {
+        let pre = buildPreRules(ctx.rules, ctx.layerRanks, ctx.maxLayerRank)
+        var scan: [XMLElement] = [root]
+        while let node = scan.popLast() {
+            let envId = node.said(cssUseEnvAttr).flatMap(Int.init)
+            node.removeAttribute(forName: cssUseEnvAttr)
+            node.removeAttribute(forName: cssUseDataAttr)
+            node.removeAttribute(forName: cssUseVarsAttr)
+            node.removeAttribute(forName: cssUseOrigAttr)
+            if node.said(openedMark) != nil, let eid = envId, eid >= 0, eid < ctx.useEnvs.count {
+                let ue = ctx.useEnvs[eid]
+                for ch in node.children ?? [] {
+                    if let e = ch as? XMLElement {
+                        reapplyShadowRoot(
+                            e,
+                            useCustom: ue.custom,
+                            useFont: ue.font,
+                            useGeom: ue.geom,
+                            useLang: ue.lang,
+                            rulesByTag: pre.rulesByTag,
+                            universalRules: pre.universalRules,
+                            hasActiveRules: pre.hasActiveRules,
+                            ctx: ctx
+                        )
+                    }
+                }
+            } else if let kids = node.children {
+                for ch in kids.reversed() {
+                    if let e = ch as? XMLElement { scan.append(e) }
+                }
+            }
+        }
+        return
+    }
+
     enum Step {
         case enter(XMLElement)
         case exit(Bool)
@@ -10897,6 +11700,7 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
             node.removeAttribute(forName: cssUseEnvAttr)
             node.removeAttribute(forName: cssUseDataAttr)
             node.removeAttribute(forName: cssUseVarsAttr)
+            node.removeAttribute(forName: cssUseOrigAttr)
 
             let pushed: Bool
             if customStack.isEmpty {
@@ -11475,7 +12279,32 @@ private func rootSheet(_ root: XMLElement) -> Artboard? {
 /// codec stays a faithful read: the shared cross-language corpus pins that
 /// reading a file invents no page. Mirrors Rust `open_svg_document`.
 func documentForOpen(_ svgText: String) -> Document {
-    var doc = svgToDocument(svgText)
+    withPagesForOpen(svgToDocument(svgText), svgText)
+}
+
+/// `documentForOpen` for a caller that must REFUSE a file it cannot read: `nil`
+/// for text that is not well-formed XML. Mirrors Rust `try_open_svg_document`.
+func tryDocumentForOpen(_ svgText: String) -> Document? {
+    trySvgToDocument(svgText).map { withPagesForOpen($0, svgText) }
+}
+
+/// What File > Open does with a file's text.
+enum OpenedSvg {
+    case document(Document)
+    /// The parameters of `workspace/dialogs/open_refused_notice.yaml`.
+    case refused([String: Any])
+}
+
+/// The document, with its pages, or, for text that is not well-formed XML, what
+/// the person is told. A refused file opens NO canvas: an empty one under the
+/// file's own name looks like the drawing, and File > Save would put an empty
+/// drawing in its place. Mirrors Rust `open_svg_or_refuse`.
+func openSvgOrRefuse(_ svgText: String, filename: String) -> OpenedSvg {
+    tryDocumentForOpen(svgText).map(OpenedSvg.document) ?? .refused(["filename": filename])
+}
+
+private func withPagesForOpen(_ read: Document, _ svgText: String) -> Document {
+    var doc = read
     if doc.artboards.isEmpty,
        let root = svgRootElement(svgText),
        let sheet = SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root), operation: { rootSheet(root) }) {

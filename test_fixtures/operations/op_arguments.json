@@ -137,6 +137,7 @@
         "number"
       ]
     },
+    "group_selection": {},
     "hide_selection": {},
     "insert_after": {
       "element": [
@@ -528,6 +529,7 @@
     },
     "toggle_mask_disabled": {},
     "toggle_mask_linked": {},
+    "ungroup_all": {},
     "unlock_all": {},
     "unpack_group_at": {
       "path": [
@@ -612,6 +614,7 @@
       "fill_on_top": "witnessed",
       "opacity": "witnessed"
     },
+    "group_selection": {},
     "hide_selection": {},
     "insert_after": {
       "element": "witnessed",
@@ -797,6 +800,7 @@
     },
     "toggle_mask_disabled": {},
     "toggle_mask_linked": {},
+    "ungroup_all": {},
     "unlock_all": {},
     "unpack_group_at": {
       "path": "witnessed"
@@ -816,14 +820,12 @@
   ],
   "verbs_with_no_corpus_instance": [
     "apply_concept_operation",
-    "group_selection",
     "place_concept_instance",
     "promote_to_concept",
     "redo",
     "set_concept_param",
     "snapshot",
     "undo",
-    "ungroup_all",
     "ungroup_selection"
   ]
 }

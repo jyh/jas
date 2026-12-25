@@ -900,6 +900,26 @@ impl Stroke {
     }
 }
 
+/// The pieces of a path, each a path of its own. A move begins one; so does whatever is
+/// drawn right after a close, at the point where the closed piece began (SVG 2, 9.3.4).
+pub fn path_pieces(path: &[PathCommand]) -> Vec<Vec<PathCommand>> {
+    let mut pieces: Vec<Vec<PathCommand>> = Vec::new();
+    for cmd in path {
+        match pieces.last_mut() {
+            Some(piece) if !matches!(cmd, PathCommand::MoveTo { .. }) => {
+                if matches!(piece[..], [.., PathCommand::ClosePath]) {
+                    let start = piece[0];
+                    pieces.push(vec![start, *cmd]);
+                } else {
+                    piece.push(*cmd);
+                }
+            }
+            _ => pieces.push(vec![*cmd]),
+        }
+    }
+    pieces
+}
+
 /// Whether every part of `path` ends where it began.
 pub fn is_closed_path(path: &[PathCommand]) -> bool {
     let (mut start, mut at) = ((0.0, 0.0), (0.0, 0.0));
@@ -2488,90 +2508,40 @@ pub fn path_anchor_points(d: &[PathCommand]) -> Vec<(f64, f64)> {
 // Path flattening (for hit-testing and text-on-path)
 // ---------------------------------------------------------------------------
 
-/// Flatten path commands into one polyline per subpath, suitable for
-/// use as boolean-operation operand rings under the even-odd fill
-/// rule. Each MoveTo starts a new ring; each ClosePath finalizes the
-/// current ring. Open subpaths (no ClosePath) are implicitly closed
-/// by the boolean algorithm consuming the first and last points.
-/// Rings with fewer than 3 points are dropped.
-///
-/// Uses the same fixed per-curve step count as `flatten_path_commands`.
-/// Precision-adaptive subdivision is a future enhancement.
+/// The rings a boolean reads: the flattened points of each piece of `d`
+/// ([`path_pieces`]), so a piece drawn right after a close begins where the closed one
+/// began. A close adds no point: the reader of a ring closes it, an open piece too. A
+/// piece of fewer than three points is no ring.
 pub fn flatten_path_to_rings(d: &[PathCommand]) -> Vec<Vec<(f64, f64)>> {
-    let steps = FLATTEN_STEPS;
-    let mut rings: Vec<Vec<(f64, f64)>> = Vec::new();
-    let mut cur: Vec<(f64, f64)> = Vec::new();
-    let mut cx = 0.0_f64;
-    let mut cy = 0.0_f64;
-
-    let flush_cur = |cur: &mut Vec<(f64, f64)>, rings: &mut Vec<Vec<(f64, f64)>>| {
-        if cur.len() >= 3 {
-            rings.push(std::mem::take(cur));
-        } else {
-            cur.clear();
-        }
-    };
-
-    for cmd in d {
-        match cmd {
-            PathCommand::MoveTo { x, y } => {
-                flush_cur(&mut cur, &mut rings);
-                cur.push((*x, *y));
-                cx = *x;
-                cy = *y;
-            }
-            PathCommand::LineTo { x, y } => {
-                cur.push((*x, *y));
-                cx = *x;
-                cy = *y;
-            }
-            PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
-                for i in 1..=steps {
-                    let t = i as f64 / steps as f64;
-                    let mt = 1.0 - t;
-                    let px = mt.powi(3) * cx
-                        + 3.0 * mt.powi(2) * t * x1
-                        + 3.0 * mt * t.powi(2) * x2
-                        + t.powi(3) * x;
-                    let py = mt.powi(3) * cy
-                        + 3.0 * mt.powi(2) * t * y1
-                        + 3.0 * mt * t.powi(2) * y2
-                        + t.powi(3) * y;
-                    cur.push((px, py));
-                }
-                cx = *x;
-                cy = *y;
-            }
-            PathCommand::QuadTo { x1, y1, x, y } => {
-                for i in 1..=steps {
-                    let t = i as f64 / steps as f64;
-                    let mt = 1.0 - t;
-                    let px = mt.powi(2) * cx + 2.0 * mt * t * x1 + t.powi(2) * x;
-                    let py = mt.powi(2) * cy + 2.0 * mt * t * y1 + t.powi(2) * y;
-                    cur.push((px, py));
-                }
-                cx = *x;
-                cy = *y;
-            }
-            PathCommand::ClosePath => {
-                flush_cur(&mut cur, &mut rings);
-            }
-            PathCommand::SmoothCurveTo { x, y, .. }
-            | PathCommand::SmoothQuadTo { x, y }
-            | PathCommand::ArcTo { x, y, .. } => {
-                cur.push((*x, *y));
-                cx = *x;
-                cy = *y;
-            }
-        }
-    }
-    flush_cur(&mut cur, &mut rings);
-    rings
+    path_pieces(d)
+        .iter()
+        .map(|piece| match piece[..] {
+            [ref drawn @ .., PathCommand::ClosePath] => flatten_path_commands(drawn),
+            _ => flatten_path_commands(piece),
+        })
+        .filter(|ring| ring.len() >= 3)
+        .collect()
 }
 
 /// Flatten path commands into a polyline by evaluating Bezier curves.
 pub fn flatten_path_commands(d: &[PathCommand]) -> Vec<(f64, f64)> {
+    flatten_with_turns(d).0
+}
+
+/// How the path goes at the two ends of one part of its flattened line.
+pub(crate) type PartTurn = [(f64, f64); 2];
+
+/// The flattened points of `d`, and for each of them how the path goes at the two ends of
+/// the part that ends there: a line as it goes, a curve by its own direction, not by its
+/// chord's. None where a move put the point: nothing is drawn to it.
+pub(crate) fn flatten_with_turns(d: &[PathCommand]) -> (Vec<(f64, f64)>, Vec<Option<PartTurn>>) {
+    fn line(pts: &mut Vec<(f64, f64)>, turns: &mut Vec<Option<PartTurn>>, x: f64, y: f64) {
+        let (px, py) = pts.last().copied().unwrap_or((x, y));
+        turns.push(Some([(x - px, y - py); 2]));
+        pts.push((x, y));
+    }
     let mut pts = Vec::new();
+    let mut turns = Vec::new();
     let mut cx = 0.0_f64;
     let mut cy = 0.0_f64;
     let mut sx = 0.0_f64; // current subpath start (reset on each MoveTo)
@@ -2580,6 +2550,7 @@ pub fn flatten_path_commands(d: &[PathCommand]) -> Vec<(f64, f64)> {
     for cmd in d {
         match cmd {
             PathCommand::MoveTo { x, y } => {
+                turns.push(None);
                 pts.push((*x, *y));
                 cx = *x;
                 cy = *y;
@@ -2587,13 +2558,14 @@ pub fn flatten_path_commands(d: &[PathCommand]) -> Vec<(f64, f64)> {
                 sy = *y;
             }
             PathCommand::LineTo { x, y } => {
-                pts.push((*x, *y));
+                line(&mut pts, &mut turns, *x, *y);
                 cx = *x;
                 cy = *y;
             }
             PathCommand::CurveTo {
                 x1, y1, x2, y2, x, y,
             } => {
+                let mut came = (x1 - cx, y1 - cy);
                 for i in 1..=steps {
                     let t = i as f64 / steps as f64;
                     let mt = 1.0 - t;
@@ -2606,17 +2578,27 @@ pub fn flatten_path_commands(d: &[PathCommand]) -> Vec<(f64, f64)> {
                         + 3.0 * mt * t.powi(2) * y2
                         + t.powi(3) * y;
                     pts.push((px, py));
+                    let goes = (
+                        mt * mt * (x1 - cx) + 2.0 * mt * t * (x2 - x1) + t * t * (x - x2),
+                        mt * mt * (y1 - cy) + 2.0 * mt * t * (y2 - y1) + t * t * (y - y2),
+                    );
+                    turns.push(Some([came, goes]));
+                    came = goes;
                 }
                 cx = *x;
                 cy = *y;
             }
             PathCommand::QuadTo { x1, y1, x, y } => {
+                let mut came = (x1 - cx, y1 - cy);
                 for i in 1..=steps {
                     let t = i as f64 / steps as f64;
                     let mt = 1.0 - t;
                     let px = mt.powi(2) * cx + 2.0 * mt * t * x1 + t.powi(2) * x;
                     let py = mt.powi(2) * cy + 2.0 * mt * t * y1 + t.powi(2) * y;
                     pts.push((px, py));
+                    let goes = (mt * (x1 - cx) + t * (x - x1), mt * (y1 - cy) + t * (y - y1));
+                    turns.push(Some([came, goes]));
+                    came = goes;
                 }
                 cx = *x;
                 cy = *y;
@@ -2626,24 +2608,23 @@ pub fn flatten_path_commands(d: &[PathCommand]) -> Vec<(f64, f64)> {
                 // point — matters once there are >=2 subpaths (compound shapes,
                 // glyphs-with-holes, boolean outputs). Matches OCaml/Swift.
                 if !pts.is_empty() {
-                    pts.push((sx, sy));
+                    line(&mut pts, &mut turns, sx, sy);
+                    // A curve right after the close begins there too (row 828).
+                    cx = sx;
+                    cy = sy;
                 }
             }
-            other => {
-                // SmoothCurveTo, SmoothQuadTo, ArcTo — approximate as line
-                let (x, y) = match other {
-                    PathCommand::SmoothCurveTo { x, y, .. }
-                    | PathCommand::SmoothQuadTo { x, y }
-                    | PathCommand::ArcTo { x, y, .. } => (*x, *y),
-                    _ => continue,
-                };
-                pts.push((x, y));
-                cx = x;
-                cy = y;
+            // Approximated as a line.
+            PathCommand::SmoothCurveTo { x, y, .. }
+            | PathCommand::SmoothQuadTo { x, y }
+            | PathCommand::ArcTo { x, y, .. } => {
+                line(&mut pts, &mut turns, *x, *y);
+                cx = *x;
+                cy = *y;
             }
         }
     }
-    pts
+    (pts, turns)
 }
 
 // ---------------------------------------------------------------------------
@@ -4439,6 +4420,24 @@ pub fn with_stroke_brush(elem: &Element, stroke_brush: Option<String>) -> Elemen
             }
         }
         _ => elem.clone(),
+    }
+}
+
+/// The stroke of an element that needs one and has none: the app's own, black
+/// and 1 pt (`workspace/state.yaml`), and never another element's (RULED, JYH
+/// 2026-07-31: EYEDROPPER_TOOL.md, "A fabricated stroke seeds from the app default").
+pub fn fabricated_stroke() -> Stroke {
+    Stroke::new(Color::BLACK, 1.0)
+}
+
+/// [`with_stroke_brush`] where a person puts the brush on. A brush paints with
+/// the stroke, so a path without one gets [`fabricated_stroke`] (BRUSHES.md,
+/// Stroke styling interaction). Clearing gives no stroke.
+pub fn put_stroke_brush_on(elem: &Element, slug: Option<String>) -> Element {
+    let put = slug.is_some();
+    match with_stroke_brush(elem, slug) {
+        Element::Path(p) if put && p.stroke.is_none() => Element::Path(PathElem { stroke: Some(fabricated_stroke()), ..p }),
+        other => other,
     }
 }
 

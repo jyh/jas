@@ -26,9 +26,13 @@ tolerance (more forgiving than the Pencil tool's default).
 
 ## Algorithm
 
-For each selected unlocked Path element:
+A path may be of several pieces: each move begins one, and so does
+whatever is drawn right after a close, at the point where the closed
+piece began. Steps 1 to 6 are done for each piece by itself, for each
+selected unlocked Path element. A piece the cursor does not reach stays
+as it is.
 
-1. Flatten the path's commands into a polyline with
+1. Flatten the piece's commands into a polyline with
    `flatten_with_cmd_map` — one flat point per LineTo,
    `FLATTEN_STEPS` (20) samples per CurveTo / QuadTo — and map
    every flat point through the path's full frame (every
@@ -36,13 +40,13 @@ For each selected unlocked Path element:
    document space, where the path is drawn. The samples are
    uniform in `t`, so the command map carries over unchanged. A
    path whose frame is singular is skipped.
-2. Find the contiguous range of flat points within
-   `SMOOTH_SIZE` (default 100 px) of the cursor.
-3. Map the first / last flat indices back to command indices
-   via the parallel cmap. The range never includes a MoveTo:
-   it starts at command 1 at the earliest (the MoveTo stays as
-   the prefix) and ends before any later MoveTo (two subpaths
-   are never refitted into one).
+2. Find the piece's first and its last flat point within
+   `SMOOTH_SIZE` (default 100 px) of the cursor. The range is
+   everything between them, points outside the cursor too.
+3. Map the two flat indices back to command indices via the
+   parallel cmap. The range never includes the piece's MoveTo:
+   it starts at the command after it at the earliest. With
+   fewer than two commands in the range there is nothing to do.
 4. Collect the flat points of the affected command range,
    prepended with the start-point of the first affected
    command so the refit curve connects seamlessly with the
@@ -53,9 +57,13 @@ For each selected unlocked Path element:
 6. Map every control point the fit produced back through the
    frame's inverse (a Bezier's image under an affine map is the
    Bezier of the mapped control points), and replace the
-   affected range of commands with that CurveTo chain. Abort the per-element update if the
-   refit didn't actually reduce the command count (avoids
-   infinite "smoothing" loops on already-smooth paths).
+   affected range of commands with that CurveTo chain. The
+   piece stays as it was if the refit did not take fewer
+   commands than it had (avoids infinite "smoothing" loops on
+   already-smooth paths).
+
+Step 3's piece and its move are pinned by
+`test_fixtures/gestures/smooth_pieces.json`.
 
 The smooth radius and fit error are both exposed as YAML
 parameters so a future panel could wire them to sliders. Both

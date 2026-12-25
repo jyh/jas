@@ -576,6 +576,29 @@ pub fn edited_default(default: Stroke, sp: &StrokePanelState, edited: &str) -> O
     Some(stroke_with_group(default, sp, StrokeEditGroup::from_field(edited)?, sp.weight))
 }
 
+/// What a drawn shape wears, in the words of a `draw` step of
+/// `test_fixtures/stroke_apply/paint_in_hand.json`: its fill, its stroke, and
+/// each further field that `asked` names. The web's runner and the engine's
+/// both read a shape by this.
+#[cfg(test)]
+pub(crate) fn paint_drawn(made: &crate::geometry::element::Element, asked: &serde_json::Value) -> serde_json::Value {
+    use crate::geometry::element::Color;
+    use serde_json::json;
+    let hex = |c: Color| format!("#{}", c.to_hex());
+    let stroke = made.stroke().cloned();
+    let mut got = json!({"fill": made.fill().map(|f| hex(f.color)), "stroke": stroke.map(|s| hex(s.color))});
+    for key in asked.as_object().unwrap().keys().filter(|k| *k != "fill" && *k != "stroke") {
+        let s = stroke.unwrap_or_else(|| Stroke::new(Color::BLACK, -1.0));
+        got[key] = match key.as_str() {
+            "width" => json!(s.width),
+            "miter_limit" => json!(s.miter_limit),
+            "end_arrow" => json!(s.end_arrow.as_str()),
+            _ => panic!("nothing here reads {key}"),
+        };
+    }
+    got
+}
+
 /// `test_fixtures/stroke_apply/panel_display.json`, driven through the doors
 /// of whichever app implements [`display_corpus::Panel`]: the web's test is in
 /// `renderer.rs`, the engine's in `ffi.rs`. The reference reads the same file

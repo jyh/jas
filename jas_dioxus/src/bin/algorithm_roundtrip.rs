@@ -23,7 +23,7 @@ use jas_dioxus::algorithms::path_text_layout::layout_spaced_path_text;
 use jas_dioxus::algorithms::planar::{FaceId, PlanarGraph};
 use jas_dioxus::algorithms::shape_recognize::{recognize, RecognizeConfig, RecognizedShape};
 use jas_dioxus::algorithms::text_layout;
-use jas_dioxus::geometry::element::{PathCommand, Element, flatten_path_commands};
+use jas_dioxus::geometry::element::{PathCommand, Element, flatten_path_commands, flatten_path_to_rings};
 use jas_dioxus::interpreter::length;
 
 use serde_json::{json, Value};
@@ -288,8 +288,11 @@ fn run_flatten(vectors: &[Value]) -> Vec<Value> {
                 Element::Path(e) => e.d.clone(),
                 _ => Vec::new(),
             };
-            let pts = flatten_path_commands(&d);
-            let result: Vec<Value> = pts.iter().map(|(x, y)| json!([x, y])).collect();
+            // `rings` is what a boolean reads: one ring for each piece.
+            let result = match tc["function"].as_str() {
+                Some("rings") => json!(flatten_path_to_rings(&d)),
+                _ => json!(flatten_path_commands(&d)),
+            };
             json!({"name": name, "result": result})
         })
         .collect()
@@ -371,7 +374,8 @@ fn run_calligraphic_outline(vectors: &[Value]) -> Vec<Value> {
 // nothing could compare them, and the two ports' agreement about a variable-
 // width stroke rested on the two files having been typed to look alike.
 //
-// The verb reports THREE things:
+// The verb reports `pieces`, an outline for each piece of the path that has a
+// length (one for a line), and in each:
 //   * `polygon` -- the closed outline the renderer fills, flattened at the
 //     vector's own `arc_steps`. Faithful: it carries the duplicate vertex a
 //     `move_to` leaves behind and any chord between a rail and the point a
@@ -380,6 +384,7 @@ fn run_calligraphic_outline(vectors: &[Value]) -> Vec<Value> {
 //     legible as an angle rather than only as a moved point, and so the sweep
 //     direction is a compared VALUE instead of a platform flag nobody outside
 //     the drawing code ever saw.
+// and beside them:
 //   * `default_arc_steps` -- the production constant. It is not otherwise on
 //     the wire (the vectors choose small step counts to stay hand-readable),
 //     and a constant the two ports could set differently is exactly the kind
@@ -392,7 +397,7 @@ fn run_calligraphic_outline(vectors: &[Value]) -> Vec<Value> {
 fn run_offset_path(vectors: &[Value]) -> Vec<Value> {
     use jas_dioxus::algorithms::offset_path::{
         flatten_outline, variable_width_outline_line,
-        variable_width_outline_path, StrokeCap, CAP_ARC_STEPS,
+        variable_width_outlines, StrokeCap, CAP_ARC_STEPS,
     };
     use jas_dioxus::geometry::element::{LineCap, StrokeWidthPoint};
 
@@ -434,23 +439,28 @@ fn run_offset_path(vectors: &[Value]) -> Vec<Value> {
                 as usize;
 
             let elem = parse_element(&tc["element"]);
-            let outline = match &elem {
-                Element::Line(e) => variable_width_outline_line(
+            let outlines = match &elem {
+                Element::Line(e) => vec![variable_width_outline_line(
                     e.x1, e.y1, e.x2, e.y2, &width_points, linecap,
-                ),
+                )],
                 Element::Path(e) => {
-                    variable_width_outline_path(&e.d, &width_points, linecap)
+                    variable_width_outlines(&e.d, &width_points, linecap)
                 }
-                _ => variable_width_outline_path(&[], &width_points, linecap),
+                _ => Vec::new(),
             };
-            let poly: Vec<Value> = flatten_outline(&outline, arc_steps)
+            let pieces: Vec<Value> = outlines
                 .iter()
-                .map(|(x, y)| json!([x, y]))
+                .map(|o| json!({
+                    "polygon": flatten_outline(o, arc_steps)
+                        .iter()
+                        .map(|(x, y)| json!([x, y]))
+                        .collect::<Vec<Value>>(),
+                    "start_cap": cap_json(&o.start_cap),
+                    "end_cap": cap_json(&o.end_cap),
+                }))
                 .collect();
             json!({"name": name, "result": {
-                "polygon": poly,
-                "start_cap": cap_json(&outline.start_cap),
-                "end_cap": cap_json(&outline.end_cap),
+                "pieces": pieces,
                 "default_arc_steps": CAP_ARC_STEPS,
             }})
         })

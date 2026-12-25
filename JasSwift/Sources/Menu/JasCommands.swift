@@ -477,7 +477,7 @@ public struct JasCommands: Commands {
     /// Save a model to disk (named file) or present Save As for untitled.
     /// Shared between JasCommands menu and ContentView close-tab prompt.
     public static func saveModel(_ model: Model) {
-        if model.filename.hasPrefix("Untitled-") {
+        if !model.hasFilename {
             saveModelAs(model)
             return
         }
@@ -507,7 +507,15 @@ public struct JasCommands: Commands {
                 return
             }
             let svg = try String(contentsOf: url, encoding: .utf8)
-            let newModel = Model(document: documentForOpen(svg), filename: url.path)
+            // A file that is not well-formed XML opens no canvas, and says so.
+            let document: Document
+            switch openSvgOrRefuse(svg, filename: url.lastPathComponent) {
+            case .document(let opened): document = opened
+            case .refused(let params):
+                openYamlDialogWithParams?("open_refused_notice", params)
+                return
+            }
+            let newModel = Model(document: document, filename: url.path)
             addCanvas?(newModel)
             // Row 552: notify once on open when the file holds unread features.
             // File > Save on the Mac overwrites the opened file on disk, so
@@ -801,7 +809,7 @@ func buildMenuContext(model: Model?, tabCount: Int, hasSelection: Bool?,
             "can_undo": canUndo ?? model.editHistory.canUndo,
             "can_redo": canRedo ?? model.editHistory.canRedo,
             "is_modified": model.isModified,
-            "has_filename": !model.filename.hasPrefix("Untitled-"),
+            "has_filename": model.hasFilename,
             // §15's VISIBLE HALF: `paste` and `paste_in_place` grey out while
             // the active layer is locked, so the refusal the paste body
             // enforces is seen BEFORE the artist presses Cmd+V rather than

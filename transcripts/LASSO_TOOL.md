@@ -19,8 +19,11 @@ becomes the selection.
 - **Release** —
   - If the buffer has ≥ 3 points, snapshots the document and
     calls `doc.select_polygon_from_buffer` with the `additive`
-    flag set from the captured Shift state. Additive unions
-    with the existing selection; non-additive replaces it.
+    flag set from the captured Shift state. Without Shift the
+    elements the polygon meets become the selection. With Shift
+    each of them is taken out if it was selected and added if it
+    was not, as a click with Shift does; the rest of the
+    selection stays.
   - If the buffer has < 3 points (a click or tiny drag): if
     Shift was NOT held, clear the selection (click-in-empty
     semantics); if Shift was held, leave the selection
@@ -41,9 +44,9 @@ optimization.
 ## Hit-test semantics
 
 `Controller.select_polygon` walks the document's layer children
-and, for a Group, its direct members, skipping anything locked or
-hidden. A member that meets the polygon selects its GROUP whole (LAYER_STRUCTURE.md §16.4); the
-member itself is never selected. The polygon is compared where
+and, for a Group or a layer in a layer, its direct members, skipping anything locked or
+hidden. A member that meets the polygon selects its GROUP (or that layer) whole (LAYER_STRUCTURE.md §16.4); the
+member itself is never selected, and one that was selected alone gives way to its group. The polygon is compared where
 each element is DRAWN: under a transformed layer or group it is
 mapped into the element's parent space first, and an element whose
 frame is singular is never selected. Each element's bounding box is
@@ -70,8 +73,9 @@ path instead of an axis-aligned box.
   counterpart that marquee-selects individual control points.
   Partial Selection's rectangle marquee is the closest
   equivalent today.
-- **Sub-Lasso inside groups** — the lasso doesn't recurse into
-  Groups. An "Interior Lasso" that does would parallel the
+- **Sub-Lasso inside groups** — the lasso answers with a group,
+  or a layer in a layer, and never with what is in it. An
+  "Interior Lasso" that does would parallel the
   relationship between Selection and Interior Selection.
 
 ## Related tools

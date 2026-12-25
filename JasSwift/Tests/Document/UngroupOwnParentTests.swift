@@ -49,10 +49,11 @@ private func ungroup(_ layers: [[Element]], _ selected: [ElementPath]) -> (Strin
     #expect(sel == [[0, 0], [0, 1], [0, 3], [0, 4]])
 }
 
-@Test func ungroupGroupAndItsAncestorDissolvesBoth() {
+/// The outer one stands for both (§16.4), so it alone dissolves.
+@Test func ungroupGroupAndItsAncestorDissolvesTheOuter() {
     let (s, sel) = ungroup([[r(0), g(g(r(1), r(2)), r(3)), r(4)]], [[0, 1], [0, 1, 0]])
-    #expect(s == "L[r0 r1 r2 r3 r4]")
-    #expect(sel == [[0, 1], [0, 2], [0, 3]])
+    #expect(s == "L[r0 G[r1 r2] r3 r4]")
+    #expect(sel == [[0, 1], [0, 2]])
 }
 
 @Test func ungroupEmptyGroupBeforeAnother() {

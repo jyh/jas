@@ -404,31 +404,6 @@ def _native_tree(elem):
     return view
 
 
-def _promote_bridged_for_brush(elem: dict) -> bool:
-    """``StateStore.promote_element_for_brush`` on an element in the op
-    bridge's test-JSON shape (``type: line``, ``d`` as ``{cmd, x, y}``), which
-    the store holds after ANY op (item 34). The same promotion as the native
-    branch: a Line, or an open Polyline of two or more points, becomes a
-    geometry-identical Path in place; everything else is left as it is."""
-    kind = elem.get("type")
-    if kind == "line":
-        d = [{"cmd": "M", "x": float(elem.pop("x1", 0.0)), "y": float(elem.pop("y1", 0.0))},
-             {"cmd": "L", "x": float(elem.pop("x2", 0.0)), "y": float(elem.pop("y2", 0.0))}]
-    elif kind == "polyline":
-        pts = elem.get("points")
-        if not (isinstance(pts, list) and len(pts) >= 2):
-            return False
-        elem.pop("points")
-        d = [{"cmd": "M" if i == 0 else "L", "x": float(p[0]), "y": float(p[1])}
-             for i, p in enumerate(pts)]
-    else:
-        return False
-    elem["type"] = "path"
-    elem["d"] = d
-    elem.setdefault("fill", None)
-    return True
-
-
 def _layer_facts(layers) -> dict:
     """The Layers menu's three toggle-all facts over the document's top-level
     layers (`runtime_contexts.yaml`): any layer not invisible, any layer in
@@ -1945,29 +1920,6 @@ class StateStore:
         elem[keys[-1]] = value
         return True
 
-    def promote_element_for_brush(self, path: tuple[int, ...]) -> bool:
-        """Promote a Line (or open Polyline) at ``path`` to a geometry-identical
-        Path IN PLACE, so it can carry Path-only attributes such as
-        ``stroke_brush``.
-
-        The "upgrade naturally" convention (JYH 2026-07-25), mirroring the
-        Rect→Polygon corner-drag promotion: applying a brush to a Line upgrades
-        it to a Path rather than silently no-op'ing. Identity is preserved (the
-        SAME dict object stays at ``path`` in its parent's children), and the
-        stroke / identity (name, id) / gradient / width-profile fields carry across
-        untouched. A Line has no fill, so no fill is synthesised; a Polyline's
-        fill carries whole. A degenerate Polyline (< 2 points) is left as-is.
-
-        Returns True when a promotion happened, False otherwise (already a Path,
-        or not promotable). See BRUSHES.md §Stroke styling interaction. The
-        element is in the store's one form, test JSON (item 34), so there is
-        no native branch.
-        """
-        elem = self.get_element(path)
-        if not isinstance(elem, dict):
-            return False
-        return _promote_bridged_for_brush(elem)
-
     # ── Context for expression evaluation ────────────────────
 
     def eval_context(self, extra: dict | None = None) -> dict:
@@ -2543,10 +2495,3 @@ class StateStore:
                     if isinstance(p, (list, tuple)):
                         out.append(tuple(p))
         return out
-
-    def selection_paths(self) -> list[tuple[int, ...]]:
-        """Public accessor: the canvas selection as normalized path tuples.
-        Delegates to the document's ``selection`` list. Used by
-        selection-wide document effects (e.g. ``doc.set_attr_on_selection``)
-        that must mutate every selected element."""
-        return self._canvas_selection_paths()

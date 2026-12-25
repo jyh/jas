@@ -222,27 +222,28 @@ func bristleFromJson(_ brush: [String: Any], _ strokeWeight: Double) -> BristleB
                         strokeWeight: strokeWeight)
 }
 
-private func drawBrushedPath(_ ctx: CGContext, _ v: Path, box: CGRect) -> Bool {
+private func drawBrushedPath(_ ctx: CGContext, _ v: Path, _ stroke: Stroke, box: CGRect) -> Bool {
     guard let slug = v.strokeBrush, let master = lookupBrush(slug) else {
         return false
     }
     // Row 410: the element's per-instance overrides are laid over the master
     // at render time (state.yaml stroke_brush_overrides), by the shared law.
     let brush = effectiveBrush(master: master, overrides: v.strokeBrushOverrides)
-    let color = v.stroke.map { cgColor($0) }
-        ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
-    let strokeWeight = v.stroke?.width ?? 1.0
-    let strokeOpacity = v.stroke?.opacity ?? 1.0
+    let color = cgColor(stroke), strokeWeight = stroke.width, strokeOpacity = stroke.opacity
     let gradient = v.strokeGradient.flatMap { makeCGGradient($0) == nil ? nil : $0 }
 
-    func fillPolygon(_ pts: [(Double, Double)]) {
-        if pts.count < 3 { return }
+    /// The polygons as one shape.
+    func fillPolygons(_ polygons: [[(Double, Double)]]) {
+        let areas = polygons.filter { $0.count >= 3 }
+        if areas.isEmpty { return }
         ctx.beginPath()
-        ctx.move(to: CGPoint(x: pts[0].0, y: pts[0].1))
-        for p in pts.dropFirst() {
-            ctx.addLine(to: CGPoint(x: p.0, y: p.1))
+        for pts in areas {
+            ctx.move(to: CGPoint(x: pts[0].0, y: pts[0].1))
+            for p in pts.dropFirst() {
+                ctx.addLine(to: CGPoint(x: p.0, y: p.1))
+            }
+            ctx.closePath()
         }
-        ctx.closePath()
         if let gradient {
             fillCurrentPathWithGradient(ctx, gradient, box, .nonzero, opacity: strokeOpacity)
         } else {
@@ -251,24 +252,28 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path, box: CGRect) -> Bool {
         }
     }
 
-    // Calligraphic: one variable-width outline polygon.
+    // A brush runs over each piece of the path.
+    let pieces = pathPieces(v.d)
+
+    // Calligraphic: a variable-width outline of each piece, in one fill for all
+    // the pieces: a faded stroke is no darker where two cross.
     if let cal = calligraphicFromJson(brush) {
-        fillPolygon(calligraphicOutline(v.d, cal))
+        fillPolygons(pieces.map { calligraphicOutline($0, cal) })
         return true
     }
 
     // Art: one artwork warped along the path; fill each warped polygon.
     if let art = artFromJson(brush, strokeWeight) {
-        for poly in artAlongPath(v.d, art) where poly.count >= 3 {
-            fillPolygon(poly.map { ($0[0], $0[1]) })
+        for poly in pieces.flatMap({ artAlongPath($0, art) }) {
+            fillPolygons([poly.map { ($0[0], $0[1]) }])
         }
         return true
     }
 
     // Pattern: side tile repeated along the path; fill each warped tile.
     if let pat = patternFromJson(brush, strokeWeight) {
-        for poly in patternAlongPath(v.d, pat) where poly.count >= 3 {
-            fillPolygon(poly.map { ($0[0], $0[1]) })
+        for poly in pieces.flatMap({ patternAlongPath($0, pat) }) {
+            fillPolygons([poly.map { ($0[0], $0[1]) }])
         }
         return true
     }
@@ -276,7 +281,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path, box: CGRect) -> Bool {
     // Bristle: stroke N offset bristle lines in the stroke paint with
     // per-bristle alpha (they overlap and build up).
     if let br = bristleFromJson(brush, strokeWeight) {
-        let lines = bristleStroke(v.d, br)
+        let lines = pieces.flatMap { bristleStroke($0, br) }
         if lines.isEmpty { return true }
         ctx.setLineWidth(br.lineWidth())
         ctx.setLineCap(.round)
@@ -291,8 +296,7 @@ private func drawBrushedPath(_ ctx: CGContext, _ v: Path, box: CGRect) -> Bool {
                 fillCurrentPathWithGradient(ctx, gradient, box, .nonzero, opacity: br.alpha())
             }
         } else {
-            let (r, g, b, _): (Double, Double, Double, Double) =
-                v.stroke.map { $0.color.toRgba() } ?? (0, 0, 0, 1)
+            let (r, g, b, _) = stroke.color.toRgba()
             ctx.setStrokeColor(CGColor(srgbRed: r, green: g, blue: b,
                                        alpha: _knockoutShapeOpaque ? 1 : br.alpha()))
             for line in lines where line.count >= 2 {
@@ -829,7 +833,7 @@ private func roundedRectPath(_ x: Double, _ y: Double, _ w: Double, _ h: Double,
 /// stroke in its place, where it can, and says whether it did.
 func drawShape(_ ctx: CGContext, _ shape: ShapeOutline, fill: Fill?, stroke: Stroke?,
                fillGradient: Gradient? = nil, strokeGradient: Gradient? = nil,
-               brushed: (CGContext) -> Bool = { _ in false }) {
+               brushed: (CGContext, Stroke) -> Bool = { _, _ in false }) {
     ctx.beginPath()
     if let g = fillGradient, makeCGGradient(g) != nil {
         ctx.addPath(shape.exact)
@@ -839,8 +843,8 @@ func drawShape(_ ctx: CGContext, _ shape: ShapeOutline, fill: Fill?, stroke: Str
         ctx.addPath(shape.exact)
         ctx.fillPath(using: cgFillRule(shape.rule))
     }
-    if brushed(ctx) { return }
-    if let stroke { drawStroke(ctx, shape, stroke, gradient: strokeGradient.flatMap { makeCGGradient($0) == nil ? nil : $0 }) }
+    guard let stroke, !brushed(ctx, stroke) else { return }
+    drawStroke(ctx, shape, stroke, gradient: strokeGradient.flatMap { makeCGGradient($0) == nil ? nil : $0 })
 }
 
 /// A stroke (STROKE.md, How a stroke is drawn): cut short where an arrowhead
@@ -850,21 +854,38 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
     let back = shape.hasEnds ? arrowSetbacks(stroke) : (start: 0, end: 0)
     let cut = back.start > 0 || back.end > 0 ? ArrowTrim.trimPath(shape.cmds, startSetback: back.start, endSetback: back.end) : nil
     let drawn = cut ?? shape.cmds
-    // The head covers the end of the line, which is cut square under it.
-    let cap = cut == nil ? stroke.linecap : .butt
-    if !shape.widths.isEmpty {
-        let outline: StrokeOutline
-        if drawn.count == 2, case .moveTo(let x1, let y1) = drawn[0], case .lineTo(let x2, let y2) = drawn[1] {
-            outline = variableWidthOutlineLine(x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, linecap: cap)
-        } else {
-            outline = variableWidthOutlinePath(drawn, widthPoints: shape.widths, linecap: cap)
-        }
-        let poly = flattenOutline(outline, arcSteps: capArcSteps)
-        if !poly.isEmpty {
+    let side = stroke.on(closed: isClosedPath(shape.cmds))
+    let width = side == .center ? stroke.width : stroke.width * 2
+    let cap = stroke.linecap
+    ctx.saveGState()
+    // The head covers the end that was cut for it, which is square: what a cap would draw
+    // past the cut is kept out. Every other end, and every dash, has its cap.
+    let widest = shape.widths.isEmpty ? width : shape.widths.reduce(0) { max($0, 2 * $1.widthLeft, 2 * $1.widthRight) }
+    if let cut, cap != .butt, let past = ArrowTrim.pastEnds(cut, width: widest) {
+        for (setback, end) in [(back.start, past.start), (back.end, past.end)] where setback > 0 {
             let path = CGMutablePath()
-            path.move(to: CGPoint(x: poly[0].x, y: poly[0].y))
-            for p in poly.dropFirst() { path.addLine(to: CGPoint(x: p.x, y: p.y)) }
+            buildCGPath(path, end)
+            ctx.addPath(path)
+            ctx.addRect(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
+            ctx.clip(using: .evenOdd)
+        }
+    }
+    if !shape.widths.isEmpty {
+        let outlines: [StrokeOutline]
+        if drawn.count == 2, case .moveTo(let x1, let y1) = drawn[0], case .lineTo(let x2, let y2) = drawn[1] {
+            outlines = [variableWidthOutlineLine(x1: x1, y1: y1, x2: x2, y2: y2, widthPoints: shape.widths, linecap: cap)]
+        } else {
+            outlines = variableWidthOutlines(drawn, widthPoints: shape.widths, linecap: cap)
+        }
+        // One fill for all the pieces: a faded stroke is no darker where two cross.
+        let path = CGMutablePath()
+        for outline in outlines {
+            let poly = flattenOutline(outline, arcSteps: capArcSteps)
+            guard !poly.isEmpty else { continue }
+            path.addLines(between: poly.map { CGPoint(x: $0.x, y: $0.y) })
             path.closeSubpath()
+        }
+        if !path.isEmpty {
             ctx.addPath(path)
             if let gradient {
                 fillCurrentPathWithGradient(ctx, gradient, shape.box, .nonzero, opacity: stroke.opacity)
@@ -875,8 +896,6 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
         }
     } else {
         let dashes = stroke.dashAlignAnchors && !stroke.dashPattern.isEmpty
-        let side = stroke.on(closed: isClosedPath(shape.cmds))
-        let width = side == .center ? stroke.width : stroke.width * 2
         let expanded = dashes ? DashRenderer.expandDashedStroke(path: drawn, dashArray: stroke.dashPattern, alignAnchors: true).flatMap { $0 } : drawn
         // Row 629: CoreGraphics strokes a zero-length square-cap subpath as a
         // 45-degree rotated diamond instead of an axis-aligned square. Open
@@ -892,7 +911,6 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
         } else {
             lines = shape.exact
         }
-        ctx.saveGState()
         // On one side: twice as wide, and the other side clipped away.
         switch side {
         case .center: break
@@ -913,8 +931,8 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
         } else {
             ctx.strokePath()
         }
-        ctx.restoreGState()
     }
+    ctx.restoreGState()
     if shape.hasEnds {
         let paintFill: ((CGContext) -> Void)? = gradient.map { g in
             { ctx in fillCurrentPathWithGradient(ctx, g, shape.box, .nonzero, opacity: stroke.opacity) }
@@ -2147,8 +2165,8 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             drawOutline(ctx, shape.exact)
         } else {
             drawShape(ctx, shape, fill: elem.fill, stroke: elem.stroke,
-                      fillGradient: elem.fillGradient, strokeGradient: elem.strokeGradient) { ctx in
-                if case .path(let v) = elem, v.strokeBrush != nil { return drawBrushedPath(ctx, v, box: shape.box) }
+                      fillGradient: elem.fillGradient, strokeGradient: elem.strokeGradient) { ctx, stroke in
+                if case .path(let v) = elem, v.strokeBrush != nil { return drawBrushedPath(ctx, v, stroke, box: shape.box) }
                 return false
             }
         }
@@ -2510,8 +2528,7 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
         // shift, a scale, a turn of its own) is not drawn. Mirrors Rust `along_path`.
         setElementAlpha(ctx, CGFloat(baseAlpha))
         applyTransform(ctx, v.transform)
-        let points = flattenPathCommands(v.d), color = letterColor(v.fill)
-        let total = zip(points, points.dropFirst()).reduce(0.0) { $0 + hypot($1.1.0 - $1.0.0, $1.1.1 - $1.0.1) }
+        let walk = PathWalk(v.d), total = walk.total, color = letterColor(v.fill)
         guard total > 0 else { break }
         let spacing = letterSpacingPx(v.letterSpacing, v.kerning, fontSize: v.fontSize)
         ctx.saveGState()
@@ -2582,13 +2599,13 @@ private func drawElementBody(_ ctx: CGContext, _ elem: Element, ancestorVis: Vis
             let effStroke = t.effectiveStroke(v.stroke)
             let decoFill = t.textDecoration != nil ? effFill : v.fill
             let decoStroke = t.textDecoration != nil ? effStroke : v.stroke
-            let middle = (at + width / 2) / total
-            if middle > 1 { break letters }
+            let middle = at + width / 2
+            guard middle <= total else { break letters }
             if middle >= 0 {
-                let (x, y) = pathPointAtOffset(v.d, t: middle), (x2, y2) = pathPointAtOffset(v.d, t: min((at + width) / total, 1))
+                let (x, y, angle) = walk.at(middle)
                 ctx.saveGState()
                 ctx.translateBy(x: x, y: y)
-                ctx.rotate(by: atan2(y2 - y, x2 - x))
+                ctx.rotate(by: angle)
                 for l in lines where l.below > 0 {
                     drawTextDecoration(ctx, rect: CGRect(x: -width / 2, y: l.below - l.thick / 2, width: width + sp, height: l.thick), fill: decoFill, stroke: decoStroke)
                 }
@@ -4518,7 +4535,9 @@ class CanvasNSView: NSView {
                         // but does not reliably re-render the sibling toolbar.
                         // Fall back to onToolChange only when no document model
                         // is present (no store to observe).
-                        selectToolByYamlId(toolStr, fallback: tool)
+                        // Space has lent the Hand: a tool's key does nothing until it is
+                        // let go (HAND_TOOL.md, "Edge cases").
+                        if priorToolForSpacebar == nil { selectToolByYamlId(toolStr, fallback: tool) }
                         return
                     }
                 }
@@ -4562,18 +4581,37 @@ class CanvasNSView: NSView {
         }
     }
 
+    /// The tool that Space lent the Hand for comes back (HAND_TOOL.md §Spacebar
+    /// pass-through): Space was let go, or the canvas lost the keys and will not hear it
+    /// let go. False when Space lent nothing. Twin of Rust `AppState::give_back_space_tool`.
+    @discardableResult
+    private func giveBackSpaceTool() -> Bool {
+        guard let prior = priorToolForSpacebar else { return false }
+        priorToolForSpacebar = nil
+        // Restore via the store path so the toolbar slot returns to the
+        // prior tool (glyph + highlight), not just the canvas.
+        selectToolByYamlId(yamlToolString(prior), fallback: prior)
+        return true
+    }
+
+    /// The keys go to another view of the window.
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        giveBackSpaceTool()
+        return true
+    }
+
+    /// The keys go to another window, or to another application.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default, lost = NSWindow.didResignKeyNotification
+        center.removeObserver(self, name: lost, object: nil)
+        if let window { center.addObserver(self, selector: #selector(windowLostTheKeys), name: lost, object: window) }
+    }
+    @objc private func windowLostTheKeys(_: Notification) { giveBackSpaceTool() }
+
     override func keyUp(with event: NSEvent) {
-        // Spacebar pass-through restore: if we're holding a prior
-        // tool from a Space-down, restore it on Space-up. Per
-        // HAND_TOOL.md §Spacebar pass-through.
-        if event.charactersIgnoringModifiers == " ",
-           let prior = priorToolForSpacebar {
-            priorToolForSpacebar = nil
-            // Restore via the store path so the toolbar slot returns to the
-            // prior tool (glyph + highlight), not just the canvas.
-            selectToolByYamlId(yamlToolString(prior), fallback: prior)
-            return
-        }
+        if event.charactersIgnoringModifiers == " ", giveBackSpaceTool() { return }
         if let ctx = toolContext, activeTool.onKeyUp(ctx, keyCode: event.keyCode) {
             refreshCursorIfNeeded()
             return

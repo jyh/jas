@@ -1,5 +1,7 @@
 """Color conversion utilities matching app.js implementations."""
 
+from workspace_interpreter.rounding import whole
+
 
 def parse_hex(c: str | None) -> tuple[int, int, int]:
     """Parse a hex color string to (r, g, b). Returns (0,0,0) for invalid input."""
@@ -36,9 +38,9 @@ def typed_hex(text: str, web_safe: bool) -> tuple[int, int, int] | None:
 
 def rgb_to_hex(r: int, g: int, b: int) -> str:
     """Convert RGB to 6-digit hex with # prefix."""
-    r = max(0, min(255, round(r)))
-    g = max(0, min(255, round(g)))
-    b = max(0, min(255, round(b)))
+    r = max(0, min(255, whole(r)))
+    g = max(0, min(255, whole(g)))
+    b = max(0, min(255, whole(b)))
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
@@ -58,8 +60,8 @@ def rgb_to_hsb(r: int, g: int, b: int) -> tuple[int, int, int]:
             h = ((b1 - r1) / d + 2) / 6.0
         else:
             h = ((r1 - g1) / d + 4) / 6.0
-    hue = round(h * 360) % 360
-    return (hue, round(s * 100), round(v * 100))
+    hue = whole(h * 360) % 360
+    return (hue, whole(s * 100), whole(v * 100))
 
 
 def saturate_u8(v: float) -> int:
@@ -126,7 +128,7 @@ def hsb_to_rgb(h: float, s: float, b: float) -> tuple[int, int, int]:
         r1, g1, b1_ = x, 0.0, c
     else:
         r1, g1, b1_ = c, 0.0, x
-    return (round((r1 + m) * 255), round((g1 + m) * 255), round((b1_ + m) * 255))
+    return (whole((r1 + m) * 255), whole((g1 + m) * 255), whole((b1_ + m) * 255))
 
 
 def color_bar_rgb(u: float, v: float) -> tuple[int, int, int]:
@@ -184,18 +186,8 @@ def rgb_to_cmyk(r: int, g: int, b: int) -> tuple[int, int, int, int]:
     y1 = 1 - b / 255.0
     k1 = min(c1, m1, y1)
     return (
-        round((c1 - k1) / (1 - k1) * 100),
-        round((m1 - k1) / (1 - k1) * 100),
-        round((y1 - k1) / (1 - k1) * 100),
-        round(k1 * 100),
-    )
-
-
-def cmyk_to_rgb(c: float, m: float, y: float, k: float) -> tuple[int, int, int]:
-    """Convert CMYK (0-100 each) to RGB (0-255)."""
-    c1, m1, y1, k1 = c / 100.0, m / 100.0, y / 100.0, k / 100.0
-    return (
-        round(255 * (1 - c1) * (1 - k1)),
-        round(255 * (1 - m1) * (1 - k1)),
-        round(255 * (1 - y1) * (1 - k1)),
+        whole((c1 - k1) / (1 - k1) * 100),
+        whole((m1 - k1) / (1 - k1) * 100),
+        whole((y1 - k1) / (1 - k1) * 100),
+        whole(k1 * 100),
     )

@@ -232,5 +232,85 @@
      [64.0, 10.5], [65.0, 9.375], [66.0, 8.0],
      [67.0, 6.375], [68.0, 4.5], [69.0, 2.375],
      [70.0, 0.0], [50.0, 0.0]
+   ]},
+
+  {"name": "rings_a_line_right_after_a_close", "function": "rings",
+   "_comment": "SVG 2, 9.3.4: what is drawn right after a close begins where the closed piece began, so the second ring is 10,10 - 50,20 - 50,50. Before 12-24 both ports kept only the two points said, and a ring of two is no ring: the second piece was not there for a boolean, though the canvas filled it.",
+   "element": {"type": "path", "d": [
+     {"cmd": "M", "x": 10.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 40.0},
+     {"cmd": "Z"}, {"cmd": "L", "x": 50.0, "y": 20.0}, {"cmd": "L", "x": 50.0, "y": 50.0},
+     {"cmd": "Z"}
+   ], "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "expected": [
+     [[10, 10], [40, 10], [40, 40]],
+     [[10, 10], [50, 20], [50, 50]]
+   ]},
+
+  {"name": "rings_a_quadratic_right_after_a_close", "function": "rings",
+   "_comment": "The same with a curve: it is bent from 10,10, not from 40,40, and its first point is on the ring.",
+   "element": {"type": "path", "d": [
+     {"cmd": "M", "x": 10.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 40.0},
+     {"cmd": "Z"}, {"cmd": "Q", "x1": 10.0, "y1": 30.0, "x": 30.0, "y": 30.0}, {"cmd": "L", "x": 10.0, "y": 60.0}
+   ], "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "expected": [
+     [[10, 10], [40, 10], [40, 40]],
+     [[10, 10], [10.05, 11.95], [10.2, 13.8], [10.45, 15.55],
+      [10.8, 17.2], [11.25, 18.75], [11.8, 20.2], [12.45, 21.55],
+      [13.2, 22.8], [14.05, 23.95], [15.0, 25.0], [16.05, 25.95],
+      [17.2, 26.8], [18.45, 27.55], [19.8, 28.2], [21.25, 28.75],
+      [22.8, 29.2], [24.45, 29.55], [26.2, 29.8], [28.05, 29.95],
+      [30.0, 30.0], [10, 60]]
+   ]},
+
+  {"name": "rings_a_cubic_right_after_a_close", "function": "rings",
+   "_comment": "The same with a cubic, and nothing after it: 21 points.",
+   "element": {"type": "path", "d": [
+     {"cmd": "M", "x": 10.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 40.0},
+     {"cmd": "Z"}, {"cmd": "C", "x1": 10.0, "y1": 50.0, "x2": 60.0, "y2": 50.0, "x": 60.0, "y": 10.0}
+   ], "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "expected": [
+     [[10, 10], [40, 10], [40, 40]],
+     [[10, 10], [10.3625, 15.7], [11.4, 20.8], [13.0375, 25.3],
+      [15.2, 29.2], [17.8125, 32.5], [20.8, 35.2], [24.0875, 37.3],
+      [27.6, 38.8], [31.2625, 39.7], [35.0, 40.0], [38.7375, 39.7],
+      [42.4, 38.8], [45.9125, 37.3], [49.2, 35.2], [52.1875, 32.5],
+      [54.8, 29.2], [56.9625, 25.3], [58.6, 20.8], [59.6375, 15.7],
+      [60.0, 10.0]]
+   ]},
+
+  {"name": "rings_after_two_closes", "function": "rings",
+   "_comment": "A second close draws nothing and moves nothing: the piece after it still begins at 10,10.",
+   "element": {"type": "path", "d": [
+     {"cmd": "M", "x": 10.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 40.0},
+     {"cmd": "Z"}, {"cmd": "Z"}, {"cmd": "L", "x": 50.0, "y": 20.0},
+     {"cmd": "L", "x": 50.0, "y": 50.0}
+   ], "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "expected": [
+     [[10, 10], [40, 10], [40, 40]],
+     [[10, 10], [50, 20], [50, 50]]
+   ]},
+
+  {"name": "rings_a_move_begins_its_own", "function": "rings",
+   "_comment": "The control: with a move after the close the new piece begins at the move and holds no point of the piece before it.",
+   "element": {"type": "path", "d": [
+     {"cmd": "M", "x": 10.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 40.0},
+     {"cmd": "Z"}, {"cmd": "M", "x": 60.0, "y": 10.0}, {"cmd": "L", "x": 80.0, "y": 10.0},
+     {"cmd": "L", "x": 80.0, "y": 30.0}, {"cmd": "Z"}
+   ], "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "expected": [
+     [[10, 10], [40, 10], [40, 40]],
+     [[60, 10], [80, 10], [80, 30]]
+   ]},
+
+  {"name": "rings_the_last_point_is_not_the_first_again", "function": "rings",
+   "_comment": "A ring does not say its first point twice, closed or open, and a piece of fewer than three points is no ring: the line in the middle goes.",
+   "element": {"type": "path", "d": [
+     {"cmd": "M", "x": 10.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 10.0}, {"cmd": "L", "x": 40.0, "y": 40.0},
+     {"cmd": "Z"}, {"cmd": "M", "x": 0.0, "y": 0.0}, {"cmd": "L", "x": 5.0, "y": 5.0},
+     {"cmd": "M", "x": 60.0, "y": 10.0}, {"cmd": "L", "x": 80.0, "y": 10.0}, {"cmd": "L", "x": 80.0, "y": 30.0}
+   ], "fill": null, "stroke": null, "opacity": 1.0, "transform": null, "locked": false, "visibility": "preview"},
+   "expected": [
+     [[10, 10], [40, 10], [40, 40]],
+     [[60, 10], [80, 10], [80, 30]]
    ]}
 ]

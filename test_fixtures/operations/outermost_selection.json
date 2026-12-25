@@ -1,0 +1,86 @@
+[
+ {
+  "_doc": [
+   "A SELECTION NEVER HOLDS AN ELEMENT AND ITS OWN DESCENDANT (LAYER_STRUCTURE.md, 16.4): the outermost stands,",
+   "whichever came first and whoever wrote it. The corpus held it for Select All, the plain marquee and",
+   "add_to_selection; these cases ask the marquee with Shift and select_by_ids, and then what Duplicate makes of it:",
+   "given a group and its member it copied the member INTO the group it came from.",
+   "",
+   "THE DOCUMENT layer_in_a_layer.svg (SVG px -> pt is x3/4):",
+   "  [0]       Layer 'Outer'",
+   "  [0,0]       Layer 'Inner'   a at x 0-12, b at x 48-60, y 0-12: nothing stands between them",
+   "  [0,1]       group 'pair'    c at x 0-12, d at x 48-60, y 24-36",
+   "",
+   "Here: one member is selected alone, and the band meets its group with Shift."
+  ],
+  "name": "a_shift_marquee_over_the_group_of_a_selected_member",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_path", "path": [0, 1, 0]},
+   {"op": "select_rect", "x": 50, "y": 26, "width": 2, "height": 2, "extend": true}
+  ],
+  "expected_json": "outermost_selection_the_group_expected.json"
+ },
+ {
+  "_doc": "And its duplicate: a second group of two beside the first, which keeps its two.",
+  "name": "a_duplicate_of_a_group_and_its_member_leaves_the_group_whole",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_path", "path": [0, 1, 0]},
+   {"op": "select_rect", "x": 50, "y": 26, "width": 2, "height": 2, "extend": true},
+   {"op": "copy_selection", "dx": 0, "dy": 24}
+  ],
+  "expected_json": "outermost_selection_duplicate_expected.json"
+ },
+ {
+  "_doc": "The other way about: the group is selected, and a band inside it (the isolated group's own children) names a member.",
+  "name": "a_shift_marquee_over_a_member_of_the_selected_group",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_path", "path": [0, 1]},
+   {"op": "select_rect", "x": 50, "y": 26, "width": 2, "height": 2, "extend": true, "root": [0, 1]}
+  ],
+  "expected_json": "outermost_selection_the_group_expected.json"
+ },
+ {
+  "_doc": "By id, in one write: the member is named first, and is not there afterwards.",
+  "name": "select_by_ids_of_a_member_and_its_group",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_by_ids", "ids": ["c", "pair"]}
+  ],
+  "expected_json": "outermost_selection_the_group_expected.json"
+ },
+ {
+  "_doc": "ORDER: what stays keeps its place, and the group comes behind it.",
+  "name": "the_group_comes_behind_what_was_selected_before",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_path", "path": [0, 1, 1]},
+   {"op": "add_to_selection", "path": [0, 0, 1]},
+   {"op": "add_to_selection", "path": [0, 1, 0]},
+   {"op": "select_rect", "x": 50, "y": 26, "width": 2, "height": 2, "extend": true}
+  ],
+  "expected_json": "outermost_selection_order_expected.json"
+ },
+ {
+  "_doc": "A selected element that the band with Shift meets is taken OUT, as a click with Shift takes it out (LASSO_TOOL.md, SELECTION_TOOL.md).",
+  "name": "a_shift_marquee_takes_out_what_is_selected",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_path", "path": [0, 1]},
+   {"op": "select_rect", "x": 50, "y": 26, "width": 2, "height": 2, "extend": true}
+  ],
+  "expected_json": "outermost_selection_nothing_expected.json"
+ },
+ {
+  "_doc": "Any ancestor covers, the parent or one further up: the outer layer stands for a member of its group.",
+  "name": "a_layer_stands_for_a_member_of_a_group_in_it",
+  "setup_svg": "layer_in_a_layer.svg",
+  "ops": [
+   {"op": "select_path", "path": [0]},
+   {"op": "add_to_selection", "path": [0, 1, 0]}
+  ],
+  "expected_json": "outermost_selection_the_layer_expected.json"
+ }
+]

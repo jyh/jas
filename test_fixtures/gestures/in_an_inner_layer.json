@@ -1,0 +1,117 @@
+[
+ {
+  "_doc": [
+    "A LAYER IN A LAYER (a sublayer of an Inkscape file) HOLDS ELEMENTS AS A GROUP DOES, so every tool reaches them there.",
+    "Each case is its *_in_scaled_group twin with the group, matrix and all, made a layer named Inner; the setups and the",
+    "expected documents are the twin's with that one element's type and name changed. Red before 2026-12-24: on the Mac the",
+    "three anchor tools, the partial selection's press and the brushes' edits found nothing there; in both apps the Path Eraser."
+  ],
+  "name": "add_anchor_point_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_path.json",
+  "tool": "add_anchor_point",
+  "events": [
+   {"kind": "press", "x": 90, "y": 75},
+   {"kind": "release", "x": 90, "y": 75}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "add_anchor_point_in_an_inner_layer_expected.json"
+ },
+ {
+  "name": "anchor_point_drag_corner_to_smooth_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_path.json",
+  "tool": "anchor_point",
+  "events": [
+   {"kind": "press", "x": 120, "y": 120},
+   {"kind": "move", "x": 140, "y": 120, "dragging": true},
+   {"kind": "release", "x": 140, "y": 120}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "anchor_point_drag_corner_to_smooth_in_an_inner_layer_expected.json"
+ },
+ {
+  "name": "delete_anchor_point_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_path.json",
+  "tool": "delete_anchor_point",
+  "events": [
+   {"kind": "press", "x": 120, "y": 120},
+   {"kind": "release", "x": 120, "y": 120}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "delete_anchor_point_in_an_inner_layer_expected.json"
+ },
+ {
+  "name": "paintbrush_edit_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_path.json",
+  "tool": "paintbrush",
+  "app_state": {"paintbrush_fidelity": 3, "paintbrush_edit_selected_paths": true, "paintbrush_edit_within": 12},
+  "selection": [[0, 0, 0]],
+  "events": [
+   {"kind": "press", "x": 120, "y": 120, "alt": true},
+   {"kind": "move", "x": 140, "y": 95, "dragging": true},
+   {"kind": "move", "x": 160, "y": 65, "dragging": true},
+   {"kind": "release", "x": 180, "y": 30}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "paintbrush_edit_in_an_inner_layer_expected.json"
+ },
+ {
+  "name": "partial_selection_drag_corner_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_rect.json",
+  "tool": "partial_selection",
+  "events": [
+   {"kind": "press", "x": 120, "y": 90},
+   {"kind": "move", "x": 130, "y": 100, "dragging": true},
+   {"kind": "release", "x": 130, "y": 100}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "partial_selection_drag_corner_in_an_inner_layer_expected.json"
+ },
+ {
+  "name": "partial_selection_marquee_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_rect.json",
+  "tool": "partial_selection",
+  "events": [
+   {"kind": "press", "x": 130, "y": 100},
+   {"kind": "move", "x": 115, "y": 85, "dragging": true},
+   {"kind": "release", "x": 115, "y": 85}
+  ],
+  "expected_can_undo": false,
+  "expected_json": "partial_selection_marquee_in_an_inner_layer_expected.json"
+ },
+ {
+  "name": "path_eraser_cuts_line_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_line_between_rects.json",
+  "tool": "path_eraser",
+  "events": [
+   {"kind": "press", "x": 150, "y": 120},
+   {"kind": "release", "x": 150, "y": 120}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "path_eraser_cuts_line_in_an_inner_layer_expected.json"
+ },
+ {
+  "name": "select_marquee_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_rect.json",
+  "tool": "selection",
+  "events": [
+   {"kind": "press", "x": 130, "y": 100},
+   {"kind": "move", "x": 110, "y": 80, "dragging": true},
+   {"kind": "release", "x": 110, "y": 80}
+  ],
+  "expected_can_undo": false,
+  "expected_json": "select_marquee_in_an_inner_layer_expected.json"
+ },
+ {
+  "name": "smooth_zigzag_in_an_inner_layer",
+  "setup_test_json": "inner_layer_scaled_zigzag.json",
+  "tool": "smooth",
+  "selection": [[0, 0, 0]],
+  "events": [
+   {"kind": "press", "x": 285, "y": 231},
+   {"kind": "move", "x": 287, "y": 231, "dragging": true},
+   {"kind": "release", "x": 287, "y": 231}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "smooth_zigzag_in_an_inner_layer_expected.json"
+ }
+]

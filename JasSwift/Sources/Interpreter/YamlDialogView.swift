@@ -30,12 +30,12 @@ struct YamlDialogState {
 /// must call the `_withOuter` variant directly.
 func openYamlDialog(
     dialogId: String,
-    rawParams: [String: Any],
+    params: [String: Any],
     liveState: [String: Any]
 ) -> YamlDialogState? {
     openYamlDialogWithOuter(
         dialogId: dialogId,
-        rawParams: rawParams,
+        params: params,
         liveState: liveState,
         outerScope: [:]
     )
@@ -47,9 +47,12 @@ func openYamlDialog(
 /// by the Artboard Options Dialogue whose init expressions call
 /// ``filter(active_document.artboards, ...)`` and
 /// ``panel.reference_point``.
+///
+/// ``params`` are VALUES, not expressions (the `open_dialog` effect evaluates
+/// the YAML's own, in its scope): a file named "not finished.svg" is that name.
 func openYamlDialogWithOuter(
     dialogId: String,
-    rawParams: [String: Any],
+    params: [String: Any],
     liveState: [String: Any],
     outerScope: [String: Any]
 ) -> YamlDialogState? {
@@ -65,18 +68,6 @@ func openYamlDialogWithOuter(
             } else {
                 defaults[key] = defn
             }
-        }
-    }
-
-    // Resolve param expressions against current state
-    var resolvedParams: [String: Any] = [:]
-    let stateCtx: [String: Any] = ["state": liveState]
-    for (k, v) in rawParams {
-        if let exprStr = v as? String {
-            let result = evaluate(exprStr, context: stateCtx)
-            resolvedParams[k] = valueToAnyDlg(result)
-        } else {
-            resolvedParams[k] = v
         }
     }
 
@@ -100,7 +91,7 @@ func openYamlDialogWithOuter(
                 var initCtx: [String: Any] = outerScope
                 initCtx["state"] = liveState
                 initCtx["dialog"] = dialogState
-                initCtx["param"] = resolvedParams
+                initCtx["param"] = params
                 let result = evaluate(exprStr, context: initCtx)
                 dialogState[key] = valueToAnyDlg(result)
             }
@@ -110,7 +101,7 @@ func openYamlDialogWithOuter(
             var initCtx: [String: Any] = outerScope
             initCtx["state"] = liveState
             initCtx["dialog"] = dialogState
-            initCtx["param"] = resolvedParams
+            initCtx["param"] = params
             let result = evaluate(exprStr, context: initCtx)
             dialogState[key] = valueToAnyDlg(result)
         }
@@ -119,7 +110,7 @@ func openYamlDialogWithOuter(
     return YamlDialogState(
         id: dialogId,
         state: dialogState,
-        params: resolvedParams
+        params: params
     )
 }
 
@@ -509,14 +500,11 @@ struct YamlDialogOverlay: View {
     /// Dispatch a dialog-body widget-level ``action:`` click. Params
     /// are already resolved against the dialog ctx by YamlElementView.
     ///
-    /// The act is ``DialogWidgetActions/run(_:params:model:)``, which the
-    /// dialog action corpus drives; this method only shows the dialog that the
-    /// act left open, if any.
+    /// The act is ``DialogWidgetActions/press(_:params:_:model:)``; this method
+    /// only shows the dialog that the act left open, if any.
     private func handleDialogWidgetAction(_ actionName: String,
                                            _ params: [String: Any]) {
-        guard let m = model else { return }
-        DialogWidgetActions.run(actionName, params: params, model: m)
-        followTheStore()
+        dialogState = DialogWidgetActions.press(actionName, params: params, dialogState, model: model)
     }
 
     private func dialogWidth(_ ds: YamlDialogState) -> CGFloat {

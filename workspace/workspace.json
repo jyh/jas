@@ -4,7 +4,7 @@
   ],
   "actions": {
     "new_document": {
-      "description": "Create a new untitled document and a blank white canvas for it in the drawing surface. The host adds the document to the open documents (workspace.open_documents), so the canvas tab bar shows its tab, labeled \"Untitled-N\"; no effect here adds the tab. The new tab becomes active immediately. The tab's close button dispatches close_tab (which checks for unsaved changes).\n",
+      "description": "Create a new untitled document and a blank white canvas for it in the drawing surface. The host adds the document to the open documents (workspace.open_documents), so the canvas tab bar shows its tab, labeled \"Untitled-N\"; no effect here adds the tab. The new tab becomes active immediately. The fill and the stroke in hand go with it: its next shape is drawn with the colours, the weight and the other stroke options that the panels showed before, whatever document they were set in. The tab's close button dispatches close_tab (which checks for unsaved changes).\n",
       "category": "file",
       "effects": [
         {
@@ -85,7 +85,7 @@
       ]
     },
     "revert": {
-      "description": "Reload the active document from its file on disk, discarding all unsaved changes since the last save. The document becomes exactly what opening that file gives, including the page its root states when the file declares none, and nothing is selected, as after any open. The reload is ONE undoable step, so an artist can take a revert back, and the modified flag is reset. Only enabled when the document has a filename and has been modified. The effect `doc.revert` is that reload: the HOST holds the version to return to (the bytes the tab was last opened from or saved as) and opens it; the interpreter reads no file. When the document is not modified, or the host holds no saved version, it changes nothing. A host may ask the artist to confirm before it dispatches the action (the Mac and the browser do); the action itself never asks.\n",
+      "description": "Reload the active document from its file on disk, discarding all unsaved changes since the last save. The document becomes exactly what opening that file gives, including the page its root states when the file declares none, and nothing is selected, as after any open. The reload is ONE undoable step, so an artist can take a revert back, and the modified flag is reset. Only enabled when the document has a filename and has been modified. The effect `doc.revert` is that reload: the HOST holds the version to return to (the bytes the tab was last opened from or saved as) and opens it; the interpreter reads no file. When the document is not modified, or the host holds no saved version, or that version is not well-formed XML and so does not open (the file was damaged since), it changes nothing. A host may ask the artist to confirm before it dispatches the action (the Mac and the browser do); the action itself never asks.\n",
       "category": "file",
       "enabled_when": "active_document.is_modified and active_document.has_filename",
       "effects": [
@@ -336,7 +336,7 @@
       ]
     },
     "ungroup_all": {
-      "description": "Recursively ungroup every unlocked Group in the document until no groups remain (except locked ones). Operates on the entire document, not just the selection. \"Locked\" is INHERITED lock: a group survives when its own flag is set OR when any layer or group it sits inside is locked, at any depth \u2014 a locked layer's contents are left exactly as they are, structure included.\n",
+      "description": "Recursively ungroup every unlocked Group in the document until no groups remain (except locked ones). Operates on the entire document, not just the selection. A layer inside a layer stays, and the groups in it are ungrouped. \"Locked\" is INHERITED lock: a group survives when its own flag is set OR when any layer or group it sits inside is locked, at any depth \u2014 a locked layer's contents are left exactly as they are, structure included.\n",
       "category": "object",
       "tier": 3,
       "enabled_when": "state.tab_count > 0",
@@ -2986,7 +2986,7 @@
       ]
     },
     "layers_element_select": {
-      "description": "Element-select via clicking the SELECT_SQUARE in the layers panel. Click selects the element and deselects all others. Shift-click extends the selection in visual row order; selecting a collapsed group includes all its descendants. Command-click toggles the element. Elements can be selected across layers. The SELECT_SQUARE is filled with the color of the element's nearest ancestor layer when selected, otherwise empty.\n",
+      "description": "Element-select via clicking the SELECT_SQUARE in the layers panel. Click selects the row's own element and deselects all others. What a group or a layer holds is selected with it and has no entry of its own, so an element selected before gives way when its group is selected. Shift-click extends the selection in visual row order. Command-click toggles the element. Elements can be selected across layers. The SELECT_SQUARE is filled with the color of the element's nearest ancestor layer when selected, otherwise empty.\n",
       "category": "layers",
       "tier": 3,
       "params": {
@@ -11312,7 +11312,7 @@
       "type": "color",
       "default": "#ffffff",
       "nullable": true,
-      "description": "Active fill color (null = no fill). \"Active\" means the fill the next edit would change: with a selection it is the SELECTION's fill, and with nothing selected it is the default fill \u2014 the per-document default, falling back to the app-global one. Three outcomes, and all three must be expressible wherever this key is published: a color, an explicit null for \"none\", and ABSENT for a mixed selection, where absent means \"leave the value already in scope alone\" (the default above stands, and controls stay live because an edit applies to the whole selection). Every reader answers the same way \u2014 the panel render scope, the action-dispatch scope, the per-tool bridge, and a dialog's seed. The app-global tier is WORKSPACE state, not document state: it survives File > New, so a user mid-flow keeps the color they just picked.\n"
+      "description": "Active fill color (null = no fill). \"Active\" means the fill the next edit would change: with a selection it is the SELECTION's fill, and with nothing selected it is the default fill \u2014 the per-document default, falling back to the app-global one. Three outcomes, and all three must be expressible wherever this key is published: a color, an explicit null for \"none\", and ABSENT for a mixed selection, where absent means \"leave the value already in scope alone\" (the default above stands, and controls stay live because an edit applies to the whole selection). Every reader answers the same way \u2014 the panel render scope, the action-dispatch scope, the per-tool bridge, and a dialog's seed. The app-global tier is WORKSPACE state, not document state: it survives File > New, so a user mid-flow keeps the color they just picked. The document in front holds it: a document takes the app-global fill and stroke when it is made or opened and each time it comes to the front, and the next shape drawn takes them from it, so a shape is drawn with the fill and the stroke that the panels show.\n"
     },
     "stroke_color": {
       "type": "color",
@@ -26991,7 +26991,8 @@
               {
                 "doc.add_path_from_buffer": {
                   "buffer": "pencil",
-                  "fit_error": "4"
+                  "fit_error": "4",
+                  "fill_new_strokes": "false"
                 }
               }
             ]
@@ -34911,6 +34912,70 @@
                   "preview": "dialog.preview",
                   "color": "dialog.color"
                 }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "open_refused_notice": {
+      "summary": "The File Was Not Opened",
+      "description": "Notice shown on File > Open when the chosen file is not well-formed XML: a drawing that was cut short while it was copied, one that was damaged or badly edited by hand, or something that is no SVG file at all (row 825).\nA refused file opens no canvas. An empty canvas under the file's own name would look like the drawing, and saving it where File > Save writes to the file would put an empty drawing in its place. The documents that were open stay as they are, and the file is not written to.\nAll visible words live here; the app passes only the file's name. Not shown on Revert: there a saved version that does not open changes nothing.\n",
+      "modal": true,
+      "width": 420,
+      "params": {
+        "filename": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "state": {
+        "filename": {
+          "type": "string",
+          "default": ""
+        }
+      },
+      "init": {
+        "filename": "param.filename"
+      },
+      "content": {
+        "type": "container",
+        "layout": "column",
+        "style": {
+          "gap": 12,
+          "padding": 16
+        },
+        "children": [
+          {
+            "id": "open_refused_notice_file",
+            "type": "text",
+            "content": "{{dialog.filename}} is not a complete SVG drawing. It may be damaged or cut short."
+          },
+          {
+            "id": "open_refused_notice_unchanged",
+            "type": "text",
+            "content": "The file itself was not changed."
+          },
+          {
+            "type": "container",
+            "layout": "row",
+            "style": {
+              "gap": 8,
+              "alignment": "center"
+            },
+            "children": [
+              {
+                "type": "spacer",
+                "style": {
+                  "flex": 1
+                }
+              },
+              {
+                "id": "open_refused_notice_ok_btn",
+                "type": "button",
+                "label": "OK",
+                "variant": "primary",
+                "action": "dismiss_dialog"
               }
             ]
           }

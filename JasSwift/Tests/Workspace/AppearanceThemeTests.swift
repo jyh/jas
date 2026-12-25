@@ -91,7 +91,7 @@ struct AppearanceThemeTests {
         #expect(cases.count >= 4)
 
         let ws = try #require(WorkspaceData.load())
-        let ds = try #require(openYamlDialog(dialogId: "layer_options", rawParams: [:], liveState: [:]))
+        let ds = try #require(openYamlDialog(dialogId: "layer_options", params: [:], liveState: [:]))
 
         for c in cases {
             let name = try #require(c["name"] as? String)

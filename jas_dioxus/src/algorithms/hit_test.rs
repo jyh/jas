@@ -26,7 +26,8 @@
 //! * the `_with` form — takes a resolver, and is what document-level callers
 //!   (marquee, lasso, direct-select marquee) use.
 
-use crate::geometry::element::{flatten_path_commands, resolved_bounds_with, Element};
+use crate::geometry::element::{resolved_bounds_with, Element};
+use crate::geometry::measure::PathWalk;
 use crate::geometry::live::{
     resolved_rings, ElementResolver, LiveVariant, NullResolver, Within,
 };
@@ -165,6 +166,14 @@ fn element_intersects_polygon_local(
         // is already off the region).
         Element::Live(LiveVariant::Reference(r)) => r.drawn(resolver).is_some_and(|original| {
             element_intersects_polygon_with(&original, poly, &Within { outside: resolver, original: &r.target })
+        }),
+        // A transformed wrapper places its child under `t.matrix` (the
+        // wrapper's own `common.transform` is already off `poly`).
+        Element::Live(LiveVariant::Transformed(t)) => t.matrix.inverse().is_some_and(|inv| {
+            let child_poly: Vec<(f64, f64)> = poly.iter()
+                .map(|&(x, y)| inv.apply_point(x, y))
+                .collect();
+            element_intersects_polygon_with(&t.child, &child_poly, resolver)
         }),
         Element::Line(e) => {
             segment_intersects_polygon(e.x1, e.y1, e.x2, e.y2, poly)
@@ -464,16 +473,7 @@ pub fn segments_of_element_with(
             segs.push((last.0, last.1, first.0, first.1));
             segs
         }
-        Element::Path(e) => {
-            let pts = flatten_path_commands(&e.d);
-            if pts.len() >= 2 {
-                pts.windows(2)
-                    .map(|w| (w[0].0, w[0].1, w[1].0, w[1].1))
-                    .collect()
-            } else {
-                vec![]
-            }
-        }
+        Element::Path(e) => PathWalk::new(&e.d).segments(),
         Element::Live(v) => match v {
             // Unreachable from `segments_of_element_with`: `resolved_rings`
             // takes all five live kinds first, whatever the resolver. Left as
@@ -533,6 +533,17 @@ fn element_intersects_rect_local(
         // is already off the region).
         Element::Live(LiveVariant::Reference(r)) => r.drawn(resolver).is_some_and(|original| {
             element_intersects_rect_with(&original, rx, ry, rw, rh, &Within { outside: resolver, original: &r.target })
+        }),
+        // A transformed wrapper places its child under `t.matrix` (the
+        // wrapper's own `common.transform` is already off the region).
+        Element::Live(LiveVariant::Transformed(t)) => t.matrix.inverse().is_some_and(|inv| {
+            let corners = [
+                inv.apply_point(rx, ry),
+                inv.apply_point(rx + rw, ry),
+                inv.apply_point(rx + rw, ry + rh),
+                inv.apply_point(rx, ry + rh),
+            ];
+            element_intersects_polygon_with(&t.child, &corners, resolver)
         }),
         Element::Line(e) => {
             segment_intersects_rect(e.x1, e.y1, e.x2, e.y2, rx, ry, rw, rh)

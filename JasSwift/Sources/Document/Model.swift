@@ -430,7 +430,11 @@ public class Model: ObservableObject {
     /// (whose `TestOnly` / `Selection` intents additionally carry debug-only
     /// teeth; in Swift the `.testOnly` seclusion is compile-time — the
     /// `setDocumentForTest` helper lives in the test target).
+    ///
+    /// Every selection the artist makes is written here, so here it is made
+    /// `outermost` (LAYER_STRUCTURE.md §16.4), whoever built it.
     public func setDocumentUnbracketed(_ doc: Document, intent: NonUndoableIntent) {
+        var doc = doc
         // Selection teeth (Arc 1 FA): a `.selection` write may change ONLY the
         // `selection` field. `assert` runs in debug/test builds (like the
         // bracket guard in `setDocument` and the id-index gate) and is stripped
@@ -446,6 +450,7 @@ public class Model: ObservableObject {
                 "NonUndoableIntent.selection write differs from the old " +
                 "document outside selection state: reclassify the intent (or " +
                 "bracket the edit) instead of widening Selection.")
+            doc = doc.replacing(selection: outermost(doc.selection))
             if !inTxn && doc.selection != document.selection { selectedSinceCommit = true }
         }
         document = doc
@@ -770,6 +775,11 @@ public class Model: ObservableObject {
     /// typing session has changed counts before it ends: closing the document
     /// then would lose it (row 531). Mirrors Rust's `is_modified`.
     public var isModified: Bool { journalHead != savedJournalHead || hasOpenEdits }
+
+    /// `active_document.has_filename` (`runtime_contexts.yaml`): the document has
+    /// been saved to a file. `Untitled-N` is the name until then, and the empty
+    /// name is that of no document at all. Mirrors Rust's `has_filename`.
+    public var hasFilename: Bool { !filename.isEmpty && !filename.hasPrefix("Untitled-") }
 
     public init(document: Document = Document(), filename: String? = nil) {
         // Build the companion index BEFORE assigning `document`, because the

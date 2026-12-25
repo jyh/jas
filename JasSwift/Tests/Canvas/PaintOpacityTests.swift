@@ -6,7 +6,7 @@ import Testing
 /// `canvas/render.rs`.
 @Test func aPaintIsAsOpaqueAsItSays() throws {
     let cases = try #require(readFixture("paint/opacity.json")["cases"] as? [[String: Any]])
-    #expect(cases.count >= 29, "the corpus shrank")
+    #expect(cases.count >= 30, "the corpus shrank")
     for c in cases {
         let doc = svgToDocument("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 400 400\"><g>\(try #require(c["svg"] as? String))</g></svg>")
         let n = 320

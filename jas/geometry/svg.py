@@ -16,13 +16,13 @@ from geometry.normalize import dedupe_element_ids, normalize_document
 from geometry.element import (
     APPROX_CHAR_WIDTH_FACTOR,
     ArcTo, ArrowAlign, Arrowhead, BlendMode, Circle, ClosePath, Color, RgbColor, CompoundOperation,
-    CompoundShape, CurveTo, Element, clear_ids, flatten_path_commands, _arc_lengths, _path_bounds,
+    CompoundShape, CurveTo, Element, clear_ids, path_length, _path_bounds,
     Ellipse, Fill, Gradient, GradientStop, GradientType, Group, Layer, Mask, normalize_layer_color, Line, LineCap, LineJoin, LineTo, MoveTo, Path,
     PathCommand, Polygon, Polyline, QuadTo, Rect, RecordedElem, ReferenceElem,
     GeneratedElem, TransformedElem,
     SmoothCurveTo,
     SmoothQuadTo, SpreadMethod, Stroke, StrokeAlign, StrokeWidthPoint, Text, TextPath, Transform,
-    FillRule, Visibility, with_fill_gradient, with_mask, with_stroke_gradient,
+    FillRule, Visibility, _first_stop, with_fill_gradient, with_mask, with_stroke_gradient,
 )
 from geometry.live import COMPOUND_SCHEMA, without_carried_transform
 from geometry.path_ops import plain_segments
@@ -246,10 +246,21 @@ def _link_to(target: str) -> str:
     return "#" + _escape_xml(link)
 
 
+def _svg_text_folds(s: str) -> bool:
+    return s.startswith(" ") or s.endswith(" ") or "  " in s or "\t" in s
+
+
+# Every character XML 1.0 has no way to say (section 2.2), not even by its number.
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
 def _escape_xml(s: str) -> str:
     """Escape XML special characters including double quotes, matching Rust
-    ``escape_xml``. Used for every string emitted into XML by this serializer."""
-    return _sax_escape(s, _QUOTE)
+    ``escape_xml``. Used for every string emitted into XML by this serializer.
+    A character no file can hold is left out: with it the saved drawing would
+    not open again. The readers leave one out too, for the drawings saved so
+    until 2026-12-24."""
+    return _sax_escape(_NOT_XML.sub("", s), _QUOTE)
 
 
 def _stroke_profile_attrs(width_points, stroke_brush: str | None,
@@ -345,6 +356,31 @@ def _tspan_stroke_attrs(stroke, parent_stroke: Stroke | None) -> str:
         parts.append(f' jas:stroke-align="{stroke.align.value}"')
 
     return "".join(parts)
+
+
+def _says_line_in_ranges(elem) -> bool:
+    """Whether the line of a whole text is said round its ranges and not by the
+    text (TSPAN.md): SVG draws a text's line under every letter, also under a
+    range that says another or none. Mirrors the Rust ``says_line_in_ranges``."""
+    return (elem.text_decoration not in ("none", "")
+            and any(t.text_decoration is not None for t in elem.tspans))
+
+
+def _join_ranges(elem, written: list[str]) -> str:
+    """The ranges of ``elem`` as ``written``. Where its line is said in the
+    ranges, each row of them that says none of its own is in one tspan with that
+    line, which so keeps the text's colour. Mirrors the Rust ``join_ranges``."""
+    if not _says_line_in_ranges(elem):
+        return "".join(written)
+    out = ""
+    inside = False
+    for t, w in zip(elem.tspans, written):
+        if (t.text_decoration is None) != inside:
+            inside = not inside
+            out += (f'<tspan text-decoration="{_escape_xml(elem.text_decoration)}">' if inside
+                    else "</tspan>")
+        out += w
+    return out + ("</tspan>" if inside else "")
 
 
 def _tspan_svg(t, parent_translucent: bool = False, parent_stroke: Stroke | None = None) -> str:
@@ -1020,12 +1056,14 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             # match pattern now that Text/TextPath carry 11 extra
             # character-panel fields.
             elem_tp = elem
-            offset_attr = (f' startOffset="{_fmt(elem_tp.start_offset * 100)}%"'
-                           if elem_tp.start_offset > 0 else "")
+            offset_pct = _fmt(elem_tp.start_offset * 100)
+            offset_attr = (f' startOffset="{offset_pct}%"'
+                           if abs(elem_tp.start_offset) > 1e-12 and offset_pct not in ("0", "-0") else "")
             fw_attr = f' font-weight="{_escape_xml(elem_tp.font_weight)}"' if elem_tp.font_weight != "normal" else ""
             fst_attr = f' font-style="{_escape_xml(elem_tp.font_style)}"' if elem_tp.font_style != "normal" else ""
             td_attr = (f' text-decoration="{_escape_xml(elem_tp.text_decoration)}"'
-                       if elem_tp.text_decoration not in ("none", "") else "")
+                       if elem_tp.text_decoration not in ("none", "")
+                       and not _says_line_in_ranges(elem_tp) else "")
             extra = _text_extra_attrs(elem_tp)
             anchor_attr = (
                 f' text-anchor="{_escape_xml(elem_tp.text_anchor)}"'
@@ -1039,10 +1077,10 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             tp_is_flat = len(elem_tp.tspans) == 1 and elem_tp.tspans[0].has_no_overrides()
             if tp_is_flat:
                 tp_body = _escape_xml(elem_tp.content)
-                tp_space = ""
+                tp_space = ' xml:space="preserve"' if _svg_text_folds(elem_tp.content) else ""
             else:
                 parent_translucent = _has_fill_opacity(elem_tp.fill)
-                tp_body = "".join(_tspan_svg(t, parent_translucent, elem_tp.stroke) for t in elem_tp.tspans)
+                tp_body = _join_ranges(elem_tp, [_tspan_svg(t, parent_translucent, elem_tp.stroke) for t in elem_tp.tspans])
                 tp_space = ' xml:space="preserve"'
             return (f'{indent}<text'
                     f'{_fill_attrs(elem_tp.fill)}{_stroke_attrs(elem_tp.stroke)}'
@@ -1065,7 +1103,8 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             fw_attr = f' font-weight="{_escape_xml(elem_t.font_weight)}"' if elem_t.font_weight != "normal" else ""
             fst_attr = f' font-style="{_escape_xml(elem_t.font_style)}"' if elem_t.font_style != "normal" else ""
             td_attr = (f' text-decoration="{_escape_xml(elem_t.text_decoration)}"'
-                       if elem_t.text_decoration not in ("none", "") else "")
+                       if elem_t.text_decoration not in ("none", "")
+                       and not _says_line_in_ranges(elem_t) else "")
             extra = _text_extra_attrs(elem_t)
             anchor_attr = (
                 f' text-anchor="{_escape_xml(elem_t.text_anchor)}"'
@@ -1078,10 +1117,10 @@ def _element_svg_body(elem: Element, indent: str) -> str:
             is_flat = len(elem_t.tspans) == 1 and elem_t.tspans[0].has_no_overrides()
             if is_flat:
                 body = _escape_xml(elem_t.content)
-                space_attr = ""
+                space_attr = ' xml:space="preserve"' if _svg_text_folds(elem_t.content) else ""
             else:
                 parent_translucent = _has_fill_opacity(elem_t.fill)
-                body = "".join(_tspan_svg(t, parent_translucent, elem_t.stroke) for t in elem_t.tspans)
+                body = _join_ranges(elem_t, [_tspan_svg(t, parent_translucent, elem_t.stroke) for t in elem_t.tspans])
                 space_attr = ' xml:space="preserve"'
             return (f'{indent}<text x="{_fmt(_px(elem_t.x))}" y="{_fmt(_px(svg_y))}"'
                     f' font-family="{_escape_xml(_family_to_css(elem_t.font_family))}"'
@@ -1857,14 +1896,30 @@ def _parse_svg_number_list(raw: str) -> list[float] | None:
     return out
 
 
-def _parse_color_opt(s: str) -> Color | None:
+_BLACK_CSS = ("srgb", 0.0, 0.0, 0.0, 1.0)
+
+
+def _parse_color_raw(s: str, current_color=None):
+    """Parse color string into an uncut CSS Color 4/5 tuple."""
+    from .svg_color4 import parse_css_color4_raw
+    return parse_css_color4_raw(
+        s,
+        named_colors=_NAMED_COLORS,
+        num_strict=_parse_svg_number_strict,
+        allow_transparent=True,
+        current_color=current_color,
+    )
+
+
+def _parse_color_opt(s: str, current_color=None, allow_transparent: bool = False) -> Color | None:
     """Parse color string without logging: CSS Color 4/5 named/system/hex/functional."""
     from .svg_color4 import parse_css_color4
     rgba = parse_css_color4(
         s,
         named_colors=_NAMED_COLORS,
         num_strict=_parse_svg_number_strict,
-        allow_transparent=False,
+        allow_transparent=allow_transparent,
+        current_color=current_color,
     )
     if rgba is None:
         return None
@@ -1886,10 +1941,7 @@ def _parse_color(s: str) -> Color | None:
 
 def _is_valid_color_value(s: str) -> bool:
     """Whether ``s`` is a valid CSS ``color`` value (not an unknown name)."""
-    low = _trim_svg_ws(s).lower()
-    if low in ("transparent", "currentcolor"):
-        return True
-    return _parse_color_opt(s) is not None
+    return _parse_color_raw(s, current_color=_BLACK_CSS) is not None
 
 
 def _split_paint_url(v: str) -> tuple[str, str, str] | None:
@@ -1950,19 +2002,17 @@ def _split_paint_url(v: str) -> tuple[str, str, str] | None:
 def _is_valid_paint_value(s: str) -> bool:
     """Whether ``s`` is a valid SVG ``fill``/``stroke`` paint value."""
     t = _trim_svg_ws(s)
-    low = t.lower()
-    if low in ("none", "transparent", "currentcolor"):
+    if t.lower() == "none":
         return True
     if len(t) >= 4 and t[:4].isascii() and t[:4].lower() == "url(":
         sp = _split_paint_url(t)
         if sp is None:
             return False
         rest = sp[2]
-        if not rest:
+        if not rest or rest.lower() == "none":
             return True
-        rlow = rest.lower()
-        return rlow in ("none", "transparent", "currentcolor") or _parse_color_opt(rest) is not None
-    return _parse_color_opt(t) is not None
+        return _is_valid_color_value(rest)
+    return _is_valid_color_value(t)
 
 
 _PAINT_UNSET = object()
@@ -1988,7 +2038,11 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
             if low == "currentcolor":
                 return
             if _is_valid_color_value(v):
-                here["color"] = v
+                here["color"] = (
+                    _resolve_color_current_color(v, here.get("color", "rgb(0,0,0)"))
+                    if _color_uses_current_color(v)
+                    else v
+                )
         elif _is_valid_paint_value(v):
             here[prop] = v
 
@@ -2010,27 +2064,47 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
     return here
 
 
-def _paint_current_color_url(val: str) -> str | None:
-    """The part of a paint before ``currentColor``: ``""`` for the word alone,
-    ``url(#id)`` where it is the fallback, ``None`` where it is not said."""
+def _color_uses_current_color(val: str) -> bool:
+    from .svg_color4 import color_uses_current_color
+    return color_uses_current_color(val)
+
+
+def _resolve_color_current_color(val: str, current: str) -> str:
     t = _trim_svg_ws(val)
     if t.isascii() and t.lower() == "currentcolor":
-        return ""
-    sp = _split_paint_url(t)
-    if sp is not None and sp[2].isascii() and sp[2].lower() == "currentcolor":
-        return sp[0]
-    return None
+        return current
+    if not _color_uses_current_color(t):
+        return val
+    from .svg_color4 import format_css_color4
+    cur_css = _parse_color_raw(current)
+    if cur_css is None:
+        cur_css = _BLACK_CSS
+    res = _parse_color_raw(t, current_color=cur_css)
+    if res is not None:
+        formatted = format_css_color4(res)
+        if formatted is not None:
+            return formatted
+    return val
 
 
 def _paint_uses_current_color(val: str) -> bool:
-    return _paint_current_color_url(val) is not None
+    t = _trim_svg_ws(val)
+    sp = _split_paint_url(t)
+    if sp is not None:
+        return _color_uses_current_color(sp[2])
+    return _color_uses_current_color(t)
 
 
 def _resolve_paint_current_color(val: str, current: str) -> str:
-    url = _paint_current_color_url(val)
-    if url is None:
+    t = _trim_svg_ws(val)
+    sp = _split_paint_url(t)
+    if sp is not None:
+        if _color_uses_current_color(sp[2]):
+            return f"{sp[0]} {_resolve_color_current_color(sp[2], current)}"
         return val
-    return f"{url} {current}" if url else current
+    if _color_uses_current_color(t):
+        return _resolve_color_current_color(t, current)
+    return val
 
 
 def _effective_paint(here: dict[str, str], prop: str, default: str | None) -> str | None:
@@ -2227,7 +2301,6 @@ _STD_GRADIENT_INHERITED = (
 )
 
 _ACTIVE_STD_GRADIENTS: dict[str, dict] = {}
-_ACTIVE_VIEWPORT_PT: tuple[float, float] = (300.0 * _PX_TO_PT, 150.0 * _PX_TO_PT)
 
 
 def _absolute_length_px(s: str) -> float | None:
@@ -2281,19 +2354,6 @@ def _root_user_unit_pt(root: ET.Element) -> float:
     else:
         px_per_unit = 1.0
     return px_per_unit * _PX_TO_PT if (math.isfinite(px_per_unit) and px_per_unit > 0.0) else _PX_TO_PT
-
-
-def _root_viewport_pt(root: ET.Element) -> tuple[float, float]:
-    vb = _parse_view_box(root.get("viewBox"))
-    if vb is not None:
-        return (_pt(vb[2]), _pt(vb[3]))
-    w_raw = root.get("width")
-    h_raw = root.get("height")
-    w = _absolute_length_px(w_raw) if w_raw else None
-    h = _absolute_length_px(h_raw) if h_raw else None
-    vw = w if (w is not None and w > 0.0) else 300.0
-    vh = h if (h is not None and h > 0.0) else 150.0
-    return (vw * _PX_TO_PT, vh * _PX_TO_PT)
 
 
 def _link_fragment_id(raw: str) -> str | None:
@@ -2364,7 +2424,7 @@ def _inline_style_map(node: ET.Element) -> dict[str, str]:
     return out
 
 
-def _node_current_color_rgb(node: ET.Element, inherited: tuple[RgbColor, float] | None) -> tuple[RgbColor, float] | None:
+def _node_current_color_css(node: ET.Element, inherited):
     styles = _inline_style_map(node)
     raw = styles.get("color", node.get("color"))
     if raw is None:
@@ -2376,12 +2436,9 @@ def _node_current_color_rgb(node: ET.Element, inherited: tuple[RgbColor, float] 
     if low in ("inherit", "unset", "revert", "currentcolor"):
         return inherited
     if low == "transparent":
-        return (RgbColor(0.0, 0.0, 0.0), 0.0)
-    c = _parse_color_opt(t)
-    if c is None:
-        return inherited
-    r, g, b, a = c.to_rgba()
-    return (RgbColor(r, g, b), min(max(a, 0.0), 1.0))
+        return ("srgb", 0.0, 0.0, 0.0, 0.0)
+    c = _parse_color_raw(t, current_color=inherited if inherited is not None else _BLACK_CSS)
+    return c if c is not None else inherited
 
 
 def _resolve_stop_color(raw: str | None, current: tuple[RgbColor, float] | None) -> tuple[RgbColor, float]:
@@ -2424,10 +2481,10 @@ def _node_stop_opacity(node: ET.Element, parent_so: float) -> float:
 
 def _node_stop_color(
     node: ET.Element,
-    parent_sc: tuple[RgbColor, float] | None,
-) -> tuple[RgbColor, float] | None:
-    """The computed ``stop-color``; ``None`` is the word ``currentColor``, which goes down
-    to what inherits it as the word: the stop's own ``color`` answers it."""
+    parent_sc: tuple[RgbColor, float] | str,
+) -> tuple[RgbColor, float] | str:
+    """The computed ``stop-color``; a ``str`` holds an expression using ``currentColor``,
+    which goes down to what inherits it unresolved so the stop's own ``color`` answers it."""
     styles = _inline_style_map(node)
     for raw in (styles.get("stop-color"), node.get("stop-color")):
         if raw is None:
@@ -2440,8 +2497,8 @@ def _node_stop_color(
             return (RgbColor(0.0, 0.0, 0.0), 1.0)
         if low == "transparent":
             return (RgbColor(0.0, 0.0, 0.0), 0.0)
-        if low == "currentcolor":
-            return None
+        if _color_uses_current_color(t) and _is_valid_color_value(t):
+            return t
         c = _parse_color_opt(t)
         if c is not None:
             r, g, b, a = c.to_rgba()
@@ -2451,16 +2508,16 @@ def _node_stop_color(
 
 def _collect_std_gradients(
     root: ET.Element,
-    init_color: tuple[RgbColor, float] | None,
+    init_color,
     out: dict[str, dict],
 ) -> None:
     black_stop = (RgbColor(0.0, 0.0, 0.0), 1.0)
-    stack: list[tuple[ET.Element, tuple[RgbColor, float] | None, float, tuple[RgbColor, float] | None]] = [
+    stack: list[tuple[ET.Element, object, float, tuple[RgbColor, float] | str]] = [
         (root, init_color, 1.0, black_stop)
     ]
     while stack:
         node, inherited_color, parent_so, parent_sc = stack.pop()
-        here_color = _node_current_color_rgb(node, inherited_color)
+        here_color = _node_current_color_css(node, inherited_color)
         here_so = _node_stop_opacity(node, parent_so)
         here_sc = _node_stop_color(node, parent_sc)
         tag = _strip_ns(node.tag)
@@ -2476,8 +2533,21 @@ def _collect_std_gradients(
                     off = _parse_svg_number_or_pct(c.get("offset") or "0")
                     off = max(min(max(off if off is not None else 0.0, 0.0), 1.0), prev_off)
                     prev_off = off
-                    stop_cur = _node_current_color_rgb(c, here_color)
-                    col, col_alpha = _node_stop_color(c, here_sc) or stop_cur or black_stop
+                    stop_cur = _node_current_color_css(c, here_color)
+                    sc = _node_stop_color(c, here_sc)
+                    if isinstance(sc, str):
+                        parsed = _parse_color_opt(
+                            sc,
+                            current_color=stop_cur if stop_cur is not None else _BLACK_CSS,
+                            allow_transparent=True,
+                        )
+                        if parsed is not None:
+                            pr, pg, pb, pa = parsed.to_rgba()
+                            col, col_alpha = RgbColor(pr, pg, pb), min(max(pa, 0.0), 1.0)
+                        else:
+                            col, col_alpha = black_stop
+                    else:
+                        col, col_alpha = sc
                     so = _node_stop_opacity(c, here_so)
                     r, g, b, _ = col.to_rgba()
                     op = so * col_alpha
@@ -2508,7 +2578,7 @@ def _collect_std_gradients(
 
 def _resolve_std_gradient_hrefs(found: dict[str, dict]) -> None:
     def _href_of(d: dict) -> str | None:
-        h = d["attrs"].get("href") or d["attrs"].get("xlink:href")
+        h = d["attrs"]["href"] if "href" in d["attrs"] else d["attrs"].get("xlink:href")
         if h is None:
             return None
         return _link_fragment_id(h)
@@ -2772,26 +2842,12 @@ def _resolve_std_gradient(
         sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
         return ("solid", sol) if sol is not None else ("empty", None)
 
-    vp_w, vp_h = _ACTIVE_VIEWPORT_PT
     spread = next((m for m in SpreadMethod if m.value == attrs.get("spreadMethod")), SpreadMethod.PAD)
 
-    def _num_obb(k: str, d: float) -> float:
-        raw = attrs.get(k)
-        if raw is None:
-            return d
-        v = _parse_svg_number_or_pct(raw)
-        return v if v is not None else d
-
-    def _len_usu(k: str, default_frac: float, ref_pt: float) -> float:
-        raw = attrs.get(k)
-        if raw is None:
-            return default_frac * ref_pt
-        t = _trim_svg_ws(raw)
-        if t.endswith("%"):
-            v = _parse_svg_number_strict(t[:-1])
-            return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
-        px = _absolute_length_px(t)
-        return _pt(px) if px is not None else default_frac * ref_pt
+    def _at(k: str, default: float = 0.0) -> float:
+        # `_settle_place` made each one a number.
+        v = _parse_svg_number_strict(attrs.get(k, ""))
+        return default if v is None else _pt(v) if user_space else v
 
     def _degenerate_solid() -> tuple[str, object]:
         sol = (
@@ -2802,16 +2858,7 @@ def _resolve_std_gradient(
         return ("solid", sol) if sol is not None else ("empty", None)
 
     if not defn["radial"]:
-        if user_space:
-            gx0 = _len_usu("x1", 0.0, vp_w)
-            gy0 = _len_usu("y1", 0.0, vp_h)
-            gx1 = _len_usu("x2", 1.0, vp_w)
-            gy1 = _len_usu("y2", 0.0, vp_h)
-        else:
-            gx0 = _num_obb("x1", 0.0)
-            gy0 = _num_obb("y1", 0.0)
-            gx1 = _num_obb("x2", 1.0)
-            gy1 = _num_obb("y2", 0.0)
+        gx0, gy0, gx1, gy1 = _at("x1"), _at("y1"), _at("x2"), _at("y2")
         vx = gx1 - gx0
         vy = gy1 - gy0
         if vx * vx + vy * vy <= 0.0:
@@ -2865,15 +2912,9 @@ def _resolve_std_gradient(
 
     # The file's circle; `m` below lays it on the page: a gradient's own
     # transform, and the shape's box where the circle is said in parts of it.
-    if user_space:
-        c = (_len_usu("cx", 0.5, vp_w), _len_usu("cy", 0.5, vp_h))
-        r = _len_usu("r", 0.5, math.hypot(vp_w, vp_h) / math.sqrt(2.0))
-        f = (_len_usu("fx", 0.5, vp_w) if "fx" in attrs else c[0],
-             _len_usu("fy", 0.5, vp_h) if "fy" in attrs else c[1])
-    else:
-        c = (_num_obb("cx", 0.5), _num_obb("cy", 0.5))
-        r = _num_obb("r", 0.5)
-        f = (_num_obb("fx", c[0]), _num_obb("fy", c[1]))
+    c = (_at("cx"), _at("cy"))
+    r = _at("r")
+    f = (_at("fx", c[0]), _at("fy", c[1]))
     if r <= 0.0:
         return _degenerate_solid()
     if bbox is None:
@@ -2984,6 +3025,12 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
                 kind, payload, _ = res
                 if kind == "gradient":
                     elem = with_fill_gradient(elem, payload)
+                    # The fade of a fill lives on the Fill, which a gradient without
+                    # a fallback colour does not have: it gets the solid under a
+                    # gradient, the colour of the first stop (GRADIENT.md, Demotion).
+                    opacity = _safe_float(node.get("fill-opacity"), 1.0)
+                    if elem.fill is None and opacity < 1.0 and (first := _first_stop(payload)) is not None:
+                        elem = dataclasses.replace(elem, fill=Fill(first, opacity))
                 elif kind == "solid" and payload is not None:
                     c, stop_alpha = payload
                     opacity = _safe_float(node.get("fill-opacity"), 1.0) * stop_alpha
@@ -4067,40 +4114,14 @@ def _recolor_alpha_mask_element(elem: Element) -> Element:
 def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float, float, float, float] | None:
     if not any(m_node.get(k) is not None for k in ("x", "y", "width", "height")):
         return None
-    usu = _trim_svg_ws(m_node.get("maskUnits") or "") == "userSpaceOnUse"
-    vp_w, vp_h = _ACTIVE_VIEWPORT_PT
-
-    def num_frac(k: str, default: float) -> float:
-        raw = m_node.get(k)
-        if raw is None:
-            return default
-        v = _parse_svg_number_or_pct(raw)
-        return v if v is not None else default
-
-    def len_usu(k: str, default_frac: float, ref_pt: float) -> float:
-        raw = m_node.get(k)
-        if raw is None:
-            return default_frac * ref_pt
-        t = _trim_svg_ws(raw)
-        if t.endswith("%"):
-            v = _parse_svg_number_strict(t[:-1])
-            return (v / 100.0) * ref_pt if v is not None else default_frac * ref_pt
-        v = _absolute_length_px(t)
-        if v is not None:
-            return _pt(v)
-        return default_frac * ref_pt
-
+    usu = m_node.get("maskUnits") == "userSpaceOnUse"
+    # `_settle_place` made each one a number.
+    x, y, w, h = (_parse_svg_number_strict(m_node.get(k) or "") or 0.0 for k in ("x", "y", "width", "height"))
     if usu:
-        rx = len_usu("x", -0.1, vp_w)
-        ry = len_usu("y", -0.1, vp_h)
-        rw = len_usu("width", 1.2, vp_w)
-        rh = len_usu("height", 1.2, vp_h)
+        rx, ry, rw, rh = _pt(x), _pt(y), _pt(w), _pt(h)
     else:
         bx, by, bw, bh = _gradient_bbox(target)
-        rx = bx + num_frac("x", -0.1) * bw
-        ry = by + num_frac("y", -0.1) * bh
-        rw = num_frac("width", 1.2) * bw
-        rh = num_frac("height", 1.2) * bh
+        rx, ry, rw, rh = bx + x * bw, by + y * bh, w * bw, h * bh
     return (rx, ry, rw, rh) if (rw >= 0.0 and rh >= 0.0) else None
 
 
@@ -4151,7 +4172,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         # External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified
         # in Chrome), `<mask>` itself does not take a `transform` attribute;
         # child elements inside `<mask>` carry their own transforms.
-        is_obb = _trim_svg_ws(m_node.get("maskContentUnits") or "") == "objectBoundingBox"
+        is_obb = m_node.get("maskContentUnits") == "objectBoundingBox"
         if is_obb:
             bx, by, bw, bh = _gradient_bbox(target)
             if not (bw > 0.0 and bh > 0.0):
@@ -4292,6 +4313,20 @@ def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) ->
     if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
         elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
     return _apply_clip_and_mask_attrs(node, elem)
+
+
+def _text_path_commands(node: ET.Element) -> tuple[PathCommand, ...]:
+    """The path that a `<textPath>` runs along, with the `transform` of the path it names."""
+    d = _parse_path_d(node.attrib["path"] if "path" in node.attrib else node.attrib.get("d", ""))
+    path_tf_str = node.get(_TEXTPATH_TRANSFORM_ATTR)
+    if path_tf_str and d:
+        path_tf = _parse_transform_str(path_tf_str, scale_lengths=True)
+        if path_tf is not None and all(
+            math.isfinite(v)
+            for v in (path_tf.a, path_tf.b, path_tf.c, path_tf.d, path_tf.e, path_tf.f)
+        ):
+            d = map_path_commands(d, path_tf)
+    return d
 
 
 def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
@@ -4445,16 +4480,9 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         for child in node:
             ctag = _strip_ns(child.tag)
             if ctag == "textPath":
-                d_str = child.get("path") or child.get("d") or ""
-                d = _parse_path_d(d_str)
-                path_tf_str = child.get(_TEXTPATH_TRANSFORM_ATTR)
-                if path_tf_str and d:
-                    path_tf = _parse_transform_str(path_tf_str, scale_lengths=True)
-                    if path_tf is not None and all(
-                        math.isfinite(v)
-                        for v in (path_tf.a, path_tf.b, path_tf.c, path_tf.d, path_tf.e, path_tf.f)
-                    ):
-                        d = map_path_commands(d, path_tf)
+                d = _text_path_commands(child)
+                if child.get("side") == "right" and d:
+                    d = _reverse_path_commands(d)
                 # Prefer <tspan> children inside the <textPath>; fall
                 # back to flat string content when none are present.
                 tp_tspans = _collect_tspan_children(child, parent_px=fs_px, parent_stroke=stroke)
@@ -4467,6 +4495,7 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 # units or an absolute length), scaled by the referenced
                 # path's `pathLength` when present, matching Rust and Swift.
                 offset_str = _trim_svg_ws(child.get("startOffset") or "0")
+                total_len: float | None = None
                 if offset_str.endswith("%"):
                     start_offset = (_parse_svg_number_strict(offset_str[:-1]) or 0.0) / 100.0
                 else:
@@ -4482,9 +4511,8 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                             return None
                         start_offset = 0.0
                     elif raw_pl is not None and pl is not None and pl > 0.0:
-                        pts = flatten_path_commands(d)
-                        total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
-                        if total > 0.0:
+                        total_len = path_length(d)
+                        if total_len > 0.0:
                             start_offset = along_u / pl
                             if not math.isfinite(start_offset):
                                 return None
@@ -4492,9 +4520,16 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                             start_offset = 0.0
                     else:
                         along = _pt(along_u)
-                        pts = flatten_path_commands(d)
-                        total = _arc_lengths(pts)[-1] if len(pts) >= 2 else 0.0
-                        start_offset = (along / total) if total > 0.0 else 0.0
+                        total_len = path_length(d)
+                        start_offset = (along / total_len) if total_len > 0.0 else 0.0
+                extra_raw = child.get(_TEXTPATH_EXTRA_OFFSET_ATTR)
+                if extra_raw is not None:
+                    extra_px = _parse_svg_number_strict(_trim_svg_ws(extra_raw))
+                    if extra_px is not None and math.isfinite(extra_px) and extra_px != 0.0:
+                        if total_len is None:
+                            total_len = path_length(d)
+                        if total_len > 0.0:
+                            start_offset += _pt(extra_px) / total_len
                 tp = TextPath(
                     d=d, content=tp_content, start_offset=start_offset,
                     font_family=ff, font_size=fs,
@@ -4667,10 +4702,12 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         # (F-svg-use: any <use> becomes a reference). The reference's
         # own id/opacity/transform came from the common attrs above;
         # href (xlink:href fallback) names the target, '#' stripped.
-        href = (node.get("href")
-                or node.get(f"{{{_XLINK_NS}}}href")
-                or node.get("xlink:href")
-                or "")
+        if "href" in node.attrib:
+            href = node.attrib["href"]
+        elif f"{{{_XLINK_NS}}}href" in node.attrib:
+            href = node.attrib[f"{{{_XLINK_NS}}}href"]
+        else:
+            href = node.attrib.get("xlink:href", "")
         target = _link_fragment_id(href) or ""
         # Symbols P4: the instance transform field rides
         # data-jas-instance-transform (same matrix format as the render CTM
@@ -5047,7 +5084,7 @@ _FLATTEN_INHERITED_ATTRS = (
     "color",
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
-    "dominant-baseline",
+    "dominant-baseline", "direction",
     "visibility",
 )
 _FLATTEN_NON_VISUAL_TAGS = frozenset({
@@ -5741,6 +5778,64 @@ _CSS_TRANSFORM_PENDING_ATTRS = (
 )
 _TEXTPATH_TRANSFORM_ATTR = "_jas_path_tf"
 _TEXTPATH_PATH_LENGTH_ATTR = "_jas_path_len"
+_TEXTPATH_EXTRA_OFFSET_ATTR = "_jas_tp_offset_px"
+
+
+def _reverse_path_commands(cmds: tuple[PathCommand, ...]) -> tuple[PathCommand, ...]:
+    """Reverse plain-segment path geometry for SVG 2 `<textPath side="right">`:
+    reverse every subpath's segments and emit subpaths in reverse order so text
+    flows from the end to the start (`_parse_path_d` expands S/T/A via
+    `plain_segments`)."""
+    subpaths: list[tuple[tuple[float, float], tuple[float, float], list[tuple[tuple[float, float], PathCommand]], bool]] = []
+    cur_x = cur_y = start_x = start_y = 0.0
+    has_subpath = False
+    cur_segs: list[tuple[tuple[float, float], PathCommand]] = []
+
+    def flush(closed: bool) -> None:
+        nonlocal has_subpath, cur_segs
+        if has_subpath:
+            subpaths.append(((start_x, start_y), (cur_x, cur_y), cur_segs, closed))
+            cur_segs = []
+            has_subpath = False
+
+    for cmd in cmds:
+        match cmd:
+            case MoveTo(x, y):
+                flush(False)
+                cur_x = start_x = x
+                cur_y = start_y = y
+                has_subpath = True
+            case LineTo(x, y) | CurveTo(_, _, _, _, x, y) | QuadTo(_, _, x, y):
+                if not has_subpath:
+                    start_x, start_y, has_subpath = cur_x, cur_y, True
+                cur_segs.append(((cur_x, cur_y), cmd))
+                cur_x, cur_y = x, y
+            case ClosePath():
+                if has_subpath:
+                    if abs(cur_x - start_x) > 1e-9 or abs(cur_y - start_y) > 1e-9:
+                        cur_segs.append(((cur_x, cur_y), LineTo(start_x, start_y)))
+                    cur_x, cur_y = start_x, start_y
+                    flush(True)
+    flush(False)
+
+    non_empty = [sp for sp in subpaths if sp[2]]
+    if non_empty:
+        subpaths = non_empty
+
+    out: list[PathCommand] = []
+    for (sx, sy), (ex, ey), segs, closed in reversed(subpaths):
+        out.append(MoveTo(sx, sy) if closed else MoveTo(ex, ey))
+        for (p0x, p0y), seg in reversed(segs):
+            match seg:
+                case LineTo():
+                    out.append(LineTo(p0x, p0y))
+                case CurveTo(x1, y1, x2, y2, _, _):
+                    out.append(CurveTo(x2, y2, x1, y1, p0x, p0y))
+                case QuadTo(x1, y1, _, _):
+                    out.append(QuadTo(x1, y1, p0x, p0y))
+        if closed:
+            out.append(ClosePath())
+    return tuple(out)
 # Where a path can stand and still be laid out, which is when its own transform counts
 # for a text along it. Not in a `<title>`, a `<foreignObject>` or what no browser knows.
 _TEXTPATH_PATH_STANDS_IN = frozenset({
@@ -6213,8 +6308,12 @@ def _parse_css_transform_origin(
     tokens = _split_top_level_ws(s)
     if not tokens or len(tokens) > 3:
         return None
-    if len(tokens) == 1 and tokens[0].isascii() and tokens[0].lower() in ("initial", "unset", "revert"):
-        return (ref_x, ref_y)
+    if len(tokens) == 1 and tokens[0].isascii():
+        low0 = tokens[0].lower()
+        if low0 in ("initial", "unset"):
+            return (ref_x + 0.5 * ref_w, ref_y + 0.5 * ref_h)
+        if low0 == "revert":
+            return (ref_x, ref_y)
 
     def kind_of(tok: str) -> str:
         low = tok.lower() if tok.isascii() else ""
@@ -6893,35 +6992,139 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
             frames[-1][2] = _union_bbox(so_far, box)
 
 
-def _node_needs_bbox_transform(node: ET.Element) -> bool:
-    raw_box = node.attrib.get(_CSS_TRANSFORM_BOX_ATTR)
+_DEFAULT_PARENT_TF = (None, ("initial",), "view-box", None, None, None)
+
+
+def _resolve_css_transform_box_val(raw_box: str | None, parent_tbox: str) -> str:
     if raw_box is None:
-        return False
-    tb = _parse_css_transform_box(raw_box)
+        return "view-box"
+    s = _trim_svg_ws(raw_box)
+    if s.isascii() and s.lower() == "inherit":
+        return parent_tbox
+    return _parse_css_transform_box(s) or "view-box"
+
+
+def _resolve_css_origin_token(
+    raw: str, font: float, allow_unitless: bool, parent_origin, is_root: bool
+):
+    s = _trim_svg_ws(raw)
+    if not s:
+        return None
+    if s.isascii():
+        low = s.lower()
+        if low in ("initial", "unset"):
+            return ("initial",)
+        if low == "revert":
+            return ("initial",) if is_root else ("zero",)
+        if low == "inherit":
+            return parent_origin
+    if _parse_css_transform_origin(s, 0.0, 0.0, 100.0, 100.0, 16.0, allow_unitless, 16.0, 100.0, 100.0) is not None:
+        return ("css", s, font, allow_unitless)
+    return None
+
+
+def _resolve_node_origin(
+    css_origin: str | None, attr_origin: str | None, font: float, parent_origin, is_root: bool
+):
+    default_origin = ("initial",) if is_root else ("zero",)
+    if css_origin is not None:
+        got = _resolve_css_origin_token(css_origin, font, False, parent_origin, is_root)
+        if got is not None:
+            return got
+    if attr_origin is not None:
+        got = _resolve_css_origin_token(attr_origin, font, True, parent_origin, is_root)
+        if got is not None:
+            return got
+    return default_origin
+
+
+def _resolve_css_translate_val(css_tr: str | None, font: float, parent_tr):
+    if css_tr is None:
+        return None
+    s = _trim_svg_ws(css_tr)
+    if s.isascii():
+        low = s.lower()
+        if low == "inherit":
+            return parent_tr
+        if low in ("none", "initial", "unset", "revert"):
+            return None
+    return (s, font) if _is_valid_css_translate(s) else None
+
+
+def _resolve_css_rotate_val(css_rot: str | None, parent_rot):
+    if css_rot is None:
+        return None
+    s = _trim_svg_ws(css_rot)
+    if s.isascii():
+        low = s.lower()
+        if low == "inherit":
+            return parent_rot
+        if low in ("none", "initial", "unset", "revert"):
+            return None
+    return s if _is_valid_css_rotate(s) else None
+
+
+def _resolve_css_scale_val(css_sc: str | None, parent_sc):
+    if css_sc is None:
+        return None
+    s = _trim_svg_ws(css_sc)
+    if s.isascii():
+        low = s.lower()
+        if low == "inherit":
+            return parent_sc
+        if low in ("none", "initial", "unset", "revert"):
+            return None
+    return s if _is_valid_css_scale(s) else None
+
+
+def _node_needs_bbox_transform(node: ET.Element, parent_tf=None) -> bool:
+    pt = parent_tf if parent_tf is not None else _DEFAULT_PARENT_TF
+    tb = _resolve_css_transform_box_val(node.attrib.get(_CSS_TRANSFORM_BOX_ATTR), pt[2])
     return tb in ("fill-box", "stroke-box")
 
 
 def _node_inherited_transform_value(
-    node: ET.Element, font: float, parent_tf
+    node: ET.Element, font: float, parent_tf, is_root: bool = False
 ):
-    """Return this node's un-origined transform value for children that say
-    `transform: inherit`: `None`, `("matrix", Transform)`, or `("css", val, font)`."""
+    """Return this node's computed transform properties handed down to children
+    that declare `inherit`: `(transform, origin, tbox, translate, rotate, scale)`."""
+    pt = parent_tf if parent_tf is not None else _DEFAULT_PARENT_TF
+    p_tf, p_origin, p_box, p_tr, p_rot, p_sc = pt
     css_tf = node.attrib.get(_CSS_TRANSFORM_ATTR)
+    next_tf = None
     if css_tf is not None:
         s = _trim_svg_ws(css_tf)
         low = s.lower() if s.isascii() else ""
         if low == "inherit":
-            return parent_tf
-        if low in ("none", "initial", "unset", "revert"):
-            return None
-        if _is_valid_css_transform(css_tf):
-            return ("css", css_tf, font)
-    raw_attr = node.attrib.get("transform")
-    if raw_attr is not None:
-        m = _parse_transform_str(raw_attr, scale_lengths=False)
-        if m is not None:
-            return ("matrix", m)
-    return None
+            next_tf = p_tf
+        elif low in ("none", "initial", "unset", "revert"):
+            next_tf = None
+        elif _is_valid_css_transform(css_tf):
+            next_tf = ("css", css_tf, font)
+        else:
+            raw_attr = node.attrib.get("transform")
+            if raw_attr is not None:
+                m = _parse_transform_str(raw_attr, scale_lengths=False)
+                if m is not None:
+                    next_tf = ("matrix", m)
+    else:
+        raw_attr = node.attrib.get("transform")
+        if raw_attr is not None:
+            m = _parse_transform_str(raw_attr, scale_lengths=False)
+            if m is not None:
+                next_tf = ("matrix", m)
+    next_origin = _resolve_node_origin(
+        node.attrib.get(_CSS_TRANSFORM_ORIGIN_ATTR),
+        node.attrib.get("transform-origin"),
+        font,
+        p_origin,
+        is_root,
+    )
+    next_box = _resolve_css_transform_box_val(node.attrib.get(_CSS_TRANSFORM_BOX_ATTR), p_box)
+    next_tr = _resolve_css_translate_val(node.attrib.get(_CSS_TRANSLATE_ATTR), font, p_tr)
+    next_rot = _resolve_css_rotate_val(node.attrib.get(_CSS_ROTATE_ATTR), p_rot)
+    next_sc = _resolve_css_scale_val(node.attrib.get(_CSS_SCALE_ATTR), p_sc)
+    return (next_tf, next_origin, next_box, next_tr, next_rot, next_sc)
 
 
 def _settle_transform(
@@ -6939,6 +7142,8 @@ def _settle_transform(
     and `transform-box` into a plain SVG `transform` attribute."""
     if not any(k in node.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS):
         return
+    pt = parent_tf if parent_tf is not None else _DEFAULT_PARENT_TF
+    p_tf, p_origin, p_box, p_tr, p_rot, p_sc = pt
     css_tf = node.attrib.pop(_CSS_TRANSFORM_ATTR, None)
     css_origin = node.attrib.pop(_CSS_TRANSFORM_ORIGIN_ATTR, None)
     css_box = node.attrib.pop(_CSS_TRANSFORM_BOX_ATTR, None)
@@ -6947,7 +7152,7 @@ def _settle_transform(
     css_sc = node.attrib.pop(_CSS_SCALE_ATTR, None)
     attr_origin = node.attrib.pop("transform-origin", None)
 
-    tbox = _parse_css_transform_box(css_box) if css_box is not None else "view-box"
+    tbox = _resolve_css_transform_box_val(css_box, p_box)
     if tbox == "fill-box":
         rx, ry, rw, rh = _node_ref_bbox(node, False, unit) or (0.0, 0.0, 0.0, 0.0)
     elif tbox == "stroke-box":
@@ -6958,12 +7163,12 @@ def _settle_transform(
     tf: Transform | None
     if css_tf is not None:
         if _trim_svg_ws(css_tf).lower() == "inherit":
-            if parent_tf is None:
+            if p_tf is None:
                 tf = None
-            elif parent_tf[0] == "matrix":
-                tf = parent_tf[1]
+            elif p_tf[0] == "matrix":
+                tf = p_tf[1]
             else:
-                ok, parsed = _parse_css_transform_list(parent_tf[1], rw, rh, parent_tf[2], root_font, root_vw, root_vh)
+                ok, parsed = _parse_css_transform_list(p_tf[1], rw, rh, p_tf[2], root_font, root_vw, root_vh)
                 tf = parsed if ok else None
         else:
             ok, parsed = _parse_css_transform_list(css_tf, rw, rh, font, root_font, root_vw, root_vh)
@@ -6978,16 +7183,19 @@ def _settle_transform(
 
     # CSS Transforms 2 §4: compose translate * rotate * scale * transform in 4x4.
     acc: list[float] | None = None
-    if css_tr is not None:
-        ok, m = _parse_css_translate_prop(css_tr, rw, rh, font, root_font, root_vw, root_vh)
+    eff_tr = _resolve_css_translate_val(css_tr, font, p_tr)
+    if eff_tr is not None:
+        ok, m = _parse_css_translate_prop(eff_tr[0], rw, rh, eff_tr[1], root_font, root_vw, root_vh)
         if ok and m is not None:
             acc = m if acc is None else _m4_mul(acc, m)
-    if css_rot is not None:
-        ok, m = _parse_css_rotate_prop(css_rot)
+    eff_rot = _resolve_css_rotate_val(css_rot, p_rot)
+    if eff_rot is not None:
+        ok, m = _parse_css_rotate_prop(eff_rot)
         if ok and m is not None:
             acc = m if acc is None else _m4_mul(acc, m)
-    if css_sc is not None:
-        ok, m = _parse_css_scale_prop(css_sc)
+    eff_sc = _resolve_css_scale_val(css_sc, p_sc)
+    if eff_sc is not None:
+        ok, m = _parse_css_scale_prop(eff_sc)
         if ok and m is not None:
             acc = m if acc is None else _m4_mul(acc, m)
     if tf is not None:
@@ -7003,10 +7211,13 @@ def _settle_transform(
         node.attrib.pop("transform", None)
         return
 
-    if css_origin is not None:
-        origin = _parse_css_transform_origin(css_origin, rx, ry, rw, rh, font, False, root_font, root_vw, root_vh) or (rx, ry)
-    elif attr_origin is not None:
-        origin = _parse_css_transform_origin(attr_origin, rx, ry, rw, rh, font, True, root_font, root_vw, root_vh) or (rx, ry)
+    eff_origin = _resolve_node_origin(css_origin, attr_origin, font, p_origin, False)
+    if eff_origin[0] == "initial":
+        origin = (rx + 0.5 * rw, ry + 0.5 * rh)
+    elif eff_origin[0] == "css":
+        origin = _parse_css_transform_origin(
+            eff_origin[1], rx, ry, rw, rh, eff_origin[2], eff_origin[3], root_font, root_vw, root_vh
+        ) or (rx, ry)
     else:
         origin = (rx, ry)
 
@@ -8387,11 +8598,11 @@ def _css_step_matches_dom(
     for ps in step["pseudos"]:
         kind = ps[0]
         if kind == "root":
-            if node["parent"] is not None:
+            if node["parent"] is not None or node.get("is_shadow"):
                 return False
         elif kind in ("scope", "where_scope"):
             if scope_root is None:
-                if node["parent"] is not None:
+                if node["parent"] is not None or node.get("is_shadow"):
                     return False
             elif nid != scope_root:
                 return False
@@ -10295,7 +10506,7 @@ def _css_scope_root_matches_start(
 ) -> bool:
     implicit_nid, start_arms, _ = scope
     if start_arms is None:
-        return root_nid == implicit_nid
+        return (not dom[root_nid].get("is_shadow")) and root_nid == implicit_nid
     return any(_css_selects_dom(arm, dom, root_nid, None, cache, outer_scope_root) for arm in start_arms)
 
 
@@ -11197,6 +11408,8 @@ def _normalize_css_presentation_value(
         return s if _is_valid_css_geometry_length(s, False) else None
     if prop == "text-anchor":
         return low if low in ("start", "middle", "end") else None
+    if prop == "direction":
+        return low if low in ("ltr", "rtl") else None
     if prop == "text-decoration":
         return _parse_css_text_decoration(s, is_css)
     if prop == "text-decoration-line":
@@ -11251,6 +11464,245 @@ def _collect_css_style_sheets(
 _CSS_USE_DATA_ATTR = "_css_use_id"
 _CSS_USE_ENV_ATTR = "_css_use_env"
 _CSS_USE_VARS_ATTR = "_css_use_vars"
+_CSS_USE_ORIG_ATTR = "_css_use_orig"
+
+_CSS_CTX_PSEUDOS = frozenset({
+    "first-child", "last-child", "only-child",
+    "first-of-type", "last-of-type", "only-of-type",
+    "nth-of-type", "nth-last-of-type", "nth-child", "nth-last-child",
+    "has", "lang",
+})
+
+
+def _css_rule_is_context_dependent(steps: list[dict], scope_chain: tuple) -> bool:
+    """Whether a stylesheet rule can match differently inside a `<use>` shadow
+    tree than in the light DOM (combinators, `@scope`, structural/sibling/lang
+    pseudos, or nested selectors inside `:is`/`:not`/`:where`). A lone `:root`
+    rule only matches the document `<svg>` (never a `<use>` target) and is not
+    context-dependent on shadow copies."""
+    if scope_chain or len(steps) > 1:
+        return True
+    stack = [steps[0]]
+    seen: set[int] = set()  # a nested rule holds the selector around it once for each `&`, so what is shared is read once
+    while stack:
+        st = stack.pop()
+        for ps in st["pseudos"]:
+            kind = ps[0]
+            if kind in _CSS_CTX_PSEUDOS:
+                return True
+            if kind in ("not", "is") and id(ps[1]) not in seen:
+                seen.add(id(ps[1]))
+                for arm in ps[1]:
+                    if len(arm) > 1:
+                        return True
+                    if arm:
+                        stack.append(arm[0])
+    return False
+
+
+def _css_rule_has_lang(steps: list[dict], scope_chain: tuple) -> bool:
+    """Whether a stylesheet rule uses `:lang(...)` anywhere in its steps or
+    `@scope` bounds."""
+    stack: list[dict] = list(steps)
+    for _imp, start_arms, end_arms in scope_chain:
+        for arms in (start_arms, end_arms):
+            if arms:
+                for arm in arms:
+                    stack.extend(arm)
+    seen: set[int] = set()  # what is shared is read once, as above
+    while stack:
+        st = stack.pop()
+        for ps in st["pseudos"]:
+            kind = ps[0]
+            if kind == "lang":
+                return True
+            if kind in ("not", "is"):
+                if id(ps[1]) in seen:
+                    continue
+                seen.add(id(ps[1]))
+                for arm in ps[1]:
+                    stack.extend(arm)
+            elif kind == "has":
+                for _lead, arm in ps[1]:
+                    stack.extend(arm)
+            elif kind in ("nth-child", "nth-last-child") and ps[3]:
+                for arm in ps[3]:
+                    stack.extend(arm)
+    return False
+
+
+def _css_apply_node_style(
+    node: ET.Element,
+    tag: str,
+    geom_tag: str,
+    is_root_node: bool,
+    dom: list[dict],
+    nid: int,
+    css_cache: dict,
+    rules_by_tag: dict[str, list[tuple]],
+    universal_rules: list[tuple],
+    has_active_rules: bool,
+    parent_geom: dict[str, str],
+    parent_font: float,
+    parent_custom,
+    root_font_ref: list[float],
+    root_vp_ref: list[float],
+    prop_defs: dict[str, tuple[str, bool, str | None]],
+    prop_initials: dict[str, str],
+    non_inheriting: frozenset[str],
+    max_layer_rank: int,
+    eval_rolling,
+    ctx_orders: set[int] | None = None,
+    record_vars: bool = False,
+) -> tuple[dict[str, str], float, object, list[tuple[int, int]], list[tuple[str, str]], dict[str, list[tuple]], list[tuple[str, str | None, list[tuple]]]]:
+    """Evaluate stylesheet rules, inline `style`, custom properties, `var()`,
+    and geometry on one element; shared by `_apply_css_only` and
+    `_reapply_css_shadow_trees`."""
+    raw_style = node.attrib.get("style")
+    winners: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
+    candidates: dict[str, list[tuple[tuple[int, int, int, int, int, int], str, bool]]] = {}
+    custom_cands: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]] = {}
+    ctx_matches: list[tuple[int, int]] = []
+
+    if has_active_rules:
+        tag_bucket = rules_by_tag.get(tag)
+        buckets = (tag_bucket, universal_rules) if tag_bucket else (universal_rules,)
+        for bucket in buckets:
+            for steps, weight, pre_decls, r_order, scope_chain in bucket:
+                if scope_chain:
+                    prox = _css_match_scoped_rule(steps, scope_chain, dom, nid, css_cache)
+                    if prox is None:
+                        continue
+                    neg_prox = 1_000_000_000 - prox
+                else:
+                    if not _css_selects_dom(steps, dom, nid, None, css_cache):
+                        continue
+                    neg_prox = 0
+                if ctx_orders is not None and r_order in ctx_orders:
+                    ctx_matches.append((r_order, prox if scope_chain else -1))
+                for dest, norm, tier, l_key, idx, needs_pg, is_custom, is_var in pre_decls:
+                    key = (tier, l_key, weight, neg_prox, r_order, idx)
+                    if is_custom:
+                        custom_cands.setdefault(dest, []).append((key, norm))
+                    else:
+                        val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
+                        if val_use is not None:
+                            candidates.setdefault(dest, []).append((key, val_use, is_var))
+
+    if raw_style is not None:
+        if _strip_ns(node.tag) == "text" and not _is_our_text_style(raw_style):
+            node.attrib[_FOREIGN_TEXT_STYLE_ATTR] = "1"
+        closed_style = _css_close_open_eof(_strip_css_comments(raw_style))
+        for idx, (prop, val, important) in enumerate(_parse_css_declarations(closed_style)):
+            pn = _prenormalize_css_rule_decl(prop, val)
+            if pn is None:
+                continue
+            dest, norm, needs_pg, is_custom, is_var = pn
+            key = (4 if important else 2, idx)
+            if is_custom:
+                custom_cands.setdefault(dest, []).append((key, norm))
+            else:
+                val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
+                if val_use is not None:
+                    candidates.setdefault(dest, []).append((key, val_use, is_var))
+        rem = _strip_presentation_from_style(closed_style)
+        # A tspan that CSS hides keeps its `style`, empty: with `display` alone it
+        # would read as the line end this app writes.
+        if rem or tag == "tspan":
+            node.attrib["style"] = rem
+        else:
+            node.attrib.pop("style", None)
+
+    saved_rl_std: list[tuple[str, str | None, list[tuple]]] = []
+    saved_pending: list[tuple[str, str]] = []
+
+    own_resolved: dict[str, str | None] | None = (
+        eval_rolling(custom_cands, parent_custom) if custom_cands else None
+    )
+
+    def my_custom_get(k: str) -> str | None:
+        if own_resolved is not None and k in own_resolved:
+            return own_resolved[k]
+        return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
+
+    def resolve_std_cands(prop: str, cands: list[tuple[tuple[int, int, int, int, int, int], str, bool]]) -> None:
+        if record_vars and any(iv for _, _, iv in cands):
+            saved_rl_std.append((prop, node.attrib.get(prop), cands))
+        won = _css_pick_declared(prop, cands, max_layer_rank, my_custom_get, parent_geom)
+        if won is not None:
+            winners[won[1]] = (won[0], won[2])
+
+    # Resolve `font-size` first so registered `<length>` custom properties declared on
+    # this element compute font-relative lengths against this element's computed font-size.
+    fs_cands = candidates.pop("font-size", None)
+    if fs_cands is not None:
+        resolve_std_cands("font-size", fs_cands)
+    if "font-size" not in winners and "font-size" in node.attrib:
+        attr_fs = _strip_css_comments(node.attrib["font-size"])
+        if _css_has_var(attr_fs):
+            attr_fs = _css_close_open_eof(attr_fs)
+            if _css_validate_var_syntax(attr_fs):
+                if record_vars:
+                    saved_pending.append(("font-size", attr_fs))
+                node.attrib["font-size"] = _css_resolve_var_std("font-size", attr_fs, my_custom_get, parent_geom)[1]
+
+    # Compute this element's font-size so font-relative geometry lengths and registered
+    # `<length>` custom properties resolve against the declarer's font-size (Chrome 159).
+    fs_raw = winners["font-size"][1] if "font-size" in winners else node.attrib.get("font-size")
+    if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
+        fs_val = _settle_font_size(fs_raw, parent_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
+        my_font = fs_val if fs_val is not None else parent_font
+    else:
+        my_font = parent_font
+    if is_root_node:
+        root_font_ref[0] = my_font
+
+    # Absolutize font-relative `<length>` values on registered `@property` declarations
+    # made on this element so children inherit the declarer's computed px length.
+    _css_absolutize_own_lengths(own_resolved, prop_defs, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
+
+    for dest, cands in candidates.items():
+        resolve_std_cands(dest, cands)
+
+    # Resolve `var(...)` in SVG presentation / geometry attributes not overridden by CSS.
+    # SVG `d="..."` attribute takes raw path data only, not CSS `var(...)` (Chrome 159).
+    for attr_k in list(node.attrib.keys()):
+        if attr_k == "d" or attr_k in winners or (attr_k not in _CSS_PRESENTATION_PROPERTIES and attr_k not in _CSS_GEOMETRY_PROPERTIES):
+            continue
+        attr_v = _strip_css_comments(node.attrib[attr_k])
+        if not _css_has_var(attr_v):
+            continue
+        attr_v = _css_close_open_eof(attr_v)
+        if not _css_validate_var_syntax(attr_v):
+            continue
+        if record_vars:
+            saved_pending.append((attr_k, attr_v))
+        out_prop, val = _css_resolve_var_std(attr_k, attr_v, my_custom_get, parent_geom)
+        node.attrib[out_prop] = val
+
+    # What an attribute says is handed down as what CSS says is. A drawing inside
+    # the drawing hands down its place too, which CSS cannot move.
+    my_geom = _css_node_hands_down_geom(
+        node, geom_tag, is_root_node, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
+    )
+
+    for prop, (_, val) in winners.items():
+        if prop in _CSS_GEOMETRY_PROPERTIES:
+            my_geom[prop] = _css_handed_down_geom(
+                prop, val, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
+            )
+        _css_write_prop_attr(node, geom_tag, is_root_node, prop, val)
+    if is_root_node:
+        rvw, rvh = _root_viewport_size(node.attrib, root_font_ref[0])
+        root_vp_ref[0] = rvw
+        root_vp_ref[1] = rvh
+
+    for prop in ("display", "visibility", "mix-blend-mode"):
+        if prop in node.attrib:
+            node.attrib[prop] = node.attrib[prop].lower()
+
+    my_custom_env = _css_push_custom_env(parent_custom, own_resolved, non_inheriting)
+    return my_geom, my_font, my_custom_env, ctx_matches, saved_pending, custom_cands, saved_rl_std
 
 
 _CSS_TRANSFORM_ATTRS: dict[str, str] = {
@@ -11642,6 +12094,11 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
     # rightmost tag so nodes with unrelated tags skip non-matching rules.
     rules_by_tag: dict[str, list[tuple]] = {}
     universal_rules: list[tuple] = []
+    ctx_rules_by_tag: dict[str, list[tuple]] = {}
+    ctx_universal_rules: list[tuple] = []
+    ctx_orders: set[int] = set()
+    ctx_disp_orders: set[int] = set()
+    has_lang_ctx = False
     has_active_rules = False
     for steps, weight, decls, r_order, lid, scope_chain in rules:
         l_rank = layer_ranks[lid]
@@ -11667,20 +12124,40 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
             rules_by_tag.setdefault(last_tag, []).append(entry)
         else:
             universal_rules.append(entry)
+        if _css_rule_is_context_dependent(steps, scope_chain):
+            ctx_orders.add(r_order)
+            if last_tag is not None:
+                ctx_rules_by_tag.setdefault(last_tag, []).append(entry)
+            else:
+                ctx_universal_rules.append(entry)
+            if any(d[0] == "display" for d in pre_decls):
+                ctx_disp_orders.add(r_order)
+            if not has_lang_ctx and _css_rule_has_lang(steps, scope_chain):
+                has_lang_ctx = True
 
     # Precompute @property lookup tables once per stylesheet (O(1) per element).
     prop_initials: dict[str, str] = {pk: pdef[2] for pk, pdef in prop_defs.items() if pdef[2] is not None}
     non_inheriting: frozenset[str] = frozenset(pk for pk, pdef in prop_defs.items() if not pdef[1])
 
     has_use = False
+    used_ids: set[str] = set()
     if record_use_vars:
         scan_st: list[ET.Element] = [root]
         while scan_st:
             sn = scan_st.pop()
             if _strip_ns(sn.tag) == "use":
                 has_use = True
-                break
+                tid = _use_href_id(sn)
+                if tid is not None:
+                    used_ids.add(tid)
             scan_st.extend(sn)
+    has_ctx_rules = bool(used_ids) and bool(ctx_orders)
+    orig_snapshots: list[tuple[dict, dict[str, str]]] = []
+    light_ctx_matches: list[list[tuple[int, int]]] = []
+    dom_xml_nodes: list[ET.Element] = []
+    target_nids: dict[str, int] = {}
+    use_target_langs: dict[str, set[str | None]] = {}
+    use_nid_target: dict[int, str] = {}
 
     def eval_rolling(cands: dict[str, list[tuple]], env) -> dict[str, str | None]:
         declared = [_CssDeclared(cs, max_layer_rank) for cs in cands.values()]
@@ -11714,151 +12191,35 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
         node.attrib.pop(_CSS_USE_DATA_ATTR, None)
         node.attrib.pop(_CSS_USE_ENV_ATTR, None)
         node.attrib.pop(_CSS_USE_VARS_ATTR, None)
+        node.attrib.pop(_CSS_USE_ORIG_ATTR, None)
         tag = _strip_ns(node.tag)
         nid = dom_cursor[0]
         if dom:
             dom_cursor[0] += 1
+        if has_ctx_rules:
+            dom_xml_nodes.append(node)
+            if node is not root:
+                oid = len(orig_snapshots)
+                orig_snapshots.append((dom[nid], dict(node.attrib)))
+                node.attrib[_CSS_USE_ORIG_ATTR] = str(oid)
+                el_id = dom[nid]["id"]
+                if el_id is not None and el_id in used_ids and el_id not in target_nids:
+                    target_nids[el_id] = nid
         parent_geom = geom_stack[-1] if geom_stack else {}
         parent_font = font_stack[-1] if font_stack else 16.0
         parent_custom = custom_stack[-1] if custom_stack else None
-        raw_style = node.attrib.get("style")
-        winners: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
-        candidates: dict[str, list[tuple[tuple[int, int, int, int, int, int], str, bool]]] = {}
-        custom_cands: dict[str, list[tuple[tuple[int, int, int, int, int, int], str]]] = {}
-
-        if has_active_rules:
-            tag_bucket = rules_by_tag.get(tag)
-            buckets = (tag_bucket, universal_rules) if tag_bucket else (universal_rules,)
-            for bucket in buckets:
-                for steps, weight, pre_decls, r_order, scope_chain in bucket:
-                    if scope_chain:
-                        prox = _css_match_scoped_rule(steps, scope_chain, dom, nid, css_cache)
-                        if prox is None:
-                            continue
-                        neg_prox = 1_000_000_000 - prox
-                    else:
-                        if not _css_selects_dom(steps, dom, nid, None, css_cache):
-                            continue
-                        neg_prox = 0
-                    for dest, norm, tier, l_key, idx, needs_pg, is_custom, is_var in pre_decls:
-                        key = (tier, l_key, weight, neg_prox, r_order, idx)
-                        if is_custom:
-                            custom_cands.setdefault(dest, []).append((key, norm))
-                        else:
-                            val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
-                            if val_use is not None:
-                                candidates.setdefault(dest, []).append((key, val_use, is_var))
-
-        if raw_style is not None:
-            if _strip_ns(node.tag) == "text" and not _is_our_text_style(raw_style):
-                node.attrib[_FOREIGN_TEXT_STYLE_ATTR] = "1"
-            closed_style = _css_close_open_eof(_strip_css_comments(raw_style))
-            for idx, (prop, val, important) in enumerate(_parse_css_declarations(closed_style)):
-                pn = _prenormalize_css_rule_decl(prop, val)
-                if pn is None:
-                    continue
-                dest, norm, needs_pg, is_custom, is_var = pn
-                key = (4 if important else 2, idx)
-                if is_custom:
-                    custom_cands.setdefault(dest, []).append((key, norm))
-                else:
-                    val_use = _resolve_css_geometry_value(dest, norm, parent_geom) if needs_pg else norm
-                    if val_use is not None:
-                        candidates.setdefault(dest, []).append((key, val_use, is_var))
-            rem = _strip_presentation_from_style(closed_style)
-            # A tspan that CSS hides keeps its `style`, empty: with `display` alone it
-            # would read as the line end this app writes.
-            if rem or tag == "tspan":
-                node.attrib["style"] = rem
-            else:
-                node.attrib.pop("style", None)
-
-        saved_rl_std: list[tuple[str, str | None, list[tuple]]] = []
-        saved_pending: list[tuple[str, str]] = []
-
-        own_resolved: dict[str, str | None] | None = (
-            eval_rolling(custom_cands, parent_custom) if custom_cands else None
-        )
-
-        def my_custom_get(k: str) -> str | None:
-            if own_resolved is not None and k in own_resolved:
-                return own_resolved[k]
-            return _css_env_inherited_or_initial(parent_custom, k, non_inheriting, prop_initials)
-
-        def resolve_std_cands(prop: str, cands: list[tuple[tuple[int, int, int, int, int, int], str, bool]]) -> None:
-            if any(iv for _, _, iv in cands):
-                saved_rl_std.append((prop, node.attrib.get(prop), cands))
-            won = _css_pick_declared(prop, cands, max_layer_rank, my_custom_get, parent_geom)
-            if won is not None:
-                winners[won[1]] = (won[0], won[2])
-
-        # Resolve `font-size` first so registered `<length>` custom properties declared on
-        # this element compute font-relative lengths against this element's computed font-size.
-        fs_cands = candidates.pop("font-size", None)
-        if fs_cands is not None:
-            resolve_std_cands("font-size", fs_cands)
-        if "font-size" not in winners and "font-size" in node.attrib:
-            attr_fs = _strip_css_comments(node.attrib["font-size"])
-            if _css_has_var(attr_fs):
-                attr_fs = _css_close_open_eof(attr_fs)
-                if _css_validate_var_syntax(attr_fs):
-                    saved_pending.append(("font-size", attr_fs))
-                    node.attrib["font-size"] = _css_resolve_var_std("font-size", attr_fs, my_custom_get, parent_geom)[1]
-
-        # Compute this element's font-size so font-relative geometry lengths and registered
-        # `<length>` custom properties resolve against the declarer's font-size (Chrome 159).
-        fs_raw = winners["font-size"][1] if "font-size" in winners else node.attrib.get("font-size")
-        if fs_raw is not None and _trim_svg_ws(fs_raw).lower() not in _SETTLE_TAKES:
-            fs_val = _settle_font_size(fs_raw, parent_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
-            my_font = fs_val if fs_val is not None else parent_font
-        else:
-            my_font = parent_font
-        if node is root:
-            root_font_ref[0] = my_font
-
-        # Absolutize font-relative `<length>` values on registered `@property` declarations
-        # made on this element so children inherit the declarer's computed px length.
-        _css_absolutize_own_lengths(own_resolved, prop_defs, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1])
-
-        for dest, cands in candidates.items():
-            resolve_std_cands(dest, cands)
-
-        # Resolve `var(...)` in SVG presentation / geometry attributes not overridden by CSS.
-        # SVG `d="..."` attribute takes raw path data only, not CSS `var(...)` (Chrome 159).
-        for attr_k in list(node.attrib.keys()):
-            if attr_k == "d" or attr_k in winners or (attr_k not in _CSS_PRESENTATION_PROPERTIES and attr_k not in _CSS_GEOMETRY_PROPERTIES):
-                continue
-            attr_v = _strip_css_comments(node.attrib[attr_k])
-            if not _css_has_var(attr_v):
-                continue
-            attr_v = _css_close_open_eof(attr_v)
-            if not _css_validate_var_syntax(attr_v):
-                continue
-            saved_pending.append((attr_k, attr_v))
-            out_prop, val = _css_resolve_var_std(attr_k, attr_v, my_custom_get, parent_geom)
-            node.attrib[out_prop] = val
-
-        # What an attribute says is handed down as what CSS says is. A drawing inside
-        # the drawing hands down its place too, which CSS cannot move.
         is_root_node = node is root
-        my_geom = _css_node_hands_down_geom(
-            node, tag, is_root_node, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
+        my_geom, my_font, my_custom_env, ctx_m, saved_pending, custom_cands, saved_rl_std = _css_apply_node_style(
+            node, tag, tag, is_root_node, dom, nid, css_cache,
+            rules_by_tag, universal_rules, has_active_rules,
+            parent_geom, parent_font, parent_custom,
+            root_font_ref, root_vp_ref,
+            prop_defs, prop_initials, non_inheriting, max_layer_rank, eval_rolling,
+            ctx_orders=ctx_orders if has_ctx_rules else None,
+            record_vars=has_use,
         )
-
-        for prop, (_, val) in winners.items():
-            if prop in _CSS_GEOMETRY_PROPERTIES:
-                my_geom[prop] = _css_handed_down_geom(
-                    prop, val, my_font, root_font_ref[0], root_vp_ref[0], root_vp_ref[1]
-                )
-            _css_write_prop_attr(node, tag, is_root_node, prop, val)
-        if is_root_node:
-            rvw, rvh = _root_viewport_size(node.attrib, root_font_ref[0])
-            root_vp_ref[0] = rvw
-            root_vp_ref[1] = rvh
-
-        for prop in ("display", "visibility", "mix-blend-mode"):
-            if prop in node.attrib:
-                node.attrib[prop] = node.attrib[prop].lower()
+        if has_ctx_rules:
+            light_ctx_matches.append(ctx_m)
 
         if has_use and (saved_pending or custom_cands or saved_rl_std):
             rid = len(use_records)
@@ -11869,12 +12230,17 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
                 node.attrib[_CSS_USE_VARS_ATTR] = "d" if has_disp else "1"
 
         kids = list(node)
-        my_custom_env = _css_push_custom_env(parent_custom, own_resolved, non_inheriting)
         if has_use and tag == "use":
             eid = len(use_envs)
-            use_envs.append((my_custom_env, my_font, my_geom))
+            use_lang = dom[nid]["lang"] if dom else None
+            use_envs.append((my_custom_env, my_font, my_geom, use_lang))
             node.attrib[_CSS_USE_ENV_ATTR] = str(eid)
             use_env_nodes.append(node)
+            if has_ctx_rules and has_lang_ctx:
+                tid = _use_href_id(node)
+                if tid is not None:
+                    use_target_langs.setdefault(tid, set()).add(use_lang)
+                    use_nid_target[nid] = tid
         if kids:
             geom_stack.append(my_geom)
             font_stack.append(my_font)
@@ -11883,7 +12249,14 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
             for child in reversed(kids):
                 stack.append((child, True))
 
-    if use_records:
+    if has_ctx_rules and target_nids:
+        _css_mark_differing_use_targets(
+            dom, dom_xml_nodes, target_nids, use_target_langs, use_nid_target,
+            ctx_rules_by_tag, ctx_universal_rules, ctx_disp_orders,
+            light_ctx_matches, has_lang_ctx,
+        )
+
+    if use_records or has_ctx_rules:
         return {
             "prop_defs": prop_defs,
             "prop_initials": prop_initials,
@@ -11894,16 +12267,274 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
             "root_vp": (root_vp_ref[0], root_vp_ref[1]),
             "records": use_records,
             "use_envs": use_envs,
+            "has_ctx_rules": has_ctx_rules,
+            "rules_by_tag": rules_by_tag,
+            "universal_rules": universal_rules,
+            "orig_snapshots": orig_snapshots,
         }
     for un in use_env_nodes:
         un.attrib.pop(_CSS_USE_ENV_ATTR, None)
     return None
 
 
+def _css_mark_differing_use_targets(
+    dom: list[dict],
+    dom_xml_nodes: list[ET.Element],
+    target_nids: dict[str, int],
+    use_target_langs: dict[str, set[str | None]],
+    use_nid_target: dict[int, str],
+    ctx_rules_by_tag: dict[str, list[tuple]],
+    ctx_universal_rules: list[tuple],
+    ctx_disp_orders: set[int],
+    light_ctx_matches: list[list[tuple[int, int]]],
+    has_lang_ctx: bool,
+) -> None:
+    """Tag only `<use>` targets whose shadow-tree context-dependent rule
+    matches differ from their light-DOM matches, keeping unaffected copies
+    live. Targets are visited in document order (`t_nid`) so budget-bounded
+    decisions are deterministic across runs and ports. Total shadow-check
+    node visits are bounded to `max(2 * len(dom), 64)` so overlapping nested
+    targets stay strictly O(N)."""
+    budget = max(2 * len(dom), 64)
+    ctx_has_display = bool(ctx_disp_orders)
+    sorted_targets = sorted(target_nids.items(), key=lambda kv: kv[1])
+
+    def _mark_open(tn: ET.Element, has_disp: bool) -> None:
+        if has_disp:
+            tn.attrib[_CSS_USE_VARS_ATTR] = "d"
+        elif _CSS_USE_VARS_ATTR not in tn.attrib:
+            tn.attrib[_CSS_USE_VARS_ATTR] = "1"
+
+    lang_marked: set[int] = set()
+    if has_lang_ctx:
+        xml_lang_key = ("http://www.w3.org/XML/1998/namespace", "lang")
+        plain_lang_key = ("", "lang")
+        lang_queue: list[int] = []
+        for tid, t_nid in sorted_targets:
+            p_nid = dom[t_nid]["parent"]
+            parent_lang = dom[p_nid]["lang"] if p_nid is not None else None
+            if any(ul != parent_lang for ul in use_target_langs.get(tid, ())):
+                _mark_open(dom_xml_nodes[t_nid], ctx_has_display)
+                lang_marked.add(t_nid)
+                lang_queue.append(t_nid)
+        lang_visited: set[int] = set()
+        while lang_queue:
+            desc_st: list[int] = [lang_queue.pop()]
+            while desc_st:
+                cur_nid = desc_st.pop()
+                if cur_nid in lang_visited:
+                    continue
+                cur_attrs = dom[cur_nid]["attrs"]
+                if xml_lang_key in cur_attrs or plain_lang_key in cur_attrs:
+                    continue
+                lang_visited.add(cur_nid)
+                inner_tid = use_nid_target.get(cur_nid)
+                if inner_tid is not None:
+                    inner_nid = target_nids.get(inner_tid)
+                    if inner_nid is not None and inner_nid not in lang_marked:
+                        lang_marked.add(inner_nid)
+                        _mark_open(dom_xml_nodes[inner_nid], ctx_has_display)
+                        lang_queue.append(inner_nid)
+                for ch_nid in reversed(dom[cur_nid]["children"]):
+                    desc_st.append(ch_nid)
+
+    for tid, t_nid in sorted_targets:
+        if t_nid in lang_marked:
+            continue
+        t_node = dom_xml_nodes[t_nid]
+        sub_orig: list[int] = []
+        mini_dom: list[dict] = []
+        st: list[tuple[int, int | None]] = [(t_nid, None)]
+        over_budget = False
+        while st:
+            orig_nid, mini_parent = st.pop()
+            budget -= 1
+            if budget < 0:
+                over_budget = True
+                break
+            src = dom[orig_nid]
+            s_nid = len(mini_dom)
+            sub_orig.append(orig_nid)
+            entry = dict(src)
+            entry["parent"] = mini_parent
+            entry["children"] = []
+            entry["is_shadow"] = True
+            if mini_parent is None:
+                entry["child_index"] = 0
+                entry["type_index"] = 0
+                entry["type_count"] = 1
+            else:
+                mini_dom[mini_parent]["children"].append(s_nid)
+            mini_dom.append(entry)
+            for ch_nid in reversed(src["children"]):
+                st.append((ch_nid, s_nid))
+        if over_budget:
+            _mark_open(t_node, ctx_has_display)
+            continue
+        mini_cache: dict = {}
+        for s_nid, orig_nid in enumerate(sub_orig):
+            tag = mini_dom[s_nid]["tag"]
+            tb = ctx_rules_by_tag.get(tag)
+            buckets = (tb, ctx_universal_rules) if tb else (ctx_universal_rules,)
+            shadow_m: list[tuple[int, int]] = []
+            for bucket in buckets:
+                for steps, _weight, _pre_decls, r_order, scope_chain in bucket:
+                    if scope_chain:
+                        prox = _css_match_scoped_rule(steps, scope_chain, mini_dom, s_nid, mini_cache)
+                        if prox is None:
+                            continue
+                        shadow_m.append((r_order, prox))
+                    elif _css_selects_dom(steps, mini_dom, s_nid, None, mini_cache):
+                        shadow_m.append((r_order, -1))
+            light_m = light_ctx_matches[orig_nid]
+            if shadow_m != light_m:
+                diff_disp = (
+                    s_nid == 0
+                    and bool(ctx_disp_orders)
+                    and bool({r for r, _ in set(shadow_m) ^ set(light_m)} & ctx_disp_orders)
+                )
+                _mark_open(t_node, diff_disp)
+                break
+
+
+def _build_shadow_css_dom(
+    shadow_root: ET.Element,
+    orig_snapshots: list[tuple[dict, dict[str, str]]],
+    init_lang: str | None,
+) -> tuple[list[dict], list[ET.Element]]:
+    """Build a standalone CSS DOM for one `<use>` shadow tree rooted at
+    `shadow_root`, reusing pre-CSS light-DOM entries and stopping at nested
+    opened `<use>` elements (Row 790)."""
+    dom: list[dict] = []
+    xml_nodes: list[ET.Element] = []
+    stack: list[tuple[ET.Element, int | None, str | None]] = [(shadow_root, None, init_lang)]
+    while stack:
+        node, parent_id, inh_lang = stack.pop()
+        src_entry = orig_snapshots[int(node.attrib[_CSS_USE_ORIG_ATTR])][0]
+        attrs = src_entry["attrs"]
+        own_lang = attrs.get(("http://www.w3.org/XML/1998/namespace", "lang"))
+        if own_lang is None:
+            own_lang = attrs.get(("", "lang"))
+        lang = own_lang if own_lang is not None else inh_lang
+        is_nested_use = _USE_OPENED_ATTR in node.attrib
+        nid = len(dom)
+        child_idx = 0
+        if parent_id is not None:
+            child_idx = len(dom[parent_id]["children"])
+            dom[parent_id]["children"].append(nid)
+        entry = dict(src_entry)
+        entry["parent"] = parent_id
+        entry["children"] = []
+        entry["child_index"] = child_idx
+        entry["type_index"] = 0
+        entry["type_count"] = 1
+        entry["lang"] = lang
+        entry["is_shadow"] = True
+        dom.append(entry)
+        xml_nodes.append(node)
+        if not is_nested_use:
+            for ch in reversed(list(node)):
+                stack.append((ch, nid, lang))
+    for entry in dom:
+        kids_ids = entry["children"]
+        if kids_ids:
+            counts: dict[tuple[str, str], int] = {}
+            for cid in kids_ids:
+                key = (dom[cid]["ns"], dom[cid]["tag"])
+                idx_t = counts.get(key, 0)
+                dom[cid]["type_index"] = idx_t
+                counts[key] = idx_t + 1
+            for cid in kids_ids:
+                dom[cid]["type_count"] = counts[(dom[cid]["ns"], dom[cid]["tag"])]
+    return dom, xml_nodes
+
+
+def _reapply_css_shadow_trees(
+    init_trees: list[tuple[ET.Element, object, float, dict[str, str], str | None]],
+    ctx: dict,
+) -> None:
+    """Re-match stylesheet rules and re-resolve custom properties inside each
+    opened `<use>` shadow tree as its own standalone tree (Row 790)."""
+    prop_defs = ctx["prop_defs"]
+    prop_initials = ctx["prop_initials"]
+    non_inheriting = ctx["non_inheriting"]
+    max_layer_rank = ctx["max_layer_rank"]
+    eval_rolling = ctx["eval_rolling"]
+    root_font_ref = [ctx["root_font"]]
+    root_vp_ref = list(ctx["root_vp"])
+    rules_by_tag = ctx["rules_by_tag"]
+    universal_rules = ctx["universal_rules"]
+    orig_snapshots = ctx["orig_snapshots"]
+
+    queue = list(init_trees)
+    while queue:
+        shadow_root, use_custom, use_font, use_geom, use_lang = queue.pop()
+        sdom, snodes = _build_shadow_css_dom(shadow_root, orig_snapshots, use_lang)
+        scache: dict = {}
+        geom_stack: list[dict[str, str]] = [use_geom]
+        font_stack: list[float] = [use_font]
+        custom_stack: list = [use_custom]
+        # Stack entries: (nid, entering)
+        walk: list[tuple[int, bool]] = [(0, True)]
+        while walk:
+            nid, entering = walk.pop()
+            if not entering:
+                geom_stack.pop()
+                font_stack.pop()
+                custom_stack.pop()
+                continue
+            node = snodes[nid]
+            is_opened_use = _USE_OPENED_ATTR in node.attrib
+            oid = int(node.attrib.pop(_CSS_USE_ORIG_ATTR))
+            node.attrib.pop(_CSS_USE_ENV_ATTR, None)
+            node.attrib.pop(_CSS_USE_DATA_ATTR, None)
+            node.attrib.pop(_CSS_USE_VARS_ATTR, None)
+            src_entry, orig_attrib = orig_snapshots[oid]
+            orig_tag = src_entry["tag"]
+            keep_keys = [_SOFT_VP_CLIP_ATTR, _TEXTPATH_TRANSFORM_ATTR, _TEXTPATH_PATH_LENGTH_ATTR]
+            if orig_tag == "textPath":
+                keep_keys.append("path")
+            if orig_tag in ("symbol", "svg") and _strip_ns(node.tag) == "svg":
+                keep_keys.extend(("width", "height"))
+            preserved = {k: node.attrib[k] for k in keep_keys if k in node.attrib}
+            node.attrib.clear()
+            for k, v in orig_attrib.items():
+                if k != "id":
+                    node.attrib[k] = v
+            if is_opened_use:
+                node.attrib[_USE_OPENED_ATTR] = ""
+                for p in ("href", f"{{{_XLINK_NS}}}href", "xlink:href", "width", "height"):
+                    node.attrib.pop(p, None)
+            node.attrib.update(preserved)
+
+            geom_tag = "use" if is_opened_use else _strip_ns(node.tag)
+            my_geom, my_font, my_custom_env, _, _, _, _ = _css_apply_node_style(
+                node, orig_tag, geom_tag, False, sdom, nid, scache,
+                rules_by_tag, universal_rules, True,
+                geom_stack[-1], font_stack[-1], custom_stack[-1],
+                root_font_ref, root_vp_ref,
+                prop_defs, prop_initials, non_inheriting, max_layer_rank, eval_rolling,
+            )
+
+            if is_opened_use:
+                for ch in reversed(list(node)):
+                    queue.append((ch, my_custom_env, my_font, my_geom, sdom[nid]["lang"]))
+            else:
+                ch_ids = sdom[nid]["children"]
+                if ch_ids:
+                    geom_stack.append(my_geom)
+                    font_stack.append(my_font)
+                    custom_stack.append(my_custom_env)
+                    walk.append((nid, False))
+                    for cid in reversed(ch_ids):
+                        walk.append((cid, True))
+
+
 def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
     """Re-resolve custom properties and `var(...)` inside opened `<use>` shadow
     subtrees using each `<use>` element's own inherited custom property
-    environment (Row 777), and strip all temporary `_css_use_*` attributes."""
+    environment (Row 777), and re-match context-dependent stylesheet selectors
+    inside each `<use>` shadow tree as a standalone tree (Row 790)."""
     prop_defs = ctx["prop_defs"]
     prop_initials = ctx["prop_initials"]
     non_inheriting = ctx["non_inheriting"]
@@ -11912,6 +12543,27 @@ def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
     root_vw, root_vh = ctx["root_vp"]
     records = ctx["records"]
     use_envs = ctx["use_envs"]
+    has_ctx_rules = ctx.get("has_ctx_rules", False)
+
+    if has_ctx_rules:
+        shadow_roots: list[tuple[ET.Element, object, float, dict[str, str], str | None]] = []
+        scan: list[ET.Element] = [root]
+        while scan:
+            node = scan.pop()
+            env_id_s = node.attrib.pop(_CSS_USE_ENV_ATTR, None)
+            node.attrib.pop(_CSS_USE_DATA_ATTR, None)
+            node.attrib.pop(_CSS_USE_VARS_ATTR, None)
+            node.attrib.pop(_CSS_USE_ORIG_ATTR, None)
+            if _USE_OPENED_ATTR in node.attrib and env_id_s is not None:
+                use_custom, use_font, use_geom, use_lang = use_envs[int(env_id_s)]
+                for c in reversed(list(node)):
+                    shadow_roots.append((c, use_custom, use_font, use_geom, use_lang))
+            else:
+                for c in reversed(list(node)):
+                    scan.append(c)
+        if shadow_roots:
+            _reapply_css_shadow_trees(shadow_roots, ctx)
+        return
 
     # Stack frames: (node, entering)
     stack: list[tuple[ET.Element, bool]] = [(root, True)]
@@ -11928,13 +12580,14 @@ def _reapply_css_vars_in_opened_uses(root: ET.Element, ctx: dict) -> None:
         env_id_s = node.attrib.pop(_CSS_USE_ENV_ATTR, None)
         data_id_s = node.attrib.pop(_CSS_USE_DATA_ATTR, None)
         node.attrib.pop(_CSS_USE_VARS_ATTR, None)
+        node.attrib.pop(_CSS_USE_ORIG_ATTR, None)
         kids = list(node)
 
         if not custom_stack:
             # Outside any opened `<use>` subtree: enter one when we hit a
             # top-level opened `<use>` carrying its saved environment.
             if _USE_OPENED_ATTR in node.attrib and env_id_s is not None:
-                use_custom, use_font, use_geom = use_envs[int(env_id_s)]
+                use_custom, use_font, use_geom, _ = use_envs[int(env_id_s)]
                 geom_stack.append(use_geom)
                 font_stack.append(use_font)
                 custom_stack.append(use_custom)
@@ -12038,7 +12691,7 @@ _SETTLE_PAINT_PROPS = (
 _SETTLE_FONT_PROPS = (
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing",
-    "line-height", "dominant-baseline",
+    "line-height", "dominant-baseline", "direction",
 )
 _SETTLE_SHAPES = frozenset({"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"})
 _SETTLE_READABLE = _SETTLE_SHAPES | frozenset({"g", "a", "switch", "svg", "use", "text"})
@@ -12065,6 +12718,7 @@ _SETTLE_UNSAID = {
     "stroke-dasharray": "none", "stroke-dashoffset": "0", "font-weight": "normal",
     "font-style": "normal", "font-variant": "normal", "text-transform": "none",
     "text-anchor": "start", "text-decoration": "none", "line-height": "normal", "dominant-baseline": "auto",
+    "direction": "ltr",
 }
 _SETTLE_LENGTHS = (
     "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2",
@@ -12120,20 +12774,16 @@ def _settle_stand(node: ET.Element, here: "_SettleAbove", is_root: bool, sized: 
     node = ET.Element(node.tag, dict(node.attrib))
     _settle_open_font(node)
     _settle_take_named(node, here)
+    next_parent_tf = _node_inherited_transform_value(node, here.font, here.parent_tf, is_root=is_root)
     if is_root:
+        here.parent_tf = next_parent_tf
         return
-    next_parent_tf = _node_inherited_transform_value(node, here.font, here.parent_tf)
     local = _strip_ns(node.tag)
     if not sized:
         here.wide = here.tall = math.nan
     elif local == "svg":
         _, here.wide, here.tall, _ = _flatten_inner_svg_viewport(
             node.attrib, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
-    elif (
-        (local == "clipPath" and _trim_svg_ws(node.attrib.get("clipPathUnits") or "") == "objectBoundingBox")
-        or (local == "mask" and _trim_svg_ws(node.attrib.get("maskContentUnits") or "") == "objectBoundingBox")
-    ):
-        here.wide, here.tall = 1.0, 1.0
     here.parent_tf = next_parent_tf
     if "data-jas-live" in node.attrib:
         here.named.clear()
@@ -12198,11 +12848,12 @@ def _settle_size_goes_by_above(raw: str) -> bool:
 
 
 def _use_href_id(node: ET.Element) -> str | None:
-    href = (
-        node.attrib.get("href")
-        or node.attrib.get(f"{{{_XLINK_NS}}}href")
-        or node.attrib.get("xlink:href")
-    )
+    if "href" in node.attrib:
+        href = node.attrib["href"]
+    elif f"{{{_XLINK_NS}}}href" in node.attrib:
+        href = node.attrib[f"{{{_XLINK_NS}}}href"]
+    else:
+        href = node.attrib.get("xlink:href")
     if not href:
         return None
     return _link_fragment_id(href)
@@ -12301,16 +12952,67 @@ def _settle_plain_size(
     return v
 
 
-def _settle_place(node: ET.Element, props: tuple[str, ...], here: "_SettleAbove") -> None:
-    """The lengths that place a gradient, a mask or a text on its path, as numbers: a unit
-    is a unit on the box too (`.5px` is half of it). A percentage is left to who knows
-    what it is a part of, and a word that is no length to who refuses it."""
-    for p in props:
-        raw = node.attrib.get(p)
-        if raw is not None and not _trim_svg_ws(raw).endswith("%"):
-            v = _flatten_svg_length_px(raw, 0.0, here.font, here.root_font, here.root_vw, here.root_vh)
-            if v is not None:
-                node.attrib[p] = repr(v)
+# Where a gradient or a mask stands when it does not say.
+_PLACE_DEFAULTS = {
+    "linearGradient": {"x1": "0%", "y1": "0%", "x2": "100%", "y2": "0%"},
+    "radialGradient": {"cx": "50%", "cy": "50%", "r": "50%"},
+    "mask": {"x": "-10%", "y": "-10%", "width": "120%", "height": "120%"},
+}
+
+
+def _settle_place(node: ET.Element, local: str, here: "_SettleAbove") -> None:
+    """Where a gradient or a mask stands, all of it, as numbers: parts of the box, or
+    lengths on the page it is written in, where a percentage is a part of that page. A unit
+    is a unit on the box too (`.5px` is half of it). What cannot be read is as if it were
+    not said."""
+    units = node.attrib.get("maskUnits" if local == "mask" else "gradientUnits")
+    wide, tall = (here.wide, here.tall) if units == "userSpaceOnUse" else (1.0, 1.0)
+    wholes = {"x": wide, "y": tall, "r": math.sqrt((wide * wide + tall * tall) / 2.0)}
+
+    def read(p: str, raw: str | None) -> float | None:
+        # `x1`, `cx`, `fx` go by the width; `width` and `height` by themselves.
+        side = "x" if p == "width" else "y" if p == "height" else p.strip("cf12")
+        return _flatten_svg_length_px(raw, wholes[side], here.font, here.root_font, here.root_vw, here.root_vh)
+
+    # The focus is at the middle of the circle unless it is said.
+    said = {"fx": "50%", "fy": "50%", "fr": "0%"} if local == "radialGradient" else {}
+    for p, default in (_PLACE_DEFAULTS[local] | {k: v for k, v in said.items() if k in node.attrib}).items():
+        v = read(p, node.attrib.get(p))
+        node.attrib[p] = repr(v if v is not None else read(p, default) or 0.0)
+
+
+def _settle_start_offset(text_path: ET.Element, here: "_SettleAbove") -> None:
+    """How far along its path a text begins: a length as a number, and a sum with a
+    percentage in it as a percentage, for here both its path and its units are known. With a
+    `pathLength` a length is a part of that. Where no length can be told (a `pathLength` of
+    0, or none that can be read) the sum is a percentage only if it has no length in it."""
+    raw = text_path.attrib.get("startOffset")
+    t = _trim_svg_ws(raw or "")
+
+    def read(whole: float) -> float | None:
+        return _flatten_svg_length_px(t, whole, here.font, here.root_font, here.root_vw, here.root_vh)
+
+    if "%" not in t:
+        v = read(0.0)
+        if v is not None:
+            text_path.attrib["startOffset"] = repr(v)
+        return
+    if not _is_css_calc(t):
+        return
+    said = text_path.attrib.get(_TEXTPATH_PATH_LENGTH_ATTR)
+    whole = _parse_svg_number_strict(_trim_svg_ws(said)) or 0.0 if said is not None else -1.0
+    if whole < 0.0:
+        whole = path_length(_text_path_commands(text_path)) / _USER_UNIT_SCALE
+    if not (whole > 0.0 and math.isfinite(whole)):
+        v = read(0.0)
+        if v:
+            text_path.attrib["startOffset"] = repr(v)
+            return
+        whole = 1.0
+    v = read(whole)
+    if v is not None:
+        share = v / whole * 100.0
+        text_path.attrib["startOffset"] = f"{share!r}%" if math.isfinite(share) else repr(v)
 
 
 def _settle_gradient_hrefs(root: ET.Element) -> None:
@@ -12457,10 +13159,16 @@ def _soft_symbol_crosses_viewport(node: ET.Element, wide: float, tall: float) ->
     return not _element_fits_in_rect(elem, 0.0, 0.0, _pt(wide), _pt(tall))
 
 
+def _inherits_transform_prop(node: ET.Element) -> bool:
+    return any(
+        _trim_svg_ws(node.attrib.get(k) or "").lower() == "inherit"
+        for k in _CSS_TRANSFORM_PENDING_ATTRS
+    )
+
+
 def _a_child_inherits_transform(node: ET.Element) -> bool:
-    """Whether a child of `node` declares `transform: inherit`: it takes the node's own,
-    and one further down takes its parent's, which a fold leaves alone."""
-    return any(_trim_svg_ws(c.attrib.get(_CSS_TRANSFORM_ATTR) or "").lower() == "inherit" for c in node)
+    """Whether a child of `node` declares `inherit` on any CSS transform property."""
+    return any(_inherits_transform_prop(c) for c in node)
 
 
 def _takes_from_above(prop: str, raw: str) -> bool:
@@ -12497,6 +13205,12 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
         or ("transform" in node.attrib and _a_child_inherits_transform(only))
         or ("opacity" in node.attrib and "mix-blend-mode" in only.attrib)
         or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "display", "clip-path", "mask"))
+        or (
+            "color" in node.attrib
+            and "color" in only.attrib
+            and not (_trim_svg_ws(only.attrib["color"]).isascii() and _trim_svg_ws(only.attrib["color"]).lower() == "currentcolor")
+            and _color_uses_current_color(only.attrib["color"])
+        )
         or (has_a_place and ("clip-path" in node.attrib or "mask" in node.attrib))
     ):
         return False
@@ -12504,6 +13218,8 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
     for p in list(only.attrib.keys()):
         if p in _SETTLE_INHERITED_PROPS and _takes_from_above(p, only.attrib[p]):
             del only.attrib[p]
+    if "text-decoration" in node.attrib and "text-decoration" in only.attrib:
+        only.attrib["text-decoration"] = _add_lines(_lines_said(node), _lines_said(only))
     _settle_plain_size(only, font, root_font, root_vw, root_vh)
     outer_tf = node.attrib.pop("transform", None)
     inner_tf = only.attrib.pop("transform", None)
@@ -12524,12 +13240,27 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
     return True
 
 
+def _clone_et_tree(root: ET.Element) -> ET.Element:
+    """Iterative deep copy of an ElementTree subtree (never hits recursion limit)."""
+    root_copy = ET.Element(root.tag, dict(root.attrib))
+    root_copy.text = root.text
+    root_copy.tail = root.tail
+    stack: list[tuple[ET.Element, ET.Element]] = [(root, root_copy)]
+    while stack:
+        src, dst = stack.pop()
+        for ch in src:
+            ch_copy = ET.Element(ch.tag, dict(ch.attrib))
+            ch_copy.text = ch.text
+            ch_copy.tail = ch.tail
+            dst.append(ch_copy)
+            stack.append((ch, ch_copy))
+    return root_copy
+
+
 def _open_uses(root: ET.Element) -> bool:
     """Open `<use>` elements whose target cannot stay a live reference
     (mirroring Rust `foreign::open_uses`, Row 639). Returns True if any `<use>`
     was expanded."""
-    import copy as _copy
-
     has_use = False
     has_tp = False
     scan = [c for c in root if c.tag != _UNDRAWN_TAG]
@@ -12550,7 +13281,7 @@ def _open_uses(root: ET.Element) -> bool:
     g_tag = f"{ns_prefix}g"
     svg_tag = f"{ns_prefix}svg"
 
-    source = _copy.deepcopy(root)
+    source = _clone_et_tree(root)
     named: dict[str, list] = {}  # id -> [source_node, held_bool]
     masters: list[ET.Element] = []
     parent_of: dict[int, ET.Element] = {}
@@ -12660,8 +13391,7 @@ def _open_uses(root: ET.Element) -> bool:
     def all_painted(start_node: ET.Element, init_above: int, depth: int) -> tuple[int, int, int] | None:
         """Of a drawing that says all its own paint: how deep its uses go, how deep its
         groups, and what it takes from where it stands all the same. None of another."""
-        raw_tf = start_node.attrib.get(_CSS_TRANSFORM_ATTR)
-        if raw_tf is not None and _trim_svg_ws(raw_tf).lower() == "inherit":
+        if _inherits_transform_prop(start_node):
             return None
         st: list[tuple[ET.Element, int, int]] = [(start_node, init_above, 0)]
         max_hops = 0
@@ -12691,11 +13421,17 @@ def _open_uses(root: ET.Element) -> bool:
                             said = said | no if v_s.lower() == "none" else said & ~no
             for bit_idx, prop in enumerate(_SETTLE_FROM_ABOVE, len(_SETTLE_FOUR)):
                 val = nd.attrib.get(prop)
-                if val is not None and not _takes_from_above(prop, val):
+                # A text that says a line has those of what stands round it too.
+                if val is not None and prop != "text-decoration" and not _takes_from_above(prop, val):
                     said |= 1 << bit_idx
             tag = _strip_ns(nd.tag)
             lengths = [nd.attrib[p] for p in _SETTLE_LENGTHS if p in nd.attrib]
-            if any("%" in v for v in lengths) or (tag == "svg" and not ("width" in nd.attrib and "height" in nd.attrib)):
+            origin_takes_box = any(
+                _trim_svg_ws(nd.attrib[p]).lower() in ("initial", "unset")
+                for p in (_CSS_TRANSFORM_ORIGIN_ATTR, "transform-origin")
+                if p in nd.attrib
+            )
+            if origin_takes_box or any("%" in v for v in lengths) or (tag == "svg" and not ("width" in nd.attrib and "height" in nd.attrib)):
                 takes |= _TAKES_BOX
             if not said & 0b1000 and any(_settle_goes_by_letters(v) for v in lengths):
                 takes |= _TAKES_SIZE
@@ -12868,7 +13604,12 @@ def _open_uses(root: ET.Element) -> bool:
     def bring_path(tp_node: ET.Element) -> None:
         tp_node.attrib.pop(_TEXTPATH_TRANSFORM_ATTR, None)
         tp_node.attrib.pop(_TEXTPATH_PATH_LENGTH_ATTR, None)
-        if "path" in tp_node.attrib or "d" in tp_node.attrib:
+        tp_node.attrib.pop(_TEXTPATH_EXTRA_OFFSET_ATTR, None)
+        if "path" in tp_node.attrib:
+            raw_p = tp_node.attrib["path"]
+            if _trim_svg_ws(raw_p) == "" or _parse_path_d(raw_p):
+                return
+        elif "d" in tp_node.attrib:
             return
         tgt = lookup_target(tp_node)
         if tgt is not None and "d" in tgt[0].attrib:
@@ -13033,7 +13774,11 @@ def _paints_as_we_do(node: ET.Element) -> bool:
     gives it: no `currentColor`, no word of CSS, no unit. Mirrors Rust
     `foreign::paints_as_we_do`."""
     def _our_paint(v: str) -> bool:
-        return v == "none" or v.startswith("url(#") or (v.startswith("rgb") and " " not in v and "%" not in v)
+        return (
+            v == "none"
+            or (v.startswith("url(#") and not _paint_uses_current_color(v))
+            or (v.startswith("rgb") and " " not in v and "%" not in v)
+        )
 
     a = node.attrib
     dashes = a.get("stroke-dasharray", "none")
@@ -13084,8 +13829,10 @@ def _text_has_places(node: ET.Element) -> bool:
     return False
 
 
-def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str]) -> bool:
+def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidden: bool = False) -> bool:
     """Mirror Rust `foreign::is_ours`: our own saved `<text>` keeps spaces."""
+    if here_hidden or "visibility" in node.attrib:
+        return False
     if not all(p in node.attrib for p in _SETTLE_FOUR):
         return False
     if not _paints_as_we_do(node):
@@ -13095,7 +13842,29 @@ def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str]) -> bool:
     style = node.attrib.get("style")
     if style is not None and not _is_our_text_style(style):
         return False
-    if "dominant-baseline" in here_named:
+    if "dominant-baseline" in here_named or "direction" in here_named:
+        return False
+    has_tp = False
+    stack = list(node)
+    while stack:
+        c = stack.pop()
+        ctag = _strip_ns(c.tag)
+        if ctag == "textPath":
+            has_tp = True
+            if (
+                "visibility" in c.attrib
+                or "dominant-baseline" in c.attrib
+                or "baseline-shift" in c.attrib
+                or "direction" in c.attrib
+                or "text-anchor" in c.attrib
+            ):
+                return False
+            stack.extend(c)
+        elif ctag in ("tspan", "a"):
+            if "visibility" in c.attrib or "direction" in c.attrib or "text-anchor" in c.attrib:
+                return False
+            stack.extend(c)
+    if has_tp and ("x" in node.attrib or "y" in node.attrib):
         return False
     if not (
         _is_number_with_unit(node, "x", "")
@@ -13182,7 +13951,7 @@ class _SettlePlace:
 
 
 class _SettleRun:
-    __slots__ = ("attrs", "named", "text", "bare", "keep_spaces", "at", "font")
+    __slots__ = ("attrs", "named", "text", "bare", "keep_spaces", "at", "font", "hidden")
 
     def __init__(
         self,
@@ -13193,6 +13962,7 @@ class _SettleRun:
         keep_spaces: bool,
         at: _SettlePlace,
         font: float = 16.0,
+        hidden: bool = False,
     ) -> None:
         self.attrs = attrs
         self.named = named
@@ -13201,6 +13971,7 @@ class _SettleRun:
         self.keep_spaces = keep_spaces
         self.at = at
         self.font = font
+        self.hidden = hidden
 
 
 class _SettleLine:
@@ -13248,6 +14019,35 @@ def _settle_remake_keep_pct(
         ),
         non_negative=non_negative,
     )
+
+
+def _add_lines(above: str | None, own: str) -> str:
+    """The line words of ``own`` drawn over those of ``above``: a line that an
+    element says stays under every letter inside it, whatever is said there (CSS
+    Text Decoration 3, 2.1: "propagated"), so `none` takes nothing away.
+    Mirrors Rust `foreign::add_lines`."""
+    has = [w for w in (above or "").split() if w != "none"]
+    says = [w for w in own.split() if w != "none"]
+    if not has:
+        return own
+    if all(w in has for w in says):
+        return " ".join(has)
+    return " ".join(sorted({*has, *says}))
+
+
+def _lines_said(node: ET.Element) -> str:
+    """The lines ``node`` says itself, `none` where it says none or nothing readable."""
+    said = _normalize_css_presentation_value("text-decoration", node.attrib.get("text-decoration", ""), allow_css_wide=False, is_css=False)
+    return "none" if said is None else said
+
+
+def _settle_say_lines(says: dict[str, str], here: _SettleAbove) -> None:
+    """What a range of another program's text says of a line, as a range says it
+    here, in place of the text's: its own with all of those round it, or nothing.
+    Mirrors Rust `foreign::say_lines`."""
+    own = _normalize_css_presentation_value("text-decoration", says.pop("text-decoration", ""), allow_css_wide=False, is_css=False)
+    if own is not None and own != "none":
+        says["text-decoration"] = here.named["text-decoration"]
 
 
 def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
@@ -13337,15 +14137,20 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
         if low in _SETTLE_TAKES:
             continue
         if low == "initial":
-            here.named.pop(p, None)
+            if p != "text-decoration":
+                here.named.pop(p, None)
         elif p == "color":
             if low != "currentcolor" and _is_valid_color_value(vs):
-                here.named["color"] = vs
+                here.named["color"] = (
+                    _resolve_color_current_color(vs, here.named.get("color", "rgb(0,0,0)"))
+                    if _color_uses_current_color(vs)
+                    else vs
+                )
         else:
             norm = _normalize_css_presentation_value(p, vs, allow_css_wide=False, is_css=False)
             if norm is None:
                 continue
-            here.named[p] = norm
+            here.named[p] = _add_lines(here.named.get(p), norm) if p == "text-decoration" else norm
     raw_ls = node.attrib.get("letter-spacing")
     if raw_ls is not None:
         ls_s = _trim_svg_ws(raw_ls)
@@ -13382,7 +14187,12 @@ def _settle_below_baseline(name: str) -> float:
     }.get(name, 0.0)
 
 
-def _settle_take_place(node: ET.Element, here: _SettleAbove, before: _SettlePlace) -> _SettlePlace:
+def _settle_take_place(
+    node: ET.Element,
+    here: _SettleAbove,
+    before: _SettlePlace,
+    replace_deltas: bool = False,
+) -> _SettlePlace:
     def _read(prop: str, whole: float) -> float | None:
         raw = node.attrib.pop(prop, None)
         if raw is None:
@@ -13399,8 +14209,8 @@ def _settle_take_place(node: ET.Element, here: _SettleAbove, before: _SettlePlac
     return _SettlePlace(
         x=rx if rx is not None else before.x,
         y=ry if ry is not None else before.y,
-        dx=before.dx + (rdx if rdx is not None else 0.0),
-        dy=before.dy + (rdy if rdy is not None else 0.0),
+        dx=(rdx if rdx is not None else before.dx) if replace_deltas else (before.dx + (rdx if rdx is not None else 0.0)),
+        dy=(rdy if rdy is not None else before.dy) if replace_deltas else (before.dy + (rdy if rdy is not None else 0.0)),
     )
 
 
@@ -13470,6 +14280,9 @@ def _settle_gather_runs(
     nxt: _SettlePlace,
     out: list[_SettleRun],
     kept_non_text: list[ET.Element],
+    replace_deltas: bool = False,
+    initial_outer: dict[str, str] | None = None,
+    text_font_override: float | None = None,
 ) -> None:
     """Iterative mirror of Rust `foreign::gather` (zero Python recursion)."""
     def _stream(el: ET.Element) -> list[tuple[str, object]]:
@@ -13482,9 +14295,9 @@ def _settle_gather_runs(
                 items.append(("text", ch.tail))
         return items
 
-    text_font = here.font
-    # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty]
-    stack: list[list] = [[None, here.clone(), _stream(holder), 0, True, len(out), False, None]]
+    text_font = here.font if text_font_override is None else text_font_override
+    # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty, the place before it]
+    stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None, None]]
     while stack:
         top = stack[-1]
         items = top[2]
@@ -13503,15 +14316,19 @@ def _settle_gather_runs(
                     nxt.dy = 0.0
                 else:
                     at = _SettlePlace()
+                    # A blank at a new place of its own is no part of the line before it (row 824).
+                    if not ours and (nxt.x is not None or nxt.y is not None):
+                        text = ""
                 outer = top[0]
                 out.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},
                     named=dict(top_here.named),
                     text=text,
-                    bare=(outer is None),
+                    bare=(outer is None or text == ""),
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,
+                    hidden=top_here.hidden,
                 ))
             else:
                 child = val  # type: ignore[assignment]
@@ -13532,6 +14349,7 @@ def _settle_gather_runs(
                     link = ctag == "a"
                     top_here = top[1]
                     inner = top_here.clone()
+                    before = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
                     _settle_open_font(child)
                     _settle_take_named(child, inner)
                     if not ours:
@@ -13543,7 +14361,7 @@ def _settle_gather_runs(
                             top_here.ls,
                         )
                         if not link:
-                            taken = _settle_take_place(child, inner, nxt)
+                            taken = _settle_take_place(child, inner, nxt, replace_deltas=replace_deltas)
                             nxt.x, nxt.y, nxt.dx, nxt.dy = taken.x, taken.y, taken.dx, taken.dy
                     if link:
                         says = {
@@ -13559,6 +14377,11 @@ def _settle_gather_runs(
                         }
                     else:
                         says = dict(child.attrib)
+                        if not ours:
+                            says.pop("direction", None)
+                            says.pop("text-anchor", None)
+                    if not ours:
+                        _settle_say_lines(says, inner)
                     link_has_looks = link and bool(says)
                     parent_outer = top[0]
                     if parent_outer is not None:
@@ -13569,13 +14392,16 @@ def _settle_gather_runs(
                     emit_empty = parent_outer_none and not link
                     stack.append([
                         next_outer, inner, _stream(child), 0, False,
-                        len(out), emit_empty, says if emit_empty else None,
+                        len(out), emit_empty, says if emit_empty else None, before,
                     ])
                 else:
                     if top[4]:  # is_root
                         kept_non_text.append(child)
         else:
             done = stack.pop()
+            # A span with no letter names no place for the next one.
+            if done[8] is not None and len(out) == done[5]:
+                nxt.x, nxt.y, nxt.dx, nxt.dy = done[8].x, done[8].y, done[8].dx, done[8].dy
             if done[6] and len(out) == done[5]:
                 done_here: _SettleAbove = done[1]
                 out.append(_SettleRun(
@@ -13586,40 +14412,64 @@ def _settle_gather_runs(
                     keep_spaces=done_here.keep_spaces,
                     at=_SettlePlace(),
                     font=done_here.font,
+                    hidden=done_here.hidden,
                 ))
+
+
+def _settle_fold_spaces_groups(groups: list[list[_SettleRun]], placed: bool) -> None:
+    """Mirror Rust `foreign::fold_spaces` over one or more run groups."""
+    after_space = True
+    alone = sum(len(g) for g in groups) == 1
+    for runs in groups:
+        for r in runs:
+            if r.keep_spaces:
+                if r.bare and not alone and not placed and "\n" in r.text and _trim_svg_ws(r.text) == "":
+                    r.text = ""
+                if r.text:
+                    after_space = r.text[-1] == " "
+                continue
+            folded_chars: list[str] = []
+            for ch in r.text:
+                is_sp = ch in (" ", "\t", "\n", "\r")
+                if not (is_sp and after_space):
+                    folded_chars.append(" " if is_sp else ch)
+                after_space = is_sp
+            folded = "".join(folded_chars)
+            if folded == "" and r.text != "":
+                r.bare = True
+            r.text = folded
+    for runs in reversed(groups):
+        for r in reversed(runs):
+            if r.text:
+                if not r.keep_spaces and r.text.endswith(" "):
+                    r.text = r.text[:-1]
+                    if r.text == "":
+                        r.bare = True
+                return
 
 
 def _settle_fold_spaces(runs: list[_SettleRun], placed: bool) -> None:
     """Mirror Rust `foreign::fold_spaces` over gathered runs."""
-    after_space = True
-    alone = len(runs) == 1
-    for r in runs:
-        if r.keep_spaces:
-            if r.bare and not alone and not placed and "\n" in r.text and _trim_svg_ws(r.text) == "":
-                r.text = ""
-            if r.text:
-                after_space = r.text[-1] == " "
-            continue
-        folded_chars: list[str] = []
-        for ch in r.text:
-            is_sp = ch in (" ", "\t", "\n", "\r")
-            if not (is_sp and after_space):
-                folded_chars.append(" " if is_sp else ch)
-            after_space = is_sp
-        folded = "".join(folded_chars)
-        if folded == "" and r.text != "":
-            r.bare = True
-        r.text = folded
-    for r in reversed(runs):
-        if r.text:
-            if not r.keep_spaces and r.text.endswith(" "):
-                r.text = r.text[:-1]
-                if r.text == "":
-                    r.bare = True
-            break
+    _settle_fold_spaces_groups([runs], placed)
 
 
-def _settle_lines_of(runs: list[_SettleRun], x: float, y: float) -> list[_SettleLine]:
+def _line_keeps_trailing_space(runs: list[_SettleRun], fallback: dict[str, str]) -> bool:
+    """Whether a line followed by another line keeps its trailing space:
+    true for LTR text anchored at `middle` or `end` (row 824)."""
+    src = next((r.named for r in runs if r.text != ""), fallback)
+    if src.get("direction") == "rtl":
+        return False
+    return (src.get("text-anchor") or "") in ("middle", "end")
+
+
+def _settle_lines_of(
+    runs: list[_SettleRun],
+    x: float,
+    y: float,
+    fallback_named: dict[str, str],
+    keep_last_space: bool = False,
+    drop_first_anchor: bool = False,
+) -> list[_SettleLine]:
     """Mirror Rust `foreign::lines_of`."""
     lines: list[_SettleLine] = []
     now = y
@@ -13635,7 +14485,14 @@ def _settle_lines_of(runs: list[_SettleRun], x: float, y: float) -> list[_Settle
         else:
             lx = (r.at.x if r.at.x is not None else x) + r.at.dx
             lines.append(_SettleLine(lx, now, [r]))
-    for line in lines:
+    last_idx = len(lines) - 1
+    for i, line in enumerate(lines):
+        if i < last_idx:
+            keep = not (drop_first_anchor and i == 0) and _line_keeps_trailing_space(line.runs, fallback_named)
+        else:
+            keep = keep_last_space
+        if keep:
+            continue
         while line.runs and not line.runs[-1].keep_spaces:
             last = line.runs[-1]
             last.text = last.text.rstrip(" ")
@@ -13645,9 +14502,26 @@ def _settle_lines_of(runs: list[_SettleRun], x: float, y: float) -> list[_Settle
     return lines
 
 
-def _settle_join_lines(lines: list[_SettleLine], font: float) -> float | None:
+def _visual_text_anchor(runs: list[_SettleRun], fallback: dict[str, str]) -> str:
+    """Effective visual `text-anchor` (`""`, `"middle"`, or `"end"`) for a text
+    chunk (SVG 2 §11.5): determined by the first non-empty run (or `fallback`),
+    with `direction: rtl` swapping `start` and `end`."""
+    src = next((r.named for r in runs if r.text != ""), fallback)
+    anchor = src.get("text-anchor") or ""
+    if src.get("direction") == "rtl":
+        if anchor == "end":
+            return ""
+        if anchor != "middle":
+            return "end"
+    return anchor if anchor in ("middle", "end") else ""
+
+
+def _settle_join_lines(lines: list[_SettleLine], font: float, fallback_named: dict[str, str]) -> float | None:
     """Mirror Rust `foreign::join_lines` (using half-away-from-zero)."""
     if len(lines) < 2:
+        return None
+    first_anchor = _visual_text_anchor(lines[0].runs, fallback_named)
+    if any(_visual_text_anchor(line.runs, fallback_named) != first_anchor for line in lines[1:]):
         return None
     steps = [lines[i + 1].y - lines[i].y for i in range(len(lines) - 1)]
     pitch = min(steps)
@@ -13664,7 +14538,7 @@ def _settle_join_lines(lines: list[_SettleLine], font: float) -> float | None:
     for line in lines:
         for r in line.runs:
             if _trim_svg_ws(r.text):
-                p = _settle_paint_of(r.named)
+                p = (r.hidden, _settle_paint_of(r.named))
                 if first_paint is None:
                     first_paint = p
                 elif p != first_paint:
@@ -13717,6 +14591,7 @@ def _settle_write_text(
     ours: bool,
     kept_non_text: list[ET.Element],
     tspan_tag: str,
+    drop_anchor: bool = False,
 ) -> None:
     """Mirror Rust `foreign::write_text`."""
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
@@ -13725,6 +14600,28 @@ def _settle_write_text(
         rh = here.clone()
         rh.font = r.font
         return _settle_paint_of(r.named, diagonal, rh)
+    if not ours and _trim_svg_ws(node.attrib.get("display", "")).lower() != "none":
+        non_empty = [r for r in runs if r.text != ""]
+        if (not non_empty and here.hidden) or (non_empty and all(r.hidden for r in non_empty)):
+            node.attrib["display"] = "none"
+        elif any(r.hidden for r in runs):
+            td = named.get("text-decoration")
+            push_td = td is not None and _trim_svg_ws(td).lower() not in ("", "none")
+            if push_td:
+                named.pop("text-decoration", None)
+                node.attrib.pop("text-decoration", None)
+            for r in runs:
+                if r.hidden:
+                    r.named = dict(r.named)
+                    r.named["fill"] = "none"
+                    r.named.pop("fill-opacity", None)
+                    for p in _SETTLE_STROKE_PROPS:
+                        r.named.pop(p, None)
+                    r.named["stroke"] = "none"
+                    r.attrs.pop("text-decoration", None)
+                elif push_td and "text-decoration" not in r.attrs:
+                    r.attrs["text-decoration"] = td
+                    r.bare = False
     if not ours:
         non_blank = [_run_paint(r) for r in runs if _trim_svg_ws(r.text)]
         if non_blank:
@@ -13752,8 +14649,6 @@ def _settle_write_text(
                     if stroke_keys[0] is None:
                         for p in _SETTLE_STROKE_PROPS:
                             named.pop(p, None)
-                        if "stroke" in here.named:
-                            named["stroke"] = "none"
                     else:
                         first = non_blank[0]
                         for p in _SETTLE_STROKE_PROPS:
@@ -13762,6 +14657,7 @@ def _settle_write_text(
                             else:
                                 named.pop(p, None)
     named.setdefault("fill", "rgb(0,0,0)")
+    named.setdefault("stroke", "none")
     if not ours:
         text_paint = _settle_paint_of(named, diagonal, here)
         text_sk = _settle_stroke_key(text_paint)
@@ -13815,8 +14711,214 @@ def _settle_write_text(
             holder.append(sp)
     else:
         holder.text = "".join(r.text for r in runs)
+    if not ours:
+        named.pop("direction", None)
+        va = "" if drop_anchor else _visual_text_anchor(runs, here.named)
+        if va:
+            named["text-anchor"] = va
+        else:
+            named.pop("text-anchor", None)
     _settle_write_named(node, named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
     _settle_write_named(node, named, _SETTLE_FONT_PROPS)
+
+
+def _settle_bs_px(raw: str | None, here: _SettleAbove) -> float:
+    """Resolve an SVG `baseline-shift` attribute value to upward user px."""
+    if raw is None:
+        return 0.0
+    s = _trim_svg_ws(raw).lower()
+    if s in ("", "baseline", "initial", "inherit", "unset", "revert"):
+        return 0.0
+    if s == "super":
+        return here.font / 3.0
+    if s == "sub":
+        return -here.font / 5.0
+    v = _flatten_svg_length_px(s, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
+    return v if (v is not None and math.isfinite(v)) else 0.0
+
+
+_SETTLE_LINK_LOOKS = (
+    "font-family", "font-size", "font-weight", "font-style",
+    "font-variant", "letter-spacing", "line-height",
+    "baseline-shift", "text-decoration", "text-transform",
+    "text-rendering", "xml:lang",
+    "{http://www.w3.org/XML/1998/namespace}lang",
+)
+
+
+def _is_display_none(node: ET.Element) -> bool:
+    return _trim_svg_ws(node.attrib.get("display", "")).lower() == "none"
+
+
+def _textpath_links_set(node: ET.Element) -> set[int]:
+    """Single O(N) iterative pass returning `id(el)` for `node` and any visible
+    `<a>` descendant that holds a non-display:none `<textPath>` (never entering
+    `<tspan>`)."""
+    links_with_tp: set[int] = set()
+    parent_of: dict[int, int] = {}
+    stack: list[ET.Element] = [node]
+    while stack:
+        el = stack.pop()
+        el_id = id(el)
+        for ch in el:
+            if _is_display_none(ch):
+                continue
+            ctag = _strip_ns(ch.tag)
+            if ctag == "textPath":
+                cur: int | None = el_id
+                while cur is not None and cur not in links_with_tp:
+                    links_with_tp.add(cur)
+                    cur = parent_of.get(cur)
+            elif ctag == "a":
+                parent_of[id(ch)] = el_id
+                stack.append(ch)
+    return links_with_tp
+
+
+def _text_is_single_plain_textpath(node: ET.Element) -> bool:
+    """Whether a `<text>` holding a `<textPath>` has only one direct visible
+    `<textPath>` and no sibling text, `<tspan>`, or `<a>`."""
+    if node.text:
+        return False
+    tp_count = 0
+    for ch in node:
+        if ch.tail:
+            return False
+        if _is_display_none(ch):
+            return False
+        ctag = _strip_ns(ch.tag)
+        if ctag == "textPath":
+            tp_count += 1
+            if tp_count > 1:
+                return False
+        elif ctag in ("tspan", "a"):
+            return False
+    return tp_count == 1
+
+
+def _settle_apply_textpath_here(
+    text_path: ET.Element,
+    here: _SettleAbove,
+    ours: bool,
+    text_dom_b: str | None,
+) -> float:
+    text_path.attrib.pop(_TEXTPATH_EXTRA_OFFSET_ATTR, None)
+    tp_prev_font = here.font
+    tp_own_ls_raw = text_path.attrib.get("letter-spacing")
+    tp_own_ls = tp_own_ls_raw is not None and _trim_svg_ws(tp_own_ls_raw) not in _SETTLE_TAKES
+    tp_own_lh_raw = text_path.attrib.get("line-height")
+    tp_own_lh = tp_own_lh_raw is not None and _trim_svg_ws(tp_own_lh_raw) not in _SETTLE_TAKES
+    _settle_open_font(text_path)
+    _settle_take_named(text_path, here)
+    dom_b = here.named.pop("dominant-baseline", None)  # its own, or a link's round it
+    if (not ours or tp_own_ls or here.font != tp_prev_font) and (here.ls is not None or "letter-spacing" in here.named):
+        here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
+    if tp_own_lh and "line-height" in here.named:
+        lh_raw = here.named["line-height"]
+        lh_num = _parse_svg_number(lh_raw)
+        if lh_num is not None:
+            lh_px: float | None = lh_num * here.font
+        else:
+            lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
+        here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
+    _settle_start_offset(text_path, here)
+    if ours:
+        return 0.0
+    # `auto` is the outer `<text>`'s baseline, whatever a link between them says.
+    if dom_b is None or dom_b == "auto":
+        dom_b = text_dom_b
+    dom_b_up = (-_settle_below_baseline(dom_b) * here.font) if dom_b is not None else 0.0
+    tp_bs_raw = text_path.attrib.pop("baseline-shift", None)
+    tp_bs_px = _settle_bs_px(tp_bs_raw, here)
+    return dom_b_up + tp_bs_px
+
+
+def _apply_textpath_baseline_shift(text_node: ET.Element, tp_shift_up: float, tp_here: _SettleAbove) -> None:
+    if abs(tp_shift_up) > 1e-6:
+        total_up = _settle_bs_px(text_node.attrib.get("baseline-shift"), tp_here) + tp_shift_up
+        if abs(total_up) > 1e-6:
+            text_node.attrib["baseline-shift"] = _settle_points(total_up, tp_here)
+        else:
+            text_node.attrib.pop("baseline-shift", None)
+
+
+def _apply_textpath_runs_offsets(tp_node: ET.Element, tp_runs: list[_SettleRun], tp_x: float | None) -> None:
+    first = next((r for r in tp_runs if r.text != ""), None)
+    if first is not None:
+        extra_px = (first.at.x if first.at.x is not None else (tp_x if tp_x is not None else 0.0)) + first.at.dx
+        if abs(extra_px) > 1e-9:
+            tp_node.attrib[_TEXTPATH_EXTRA_OFFSET_ATTR] = repr(extra_px)
+    now_dy = 0.0
+    for r in tp_runs:
+        now_dy += r.at.dy
+        up = -now_dy
+        if abs(up) > 1e-6 and r.text != "":
+            if "baseline-shift" in r.attrs:
+                cur = _parse_svg_number_strict(r.attrs["baseline-shift"])
+                if cur is not None:
+                    comb = cur + up
+                    if abs(comb) > 1e-6:
+                        r.attrs["baseline-shift"] = repr(comb)
+                    else:
+                        r.attrs.pop("baseline-shift", None)
+            else:
+                r.attrs["baseline-shift"] = repr(up)
+                r.bare = False
+
+
+def _textpath_end_user_units(text_path: ET.Element, unit: float) -> tuple[float, float] | None:
+    """End point of a `<textPath>`'s path (after its own transform and `side`)
+    in SVG user units: where SVG places words that follow `</textPath>` without
+    `x`/`y`."""
+    cmds = _text_path_commands(text_path)
+    if not cmds:
+        return None
+    if text_path.attrib.get("side") == "right":
+        cmds = _reverse_path_commands(cmds)
+    cur: tuple[float, float] | None = None
+    sub_start: tuple[float, float] | None = None
+    for cmd in cmds:
+        if isinstance(cmd, MoveTo):
+            cur = (cmd.x, cmd.y)
+            sub_start = cur
+        elif isinstance(cmd, (LineTo, CurveTo, SmoothCurveTo, QuadTo, SmoothQuadTo, ArcTo)):
+            cur = (cmd.x, cmd.y)
+        elif isinstance(cmd, ClosePath):
+            if sub_start is not None:
+                cur = sub_start
+    if cur is None:
+        return None
+    inv = (1.0 / unit) if unit > 0.0 else 1.0
+    return (cur[0] * inv, cur[1] * inv)
+
+
+def _settle_take_line_up(node: ET.Element, here: _SettleAbove) -> None:
+    """The line of a whole text that :func:`_join_ranges` said round the ranges
+    with none of their own is the text's again, and those ranges stand beside the
+    others. Anything else is left as it is: a letter outside the ranges, a range
+    that says nothing of a line, two different lines, or a line from outside.
+    Mirrors Rust `foreign::take_line_up`."""
+    on_a_path = len(node) == 1 and _strip_ns(node[0].tag) == "textPath" and not node.text and not node[0].tail
+    holder = node[0] if on_a_path else node
+    if holder.text or _trim_svg_ws(here.named.get("text-decoration", "none")) != "none":
+        return
+    line: str | None = None
+    kids: list[ET.Element] = []
+    for c in holder:
+        said = c.attrib.get("text-decoration")
+        if _strip_ns(c.tag) != "tspan" or c.tail or said is None:
+            return
+        if len(c) == 0 or len(c.attrib) > 1:
+            kids.append(c)
+            continue
+        if c.text or said != (line or said) or any(
+                _strip_ns(k.tag) != "tspan" or k.tail or "text-decoration" in k.attrib for k in c):
+            return
+        line = said
+        kids.extend(c)
+    if line is not None:
+        holder[:] = kids
+        here.named["text-decoration"] = line
 
 
 def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str, tspan_tag: str) -> None:
@@ -13825,10 +14927,19 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     placed = (node.attrib.pop(f"{{{_JAS_NS}}}lines", None) is not None) or (node.attrib.pop("jas:lines", None) is not None)
     if placed:
         _take_places_away(node)
-    ours = _settle_text_is_ours(node, here.named) and not _text_has_places(node)
+    _settle_take_line_up(node, here)
+    links_with_tp = _textpath_links_set(node)
+    has_tp = id(node) in links_with_tp
+    ours = (
+        _settle_text_is_ours(node, here.named, here.hidden)
+        and not _text_has_places(node)
+        and (not has_tp or _text_is_single_plain_textpath(node))
+    )
     node.attrib.pop(_FOREIGN_TEXT_STYLE_ATTR, None)
     here.keep_spaces = here.keep_spaces or ours or placed
     start = _SettlePlace()
+    dom_dy = 0.0
+    text_dom_b: str | None = None
     if not ours:
         start = _settle_take_place(node, here, start)
         if here.ls is not None or "letter-spacing" in here.named:
@@ -13841,48 +14952,287 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             else:
                 lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
             here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
-        dom_b = here.named.pop("dominant-baseline", None)
-        if dom_b is not None:
-            start.dy += _settle_below_baseline(dom_b) * here.font
-    text_path: ET.Element | None = None
-    for ch in node:
-        if _strip_ns(ch.tag) == "textPath":
-            text_path = ch
-            break
-    if text_path is not None:
-        tp_prev_font = here.font
-        tp_own_ls_raw = text_path.attrib.get("letter-spacing")
-        tp_own_ls = tp_own_ls_raw is not None and _trim_svg_ws(tp_own_ls_raw) not in _SETTLE_TAKES
-        tp_own_lh_raw = text_path.attrib.get("line-height")
-        tp_own_lh = tp_own_lh_raw is not None and _trim_svg_ws(tp_own_lh_raw) not in _SETTLE_TAKES
-        _settle_open_font(text_path)
-        _settle_take_named(text_path, here)
-        if (not ours or tp_own_ls or here.font != tp_prev_font) and (here.ls is not None or "letter-spacing" in here.named):
-            here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
-        if tp_own_lh and "line-height" in here.named:
-            lh_raw = here.named["line-height"]
-            lh_num = _parse_svg_number(lh_raw)
-            if lh_num is not None:
-                lh_px = lh_num * here.font
-            else:
-                lh_px = _flatten_svg_length_px(lh_raw, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
-            here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
-        _settle_place(text_path, ("startOffset",), here)
-    holder = text_path if text_path is not None else node
+        text_dom_b = here.named.pop("dominant-baseline", None)
+    raw_start_x = start.x
+    raw_start_dx = start.dx
+    raw_start_dy = start.dy
+    if text_dom_b is not None:
+        dom_dy = _settle_below_baseline(text_dom_b) * here.font
+        start.dy += dom_dy
     x = start.x if start.x is not None else 0.0
     y = start.y if start.y is not None else 0.0
     start.x = None
     start.y = None
-    runs: list[_SettleRun] = []
-    kept_non_text: list[ET.Element] = []
-    _settle_gather_runs(holder, here, ours, start, runs, kept_non_text)
-    _settle_fold_spaces(runs, placed)
-    runs = [r for r in runs if not (r.bare and r.text == "")]
-    if ours or text_path is not None:
-        _settle_write_text(node, text_path, here, runs, ours, kept_non_text, tspan_tag)
+    orig_start_dy = start.dy
+    if has_tp and ours:
+        text_path = next(ch for ch in node if _strip_ns(ch.tag) == "textPath")
+        _settle_apply_textpath_here(text_path, here, True, None)
+        runs: list[_SettleRun] = []
+        kept_non_text: list[ET.Element] = []
+        _settle_gather_runs(text_path, here, True, start, runs, kept_non_text)
+        _settle_fold_spaces(runs, placed)
+        runs = [r for r in runs if not (r.bare and r.text == "")]
+        _settle_write_text(node, text_path, here, runs, True, kept_non_text, tspan_tag)
         return
-    lines = _settle_lines_of(runs, x, y)
-    pitch = _settle_join_lines(lines, here.font)
+    if has_tp:
+        def _stream(el: ET.Element) -> list[tuple[str, object]]:
+            items: list[tuple[str, object]] = []
+            if el.text:
+                items.append(("text", el.text))
+            for ch in list(el):
+                items.append(("elem", ch))
+                if ch.tail:
+                    items.append(("text", ch.tail))
+            return items
+
+        def _run_has_letters(r: _SettleRun) -> bool:
+            return (_trim_svg_ws(r.text) != "") or (r.keep_spaces and "\n" not in r.text)
+
+        text_font = here.font
+        kept_non_text = []
+        # Each segment: ["text", runs] or ["tp", tp_node, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up]
+        segments: list[list] = []
+        cur_runs: list[_SettleRun] = []
+        nxt = start
+        seen_letters = False
+        # Frame: [outer_or_None, cur_here, items, idx, is_root]
+        stack: list[list] = [[None, here.clone(), _stream(node), 0, True]]
+        while stack:
+            top = stack[-1]
+            items = top[2]
+            if top[3] >= len(items):
+                stack.pop()
+                continue
+            kind, val = items[top[3]]
+            top[3] += 1
+            if kind == "text":
+                txt = val  # type: ignore[assignment]
+                top_here: _SettleAbove = top[1]
+                letters = (_trim_svg_ws(txt) != "") or (top_here.keep_spaces and "\n" not in txt)
+                if letters:
+                    seen_letters = True
+                    at = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
+                    nxt.x = None
+                    nxt.y = None
+                    nxt.dx = 0.0
+                    nxt.dy = 0.0
+                else:
+                    at = _SettlePlace()
+                    # A blank at a new place of its own is no part of the line before it (row 824).
+                    if nxt.x is not None or nxt.y is not None:
+                        txt = ""
+                outer = top[0]
+                cur_runs.append(_SettleRun(
+                    attrs=dict(outer) if outer is not None else {},
+                    named=dict(top_here.named),
+                    text=txt,
+                    bare=(outer is None),
+                    keep_spaces=top_here.keep_spaces,
+                    at=at,
+                    font=top_here.font,
+                    hidden=top_here.hidden,
+                ))
+            else:
+                child = val  # type: ignore[assignment]
+                if _is_display_none(child):
+                    continue
+                ctag = _strip_ns(child.tag)
+                if ctag == "textPath":
+                    if cur_runs:
+                        segments.append(["text", cur_runs])
+                        cur_runs = []
+                    tp_here = top[1].clone()
+                    tp_shift_up = _settle_apply_textpath_here(child, tp_here, False, text_dom_b)
+                    tp_runs: list[_SettleRun] = []
+                    tp_kept: list[ET.Element] = []
+                    if seen_letters:
+                        tp_x: float | None = None
+                        tp_place = _SettlePlace()
+                    else:
+                        tp_x = raw_start_x
+                        tp_place = _SettlePlace(None, None, raw_start_dx, raw_start_dy)
+                    _settle_gather_runs(child, tp_here, False, tp_place, tp_runs, tp_kept, replace_deltas=True)
+                    end_pt = _textpath_end_user_units(child, here.unit)
+                    if any(_run_has_letters(r) for r in tp_runs):  # drawn or not
+                        seen_letters = True
+                    segments.append(["tp", child, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up])
+                    if end_pt is not None:
+                        nxt = _SettlePlace()
+                elif id(child) in links_with_tp:
+                    top_here = top[1]
+                    inner = top_here.clone()
+                    _settle_open_font(child)
+                    _settle_take_named(child, inner)
+                    says = {
+                        k: v for k, v in child.attrib.items()
+                        if k in _SETTLE_LINK_LOOKS and _trim_svg_ws(v).lower() not in _SETTLE_TAKES
+                    }
+                    _settle_say_lines(says, inner)
+                    parent_outer = top[0]
+                    if parent_outer is not None:
+                        for p, v in parent_outer.items():
+                            says.setdefault(p, v)
+                    next_outer = None if (not says and parent_outer is None) else dict(says)
+                    stack.append([next_outer, inner, _stream(child), 0, False])
+                elif ctag in ("tspan", "a"):
+                    prev_len = len(cur_runs)
+                    tmp = ET.Element(text_tag)
+                    child.tail = None
+                    tmp.append(child)
+                    _settle_gather_runs(
+                        tmp, top[1], False, nxt, cur_runs, [],
+                        initial_outer=top[0], text_font_override=text_font,
+                    )
+                    if not seen_letters and any(_run_has_letters(r) for r in cur_runs[prev_len:]):
+                        seen_letters = True
+                else:
+                    if top[4]:
+                        kept_non_text.append(child)
+        if cur_runs:
+            segments.append(["text", cur_runs])
+
+        # Drop missing/empty-path <textPath> before folding when other live
+        # content sits beside it, so surrounding spaces fold as if absent.
+        def _seg_live(s: list) -> bool:
+            if s[0] == "text":
+                return any(_trim_svg_ws(r.text) != "" for r in s[1])
+            return s[5] is not None and any(r.text != "" for r in s[3])
+
+        if any(_seg_live(s) for s in segments):
+            segments = [s for s in segments if not (s[0] == "tp" and s[5] is None)]
+
+        _settle_fold_spaces_groups([s[1] if s[0] == "text" else s[3] for s in segments], placed)
+        for s in segments:
+            if s[0] == "text":
+                s[1] = [r for r in s[1] if not (r.bare and r.text == "")]
+            else:
+                s[3] = [r for r in s[3] if not (r.bare and r.text == "")]
+
+        if any(_seg_live(s) for s in segments):
+            filtered: list[list] = []
+            for s in segments:
+                if s[0] == "tp" and not any(r.text != "" for r in s[3]):
+                    continue
+                if s[0] == "text" and filtered and filtered[-1][0] == "text":
+                    filtered[-1][1].extend(s[1])
+                else:
+                    filtered.append(s)
+            segments = filtered
+
+        has_remaining_tp = any(s[0] == "tp" for s in segments)
+        segments = [
+            s for s in segments
+            if s[0] == "tp" or (
+                s[1] and (
+                    not has_remaining_tp
+                    or any(_trim_svg_ws(r.text) != "" for r in s[1])
+                )
+            )
+        ]
+
+        if not segments:
+            _settle_write_text(node, None, here, [], False, kept_non_text, tspan_tag)
+            return
+        if len(segments) == 1 and segments[0][0] == "tp":
+            _, tp_node, tp_here, tp_runs, tp_kept, _, tp_x, tp_shift_up = segments[0]
+            _apply_textpath_runs_offsets(tp_node, tp_runs, tp_x)
+            _apply_textpath_baseline_shift(node, tp_shift_up, tp_here)
+            node.text = ""
+            node[:] = []
+            for k in kept_non_text:
+                k.tail = None
+                node.append(k)
+            tp_node.tail = None
+            node.append(tp_node)
+            _settle_write_text(node, tp_node, tp_here, tp_runs, False, tp_kept, tspan_tag)
+            return
+        if len(segments) == 1 and segments[0][0] == "text":
+            runs = segments[0][1]
+        else:
+            each = {k: v for k, v in node.attrib.items() if k not in _SETTLE_GROUPS_OWN}
+            node.tag = g_tag
+            node.attrib = {k: v for k, v in node.attrib.items() if k in _SETTLE_GROUPS_OWN}
+            node.text = ""
+            node[:] = []
+            cur_x, cur_y = x, y
+            own_y = y
+            applied_start_dy = False
+            after_tp = False
+            for si, s in enumerate(segments):
+                if s[0] == "text":
+                    seg_runs = s[1]
+                    keep_last_space = si + 1 < len(segments)
+                    first_idx = next(i for i, r in enumerate(seg_runs) if r.text != "")
+                    if after_tp and seg_runs[first_idx].at.x is not None:
+                        seg_runs = seg_runs[first_idx:]
+                        first_idx = 0
+                    first_had_x = seg_runs[first_idx].at.x is not None
+                    if not after_tp:
+                        applied_start_dy = True
+                        for r in seg_runs:
+                            own_y = (r.at.y if r.at.y is not None else own_y) + r.at.dy
+                    else:
+                        first_anchored = (
+                            seg_runs[first_idx].at.x is None
+                            and seg_runs[first_idx].at.y is None
+                        )
+                        for ri, r in enumerate(seg_runs):
+                            prev_y = own_y
+                            own_y = (r.at.y if r.at.y is not None else own_y) + r.at.dy
+                            if first_anchored and ri == first_idx:
+                                r.at.dx = 0.0
+                                r.at.dy = 0.0
+                            elif r.at.x is not None and r.at.y is None:
+                                r.at.y = prev_y
+                    lines = _settle_lines_of(
+                        seg_runs, cur_x, cur_y, here.named,
+                        keep_last_space=keep_last_space,
+                        drop_first_anchor=(after_tp and not first_had_x),
+                    )
+                    seg_here = here.clone()
+                    pitch = _settle_join_lines(lines, seg_here.font, seg_here.named)
+                    if pitch is not None:
+                        seg_here.named["line-height"] = _settle_points(pitch, seg_here)
+                    for li, line in enumerate(lines):
+                        t_el = ET.Element(text_tag, dict(each))
+                        t_el.attrib["x"] = repr(line.x)
+                        t_el.attrib["y"] = repr(line.y)
+                        _settle_write_text(
+                            t_el, None, seg_here, line.runs, False, [], tspan_tag,
+                            drop_anchor=(after_tp and li == 0 and not first_had_x),
+                        )
+                        node.append(t_el)
+                else:
+                    _, tp_node, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up = s
+                    if not applied_start_dy:
+                        own_y += orig_start_dy
+                        applied_start_dy = True
+                    _apply_textpath_runs_offsets(tp_node, tp_runs, tp_x)
+                    t_el = ET.Element(text_tag, dict(each))
+                    _apply_textpath_baseline_shift(t_el, tp_shift_up, tp_here)
+                    tp_node.tail = None
+                    t_el.append(tp_node)
+                    _settle_write_text(t_el, tp_node, tp_here, tp_runs, False, tp_kept, tspan_tag)
+                    node.append(t_el)
+                    if end_pt is not None:
+                        cur_x = end_pt[0]
+                        cur_y = end_pt[1] + dom_dy
+                        after_tp = True
+            for k in kept_non_text:
+                k.tail = None
+                node.append(k)
+            return
+    else:
+        runs = []
+        kept_non_text = []
+        _settle_gather_runs(node, here, ours, start, runs, kept_non_text)
+        _settle_fold_spaces(runs, placed)
+        runs = [r for r in runs if not (r.bare and r.text == "")]
+        if ours:
+            _settle_write_text(node, None, here, runs, True, kept_non_text, tspan_tag)
+            return
+    lines = _settle_lines_of(runs, x, y, here.named)
+    pitch = _settle_join_lines(lines, here.font, here.named)
     if pitch is not None:
         here.named["line-height"] = _settle_points(pitch, here)
     if len(lines) <= 1:
@@ -13947,7 +15297,7 @@ def _settle_node(
             _settle_take_named(node, here)
 
             local = _strip_ns(node.tag)
-            next_parent_tf = None if is_node_root else _node_inherited_transform_value(node, here.font, here.parent_tf)
+            next_parent_tf = _node_inherited_transform_value(node, here.font, here.parent_tf, is_root=is_node_root)
             opened = node.attrib.pop(_USE_OPENED_ATTR, None)
             if (
                 opened == ""
@@ -13963,7 +15313,7 @@ def _settle_node(
                     )
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
-            if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
+            if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node, here.parent_tf):
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
             if local == "use" or opened == "":
                 _move_to_place(node, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
@@ -13974,7 +15324,7 @@ def _settle_node(
                 node.attrib.pop(_USE_OPENED_ATTR, None)
             break
 
-        if here.hidden and (local in _SETTLE_SHAPES or local in ("text", "use")):
+        if here.hidden and (local in _SETTLE_SHAPES or local == "use"):
             node.attrib["display"] = "none"
 
         outer_wide, outer_tall = here.wide, here.tall
@@ -14001,14 +15351,11 @@ def _settle_node(
                         node.attrib[_VP_CLIP_ATTR] = "empty"
                 else:
                     node.attrib.pop(_VP_CLIP_ATTR, None)
-            elif local == "clipPath" and _trim_svg_ws(node.attrib.get("clipPathUnits") or "") == "objectBoundingBox":
-                here.wide, here.tall = 1.0, 1.0
             elif local in ("linearGradient", "radialGradient"):
-                _settle_place(node, ("x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"), here)
+                _settle_place(node, local, here)
             elif local == "mask":
-                _settle_place(node, ("x", "y", "width", "height"), here)
-                if _trim_svg_ws(node.attrib.get("maskContentUnits") or "") == "objectBoundingBox":
-                    here.wide, here.tall = 1.0, 1.0
+                if any(k in node.attrib for k in ("x", "y", "width", "height")):
+                    _settle_place(node, local, here)
             elif local == "image":
                 _settle_remake(node, "x", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh))
                 _settle_remake(node, "width", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh, clamp_non_neg=True))
@@ -14044,6 +15391,8 @@ def _settle_node(
                         node.attrib["rx"] = ry_v
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
+                if "stroke" not in here.named:
+                    here.named["stroke"] = "none"
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
                 _settle_path_length(node, local, here.unit)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
@@ -14052,7 +15401,7 @@ def _settle_node(
         if "data-jas-live" in node.attrib:
             here.named.clear()
 
-        if not is_node_root and _node_needs_bbox_transform(node):
+        if not is_node_root and _node_needs_bbox_transform(node, here.parent_tf):
             stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)))
 
         here.parent_tf = next_parent_tf
@@ -14415,12 +15764,12 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
             or svg_needs_use_font
         )
         if local == "use":
-            href = (
-                node.attrib.get("href")
-                or node.attrib.get(f"{{{_XLINK_NS}}}href")
-                or node.attrib.get("xlink:href")
-                or ""
-            )
+            if "href" in node.attrib:
+                href = node.attrib["href"]
+            elif f"{{{_XLINK_NS}}}href" in node.attrib:
+                href = node.attrib[f"{{{_XLINK_NS}}}href"]
+            else:
+                href = node.attrib.get("xlink:href", "")
             tid = _link_fragment_id(href)
             if tid is not None:
                 use_targets.add(tid)
@@ -14762,6 +16111,27 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     return outcome
 
 
+def try_svg_to_document(svg: str) -> Document | None:
+    """Parse an SVG string and return a Document, or ``None`` if the XML is ill-formed.
+
+    Mirrors Rust ``try_svg_to_document`` and Swift ``trySvgToDocument``.
+    """
+    try:
+        root = ET.fromstring(_NOT_XML.sub("", svg))
+    except ET.ParseError:
+        return None
+    return _svg_root_to_document(root, svg)
+
+
+def open_svg_or_refuse(svg: str, filename: str) -> tuple[Document | None, dict | None]:
+    """What File > Open does with a file's text: ``(document, None)``, or, for
+    text that is not well-formed XML, ``(None, params)`` for
+    ``workspace/dialogs/open_refused_notice.yaml``, and no canvas is opened.
+    Mirrors Rust and Swift."""
+    doc = try_svg_to_document(svg)
+    return (doc, None) if doc is not None else (None, {"filename": filename})
+
+
 def svg_to_document(svg: str) -> Document:
     """Parse an SVG string and return a Document.
 
@@ -14769,19 +16139,24 @@ def svg_to_document(svg: str) -> Document:
     """
     import logging
     try:
-        root = ET.fromstring(svg)
+        root = ET.fromstring(_NOT_XML.sub("", svg))
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(name="Layer", children=()),))
+    return _svg_root_to_document(root, svg)
+
+
+def _svg_root_to_document(root: ET.Element, svg: str) -> Document:
     use_css_ctx = _apply_css_only(root, record_use_vars=True)
     _set_aside_undrawn(root)
-    _flatten_deep_groups(root)
+    _defer_flatten = bool(use_css_ctx and use_css_ctx.get("has_ctx_rules"))
+    if not _defer_flatten:
+        _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
-    global _ACTIVE_STD_GRADIENTS, _ACTIVE_VIEWPORT_PT, _DEFAULT_MITER_LIMIT
+    global _ACTIVE_STD_GRADIENTS, _DEFAULT_MITER_LIMIT
     global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
     prev_unit_scale = _USER_UNIT_SCALE
     prev_grads = _ACTIVE_STD_GRADIENTS
-    prev_vp = _ACTIVE_VIEWPORT_PT
     prev_miter = _DEFAULT_MITER_LIMIT
     prev_clips = _ACTIVE_CLIP_PATHS
     prev_masks = _ACTIVE_SAVED_MASKS
@@ -14794,6 +16169,8 @@ def svg_to_document(svg: str) -> Document:
         if use_css_ctx is not None:
             _reapply_css_vars_in_opened_uses(root, use_css_ctx)
         _drop_undrawn(root)
+        if _defer_flatten:
+            _flatten_deep_groups(root)
         _settle_containers(root)
         if _opened_uses:
             _flatten_deep_groups(root)
@@ -14801,7 +16178,6 @@ def svg_to_document(svg: str) -> Document:
         _collect_std_gradients(root, None, found_grads)
         _resolve_std_gradient_hrefs(found_grads)
         _ACTIVE_STD_GRADIENTS = found_grads
-        _ACTIVE_VIEWPORT_PT = _root_viewport_pt(root)
         _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
         _VISITING_CLIPS = set()
         _VISITING_MASKS = set()
@@ -14862,7 +16238,6 @@ def svg_to_document(svg: str) -> Document:
     finally:
         _USER_UNIT_SCALE = prev_unit_scale
         _ACTIVE_STD_GRADIENTS = prev_grads
-        _ACTIVE_VIEWPORT_PT = prev_vp
         _DEFAULT_MITER_LIMIT = prev_miter
         _ACTIVE_CLIP_PATHS = prev_clips
         _ACTIVE_SAVED_MASKS = prev_masks
@@ -15033,7 +16408,13 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         for child in reversed(children):
             worklist.append((child, False))
         if tag == "use":
-            tid = _link_fragment_id(attrs.get("href", ""))
+            if "href" in node.attrib:
+                u_href = node.attrib["href"]
+            elif f"{{{_XLINK_NS}}}href" in node.attrib:
+                u_href = node.attrib[f"{{{_XLINK_NS}}}href"]
+            else:
+                u_href = node.attrib.get("xlink:href", "")
+            tid = _link_fragment_id(u_href)
             if tid is not None:
                 if tid in by_id and tid not in visited_refs:
                     visited_refs.add(tid)

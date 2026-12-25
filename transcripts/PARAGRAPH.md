@@ -707,6 +707,16 @@ Point text with multiple paragraphs shares one `text-anchor` value
 alignment in point text is not supported; users who need it
 convert to area text.
 
+**A file that says a direction.** This app keeps no `direction`: the
+buttons say left and right, and `text-anchor` holds that. So the reader
+turns the two ends round as it opens a file: under `direction="rtl"` a
+`start` is kept as `end` and an `end` as `start`; `middle` stays. The
+first letters of a line decide for the line, by their own `direction`
+and `text-anchor` or by what they take from above, as SVG 2 section
+11.5 has it. Lines that come to different ends are not joined into one
+text. Letters right after a `<textPath>`, with no `x` of their own, go
+on from its end, whatever they say.
+
 **Identity-value rule.** When an attribute equals its default
 (`text-align: left`, `text-anchor: start`, `jas:*-indent: 0`,
 `jas:list-style` absent, `jas:hyphenate: false`, all Justification

@@ -919,14 +919,23 @@ pub(crate) fn open_file_dialog(
                 Some(s) => s,
                 None => return,
             };
-            // `open_svg_document` is the codec read plus what OPENING adds:
+            // `open_svg_or_refuse` is the codec read plus what OPENING adds:
             // the sheet the file's root states when it declares no pages of
             // its own, then the at-least-one-artboard invariant per
             // ARTBOARDS.md. Without the invariant, current_artboard is {}
             // after open and fit_active_artboard / Cmd+0 silently no-op
             // against a zero rect. (Session restore in session.rs does the
             // same repair on its load path.)
-            let doc = crate::geometry::svg::open_svg_document(&text);
+            // A file that is not well-formed XML opens no tab, and says so.
+            let doc = match crate::geometry::svg::open_svg_or_refuse(&text, &filename) {
+                Ok(doc) => doc,
+                Err(params) => {
+                    crate::interpreter::dialog_view::open_dialog(
+                        &mut dialog_sig3, "open_refused_notice", &params, &serde_json::Map::new());
+                    revision3 += 1;
+                    return;
+                }
+            };
             let model = Model::new(doc, Some(filename.clone()));
             let mut st = app3.borrow_mut();
             // The bytes just read ARE the saved version -- this is what Revert
@@ -1060,7 +1069,7 @@ mod save_as_tests {
 ///
 /// Both conditions are JasSwift's, transliterated: the document must have
 /// unsaved changes, and there must be a saved version to return to. Swift
-/// spells the second `!model.filename.hasPrefix("Untitled-")`, because on disk
+/// spells the second `model.hasFilename`, because on disk
 /// a never-saved document has no file; here it is `saved_svg.is_none()`,
 /// because in a browser a never-opened, never-saved document has no bytes.
 #[cfg(feature = "web")]

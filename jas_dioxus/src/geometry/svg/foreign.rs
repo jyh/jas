@@ -47,6 +47,7 @@ const CSS_TRANSFORM_PENDING_ATTRS: &[&str] = &[
 ];
 pub(super) const TEXTPATH_TRANSFORM_ATTR: &str = "_jas_path_tf";
 pub(super) const TEXTPATH_PATH_LENGTH_ATTR: &str = "_jas_path_len";
+pub(super) const TEXTPATH_EXTRA_OFFSET_ATTR: &str = "_jas_tp_offset_px";
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
 const PAINT: &[&str] = &[
@@ -57,7 +58,7 @@ const PAINT: &[&str] = &[
 /// inherited, it is drawn across everything inside: the same thing here.)
 const FONT: &[&str] = &[
     "font-family", "font-size", "font-weight", "font-style", "font-variant", "text-transform", "text-anchor",
-    "text-decoration", "letter-spacing", "line-height", "dominant-baseline",
+    "text-decoration", "letter-spacing", "line-height", "dominant-baseline", "direction",
 ];
 /// The shapes a reader reads, text aside.
 const SHAPES: &[&str] = &["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"];
@@ -744,7 +745,7 @@ pub(super) const VP_CLIP: &str = "data-jas-vp-clip";
 /// coordinate space before the `<use>`'s transform/clip/mask are laid on it and
 /// promotes it to `<svg>` (clipped inner drawing) only when its drawing crosses
 /// `[0, 0, wide, tall]` (capped at depth 8).
-const SOFT_VP_CLIP: &str = "data-jas-soft-vp-clip";
+pub(super) const SOFT_VP_CLIP: &str = "data-jas-soft-vp-clip";
 
 /// An element a `<use>` can name.
 struct Named<'a> {
@@ -775,7 +776,7 @@ fn open_uses(root: &mut XmlNode) {
         keep_spaces: false,
         hidden: false,
         unit: 0.75,
-        parent_tf: None,
+        parent_tf: ParentTransform::default(),
         ls: LetterSpacing::Normal,
     };
     open_uses_in(root, &default_above);
@@ -884,24 +885,24 @@ const FOUR: [&str; 4] = ["fill", "stroke", "font-family", "font-size"];
 /// What a drawing takes from where it stands when it does not say it itself (row
 /// 796), each a bit above the four, with what it is where nobody says it: the paint
 /// of a fill, of a stroke, and the letters of a text.
-const FROM_ABOVE: [(&str, &str); 18] = [
+const FROM_ABOVE: [(&str, &str); 19] = [
     ("fill-opacity", "1"), ("fill-rule", "nonzero"),
     ("stroke-width", "1"), ("stroke-opacity", "1"), ("stroke-linecap", "butt"), ("stroke-linejoin", "miter"),
     ("stroke-miterlimit", "4"), ("stroke-dasharray", "none"), ("stroke-dashoffset", "0"),
     ("font-weight", "normal"), ("font-style", "normal"), ("font-variant", "normal"), ("text-transform", "none"),
     ("text-anchor", "start"), ("text-decoration", "none"), ("letter-spacing", "normal"), ("line-height", "normal"),
-    ("dominant-baseline", "auto"),
+    ("dominant-baseline", "auto"), ("direction", "ltr"),
 ];
 const TAKES_FILL: u32 = 1 << 4;
 const TAKES_RULE: u32 = 1 << 5;
 const TAKES_STROKE: u32 = 0x7f << 6;
-const TAKES_LETTERS: u32 = 0x1ff << 13;
-const SAYS_NO_FILL: u32 = 1 << 22;
-const SAYS_NO_STROKE: u32 = 1 << 23;
+const TAKES_LETTERS: u32 = 0x3ff << 13;
+const SAYS_NO_FILL: u32 = 1 << 23;
+const SAYS_NO_STROKE: u32 = 1 << 24;
 /// Its spaces, the size of the letters round it, and the drawing it is in.
-const TAKES_SPACES: u32 = 1 << 24;
-const TAKES_SIZE: u32 = 1 << 25;
-const TAKES_BOX: u32 = 1 << 26;
+const TAKES_SPACES: u32 = 1 << 25;
+const TAKES_SIZE: u32 = 1 << 26;
+const TAKES_BOX: u32 = 1 << 27;
 /// The attributes that hold a length.
 const LENGTHS: [&str; 16] = [
     "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width",
@@ -936,9 +937,11 @@ fn stand(node: &XmlNode, here: &mut Above, is_root: bool, sized: bool) {
     let mut node = XmlNode { tag: node.tag.clone(), attrs: node.attrs.clone(), children: Vec::new(), text: String::new() };
     open_font(&mut node);
     take_named(&mut node, here);
-    if is_root { return; }
-    let parent_tf = node_inherited_transform_value(&node, here.font, &here.parent_tf);
-    let by_box = |p: &str| node.attrs.get(p).is_some_and(|v| trim_svg_ws(v) == "objectBoundingBox");
+    let parent_tf = node_inherited_transform_value(&node, here.font, &here.parent_tf, is_root);
+    if is_root {
+        here.parent_tf = parent_tf;
+        return;
+    }
     match strip_ns(&node.tag) {
         _ if !sized => (here.wide, here.tall) = (f64::NAN, f64::NAN),
         "svg" => {
@@ -947,8 +950,6 @@ fn stand(node: &XmlNode, here: &mut Above, is_root: bool, sized: bool) {
             );
             (here.wide, here.tall) = (wide, tall);
         }
-        "clipPath" if by_box("clipPathUnits") => (here.wide, here.tall) = (1.0, 1.0),
-        "mask" if by_box("maskContentUnits") => (here.wide, here.tall) = (1.0, 1.0),
         _ => {}
     }
     here.parent_tf = parent_tf;
@@ -1266,7 +1267,7 @@ impl<'a> Opening<'a> {
         write_named(&mut p_clone, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
         settle_transform(
             &mut p_clone, here.wide, here.tall, here.font, here.root_font,
-            here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh,
+            here.unit, &here.parent_tf, here.root_vw, here.root_vh,
         );
         p_clone.attrs.remove("transform")
     }
@@ -1275,7 +1276,14 @@ impl<'a> Opening<'a> {
     fn bring_path(&mut self, node: &mut XmlNode) {
         node.attrs.remove(TEXTPATH_TRANSFORM_ATTR);
         node.attrs.remove(TEXTPATH_PATH_LENGTH_ATTR);
-        if node.attrs.contains_key("path") || node.attrs.contains_key("d") { return; }
+        node.attrs.remove(TEXTPATH_EXTRA_OFFSET_ATTR);
+        if let Some(raw_p) = node.attrs.get("path") {
+            if trim_svg_ws(raw_p).is_empty() || !super::parse_path_d(raw_p).is_empty() {
+                return;
+            }
+        } else if node.attrs.contains_key("d") {
+            return;
+        }
         if let Some((path, _)) = self.target(node) && let Some(d) = path.attrs.get("d") {
             node.attrs.insert("path".into(), d.clone());
             if let Some(tf) = self.settle_path_transform(path) {
@@ -1332,11 +1340,20 @@ impl<'a> Opening<'a> {
                 }
             }
             for (i, (p, _)) in FROM_ABOVE.iter().enumerate() {
-                if node.attrs.get(*p).is_some_and(|v| !takes_from_above(p, v)) { said |= 1 << (i + FOUR.len()); }
+                // A text that says a line has those of what stands round it too.
+                if *p != LINE && node.attrs.get(*p).is_some_and(|v| !takes_from_above(p, v)) { said |= 1 << (i + FOUR.len()); }
             }
             let tag = strip_ns(&node.tag);
             let lengths = || LENGTHS.iter().chain(CSS_TRANSFORM_PENDING_ATTRS).filter_map(|p| node.attrs.get(*p));
-            if lengths().any(|v| v.contains('%'))
+            let origin_takes_box = [CSS_TRANSFORM_ORIGIN_ATTR, "transform-origin"]
+                .iter()
+                .filter_map(|p| node.attrs.get(*p))
+                .any(|v| {
+                    let s = trim_svg_ws(v);
+                    s.is_ascii() && matches!(s.to_ascii_lowercase().as_str(), "initial" | "unset")
+                });
+            if origin_takes_box
+                || lengths().any(|v| v.contains('%'))
                 || (tag == "svg" && !(node.attrs.contains_key("width") && node.attrs.contains_key("height")))
             {
                 taken |= TAKES_BOX;
@@ -1475,9 +1492,11 @@ fn takes_from_above(prop: &str, raw: &str) -> bool {
             || super::normalize_css_presentation_value(prop, s, false, false).is_none())
 }
 
-/// Whether `node` declares `transform: inherit`.
+/// Whether `node` declares `inherit` on any CSS transform property.
 fn inherits_transform(node: &XmlNode) -> bool {
-    node.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit"))
+    CSS_TRANSFORM_PENDING_ATTRS.iter().any(|k| {
+        node.attrs.get(*k).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit"))
+    })
 }
 
 /// A group round one element is that element, wearing what the group wore: a
@@ -1504,6 +1523,11 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
             .iter()
             .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
+        || (node.attrs.contains_key("color")
+            && only.attrs.get("color").is_some_and(|v| {
+                let t = trim_svg_ws(v);
+                !t.eq_ignore_ascii_case("currentcolor") && super::color4::color_uses_current_color(t)
+            }))
         || has_a_place && (node.attrs.contains_key("clip-path") || node.attrs.contains_key("mask"))
     { return false; }
     let mut only = node.children.remove(0);
@@ -1512,6 +1536,10 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     only.attrs.retain(|p, v| {
         !PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p) || !takes_from_above(p, v)
     });
+    if let (Some(a), Some(b)) = (node.attrs.get(LINE), only.attrs.get(LINE)) {
+        let both = add_lines(Some(&lines_said(Some(a))), lines_said(Some(b)));
+        only.attrs.insert(LINE.into(), both);
+    }
     plain_size(&mut only, here.font, here.root_font, here.root_vw, here.root_vh);
     let moved = match (node.attrs.remove("transform"), only.attrs.remove("transform")) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
@@ -1532,6 +1560,38 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
 enum InheritedTransform {
     Matrix(Transform),
     Css { val: String, font: f64 },
+}
+
+/// Parent element's computed `transform-origin` handed down for `transform-origin: inherit`.
+#[derive(Clone)]
+enum InheritedOrigin {
+    Zero,
+    Initial,
+    Css { val: String, font: f64, allow_unitless: bool },
+}
+
+/// Parent element's computed transform properties handed down for `inherit` (row 806).
+#[derive(Clone)]
+struct ParentTransform {
+    transform: Option<InheritedTransform>,
+    origin: InheritedOrigin,
+    tbox: TransformBox,
+    translate: Option<(String, f64)>,
+    rotate: Option<String>,
+    scale: Option<String>,
+}
+
+impl Default for ParentTransform {
+    fn default() -> Self {
+        Self {
+            transform: None,
+            origin: InheritedOrigin::Initial,
+            tbox: TransformBox::ViewBox,
+            translate: None,
+            rotate: None,
+            scale: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1571,8 +1631,8 @@ struct Above {
     hidden: bool,
     /// Points in a user unit.
     unit: f64,
-    /// Parent element's un-origined transform value (for CSS `transform: inherit`).
-    parent_tf: Option<InheritedTransform>,
+    /// Parent element's computed transform properties (for CSS `inherit`).
+    parent_tf: ParentTransform,
     /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
     ls: LetterSpacing,
 }
@@ -1606,7 +1666,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         keep_spaces: false,
         hidden: false,
         unit,
-        parent_tf: None,
+        parent_tf: ParentTransform::default(),
         ls: LetterSpacing::Normal,
     };
     open_uses_in(root, &root_above);
@@ -1614,6 +1674,9 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         super::reapply_css_vars_in_opened_uses(root, ctx);
     }
     root.children.retain(|c| c.tag != super::UNDRAWN_TAG);
+    if use_css_ctx.is_some_and(|c| c.has_ctx_rules) {
+        super::flatten_deep_groups(root);
+    }
     settle_gradient_hrefs(root);
     settle_node(root, &root_above, true, 0);
 }
@@ -2057,10 +2120,12 @@ fn parse_css_transform_origin(
     if s.is_empty() { return None; }
     let tokens = split_top_level_ws(s)?;
     if tokens.is_empty() || tokens.len() > 3 { return None; }
-    if tokens.len() == 1 && tokens[0].is_ascii()
-        && matches!(tokens[0].to_ascii_lowercase().as_str(), "initial" | "unset" | "revert")
-    {
-        return Some((ref_x, ref_y));
+    if tokens.len() == 1 && tokens[0].is_ascii() {
+        match tokens[0].to_ascii_lowercase().as_str() {
+            "initial" | "unset" => return Some((ref_x + 0.5 * ref_w, ref_y + 0.5 * ref_h)),
+            "revert" => return Some((ref_x, ref_y)),
+            _ => {}
+        }
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2252,11 +2317,96 @@ pub(super) fn is_valid_css_scale(val: &str) -> bool {
     parse_css_scale_prop(val).is_some()
 }
 
-fn node_needs_bbox_transform(node: &XmlNode) -> bool {
-    node.attrs
-        .get(CSS_TRANSFORM_BOX_ATTR)
-        .and_then(|v| parse_css_transform_box(v))
-        .is_some_and(|b| matches!(b, TransformBox::FillBox | TransformBox::StrokeBox))
+fn resolve_transform_box_val(raw_box: Option<&str>, parent_tbox: TransformBox) -> TransformBox {
+    let Some(raw) = raw_box else { return TransformBox::ViewBox; };
+    let s = trim_svg_ws(raw);
+    if s.eq_ignore_ascii_case("inherit") {
+        return parent_tbox;
+    }
+    parse_css_transform_box(s).unwrap_or(TransformBox::ViewBox)
+}
+
+fn resolve_origin_token(
+    raw: &str,
+    font: f64,
+    allow_unitless: bool,
+    parent_origin: &InheritedOrigin,
+    is_root: bool,
+) -> Option<InheritedOrigin> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    if s.is_ascii() {
+        match s.to_ascii_lowercase().as_str() {
+            "initial" | "unset" => return Some(InheritedOrigin::Initial),
+            "revert" => return Some(if is_root { InheritedOrigin::Initial } else { InheritedOrigin::Zero }),
+            "inherit" => return Some(parent_origin.clone()),
+            _ => {}
+        }
+    }
+    parse_css_transform_origin(s, 0.0, 0.0, 100.0, 100.0, 16.0, 16.0, 100.0, 100.0, allow_unitless)
+        .map(|_| InheritedOrigin::Css { val: s.to_string(), font, allow_unitless })
+}
+
+fn resolve_node_origin(
+    css_origin: Option<&str>,
+    attr_origin: Option<&str>,
+    font: f64,
+    parent_origin: &InheritedOrigin,
+    is_root: bool,
+) -> InheritedOrigin {
+    let default_origin = if is_root { InheritedOrigin::Initial } else { InheritedOrigin::Zero };
+    if let Some(co) = css_origin {
+        if let Some(got) = resolve_origin_token(co, font, false, parent_origin, is_root) {
+            return got;
+        }
+    }
+    if let Some(ao) = attr_origin {
+        if let Some(got) = resolve_origin_token(ao, font, true, parent_origin, is_root) {
+            return got;
+        }
+    }
+    default_origin
+}
+
+fn resolve_translate_val(
+    css_tr: Option<&str>,
+    font: f64,
+    parent_tr: &Option<(String, f64)>,
+) -> Option<(String, f64)> {
+    let s = trim_svg_ws(css_tr?);
+    if s.is_ascii() {
+        let low = s.to_ascii_lowercase();
+        if low == "inherit" { return parent_tr.clone(); }
+        if matches!(low.as_str(), "none" | "initial" | "unset" | "revert") { return None; }
+    }
+    is_valid_css_translate(s).then(|| (s.to_string(), font))
+}
+
+fn resolve_rotate_val(css_rot: Option<&str>, parent_rot: &Option<String>) -> Option<String> {
+    let s = trim_svg_ws(css_rot?);
+    if s.is_ascii() {
+        let low = s.to_ascii_lowercase();
+        if low == "inherit" { return parent_rot.clone(); }
+        if matches!(low.as_str(), "none" | "initial" | "unset" | "revert") { return None; }
+    }
+    is_valid_css_rotate(s).then(|| s.to_string())
+}
+
+fn resolve_scale_val(css_sc: Option<&str>, parent_sc: &Option<String>) -> Option<String> {
+    let s = trim_svg_ws(css_sc?);
+    if s.is_ascii() {
+        let low = s.to_ascii_lowercase();
+        if low == "inherit" { return parent_sc.clone(); }
+        if matches!(low.as_str(), "none" | "initial" | "unset" | "revert") { return None; }
+    }
+    is_valid_css_scale(s).then(|| s.to_string())
+}
+
+fn node_needs_bbox_transform(node: &XmlNode, parent_tf: &ParentTransform) -> bool {
+    matches!(
+        resolve_transform_box_val(node.attrs.get(CSS_TRANSFORM_BOX_ATTR).map(String::as_str), parent_tf.tbox),
+        TransformBox::FillBox | TransformBox::StrokeBox
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -2800,27 +2950,35 @@ fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
 fn node_inherited_transform_value(
     node: &XmlNode,
     font: f64,
-    parent_tf: &Option<InheritedTransform>,
-) -> Option<InheritedTransform> {
-    if let Some(css) = node.attrs.get(CSS_TRANSFORM_ATTR) {
+    parent_tf: &ParentTransform,
+    is_root: bool,
+) -> ParentTransform {
+    let transform = if let Some(css) = node.attrs.get(CSS_TRANSFORM_ATTR) {
         let s = trim_svg_ws(css);
-        if s.is_ascii() {
-            let low = s.to_ascii_lowercase();
-            if low == "inherit" {
-                return parent_tf.clone();
-            }
-            if matches!(low.as_str(), "none" | "initial" | "unset" | "revert") {
-                return None;
-            }
+        if s.is_ascii() && s.eq_ignore_ascii_case("inherit") {
+            parent_tf.transform.clone()
+        } else if s.is_ascii() && matches!(s.to_ascii_lowercase().as_str(), "none" | "initial" | "unset" | "revert") {
+            None
+        } else if is_valid_css_transform(css) {
+            Some(InheritedTransform::Css { val: css.clone(), font })
+        } else {
+            node.attrs.get("transform").and_then(|v| parse_transform_str(v, false)).map(InheritedTransform::Matrix)
         }
-        if is_valid_css_transform(css) {
-            return Some(InheritedTransform::Css { val: css.clone(), font });
-        }
-    }
-    node.attrs
-        .get("transform")
-        .and_then(|v| parse_transform_str(v, false))
-        .map(InheritedTransform::Matrix)
+    } else {
+        node.attrs.get("transform").and_then(|v| parse_transform_str(v, false)).map(InheritedTransform::Matrix)
+    };
+    let origin = resolve_node_origin(
+        node.attrs.get(CSS_TRANSFORM_ORIGIN_ATTR).map(String::as_str),
+        node.attrs.get("transform-origin").map(String::as_str),
+        font,
+        &parent_tf.origin,
+        is_root,
+    );
+    let tbox = resolve_transform_box_val(node.attrs.get(CSS_TRANSFORM_BOX_ATTR).map(String::as_str), parent_tf.tbox);
+    let translate = resolve_translate_val(node.attrs.get(CSS_TRANSLATE_ATTR).map(String::as_str), font, &parent_tf.translate);
+    let rotate = resolve_rotate_val(node.attrs.get(CSS_ROTATE_ATTR).map(String::as_str), &parent_tf.rotate);
+    let scale = resolve_scale_val(node.attrs.get(CSS_SCALE_ATTR).map(String::as_str), &parent_tf.scale);
+    ParentTransform { transform, origin, tbox, translate, rotate, scale }
 }
 
 fn settle_transform(
@@ -2830,7 +2988,7 @@ fn settle_transform(
     font: f64,
     root_font: f64,
     unit: f64,
-    parent_tf: Option<&InheritedTransform>,
+    parent_tf: &ParentTransform,
     root_vw: f64,
     root_vh: f64,
 ) {
@@ -2845,7 +3003,7 @@ fn settle_transform(
     let css_sc = node.attrs.remove(CSS_SCALE_ATTR);
     let attr_origin = node.attrs.remove("transform-origin");
 
-    let tbox = css_box.as_deref().and_then(parse_css_transform_box).unwrap_or(TransformBox::ViewBox);
+    let tbox = resolve_transform_box_val(css_box.as_deref(), parent_tf.tbox);
     let (rx, ry, rw, rh) = match tbox {
         TransformBox::ViewBox => (0.0, 0.0, ref_w, ref_h),
         TransformBox::FillBox => node_ref_bbox(node, false, unit).unwrap_or((0.0, 0.0, 0.0, 0.0)),
@@ -2854,7 +3012,7 @@ fn settle_transform(
 
     let tf = if let Some(css) = css_tf {
         if trim_svg_ws(&css).eq_ignore_ascii_case("inherit") {
-            match parent_tf {
+            match &parent_tf.transform {
                 None => None,
                 Some(InheritedTransform::Matrix(m)) => Some(*m),
                 Some(InheritedTransform::Css { val, font: pfont }) => {
@@ -2879,18 +3037,18 @@ fn settle_transform(
             Some(prev) => m4_mul(&prev, &m),
         });
     };
-    if let Some(ref s) = css_tr {
-        if let Some(Some(m)) = parse_css_translate_prop(s, rw, rh, font, root_font, root_vw, root_vh) {
+    if let Some((s, tfont)) = resolve_translate_val(css_tr.as_deref(), font, &parent_tf.translate) {
+        if let Some(Some(m)) = parse_css_translate_prop(&s, rw, rh, tfont, root_font, root_vw, root_vh) {
             mul_into(m);
         }
     }
-    if let Some(ref s) = css_rot {
-        if let Some(Some(m)) = parse_css_rotate_prop(s) {
+    if let Some(s) = resolve_rotate_val(css_rot.as_deref(), &parent_tf.rotate) {
+        if let Some(Some(m)) = parse_css_rotate_prop(&s) {
             mul_into(m);
         }
     }
-    if let Some(ref s) = css_sc {
-        if let Some(Some(m)) = parse_css_scale_prop(s) {
+    if let Some(s) = resolve_scale_val(css_sc.as_deref(), &parent_tf.scale) {
+        if let Some(Some(m)) = parse_css_scale_prop(&s) {
             mul_into(m);
         }
     }
@@ -2908,12 +3066,12 @@ fn settle_transform(
         return;
     }
 
-    let (ox, oy) = if let Some(co) = css_origin {
-        parse_css_transform_origin(&co, rx, ry, rw, rh, font, root_font, root_vw, root_vh, false).unwrap_or((rx, ry))
-    } else if let Some(ao) = attr_origin {
-        parse_css_transform_origin(&ao, rx, ry, rw, rh, font, root_font, root_vw, root_vh, true).unwrap_or((rx, ry))
-    } else {
-        (rx, ry)
+    let (ox, oy) = match resolve_node_origin(css_origin.as_deref(), attr_origin.as_deref(), font, &parent_tf.origin, false) {
+        InheritedOrigin::Zero => (rx, ry),
+        InheritedOrigin::Initial => (rx + 0.5 * rw, ry + 0.5 * rh),
+        InheritedOrigin::Css { val, font: ofont, allow_unitless } => {
+            parse_css_transform_origin(&val, rx, ry, rw, rh, ofont, root_font, root_vw, root_vh, allow_unitless).unwrap_or((rx, ry))
+        }
     };
 
     if ox != 0.0 || oy != 0.0 {
@@ -2929,14 +3087,14 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
     struct SFrame {
         elem: Option<XmlNode>,
         here: Above,
-        outer_ref: Option<(f64, f64, f64, f64, f64, Option<InheritedTransform>)>,
+        outer_ref: Option<(f64, f64, f64, f64, f64, ParentTransform)>,
         remaining: std::vec::IntoIter<XmlNode>,
         done: Vec<XmlNode>,
     }
 
     // Settle a single node's own attributes/tag. Returns `Some((here, outer_ref))`
     // when its children should be settled iteratively, or `None` when settled as a leaf.
-    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<(f64, f64, f64, f64, f64, Option<InheritedTransform>)>)> {
+    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<(f64, f64, f64, f64, f64, ParentTransform)>)> {
         loop {
             let mut here = above.clone();
             open_font(node);
@@ -2945,11 +3103,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             // Here it is known what a use's place is a part of, and what the shapes it
             // opened into take.
             let opened = node.attrs.remove(OPENED);
-            let next_parent_tf = if is_root {
-                None
-            } else {
-                node_inherited_transform_value(node, here.font, &here.parent_tf)
-            };
+            let next_parent_tf = node_inherited_transform_value(node, here.font, &here.parent_tf, is_root);
             if opened.as_deref() == Some("")
                 && node.children.len() == 1
                 && node.children[0].attrs.remove(SOFT_VP_CLIP).is_some()
@@ -2963,8 +3117,8 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     }
                 }
             }
-            if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && tag != "image" && !node_needs_bbox_transform(node) {
-                settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
+            if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && tag != "image" && !node_needs_bbox_transform(node, &here.parent_tf) {
+                settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, &here.parent_tf, here.root_vw, here.root_vh);
             }
             if tag == "use" || opened.as_deref() == Some("") { move_to_place(node, &here); }
             if opened.is_some() {
@@ -2976,7 +3130,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             }
             // A group's `visibility` is for what is in it: here, each shape is hidden
             // or it is not.
-            if here.hidden && (SHAPES.contains(&tag.as_str()) || matches!(tag.as_str(), "text" | "use")) {
+            if here.hidden && (SHAPES.contains(&tag.as_str()) || tag == "use") {
                 node.attrs.insert("display".into(), "none".into());
             }
             let outer_wide = here.wide;
@@ -2990,39 +3144,30 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     node.children = chosen.into_iter().collect();
                 }
                 "svg" if !is_root => open_inner_drawing(node, &mut here),
-                "clipPath" if node.attrs.get("clipPathUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") => {
-                    here.wide = 1.0;
-                    here.tall = 1.0;
-                }
-                "linearGradient" | "radialGradient" => {
-                    settle_place(node, &["x1", "y1", "x2", "y2", "cx", "cy", "r", "fx", "fy", "fr"], &here);
-                }
-                "mask" => {
-                    settle_place(node, &["x", "y", "width", "height"], &here);
-                    if node.attrs.get("maskContentUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox") {
-                        here.wide = 1.0;
-                        here.tall = 1.0;
-                    }
+                "linearGradient" | "radialGradient" => settle_place(node, &tag, &here),
+                "mask" if ["x", "y", "width", "height"].iter().any(|k| node.attrs.contains_key(*k)) => {
+                    settle_place(node, &tag, &here);
                 }
                 "text" => {
                     let (rw, rh, rf, rrf, ru, rpt, rvw, rvh) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh);
                     settle_text(node, here);
-                    settle_transform(node, rw, rh, rf, rrf, ru, rpt.as_ref(), rvw, rvh);
+                    settle_transform(node, rw, rh, rf, rrf, ru, &rpt, rvw, rvh);
                     return None;
                 }
                 "image" => {
                     plain_lengths(node, &here);
-                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
+                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, &here.parent_tf, here.root_vw, here.root_vh);
                     return None;
                 }
                 t if SHAPES.contains(&t) => {
                     plain_lengths(node, &here);
                     if matches!(t, "rect" | "ellipse") { both_corners(node); }
                     if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
+                    here.named.entry("stroke").or_insert_with(|| "none".into());
                     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
                     write_named(node, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
                     settle_path_length(node, t, here.unit);
-                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
+                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, &here.parent_tf, here.root_vw, here.root_vh);
                     return None;
                 }
                 _ => {}
@@ -3030,7 +3175,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             // A live shape's paint is its wrapper's and goes no further.
             if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
             here.parent_tf = next_parent_tf;
-            let outer_ref = (!is_root && node_needs_bbox_transform(node))
+            let outer_ref = (!is_root && node_needs_bbox_transform(node, &outer_parent_tf))
                 .then_some((outer_wide, outer_tall, here.font, here.root_font, here.unit, outer_parent_tf));
             return Some((here, outer_ref));
         }
@@ -3051,7 +3196,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             if let Some((child_here, outer_ref)) = settle_one(&mut child, &parent_here, false, soft_depth) {
                 if child.children.is_empty() {
                     if let Some((ow, oh, of, orf, ou, opt)) = outer_ref {
-                        settle_transform(&mut child, ow, oh, of, orf, ou, opt.as_ref(), root_above.root_vw, root_above.root_vh);
+                        settle_transform(&mut child, ow, oh, of, orf, ou, &opt, root_above.root_vw, root_above.root_vh);
                     }
                     top.done.push(child);
                 } else {
@@ -3073,7 +3218,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                 if let Some(mut el) = done.elem {
                     el.children = done.done;
                     if let Some((ow, oh, of, orf, ou, opt)) = done.outer_ref {
-                        settle_transform(&mut el, ow, oh, of, orf, ou, opt.as_ref(), root_above.root_vw, root_above.root_vh);
+                        settle_transform(&mut el, ow, oh, of, orf, ou, &opt, root_above.root_vw, root_above.root_vh);
                     }
                     parent.done.push(el);
                 }
@@ -3085,6 +3230,36 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
 }
 
 const BLACK: &str = "rgb(0,0,0)";
+
+const LINE: &str = "text-decoration";
+
+/// The line words of `own` drawn over those of `above`: a line that an element says
+/// stays under every letter inside it, whatever is said there (CSS Text Decoration 3,
+/// 2.1: "propagated"), so `none` takes nothing away.
+fn add_lines(above: Option<&String>, own: String) -> String {
+    let words = |s: &str| s.split_ascii_whitespace().filter(|w| *w != "none").map(str::to_string).collect::<Vec<_>>();
+    let (mut all, says) = (above.map(|a| words(a)).unwrap_or_default(), words(&own));
+    if all.is_empty() { return own; }
+    if says.iter().any(|w| !all.contains(w)) {
+        all.extend(says);
+        all.sort_unstable();
+        all.dedup();
+    }
+    all.join(" ")
+}
+
+/// The lines these attributes say, `none` where they say none or nothing readable.
+fn lines_said(raw: Option<&String>) -> String {
+    raw.and_then(|v| super::normalize_css_presentation_value(LINE, super::trim_svg_ws(v), false, false)).unwrap_or_else(|| "none".into())
+}
+
+/// What a range of another program's text says of a line, as a range says it here, in
+/// place of the text's: its own with all of those round it, or nothing.
+fn say_lines(says: &mut HashMap<String, String>, here: &Above) {
+    if let Some(own) = says.remove(LINE) && lines_said(Some(&own)) != "none" {
+        says.extend(here.named.get(LINE).map(|all| (LINE.to_string(), all.clone())));
+    }
+}
 
 /// Take what this node says over what is above it, each value made plain.
 fn take_named(node: &mut XmlNode, here: &mut Above) {
@@ -3180,14 +3355,21 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
         let low = v.to_ascii_lowercase();
         match low.as_str() {
             "inherit" | "unset" | "revert" => {}
-            "initial" => { here.named.remove(p); }
+            "initial" => { if p != LINE { here.named.remove(p); } }
             _ if p == "color" => {
                 if low != "currentcolor" && is_valid_color_value(v) {
-                    here.named.insert(p, v.to_string());
+                    let resolved = if super::color4::color_uses_current_color(v) {
+                        let parent_c = here.named.get("color").map(String::as_str).unwrap_or(BLACK);
+                        resolve_color_current_color(v, parent_c)
+                    } else {
+                        v.to_string()
+                    };
+                    here.named.insert(p, resolved);
                 }
             }
             _ => {
                 let Some(norm) = super::normalize_css_presentation_value(p, v, false, false) else { continue };
+                let norm = if p == LINE { add_lines(here.named.get(p), norm) } else { norm };
                 here.named.insert(p, norm);
             }
         }
@@ -3326,16 +3508,59 @@ fn plain(said: &str, v: f64) -> String {
     if super::parse_svg_number_strict(said).is_some() { said.to_string() } else { v.to_string() }
 }
 
-/// Make one attribute a number; a word in its place leaves the default.
-/// The lengths that place a gradient, a mask or a text on its path, as numbers: a unit is
-/// a unit on the box too (`.5px` is half of it). A percentage is left to who knows what it
-/// is a part of, and a word that is no length to who refuses it.
-fn settle_place(node: &mut XmlNode, props: &[&str], here: &Above) {
-    for &p in props {
-        let read = node.attrs.get(p).filter(|raw| !trim_svg_ws(raw).contains('%'))
-            .and_then(|raw| length_vp(raw, 0.0, here.font, here.root_font, here.root_vw, here.root_vh, false));
-        if let Some(v) = read { node.attrs.insert(p.into(), v.to_string()); }
+/// Where a gradient or a mask stands, all of it, as numbers: parts of the box, or lengths
+/// on the page it is written in, where a percentage is a part of that page. A unit is a
+/// unit on the box too (`.5px` is half of it). What can not be read is as if it were not
+/// said.
+fn settle_place(node: &mut XmlNode, tag: &str, here: &Above) {
+    let units = node.attrs.get(if tag == "mask" { "maskUnits" } else { "gradientUnits" });
+    let by_page = units.is_some_and(|v| v == "userSpaceOnUse");
+    let (wide, tall) = if by_page { (here.wide, here.tall) } else { (1.0, 1.0) };
+    let round = ((wide * wide + tall * tall) / 2.0).sqrt();
+    let places: &[(&str, f64, &str)] = match tag {
+        "mask" => &[("x", wide, "-10%"), ("y", tall, "-10%"), ("width", wide, "120%"), ("height", tall, "120%")],
+        "linearGradient" => &[("x1", wide, "0%"), ("y1", tall, "0%"), ("x2", wide, "100%"), ("y2", tall, "0%")],
+        _ => &[("cx", wide, "50%"), ("cy", tall, "50%"), ("r", round, "50%"),
+            ("fx", wide, "50%"), ("fy", tall, "50%"), ("fr", round, "0%")],
+    };
+    for &(p, whole, unsaid) in places {
+        let said = node.attrs.get(p);
+        // The focus is at the middle of the circle unless it is said.
+        if said.is_none() && p.starts_with('f') { continue; }
+        let read = |s: &str| length_vp(s, whole, here.font, here.root_font, here.root_vw, here.root_vh, false);
+        let v = said.and_then(|s| read(s)).or_else(|| read(unsaid)).unwrap_or(0.0);
+        node.attrs.insert(p.into(), v.to_string());
     }
+}
+
+/// How far along its path a text begins: a length as a number, and a sum with a percentage
+/// in it as a percentage, for here both its path and its units are known. With a
+/// `pathLength` a length is a part of that. Where no length can be told (a `pathLength` of
+/// 0, or none that can be read) the sum is a percentage only if it has no length in it.
+fn settle_start_offset(tp: &mut XmlNode, here: &Above) {
+    let Some(raw) = tp.attrs.get("startOffset") else { return };
+    let read = |whole: f64| length_vp(raw, whole, here.font, here.root_font, here.root_vw, here.root_vh, false);
+    let settled = if !raw.contains('%') {
+        read(0.0).map(|v| v.to_string())
+    } else if is_css_calc(raw) {
+        let mut whole = tp.attrs.get(TEXTPATH_PATH_LENGTH_ATTR)
+            .map_or(-1.0, |s| super::parse_svg_number_strict(trim_svg_ws(s)).unwrap_or(0.0));
+        if whole < 0.0 {
+            whole = crate::geometry::measure::path_length(&super::text_path_commands(tp)) / here.unit;
+        }
+        let told = whole > 0.0 && whole.is_finite();
+        if !told { whole = 1.0; }
+        match read(0.0) {
+            Some(v) if !told && v != 0.0 => Some(v.to_string()),
+            _ => read(whole).map(|v| {
+                let share = v / whole * 100.0;
+                if share.is_finite() { format!("{share}%") } else { v.to_string() }
+            }),
+        }
+    } else {
+        None
+    };
+    if let Some(s) = settled { tp.attrs.insert("startOffset".into(), s); }
 }
 
 /// Give each gradient what its `href` hands down while an `em` is still an `em`: it goes by
@@ -3418,26 +3643,41 @@ fn both_corners(node: &mut XmlNode) {
     }
 }
 
-fn paint_uses_current_color(val: &str) -> bool {
-    let t = trim_svg_ws(val);
-    if t.eq_ignore_ascii_case("currentcolor") {
-        return true;
-    }
-    if let Some((_, _, rest)) = super::split_paint_url(t) {
-        return rest.eq_ignore_ascii_case("currentcolor");
-    }
-    false
-}
-
-fn resolve_paint_current_color(val: &str, current: &str) -> String {
+fn resolve_color_current_color(val: &str, current: &str) -> String {
     let t = trim_svg_ws(val);
     if t.eq_ignore_ascii_case("currentcolor") {
         return current.to_string();
     }
-    if let Some((head, _, rest)) = super::split_paint_url(t) {
-        if rest.eq_ignore_ascii_case("currentcolor") {
-            return format!("{head} {current}");
+    if !super::color4::color_uses_current_color(t) {
+        return val.to_string();
+    }
+    let cur_css = super::color4::parse_css_color4_raw(current, None).unwrap_or(super::color4::BLACK_CSS);
+    if let Some(res) = super::color4::parse_css_color4_raw(t, Some(cur_css)) {
+        if let Some(formatted) = super::color4::format_css_color4(res) {
+            return formatted;
         }
+    }
+    val.to_string()
+}
+
+fn paint_uses_current_color(val: &str) -> bool {
+    let t = trim_svg_ws(val);
+    if let Some((_, _, rest)) = super::split_paint_url(t) {
+        return super::color4::color_uses_current_color(rest);
+    }
+    super::color4::color_uses_current_color(t)
+}
+
+fn resolve_paint_current_color(val: &str, current: &str) -> String {
+    let t = trim_svg_ws(val);
+    if let Some((head, _, rest)) = super::split_paint_url(t) {
+        if super::color4::color_uses_current_color(rest) {
+            return format!("{head} {}", resolve_color_current_color(rest, current));
+        }
+        return val.to_string();
+    }
+    if super::color4::color_uses_current_color(t) {
+        return resolve_color_current_color(t, current);
     }
     val.to_string()
 }
@@ -3719,6 +3959,7 @@ struct Run {
     keep_spaces: bool,
     at: Place,
     font: f64,
+    hidden: bool,
 }
 
 /// Where a file puts the first letter after it: at a place, or a step from
@@ -3742,12 +3983,50 @@ struct Line {
 /// words are then taken as they are: the flat text of an old file does not say
 /// that its double spaces and its line ends are meant.
 fn is_ours(node: &XmlNode, here: &Above) -> bool {
-    FOUR.iter().all(|p| node.attrs.contains_key(*p))
+    if here.hidden || node.attrs.contains_key("visibility") {
+        return false;
+    }
+    if !(FOUR.iter().all(|p| node.attrs.contains_key(*p))
         && paints_as_we_do(node)
         && !node.attrs.contains_key("class")
         && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s))
         && !here.named.contains_key("dominant-baseline")
-        && is_number(node, "x", "") && is_number(node, "y", "") && !node.attrs.contains_key("dx") && !node.attrs.contains_key("dy")
+        && !here.named.contains_key("direction"))
+    {
+        return false;
+    }
+    let mut has_tp = false;
+    let mut stack: Vec<&XmlNode> = node.children.iter().collect();
+    while let Some(c) = stack.pop() {
+        match strip_ns(&c.tag) {
+            "textPath" => {
+                has_tp = true;
+                if c.attrs.contains_key("visibility")
+                    || c.attrs.contains_key("dominant-baseline")
+                    || c.attrs.contains_key("baseline-shift")
+                    || c.attrs.contains_key("direction")
+                    || c.attrs.contains_key("text-anchor")
+                {
+                    return false;
+                }
+                stack.extend(c.children.iter());
+            }
+            "tspan" | "a" => {
+                if c.attrs.contains_key("visibility")
+                    || c.attrs.contains_key("direction")
+                    || c.attrs.contains_key("text-anchor")
+                {
+                    return false;
+                }
+                stack.extend(c.children.iter());
+            }
+            _ => {}
+        }
+    }
+    if has_tp && (node.attrs.contains_key("x") || node.attrs.contains_key("y")) {
+        return false;
+    }
+    is_number(node, "x", "") && is_number(node, "y", "") && !node.attrs.contains_key("dx") && !node.attrs.contains_key("dy")
         && is_number(node, "letter-spacing", "em") && is_number(node, "line-height", "pt")
         && our_tspans(node)
 }
@@ -3755,7 +4034,11 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
 /// Whether a text or a tspan says its paint in the form our own writer gives
 /// it: no `currentColor`, no word of CSS, no unit.
 fn paints_as_we_do(node: &XmlNode) -> bool {
-    let our_paint = |v: &str| v == "none" || v.starts_with("url(#") || (v.starts_with("rgb") && !v.contains([' ', '%']));
+    let our_paint = |v: &str| {
+        v == "none"
+            || (v.starts_with("url(#") && !paint_uses_current_color(v))
+            || (v.starts_with("rgb") && !v.contains([' ', '%']))
+    };
     let one_of = |p: &str, words: &[&str]| node.attrs.get(p).is_none_or(|v| words.contains(&v.as_str()));
     ["fill", "stroke"].iter().all(|p| node.attrs.get(*p).is_none_or(|v| our_paint(v)))
         && ["fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"].iter().all(|p| is_number(node, p, ""))
@@ -3786,17 +4069,290 @@ fn is_number(node: &XmlNode, p: &str, unit: &str) -> bool {
     node.attrs.get(p).is_none_or(|v| v.strip_suffix(unit).is_some_and(|v| super::parse_svg_number_strict(v).is_some()))
 }
 
+const LINK_LOOKS: &[&str] = &[
+    "font-family", "font-size", "font-weight", "font-style",
+    "font-variant", "letter-spacing", "line-height",
+    "baseline-shift", "text-decoration", "text-transform",
+    "text-rendering", "xml:lang",
+];
+
+fn is_display_none(node: &XmlNode) -> bool {
+    node.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none"))
+}
+
+/// Iterative check for any non-display:none `<textPath>` directly inside
+/// `<text>` or inside `<a>` descendants (never inside `<tspan>`).
+fn text_has_visible_textpath(node: &XmlNode) -> bool {
+    let mut stack: Vec<&XmlNode> = node.children.iter().collect();
+    while let Some(ch) = stack.pop() {
+        if strip_ns(&ch.tag) == TEXT || is_display_none(ch) {
+            continue;
+        }
+        match strip_ns(&ch.tag) {
+            "textPath" => return true,
+            "a" => stack.extend(ch.children.iter()),
+            _ => {}
+        }
+    }
+    false
+}
+
+fn settle_bs_px(raw: Option<&str>, here: &Above) -> f64 {
+    let Some(raw) = raw else { return 0.0 };
+    let s = trim_svg_ws(raw).to_ascii_lowercase();
+    match s.as_str() {
+        "" | "baseline" | "initial" | "inherit" | "unset" | "revert" => 0.0,
+        "super" => here.font / 3.0,
+        "sub" => -here.font / 5.0,
+        _ => length_vp(&s, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false)
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0),
+    }
+}
+
+/// Whether a `<text>` holding a `<textPath>` has only one direct visible
+/// `<textPath>` and no sibling text, `<tspan>`, or `<a>`.
+fn text_is_single_plain_textpath(node: &XmlNode) -> bool {
+    let mut tp_count = 0usize;
+    for ch in &node.children {
+        let tag = strip_ns(&ch.tag);
+        if tag == TEXT {
+            if !ch.text.is_empty() {
+                return false;
+            }
+            continue;
+        }
+        if is_display_none(ch) {
+            return false;
+        }
+        match tag {
+            "textPath" => {
+                tp_count += 1;
+                if tp_count > 1 {
+                    return false;
+                }
+            }
+            "tspan" | "a" => return false,
+            _ => {}
+        }
+    }
+    tp_count == 1
+}
+
+fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_b: Option<&str>) -> f64 {
+    tp.attrs.remove(TEXTPATH_EXTRA_OFFSET_ATTR);
+    let tp_prev_font = here.font;
+    let tp_own_ls = tp.attrs.get("letter-spacing").is_some_and(|v| !takes(v));
+    let tp_own_lh = tp.attrs.get("line-height").is_some_and(|v| !takes(v));
+    open_font(tp);
+    take_named(tp, here);
+    let dom_b = here.named.remove("dominant-baseline"); // its own, or a link's round it
+    if (!ours || tp_own_ls || here.font != tp_prev_font)
+        && (here.ls != LetterSpacing::Normal || here.named.contains_key("letter-spacing"))
+    {
+        here.named.insert("letter-spacing", ls_to_em(here.ls, here.font));
+    }
+    if tp_own_lh {
+        if let Some(v) = here.named.get("line-height") {
+            let px = super::parse_svg_number(v)
+                .map(|n| n * here.font)
+                .or_else(|| length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false));
+            here.named.insert("line-height", px.map(|v| points(v, here)).unwrap_or_default());
+        }
+    }
+    settle_start_offset(tp, here);
+    if ours {
+        return 0.0;
+    }
+    // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
+    let dom_b = dom_b.as_deref().filter(|b| *b != "auto").or(text_dom_b);
+    let dom_b_up = dom_b.map_or(0.0, |b| -below_baseline(b) * here.font);
+    let tp_bs_raw = tp.attrs.remove("baseline-shift");
+    let tp_bs_px = settle_bs_px(tp_bs_raw.as_deref(), here);
+    dom_b_up + tp_bs_px
+}
+
+fn apply_textpath_baseline_shift(text_node: &mut XmlNode, tp_shift_up: f64, tp_here: &Above) {
+    if tp_shift_up.abs() > 1e-6 {
+        let total_up = settle_bs_px(text_node.attrs.get("baseline-shift").map(String::as_str), tp_here) + tp_shift_up;
+        if total_up.abs() > 1e-6 {
+            text_node.attrs.insert("baseline-shift".into(), points(total_up, tp_here));
+        } else {
+            text_node.attrs.remove("baseline-shift");
+        }
+    }
+}
+
+fn apply_textpath_runs_offsets(tp_node: &mut XmlNode, tp_runs: &mut [Run], tp_x: Option<f64>) {
+    if let Some(first) = tp_runs.iter().find(|r| !r.text.is_empty()) {
+        let extra_px = first.at.x.or(tp_x).unwrap_or(0.0) + first.at.dx;
+        if extra_px.abs() > 1e-9 {
+            tp_node.attrs.insert(TEXTPATH_EXTRA_OFFSET_ATTR.into(), extra_px.to_string());
+        }
+    }
+    let mut now_dy = 0.0;
+    for r in tp_runs.iter_mut() {
+        now_dy += r.at.dy;
+        let up = -now_dy;
+        if up.abs() > 1e-6 && !r.text.is_empty() {
+            if let Some(existing) = r.attrs.get("baseline-shift").cloned() {
+                if let Some(cur) = super::parse_svg_number_strict(&existing) {
+                    let comb = cur + up;
+                    if comb.abs() > 1e-6 {
+                        r.attrs.insert("baseline-shift".into(), comb.to_string());
+                    } else {
+                        r.attrs.remove("baseline-shift");
+                    }
+                }
+            } else {
+                r.attrs.insert("baseline-shift".into(), up.to_string());
+                r.bare = false;
+            }
+        }
+    }
+}
+
+/// End point of a `<textPath>`'s path (after its own transform and `side`) in
+/// SVG user units: where SVG places words that follow `</textPath>` without
+/// `x`/`y`.
+fn textpath_end_user_units(tp: &XmlNode, unit: f64) -> Option<(f64, f64)> {
+    let mut cmds = super::text_path_commands(tp);
+    if cmds.is_empty() {
+        return None;
+    }
+    if tp.attrs.get("side").map(String::as_str) == Some("right") {
+        cmds = super::reverse_path_commands(&cmds);
+    }
+    let mut cur: Option<(f64, f64)> = None;
+    let mut sub_start: Option<(f64, f64)> = None;
+    for cmd in &cmds {
+        match *cmd {
+            PathCommand::MoveTo { x, y } => {
+                cur = Some((x, y));
+                sub_start = cur;
+            }
+            PathCommand::LineTo { x, y }
+            | PathCommand::CurveTo { x, y, .. }
+            | PathCommand::SmoothCurveTo { x, y, .. }
+            | PathCommand::QuadTo { x, y, .. }
+            | PathCommand::SmoothQuadTo { x, y }
+            | PathCommand::ArcTo { x, y, .. } => {
+                cur = Some((x, y));
+            }
+            PathCommand::ClosePath => {
+                if let Some(s) = sub_start {
+                    cur = Some(s);
+                }
+            }
+        }
+    }
+    let (ex, ey) = cur?;
+    let inv = if unit > 0.0 { 1.0 / unit } else { 1.0 };
+    Some((ex * inv, ey * inv))
+}
+
+/// Single O(N) iterative pass recording, for every visible `<a>` descendant
+/// visited in pre-order DFS (never entering `<tspan>` or `<textPath>`),
+/// whether it contains a non-display:none `<textPath>` and the exclusive end
+/// index of its descendant `<a>` range in the pre-order table.
+fn plan_textpath_links(node: &XmlNode) -> (Vec<bool>, Vec<usize>) {
+    let mut a_has_tp: Vec<bool> = Vec::new();
+    let mut a_end: Vec<usize> = Vec::new();
+    let mut parent_of: Vec<Option<usize>> = Vec::new();
+    let mut stack: Vec<(&[XmlNode], usize, Option<usize>)> = vec![(&node.children, 0, None)];
+    while let Some(top) = stack.last_mut() {
+        if top.1 < top.0.len() {
+            let ch = &top.0[top.1];
+            let cur_a = top.2;
+            top.1 += 1;
+            let tag = strip_ns(&ch.tag);
+            if tag == TEXT || is_display_none(ch) {
+                continue;
+            }
+            if tag == "textPath" {
+                let mut p = cur_a;
+                while let Some(id) = p {
+                    if a_has_tp[id] {
+                        break;
+                    }
+                    a_has_tp[id] = true;
+                    p = parent_of[id];
+                }
+            } else if tag == "a" {
+                let id = a_has_tp.len();
+                a_has_tp.push(false);
+                a_end.push(0);
+                parent_of.push(cur_a);
+                stack.push((&ch.children, 0, Some(id)));
+            }
+        } else {
+            let (_, _, done_a) = stack.pop().unwrap();
+            if let Some(id) = done_a {
+                a_end[id] = a_has_tp.len();
+            }
+        }
+    }
+    (a_has_tp, a_end)
+}
+
+enum TextSeg {
+    Text(Vec<Run>),
+    TextPath {
+        tp_node: XmlNode,
+        tp_here: Above,
+        runs: Vec<Run>,
+        end_pt: Option<(f64, f64)>,
+        tp_x: Option<f64>,
+        tp_shift_up: f64,
+    },
+}
+
+/// The line of a whole text that the writer said round the ranges with none of
+/// their own (`join_ranges`) is the text's again, and those ranges stand beside the
+/// others. Anything else is left as it is: a letter outside the ranges, a range that
+/// says nothing of a line, two different lines, or a line from outside.
+fn take_line_up(node: &mut XmlNode, here: &mut Above) {
+    let on_a_path = node.children.len() == 1 && strip_ns(&node.children[0].tag) == "textPath";
+    let holder = if on_a_path { &mut node.children[0] } else { node };
+    if here.named.get(LINE).is_some_and(|l| trim_svg_ws(l) != "none") {
+        return;
+    }
+    let is_round = |c: &XmlNode| c.attrs.len() == 1 && !c.children.is_empty() && c.children.iter().all(|k| k.tag != TEXT);
+    let mut line: Option<String> = None;
+    for c in &holder.children {
+        let Some(said) = c.attrs.get(LINE).filter(|_| strip_ns(&c.tag) == "tspan") else { return };
+        if c.attrs.len() > 1 || c.children.iter().all(|k| k.tag == TEXT) {
+            continue;
+        }
+        if !is_round(c) || line.as_ref().is_some_and(|l| l != said)
+            || c.children.iter().any(|k| strip_ns(&k.tag) != "tspan" || k.attrs.contains_key(LINE)) {
+            return;
+        }
+        line = Some(said.clone());
+    }
+    let Some(line) = line else { return };
+    holder.children = std::mem::take(&mut holder.children).into_iter()
+        .flat_map(|mut c| if is_round(&c) { std::mem::take(&mut c.children) } else { vec![c] }).collect();
+    here.named.insert(LINE, line);
+}
+
 fn settle_text(node: &mut XmlNode, mut here: Above) {
     // Under this app's mark the places are its own and the words the model's,
     // whatever an editor made of the rest of the text.
     let placed = node.attrs.remove(lines::MARK).is_some();
     if placed { lines::take_away(node); }
+    take_line_up(node, &mut here);
+    let has_tp = text_has_visible_textpath(node);
     // It gives letters a place only there.
-    let ours = is_ours(node, &here) && !lines::has_places(node);
+    let ours = is_ours(node, &here)
+        && !lines::has_places(node)
+        && (!has_tp || text_is_single_plain_textpath(node));
     here.keep_spaces |= ours || placed;
     let mut start = Place::default();
+    let mut dom_dy = 0.0;
+    let mut text_dom_b: Option<String> = None;
     if !ours {
-        start = take_place(node, &here, start);
+        start = take_place(node, &here, start, false);
         if here.ls != LetterSpacing::Normal || here.named.contains_key("letter-spacing") {
             here.named.insert("letter-spacing", ls_to_em(here.ls, here.font));
         }
@@ -3804,50 +4360,364 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             let px = super::parse_svg_number(v).map(|n| n * here.font).or_else(|| length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false));
             here.named.insert("line-height", px.map(|v| points(v, &here)).unwrap_or_default());
         }
-        start.dy += here.named.remove("dominant-baseline").map_or(0.0, |b| below_baseline(&b)) * here.font;
+        text_dom_b = here.named.remove("dominant-baseline");
     }
-    // Text on a path holds its letters one level down, and may be painted there.
-    let path = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath");
-    if let Some(i) = path {
-        let tp_prev_font = here.font;
-        let tp_own_ls = node.children[i].attrs.get("letter-spacing").is_some_and(|v| !takes(v));
-        let tp_own_lh = node.children[i].attrs.get("line-height").is_some_and(|v| !takes(v));
-        open_font(&mut node.children[i]);
-        take_named(&mut node.children[i], &mut here);
-        if (!ours || tp_own_ls || here.font != tp_prev_font)
-            && (here.ls != LetterSpacing::Normal || here.named.contains_key("letter-spacing"))
-        {
-            here.named.insert("letter-spacing", ls_to_em(here.ls, here.font));
+    let raw_start_x = start.x;
+    let raw_start_dx = start.dx;
+    let raw_start_dy = start.dy;
+    if let Some(ref b) = text_dom_b {
+        dom_dy = below_baseline(b) * here.font;
+        start.dy += dom_dy;
+    }
+    let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0));
+    let orig_start_dy = start.dy;
+    if has_tp && ours {
+        let i = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath").unwrap();
+        apply_textpath_here(&mut node.children[i], &mut here, true, None);
+        let mut runs = Vec::new();
+        gather(&mut node.children[i], None, &here, true, &mut start, &mut runs, false);
+        fold_spaces(&mut runs, placed);
+        runs.retain(|r| !(r.bare && r.text.is_empty()));
+        return write_text(node, Some(i), &here, runs, true, false);
+    }
+    let mut runs = Vec::new();
+    if has_tp {
+        struct SFrame {
+            outer: Option<HashMap<String, String>>,
+            here: Above,
+            remaining: std::vec::IntoIter<XmlNode>,
+            is_root: bool,
         }
-        if tp_own_lh {
-            if let Some(v) = here.named.get("line-height") {
-                let px = super::parse_svg_number(v)
-                    .map(|n| n * here.font)
-                    .or_else(|| length_vp(v, here.font, here.font, here.root_font, here.root_vw, here.root_vh, false));
-                here.named.insert("line-height", px.map(|v| points(v, &here)).unwrap_or_default());
+        let run_has_letters = |r: &Run| !trim_svg_ws(&r.text).is_empty() || (r.keep_spaces && !r.text.contains('\n'));
+        let (a_has_tp, a_end) = plan_textpath_links(node);
+        let mut a_cursor: usize = 0;
+        let text_font = here.font;
+        let root_kids = std::mem::take(&mut node.children);
+        let mut kept_non_text: Vec<XmlNode> = Vec::new();
+        let mut segments: Vec<TextSeg> = Vec::new();
+        let mut cur_runs: Vec<Run> = Vec::new();
+        let mut nxt = start;
+        let mut seen_letters = false;
+        let mut stack = vec![SFrame {
+            outer: None,
+            here: here.clone(),
+            remaining: root_kids.into_iter(),
+            is_root: true,
+        }];
+        while let Some(top) = stack.last_mut() {
+            if let Some(mut child) = top.remaining.next() {
+                let tag = strip_ns(&child.tag);
+                if tag != TEXT && is_display_none(&child) {
+                    continue;
+                }
+                match tag {
+                    TEXT => {
+                        let mut text = std::mem::take(&mut child.text);
+                        let letters = !trim_svg_ws(&text).is_empty() || (top.here.keep_spaces && !text.contains('\n'));
+                        if letters {
+                            seen_letters = true;
+                        } else if nxt.x.is_some() || nxt.y.is_some() {
+                            text.clear(); // A blank at a new place of its own is no part of the line before it (row 824).
+                        }
+                        cur_runs.push(Run {
+                            attrs: top.outer.clone().unwrap_or_default(),
+                            named: top.here.named.clone(),
+                            bare: top.outer.is_none() || text.is_empty(),
+                            text,
+                            keep_spaces: top.here.keep_spaces,
+                            at: if letters { std::mem::take(&mut nxt) } else { Place::default() },
+                            font: top.here.font,
+                            hidden: top.here.hidden,
+                        });
+                    }
+                    "textPath" => {
+                        if !cur_runs.is_empty() {
+                            segments.push(TextSeg::Text(std::mem::take(&mut cur_runs)));
+                        }
+                        let mut tp_here = top.here.clone();
+                        let tp_shift_up = apply_textpath_here(&mut child, &mut tp_here, false, text_dom_b.as_deref());
+                        let mut tp_runs = Vec::new();
+                        let (tp_x, mut tp_place) = if seen_letters {
+                            (None, Place::default())
+                        } else {
+                            (raw_start_x, Place { x: None, y: None, dx: raw_start_dx, dy: raw_start_dy })
+                        };
+                        gather(&mut child, None, &tp_here, false, &mut tp_place, &mut tp_runs, true);
+                        let end_pt = textpath_end_user_units(&child, here.unit);
+                        if tp_runs.iter().any(&run_has_letters) { // drawn or not
+                            seen_letters = true;
+                        }
+                        segments.push(TextSeg::TextPath {
+                            tp_node: child,
+                            tp_here,
+                            runs: tp_runs,
+                            end_pt,
+                            tp_x,
+                            tp_shift_up,
+                        });
+                        if end_pt.is_some() {
+                            nxt = Place::default();
+                        }
+                    }
+                    "a" => {
+                        let aid = a_cursor;
+                        a_cursor += 1;
+                        if a_has_tp[aid] {
+                            let mut inner = top.here.clone();
+                            open_font(&mut child);
+                            take_named(&mut child, &mut inner);
+                            let mut says: HashMap<String, String> = child.attrs.iter()
+                                .filter(|(k, v)| {
+                                    LINK_LOOKS.contains(&k.as_str())
+                                        && !takes(super::trim_svg_ws(v))
+                                })
+                                .map(|(k, v)| (k.clone(), v.clone()))
+                                .collect();
+                            say_lines(&mut says, &inner);
+                            let link_has_looks = !says.is_empty();
+                            if let Some(parent_outer) = &top.outer {
+                                for (p, v) in parent_outer {
+                                    says.entry(p.clone()).or_insert_with(|| v.clone());
+                                }
+                            }
+                            let next_outer = (link_has_looks || top.outer.is_some()).then_some(says);
+                            let kids = std::mem::take(&mut child.children);
+                            stack.push(SFrame {
+                                outer: next_outer,
+                                here: inner,
+                                remaining: kids.into_iter(),
+                                is_root: false,
+                            });
+                        } else {
+                            a_cursor = a_end[aid];
+                            let prev_len = cur_runs.len();
+                            let mut tmp = XmlNode {
+                                tag: "text".into(),
+                                attrs: HashMap::new(),
+                                children: vec![child],
+                                text: String::new(),
+                            };
+                            gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false);
+                            if !seen_letters && cur_runs[prev_len..].iter().any(&run_has_letters) {
+                                seen_letters = true;
+                            }
+                        }
+                    }
+                    "tspan" => {
+                        let prev_len = cur_runs.len();
+                        let mut tmp = XmlNode {
+                            tag: "text".into(),
+                            attrs: HashMap::new(),
+                            children: vec![child],
+                            text: String::new(),
+                        };
+                        gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false);
+                        if !seen_letters && cur_runs[prev_len..].iter().any(&run_has_letters) {
+                            seen_letters = true;
+                        }
+                    }
+                    _ => {
+                        if top.is_root {
+                            kept_non_text.push(child);
+                        }
+                    }
+                }
+            } else {
+                stack.pop();
             }
         }
-        settle_place(&mut node.children[i], &["startOffset"], &here);
+        if !cur_runs.is_empty() {
+            segments.push(TextSeg::Text(cur_runs));
+        }
+
+        // Drop missing/empty-path <textPath> before folding when other live
+        // content sits beside it, so surrounding spaces fold as if absent.
+        let has_live_other = segments.iter().any(|s| match s {
+            TextSeg::Text(rs) => rs.iter().any(|r| !trim_svg_ws(&r.text).is_empty()),
+            TextSeg::TextPath { runs: rs, end_pt, .. } => {
+                end_pt.is_some() && rs.iter().any(|r| !r.text.is_empty())
+            }
+        });
+        if has_live_other {
+            segments.retain(|s| !matches!(s, TextSeg::TextPath { end_pt: None, .. }));
+        }
+
+        fold_spaces_segments(&mut segments, placed);
+        for s in &mut segments {
+            match s {
+                TextSeg::Text(rs) | TextSeg::TextPath { runs: rs, .. } => {
+                    rs.retain(|r| !(r.bare && r.text.is_empty()));
+                }
+            }
+        }
+
+        let has_nonempty_other = segments.iter().any(|s| match s {
+            TextSeg::Text(rs) => rs.iter().any(|r| !trim_svg_ws(&r.text).is_empty()),
+            TextSeg::TextPath { runs: rs, end_pt, .. } => {
+                end_pt.is_some() && rs.iter().any(|r| !r.text.is_empty())
+            }
+        });
+        if has_nonempty_other {
+            let mut filtered: Vec<TextSeg> = Vec::with_capacity(segments.len());
+            for s in segments {
+                match s {
+                    TextSeg::TextPath { ref runs, end_pt, .. }
+                        if end_pt.is_none() || !runs.iter().any(|r| !r.text.is_empty()) => continue,
+                    TextSeg::Text(mut rs) => {
+                        if let Some(TextSeg::Text(prev)) = filtered.last_mut() {
+                            prev.append(&mut rs);
+                        } else {
+                            filtered.push(TextSeg::Text(rs));
+                        }
+                    }
+                    other => filtered.push(other),
+                }
+            }
+            segments = filtered;
+        }
+
+        let has_remaining_tp = segments.iter().any(|s| matches!(s, TextSeg::TextPath { .. }));
+        segments.retain(|s| match s {
+            TextSeg::TextPath { .. } => true,
+            TextSeg::Text(rs) => {
+                !rs.is_empty()
+                    && (!has_remaining_tp || rs.iter().any(|r| !trim_svg_ws(&r.text).is_empty()))
+            }
+        });
+
+        node.children = kept_non_text;
+        if segments.is_empty() {
+            return write_text(node, None, &here, Vec::new(), false, false);
+        }
+        if segments.len() == 1 {
+            match segments.pop().unwrap() {
+                TextSeg::TextPath { mut tp_node, tp_here, runs: mut tp_runs, tp_x, tp_shift_up, .. } => {
+                    apply_textpath_runs_offsets(&mut tp_node, &mut tp_runs, tp_x);
+                    apply_textpath_baseline_shift(node, tp_shift_up, &tp_here);
+                    node.text.clear();
+                    let tp_idx = node.children.len();
+                    node.children.push(tp_node);
+                    return write_text(node, Some(tp_idx), &tp_here, tp_runs, false, false);
+                }
+                TextSeg::Text(rs) => {
+                    runs = rs;
+                }
+            }
+        } else {
+            let rest = std::mem::take(&mut node.children);
+            let mut each = node.attrs.clone();
+            for p in GROUPS_OWN { each.remove(*p); }
+            node.tag = "g".into();
+            node.attrs.retain(|p, _| GROUPS_OWN.contains(&p.as_str()));
+            node.text.clear();
+            let mut cur_x = x;
+            let mut cur_y = y;
+            let mut own_y = y;
+            let mut applied_start_dy = false;
+            let mut after_tp = false;
+            let seg_count = segments.len();
+            for (si, s) in segments.into_iter().enumerate() {
+                match s {
+                    TextSeg::Text(mut seg_runs) => {
+                        let keep_last_space = si + 1 < seg_count;
+                        let mut first_idx = seg_runs.iter().position(|r| !r.text.is_empty());
+                        if after_tp {
+                            if let Some(fi) = first_idx {
+                                if fi > 0 && seg_runs[fi].at.x.is_some() {
+                                    seg_runs.drain(0..fi);
+                                    first_idx = Some(0);
+                                }
+                            }
+                        }
+                        let first_had_x = first_idx.is_some_and(|fi| seg_runs[fi].at.x.is_some());
+                        if !after_tp {
+                            applied_start_dy = true;
+                            for r in &seg_runs {
+                                own_y = r.at.y.unwrap_or(own_y) + r.at.dy;
+                            }
+                        } else {
+                            let first_anchored = first_idx.is_some_and(|fi| {
+                                seg_runs[fi].at.x.is_none() && seg_runs[fi].at.y.is_none()
+                            });
+                            let mut first_dy = 0.0;
+                            if first_anchored {
+                                if let Some(fi) = first_idx {
+                                    first_dy = seg_runs[fi].at.dy;
+                                    seg_runs[fi].at.dx = 0.0;
+                                    seg_runs[fi].at.dy = 0.0;
+                                }
+                            }
+                            let mut own_now = own_y;
+                            let mut on_path_chunk = !first_had_x;
+                            for (ri, r) in seg_runs.iter_mut().enumerate() {
+                                let r_dy = if first_anchored && Some(ri) == first_idx {
+                                    first_dy
+                                } else {
+                                    r.at.dy
+                                };
+                                own_now = r.at.y.unwrap_or(own_now) + r_dy;
+                                if r.at.x.is_some() {
+                                    if (on_path_chunk || Some(ri) == first_idx) && r.at.y.is_none() {
+                                        r.at.y = Some(own_now - r.at.dy);
+                                    }
+                                    on_path_chunk = false;
+                                }
+                            }
+                            own_y = own_now;
+                        }
+                        let mut lines = lines_of_with_tail(
+                            seg_runs, cur_x, cur_y, &here.named, keep_last_space, after_tp && !first_had_x,
+                        );
+                        let mut seg_here = here.clone();
+                        if let Some(pitch) = join_lines(&mut lines, seg_here.font, &seg_here.named) {
+                            seg_here.named.insert("line-height", points(pitch, &seg_here));
+                        }
+                        for (li, line) in lines.into_iter().enumerate() {
+                            let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: Vec::new(), text: String::new() };
+                            t.attrs.insert("x".into(), line.x.to_string());
+                            t.attrs.insert("y".into(), line.y.to_string());
+                            write_text(&mut t, None, &seg_here, line.runs, false, after_tp && li == 0 && !first_had_x);
+                            node.children.push(t);
+                        }
+                    }
+                    TextSeg::TextPath { mut tp_node, tp_here, runs: mut tp_runs, end_pt, tp_x, tp_shift_up } => {
+                        if !applied_start_dy {
+                            own_y += orig_start_dy;
+                            applied_start_dy = true;
+                        }
+                        apply_textpath_runs_offsets(&mut tp_node, &mut tp_runs, tp_x);
+                        let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: vec![tp_node], text: String::new() };
+                        apply_textpath_baseline_shift(&mut t, tp_shift_up, &tp_here);
+                        write_text(&mut t, Some(0), &tp_here, tp_runs, false, false);
+                        node.children.push(t);
+                        if let Some((ex, ey)) = end_pt {
+                            cur_x = ex;
+                            cur_y = ey + dom_dy;
+                            after_tp = true;
+                        }
+                    }
+                }
+            }
+            node.children.extend(rest);
+            return;
+        }
+    } else {
+        gather(node, None, &here, ours, &mut start, &mut runs, false);
+        fold_spaces(&mut runs, placed);
+        runs.retain(|r| !(r.bare && r.text.is_empty()));
+        if ours {
+            return write_text(node, None, &here, runs, true, false);
+        }
     }
-    let holder = match path { Some(i) => &mut node.children[i], None => &mut *node };
-    let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0));
-    let mut runs = Vec::new();
-    gather(holder, None, &here, ours, &mut start, &mut runs);
-    fold_spaces(&mut runs, placed);
-    runs.retain(|r| !(r.bare && r.text.is_empty()));
-    // Places along a path are the path's: the letters follow one another on it.
-    if ours || path.is_some() {
-        return write_text(node, path, &here, runs, ours);
-    }
-    let mut lines = lines_of(runs, x, y);
-    if let Some(pitch) = join_lines(&mut lines, here.font) {
+    let mut lines = lines_of(runs, x, y, &here.named);
+    if let Some(pitch) = join_lines(&mut lines, here.font, &here.named) {
         here.named.insert("line-height", points(pitch, &here));
     }
     if lines.len() <= 1 {
         let line = lines.pop().unwrap_or(Line { x, y, runs: Vec::new() });
         node.attrs.insert("x".into(), line.x.to_string());
         node.attrs.insert("y".into(), line.y.to_string());
-        return write_text(node, None, &here, line.runs, false);
+        return write_text(node, None, &here, line.runs, false, false);
     }
     // Letters in places no one text has are a text for each place.
     let rest = std::mem::take(&mut node.children);
@@ -3859,7 +4729,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: Vec::new(), text: String::new() };
         t.attrs.insert("x".into(), line.x.to_string());
         t.attrs.insert("y".into(), line.y.to_string());
-        write_text(&mut t, None, &here, line.runs, false);
+        write_text(&mut t, None, &here, line.runs, false, false);
         t
     }).collect();
     node.children.extend(rest);
@@ -3886,7 +4756,7 @@ fn below_baseline(name: &str) -> f64 {
 }
 
 /// Take the place a text or a tspan names off it, over the one `before` it.
-fn take_place(node: &mut XmlNode, here: &Above, before: Place) -> Place {
+fn take_place(node: &mut XmlNode, here: &Above, before: Place, replace_deltas: bool) -> Place {
     let mut read = |p: &str, whole: f64| {
         let s = node.attrs.remove(p)?;
         // One for each letter: the first letter's is the run's.
@@ -3895,19 +4765,42 @@ fn take_place(node: &mut XmlNode, here: &Above, before: Place) -> Place {
             .or_else(|| s.split(|c: char| c == ',' || c.is_ascii_whitespace()).find(|t| !t.is_empty()))?;
         length_vp(first, whole, here.font, here.root_font, here.root_vw, here.root_vh, false)
     };
+    let rdx = read("dx", here.wide);
+    let rdy = read("dy", here.tall);
     Place {
         x: read("x", here.wide).or(before.x),
         y: read("y", here.tall).or(before.y),
-        dx: before.dx + read("dx", here.wide).unwrap_or(0.0),
-        dy: before.dy + read("dy", here.tall).unwrap_or(0.0),
+        dx: if replace_deltas { rdx.unwrap_or(before.dx) } else { before.dx + rdx.unwrap_or(0.0) },
+        dy: if replace_deltas { rdy.unwrap_or(before.dy) } else { before.dy + rdy.unwrap_or(0.0) },
     }
+}
+
+/// Whether a line followed by another line keeps its trailing space:
+/// true for LTR text anchored at `middle` or `end` (row 824).
+fn line_keeps_trailing_space(runs: &[Run], fallback: &HashMap<&'static str, String>) -> bool {
+    let src = runs.iter().find(|r| !r.text.is_empty()).map(|r| &r.named).unwrap_or(fallback);
+    if src.get("direction").map(String::as_str) == Some("rtl") {
+        return false;
+    }
+    matches!(src.get("text-anchor").map(String::as_str), Some("middle" | "end"))
 }
 
 /// Part the runs wherever the file names a new `x`. A step up or down with no
 /// new `x` raises or lowers the letters, as a superscript written that way. A
 /// step to the side inside a line is not read: the Windows painter refuses a
 /// page that holds one.
-fn lines_of(runs: Vec<Run>, x: f64, y: f64) -> Vec<Line> {
+fn lines_of(runs: Vec<Run>, x: f64, y: f64, fallback_named: &HashMap<&'static str, String>) -> Vec<Line> {
+    lines_of_with_tail(runs, x, y, fallback_named, false, false)
+}
+
+fn lines_of_with_tail(
+    runs: Vec<Run>,
+    x: f64,
+    y: f64,
+    fallback_named: &HashMap<&'static str, String>,
+    keep_last_space: bool,
+    drop_first_anchor: bool,
+) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     let mut now = y;
     for mut r in runs {
@@ -3924,8 +4817,19 @@ fn lines_of(runs: Vec<Run>, x: f64, y: f64) -> Vec<Line> {
             _ => lines.push(Line { x: r.at.x.unwrap_or(x) + r.at.dx, y: now, runs: vec![r] }),
         }
     }
-    // The space between one line and the next is neither's.
-    for line in &mut lines {
+    // The space between one line and the next is neither's — except the last
+    // line immediately before a `<textPath>`, and a line followed by another
+    // line whose LTR anchor is `middle` or `end` (row 824).
+    let last_idx = lines.len().saturating_sub(1);
+    for (i, line) in lines.iter_mut().enumerate() {
+        let keep = if i < last_idx {
+            !(drop_first_anchor && i == 0) && line_keeps_trailing_space(&line.runs, fallback_named)
+        } else {
+            keep_last_space
+        };
+        if keep {
+            continue;
+        }
         while let Some(last) = line.runs.last_mut().filter(|r| !r.keep_spaces) {
             last.text.truncate(last.text.trim_end_matches(' ').len());
             if !last.text.is_empty() || line.runs.len() == 1 { break; }
@@ -3942,13 +4846,35 @@ fn lines_of(runs: Vec<Run>, x: f64, y: f64) -> Vec<Line> {
 const CLOSEST: f64 = 0.25;
 const FARTHEST: f64 = 10.0;
 
+/// Effective visual `text-anchor` (`""`, `"middle"`, or `"end"`) for a text
+/// chunk (SVG 2 §11.5): determined by the first non-empty run (or `fallback`),
+/// with `direction: rtl` swapping `start` and `end`.
+fn visual_text_anchor<'a>(runs: &'a [Run], fallback: &'a HashMap<&'static str, String>) -> &'a str {
+    let src = runs.iter().find(|r| !r.text.is_empty()).map(|r| &r.named).unwrap_or(fallback);
+    let anchor = src.get("text-anchor").map(String::as_str).unwrap_or("");
+    if src.get("direction").map(String::as_str) == Some("rtl") {
+        if anchor == "end" {
+            return "";
+        }
+        if anchor != "middle" {
+            return "end";
+        }
+    }
+    if anchor == "middle" || anchor == "end" { anchor } else { "" }
+}
+
 /// Lines under one another, evenly apart and in one paint, are one text with
 /// line ends in it. Answers the distance from one to the next.
-fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
+fn join_lines(lines: &mut Vec<Line>, font: f64, fallback_named: &HashMap<&'static str, String>) -> Option<f64> {
+    if lines.len() < 2 { return None; }
+    let first_anchor = visual_text_anchor(&lines[0].runs, fallback_named);
+    if lines[1..].iter().any(|l| visual_text_anchor(&l.runs, fallback_named) != first_anchor) {
+        return None;
+    }
     let steps: Vec<f64> = lines.windows(2).map(|w| w[1].y - w[0].y).collect();
     let pitch = steps.iter().copied().fold(f64::INFINITY, f64::min);
     let even = |s: &f64| { let n = (s / pitch).round(); n <= FARTHEST && (s - n * pitch).abs() <= 0.02 * pitch + 0.01 };
-    let mut paints = lines.iter().flat_map(|l| &l.runs).filter(|r| !trim_svg_ws(&r.text).is_empty()).map(|r| paint_of(&r.named, f64::NAN, font, 16.0, 300.0, 150.0));
+    let mut paints = lines.iter().flat_map(|l| &l.runs).filter(|r| !trim_svg_ws(&r.text).is_empty()).map(|r| (r.hidden, paint_of(&r.named, f64::NAN, font, 16.0, 300.0, 150.0)));
     let first = paints.next();
     if steps.is_empty() || pitch <= 0.0 || pitch < CLOSEST * font || !steps.iter().all(even) || lines.windows(2).any(|w| (w[1].x - w[0].x).abs() > 0.5)
         || paints.any(|p| Some(&p) != first.as_ref()) { return None; }
@@ -4001,7 +4927,7 @@ fn stroke_key(paint: &HashMap<&'static str, String>) -> Option<[Option<String>; 
 }
 
 /// Write the runs and everything they take from above as this app writes a text.
-fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
+fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool, drop_anchor: bool) {
     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let mut named = here.named.clone();
     // For foreign files: where every letter wears the same paint, lift it to
@@ -4009,6 +4935,43 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     // differing run's fill/stroke on its tspan. For our own saved files (`ours`),
     // keep the authored text and tspan paints verbatim so round-tripping never
     // drops or moves a tspan's explicit override.
+    if !ours && !node.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
+        let has_non_empty = runs.iter().any(|r| !r.text.is_empty());
+        let all_hidden = if !has_non_empty {
+            here.hidden
+        } else {
+            runs.iter().filter(|r| !r.text.is_empty()).all(|r| r.hidden)
+        };
+        if all_hidden {
+            node.attrs.insert("display".into(), "none".into());
+        } else if runs.iter().any(|r| r.hidden) {
+            let td = named.get("text-decoration").cloned();
+            let push_td = td.as_deref().is_some_and(|s| {
+                let low = trim_svg_ws(s).to_ascii_lowercase();
+                !low.is_empty() && low != "none"
+            });
+            if push_td {
+                named.remove("text-decoration");
+                node.attrs.remove("text-decoration");
+            }
+            for r in &mut runs {
+                if r.hidden {
+                    r.named.insert("fill", "none".into());
+                    r.named.remove("fill-opacity");
+                    for p in STROKE_PROPS {
+                        r.named.remove(*p);
+                    }
+                    r.named.insert("stroke", "none".into());
+                    r.attrs.remove("text-decoration");
+                } else if push_td && !r.attrs.contains_key("text-decoration") {
+                    if let Some(ref td_val) = td {
+                        r.attrs.insert("text-decoration".into(), td_val.clone());
+                        r.bare = false;
+                    }
+                }
+            }
+        }
+    }
     if !ours {
         let non_blank: Vec<HashMap<&'static str, String>> = runs
             .iter()
@@ -4042,9 +5005,6 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                         for p in STROKE_PROPS {
                             named.remove(*p);
                         }
-                        if here.named.contains_key("stroke") {
-                            named.insert("stroke", "none".into());
-                        }
                     } else {
                         for p in STROKE_PROPS {
                             match first.get(*p) { Some(v) => named.insert(*p, v.clone()), None => named.remove(*p) };
@@ -4055,6 +5015,7 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
         }
     }
     named.entry("fill").or_insert_with(|| BLACK.into());
+    named.entry("stroke").or_insert_with(|| "none".into());
     if !ours {
         let text_paint = paint_of(&named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
         let text_sk = stroke_key(&text_paint);
@@ -4106,6 +5067,15 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
             }
         }
     }
+    if !ours {
+        named.remove("direction");
+        let va = if drop_anchor { "" } else { visual_text_anchor(&runs, &here.named) }.to_string();
+        if !va.is_empty() {
+            named.insert("text-anchor", va);
+        } else {
+            named.remove("text-anchor");
+        }
+    }
     let has_tspans = runs.iter().any(|r| !r.bare);
     let holder = match path { Some(i) => &mut node.children[i], None => &mut *node };
     holder.children.retain(|c| !matches!(strip_ns(&c.tag), TEXT | "tspan" | "a"));
@@ -4147,7 +5117,11 @@ fn paint_of(
 /// Every run of letters under `node`, in order. `outer` is what the tspan they
 /// are in says; `None` for the text itself. `next` is the place waiting for the
 /// next letters.
-fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, ours: bool, next: &mut Place, out: &mut Vec<Run>) {
+fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool) {
+    gather_with_font(node, outer, here, here.font, ours, next, out, replace_deltas);
+}
+
+fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, text_font: f64, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool) {
     struct GFrame {
         outer: Option<HashMap<String, String>>,
         here: Above,
@@ -4155,10 +5129,11 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
         // Only the root frame keeps non-tspan/non-text children back on `node`.
         is_root: bool,
         before_len: usize,
+        /// The place that waited for a letter when this span began.
+        place_before: Place,
         emit_empty_if_unchanged: bool,
         says_if_empty: Option<HashMap<String, String>>,
     }
-    let text_font = here.font;
     let root_kids = std::mem::take(&mut node.children);
     let mut stack = vec![GFrame {
         outer: outer.cloned(),
@@ -4166,6 +5141,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
         remaining: root_kids.into_iter(),
         is_root: true,
         before_len: out.len(),
+        place_before: *next,
         emit_empty_if_unchanged: false,
         says_if_empty: None,
     }];
@@ -4187,21 +5163,26 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
             }
             match strip_ns(&child.tag) {
                 TEXT => {
-                    let text = std::mem::take(&mut child.text);
+                    let mut text = std::mem::take(&mut child.text);
                     // The file's indentation is no letter, and takes no place.
                     let letters = !trim_svg_ws(&text).is_empty() || (top.here.keep_spaces && !text.contains('\n'));
+                    if !ours && !letters && (next.x.is_some() || next.y.is_some()) {
+                        text.clear(); // A blank at a new place of its own is no part of the line before it (row 824).
+                    }
                     out.push(Run {
                         attrs: top.outer.clone().unwrap_or_default(),
                         named: top.here.named.clone(),
+                        bare: top.outer.is_none() || text.is_empty(),
                         text,
-                        bare: top.outer.is_none(),
                         keep_spaces: top.here.keep_spaces,
                         at: if letters { std::mem::take(next) } else { Place::default() },
                         font: top.here.font,
+                        hidden: top.here.hidden,
                     });
                 }
                 "tspan" | "a" => {
                     let link = strip_ns(&child.tag) == "a";
+                    let place_before = *next;
                     let mut inner = top.here.clone();
                     open_font(&mut child);
                     take_named(&mut child, &mut inner);
@@ -4214,7 +5195,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                             top.here.ls,
                         );
                         if !link {
-                            *next = take_place(&mut child, &inner, *next);
+                            *next = take_place(&mut child, &inner, *next, replace_deltas);
                         }
                     }
                     const LINK_LOOKS: &[&str] = &[
@@ -4232,8 +5213,14 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                             .map(|(k, v)| (k.clone(), v.clone()))
                             .collect()
                     } else {
-                        child.attrs.clone()
+                        let mut m = child.attrs.clone();
+                        if !ours {
+                            m.remove("direction");
+                            m.remove("text-anchor");
+                        }
+                        m
                     };
+                    if !ours { say_lines(&mut says, &inner); }
                     let link_has_looks = link && !says.is_empty();
                     if let Some(parent_outer) = &top.outer {
                         for (p, v) in parent_outer {
@@ -4250,6 +5237,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                         remaining: kids.into_iter(),
                         is_root: false,
                         before_len: out.len(),
+                        place_before,
                         emit_empty_if_unchanged: emit_empty,
                         says_if_empty: emit_empty.then_some(says),
                     });
@@ -4262,6 +5250,8 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
             }
         } else {
             let done = stack.pop().unwrap();
+            // A span with no letter names no place for the next one.
+            if !done.is_root && out.len() == done.before_len { *next = done.place_before; }
             // An empty tspan of the text's own: a paragraph mark.
             if done.emit_empty_if_unchanged && out.len() == done.before_len {
                 out.push(Run {
@@ -4272,6 +5262,7 @@ fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Ab
                     keep_spaces: done.here.keep_spaces,
                     at: Place::default(),
                     font: done.here.font,
+                    hidden: done.here.hidden,
                 });
             }
         }
@@ -4316,23 +5307,55 @@ fn tspan_spacing(node: &mut XmlNode, here: &Above, around: f64, text_font: f64, 
 /// empty and `bare`, which is to say gone. Where the file says to keep its
 /// spaces they are kept, but for the indentation between two tspans; that of a
 /// `placed` text is gone already.
+fn fold_spaces_run(r: &mut Run, alone: bool, placed: bool, after_space: &mut bool) {
+    if r.keep_spaces {
+        if r.bare && !alone && !placed && r.text.contains('\n') && trim_svg_ws(&r.text).is_empty() { r.text.clear(); }
+        if let Some(last) = r.text.chars().last() { *after_space = last == ' '; }
+        return;
+    }
+    let mut folded = String::with_capacity(r.text.len());
+    for c in r.text.chars() {
+        let space = matches!(c, ' ' | '\t' | '\n' | '\r');
+        if !(space && *after_space) { folded.push(if space { ' ' } else { c }); }
+        *after_space = space;
+    }
+    r.bare |= folded.is_empty() && !r.text.is_empty();
+    r.text = folded;
+}
+
+fn fold_spaces_segments(segments: &mut [TextSeg], placed: bool) {
+    let mut after_space = true;
+    let total: usize = segments.iter().map(|s| match s {
+        TextSeg::Text(rs) | TextSeg::TextPath { runs: rs, .. } => rs.len(),
+    }).sum();
+    let alone = total == 1;
+    for s in segments.iter_mut() {
+        let rs = match s {
+            TextSeg::Text(rs) | TextSeg::TextPath { runs: rs, .. } => rs,
+        };
+        for r in rs.iter_mut() {
+            fold_spaces_run(r, alone, placed, &mut after_space);
+        }
+    }
+    for s in segments.iter_mut().rev() {
+        let rs = match s {
+            TextSeg::Text(rs) | TextSeg::TextPath { runs: rs, .. } => rs,
+        };
+        if let Some(last) = rs.iter_mut().rev().find(|r| !r.text.is_empty()) {
+            if !last.keep_spaces && last.text.ends_with(' ') {
+                last.text.pop();
+                last.bare |= last.text.is_empty();
+            }
+            return;
+        }
+    }
+}
+
 fn fold_spaces(runs: &mut [Run], placed: bool) {
     let mut after_space = true;
     let alone = runs.len() == 1;
     for r in runs.iter_mut() {
-        if r.keep_spaces {
-            if r.bare && !alone && !placed && r.text.contains('\n') && trim_svg_ws(&r.text).is_empty() { r.text.clear(); }
-            if let Some(last) = r.text.chars().last() { after_space = last == ' '; }
-            continue;
-        }
-        let mut folded = String::with_capacity(r.text.len());
-        for c in r.text.chars() {
-            let space = matches!(c, ' ' | '\t' | '\n' | '\r');
-            if !(space && after_space) { folded.push(if space { ' ' } else { c }); }
-            after_space = space;
-        }
-        r.bare |= folded.is_empty() && !r.text.is_empty();
-        r.text = folded;
+        fold_spaces_run(r, alone, placed, &mut after_space);
     }
     if let Some(last) = runs.iter_mut().rev().find(|r| !r.text.is_empty())
         && !last.keep_spaces && last.text.ends_with(' ') {

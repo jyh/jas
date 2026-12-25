@@ -288,6 +288,18 @@
     cmyk_y: function (c) { var rgb = parseColor(c); return rgbToCmyk(rgb.r, rgb.g, rgb.b).y; },
     cmyk_k: function (c) { var rgb = parseColor(c); return rgbToCmyk(rgb.r, rgb.g, rgb.b).k; },
     hex: function (c) { var rgb = parseColor(c); return ((1<<24)+(rgb.r<<16)+(rgb.g<<8)+rgb.b).toString(16).slice(1); },
+    invert: function (c) {
+      var rgb = parseColor(c);
+      return "#" + rgbToHexStr(255 - rgb.r, 255 - rgb.g, 255 - rgb.b);
+    },
+    complement: function (c) {
+      var rgb = parseColor(c);
+      // Exact form (row 401): each channel becomes max + min - c, keeping S and B
+      // and rotating hue by 180° without rounding H/S/B to integers; a gray
+      // (max == min) comes back unchanged.
+      var s = Math.max(rgb.r, rgb.g, rgb.b) + Math.min(rgb.r, rgb.g, rgb.b);
+      return "#" + rgbToHexStr(s - rgb.r, s - rgb.g, s - rgb.b);
+    },
   };
 
   // ── Length-unit conversion ────────────────────────────────────
@@ -1050,30 +1062,6 @@
       var tmp = state[a];
       setState(a, state[b]);
       setState(b, tmp);
-      return;
-    }
-
-    // swap_panel_state: [key_a, key_b]  (active panel)
-    // swap_panel_state: { panel: <id>, keys: [a, b] }  (named panel)
-    // Used by the Stroke panel's swap_arrowheads button to exchange
-    // start/end shape and scale fields in one click.
-    if (effect.swap_panel_state) {
-      var sps = effect.swap_panel_state;
-      var swapKeyA, swapKeyB;
-      if (Array.isArray(sps) && sps.length === 2) {
-        swapKeyA = sps[0]; swapKeyB = sps[1];
-      } else if (sps && typeof sps === "object" && Array.isArray(sps.keys)
-                 && sps.keys.length === 2) {
-        // {panel, keys} form — Flask's panelState is the active
-        // panel's bucket; the panel field is informational only.
-        swapKeyA = sps.keys[0]; swapKeyB = sps.keys[1];
-      } else {
-        return;
-      }
-      var swapTmp = panelState[swapKeyA];
-      panelState[swapKeyA] = panelState[swapKeyB];
-      panelState[swapKeyB] = swapTmp;
-      updateBindings(null, null);
       return;
     }
 

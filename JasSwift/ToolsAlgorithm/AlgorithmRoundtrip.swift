@@ -132,6 +132,10 @@ func runFlatten(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let elem = parseElement(tc["element"]!)
         var d: [PathCommand] = []
         if case .path(let p) = elem { d = p.d }
+        // `rings` is what a boolean reads: one ring for each piece.
+        if tc["function"] as? String == "rings" {
+            return ["name": name, "result": flattenPathToRings(d).map { $0.map { [$0.0, $0.1] } }]
+        }
         let pts = flattenPathCommands(d)
         let result = pts.map { [$0.0, $0.1] }
         return ["name": name, "result": result]
@@ -194,7 +198,8 @@ func runCalligraphicOutline(_ vectors: [[String: Any]]) -> [[String: Any]] {
 // about a variable-width stroke rested on the two files having been typed to
 // look alike.
 //
-// The verb reports THREE things:
+// The verb reports `pieces`, an outline for each piece of the path that has a
+// length (one for a line), and in each:
 //   * `polygon` -- the closed outline the renderer fills, flattened at the
 //     vector's own `arc_steps`. Faithful: it carries the duplicate vertex a
 //     `move` leaves behind and any chord between a rail and the point a cap
@@ -203,6 +208,7 @@ func runCalligraphicOutline(_ vectors: [[String: Any]]) -> [[String: Any]] {
 //     legible as an angle rather than only as a moved point, and so the sweep
 //     direction is a compared VALUE instead of a platform flag nobody outside
 //     the drawing code ever saw.
+// and beside them:
 //   * `default_arc_steps` -- the production constant, which is not otherwise
 //     on the wire.
 //
@@ -241,24 +247,25 @@ func runOffsetPath(_ vectors: [[String: Any]]) -> [[String: Any]] {
         let arcSteps = (tc["arc_steps"] as? NSNumber)?.intValue ?? capArcSteps
 
         let elem = parseElement(tc["element"]!)
-        let outline: StrokeOutline
+        let outlines: [StrokeOutline]
         switch elem {
         case .line(let l):
-            outline = variableWidthOutlineLine(x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2,
-                                               widthPoints: widthPoints,
-                                               linecap: linecap)
+            outlines = [variableWidthOutlineLine(x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2,
+                                                 widthPoints: widthPoints,
+                                                 linecap: linecap)]
         case .path(let p):
-            outline = variableWidthOutlinePath(p.d, widthPoints: widthPoints,
-                                               linecap: linecap)
+            outlines = variableWidthOutlines(p.d, widthPoints: widthPoints,
+                                             linecap: linecap)
         default:
-            outline = variableWidthOutlinePath([], widthPoints: widthPoints,
-                                               linecap: linecap)
+            outlines = []
         }
-        let poly = flattenOutline(outline, arcSteps: arcSteps).map { [$0.x, $0.y] }
+        let pieces: [[String: Any]] = outlines.map { o in
+            ["polygon": flattenOutline(o, arcSteps: arcSteps).map { [$0.x, $0.y] },
+             "start_cap": capJson(o.startCap),
+             "end_cap": capJson(o.endCap)]
+        }
         return ["name": name, "result": [
-            "polygon": poly,
-            "start_cap": capJson(outline.startCap),
-            "end_cap": capJson(outline.endCap),
+            "pieces": pieces,
             "default_arc_steps": capArcSteps,
         ] as [String: Any]]
     }

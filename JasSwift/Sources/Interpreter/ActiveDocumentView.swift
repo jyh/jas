@@ -451,7 +451,7 @@ public func buildActiveDocumentView(
         // The selected paragraphs' justification values, which the
         // Justification dialog's `init:` reads (`paragraphJustificationValues`).
         "paragraph_wrappers": paragraphJustificationValues(model: m),
-        "has_filename": !m.filename.hasPrefix("Untitled-"),
+        "has_filename": m.hasFilename,
         "filename": m.filename,
         "document_setup": documentSetupView(m.document.documentSetup),
         "print_preferences": printPreferencesView(m.document.printPreferences),

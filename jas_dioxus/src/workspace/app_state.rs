@@ -201,7 +201,7 @@ pub(crate) struct TabState {
     ///
     /// `None` means never opened and never saved, which is Revert's own guard:
     /// there is no saved version to return to. Same condition JasSwift spells
-    /// as `!model.filename.hasPrefix("Untitled-")`.
+    /// as `model.hasFilename`.
     pub(crate) saved_svg: Option<String>,
     /// Per-document values for the `workspace/state.yaml` keys with no typed
     /// slot on `AppState` (a tool's options, written by its dialog's OK), per
@@ -719,6 +719,13 @@ impl AppState {
     }
 
     pub(crate) fn new() -> Self {
+        Self::with_session(super::session::load_session())
+    }
+
+    /// The app started with `session`, the documents that were open when it was
+    /// last left (the place of the one in front, and each one's name and
+    /// document), or None.
+    fn with_session(session: Option<(usize, Vec<(String, crate::document::document::Document)>)>) -> Self {
         Self::load_preference_overrides();
         let app_config = Self::load_app_config();
         let workspace_layout = Self::load_or_migrate_workspace(&app_config);
@@ -739,7 +746,7 @@ impl AppState {
         };
         // Restore tabs from previous session, if any.
         let (tabs, active_tab) =
-            if let Some((saved_active, restored)) = super::session::load_session() {
+            if let Some((saved_active, restored)) = session {
                 // Advance the Untitled-N counter past any restored slot so a
                 // later File > New gets a unique name — a restored Untitled-1
                 // plus File > New would otherwise produce a duplicate
@@ -757,7 +764,7 @@ impl AppState {
                 (vec![], 0)
             };
 
-        Self {
+        let mut st = Self {
             tabs,
             active_tab,
             active_tool: ToolKind::Selection,
@@ -799,7 +806,10 @@ impl AppState {
             concepts_selected: None,
             panel_state: std::collections::HashMap::new(),
             menu_panel: None,
-        }
+        };
+        // The restored document in front takes the paint in hand, as any does.
+        st.show_tab(active_tab);
+        st
     }
 
     /// Load app config from localStorage, or return default.
@@ -1119,7 +1129,22 @@ impl AppState {
 
     pub(crate) fn add_tab(&mut self, tab: TabState) {
         self.tabs.push(tab);
-        self.active_tab = self.tabs.len() - 1;
+        self.show_tab(self.tabs.len() - 1);
+    }
+
+    /// Bring the document at `index` to the front (File > New and Open, a click
+    /// on a tab, a close that leaves another in front). The document in front
+    /// holds the paint in hand (COLOR.md, "Where the DEFAULT colours live"): the
+    /// fill and the stroke of the next shape are the app's, and the tools read
+    /// them off the model, so it takes them here. Every change of the front
+    /// document goes through this. Twin: JasSwift
+    /// `WorkspaceState.giveTheFrontThePaint`.
+    pub(crate) fn show_tab(&mut self, index: usize) {
+        self.active_tab = index;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.model.default_fill = self.app_default_fill;
+            tab.model.default_stroke = self.app_default_stroke;
+        }
     }
 
     pub(crate) fn close_tab(&mut self, index: usize) {
@@ -1130,13 +1155,10 @@ impl AppState {
         // `remove_tab` (actions.yaml): the tab to the LEFT of the one
         // removed, else the new first tab. A tab after the shown one keeps
         // it shown; a tab before it shifts its index down by one.
-        if self.tabs.is_empty() {
-            self.active_tab = 0;
-        } else if self.active_tab == index {
-            self.active_tab = index.saturating_sub(1);
-        } else if self.active_tab > index {
-            self.active_tab -= 1;
-        }
+        let shown = if self.active_tab == index { index.saturating_sub(1) }
+            else if self.active_tab > index { self.active_tab - 1 }
+            else { self.active_tab };
+        self.show_tab(shown);
     }
 
     pub(crate) fn set_tool(&mut self, kind: ToolKind) {
@@ -1147,6 +1169,22 @@ impl AppState {
             }
         }
         self.active_tool = kind;
+    }
+
+    /// Space is down: it lends the Hand tool until [`Self::give_back_space_tool`]
+    /// (HAND_TOOL.md §Spacebar pass-through). A key held down says itself again.
+    pub(crate) fn lend_hand_to_space(&mut self) {
+        if self.active_tool == ToolKind::Hand || self.prior_tool_for_spacebar.is_some() { return; }
+        self.prior_tool_for_spacebar = Some(self.active_tool);
+        self.set_tool(ToolKind::Hand);
+    }
+
+    /// The tool that Space lent the Hand for comes back: Space was let go, or the window
+    /// lost the keys and will not hear it let go. False when Space lent nothing.
+    pub(crate) fn give_back_space_tool(&mut self) -> bool {
+        let Some(prior) = self.prior_tool_for_spacebar.take() else { return false };
+        self.set_tool(prior);
+        true
     }
 
     /// Toggle which fill/stroke square is on top.
@@ -1346,6 +1384,7 @@ impl AppState {
         if self.fill_on_top && self.apply_fill_to_edit_session(None, false) {
             return;
         }
+        if self.fill_on_top { self.app_default_fill = None } else { self.app_default_stroke = None }
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             if self.fill_on_top {
                 tab.model.default_fill = None;
@@ -1676,12 +1715,8 @@ impl AppState {
     /// reads the selection's colour first and falls back to these same two
     /// default tiers, matching JasSwift (row 399) and `color_actions.json`.
     ///
-    /// A None still reaches here through the YAML None route, which clears BOTH
-    /// tiers (`set_app_state_field`'s `fill_color` null arm), so an explicit
-    /// none resolves to None. `set_active_to_none` clears only the tab tier, so
-    /// after it this answers the app tier, as `build_live_state_map` does; only
-    /// the two native views call it (`fill_stroke_widget`, `color_panel_view`),
-    /// and nothing draws them.
+    /// A None reaches here as None: the YAML None route and
+    /// `set_active_to_none` each clear BOTH tiers.
     pub(crate) fn active_color(&self) -> Option<Color> {
         self.tab()
             .and_then(|tab| {
@@ -3112,6 +3147,34 @@ mod align_panel_state_tests {
         assert!(st.align_key().is_none());
         assert_eq!(st.align_panel.distribute_spacing, 0.0);
         assert!(!st.align_panel.use_preview_bounds);
+    }
+
+    /// Row 838, HAND_TOOL.md "Spacebar pass-through": the Mac's `SpaceHandTests`.
+    #[test]
+    fn space_lends_the_hand_and_gives_the_tool_back_once() {
+        let mut st = AppState::new();
+        st.set_tool(ToolKind::Pen);
+        assert!(!st.give_back_space_tool(), "nothing is lent");
+        assert_eq!(st.active_tool, ToolKind::Pen);
+        st.lend_hand_to_space();
+        assert_eq!(st.active_tool, ToolKind::Hand);
+        st.lend_hand_to_space();
+        assert!(st.give_back_space_tool(), "a key held down says itself again");
+        assert_eq!(st.active_tool, ToolKind::Pen);
+        assert!(!st.give_back_space_tool(), "once");
+        st.set_tool(ToolKind::Rect);
+        st.lend_hand_to_space();
+        assert!(st.give_back_space_tool());
+        assert_eq!(st.active_tool, ToolKind::Rect, "the tool of now, not the one of then");
+        st.lend_hand_to_space();
+        st.set_tool(ToolKind::Pen);
+        st.lend_hand_to_space();
+        assert!(st.give_back_space_tool());
+        assert_eq!(st.active_tool, ToolKind::Rect, "another tool chosen while Space is down is not the one before it");
+        st.set_tool(ToolKind::Hand);
+        st.lend_hand_to_space();
+        assert!(!st.give_back_space_tool(), "the Hand was chosen, so it stays");
+        assert_eq!(st.active_tool, ToolKind::Hand);
     }
 
     #[test]
@@ -6420,5 +6483,148 @@ mod wasm_appearance_tests {
             let _ = s.remove_item(AppConfig::STORAGE_KEY);
         }
         let _ = js_sys::eval("applyAppearance('dark_gray')");
+    }
+}
+
+/// Row 787: the paint in hand is the app's, and the document in front holds it
+/// (`stroke_apply/paint_in_hand.json`; COLOR.md, "Where the DEFAULT colours
+/// live"). The engine asks the same file in `ffi.rs`, the Mac in
+/// `PaintInHandCorpusTests.swift`.
+#[cfg(test)]
+mod paint_in_hand {
+    use super::*;
+    use crate::interpreter::renderer::dispatch_action;
+    use crate::workspace::dock_panel::{build_live_panel_overrides, build_live_state_map};
+    use crate::document::document::Document;
+    use serde_json::Value;
+
+    fn front(st: &mut AppState, name: &Value) -> usize {
+        let name = name.as_str().unwrap();
+        st.tabs.iter().position(|t| t.model.filename == name).unwrap_or_else(|| panic!("no document {name}"))
+    }
+
+    fn draw(st: &mut AppState) {
+        let tab = st.tab_mut().unwrap();
+        let tool = tab.tools.get_mut(&ToolKind::Rect).unwrap();
+        tool.on_press(&mut tab.model, 300.0, 300.0, false, false);
+        tool.on_move(&mut tab.model, 350.0, 340.0, false, false, true);
+        tool.on_release(&mut tab.model, 350.0, 340.0, false, false);
+    }
+
+    /// What the panels show apart from `want`, a document open or none.
+    fn looks(st: &AppState, name: &str, want: &Value) -> Vec<String> {
+        let (state, panel) = (build_live_state_map(st), build_live_panel_overrides(st));
+        let mut bad = Vec::new();
+        for (key, want) in [("fill_color", &want["fill"]), ("stroke_color", &want["stroke"])] {
+            if state[key] != *want { bad.push(format!("{name}: {key} shows {}, not {want}", state[key])); }
+        }
+        if let Some(w) = want["width"].as_f64() && panel["weight"].as_f64() != Some(w) {
+            bad.push(format!("{name}: the panel shows a weight of {}, not {w}", panel["weight"]));
+        }
+        bad
+    }
+
+    #[test]
+    fn the_document_in_front_holds_the_paint_in_hand() {
+        let corpus: Value = serde_json::from_str(include_str!(
+            "../../../test_fixtures/stroke_apply/paint_in_hand.json")).unwrap();
+        let svg = corpus["svg"].as_str().unwrap();
+        let (mut bad, mut asked, mut shown) = (Vec::new(), 0, 0);
+        for case in corpus["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let mut st = AppState::new();
+            st.tabs.clear();
+            st.active_tab = 0;
+            for step in case["steps"].as_array().unwrap() {
+                let (what, arg) = step.as_object().unwrap().iter().find(|(k, _)| *k != "params").unwrap();
+                match what.as_str() {
+                    "new" => {
+                        st.add_tab(TabState::new());
+                        st.tab_mut().unwrap().model.filename = arg.as_str().unwrap().into();
+                    }
+                    "open" => crate::workspace::test_hook::open(&mut st, svg, arg.as_str().unwrap()),
+                    "front" => { let i = front(&mut st, arg); st.show_tab(i); }
+                    "close" => {
+                        let i = front(&mut st, arg);
+                        let model = &mut st.tabs[i].model;
+                        model.mark_saved();
+                        assert!(crate::interpreter::renderer::request_close_tab(&mut st, i).is_empty(), "{name}: it asked to save");
+                    }
+                    "show" => { bad.extend(looks(&st, name, arg)); shown += 1; }
+                    "do" => {
+                        let params = step.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
+                        dispatch_action(arg.as_str().unwrap(), &params, &mut st);
+                    }
+                    "commit" => st.commit_stroke_field(arg[0].as_str().unwrap(), &arg[1]),
+                    "draw" => {
+                        if st.tab().unwrap().model.document().selection.is_empty() {
+                            bad.extend(looks(&st, name, arg));
+                            shown += 1;
+                        }
+                        let before = st.tab().unwrap().model.document().layers[0].children().unwrap().len();
+                        draw(&mut st);
+                        let layer = st.tab().unwrap().model.document().layers[0].clone();
+                        let children = layer.children().unwrap();
+                        assert_eq!(children.len(), before + 1, "{name}: one shape is drawn");
+                        let got = crate::interpreter::stroke_host::paint_drawn(children.last().unwrap(), arg);
+                        if got != *arg { bad.push(format!("{name}: it draws {got}, not {arg}")); }
+                        asked += 1;
+                    }
+                    _ => panic!("{name}: no step {what}"),
+                }
+            }
+        }
+        assert!(asked >= 22 && shown >= 28, "{asked} shapes drawn, {shown} times beside the panels");
+        assert!(bad.is_empty(), "{} apart:\n{}", bad.len(), bad.join("\n"));
+    }
+
+    /// The app with no document open.
+    fn empty_app() -> AppState {
+        let mut st = AppState::new();
+        st.tabs.clear();
+        st.active_tab = 0;
+        st
+    }
+
+    /// `set_active_to_none` is a None like the YAML's: the next document takes it.
+    #[test]
+    fn a_native_none_is_in_hand_in_the_next_document() {
+        for fill_side in [true, false] {
+            let mut st = empty_app();
+            st.add_tab(TabState::new());
+            st.fill_on_top = fill_side;
+            st.set_active_to_none();
+            st.add_tab(TabState::new());
+            let next = &st.tab().unwrap().model;
+            assert_eq!((next.default_fill.is_none(), next.default_stroke.is_none()), (fill_side, !fill_side));
+        }
+    }
+
+    /// The x of an edited document behind brings it to the front to ask; it
+    /// stays there when the person keeps it, so it holds the paint in hand.
+    #[test]
+    fn a_document_that_asks_to_save_holds_it_too() {
+        let mut st = empty_app();
+        st.add_tab(TabState::new());
+        draw(&mut st);
+        st.add_tab(TabState::new());
+        st.set_active_color(Color::from_hex("ff0000").unwrap());
+        assert!(!crate::interpreter::renderer::request_close_tab(&mut st, 0).is_empty(), "fixture: it asks");
+        assert_eq!(st.active_tab, 0);
+        assert_eq!(st.tab().unwrap().model.default_fill.map(|f| f.color.to_hex()).as_deref(), Some("ff0000"));
+    }
+
+    /// The documents of the last session: the one in front holds the app's
+    /// paint, and a place past the last is the last.
+    #[test]
+    fn a_restored_document_in_front_holds_it() {
+        let two = || vec![("a".to_string(), Document::default()), ("b".to_string(), Document::default())];
+        for (saved, front) in [(0, 0), (1, 1), (7, 1)] {
+            let st = AppState::with_session(Some((saved, two())));
+            assert_eq!((st.active_tab, st.tabs.len()), (front, 2));
+            let model = &st.tab().unwrap().model;
+            assert!(st.app_default_fill.is_some() && st.app_default_stroke.is_some());
+            assert_eq!((model.default_fill, model.default_stroke), (st.app_default_fill, st.app_default_stroke), "saved in front: {saved}");
+        }
     }
 }

@@ -23,6 +23,7 @@ import geometry.svg as svg_mod
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_open_notice", "unread_parts.json")
 EMPTY_LAYER_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_open_notice", "empty_svg_layer.json")
+BROKEN_XML_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_open_notice", "broken_xml.json")
 
 
 def _open_dialog_state(ws: dict, dialog_id: str, params: dict) -> dict:
@@ -134,3 +135,51 @@ def test_empty_svg_layer_name_corpus():
         assert doc.layers[0].name == case["expected_layer_name"], (
             f"{name}: got layer name {doc.layers[0].name!r}, expected {case['expected_layer_name']!r}"
         )
+
+
+def test_broken_xml_corpus():
+    with open(BROKEN_XML_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) == 65
+    notice = data["refused_notice"]
+    for case in cases:
+        name = case["name"]
+        svg = case["svg"]
+        well_formed = case["well_formed"]
+        got = svg_mod.try_svg_to_document(svg)
+        if not well_formed:
+            assert got is None, f"{name}: expected None from try_svg_to_document"
+            fallback = svg_mod.svg_to_document(svg)
+            assert len(fallback.layers) == 1, f"{name}: expected 1 layer"
+            assert len(fallback.layers[0].children) == 0, f"{name}: expected empty layer"
+            assert fallback.layers[0].name == "Layer", f"{name}: expected Layer fallback"
+            assert svg_mod.open_svg_or_refuse(svg, notice["filename"]) == (None, {"filename": notice["filename"]}), name
+        else:
+            assert got is not None, f"{name}: expected Document from try_svg_to_document"
+            assert svg_mod.open_svg_or_refuse(svg, notice["filename"]) == (got, None), name
+            count = sum(len(l.children) for l in got.layers)
+            assert count == case["expected_elements"], (
+                f"{name}: expected {case['expected_elements']} elements, got {count}"
+            )
+
+
+def test_a_refused_file_says_so():
+    """What a person is told of a file that is not well-formed: ``open_refused_notice.yaml``, in the corpus's words."""
+    with open(BROKEN_XML_PATH, encoding="utf-8") as f:
+        want = json.load(f)["refused_notice"]
+    ws = load_workspace(os.path.join(REPO_ROOT, "workspace"))
+    spec = ws["dialogs"]["open_refused_notice"]
+    assert spec["summary"] == want["summary"]
+
+    def said(filename):
+        _, params = svg_mod.open_svg_or_refuse("<svg", filename)
+        dlg = _open_dialog_state(ws, "open_refused_notice", params)
+        ctx = {"state": {}, "dialog": dlg["state"], "param": dlg["params"]}
+        return [evaluate_text(c["content"], ctx) for c in spec["content"]["children"] if c.get("type") == "text"]
+
+    assert said(want["filename"]) == want["lines"]
+    # A file's name is a value, never an expression: "not finished.svg" is not `true`.
+    assert len(want["names"]) == 8
+    for name in want["names"]:
+        assert said(name) == [line.replace(want["filename"], name) for line in want["lines"]], name

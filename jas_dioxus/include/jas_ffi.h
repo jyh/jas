@@ -593,6 +593,12 @@ struct JasBytes jas_bind_values(struct JasEngine *e, const uint8_t *panel_id, ui
  * `{"h":210}` would be naming the engine's model, and one that sent a hex
  * would be doing the arithmetic. `key` defaults to `bind.value`.
  *
+ * A tick of a colour is LIVE: the document in front takes it as its paint in
+ * hand and on what is selected, with no undo step and no recent colour, as the
+ * colour bar's `change` does (`colour_host::apply_active_colour_live`). The
+ * reply has the rows alone, so a shell that ticks with something selected
+ * paints the canvas again itself.
+ *
  * Returns the changed rows, each tagged with its `panel`. An empty array is a
  * well-formed answer meaning *nothing moved* — and is exactly what gate ④
  * exists to stop being read as a cheap tick, so [`jas_last_error_json`] carries
@@ -1119,9 +1125,11 @@ struct JasBytes jas_dialog_event(struct JasEngine *e,
  * shell's answer to a reply that names `"remove_tab": 0`. The tab bar then
  * draws no tab, and every scope reads `tab_count` 0, `active_tab` -1 and an
  * empty `workspace.open_documents`, which is what `remove_tab`'s spec says
- * for the last tab ("set active_tab to -1"). The model is kept, unshown; a
- * load opens a document again. 1 when it closed an open document, 0 when
- * none was open, 255 for a null engine.
+ * for the last tab ("set active_tab to -1"). The document is gone, with its
+ * selection, its undo steps and the file that Revert returns to: an empty model
+ * holds the paint in hand (COLOR.md), which the panels show and edit until a
+ * load or File > New opens a document again. 1 when it closed an open
+ * document, 0 when none was open, 255 for a null engine.
  *
  * # Safety
  * `e` must be NULL or a pointer from `jas_engine_new` that is still live.
@@ -1520,13 +1528,11 @@ int32_t jas_paint_scene(void *surface,
  * draws a real illustration" was one export over a function already in the
  * crate.
  *
- * ⚠️ WHAT IT DOES **NOT** CATCH, MEASURED NOT ASSUMED: **truncation.**
- * `parse_xml` is lenient — `"<svg><rect"`, with an unclosed tag, parses as far
- * as it got and loads as a partial document. So this refuses NON-XML and
- * NON-UTF-8 only. Detecting truncation belongs in the shared parser, not in a
- * heuristic at an ABI (which is how a good file gets refused); the limit is
- * pinned by an arm, so a future tightening reds that arm rather than silently
- * outdating this comment.
+ * A file that is not well-formed XML is refused whole, a truncated one
+ * (`"<svg><rect"`) included. The judge is the shared `parse_xml`, not a rule
+ * of this boundary; `test_fixtures/svg_open_notice/broken_xml.json` asks it.
+ * Until 2026-12-24 that parser was lenient, and a truncated file loaded as a
+ * partial drawing.
  *
  * ⛔ BYTES, NOT A STRING (BL5). The default P/Invoke `CharSet` is `Ansi` —
  * cp1252 on the box this ships to — and an SVG is UTF-8 that would be mangled

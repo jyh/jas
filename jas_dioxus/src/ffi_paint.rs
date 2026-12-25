@@ -486,13 +486,11 @@ pub unsafe extern "C" fn jas_paint_scene(
 /// draws a real illustration" was one export over a function already in the
 /// crate.
 ///
-/// ⚠️ WHAT IT DOES **NOT** CATCH, MEASURED NOT ASSUMED: **truncation.**
-/// `parse_xml` is lenient — `"<svg><rect"`, with an unclosed tag, parses as far
-/// as it got and loads as a partial document. So this refuses NON-XML and
-/// NON-UTF-8 only. Detecting truncation belongs in the shared parser, not in a
-/// heuristic at an ABI (which is how a good file gets refused); the limit is
-/// pinned by an arm, so a future tightening reds that arm rather than silently
-/// outdating this comment.
+/// A file that is not well-formed XML is refused whole, a truncated one
+/// (`"<svg><rect"`) included. The judge is the shared `parse_xml`, not a rule
+/// of this boundary; `test_fixtures/svg_open_notice/broken_xml.json` asks it.
+/// Until 2026-12-24 that parser was lenient, and a truncated file loaded as a
+/// partial drawing.
 ///
 /// ⛔ BYTES, NOT A STRING (BL5). The default P/Invoke `CharSet` is `Ansi` —
 /// cp1252 on the box this ships to — and an SVG is UTF-8 that would be mangled
@@ -1918,7 +1916,7 @@ mod tests {
     /// panel says, on every kind of shape (STROKE.md, How a stroke is drawn).
     #[test]
     fn a_stroke_looks_as_the_panel_says() {
-        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 50);
+        looks_like_its_twin("strokes", include_str!(concat!("../../test_fixtures/", "paint/strokes.json")), 99);
     }
 
     /// `paint/text.json`, read from the surface: a text looks as the Character panel
@@ -2303,28 +2301,15 @@ mod tests {
             assert_eq!(rc, JAS_PAINT_BAD_SVG, "input {bad:?} must refuse");
         }
 
-        // ⛔ AND HERE IS THE LIMIT, PINNED RATHER THAN HIDDEN. A TRUNCATED file
-        // -- `"<svg><rect"`, an unclosed tag -- is ACCEPTED: `parse_xml` is
-        // lenient and parses as far as it got. Measured 2026-09-01; my first
-        // draft of this arm asserted a refusal and was simply wrong.
-        //
-        // So `jas_load_svg` refuses NON-XML and NON-UTF-8, and does NOT detect
-        // truncation. That is a property of the shared parser rather than of
-        // this boundary, and "fixing" it here would mean a heuristic at an ABI
-        // -- which is how a good file gets refused.
-        //
-        // It is stated so the hole is KNOWN rather than found by a user with a
-        // half-copied file, and ASSERTED so that if the parser ever tightens,
-        // this line reds and the doc comment gets corrected instead of quietly
-        // going stale.
-        let truncated = "<svg><rect";
-        assert_eq!(
-            unsafe { jas_load_svg(e.cast(), truncated.as_ptr(), truncated.len()) },
-            JAS_PAINT_OK,
-            "if this now REFUSES, the XML parser gained truncation detection -- \
-             good news, but jas_load_svg's doc comment says it does not, and \
-             that comment must be corrected"
-        );
+        // A TRUNCATED file is refused too: opened in part, a later save would
+        // write the part over the whole. The control is the same file, closed.
+        for (svg, rc) in [
+            ("<svg><rect", JAS_PAINT_BAD_SVG),
+            ("<svg><rect/>", JAS_PAINT_BAD_SVG),
+            ("<svg><rect/></svg>", JAS_PAINT_OK),
+        ] {
+            assert_eq!(unsafe { jas_load_svg(e.cast(), svg.as_ptr(), svg.len()) }, rc, "{svg}");
+        }
         // ⛔ AND NON-UTF-8 IS REFUSED BY NAME, not lossily converted. A mangled
         // `<text>` is a WRONG drawing, not a missing one.
         let invalid_utf8: [u8; 4] = [0xff, 0xfe, 0x00, 0x41];
@@ -2566,7 +2551,15 @@ mod tests {
         // ⛔ 152 → 153 (2026-12-23, row 802): `swap_arrowheads_kinds` (every kind of element that wears a stroke, with two
         // unlike arrowheads, one and none). PREDICTED to present; the Windows lane measures it. Both pins bumped in the
         // same edit.
-        assert_eq!(total, 153, "the fixture corpus changed size");
+        // ⛔ 153 → 154 (2026-12-24, row 795): `brush_without_a_stroke` (paths, a line and a polyline without a stroke, one
+        // with a brush). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        // ⛔ 154 → 155 (2026-12-24, row 832): `path_eraser_shapes` (paths alone: two pieces, closed ones, a curve, a move with
+        // nothing drawn after it). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        // ⛔ 155 → 156 (2026-12-24, row 837): `pieces_to_redraw` (paths alone: lines and one curve, two pieces, lines drawn
+        // right after a close). PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        // ⛔ 156 → 157 (2026-12-24, row 844): `layer_in_a_layer` (four rects in a layer and a group, both in a layer).
+        // PREDICTED to present; the Windows lane measures it. Both pins bumped in the same edit.
+        assert_eq!(total, 157, "the fixture corpus changed size");
         // ⛔ 105 → 106 (jas, 2026-12-05, row 438): `paragraph_every_field.svg`,
         // paragraph_justified.svg's one text with all nineteen Justification and
         // Hyphenation attributes on its paragraph wrapper, for the two
@@ -2778,6 +2771,6 @@ mod tests {
             Vec::<(String, &'static str)>::new(),
             "a document left the presentable set. The Windows app drew EVERY one              of the 70 SVG fixtures as of row DR capability 2; an entry here              names the document and the capability it regressed on."
         );
-        assert_eq!(total - refusing.len(), 153, "the whole corpus presents");
+        assert_eq!(total - refusing.len(), 157, "the whole corpus presents");
     }
 }

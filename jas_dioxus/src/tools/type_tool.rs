@@ -1180,7 +1180,7 @@ mod tests {
         let corpus: serde_json::Value = serde_json::from_str(
             include_str!(concat!("../../../test_fixtures/", "text_session/opening.json"))).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        assert!(cases.len() >= 42, "the corpus shrank");
+        assert!(cases.len() >= 45, "the corpus shrank");
         fn letters(e: &Element, out: &mut Vec<String>) {
             match e {
                 Element::Text(t) => out.push(t.content()),

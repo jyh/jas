@@ -1985,8 +1985,28 @@ second, sharper consequence — **under the old shape, DESELECT could SELECT**:
 Select All then shift-marquee over a group XORed the group entry OUT and its two
 members IN.
 
-**The invariant is ruled but NOT YET ASSERTABLE, and that is a separate stone.**
-Other producers still violate it — see §22.4.
+**Held at the write since 2026-12-24.** Every selection is written in one place
+(`set_document_unbracketed` with the selection's intent), and there `outermost`
+takes out each entry whose ancestor is in the selection too; what stays keeps its
+order. So it does not matter who built the selection: a marquee or a lasso with
+Shift, a select by ids, the magic wand, the Layers panel. Pinned by
+`test_fixtures/operations/outermost_selection.json`.
+
+**A layer in a layer answers as a group does.** A file from another program may
+hold one. A band asks its members and answers with it alone; its members are
+reached by the anchor tools, the partial selection and the Path Eraser as a
+group's are; a boolean of two of them puts the product where they were; Ungroup
+All ungroups what is in it and leaves the layer. A text in it is opened and typed
+in, and a group in it is isolated by a double-click. Pinned by
+`test_fixtures/operations/layer_in_a_layer.json`,
+`test_fixtures/gestures/in_an_inner_layer.json` and
+`test_fixtures/text_session/opening.json`.
+
+**One question, one walk.** Whether a path names an element is asked of the
+document's own lookup, which goes through groups, layers in layers and a
+Transformed wrapper. The Mac had two more walks for it until 2026-12-24; one
+entered a group alone, the other no wrapper
+(`gestures/eyedropper_click_copies_to_a_wrapped_shape.json`).
 
 ---
 
@@ -2679,6 +2699,12 @@ the review measured a tree that already carried the S0 merge, which adds a fifth
 such file. **Neither number is load-bearing** — the actionable figure is §22.4's.
 
 ### 22.4 The invariant is RULED but NOT YET ASSERTABLE
+
+> **CLOSED 2026-12-24.** The rule is held where every selection is written
+> (§16.4), so the producers below are no longer producers, and no selection in
+> the fixture tree holds an ancestor and its descendant: 0 pairs in 613. The rest
+> of this section is what was true on 2026-07-29.
+
 After the ruling, a census of the whole fixture tree still finds **4
 ancestor/descendant pairs in 2 files**. The marquee is no longer among the
 producers. The ones that remain are:

@@ -1872,6 +1872,28 @@ private func spelledMultiplier(_ v: Double) -> String {
     }
 }
 
+/// `svg_save/characters.json`: the one function that puts a string in the file,
+/// and a text saved and opened again.
+@Test func charactersAFileCanNotHold() throws {
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures").appendingPathComponent("svg_save/characters.json")
+    let data = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let cases = try #require(data["cases"] as? [[String: Any]])
+    #expect(cases.count == 9)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let said = try #require(c["in"] as? String)
+        let want = try #require(c["out"] as? String)
+        #expect(escapeXml(said).utf8.elementsEqual(want.utf8), "\(name)")
+        let text = Element.text(Text(x: 9, y: 20, tspans: [Tspan(id: 0, content: said)]))
+        let saved = documentToSvg(Document(layers: [Layer(children: [text])]))
+        #expect(saved.range(of: ">\(want)<", options: .literal) != nil, "\(name):\n\(saved)")
+        #expect(trySvgToDocument(saved) != nil, "\(name): the saved drawing does not open")
+    }
+}
+
 @Test func defaultAttrsIdempotenceCorpus() throws {
     let url = URL(fileURLWithPath: #file)
         .deletingLastPathComponent()
@@ -1896,6 +1918,21 @@ private func spelledMultiplier(_ v: Double) -> String {
             #expect(saved1.contains(req), "\(name): missing \(req) in save1:\n\(saved1)")
         }
         #expect(saved1 == saved2, "\(name): save2 != save1")
+    }
+}
+
+/// Twin of Rust's `an_empty_word_for_the_line_of_a_text_is_no_line`: the panel's
+/// word for no line is empty; no SVG holds it, so no case of the corpus above can.
+@Test func anEmptyWordForTheLineOfATextIsNoLine() {
+    let tspans = [Tspan(id: 0, content: "AB"), Tspan(id: 1, content: "CD", textDecoration: ["underline"])]
+    let texts: [Element] = [
+        .text(Text(x: 10, y: 50, tspans: tspans, textDecoration: "")),
+        .textPath(TextPath(d: [.moveTo(10, 50), .lineTo(200, 50)], tspans: tspans, textDecoration: "")),
+    ]
+    for text in texts {
+        let saved = documentToSvg(Document(layers: [Layer(children: [text])]))
+        #expect(saved.contains("<tspan>AB</tspan><tspan text-decoration=\"underline\">CD</tspan>"), "saved:\n\(saved)")
+        #expect(saved.components(separatedBy: "text-decoration").count == 2, "saved:\n\(saved)")
     }
 }
 
@@ -2409,7 +2446,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_gradients/stop_offsets_and_cut_color.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 7)
+    #expect(cases.count >= 18)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -2508,7 +2545,7 @@ private func everyFieldTspan() -> Tspan {
         }
         let nonNilParams = try #require(params, "\(name): expected dialog params")
         let ds = try #require(
-            openYamlDialog(dialogId: "open_unread_notice", rawParams: nonNilParams, liveState: [:]),
+            openYamlDialog(dialogId: "open_unread_notice", params: nonNilParams, liveState: [:]),
             "\(name): dialog failed to open"
         )
         let ctx: [String: Any] = [
@@ -2548,6 +2585,61 @@ private func everyFieldTspan() -> Tspan {
         #expect(doc.layers.count == 1, "\(name): expected 1 layer")
         #expect(doc.layers[0].children.isEmpty, "\(name): expected empty layer")
         #expect(doc.layers[0].name == (c["expected_layer_name"] as? String), "\(name): layer name mismatch")
+    }
+}
+
+/// Shared broken-XML corpus (`svg_open_notice/broken_xml.json`, row 825).
+@Test @MainActor func svgBrokenXmlCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count == 65)
+    let notice = try #require(fixture["refused_notice"] as? [String: Any])
+    let filename = try #require(notice["filename"] as? String)
+    let lines = try #require(notice["lines"] as? [String])
+    // What the person is told, in the words of open_refused_notice.yaml.
+    let ws = try #require(WorkspaceData.load())
+    let spec = try #require(ws.dialog("open_refused_notice"))
+    #expect(spec["summary"] as? String == notice["summary"] as? String)
+    let children = try #require((spec["content"] as? [String: Any])?["children"] as? [[String: Any]])
+    let templates = children.filter { $0["type"] as? String == "text" }.compactMap { $0["content"] as? String }
+    func said(_ params: [String: Any]) -> [String] {
+        guard let ds = openYamlDialog(dialogId: "open_refused_notice", params: params, liveState: [:]) else { return [] }
+        return templates.map { evaluateText($0, context: ["state": [:] as [String: Any], "dialog": ds.state, "param": ds.params]) }
+    }
+    // A file's name is a value, never an expression: "not finished.svg" is not `true`.
+    let names = try #require(notice["names"] as? [String])
+    #expect(names.count == 8)
+    for name in names {
+        guard case .refused(let params) = openSvgOrRefuse("<svg", filename: name) else { Issue.record("\(name): opened"); continue }
+        #expect(said(params) == lines.map { $0.replacingOccurrences(of: filename, with: name) }, "the name \(name)")
+    }
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let wellFormed = try #require(c["well_formed"] as? Bool)
+        let got = trySvgToDocument(svg)
+        if !wellFormed {
+            #expect(got == nil, "\(name): expected nil from trySvgToDocument")
+            if case .refused(let params) = openSvgOrRefuse(svg, filename: filename) {
+                #expect(said(params) == lines, "\(name)")
+            } else {
+                Issue.record("\(name): opened")
+            }
+            let fallback = svgToDocument(svg)
+            #expect(fallback.layers.count == 1, "\(name): expected 1 layer")
+            #expect(fallback.layers[0].children.isEmpty, "\(name): expected empty layer")
+            #expect(fallback.layers[0].name == "Layer", "\(name): expected Layer fallback")
+        } else {
+            let doc = try #require(got, "\(name): expected Document from trySvgToDocument")
+            let count = doc.layers.reduce(0) { $0 + $1.children.count }
+            let want = try #require(c["expected_elements"] as? Int)
+            #expect(count == want, "\(name): expected \(want) elements, got \(count)")
+            if case .refused = openSvgOrRefuse(svg, filename: filename) { Issue.record("\(name): refused") }
+        }
     }
 }
 
@@ -3231,13 +3323,42 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 363)
+    #expect(cases.count >= 453)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 798: `path="" href="#p"` stays empty (SVG 2), and `href="" xlink:href="#r"` does not report pattern unread.
+@Test func textPathEmptyPathStaysEmptyAndEmptyHrefUnread() {
+    let emptyPathSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="p" d="M10 60 H110"/></defs><text font-size="14"><textPath path="" href="#p">HI</textPath></text></svg>"##
+    let doc = svgToDocument(emptyPathSvg)
+    guard case .textPath(let tp) = doc.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(tp.d.isEmpty)
+
+    let unreadSvg = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"><defs><pattern id="pat" width="10" height="10"><rect width="10" height="10"/></pattern><rect id="r" width="20" height="20" fill="url(#pat)"/></defs><use href="" xlink:href="#r"/></svg>"##
+    #expect(svgUnreadParts(unreadSvg).isEmpty)
+}
+
+/// Row 818: negative startOffset round-trips and spoofed `_jas_tp_offset_px` is ignored.
+@Test func textPathNegativeStartOffsetAndSpoofGuard() throws {
+    let negSvg = #"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="-10" font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>"#
+    let doc = svgToDocument(negSvg)
+    guard case .textPath(let tp) = doc.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(tp.startOffset - (-0.1)) < 1e-9)
+    let saved = documentToSvg(doc)
+    #expect(saved.contains(#"startOffset="-10%""#))
+    let doc2 = svgToDocument(saved)
+    guard case .textPath(let tp2) = doc2.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(tp2.startOffset - (-0.1)) < 1e-9)
+
+    let spoofSvg = #"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40" _jas_tp_offset_px="50">HIL</textPath></text></svg>"#
+    let spoofDoc = svgToDocument(spoofSvg)
+    guard case .textPath(let stp) = spoofDoc.layers[0].children[0] else { Issue.record("expected TextPath"); return }
+    #expect(abs(stp.startOffset) < 1e-9)
 }
 
 /// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.
@@ -3348,14 +3469,14 @@ private func visName(_ v: Visibility) -> String {
 
 /// Row 796: `svg_symbols/live_uses.json`, a `<use>` that stays live only where its
 /// source looks there as in its own place.
-@Test func svgLiveUsesCorpus() throws {
+@Test @MainActor func svgLiveUsesCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_symbols/live_uses.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 104)
+    #expect(cases.count >= 109)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3394,7 +3515,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_transform.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 131)
+    #expect(cases.count >= 136)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3428,7 +3549,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 243)
+    #expect(cases.count >= 276)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
@@ -3459,6 +3580,14 @@ private func visName(_ v: Visibility) -> String {
         + "]]></style>" + String(repeating: "<g>", count: 3) + "<rect width=\"1\" height=\"1\"/>" + String(repeating: "</g>", count: 3)
         + "</svg>"
     #expect(documentToTestJson(svgToDocument(ampList)).contains("\"r\":1.0"))
+
+    // The selector around a rule stands in it once for each `&`: 3^18 readings, if each is read again.
+    for nest in ["&,&,&{", "&&&{"] {
+        let shared = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[rect{"
+            + String(repeating: nest, count: 18) + "fill:#ff0000" + String(repeating: "}", count: 19)
+            + "]]></style><rect width=\"1\" height=\"1\"/></svg>"
+        #expect(documentToTestJson(svgToDocument(shared)).contains("\"r\":1.0"), "\(nest)")
+    }
 
     let layersCss = (0..<2000).map { "@layer a\($0){rect{fill:#ff0000}}" }.joined()
     let manyLayers = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(layersCss)</style>"

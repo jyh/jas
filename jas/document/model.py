@@ -5,9 +5,9 @@ whenever the document is replaced.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
-from document.document import Document
+from document.document import Document, Selection
 from document.op_log import ACTOR_ARTIST, PrimitiveOp, Transaction
 from geometry.element import Fill, RgbColor, Stroke
 # OP_LOG.md Increment 2: the canonical "net document change is byte-identical"
@@ -280,8 +280,11 @@ class Model:
         distinct name is what lets the live ``_in_txn`` guard in ``set_document``
         tell "deliberately not undoable" from "forgot to open a transaction":
         this path never asserts. Mirrors the Rust
-        ``set_document_unbracketed``."""
-        self._write_document(document)
+        ``set_document_unbracketed``.
+
+        Every selection is written here, so here it is made
+        ``Selection.outermost`` (LAYER_STRUCTURE.md, 16.4), whoever built it."""
+        self._write_document(replace(document, selection=Selection.of(document.selection).outermost()))
 
     def snapshot(self) -> None:
         """Save the current document state for undo."""

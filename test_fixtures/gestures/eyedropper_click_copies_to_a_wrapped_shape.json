@@ -1,0 +1,19 @@
+[
+ {
+  "_doc": [
+   "The twin of eyedropper_click_copies_to_selection, with the selected blue rect inside a Transformed wrapper (what Scale",
+   "leaves where strokes keep their width): its path [0,1,0] goes through the wrapper. A click on the red rect [0,0] writes",
+   "its look to the selection, so the wrapped rect turns red. Red before 2026-12-24 on the Mac, which wrote nothing there."
+  ],
+  "name": "eyedropper_click_copies_to_a_wrapped_shape",
+  "setup_test_json": "rect_beside_a_wrapped_rect.json",
+  "tool": "eyedropper",
+  "selection": [[0, 1, 0]],
+  "events": [
+   {"kind": "press", "x": 36, "y": 36},
+   {"kind": "release", "x": 36, "y": 36}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "eyedropper_click_copies_to_a_wrapped_shape_expected.json"
+ }
+]

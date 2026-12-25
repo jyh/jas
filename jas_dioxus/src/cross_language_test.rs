@@ -1974,6 +1974,8 @@ pub(crate) mod tests {
         // and dropped the fill. See PAINTBRUSH_TOOL.md.
         "paintbrush_paint_fill.json",
         "paintbrush_edit_in_scaled_group.json",
+        // An edit of one piece of a path of several, and from a path's first point (row 837).
+        "paintbrush_edit_pieces.json",
         "recorded_rect.json",
         "recorded_rect_panzoom.json",
         "recorded_blob_dot.json",
@@ -2033,6 +2035,7 @@ pub(crate) mod tests {
         // YAML coverage census, NOT_YET_BUILT tools (2026-10-10): the first
         // gesture case for five tools that need no prior selection.
         "pencil_drag.json",
+        "paint_in_hand.json",
         "lasso_around_rect.json",
         "magic_wand_click.json",
         "partial_selection_marquee_corner.json",
@@ -2059,6 +2062,7 @@ pub(crate) mod tests {
         "scale_drag_double.json",
         "shear_drag_along_diagonal.json",
         "eyedropper_click_copies_to_selection.json",
+        "eyedropper_click_copies_to_a_wrapped_shape.json",
         "pen_closed_triangle.json",
         "add_anchor_point_on_line.json",
         "add_anchor_point_in_scaled_group.json",
@@ -2069,10 +2073,15 @@ pub(crate) mod tests {
         "anchor_point_press_smooth_collapses.json",
         "smooth_zigzag.json",
         "smooth_zigzag_in_scaled_group.json",
+        // A path of several pieces, each refitted by itself (row 837).
+        "smooth_pieces.json",
         "path_eraser_cuts_line.json",
         "path_eraser_cuts_transformed_line.json",
         "path_eraser_cuts_line_in_scaled_group.json",
         "path_eraser_cuts_radial_path.json",
+        // Closed paths, paths of several pieces, and one move over two sides (row 832).
+        "path_eraser_pieces.json",
+        "in_an_inner_layer.json",
         "hand_drag_pans.json",
         "zoom_click_zooms_in.json",
     ];
@@ -2874,8 +2883,19 @@ pub(crate) mod tests {
         serde_json::json!({
             "name": item, "setup_svg": script["setup_svg"], "tool": script["tool"],
             "app_state": script.get("app_state").cloned().unwrap_or(serde_json::json!({})),
-            "events": events,
+            // A script is driven in a fresh app, whose document holds the paint
+            // its panels show (COLOR.md); a gesture case states its own.
+            "paint": fresh_paint(), "events": events,
         })
+    }
+
+    #[cfg(feature = "web")]
+    /// The fill and the stroke in hand in an app just started.
+    fn fresh_paint() -> serde_json::Value {
+        use crate::geometry::test_json::{fill_json, stroke_json};
+        let st = crate::workspace::app_state::AppState::new();
+        let read = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+        serde_json::json!({"fill": read(fill_json(&st.app_default_fill)), "stroke": read(stroke_json(&st.app_default_stroke))})
     }
 
     #[cfg(feature = "web")]
@@ -6757,6 +6777,21 @@ pub(crate) mod tests {
     #[test]
     fn operation_lock_toggle_no_materialization() {
         run_operation_fixture("operations/lock_toggle_no_materialization.json");
+    }
+
+    /// §16.4: a selection never holds an element and its own descendant, whoever
+    /// wrote it, and a duplicate of it is one copy; and a layer in a layer
+    /// answers as a group does.
+    #[test]
+    fn operation_outermost_selection() {
+        run_operation_fixture("operations/outermost_selection.json");
+        run_operation_fixture("operations/layer_in_a_layer.json");
+    }
+
+    /// Row 810: marquee selection over TransformedElem elements.
+    #[test]
+    fn operation_marquee_transformed() {
+        run_operation_fixture("operations/marquee_transformed.json");
     }
 
     /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through

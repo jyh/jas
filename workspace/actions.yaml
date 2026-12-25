@@ -17,8 +17,11 @@ actions:
       drawing surface. The host adds the document to the open documents
       (workspace.open_documents), so the canvas tab bar shows its tab,
       labeled "Untitled-N"; no effect here adds the tab. The new tab becomes
-      active immediately. The tab's close button dispatches close_tab (which
-      checks for unsaved changes).
+      active immediately. The fill and the stroke in hand go with it: its next
+      shape is drawn with the colours, the weight and the other stroke options
+      that the panels showed before, whatever document they were set in. The
+      tab's close button dispatches close_tab (which checks for unsaved
+      changes).
     category: file
     effects:
       - set: { active_tab: "state.tab_count" }
@@ -93,7 +96,8 @@ actions:
       reload: the HOST holds the version to return to (the bytes the tab
       was last opened from or saved as) and opens it; the interpreter reads
       no file. When the document is not modified, or the host holds no
-      saved version, it changes nothing. A host may ask the artist to
+      saved version, or that version is not well-formed XML and so does not
+      open (the file was damaged since), it changes nothing. A host may ask the artist to
       confirm before it dispatches the action (the Mac and the browser do);
       the action itself never asks.
     category: file
@@ -575,7 +579,8 @@ actions:
     description: >
       Recursively ungroup every unlocked Group in the document until no
       groups remain (except locked ones). Operates on the entire document,
-      not just the selection. "Locked" is INHERITED lock: a group survives
+      not just the selection. A layer inside a layer stays, and the groups
+      in it are ungrouped. "Locked" is INHERITED lock: a group survives
       when its own flag is set OR when any layer or group it sits inside is
       locked, at any depth — a locked layer's contents are left exactly as
       they are, structure included.
@@ -2543,10 +2548,12 @@ actions:
   layers_element_select:
     description: >
       Element-select via clicking the SELECT_SQUARE in the layers panel.
-      Click selects the element and deselects all others. Shift-click
-      extends the selection in visual row order; selecting a collapsed
-      group includes all its descendants. Command-click toggles the
-      element. Elements can be selected across layers. The SELECT_SQUARE
+      Click selects the row's own element and deselects all others. What
+      a group or a layer holds is selected with it and has no entry of its
+      own, so an element selected before gives way when its group is
+      selected. Shift-click extends the selection in visual row order.
+      Command-click toggles the element. Elements can be selected across
+      layers. The SELECT_SQUARE
       is filled with the color of the element's nearest ancestor layer
       when selected, otherwise empty.
     category: layers

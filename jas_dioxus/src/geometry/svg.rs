@@ -169,26 +169,6 @@ fn root_user_unit_pt(root: &XmlNode) -> f64 {
     if px_per_unit.is_finite() && px_per_unit > 0.0 { px_per_unit * PX_TO_PT } else { PX_TO_PT }
 }
 
-/// Viewport size `(vw, vh)` in pt for resolving `%` lengths in
-/// `gradientUnits="userSpaceOnUse"` (SVG 1.1 §7.10, §13.2.2): `viewBox`
-/// width/height when valid, else root `width`/`height` (falling back to the
-/// SVG default viewport `300x150` px). Uses [`pt`] so it inherits the root's
-/// user-unit scale.
-fn root_viewport_pt(root: &XmlNode) -> (f64, f64) {
-    if let Some(vb) = root.attrs.get("viewBox").and_then(|v| parse_view_box(v)) {
-        return (pt(vb[2]), pt(vb[3]));
-    }
-    let w = root.attrs.get("width")
-        .and_then(|s| absolute_length_px(s))
-        .filter(|&v| v > 0.0)
-        .unwrap_or(300.0);
-    let h = root.attrs.get("height")
-        .and_then(|s| absolute_length_px(s))
-        .filter(|&v| v > 0.0)
-        .unwrap_or(150.0);
-    (w * PX_TO_PT, h * PX_TO_PT)
-}
-
 /// The workspace-private stroke PROFILE attributes: the brush slug, its
 /// per-instance overrides, and the variable-width points.
 ///
@@ -720,10 +700,20 @@ fn link_to(target: &str) -> String {
 }
 
 fn escape_xml(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            // A character no file can hold is left out: with it the saved
+            // drawing would not open again.
+            c if is_xml_char(c as u32) => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// A standard `<linearGradient>` / `<radialGradient>` read from the file
@@ -742,29 +732,22 @@ thread_local! {
     /// as [`USER_UNIT_PT`] is, so one import cannot leak into the next.
     static STD_GRADIENTS: std::cell::RefCell<HashMap<String, StdGradientDef>> =
         std::cell::RefCell::new(HashMap::new());
-    /// Root SVG viewport `(vw, vh)` in pt for `%` lengths in `userSpaceOnUse`
-    /// gradients; bound alongside [`STD_GRADIENTS`] by [`StdGradientScope`].
-    static SVG_VIEWPORT_PT: std::cell::Cell<(f64, f64)> =
-        const { std::cell::Cell::new((300.0 * PX_TO_PT, 150.0 * PX_TO_PT)) };
 }
 
-struct StdGradientScope(HashMap<String, StdGradientDef>, (f64, f64));
+struct StdGradientScope(HashMap<String, StdGradientDef>);
 
 impl StdGradientScope {
     fn enter(root: &XmlNode) -> Self {
         let mut found = HashMap::new();
         collect_std_gradients(root, None, &mut found);
         resolve_std_gradient_hrefs(&mut found);
-        let prev_defs = STD_GRADIENTS.with(|c| c.replace(found));
-        let prev_vp = SVG_VIEWPORT_PT.with(|c| c.replace(root_viewport_pt(root)));
-        StdGradientScope(prev_defs, prev_vp)
+        StdGradientScope(STD_GRADIENTS.with(|c| c.replace(found)))
     }
 }
 
 impl Drop for StdGradientScope {
     fn drop(&mut self) {
         STD_GRADIENTS.with(|c| *c.borrow_mut() = std::mem::take(&mut self.0));
-        SVG_VIEWPORT_PT.with(|c| c.set(self.1));
     }
 }
 
@@ -823,7 +806,7 @@ fn color_rgb_alpha(c: Color) -> (Color, f64) {
     (Color::rgb(r, g, b), a.clamp(0.0, 1.0))
 }
 
-fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option<(Color, f64)> {
+fn node_current_color(node: &XmlNode, inherited: Option<color4::CssColor>) -> Option<color4::CssColor> {
     let Some(raw) = node.attrs.get("color").map(|s| trim_svg_ws(s)) else {
         return inherited;
     };
@@ -838,9 +821,15 @@ fn node_current_color(node: &XmlNode, inherited: Option<(Color, f64)>) -> Option
         return inherited;
     }
     if raw.eq_ignore_ascii_case("transparent") {
-        return Some((Color::BLACK, 0.0));
+        return Some(color4::parse_css_color4_raw("transparent", None).unwrap());
     }
-    parse_color(raw).map(color_rgb_alpha).or(inherited)
+    color4::parse_css_color4_raw(raw, Some(inherited.unwrap_or(color4::BLACK_CSS))).or(inherited)
+}
+
+#[derive(Clone)]
+enum StopColorVal {
+    Fixed(Color, f64),
+    Expr(String),
 }
 
 fn node_stop_opacity(node: &XmlNode, parent_so: f64) -> f64 {
@@ -860,43 +849,44 @@ fn node_stop_opacity(node: &XmlNode, parent_so: f64) -> f64 {
     parse_css_alpha(t).map(|v| v.clamp(0.0, 1.0)).unwrap_or(1.0)
 }
 
-/// The computed `stop-color`; `None` is the word `currentColor`, which goes down to what
-/// inherits it as the word: the stop's own `color` answers it.
-fn node_stop_color(node: &XmlNode, parent_sc: Option<(Color, f64)>) -> Option<(Color, f64)> {
+/// The computed `stop-color`; `Expr` holds a color expression using `currentColor`, which goes down
+/// to what inherits it unresolved so the stop's own `color` answers it.
+fn node_stop_color(node: &XmlNode, parent_sc: &StopColorVal) -> StopColorVal {
     let Some(raw) = node.attrs.get("stop-color") else {
-        return Some((Color::BLACK, 1.0));
+        return StopColorVal::Fixed(Color::BLACK, 1.0);
     };
     let s = trim_svg_ws(raw);
     if s.eq_ignore_ascii_case("inherit") {
-        return parent_sc;
+        return parent_sc.clone();
     }
     if s.eq_ignore_ascii_case("initial")
         || s.eq_ignore_ascii_case("unset")
         || s.eq_ignore_ascii_case("revert")
     {
-        return Some((Color::BLACK, 1.0));
+        return StopColorVal::Fixed(Color::BLACK, 1.0);
     }
     if s.eq_ignore_ascii_case("transparent") {
-        return Some((Color::BLACK, 0.0));
+        return StopColorVal::Fixed(Color::BLACK, 0.0);
     }
-    if s.eq_ignore_ascii_case("currentcolor") {
-        return None;
+    if color4::color_uses_current_color(s) && is_valid_color_value(s) {
+        return StopColorVal::Expr(s.to_string());
     }
-    Some(parse_color(s).map(color_rgb_alpha).unwrap_or((Color::BLACK, 1.0)))
+    let (c, a) = parse_color(s).map(color_rgb_alpha).unwrap_or((Color::BLACK, 1.0));
+    StopColorVal::Fixed(c, a)
 }
 
 fn collect_std_gradients(
     root: &XmlNode,
-    init_color: Option<(Color, f64)>,
+    init_color: Option<color4::CssColor>,
     out: &mut HashMap<String, StdGradientDef>,
 ) {
     let black_stop = (Color::BLACK, 1.0);
-    let mut stack: Vec<(&XmlNode, Option<(Color, f64)>, f64, Option<(Color, f64)>)> =
-        vec![(root, init_color, 1.0, Some(black_stop))];
+    let mut stack: Vec<(&XmlNode, Option<color4::CssColor>, f64, StopColorVal)> =
+        vec![(root, init_color, 1.0, StopColorVal::Fixed(Color::BLACK, 1.0))];
     while let Some((node, inherited_color, parent_so, parent_sc)) = stack.pop() {
         let here_color = node_current_color(node, inherited_color);
         let here_so = node_stop_opacity(node, parent_so);
-        let here_sc = node_stop_color(node, parent_sc);
+        let here_sc = node_stop_color(node, &parent_sc);
         let tag = strip_ns(&node.tag);
         if tag == "linearGradient" || tag == "radialGradient" {
             if let Some(id) = node.attrs.get("id") {
@@ -908,7 +898,16 @@ fn collect_std_gradients(
                         let offset = parse_svg_number_or_pct(raw).unwrap_or(0.0).clamp(0.0, 1.0).max(prev_off);
                         prev_off = offset;
                         let stop_cur = node_current_color(c, here_color);
-                        let (color, color_alpha) = node_stop_color(c, here_sc).or(stop_cur).unwrap_or(black_stop);
+                        let (color, color_alpha) = match node_stop_color(c, &here_sc) {
+                            StopColorVal::Fixed(col, a) => (col, a),
+                            StopColorVal::Expr(expr) => color4::parse_css_color4_with_current(
+                                &expr,
+                                true,
+                                Some(stop_cur.unwrap_or(color4::BLACK_CSS)),
+                            )
+                            .map(color_rgb_alpha)
+                            .unwrap_or(black_stop),
+                        };
                         let opacity = node_stop_opacity(c, here_so) * color_alpha;
                         GradientStop { color, opacity: opacity * 100.0, location: offset * 100.0,
                                        midpoint_to_next: 50.0 }
@@ -923,7 +922,7 @@ fn collect_std_gradients(
             }
         }
         for c in node.children.iter().rev() {
-            stack.push((c, here_color, here_so, here_sc));
+            stack.push((c, here_color, here_so, here_sc.clone()));
         }
     }
 }
@@ -1193,27 +1192,16 @@ fn resolve_std_gradient(
         let s = def.stops[0];
         return StdGradientPaint::Solid(s.color, s.opacity / 100.0);
     }
-    let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
     // The exact word, as in a browser: anything else is a pad.
     let spread = match def.attrs.get("spreadMethod").map(|v| &**v) {
         Some("reflect") => SpreadMethod::Reflect,
         Some("repeat") => SpreadMethod::Repeat,
         _ => SpreadMethod::Pad,
     };
-    let num_obb = |k: &str, d: f64| -> f64 {
-        def.attrs.get(k).and_then(|v| parse_svg_number_or_pct(v)).unwrap_or(d)
-    };
-    let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
-        match def.attrs.get(k).map(|v| trim_svg_ws(v)) {
-            Some(v) => match v.strip_suffix('%') {
-                Some(p) => parse_svg_number_strict(p)
-                    .map(|x| (x / 100.0) * ref_pt)
-                    .unwrap_or(default_frac * ref_pt),
-                None => absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt),
-            },
-            None => default_frac * ref_pt,
-        }
-    };
+    // `foreign::settle_place` made each one a number.
+    let said = |k: &str| def.attrs.get(k).and_then(|v| parse_svg_number_strict(v))
+        .map(|v| if def.user_space { pt(v) } else { v });
+    let at = |k: &str| said(k).unwrap_or(0.0);
     let degenerate_solid = || -> StdGradientPaint {
         if spread == SpreadMethod::Pad {
             let last = *def.stops.last().unwrap();
@@ -1224,21 +1212,7 @@ fn resolve_std_gradient(
         }
     };
     if !def.radial {
-        let (gx0, gy0, gx1, gy1) = if def.user_space {
-            (
-                len_usu("x1", 0.0, vp_w),
-                len_usu("y1", 0.0, vp_h),
-                len_usu("x2", 1.0, vp_w),
-                len_usu("y2", 0.0, vp_h),
-            )
-        } else {
-            (
-                num_obb("x1", 0.0),
-                num_obb("y1", 0.0),
-                num_obb("x2", 1.0),
-                num_obb("y2", 0.0),
-            )
-        };
+        let (gx0, gy0, gx1, gy1) = (at("x1"), at("y1"), at("x2"), at("y2"));
         let vx = gx1 - gx0;
         let vy = gy1 - gy0;
         if vx * vx + vy * vy <= 0.0 {
@@ -1312,17 +1286,10 @@ fn resolve_std_gradient(
         // Snapped to 1e-9 percent, far below anything a painter resolves.
         return StdGradientPaint::Gradient(Gradient { gtype: GradientType::Linear, angle, stops, spread_method, ..Gradient::default() });
     }
-    let said = |k: &str| def.attrs.contains_key(k);
     // The file's circle; `m` below lays it on the page: a gradient's own
     // transform, and the shape's box where the circle is said in parts of it.
-    let (cx, cy, r, fx, fy) = if def.user_space {
-        let c = (len_usu("cx", 0.5, vp_w), len_usu("cy", 0.5, vp_h));
-        let r = len_usu("r", 0.5, vp_w.hypot(vp_h) / std::f64::consts::SQRT_2);
-        (c.0, c.1, r, if said("fx") { len_usu("fx", 0.5, vp_w) } else { c.0 }, if said("fy") { len_usu("fy", 0.5, vp_h) } else { c.1 })
-    } else {
-        let c = (num_obb("cx", 0.5), num_obb("cy", 0.5));
-        (c.0, c.1, num_obb("r", 0.5), num_obb("fx", c.0), num_obb("fy", c.1))
-    };
+    let (cx, cy, r) = (at("cx"), at("cy"), at("r"));
+    let (fx, fy) = (said("fx").unwrap_or(cx), said("fy").unwrap_or(cy));
     if r <= 0.0 {
         return degenerate_solid();
     }
@@ -1861,6 +1828,14 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
     } else if !is_text && let Some((paint, _)) = standard("fill", &elem, false) {
         match paint {
             StdGradientPaint::Gradient(g) => {
+                // The fade of a fill lives on the Fill, which a gradient without a
+                // fallback colour does not have: it gets the solid under a gradient,
+                // the colour of the first stop (GRADIENT.md, Demotion to solid).
+                let opacity = get_f(node, "fill-opacity", 1.0);
+                if elem.fill().is_none() && opacity < 1.0 {
+                    let fill = g.stops.first().map(|s| Fill { color: s.color, opacity });
+                    elem = crate::geometry::element::with_fill(&elem, fill);
+                }
                 elem = crate::geometry::element::with_fill_gradient(&elem, Some(Box::new(g)));
             }
             StdGradientPaint::Solid(color, stop_alpha) | StdGradientPaint::FirstStop(color, stop_alpha) => {
@@ -2085,7 +2060,8 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let fst_attr = if e.font_style != "normal" {
                 format!(" font-style=\"{}\"", e.font_style)
             } else { String::new() };
-            let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty() {
+            let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
+                && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
                 format!(" text-decoration=\"{}\"", e.text_decoration)
             } else { String::new() };
             let tt_attr = if !e.text_transform.is_empty() {
@@ -2138,7 +2114,7 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let body = if is_flat {
                 words(&e.tspans[0])
             } else {
-                e.tspans.iter().map(|t| { let w = words(t); tspan_svg_around(t, &w, parent_translucent, e.stroke.as_ref()) }).collect()
+                join_ranges(&e.text_decoration, &e.tspans, |t| { let w = words(t); tspan_svg_around(t, &w, parent_translucent, e.stroke.as_ref()) })
             };
             // Spaces a reader would fold are kept by saying so.
             let mut space_attr = String::new();
@@ -2159,8 +2135,9 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             )
         }
         Element::TextPath(e) => {
-            let offset_attr = if e.start_offset > 0.0 {
-                format!(" startOffset=\"{}%\"", fmt(e.start_offset * 100.0))
+            let offset_pct = fmt(e.start_offset * 100.0);
+            let offset_attr = if e.start_offset.abs() > 1e-12 && offset_pct != "0" && offset_pct != "-0" {
+                format!(" startOffset=\"{offset_pct}%\"")
             } else { String::new() };
             let fw_attr = if e.font_weight != "normal" {
                 format!(" font-weight=\"{}\"", e.font_weight)
@@ -2168,7 +2145,8 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let fst_attr = if e.font_style != "normal" {
                 format!(" font-style=\"{}\"", e.font_style)
             } else { String::new() };
-            let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty() {
+            let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
+                && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
                 format!(" text-decoration=\"{}\"", e.text_decoration)
             } else { String::new() };
             let tt_attr = if !e.text_transform.is_empty() {
@@ -2212,11 +2190,13 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let parent_translucent = has_fill_opacity(&e.fill);
             let is_flat = e.tspans.len() == 1 && e.tspans[0].has_no_overrides();
             let (space_attr, body) = if is_flat {
-                (String::new(), escape_xml(&e.content()))
+                let text = e.content();
+                let sp = if folds(&text) { " xml:space=\"preserve\"".to_string() } else { String::new() };
+                (sp, escape_xml(&text))
             } else {
                 (
                     " xml:space=\"preserve\"".to_string(),
-                    e.tspans.iter().map(|t| tspan_svg_in(t, parent_translucent, e.stroke.as_ref())).collect::<String>(),
+                    join_ranges(&e.text_decoration, &e.tspans, |t| tspan_svg_in(t, parent_translucent, e.stroke.as_ref())),
                 )
             };
             format!(
@@ -2776,33 +2756,146 @@ impl Drop for XmlNode {
     }
 }
 
+/// XML 1.0 §2.3 whitespace (`S ::= (#x20 | #x9 | #xD | #xA)+`).
+const XML_WS: &[char] = &[' ', '\t', '\n', '\r'];
+
+/// XML 1.0 §2.2 `Char` production.
+fn is_xml_char(c: u32) -> bool {
+    matches!(c, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
+}
+
+/// XML 1.0 §2.3 `NameStartChar` production.
+fn is_xml_name_start(c: char) -> bool {
+    c == ':'
+        || c == '_'
+        || c.is_ascii_alphabetic()
+        || matches!(
+            c as u32,
+            0xC0..=0xD6
+                | 0xD8..=0xF6
+                | 0xF8..=0x2FF
+                | 0x370..=0x37D
+                | 0x37F..=0x1FFF
+                | 0x200C..=0x200D
+                | 0x2070..=0x218F
+                | 0x2C00..=0x2FEF
+                | 0x3001..=0xD7FF
+                | 0xF900..=0xFDCF
+                | 0xFDF0..=0xFFFD
+                | 0x10000..=0xEFFFF
+        )
+}
+
+/// XML 1.0 §2.3 `NameChar` production.
+fn is_xml_name_char(c: char) -> bool {
+    is_xml_name_start(c)
+        || c == '-'
+        || c == '.'
+        || c.is_ascii_digit()
+        || matches!(c as u32, 0xB7 | 0x0300..=0x036F | 0x203F..=0x2040)
+}
+
+/// Whether `s` is a valid non-empty XML 1.0 `Name`.
+fn is_valid_xml_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(is_xml_name_start) && chars.all(is_xml_name_char)
+}
+
+/// Whether what follows the root element is valid XML `Misc*` (whitespace,
+/// comments, and processing instructions other than `xml`).
+fn is_valid_epilog(mut rest: &str) -> bool {
+    loop {
+        rest = rest.trim_start_matches(XML_WS);
+        if rest.is_empty() {
+            return true;
+        }
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let Some(end) = after.find("-->") else { return false };
+            let body = &after[..end];
+            if body.contains("--") || body.ends_with('-') {
+                return false;
+            }
+            rest = &after[end + 3..];
+        } else if let Some(after) = rest.strip_prefix("<?") {
+            let Some(end) = after.find("?>") else { return false };
+            let body = &after[..end];
+            let target_end = body.find(XML_WS).unwrap_or(body.len());
+            let target = &body[..target_end];
+            if !is_valid_xml_name(target) || target.eq_ignore_ascii_case("xml") {
+                return false;
+            }
+            rest = &after[end + 2..];
+        } else {
+            return false;
+        }
+    }
+}
+
 /// Parse a minimal subset of XML sufficient for SVG import.
-/// Not a full XML parser — handles elements, attributes, text, self-closing tags,
-/// and what may stand before the root: comments, processing instructions and a
-/// DOCTYPE, whose own entities are put in place of their names.
+/// Enforces XML 1.0 well-formedness (unique attributes, matching end tags,
+/// quoted values, valid entity/character references, no truncated tags or
+/// trailing junk), plus comments, processing instructions and a DOCTYPE
+/// whose own entities are put in place of their names.
 fn parse_xml(input: &str) -> Option<XmlNode> {
+    // A character no XML file can hold is left out: this app saved such files
+    // itself until 2026-12-24, and the drawing around it is whole.
+    let held: String;
+    let input = if input.chars().all(|c| is_xml_char(c as u32)) { input } else {
+        held = input.chars().filter(|&c| is_xml_char(c as u32)).collect();
+        &held
+    };
     // Every line end is one line feed (XML 1.0 §2.11).
     let one_line_end = input.contains('\r').then(|| input.replace("\r\n", "\n").replace('\r', "\n"));
     let mut entities: Vec<(String, String)> = Vec::new();
     let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
     if entities.is_empty() {
-        return Some(parse_xml_node(rest, false)?.0);
+        let (root, trailing) = parse_xml_node(rest, false)?;
+        return is_valid_epilog(trailing).then_some(root);
     }
     let body = expand_entities(rest, &entities)?;
-    Some(parse_xml_node(&body, false)?.0)
+    let (root, trailing) = parse_xml_node(&body, false)?;
+    is_valid_epilog(trailing).then_some(root)
 }
 
 /// What follows the comments, instructions and DOCTYPE before a root.
 fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
-    let mut rest = trim_svg_ws(input.trim_start_matches('\u{feff}'));
+    let mut rest = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let mut at_start = true;
+    let mut seen_doctype = false;
     loop {
-        rest = rest.trim_start_matches(SVG_WS);
+        let trimmed = rest.trim_start_matches(XML_WS);
+        if trimmed.len() != rest.len() {
+            at_start = false;
+            rest = trimmed;
+        }
         if let Some(after) = rest.strip_prefix("<!--") {
-            rest = &after[after.find("-->")? + 3..];
+            let end = after.find("-->")?;
+            let body = &after[..end];
+            if body.contains("--") || body.ends_with('-') {
+                return None;
+            }
+            rest = &after[end + 3..];
+            at_start = false;
         } else if let Some(after) = rest.strip_prefix("<?") {
-            rest = &after[after.find("?>")? + 2..];
-        } else if rest.starts_with("<!") {
+            let end = after.find("?>")?;
+            let body = &after[..end];
+            let target_end = body.find(XML_WS).unwrap_or(body.len());
+            let target = &body[..target_end];
+            if !is_valid_xml_name(target) {
+                return None;
+            }
+            if target.eq_ignore_ascii_case("xml") && (!at_start || target != "xml") {
+                return None;
+            }
+            rest = &after[end + 2..];
+            at_start = false;
+        } else if let Some(after_kw) = rest.strip_prefix("<!DOCTYPE") {
+            if seen_doctype || !after_kw.starts_with(XML_WS) {
+                return None;
+            }
+            seen_doctype = true;
             rest = parse_doctype(rest, entities)?;
+            at_start = false;
         } else {
             return Some(rest);
         }
@@ -2832,11 +2925,16 @@ fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Op
             b'>' if !inside => return Some(rest),
             b'<' => {
                 if let Some(after) = here.strip_prefix("<!--") {
-                    rest = &after[after.find("-->")? + 3..];
+                    let end = after.find("-->")?;
+                    let body = &after[..end];
+                    if body.contains("--") || body.ends_with('-') {
+                        return None;
+                    }
+                    rest = &after[end + 3..];
                 } else if let Some(after) = here.strip_prefix("<!ENTITY") {
-                    let after = after.trim_start_matches(SVG_WS);
+                    let after = after.trim_start_matches(XML_WS);
                     let end = after.find(|c: char| c.is_ascii_whitespace())?;
-                    let value = after[end..].trim_start_matches(SVG_WS);
+                    let value = after[end..].trim_start_matches(XML_WS);
                     // A parameter entity (`%`) and an external one (`SYSTEM`)
                     // put nothing in the document.
                     if let Some(q) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
@@ -2903,14 +3001,6 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         }
     }
 
-    fn unwind(mut stack: Vec<Frame>) -> XmlNode {
-        while stack.len() > 1 {
-            let child = stack.pop().unwrap().node;
-            stack.last_mut().unwrap().node.children.push(child);
-        }
-        stack.pop().unwrap().node
-    }
-
     if !input.starts_with('<') {
         return None;
     }
@@ -2931,77 +3021,86 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         // here made a range-styled word lose the space before it. Inside a
         // text it is kept always: the space between two tspans, or all of one,
         // is the space between two words.
-        let trimmed = rest.trim_start_matches(SVG_WS);
+        let trimmed = rest.trim_start_matches(XML_WS);
         if trimmed.is_empty() || (trimmed.starts_with('<') && !in_text) {
             rest = trimmed;
         }
         if rest.is_empty() {
-            return Some((unwind(stack), rest));
+            return None;
         }
-        // Check for closing tag (handle namespace stripping)
-        if rest.starts_with("</") {
-            if let Some(pos) = rest.find('>') {
-                rest = &rest[pos + 1..];
-            } else {
-                return Some((unwind(stack), rest));
-            }
+        // Check for closing tag (XML 1.0 §3.1: `</Name S?>`, exact match)
+        if let Some(after_slash) = rest.strip_prefix("</") {
+            let pos = after_slash.find('>')?;
+            let close_name = after_slash[..pos].trim_end_matches(XML_WS);
             let finished = stack.pop().unwrap().node;
+            if close_name != finished.tag {
+                return None;
+            }
+            rest = &after_slash[pos + 1..];
             if let Some(parent) = stack.last_mut() {
                 parent.node.children.push(finished);
                 continue;
             }
             return Some((finished, rest));
         }
-        // Check for comment
-        if rest.starts_with("<!--") {
-            if let Some(pos) = rest.find("-->") {
-                rest = &rest[pos + 3..];
-                continue;
+        // Check for comment (XML 1.0 §2.5: no `--` or trailing `-` in body)
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let pos = after.find("-->")?;
+            let body = &after[..pos];
+            if body.contains("--") || body.ends_with('-') {
+                return None;
             }
-            return Some((unwind(stack), rest));
+            rest = &after[pos + 3..];
+            continue;
         }
         // CDATA is character data, taken verbatim (no entity unescaping). A
         // `<style>` sheet commonly wraps itself in one; read as a child
         // element it failed to parse and ended the PARENT, so the rest of the
         // document imported as nothing at all.
         if let Some(after) = rest.strip_prefix("<![CDATA[") {
-            if let Some(pos) = after.find("]]>") {
-                let top = stack.last_mut().unwrap();
-                say(&mut top.node, top.in_text, &after[..pos]);
-                rest = &after[pos + 3..];
-                continue;
-            }
-            return Some((unwind(stack), rest));
+            let pos = after.find("]]>")?;
+            let top = stack.last_mut().unwrap();
+            say(&mut top.node, top.in_text, &after[..pos]);
+            rest = &after[pos + 3..];
+            continue;
         }
-        // A processing instruction says nothing to a drawing.
+        // A processing instruction says nothing to a drawing (XML 1.0 §2.6:
+        // target must be a valid Name and not case-insensitively `xml`).
         if let Some(after) = rest.strip_prefix("<?") {
-            if let Some(pos) = after.find("?>") {
-                rest = &after[pos + 2..];
-                continue;
+            let pos = after.find("?>")?;
+            let body = &after[..pos];
+            let target_end = body.find(XML_WS).unwrap_or(body.len());
+            let target = &body[..target_end];
+            if !is_valid_xml_name(target) || target.eq_ignore_ascii_case("xml") {
+                return None;
             }
-            return Some((unwind(stack), rest));
+            rest = &after[pos + 2..];
+            continue;
         }
-        // Try to parse child element
+        // Parse child element
         if rest.starts_with('<') {
-            if let Some((ctag, after_ctag)) = parse_tag_name(&rest[1..]) {
-                if let Some((cattrs, after_cattrs, c_self_closing)) = parse_attributes(after_ctag) {
-                    let child = XmlNode { tag: ctag, attrs: cattrs, children: Vec::new(), text: String::new() };
-                    rest = after_cattrs;
-                    if c_self_closing {
-                        stack.last_mut().unwrap().node.children.push(child);
-                    } else {
-                        let c_in_text = in_text || strip_ns(&child.tag) == "text";
-                        stack.push(Frame { node: child, in_text: c_in_text });
-                    }
-                    continue;
-                }
+            let (ctag, after_ctag) = parse_tag_name(&rest[1..])?;
+            let (cattrs, after_cattrs, c_self_closing) = parse_attributes(after_ctag)?;
+            let child = XmlNode { tag: ctag, attrs: cattrs, children: Vec::new(), text: String::new() };
+            rest = after_cattrs;
+            if c_self_closing {
+                stack.last_mut().unwrap().node.children.push(child);
+            } else {
+                let c_in_text = in_text || strip_ns(&child.tag) == "text";
+                stack.push(Frame { node: child, in_text: c_in_text });
             }
-            return Some((unwind(stack), rest));
+            continue;
         }
-        // Text content
+        // Text content (XML 1.0 §2.4: `]]>` forbidden in character data;
+        // every `&` must be a valid entity or character reference)
         let end = rest.find('<').unwrap_or(rest.len());
+        let raw_text = &rest[..end];
+        if raw_text.contains("]]>") {
+            return None;
+        }
+        let decoded = unescape_xml(raw_text)?;
         let top = stack.last_mut().unwrap();
-        say(&mut top.node, top.in_text, &unescape_xml(&rest[..end]));
+        say(&mut top.node, top.in_text, &decoded);
         rest = &rest[end..];
     }
 }
@@ -3026,7 +3125,7 @@ const FLATTEN_INHERITED_ATTRS: &[&str] = &[
     "color",
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
-    "dominant-baseline",
+    "dominant-baseline", "direction",
     "visibility",
 ];
 
@@ -3162,7 +3261,7 @@ fn has_deep_group(root: &XmlNode) -> bool {
 /// 3. Only if a branch still exceeds 64, open remaining containers from depth
 ///    65 downward (carrying `clip-path` onto a lone un-transformed child when
 ///    possible, otherwise flagging the dropped clip/mask/filter in the outcome).
-fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
+pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     if !has_deep_group(root) {
         return FlattenOutcome::default();
     }
@@ -3733,74 +3832,103 @@ fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
 }
 
 fn parse_tag_name(input: &str) -> Option<(String, &str)> {
-    let end = input.find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')?;
-    let tag = input[..end].to_string();
-    Some((tag, &input[end..]))
+    let end = input.find(|c: char| XML_WS.contains(&c) || c == '/' || c == '>')?;
+    let tag = &input[..end];
+    if !is_valid_xml_name(tag) {
+        return None;
+    }
+    Some((tag.to_string(), &input[end..]))
 }
 
 fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, bool)> {
     let mut attrs = HashMap::new();
     loop {
-        input = input.trim_start_matches(SVG_WS);
+        let had_ws = input.starts_with(XML_WS);
+        input = input.trim_start_matches(XML_WS);
         if let Some(rest) = input.strip_prefix("/>") {
             return Some((attrs, rest, true));
         }
         if let Some(rest) = input.strip_prefix('>') {
             return Some((attrs, rest, false));
         }
-        // Parse attribute name
-        let eq_pos = input.find('=')?;
-        let name = trim_svg_ws(&input[..eq_pos]).to_string();
-        input = input[eq_pos + 1..].trim_start_matches(SVG_WS);
-        // Parse attribute value
-        let quote = input.as_bytes().first()?;
-        if *quote != b'"' && *quote != b'\'' {
+        // XML 1.0 §3.1: whitespace is required before every attribute.
+        if !had_ws {
             return None;
         }
-        let q = *quote as char;
+        // Parse attribute name (valid XML 1.0 Name)
+        let name_end = input.find(|c: char| !is_xml_name_char(c)).unwrap_or(input.len());
+        let name = &input[..name_end];
+        if !is_valid_xml_name(name) {
+            return None;
+        }
+        input = input[name_end..].trim_start_matches(XML_WS);
+        input = input.strip_prefix('=')?;
+        input = input.trim_start_matches(XML_WS);
+        // Parse quoted attribute value
+        let quote = *input.as_bytes().first()?;
+        if quote != b'"' && quote != b'\'' {
+            return None;
+        }
+        let q = quote as char;
         input = &input[1..];
         let end = input.find(q)?;
-        // A line end in a value is a space (XML 1.0 §3.3.3).
-        let value = unescape_xml(&input[..end].replace(['\n', '\t', '\r'], " "));
+        let raw_val = &input[..end];
+        // XML 1.0 §3.1 WFC: No `<` in Attribute Values.
+        if raw_val.contains('<') {
+            return None;
+        }
+        // A line end or tab in a value is a space (XML 1.0 §3.3.3).
+        let value = unescape_xml(&raw_val.replace(['\n', '\t', '\r'], " "))?;
         input = &input[end + 1..];
-        attrs.insert(name, value);
+        // XML 1.0 §3.1 WFC: Unique Att Spec — duplicate attribute name is ill-formed.
+        if attrs.insert(name.to_string(), value).is_some() {
+            return None;
+        }
     }
 }
 
 /// Each `&...;` once, left to right: a name XML defines, or a character by its
 /// number. What it puts in is never read again (`&amp;lt;` is `&lt;`, four
-/// letters a person typed).
-fn unescape_xml(s: &str) -> String {
+/// letters a person typed). Returns `None` on any bare `&`, unknown entity,
+/// malformed numeric reference, or disallowed XML 1.0 character (XML 1.0 §2.2, §4.1).
+fn unescape_xml(s: &str) -> Option<String> {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let known = rest.find(';').and_then(|end| {
-            let c = match &rest[1..end] {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                n => {
-                    let n = n.strip_prefix('#')?;
-                    let code = match n.strip_prefix(['x', 'X']) {
-                        Some(hex) => u32::from_str_radix(hex, 16),
+        let end = rest.find(';')?;
+        let body = &rest[1..end];
+        let c = match body {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            n => {
+                let n = n.strip_prefix('#')?;
+                let code = match n.strip_prefix('x') {
+                    Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                        u32::from_str_radix(hex, 16).ok()?
+                    }
+                    Some(_) => return None,
+                    None if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
                         // XML decimal character reference (`&#10;`), integer Unicode scalar value.
-                        None => n.parse::<u32>(),
-                    };
-                    char::from_u32(code.ok()?)?
+                        n.parse::<u32>().ok()?
+                    }
+                    None => return None,
+                };
+                if !is_xml_char(code) {
+                    return None;
                 }
-            };
-            Some((c, end + 1))
-        });
-        let (c, taken) = known.unwrap_or(('&', 1));
+                char::from_u32(code)?
+            }
+        };
         out.push(c);
-        rest = &rest[taken..];
+        rest = &rest[end + 1..];
     }
     out.push_str(rest);
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -3917,6 +4045,30 @@ fn tspan_stroke_attrs(
 /// Only overridden attributes are emitted (inherited values are absent).
 fn tspan_svg(t: &crate::geometry::tspan::Tspan) -> String {
     tspan_svg_in(t, false, None)
+}
+
+/// Whether the line of a whole text is said round its ranges and not by the text
+/// (TSPAN.md): SVG draws a text's line under every letter, also under a range that
+/// says another or none.
+fn says_line_in_ranges(line: &str, tspans: &[crate::geometry::tspan::Tspan]) -> bool {
+    line != "none" && !line.is_empty() && tspans.iter().any(|t| t.text_decoration.is_some())
+}
+
+/// The ranges as `write` writes each. Where the text's `line` is said in them, each
+/// row of them that says none of its own is in one tspan with that line, which so
+/// keeps the text's colour. [`foreign`] gives it back to the text.
+fn join_ranges(line: &str, tspans: &[crate::geometry::tspan::Tspan], mut write: impl FnMut(&crate::geometry::tspan::Tspan) -> String) -> String {
+    let said = says_line_in_ranges(line, tspans);
+    let (mut out, mut inside) = (String::new(), false);
+    for t in tspans {
+        if said && t.text_decoration.is_none() != inside {
+            inside = !inside;
+            out.push_str(&if inside { format!("<tspan text-decoration=\"{line}\">") } else { "</tspan>".to_string() });
+        }
+        out.push_str(&write(t));
+    }
+    if inside { out.push_str("</tspan>"); }
+    out
 }
 
 /// [`tspan_svg`] inside its text: whether the parent `<text>` emits a non-1
@@ -4723,30 +4875,22 @@ fn is_css_wide_keyword(s: &str) -> bool {
 
 /// Whether `s` is a valid CSS `color` value (not an unknown name).
 pub(super) fn is_valid_color_value(s: &str) -> bool {
-    let t = trim_svg_ws(s);
-    t.eq_ignore_ascii_case("transparent")
-        || t.eq_ignore_ascii_case("currentcolor")
-        || parse_color(t).is_some()
+    color4::parse_css_color4_raw(s, Some(color4::BLACK_CSS)).is_some()
 }
 
 /// Whether `s` is a valid SVG `fill`/`stroke` paint value.
 pub(super) fn is_valid_paint_value(s: &str) -> bool {
     let t = trim_svg_ws(s);
-    if t.eq_ignore_ascii_case("none")
-        || t.eq_ignore_ascii_case("transparent")
-        || t.eq_ignore_ascii_case("currentcolor")
-    {
+    if t.eq_ignore_ascii_case("none") {
         return true;
     }
     if t.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
         let Some((_, _, rest)) = split_paint_url(t) else { return false };
         return rest.is_empty()
             || rest.eq_ignore_ascii_case("none")
-            || rest.eq_ignore_ascii_case("transparent")
-            || rest.eq_ignore_ascii_case("currentcolor")
-            || parse_color(rest).is_some();
+            || is_valid_color_value(rest);
     }
-    parse_color(t).is_some()
+    is_valid_color_value(t)
 }
 
 /// Text elements (`<text>`, `<tspan>`, `<textPath>`) do not carry a
@@ -5083,6 +5227,106 @@ fn is_path_cmd(c: u8) -> bool {
             | b'C' | b'c' | b'S' | b's' | b'Q' | b'q' | b'T' | b't'
             | b'A' | b'a' | b'Z' | b'z'
     )
+}
+
+/// Reverse plain-segment path geometry for SVG 2 `<textPath side="right">`:
+/// reverse every subpath's segments and emit subpaths in reverse order so text
+/// flows from the end to the start (`parse_path_d` expands S/T/A via
+/// `plain_segments`).
+pub(super) fn reverse_path_commands(cmds: &[PathCommand]) -> Vec<PathCommand> {
+    struct Subpath {
+        start: (f64, f64),
+        end: (f64, f64),
+        segs: Vec<((f64, f64), PathCommand)>,
+        closed: bool,
+    }
+    let mut subpaths: Vec<Subpath> = Vec::new();
+    let (mut cur_x, mut cur_y) = (0.0, 0.0);
+    let (mut start_x, mut start_y) = (0.0, 0.0);
+    let mut has_subpath = false;
+    let mut cur_segs: Vec<((f64, f64), PathCommand)> = Vec::new();
+
+    let flush = |closed: bool,
+                 has_subpath: &mut bool,
+                 cur_segs: &mut Vec<((f64, f64), PathCommand)>,
+                 subpaths: &mut Vec<Subpath>,
+                 start_x: f64,
+                 start_y: f64,
+                 cur_x: f64,
+                 cur_y: f64| {
+        if *has_subpath {
+            subpaths.push(Subpath {
+                start: (start_x, start_y),
+                end: (cur_x, cur_y),
+                segs: std::mem::take(cur_segs),
+                closed,
+            });
+            *has_subpath = false;
+        }
+    };
+
+    for cmd in cmds {
+        match *cmd {
+            PathCommand::MoveTo { x, y } => {
+                flush(false, &mut has_subpath, &mut cur_segs, &mut subpaths, start_x, start_y, cur_x, cur_y);
+                cur_x = x;
+                cur_y = y;
+                start_x = x;
+                start_y = y;
+                has_subpath = true;
+            }
+            PathCommand::LineTo { x, y }
+            | PathCommand::CurveTo { x, y, .. }
+            | PathCommand::QuadTo { x, y, .. } => {
+                if !has_subpath {
+                    start_x = cur_x;
+                    start_y = cur_y;
+                    has_subpath = true;
+                }
+                cur_segs.push(((cur_x, cur_y), cmd.clone()));
+                cur_x = x;
+                cur_y = y;
+            }
+            PathCommand::ClosePath => {
+                if has_subpath {
+                    if (cur_x - start_x).abs() > 1e-9 || (cur_y - start_y).abs() > 1e-9 {
+                        cur_segs.push(((cur_x, cur_y), PathCommand::LineTo { x: start_x, y: start_y }));
+                    }
+                    cur_x = start_x;
+                    cur_y = start_y;
+                    flush(true, &mut has_subpath, &mut cur_segs, &mut subpaths, start_x, start_y, cur_x, cur_y);
+                }
+            }
+            _ => {}
+        }
+    }
+    flush(false, &mut has_subpath, &mut cur_segs, &mut subpaths, start_x, start_y, cur_x, cur_y);
+
+    if subpaths.iter().any(|sp| !sp.segs.is_empty()) {
+        subpaths.retain(|sp| !sp.segs.is_empty());
+    }
+
+    let mut out = Vec::with_capacity(cmds.len());
+    for sp in subpaths.into_iter().rev() {
+        let (mx, my) = if sp.closed { sp.start } else { sp.end };
+        out.push(PathCommand::MoveTo { x: mx, y: my });
+        for ((p0x, p0y), seg) in sp.segs.into_iter().rev() {
+            match seg {
+                PathCommand::LineTo { .. } => out.push(PathCommand::LineTo { x: p0x, y: p0y }),
+                PathCommand::CurveTo { x1, y1, x2, y2, .. } => {
+                    out.push(PathCommand::CurveTo { x1: x2, y1: y2, x2: x1, y2: y1, x: p0x, y: p0y });
+                }
+                PathCommand::QuadTo { x1, y1, .. } => {
+                    out.push(PathCommand::QuadTo { x1, y1, x: p0x, y: p0y });
+                }
+                _ => {}
+            }
+        }
+        if sp.closed {
+            out.push(PathCommand::ClosePath);
+        }
+    }
+    out
 }
 
 fn parse_path_d(d: &str) -> Vec<PathCommand> {
@@ -5546,7 +5790,7 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     }
     let _pop = PopGuard;
 
-    let obb = cp_node.attrs.get("clipPathUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox");
+    let obb = cp_node.attrs.get("clipPathUnits").is_some_and(|v| v == "objectBoundingBox");
     let cp_tf = parse_transform(&cp_node);
     let group_tf = if obb {
         let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
@@ -5750,33 +5994,15 @@ fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f6
     if !has_explicit {
         return None;
     }
-    let usu = m_node.attrs.get("maskUnits").map(|s| trim_svg_ws(s)) == Some("userSpaceOnUse");
-    let (vp_w, vp_h) = SVG_VIEWPORT_PT.with(|c| c.get());
-    let num_frac = |k: &str, default: f64| -> f64 {
-        m_node.attrs.get(k).and_then(|v| parse_svg_number_or_pct(v)).unwrap_or(default)
-    };
-    let len_usu = |k: &str, default_frac: f64, ref_pt: f64| -> f64 {
-        let Some(v) = m_node.attrs.get(k).map(|s| trim_svg_ws(s)) else { return default_frac * ref_pt };
-        if let Some(pct) = v.strip_suffix('%') {
-            parse_svg_number_strict(pct).map(|n| (n / 100.0) * ref_pt).unwrap_or(default_frac * ref_pt)
-        } else {
-            absolute_length_px(v).map(pt).unwrap_or(default_frac * ref_pt)
-        }
-    };
+    let usu = m_node.attrs.get("maskUnits").is_some_and(|v| v == "userSpaceOnUse");
+    // `foreign::settle_place` made each one a number.
+    let [x, y, w, h] = ["x", "y", "width", "height"]
+        .map(|k| m_node.attrs.get(k).and_then(|v| parse_svg_number_strict(v)).unwrap_or(0.0));
     let (rx, ry, rw, rh) = if usu {
-        (
-            len_usu("x", -0.1, vp_w),
-            len_usu("y", -0.1, vp_h),
-            len_usu("width", 1.2, vp_w),
-            len_usu("height", 1.2, vp_h),
-        )
+        (pt(x), pt(y), pt(w), pt(h))
     } else {
         let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
-        let fx = num_frac("x", -0.1);
-        let fy = num_frac("y", -0.1);
-        let fw = num_frac("width", 1.2);
-        let fh = num_frac("height", 1.2);
-        (bx + fx * bw, by + fy * bh, fw * bw, fh * bh)
+        (bx + x * bw, by + y * bh, w * bw, h * bh)
     };
     if rw >= 0.0 && rh >= 0.0 { Some((rx, ry, rw, rh)) } else { None }
 }
@@ -5857,7 +6083,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
     // External SVG `<mask>` (row 607 PR B). Per SVG 1.1 §14.4 (and verified in
     // Chrome), `<mask>` itself does not take a `transform` attribute; child
     // elements inside `<mask>` carry their own transforms.
-    let obb = m_node.attrs.get("maskContentUnits").map(|s| trim_svg_ws(s)) == Some("objectBoundingBox");
+    let obb = m_node.attrs.get("maskContentUnits").is_some_and(|v| v == "objectBoundingBox");
     let group_tf = if obb {
         let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
         if !(bw > 0.0 && bh > 0.0) {
@@ -6465,30 +6691,24 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             for child in &node.children {
                 let ctag = strip_ns(&child.tag);
                 if ctag == "textPath" {
-                    let d_str = child.attrs.get("path")
-                        .or_else(|| child.attrs.get("d"))
-                        .map(|s| s.as_str())
-                        .unwrap_or("");
-                    let mut d = parse_path_d(d_str);
-                    if let Some(tf_str) = child.attrs.get(foreign::TEXTPATH_TRANSFORM_ATTR)
-                        && !d.is_empty()
-                        && let Some(tf) = parse_transform_str(tf_str, true)
-                        && [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f].iter().all(|v| v.is_finite())
-                    {
-                        d = crate::geometry::transformed::map_path_commands(&d, &tf);
+                    let mut d = text_path_commands(child);
+                    if child.attrs.get("side").map(String::as_str) == Some("right") && !d.is_empty() {
+                        d = reverse_path_commands(&d);
                     }
                     // A share of the path's length. This app writes a percentage;
                     // a file may say how far along, in user units, scaled by the
                     // referenced path's `pathLength` when present.
                     let offset_str = trim_svg_ws(get_s(child, "startOffset", "0"));
-                    let start_offset = match offset_str.strip_suffix('%') {
+                    let mut total_len: Option<f64> = None;
+                    let mut start_offset = match offset_str.strip_suffix('%') {
                         Some(share) => parse_svg_number_strict(share).unwrap_or(0.0) / 100.0,
                         None => {
                             let along_u = absolute_length_px(offset_str).unwrap_or(0.0);
                             match child.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR) {
                                 Some(raw_pl) => match parse_svg_number_strict(trim_svg_ws(raw_pl)) {
                                     Some(pl) if pl.is_finite() && pl > 0.0 => {
-                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                        let all = crate::geometry::measure::path_length(&d);
+                                        total_len = Some(all);
                                         if all > 0.0 {
                                             let off = along_u / pl;
                                             if !off.is_finite() { return None; }
@@ -6499,7 +6719,8 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                                     }
                                     Some(pl) if pl.is_finite() && pl < 0.0 => {
                                         let along = pt(along_u);
-                                        let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                        let all = crate::geometry::measure::path_length(&d);
+                                        total_len = Some(all);
                                         if all > 0.0 { along / all } else { 0.0 }
                                     }
                                     _ => {
@@ -6509,12 +6730,23 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                                 },
                                 None => {
                                     let along = pt(along_u);
-                                    let all = crate::geometry::measure::arc_lengths(&flatten_path_commands(&d)).last().copied().unwrap_or(0.0);
+                                    let all = crate::geometry::measure::path_length(&d);
+                                    total_len = Some(all);
                                     if all > 0.0 { along / all } else { 0.0 }
                                 }
                             }
                         }
                     };
+                    if let Some(extra_raw) = child.attrs.get(foreign::TEXTPATH_EXTRA_OFFSET_ATTR)
+                        && let Some(extra_px) = parse_svg_number_strict(trim_svg_ws(extra_raw))
+                        && extra_px.is_finite()
+                        && extra_px != 0.0
+                    {
+                        let all = total_len.unwrap_or_else(|| crate::geometry::measure::path_length(&d));
+                        if all > 0.0 {
+                            start_offset += pt(extra_px) / all;
+                        }
+                    }
                     // TextPath can host tspan children; if any are present,
                     // build the tspan list from them. Otherwise fall back to
                     // the child's flat text as a single default tspan.
@@ -6811,6 +7043,17 @@ fn parse_css_path_d(raw: &str) -> Option<String> {
     read_path_d(&out).1.then_some(out)
 }
 
+/// The path that a `<textPath>` runs along, with the `transform` of the path it names.
+fn text_path_commands(node: &XmlNode) -> Vec<PathCommand> {
+    let d = parse_path_d(node.attrs.get("path").or_else(|| node.attrs.get("d")).map_or("", String::as_str));
+    match node.attrs.get(foreign::TEXTPATH_TRANSFORM_ATTR).and_then(|v| parse_transform_str(v, true)) {
+        Some(tf) if !d.is_empty() && [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f].iter().all(|v| v.is_finite()) => {
+            crate::geometry::transformed::map_path_commands(&d, &tf)
+        }
+        _ => d,
+    }
+}
+
 /// Validate a CSS geometry length (number with optional unit directly attached,
 /// or a valid `calc(...)` expression). Rejects bare negative values when
 /// `non_negative` is true; negative `calc(...)` results clamp to 0 at use time.
@@ -7003,6 +7246,7 @@ struct CssNode {
     type_count: usize,
     has_non_empty_text: bool,
     lang: Option<String>,
+    is_shadow: bool,
 }
 
 #[derive(Default)]
@@ -7098,9 +7342,9 @@ fn css_step_matches_dom(
     };
     for ps in &step.pseudos {
         match ps {
-            CssPseudo::Root => if node.parent.is_some() { return false; },
+            CssPseudo::Root => if node.parent.is_some() || node.is_shadow { return false; },
             CssPseudo::Scope | CssPseudo::WhereScope => match scope_root {
-                None => if node.parent.is_some() { return false; },
+                None => if node.parent.is_some() || node.is_shadow { return false; },
                 Some(sr) => if nid != sr { return false; },
             },
             CssPseudo::NeverMatch => return false,
@@ -7436,6 +7680,7 @@ fn build_css_dom(root: &XmlNode) -> Vec<CssNode> {
             type_count: 1,
             has_non_empty_text: !node.text.is_empty(),
             lang: lang.clone(),
+            is_shadow: false,
         });
         for ch in node.children.iter().rev() {
             stack.push((ch, Some(nid), std::rc::Rc::clone(&ns_map), lang.clone()));
@@ -10275,7 +10520,7 @@ fn css_scope_root_matches_start(
     if let Some(ref start_arms) = scope.start_arms {
         start_arms.iter().any(|arm| css_selects_dom(arm, dom, root_nid, None, cache, outer_scope_root))
     } else {
-        scope.implicit_nid == Some(root_nid)
+        !dom[root_nid].is_shadow && scope.implicit_nid == Some(root_nid)
     }
 }
 
@@ -11125,6 +11370,7 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             else { is_valid_css_geometry_length(s, false, true).then(|| s.to_string()) }
         }
         "text-anchor" => matches!(low.as_str(), "start" | "middle" | "end").then_some(low),
+        "direction" => matches!(low.as_str(), "ltr" | "rtl").then_some(low),
         "text-decoration" => parse_css_text_decoration(s, is_css),
         "text-decoration-line" => parse_css_text_decoration_line(s),
         "font-variant" => matches!(
@@ -11369,6 +11615,109 @@ impl<'a> PropLookup<'a> {
 const CSS_USE_DATA_ATTR: &str = "_css_use_id";
 const CSS_USE_ENV_ATTR: &str = "_css_use_env";
 const CSS_USE_VARS_ATTR: &str = "_css_use_vars";
+const CSS_USE_ORIG_ATTR: &str = "_css_use_orig";
+
+fn css_rule_is_context_dependent(rule: &CssRule) -> bool {
+    if !rule.scope_chain.is_empty() || rule.steps.len() > 1 {
+        return true;
+    }
+    let Some(first) = rule.steps.first() else { return false };
+    let mut stack: Vec<&CssStep> = vec![first];
+    // A nested rule holds the selector around it once for each `&`, so what is shared is read once.
+    let mut seen = std::collections::HashSet::new();
+    while let Some(st) = stack.pop() {
+        for ps in &st.pseudos {
+            match ps {
+                CssPseudo::FirstChild
+                | CssPseudo::LastChild
+                | CssPseudo::OnlyChild
+                | CssPseudo::FirstOfType
+                | CssPseudo::LastOfType
+                | CssPseudo::OnlyOfType
+                | CssPseudo::NthOfType(_, _)
+                | CssPseudo::NthLastOfType(_, _)
+                | CssPseudo::NthChild(_, _, _)
+                | CssPseudo::NthLastChild(_, _, _)
+                | CssPseudo::Has(_)
+                | CssPseudo::Lang(_) => return true,
+                CssPseudo::Not(arms) | CssPseudo::Is(arms) => {
+                    if !seen.insert(std::rc::Rc::as_ptr(arms)) {
+                        continue;
+                    }
+                    for arm in arms.iter() {
+                        if arm.len() > 1 {
+                            return true;
+                        }
+                        if let Some(s0) = arm.first() {
+                            stack.push(s0);
+                        }
+                    }
+                }
+                CssPseudo::Root
+                | CssPseudo::Scope
+                | CssPseudo::WhereScope
+                | CssPseudo::Empty
+                | CssPseudo::NeverMatch => {}
+            }
+        }
+    }
+    false
+}
+
+fn css_rule_has_lang(rule: &CssRule) -> bool {
+    let mut stack: Vec<&CssStep> = rule.steps.iter().collect();
+    for sc in rule.scope_chain.iter() {
+        if let Some(arms) = &sc.start_arms {
+            for arm in arms {
+                stack.extend(arm.iter());
+            }
+        }
+        if let Some(arms) = &sc.end_arms {
+            for arm in arms {
+                stack.extend(arm.iter());
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new(); // what is shared is read once, as above
+    while let Some(st) = stack.pop() {
+        for ps in &st.pseudos {
+            match ps {
+                CssPseudo::Lang(_) => return true,
+                CssPseudo::Not(arms) | CssPseudo::Is(arms) => {
+                    if !seen.insert(std::rc::Rc::as_ptr(arms)) {
+                        continue;
+                    }
+                    for arm in arms.iter() {
+                        stack.extend(arm.iter());
+                    }
+                }
+                CssPseudo::Has(arms) => {
+                    for (_, arm) in arms {
+                        stack.extend(arm.iter());
+                    }
+                }
+                CssPseudo::NthChild(_, _, Some(arms)) | CssPseudo::NthLastChild(_, _, Some(arms)) => {
+                    for arm in arms {
+                        stack.extend(arm.iter());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+struct CssOrigSnapshot {
+    tag: String,
+    ns: String,
+    id: Option<String>,
+    classes: Vec<String>,
+    css_attrs: HashMap<(String, String), String>,
+    own_lang: Option<String>,
+    has_non_empty_text: bool,
+    attrs: HashMap<String, String>,
+}
 
 struct CssUseNodeData {
     custom_names: Vec<String>,
@@ -11382,6 +11731,7 @@ struct CssUseEnv {
     custom: Option<std::rc::Rc<CustomEnv>>,
     font: f64,
     geom: HashMap<String, String>,
+    lang: Option<String>,
 }
 
 pub(super) struct CssUseContext {
@@ -11392,6 +11742,11 @@ pub(super) struct CssUseContext {
     root_vh: f64,
     records: Vec<CssUseNodeData>,
     use_envs: Vec<CssUseEnv>,
+    pub(super) has_ctx_rules: bool,
+    any_doc_revert_layer: bool,
+    rules: Vec<CssRule>,
+    layer_ranks: Vec<usize>,
+    orig_snapshots: Vec<CssOrigSnapshot>,
 }
 
 fn css_validate_std_prop(prop: &str, value: &str, parent_geom: &HashMap<String, String>) -> Option<(&'static str, String)> {
@@ -11816,6 +12171,7 @@ struct PreCssRule<'a> {
     decls: Vec<PreCssDecl>,
     order: usize,
     scope_chain: &'a std::rc::Rc<Vec<CssScope>>,
+    is_ctx: bool,
 }
 
 fn prenormalize_css_rule_decl(prop: &str, value: &str) -> Option<(String, String, bool, bool, bool)> {
@@ -11865,11 +12221,15 @@ fn apply_css_node(
     has_use: bool,
     use_records: &mut Vec<CssUseNodeData>,
     use_envs: &mut Vec<CssUseEnv>,
+    match_tag_override: Option<&str>,
+    geom_tag_override: Option<&str>,
+    mut ctx_matches_out: Option<&mut Vec<(usize, usize)>>,
 ) -> (HashMap<String, String>, f64, Option<std::rc::Rc<CustomEnv>>) {
     node.attrs.remove(CSS_USE_DATA_ATTR);
     node.attrs.remove(CSS_USE_ENV_ATTR);
     node.attrs.remove(CSS_USE_VARS_ATTR);
-    let tag = strip_ns(&node.tag).to_string();
+    let tag = match_tag_override.map_or_else(|| strip_ns(&node.tag).to_string(), str::to_string);
+    let geom_tag = geom_tag_override.map_or_else(|| strip_ns(&node.tag).to_string(), str::to_string);
     let elem_rl = any_doc_revert_layer
         || node.attrs.get("style").is_some_and(|s| s.to_ascii_lowercase().contains("revert-layer") || s.contains('\\'));
     // (tier, layer_key, specificity, neg_proximity, rule order, declaration index) — the largest wins.
@@ -11927,6 +12287,11 @@ fn apply_css_node(
                     }
                     0
                 };
+                if rule.is_ctx
+                    && let Some(out) = ctx_matches_out.as_deref_mut()
+                {
+                    out.push((rule.order, neg_prox));
+                }
                 for d in &rule.decls {
                     let key = (d.tier, d.l_key, rule.weight, neg_prox, rule.order, d.idx);
                     if d.is_custom {
@@ -12153,7 +12518,7 @@ fn apply_css_node(
     // the drawing hands down its place too, which CSS cannot move.
     let mut my_geom: HashMap<String, String> = HashMap::new();
     for &gprop in GEOMETRY_PROPERTIES {
-        if css_geometry_applies(&tag, gprop, outermost) || (tag == "svg" && matches!(gprop, "x" | "y")) {
+        if css_geometry_applies(&geom_tag, gprop, outermost) || (geom_tag == "svg" && matches!(gprop, "x" | "y")) {
             if let Some(v) = node.attrs.get(gprop) {
                 my_geom.insert(gprop.to_string(), handed_down(gprop, v));
             }
@@ -12164,7 +12529,7 @@ fn apply_css_node(
         if GEOMETRY_PROPERTIES.contains(&prop.as_str()) {
             my_geom.insert(prop.clone(), handed_down(&prop, &value));
         }
-        css_write_prop_attr(node, &tag, outermost, prop, value);
+        css_write_prop_attr(node, &geom_tag, outermost, prop, value);
     }
     if outermost {
         let (vw, vh) = foreign::root_viewport_size(&node.attrs, *root_font);
@@ -12194,7 +12559,8 @@ fn apply_css_node(
     }
     if has_use && tag == "use" {
         let eid = use_envs.len();
-        use_envs.push(CssUseEnv { custom: my_custom.clone(), font: my_font, geom: my_geom.clone() });
+        let lang = dom.get(nid).and_then(|d| d.lang.clone());
+        use_envs.push(CssUseEnv { custom: my_custom.clone(), font: my_font, geom: my_geom.clone(), lang });
         node.attrs.insert(CSS_USE_ENV_ATTR.to_string(), eid.to_string());
     }
     (my_geom, my_font, my_custom)
@@ -12204,44 +12570,34 @@ fn strip_css_use_env_attrs(root: &mut XmlNode) {
     let mut stack: Vec<&mut XmlNode> = vec![root];
     while let Some(n) = stack.pop() {
         n.attrs.remove(CSS_USE_ENV_ATTR);
+        n.attrs.remove(CSS_USE_ORIG_ATTR);
         for c in &mut n.children {
             stack.push(c);
         }
     }
 }
 
-fn apply_css(
-    root: &mut XmlNode,
-    rules: &[CssRule],
+struct PreRulesBundle<'a> {
+    rules_by_tag: HashMap<&'a str, Vec<PreCssRule<'a>>>,
+    universal_rules: Vec<PreCssRule<'a>>,
+    has_active_rules: bool,
+    any_doc_revert_layer: bool,
+    has_ctx_any: bool,
+    ctx_disp_orders: std::collections::HashSet<usize>,
+    has_lang_ctx: bool,
+}
+
+fn build_pre_rules<'a>(
+    rules: &'a [CssRule],
     layer_ranks: &[usize],
-    prop_defs: HashMap<String, CssPropertyDef>,
-    record_use_vars: bool,
-) -> Option<CssUseContext> {
-    enum Step {
-        Enter(XmlNode),
-        Exit,
-    }
-
-    let has_use = if record_use_vars {
-        let mut found = false;
-        let mut scan: Vec<&XmlNode> = vec![root];
-        while let Some(n) = scan.pop() {
-            if strip_ns(&n.tag) == "use" {
-                found = true;
-                break;
-            }
-            scan.extend(n.children.iter());
-        }
-        found
-    } else {
-        false
-    };
-
-    let props = PropLookup::new(&prop_defs);
-    let max_layer_rank = layer_ranks.first().copied().unwrap_or(0);
+    max_layer_rank: usize,
+) -> PreRulesBundle<'a> {
     let mut any_doc_revert_layer = false;
-    let mut rules_by_tag: HashMap<&str, Vec<PreCssRule<'_>>> = HashMap::new();
-    let mut universal_rules: Vec<PreCssRule<'_>> = Vec::new();
+    let mut rules_by_tag: HashMap<&'a str, Vec<PreCssRule<'a>>> = HashMap::new();
+    let mut universal_rules: Vec<PreCssRule<'a>> = Vec::new();
+    let mut has_ctx_any = false;
+    let mut ctx_disp_orders: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut has_lang_ctx = false;
     let mut has_active_rules = false;
     for rule in rules {
         let l_rank = layer_ranks[rule.layer_id];
@@ -12270,12 +12626,23 @@ fn apply_css(
             continue;
         }
         has_active_rules = true;
+        let is_ctx = css_rule_is_context_dependent(rule);
+        if is_ctx {
+            has_ctx_any = true;
+            if pre_decls.iter().any(|d| d.prop == "display") {
+                ctx_disp_orders.insert(rule.order);
+            }
+            if !has_lang_ctx && css_rule_has_lang(rule) {
+                has_lang_ctx = true;
+            }
+        }
         let entry = PreCssRule {
             steps: &rule.steps,
             weight: rule.weight,
             decls: pre_decls,
             order: rule.order,
             scope_chain: &rule.scope_chain,
+            is_ctx,
         };
         if let Some(last_tag) = rule.steps.last().and_then(|s| s.tag.as_deref()) {
             rules_by_tag.entry(last_tag).or_default().push(entry);
@@ -12283,7 +12650,225 @@ fn apply_css(
             universal_rules.push(entry);
         }
     }
-    let dom = if has_active_rules { build_css_dom(root) } else { Vec::new() };
+    PreRulesBundle {
+        rules_by_tag,
+        universal_rules,
+        has_active_rules,
+        any_doc_revert_layer,
+        has_ctx_any,
+        ctx_disp_orders,
+        has_lang_ctx,
+    }
+}
+
+fn use_node_href_id(node: &XmlNode) -> Option<String> {
+    let raw = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
+    link_fragment_id(raw)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_differing_use_targets(
+    dom: &[CssNode],
+    target_nids: &HashMap<String, usize>,
+    use_target_langs: &HashMap<String, Vec<Option<String>>>,
+    use_nid_target: &HashMap<usize, String>,
+    rules_by_tag: &HashMap<&str, Vec<PreCssRule<'_>>>,
+    universal_rules: &[PreCssRule<'_>],
+    ctx_disp_orders: &std::collections::HashSet<usize>,
+    light_ctx_matches: &[Vec<(usize, usize)>],
+    has_lang_ctx: bool,
+) -> HashMap<usize, u8> {
+    let mut marks: HashMap<usize, u8> = HashMap::new();
+    let mut budget: isize = (2 * dom.len()).max(64) as isize;
+    let ctx_has_display = !ctx_disp_orders.is_empty();
+    let mut sorted_targets: Vec<(&str, usize)> = target_nids.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+    sorted_targets.sort_unstable_by_key(|&(_, nid)| nid);
+
+    let mut lang_marked: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    if has_lang_ctx {
+        let xml_lang_key = ("http://www.w3.org/XML/1998/namespace".to_string(), "lang".to_string());
+        let plain_lang_key = (String::new(), "lang".to_string());
+        let mut lang_queue: Vec<usize> = Vec::new();
+        for &(tid, t_nid) in &sorted_targets {
+            let parent_lang = dom[t_nid].parent.and_then(|p| dom[p].lang.as_deref());
+            if use_target_langs.get(tid).is_some_and(|ls| ls.iter().any(|ul| ul.as_deref() != parent_lang)) {
+                marks.insert(t_nid, if ctx_has_display { 2 } else { 1 });
+                lang_marked.insert(t_nid);
+                lang_queue.push(t_nid);
+            }
+        }
+        let mut lang_visited: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        while let Some(root_t_nid) = lang_queue.pop() {
+            let mut desc_st: Vec<usize> = vec![root_t_nid];
+            while let Some(cur_nid) = desc_st.pop() {
+                if !lang_visited.insert(cur_nid) {
+                    continue;
+                }
+                let cur_attrs = &dom[cur_nid].attrs;
+                if cur_attrs.contains_key(&xml_lang_key) || cur_attrs.contains_key(&plain_lang_key) {
+                    continue;
+                }
+                if let Some(inner_tid) = use_nid_target.get(&cur_nid)
+                    && let Some(&inner_nid) = target_nids.get(inner_tid.as_str())
+                    && lang_marked.insert(inner_nid)
+                {
+                    marks.insert(inner_nid, if ctx_has_display { 2 } else { 1 });
+                    lang_queue.push(inner_nid);
+                }
+                for &ch_nid in dom[cur_nid].children.iter().rev() {
+                    desc_st.push(ch_nid);
+                }
+            }
+        }
+    }
+
+    for &(_tid, t_nid) in &sorted_targets {
+        if lang_marked.contains(&t_nid) {
+            continue;
+        }
+        let mut sub_orig: Vec<usize> = Vec::new();
+        let mut mini_dom: Vec<CssNode> = Vec::new();
+        let mut st: Vec<(usize, Option<usize>)> = vec![(t_nid, None)];
+        let mut over_budget = false;
+        while let Some((orig_nid, mini_parent)) = st.pop() {
+            budget -= 1;
+            if budget < 0 {
+                over_budget = true;
+                break;
+            }
+            let src = &dom[orig_nid];
+            let s_nid = mini_dom.len();
+            sub_orig.push(orig_nid);
+            if let Some(mp) = mini_parent {
+                mini_dom[mp].children.push(s_nid);
+                mini_dom.push(CssNode {
+                    tag: src.tag.clone(),
+                    ns: src.ns.clone(),
+                    id: src.id.clone(),
+                    classes: src.classes.clone(),
+                    attrs: src.attrs.clone(),
+                    parent: Some(mp),
+                    children: Vec::new(),
+                    child_index: src.child_index,
+                    type_index: src.type_index,
+                    type_count: src.type_count,
+                    has_non_empty_text: src.has_non_empty_text,
+                    lang: src.lang.clone(),
+                    is_shadow: true,
+                });
+            } else {
+                mini_dom.push(CssNode {
+                    tag: src.tag.clone(),
+                    ns: src.ns.clone(),
+                    id: src.id.clone(),
+                    classes: src.classes.clone(),
+                    attrs: src.attrs.clone(),
+                    parent: None,
+                    children: Vec::new(),
+                    child_index: 0,
+                    type_index: 0,
+                    type_count: 1,
+                    has_non_empty_text: src.has_non_empty_text,
+                    lang: src.lang.clone(),
+                    is_shadow: true,
+                });
+            }
+            for &ch_nid in src.children.iter().rev() {
+                st.push((ch_nid, Some(s_nid)));
+            }
+        }
+        if over_budget {
+            marks.insert(t_nid, if ctx_has_display { 2 } else { 1 });
+            continue;
+        }
+        let mut mini_cache = CssMatchCache::default();
+        for (s_nid, &orig_nid) in sub_orig.iter().enumerate() {
+            let tag = mini_dom[s_nid].tag.as_str();
+            let tag_slice: &[PreCssRule<'_>] = rules_by_tag.get(tag).map_or(&[], Vec::as_slice);
+            let mut shadow_m: Vec<(usize, usize)> = Vec::new();
+            for bucket in [tag_slice, universal_rules] {
+                for rule in bucket {
+                    if !rule.is_ctx {
+                        continue;
+                    }
+                    if !rule.scope_chain.is_empty() {
+                        let Some(prox) = css_match_scoped_rule(rule.steps, rule.scope_chain, &mini_dom, s_nid, &mut mini_cache) else {
+                            continue;
+                        };
+                        shadow_m.push((rule.order, 1_000_000_000usize.saturating_sub(prox)));
+                    } else if css_selects_dom(rule.steps, &mini_dom, s_nid, None, &mut mini_cache, None) {
+                        shadow_m.push((rule.order, 0));
+                    }
+                }
+            }
+            let light_m = &light_ctx_matches[orig_nid];
+            if shadow_m != *light_m {
+                let mut flag = 1u8;
+                if s_nid == 0 && !ctx_disp_orders.is_empty() {
+                    let shadow_set: std::collections::HashSet<(usize, usize)> = shadow_m.iter().copied().collect();
+                    let light_set: std::collections::HashSet<(usize, usize)> = light_m.iter().copied().collect();
+                    if shadow_set.symmetric_difference(&light_set).any(|(r, _)| ctx_disp_orders.contains(r)) {
+                        flag = 2;
+                    }
+                }
+                marks.insert(t_nid, flag);
+                break;
+            }
+        }
+    }
+    marks
+}
+
+fn apply_use_vars_marks(root: &mut XmlNode, marks: &HashMap<usize, u8>) {
+    let mut stack: Vec<&mut XmlNode> = vec![root];
+    let mut nid = 0usize;
+    while let Some(node) = stack.pop() {
+        if let Some(&flag) = marks.get(&nid) {
+            if flag == 2 {
+                node.attrs.insert(CSS_USE_VARS_ATTR.to_string(), "d".to_string());
+            } else {
+                node.attrs.entry(CSS_USE_VARS_ATTR.to_string()).or_insert_with(|| "1".to_string());
+            }
+        }
+        nid += 1;
+        for ch in node.children.iter_mut().rev() {
+            stack.push(ch);
+        }
+    }
+}
+
+fn apply_css(
+    root: &mut XmlNode,
+    rules: Vec<CssRule>,
+    layer_ranks: Vec<usize>,
+    prop_defs: HashMap<String, CssPropertyDef>,
+    record_use_vars: bool,
+) -> Option<CssUseContext> {
+    enum Step {
+        Enter(XmlNode),
+        Exit,
+    }
+
+    let mut has_use = false;
+    let mut used_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    if record_use_vars {
+        let mut scan: Vec<&XmlNode> = vec![root];
+        while let Some(n) = scan.pop() {
+            if strip_ns(&n.tag) == "use" {
+                has_use = true;
+                if let Some(tid) = use_node_href_id(n) {
+                    used_ids.insert(tid);
+                }
+            }
+            scan.extend(n.children.iter());
+        }
+    }
+
+    let props = PropLookup::new(&prop_defs);
+    let max_layer_rank = layer_ranks.first().copied().unwrap_or(0);
+    let pre = build_pre_rules(&rules, &layer_ranks, max_layer_rank);
+    let has_ctx_rules = !used_ids.is_empty() && pre.has_ctx_any;
+    let dom = if pre.has_active_rules { build_css_dom(root) } else { Vec::new() };
     let mut css_cache = CssMatchCache::default();
     let mut dom_cursor = 0usize;
     let (mut root_vw, mut root_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
@@ -12295,6 +12880,11 @@ fn apply_css(
     let mut custom_stack: Vec<Option<std::rc::Rc<CustomEnv>>> = Vec::new();
     let mut use_records: Vec<CssUseNodeData> = Vec::new();
     let mut use_envs: Vec<CssUseEnv> = Vec::new();
+    let mut orig_snapshots: Vec<CssOrigSnapshot> = Vec::new();
+    let mut light_ctx_matches: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut target_nids: HashMap<String, usize> = HashMap::new();
+    let mut use_target_langs: HashMap<String, Vec<Option<String>>> = HashMap::new();
+    let mut use_nid_target: HashMap<usize, String> = HashMap::new();
 
     let owned = std::mem::replace(
         root,
@@ -12311,16 +12901,51 @@ fn apply_css(
                 if !dom.is_empty() {
                     dom_cursor += 1;
                 }
+                node.attrs.remove(CSS_USE_ORIG_ATTR);
+                let orig_oid = if has_ctx_rules && !outermost {
+                    let d = &dom[nid];
+                    let own_lang = d.attrs
+                        .get(&("http://www.w3.org/XML/1998/namespace".to_string(), "lang".to_string()))
+                        .or_else(|| d.attrs.get(&(String::new(), "lang".to_string())))
+                        .cloned();
+                    let oid = orig_snapshots.len();
+                    orig_snapshots.push(CssOrigSnapshot {
+                        tag: d.tag.clone(),
+                        ns: d.ns.clone(),
+                        id: d.id.clone(),
+                        classes: d.classes.clone(),
+                        css_attrs: d.attrs.clone(),
+                        own_lang,
+                        has_non_empty_text: d.has_non_empty_text,
+                        attrs: node.attrs.clone(),
+                    });
+                    if let Some(el_id) = d.id.as_ref()
+                        && used_ids.contains(el_id)
+                    {
+                        target_nids.entry(el_id.clone()).or_insert(nid);
+                    }
+                    Some(oid)
+                } else {
+                    None
+                };
+                if has_ctx_rules && pre.has_lang_ctx && strip_ns(&node.tag) == "use"
+                    && let Some(tid) = use_node_href_id(&node)
+                {
+                    let ul = dom.get(nid).and_then(|d| d.lang.clone());
+                    use_target_langs.entry(tid.clone()).or_default().push(ul);
+                    use_nid_target.insert(nid, tid);
+                }
                 let parent_geom = geom_stack.last().unwrap_or(&empty_geom);
                 let parent_font = font_stack.last().copied().unwrap_or(16.0);
                 let parent_custom = custom_stack.last().unwrap_or(&empty_custom);
+                let mut ctx_m: Vec<(usize, usize)> = Vec::new();
                 let (my_geom, my_font, my_custom) = apply_css_node(
                     &mut node,
-                    &rules_by_tag,
-                    &universal_rules,
-                    has_active_rules,
+                    &pre.rules_by_tag,
+                    &pre.universal_rules,
+                    pre.has_active_rules,
                     max_layer_rank,
-                    any_doc_revert_layer,
+                    pre.any_doc_revert_layer,
                     &props,
                     &dom,
                     nid,
@@ -12335,7 +12960,16 @@ fn apply_css(
                     has_use,
                     &mut use_records,
                     &mut use_envs,
+                    None,
+                    None,
+                    if has_ctx_rules { Some(&mut ctx_m) } else { None },
                 );
+                if has_ctx_rules {
+                    light_ctx_matches.push(ctx_m);
+                }
+                if let Some(oid) = orig_oid {
+                    node.attrs.insert(CSS_USE_ORIG_ATTR.to_string(), oid.to_string());
+                }
                 geom_stack.push(my_geom);
                 font_stack.push(my_font);
                 custom_stack.push(my_custom);
@@ -12361,8 +12995,27 @@ fn apply_css(
         }
     }
 
+    if has_ctx_rules && !target_nids.is_empty() {
+        let marks = compute_differing_use_targets(
+            &dom,
+            &target_nids,
+            &use_target_langs,
+            &use_nid_target,
+            &pre.rules_by_tag,
+            &pre.universal_rules,
+            &pre.ctx_disp_orders,
+            &light_ctx_matches,
+            pre.has_lang_ctx,
+        );
+        if !marks.is_empty() {
+            apply_use_vars_marks(root, &marks);
+        }
+    }
+
+    let any_doc_revert_layer = pre.any_doc_revert_layer;
+    drop(pre);
     drop(props);
-    if has_use && !use_records.is_empty() {
+    if has_use && (!use_records.is_empty() || has_ctx_rules) {
         Some(CssUseContext {
             prop_defs,
             max_layer_rank,
@@ -12371,6 +13024,11 @@ fn apply_css(
             root_vh,
             records: use_records,
             use_envs,
+            has_ctx_rules,
+            any_doc_revert_layer,
+            rules: if has_ctx_rules { rules } else { Vec::new() },
+            layer_ranks: if has_ctx_rules { layer_ranks } else { Vec::new() },
+            orig_snapshots,
         })
     } else {
         if has_use && !use_envs.is_empty() {
@@ -12380,16 +13038,268 @@ fn apply_css(
     }
 }
 
+fn build_shadow_css_dom(
+    shadow_root: &XmlNode,
+    orig_snapshots: &[CssOrigSnapshot],
+    init_lang: Option<&str>,
+) -> Vec<CssNode> {
+    let mut dom: Vec<CssNode> = Vec::new();
+    let mut stack: Vec<(&XmlNode, Option<usize>, Option<String>)> =
+        vec![(shadow_root, None, init_lang.map(str::to_string))];
+    while let Some((node, parent_id, inh_lang)) = stack.pop() {
+        let snap = node.attrs.get(CSS_USE_ORIG_ATTR)
+            .and_then(|s| s.parse::<usize>().ok())
+            .and_then(|oid| orig_snapshots.get(oid));
+        let (local, ns, id, classes, attrs, own_lang, has_text) = if let Some(sp) = snap {
+            (
+                sp.tag.clone(),
+                sp.ns.clone(),
+                sp.id.clone(),
+                sp.classes.clone(),
+                sp.css_attrs.clone(),
+                sp.own_lang.clone(),
+                sp.has_non_empty_text,
+            )
+        } else {
+            let loc = strip_ns(&node.tag).to_string();
+            (loc, String::new(), None, Vec::new(), HashMap::new(), None, !node.text.is_empty())
+        };
+        let lang = own_lang.or(inh_lang);
+        let is_nested_use = node.attrs.contains_key(foreign::OPENED);
+        let nid = dom.len();
+        let child_index = if let Some(pid) = parent_id {
+            let idx = dom[pid].children.len();
+            dom[pid].children.push(nid);
+            idx
+        } else {
+            0
+        };
+        dom.push(CssNode {
+            tag: local,
+            ns,
+            id,
+            classes,
+            attrs,
+            parent: parent_id,
+            children: Vec::new(),
+            child_index,
+            type_index: 0,
+            type_count: 1,
+            has_non_empty_text: has_text,
+            lang: lang.clone(),
+            is_shadow: true,
+        });
+        if !is_nested_use {
+            for ch in node.children.iter().rev() {
+                stack.push((ch, Some(nid), lang.clone()));
+            }
+        }
+    }
+    let dom_len = dom.len();
+    for i in 0..dom_len {
+        let kids = dom[i].children.clone();
+        if !kids.is_empty() {
+            let mut counts: HashMap<(String, String), usize> = HashMap::new();
+            for &cid in &kids {
+                let key = (dom[cid].ns.clone(), dom[cid].tag.clone());
+                let idx_t = *counts.get(&key).unwrap_or(&0);
+                dom[cid].type_index = idx_t;
+                counts.insert(key, idx_t + 1);
+            }
+            for &cid in &kids {
+                let key = (dom[cid].ns.clone(), dom[cid].tag.clone());
+                dom[cid].type_count = counts[&key];
+            }
+        }
+    }
+    dom
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reapply_shadow_root(
+    shadow_root: &mut XmlNode,
+    use_custom: &Option<std::rc::Rc<CustomEnv>>,
+    use_font: f64,
+    use_geom: &HashMap<String, String>,
+    use_lang: Option<&str>,
+    rules_by_tag: &HashMap<&str, Vec<PreCssRule<'_>>>,
+    universal_rules: &[PreCssRule<'_>],
+    has_active_rules: bool,
+    props: &PropLookup<'_>,
+    ctx: &CssUseContext,
+) {
+    enum SStep {
+        Enter(XmlNode),
+        Exit,
+    }
+    let sdom = build_shadow_css_dom(shadow_root, &ctx.orig_snapshots, use_lang);
+    let mut scache = CssMatchCache::default();
+    let mut dom_cursor = 0usize;
+    let mut geom_stack: Vec<HashMap<String, String>> = vec![use_geom.clone()];
+    let mut font_stack: Vec<f64> = vec![use_font];
+    let mut custom_stack: Vec<Option<std::rc::Rc<CustomEnv>>> = vec![use_custom.clone()];
+    let mut dummy_records: Vec<CssUseNodeData> = Vec::new();
+    let mut dummy_envs: Vec<CssUseEnv> = Vec::new();
+    let mut root_font = ctx.root_font;
+    let mut root_vw = ctx.root_vw;
+    let mut root_vh = ctx.root_vh;
+
+    let owned = std::mem::replace(
+        shadow_root,
+        XmlNode { tag: String::new(), attrs: HashMap::new(), children: Vec::new(), text: String::new() },
+    );
+    let mut out_stack: Vec<XmlNode> = Vec::new();
+    let mut work: Vec<SStep> = vec![SStep::Enter(owned)];
+
+    while let Some(step) = work.pop() {
+        match step {
+            SStep::Enter(mut node) => {
+                let nid = dom_cursor;
+                dom_cursor += 1;
+                let is_opened_use = node.attrs.contains_key(foreign::OPENED);
+                let oid = node.attrs.remove(CSS_USE_ORIG_ATTR).and_then(|s| s.parse::<usize>().ok());
+                node.attrs.remove(CSS_USE_ENV_ATTR);
+                node.attrs.remove(CSS_USE_DATA_ATTR);
+                node.attrs.remove(CSS_USE_VARS_ATTR);
+                let orig_tag = if let Some(sp) = oid.and_then(|i| ctx.orig_snapshots.get(i)) {
+                    let soft_vp = node.attrs.get(foreign::SOFT_VP_CLIP).cloned();
+                    let tp_tf = node.attrs.get(foreign::TEXTPATH_TRANSFORM_ATTR).cloned();
+                    let tp_pl = node.attrs.get(foreign::TEXTPATH_PATH_LENGTH_ATTR).cloned();
+                    let tp_path = (sp.tag == "textPath").then(|| node.attrs.get("path").cloned()).flatten();
+                    let boxed_wh = ((sp.tag == "symbol" || sp.tag == "svg") && strip_ns(&node.tag) == "svg")
+                        .then(|| (node.attrs.get("width").cloned(), node.attrs.get("height").cloned()));
+                    node.attrs.clear();
+                    for (k, v) in &sp.attrs {
+                        if !matches!(k.as_str(), "id" | CSS_USE_ENV_ATTR | CSS_USE_DATA_ATTR | CSS_USE_VARS_ATTR | CSS_USE_ORIG_ATTR) {
+                            node.attrs.insert(k.clone(), v.clone());
+                        }
+                    }
+                    if is_opened_use {
+                        node.attrs.insert(foreign::OPENED.to_string(), String::new());
+                        for p in ["href", "xlink:href", "width", "height"] {
+                            node.attrs.remove(p);
+                        }
+                    }
+                    if let Some(v) = soft_vp { node.attrs.insert(foreign::SOFT_VP_CLIP.to_string(), v); }
+                    if let Some(v) = tp_tf { node.attrs.insert(foreign::TEXTPATH_TRANSFORM_ATTR.to_string(), v); }
+                    if let Some(v) = tp_pl { node.attrs.insert(foreign::TEXTPATH_PATH_LENGTH_ATTR.to_string(), v); }
+                    if let Some(v) = tp_path { node.attrs.insert("path".to_string(), v); }
+                    if let Some((bw, bh)) = boxed_wh {
+                        if let Some(w) = bw { node.attrs.insert("width".to_string(), w); }
+                        if let Some(h) = bh { node.attrs.insert("height".to_string(), h); }
+                    }
+                    sp.tag.clone()
+                } else {
+                    strip_ns(&node.tag).to_string()
+                };
+                let geom_tag = if is_opened_use { "use".to_string() } else { strip_ns(&node.tag).to_string() };
+                let parent_geom = geom_stack.last().unwrap();
+                let parent_font = *font_stack.last().unwrap();
+                let parent_custom = custom_stack.last().unwrap();
+                let (my_geom, my_font, my_custom) = apply_css_node(
+                    &mut node,
+                    rules_by_tag,
+                    universal_rules,
+                    has_active_rules,
+                    ctx.max_layer_rank,
+                    ctx.any_doc_revert_layer,
+                    props,
+                    &sdom,
+                    nid,
+                    &mut scache,
+                    false,
+                    parent_geom,
+                    parent_font,
+                    parent_custom,
+                    &mut root_font,
+                    &mut root_vw,
+                    &mut root_vh,
+                    false,
+                    &mut dummy_records,
+                    &mut dummy_envs,
+                    Some(&orig_tag),
+                    Some(&geom_tag),
+                    None,
+                );
+                if is_opened_use {
+                    let next_lang = sdom.get(nid).and_then(|d| d.lang.as_deref());
+                    for ch in &mut node.children {
+                        reapply_shadow_root(
+                            ch, &my_custom, my_font, &my_geom, next_lang,
+                            rules_by_tag, universal_rules, has_active_rules, props, ctx,
+                        );
+                    }
+                    geom_stack.push(my_geom);
+                    font_stack.push(my_font);
+                    custom_stack.push(my_custom);
+                    out_stack.push(node);
+                    work.push(SStep::Exit);
+                } else {
+                    geom_stack.push(my_geom);
+                    font_stack.push(my_font);
+                    custom_stack.push(my_custom);
+                    let children = std::mem::take(&mut node.children);
+                    out_stack.push(node);
+                    work.push(SStep::Exit);
+                    for child in children.into_iter().rev() {
+                        work.push(SStep::Enter(child));
+                    }
+                }
+            }
+            SStep::Exit => {
+                geom_stack.pop();
+                font_stack.pop();
+                custom_stack.pop();
+                let finished = out_stack.pop().unwrap();
+                if let Some(parent) = out_stack.last_mut() {
+                    parent.children.push(finished);
+                } else {
+                    *shadow_root = finished;
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// Re-resolve custom properties and `var(...)` inside opened `<use>` shadow
 /// subtrees using each `<use>` element's own inherited custom property
-/// environment (Row 777), and strip all temporary `_css_use_*` attributes.
+/// environment (Row 777), and re-match context-dependent stylesheet selectors
+/// inside each `<use>` shadow tree as a standalone tree (Row 790).
 pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseContext) {
+    let props = PropLookup::new(&ctx.prop_defs);
+    if ctx.has_ctx_rules {
+        let pre = build_pre_rules(&ctx.rules, &ctx.layer_ranks, ctx.max_layer_rank);
+        let mut scan: Vec<&mut XmlNode> = vec![root];
+        while let Some(node) = scan.pop() {
+            let env_id = node.attrs.remove(CSS_USE_ENV_ATTR).and_then(|s| s.parse::<usize>().ok());
+            node.attrs.remove(CSS_USE_DATA_ATTR);
+            node.attrs.remove(CSS_USE_VARS_ATTR);
+            node.attrs.remove(CSS_USE_ORIG_ATTR);
+            if node.attrs.contains_key(foreign::OPENED)
+                && let Some(eid) = env_id
+                && let Some(ue) = ctx.use_envs.get(eid)
+            {
+                for ch in &mut node.children {
+                    reapply_shadow_root(
+                        ch, &ue.custom, ue.font, &ue.geom, ue.lang.as_deref(),
+                        &pre.rules_by_tag, &pre.universal_rules, pre.has_active_rules, &props, ctx,
+                    );
+                }
+            } else {
+                for ch in node.children.iter_mut().rev() {
+                    scan.push(ch);
+                }
+            }
+        }
+        return;
+    }
+
     enum Step {
         Enter(XmlNode),
         Exit(bool),
     }
 
-    let props = PropLookup::new(&ctx.prop_defs);
     let mut geom_stack: Vec<HashMap<String, String>> = Vec::new();
     let mut font_stack: Vec<f64> = Vec::new();
     let mut custom_stack: Vec<Option<std::rc::Rc<CustomEnv>>> = Vec::new();
@@ -12407,6 +13317,7 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                 let env_id = node.attrs.remove(CSS_USE_ENV_ATTR).and_then(|s| s.parse::<usize>().ok());
                 let data_id = node.attrs.remove(CSS_USE_DATA_ATTR).and_then(|s| s.parse::<usize>().ok());
                 node.attrs.remove(CSS_USE_VARS_ATTR);
+                node.attrs.remove(CSS_USE_ORIG_ATTR);
 
                 let pushed = if custom_stack.is_empty() {
                     if node.attrs.contains_key(foreign::OPENED)
@@ -12613,7 +13524,7 @@ fn apply_css_only(root: &mut XmlNode, record_use_vars: bool) -> Option<CssUseCon
             }
         }
     }
-    apply_css(root, &rules, &layer_ranks, prop_defs, record_use_vars)
+    apply_css(root, rules, layer_ranks, prop_defs, record_use_vars)
 }
 
 pub fn svg_to_document(svg: &str) -> Document {
@@ -12636,7 +13547,10 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     let use_css_ctx = apply_css_only(&mut root, true);
     let old_jas = is_old_jas_svg(&root);
     set_aside_undrawn(&mut root);
-    flatten_deep_groups(&mut root);
+    let defer_flatten = use_css_ctx.as_ref().is_some_and(|c| c.has_ctx_rules);
+    if !defer_flatten {
+        flatten_deep_groups(&mut root);
+    }
     let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
@@ -12782,6 +13696,16 @@ pub fn try_open_svg_document(svg: &str) -> Option<Document> {
     let mut doc = try_svg_to_document(svg)?;
     open_pages(&mut doc, svg);
     Some(doc)
+}
+
+/// What File > Open does with a file's text: the document, with its pages, or,
+/// for text that is not well-formed XML, the parameters of
+/// `workspace/dialogs/open_refused_notice.yaml`. A refused file opens NO canvas:
+/// an empty one under the file's own name looks like the drawing, and saving it
+/// would put an empty drawing in its place.
+pub fn open_svg_or_refuse(svg: &str, filename: &str) -> Result<Document, serde_json::Map<String, serde_json::Value>> {
+    try_open_svg_document(svg)
+        .ok_or_else(|| serde_json::Map::from_iter([("filename".to_string(), filename.into())]))
 }
 
 /// The pages a person gets on open: the root's stated sheet when the file
@@ -16847,6 +17771,25 @@ mod tests {
     }
 
     #[test]
+    fn characters_a_file_can_not_hold() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/characters.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid characters.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert_eq!(cases.len(), 9);
+        for case in cases {
+            let (name, said, want) = (&case["name"], case["in"].as_str().unwrap(), case["out"].as_str().unwrap());
+            assert_eq!(escape_xml(said), want, "{name}");
+            let text = TextElem::from_string(9.0, 20.0, said, "sans-serif", 16.0, "normal", "normal", "none", 0.0, 0.0,
+                None, None, CommonProps::default());
+            let mut doc = svg_to_document(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>"#);
+            doc.layers[0].children_mut().unwrap()[0] = std::rc::Rc::new(Element::Text(text));
+            let saved = document_to_svg(&doc);
+            assert!(saved.contains(&format!(">{want}<")), "{name}:\n{saved}");
+            assert!(try_svg_to_document(&saved).is_some(), "{name}: the saved drawing does not open");
+        }
+    }
+
+    #[test]
     fn default_attrs_idempotence_corpus() {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/default_attrs_idempotence.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid default_attrs_idempotence.json");
@@ -17466,7 +18409,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_gradients/stop_offsets_and_cut_color.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid stop_offsets_and_cut_color.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 7);
+        assert!(cases.len() >= 18);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
@@ -17591,6 +18534,80 @@ mod damaged_path_data_tests {
                 "{name}: layer name mismatch"
             );
         }
+    }
+
+    #[test]
+    fn svg_broken_xml_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert_eq!(cases.len(), 65);
+        let notice = &data["refused_notice"];
+        let filename = notice["filename"].as_str().unwrap();
+        // What the person is told, in the words of open_refused_notice.yaml.
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
+        let spec = ws.dialog("open_refused_notice").expect("open_refused_notice dialog exists");
+        assert_eq!(spec["summary"], notice["summary"]);
+        let said = |params: &serde_json::Map<String, serde_json::Value>| -> Vec<serde_json::Value> {
+            let ds = crate::interpreter::dialog_state::build_dialog_state(
+                "open_refused_notice", params, &serde_json::Map::new(), &serde_json::Value::Null).expect("the dialog opens");
+            let ctx = serde_json::json!({ "state": {}, "dialog": ds.state, "param": ds.params });
+            spec["content"]["children"].as_array().unwrap().iter().filter(|c| c["type"] == "text")
+                .map(|c| crate::interpreter::expr::eval_text(c["content"].as_str().unwrap(), &ctx).into()).collect()
+        };
+        let mut failed = Vec::new();
+        // A file's name is a value, never an expression: "not finished.svg" is not `true`.
+        let names = notice["names"].as_array().unwrap();
+        assert_eq!(names.len(), 8);
+        for name in names.iter().map(|n| n.as_str().unwrap()) {
+            let want: Vec<_> = notice["lines"].as_array().unwrap().iter()
+                .map(|l| serde_json::Value::from(l.as_str().unwrap().replace(filename, name))).collect();
+            let got = said(&open_svg_or_refuse("<svg", name).unwrap_err());
+            if got != want {
+                failed.push(format!("the name {name:?}: said {got:?}"));
+            }
+        }
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = c["svg"].as_str().unwrap();
+            let well_formed = c["well_formed"].as_bool().unwrap();
+            let got = try_svg_to_document(svg);
+            if !well_formed {
+                if got.is_some() {
+                    failed.push(format!("{name}: expected None from try_svg_to_document, got Some"));
+                    continue;
+                }
+                if try_open_svg_document(svg).is_some() {
+                    failed.push(format!("{name}: expected None from try_open_svg_document, got Some"));
+                    continue;
+                }
+                match open_svg_or_refuse(svg, filename) {
+                    Err(params) if serde_json::json!(said(&params)) == notice["lines"] => {}
+                    other => failed.push(format!("{name}: opened, or said {:?}", other.map(|_| ()).map_err(|p| said(&p)))),
+                }
+                let fallback = svg_to_document(svg);
+                if fallback.layers.len() != 1
+                    || !fallback.layers[0].children().unwrap().is_empty()
+                    || fallback.layers[0].common().name.as_deref() != Some("Layer")
+                {
+                    failed.push(format!("{name}: expected single empty Layer fallback"));
+                }
+            } else {
+                let Some(doc) = got else {
+                    failed.push(format!("{name}: expected Some from try_svg_to_document, got None"));
+                    continue;
+                };
+                let count: usize = doc.layers.iter().map(|l| l.children().unwrap().len()).sum();
+                let want = c["expected_elements"].as_u64().unwrap() as usize;
+                if count != want {
+                    failed.push(format!("{name}: expected {want} elements, got {count}"));
+                }
+                if open_svg_or_refuse(svg, filename).is_err() {
+                    failed.push(format!("{name}: refused"));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "broken_xml.json mismatches ({}/{}):\n{}", failed.len(), cases.len(), failed.join("\n"));
     }
 
     #[test]
@@ -18351,7 +19368,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/live_uses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid live_uses.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 104);
+        assert!(cases.len() >= 109);
         each_twin(cases);
         // Two sides that both lost their copy are alike: the name says where one lives.
         for c in cases {
@@ -18388,8 +19405,39 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 363);
+        assert!(cases.len() >= 453);
         each_twin(cases);
+    }
+
+    /// Row 798: `path="" href="#p"` stays empty (SVG 2), and `href="" xlink:href="#pat"` does not report pattern unread.
+    #[test]
+    fn textpath_empty_path_stays_empty_and_empty_href_unread() {
+        let empty_path_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><defs><path id="p" d="M10 60 H110"/></defs><text font-size="14"><textPath path="" href="#p">HI</textPath></text></svg>"##;
+        let doc = svg_to_document(empty_path_svg);
+        let Element::TextPath(tp) = &*doc.layers[0].children().unwrap()[0] else { panic!("expected TextPath") };
+        assert!(tp.d.is_empty(), "path=\"\" must not fall back to href");
+
+        let unread_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100"><defs><pattern id="pat" width="10" height="10"><rect width="10" height="10"/></pattern><rect id="r" width="20" height="20" fill="url(#pat)"/></defs><use href="" xlink:href="#r"/></svg>"##;
+        assert!(svg_unread_parts(unread_svg).is_empty());
+    }
+
+    /// Row 818: negative startOffset round-trips and spoofed `_jas_tp_offset_px` is ignored.
+    #[test]
+    fn textpath_negative_startoffset_and_spoof_guard() {
+        let neg_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text x="-10" font-size="14"><textPath path="M15 40 L115 40">HIL</textPath></text></svg>"#;
+        let doc = svg_to_document(neg_svg);
+        let Element::TextPath(tp) = &*doc.layers[0].children().unwrap()[0] else { panic!("expected TextPath") };
+        assert!((tp.start_offset - (-0.1)).abs() < 1e-9, "{}", tp.start_offset);
+        let saved = document_to_svg(&doc);
+        assert!(saved.contains(r#"startOffset="-10%""#), "{saved}");
+        let doc2 = svg_to_document(&saved);
+        let Element::TextPath(tp2) = &*doc2.layers[0].children().unwrap()[0] else { panic!("expected TextPath") };
+        assert!((tp2.start_offset - (-0.1)).abs() < 1e-9, "{}", tp2.start_offset);
+
+        let spoof_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><text font-size="14"><textPath path="M15 40 L115 40" _jas_tp_offset_px="50">HIL</textPath></text></svg>"#;
+        let spoof_doc = svg_to_document(spoof_svg);
+        let Element::TextPath(stp) = &*spoof_doc.layers[0].children().unwrap()[0] else { panic!("expected TextPath") };
+        assert!(stp.start_offset.abs() < 1e-9, "{}", stp.start_offset);
     }
 
     /// Row 769: `startOffset` length scaling by `<path pathLength>` boundary cases.
@@ -18529,7 +19577,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 128);
+        assert!(cases.len() >= 136);
         each_twin(cases);
     }
 
@@ -18547,7 +19595,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 243);
+        assert!(cases.len() >= 276);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
@@ -18588,6 +19636,16 @@ mod clip_path_and_mask_save_tests {
         );
         let d3 = svg_to_document(&amp_list);
         assert!(crate::geometry::test_json::document_to_test_json(&d3).contains("\"r\":1.0"));
+
+        // The selector around a rule stands in it once for each `&`: 3^18 readings, if each is read again.
+        for nest in ["&,&,&{", "&&&{"] {
+            let shared = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style><![CDATA[rect{{{}fill:#ff0000{}]]></style><rect width=\"1\" height=\"1\"/></svg>",
+                nest.repeat(18),
+                "}".repeat(19),
+            );
+            assert!(crate::geometry::test_json::document_to_test_json(&svg_to_document(&shared)).contains("\"r\":1.0"), "{nest}");
+        }
 
         let layers_css: String = (0..2000).map(|i| format!("@layer a{i}{{rect{{fill:#ff0000}}}}")).collect();
         let many_layers = format!(
@@ -18955,6 +20013,29 @@ mod clip_path_and_mask_save_tests {
             if c.get("expect_subtree_has_no_transform").and_then(|v| v.as_bool()) == Some(true) {
                 assert!(mask.subtree.common().transform.is_none(), "{name}: subtree must not absorb undo transform");
             }
+        }
+    }
+
+    /// The panel's word for no line is empty; no SVG holds it, so no case of the
+    /// shared corpus can.
+    #[test]
+    fn an_empty_word_for_the_line_of_a_text_is_no_line() {
+        let ranges = r#"<tspan>AB</tspan><tspan text-decoration="underline">CD</tspan>"#;
+        let look = r#"font-family="sans-serif" font-size="16""#;
+        for text in [
+            format!(r#"<text x="10" y="50" {look} xml:space="preserve">{ranges}</text>"#),
+            format!(r#"<text {look}><textPath path="M10,50 L200,50" xml:space="preserve">{ranges}</textPath></text>"#),
+        ] {
+            let mut doc = svg_to_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 100">{text}</svg>"#));
+            let Element::Layer(layer) = &mut doc.layers[0] else { panic!("expected a layer") };
+            match std::rc::Rc::make_mut(&mut layer.children[0]) {
+                Element::Text(t) => t.text_decoration = String::new(),
+                Element::TextPath(t) => t.text_decoration = String::new(),
+                _ => panic!("expected a text"),
+            }
+            let saved = document_to_svg(&doc);
+            assert!(saved.contains(ranges), "saved:\n{saved}");
+            assert_eq!(saved.matches("text-decoration").count(), 1, "saved:\n{saved}");
         }
     }
 

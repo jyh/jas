@@ -445,21 +445,13 @@ func onCanvas(_ model: Model, _ path: ElementPath) -> (Double, Double) -> CGPoin
     }
 }
 
-/// Returns true if `path` resolves to an element in `doc` without trapping.
+/// Whether `path` names an element of `doc`, as `getElement` and
+/// `replaceElement` walk it: through groups, layers in layers and a Transformed
+/// wrapper. Rust asks `get_element(path).is_some()`. A walk of its own here
+/// entered a group alone until 2026-12-24, and what was typed in a layer in a
+/// layer was lost (row 851).
 public func pathIsValid(_ doc: Document, _ path: ElementPath) -> Bool {
-    if path.isEmpty { return false }
-    if path[0] < 0 || path[0] >= doc.layers.count { return false }
-    var children = doc.layers[path[0]].children
-    for k in 1..<path.count {
-        let idx = path[k]
-        if idx < 0 || idx >= children.count { return false }
-        if k == path.count - 1 { return true }
-        switch children[idx] {
-        case .group(let g): children = g.children
-        default: return false
-        }
-    }
-    return true
+    doc.tryGetElement(path) != nil
 }
 
 /// Build a new Text element with empty content for the type tool's

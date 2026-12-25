@@ -1339,6 +1339,20 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("lock_toggle_no_materialization.json")
 }
 
+/// §16.4: a selection never holds an element and its own descendant, whoever
+/// wrote it, and a duplicate of it is one copy; and a layer in a layer answers
+/// as a group does. Rust `operation_outermost_selection`.
+@Test func operationOutermostSelection() throws {
+    try runOperationFixture("outermost_selection.json")
+    try runOperationFixture("layer_in_a_layer.json")
+}
+
+/// Row 810: marquee selection over TransformedElem elements. Rust
+/// `operation_marquee_transformed`.
+@Test func operationMarqueeTransformed() throws {
+    try runOperationFixture("marquee_transformed.json")
+}
+
 /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through
 /// `Document.cyclingElementVisibility` / `namingElement`. Rust
 /// `operation_layers_row_ops`.
@@ -4869,6 +4883,8 @@ private let gestureFixtures = [
     // the fill. See PAINTBRUSH_TOOL.md.
     "paintbrush_paint_fill.json",
     "paintbrush_edit_in_scaled_group.json",
+    // An edit of one piece of a path of several, and from a path's first point (row 837).
+    "paintbrush_edit_pieces.json",
     "recorded_rect.json",
     "recorded_rect_panzoom.json",
     "recorded_blob_dot.json",
@@ -4923,6 +4939,7 @@ private let gestureFixtures = [
     // YAML coverage census, NOT_YET_BUILT tools (2026-10-10): the first
     // gesture case for five tools that need no prior selection.
     "pencil_drag.json",
+    "paint_in_hand.json",
     "lasso_around_rect.json",
     "magic_wand_click.json",
     "partial_selection_marquee_corner.json",
@@ -4945,6 +4962,7 @@ private let gestureFixtures = [
     "scale_drag_double.json",
     "shear_drag_along_diagonal.json",
     "eyedropper_click_copies_to_selection.json",
+    "eyedropper_click_copies_to_a_wrapped_shape.json",
     "pen_closed_triangle.json",
     "add_anchor_point_on_line.json",
     "add_anchor_point_in_scaled_group.json",
@@ -4955,10 +4973,15 @@ private let gestureFixtures = [
     "anchor_point_press_smooth_collapses.json",
     "smooth_zigzag.json",
     "smooth_zigzag_in_scaled_group.json",
+    // A path of several pieces, each refitted by itself (row 837).
+    "smooth_pieces.json",
     "path_eraser_cuts_line.json",
     "path_eraser_cuts_transformed_line.json",
     "path_eraser_cuts_line_in_scaled_group.json",
     "path_eraser_cuts_radial_path.json",
+    // Closed paths, paths of several pieces, and one move over two sides (row 832).
+    "path_eraser_pieces.json",
+    "in_an_inner_layer.json",
     "hand_drag_pans.json",
     "zoom_click_zooms_in.json",
 ]
@@ -5064,6 +5087,7 @@ private func runGestureModel(_ tc: [String: Any], opening: Bool = false,
     // Optional non-identity view seed (VIEWSEED) — before `activate`, since a
     // tool's on_enter may snapshot the view.
     seedCaseView(model, tc)
+    seedCasePaint(model, tc)
     seedCaseSelection(model, tc)
 
     let ctx = gestureToolContext(model)
@@ -5835,7 +5859,7 @@ private func scriptUsesForms(_ script: [String: Any]) -> Bool {
             }
         }
         let tc: [String: Any] = ["name": item, "setup_svg": script["setup_svg"]!, "tool": script["tool"]!,
-                                 "app_state": script["app_state"] ?? [:], "events": events]
+                                 "app_state": script["app_state"] ?? [:], "paint": try freshPaint(), "events": events]
         let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let model = runGestureModel(tc, opening: true) { ev, model in
@@ -6674,6 +6698,22 @@ private func seedCaseView(_ model: Model, _ tc: [String: Any]) {
     if let v = num("view_offset_y") { model.viewOffsetY = v }
     if let v = num("viewport_w") { model.viewportW = v }
     if let v = num("viewport_h") { model.viewportH = v }
+}
+
+/// Seed the case's optional `paint`, the fill and the stroke in hand (each as
+/// the canonical test JSON writes it, null for none). Without the key a case
+/// starts from a bare model: no fill, a black stroke of 1. Mirrors Rust's
+/// `seed_case_paint`.
+private func seedCasePaint(_ model: Model, _ tc: [String: Any]) {
+    guard let paint = tc["paint"] as? [String: Any] else { return }
+    (model.defaultFill, model.defaultStroke) = paintFromTestJson(paint)
+}
+
+/// The fill and the stroke in hand in an app just started, as a case states
+/// them. Mirrors Rust's `fresh_paint`.
+private func freshPaint() throws -> [String: Any] {
+    let app = AppDefaults(), said = paintTestJson(fill: app.fill, stroke: app.stroke)
+    return try JSONSerialization.jsonObject(with: Data(said.utf8)) as! [String: Any]
 }
 
 /// OPTIONAL third assertion: `expected_view`.

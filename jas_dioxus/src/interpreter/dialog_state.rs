@@ -311,32 +311,9 @@ pub fn build_dialog_state(
         }
     }
 
-    // Resolve param expressions against current state.
-    // Values that look like expressions (contain dots, keywords, operators)
-    // are evaluated; plain literal strings are passed through as-is.
-    let mut resolved_params = HashMap::new();
-    let state_ctx = serde_json::json!({"state": serde_json::Value::Object(live_state.clone())});
-    for (k, v) in raw_params {
-        if let Some(expr_str) = v.as_str() {
-            let looks_like_expr = expr_str.contains('.') || expr_str.contains('(')
-                || expr_str.contains(' ');
-            if looks_like_expr {
-                let result = expr::eval(expr_str, &state_ctx);
-                if matches!(result, super::expr_types::Value::Null) {
-                    // Expression evaluated to null — keep the original string
-                    // (it may have been a pre-resolved concrete value)
-                    resolved_params.insert(k.clone(), v.clone());
-                } else {
-                    resolved_params.insert(k.clone(), value_to_json(&result));
-                }
-            } else {
-                // Plain string literal — pass through directly
-                resolved_params.insert(k.clone(), v.clone());
-            }
-        } else {
-            resolved_params.insert(k.clone(), v.clone());
-        }
-    }
+    // The params are VALUES: the YAML's expressions were evaluated where the
+    // effect ran, in its scope. Evaluated again, a layer named "10 - 5" is 5.
+    let resolved_params: HashMap<_, _> = raw_params.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
 
     // Build init context: state + param + dialog (defaults so far)
     let mut dialog_state = defaults.clone();
@@ -450,6 +427,19 @@ mod tests {
         assert_eq!(ds.params.get("mode"), Some(&serde_json::json!("create")));
         assert_eq!(ds.state.get("name"), Some(&serde_json::json!("Lyr")), "{:?}", ds.state);
         assert_eq!(ds.anchor, None);
+    }
+
+    /// Params are VALUES: a layer's own name is shown as it is, though it reads
+    /// as an expression.
+    #[test]
+    fn a_param_that_reads_as_an_expression_stays_as_it_is() {
+        for name in ["10 - 5", "not done", "Sky (2)", "state.x", "'a.b'", "true and true"] {
+            let params = serde_json::Map::from_iter([("name".to_string(), serde_json::json!(name))]);
+            let ds = build_dialog_state("layer_options", &params, &serde_json::Map::new(), &serde_json::Value::Null)
+                .expect("layer_options is a dialog");
+            assert_eq!(ds.params.get("name"), Some(&serde_json::json!(name)));
+            assert_eq!(ds.state.get("name"), Some(&serde_json::json!(name)));
+        }
     }
 
     /// An id the workspace does not define opens nothing.

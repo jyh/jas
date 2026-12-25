@@ -125,19 +125,28 @@ element.
 
 ### Splice at `on_mouseup`
 
-1. On the target's flattened polyline, find the flat point closest
-   to the final drag position. If distance >
-   `paintbrush_edit_within`, abort (no commit). Record as
-   `exit_idx`.
-2. Flatten target's commands with a parallel `cmd_map` (same helper
-   the Smooth tool uses — `flatten_with_cmd_map`).
+A target may be of several pieces (SMOOTH_TOOL.md § Algorithm says
+what a piece is). The edit is of the piece the press was on, and every
+other piece stays as it is: two lines side by side in one path are two
+lines, wherever the drag ends.
+
+1. On the flattened polyline of that piece, find the flat point
+   closest to the final drag position. If distance >
+   `paintbrush_edit_within`, abort (no commit), also when another
+   piece is nearer. Record as `exit_idx`.
+2. Flatten the piece's commands with a parallel `cmd_map` (same
+   helper the Smooth tool uses — `flatten_with_cmd_map`).
 3. Map `[min(entry_idx, exit_idx), max(entry_idx, exit_idx)]` back
-   to a command range `[c0..c1]` via `cmd_map`.
-4. Prepend `target.commands[c0]`'s start-point to the drag buffer
-   (seamless splice; mirrors Smooth § Algorithm step 4).
+   to a command range `[c0..c1]` via `cmd_map`. The piece's MoveTo is
+   never replaced: a range that begins at the piece's first point
+   begins with the command after the move.
+4. Prepend the start-point of the piece's command `c0` to the drag
+   buffer (seamless splice; mirrors Smooth § Algorithm step 4).
 5. Run `fit_curve(buffer, fit_error)` using the
    `paintbrush_fidelity`-derived `fit_error`.
-6. Replace `target.commands[c0..c1]` with the fit output.
+6. Replace the piece's commands `[c0..c1]` with the fit output.
+
+Pinned by `test_fixtures/gestures/paintbrush_edit_pieces.json`.
 
 ### Where the path is drawn
 
@@ -181,7 +190,9 @@ new paths. To rebrush an existing path, use the Brushes panel.
 ### Edge cases
 
 - **Closed target path, drag crossing the seam.** Flat indices
-  wrap; replace the *shorter* of the two possible arcs.
+  wrap; replace the *shorter* of the two possible arcs. ⚠️ Not built
+  in any app: the arc that does not cross the seam is replaced,
+  however long it is.
 - **Drag returning near the entry point** (`entry_idx ≈
   exit_idx`). Replacement range is a single point; fit-output
   degenerate. Abort and commit nothing.
@@ -276,5 +287,5 @@ current Phase 1 inertness of these modes on canvas commits.
   the same Alt semantics.
 - **Smooth** (`SMOOTH_TOOL.md`) — re-fits an existing path with a
   larger error tolerance; useful after a jittery Paintbrush drag.
-  Shares the `flatten_with_cmd_map` splice primitive used in §
+  Shares the splice (`FlatPiece::refit`) used in §
   Edit gesture.

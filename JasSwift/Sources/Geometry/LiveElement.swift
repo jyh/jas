@@ -1522,59 +1522,15 @@ private func ellipseToRing(cx: Double, cy: Double, rx: Double, ry: Double, preci
     }
 }
 
-/// Ring-aware path flattening. MoveTo starts a new ring; ClosePath
-/// finalizes. Open subpaths finalize at next MoveTo or end. Rings
-/// with fewer than 3 points are dropped. Bezier / quad segments use
-/// 20 steps; Smooth / Arc approximate as line-to-endpoint.
+/// The rings a boolean reads: the flattened points of each piece of `d`
+/// (``pathPieces(_:)``), so a piece drawn right after a close begins where the closed one
+/// began. A close adds no point: the reader of a ring closes it, an open piece too. A
+/// piece of fewer than three points is no ring. Mirrors Rust `flatten_path_to_rings`.
 public func flattenPathToRings(_ d: [PathCommand]) -> BoolPolygonSet {
-    let steps = 20
-    var rings: BoolPolygonSet = []
-    var cur: BoolRing = []
-    var cx: Double = 0, cy: Double = 0
-
-    func flush() {
-        if cur.count >= 3 { rings.append(cur) }
-        cur = []
-    }
-
-    for cmd in d {
-        switch cmd {
-        case .moveTo(let x, let y):
-            flush()
-            cur.append((x, y))
-            cx = x; cy = y
-        case .lineTo(let x, let y):
-            cur.append((x, y))
-            cx = x; cy = y
-        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
-            for i in 1...steps {
-                let t = Double(i) / Double(steps)
-                let mt = 1 - t
-                let px = mt*mt*mt*cx + 3*mt*mt*t*x1 + 3*mt*t*t*x2 + t*t*t*x
-                let py = mt*mt*mt*cy + 3*mt*mt*t*y1 + 3*mt*t*t*y2 + t*t*t*y
-                cur.append((px, py))
-            }
-            cx = x; cy = y
-        case .quadTo(let x1, let y1, let x, let y):
-            for i in 1...steps {
-                let t = Double(i) / Double(steps)
-                let mt = 1 - t
-                let px = mt*mt*cx + 2*mt*t*x1 + t*t*x
-                let py = mt*mt*cy + 2*mt*t*y1 + t*t*y
-                cur.append((px, py))
-            }
-            cx = x; cy = y
-        case .closePath:
-            flush()
-        case .smoothCurveTo(_, _, let x, let y),
-             .smoothQuadTo(let x, let y),
-             .arcTo(_, _, _, _, _, let x, let y):
-            cur.append((x, y))
-            cx = x; cy = y
-        }
-    }
-    flush()
-    return rings
+    pathPieces(d).map { piece in
+        if case .closePath? = piece.last { return flattenPathCommands(piece.dropLast()) }
+        return flattenPathCommands(piece)
+    }.filter { $0.count >= 3 }
 }
 
 // MARK: - GeneratedElem — parametric concept instance (CONCEPTS.md §6)
@@ -2305,6 +2261,16 @@ extension Element {
         case .layer(let l): return l.children
         case .live(.transformed(let t)): return [t.child]
         default: return []
+        }
+    }
+
+    /// What a group or a layer holds, a layer in a layer too; nil for any other
+    /// element. Rust `is_group_or_layer` and `children`.
+    public var members: [Element]? {
+        switch self {
+        case .group(let g): return g.children
+        case .layer(let l): return l.children
+        default: return nil
         }
     }
 

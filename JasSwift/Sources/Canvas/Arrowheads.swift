@@ -117,7 +117,7 @@ func arrowSetbacks(_ stroke: Stroke) -> (start: Double, end: Double) {
 }
 
 /// Collect significant points from path commands for tangent computation.
-private func collectPoints(_ cmds: [PathCommand]) -> [(Double, Double)] {
+func collectPoints(_ cmds: [PathCommand]) -> [(Double, Double)] {
     var pts: [(Double, Double)] = []
     for cmd in cmds {
         switch cmd {
