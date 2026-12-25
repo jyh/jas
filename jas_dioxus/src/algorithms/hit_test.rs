@@ -167,6 +167,14 @@ fn element_intersects_polygon_local(
         Element::Live(LiveVariant::Reference(r)) => r.drawn(resolver).is_some_and(|original| {
             element_intersects_polygon_with(&original, poly, &Within { outside: resolver, original: &r.target })
         }),
+        // A transformed wrapper places its child under `t.matrix` (the
+        // wrapper's own `common.transform` is already off `poly`).
+        Element::Live(LiveVariant::Transformed(t)) => t.matrix.inverse().is_some_and(|inv| {
+            let child_poly: Vec<(f64, f64)> = poly.iter()
+                .map(|&(x, y)| inv.apply_point(x, y))
+                .collect();
+            element_intersects_polygon_with(&t.child, &child_poly, resolver)
+        }),
         Element::Line(e) => {
             segment_intersects_polygon(e.x1, e.y1, e.x2, e.y2, poly)
         }
@@ -525,6 +533,17 @@ fn element_intersects_rect_local(
         // is already off the region).
         Element::Live(LiveVariant::Reference(r)) => r.drawn(resolver).is_some_and(|original| {
             element_intersects_rect_with(&original, rx, ry, rw, rh, &Within { outside: resolver, original: &r.target })
+        }),
+        // A transformed wrapper places its child under `t.matrix` (the
+        // wrapper's own `common.transform` is already off the region).
+        Element::Live(LiveVariant::Transformed(t)) => t.matrix.inverse().is_some_and(|inv| {
+            let corners = [
+                inv.apply_point(rx, ry),
+                inv.apply_point(rx + rw, ry),
+                inv.apply_point(rx + rw, ry + rh),
+                inv.apply_point(rx, ry + rh),
+            ];
+            element_intersects_polygon_with(&t.child, &corners, resolver)
         }),
         Element::Line(e) => {
             segment_intersects_rect(e.x1, e.y1, e.x2, e.y2, rx, ry, rw, rh)

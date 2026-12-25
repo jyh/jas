@@ -10,7 +10,7 @@ from __future__ import annotations
 from geometry.element import (
     Circle, CompoundShape, Element, Ellipse, GeneratedElem, Group, Layer,
     LiveElement, Line, Path, Polygon, Polyline, RecordedElem, Rect,
-    ReferenceElem, Text, TextPath, Transform,
+    ReferenceElem, Text, TextPath, Transform, TransformedElem,
     control_point_count,
     PathWalk,
 )
@@ -192,7 +192,7 @@ def segments_of_element(elem: Element) -> list[tuple[float, float, float, float]
         # dangling reference evaluates to empty (REFERENCE_GRAPH.md §3).
         # Explicit rather than folded into the catch-all, so a new live
         # kind has to say which side of that line it falls on.
-        case ReferenceElem() | RecordedElem() | GeneratedElem():
+        case ReferenceElem() | RecordedElem() | GeneratedElem() | TransformedElem():
             return []
         case _:
             return []
@@ -228,6 +228,17 @@ def _element_intersects_rect_local(elem: Element,
                                    rx: float, ry: float, rw: float, rh: float) -> bool:
     """Rect hit-test against raw (untransformed) coordinates."""
     match elem:
+        case TransformedElem():
+            inv = elem.matrix.inverse()
+            if inv is None:
+                return False
+            corners = [
+                inv.apply_point(rx, ry),
+                inv.apply_point(rx + rw, ry),
+                inv.apply_point(rx + rw, ry + rh),
+                inv.apply_point(rx, ry + rh),
+            ]
+            return element_intersects_polygon(elem.child, corners)
         case Line():
             return segment_intersects_rect(elem.x1, elem.y1, elem.x2, elem.y2,
                                             rx, ry, rw, rh)
@@ -345,6 +356,12 @@ def _element_intersects_polygon_local(elem: Element,
                                       poly: list[tuple[float, float]]) -> bool:
     """Polygon hit-test against raw (untransformed) coordinates."""
     match elem:
+        case TransformedElem():
+            inv = elem.matrix.inverse()
+            if inv is None:
+                return False
+            child_poly = [inv.apply_point(x, y) for x, y in poly]
+            return element_intersects_polygon(elem.child, child_poly)
         case Line():
             return segment_intersects_polygon(elem.x1, elem.y1, elem.x2, elem.y2, poly)
         case Rect():
