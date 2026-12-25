@@ -6,8 +6,9 @@
     "(interior_select_rect / groupSelectRect), Magic Wand (walk_eligible_in /",
     "doc.magic_wand.apply), and live-copy <use> resolution in marquee/click.",
     "Replayed by Python (workspace_interpreter/tests/test_selection_transformed_wrappers.py),",
-    "Rust (jas_dioxus/src/interpreter/effects.rs), and Swift",
-    "(JasSwift/Tests/Tools/SelectionTransformedWrappersTests.swift)."
+    "Rust (jas_dioxus/src/interpreter/effects.rs and jas_dioxus/src/tools/yaml_tool.rs),",
+    "and Swift (JasSwift/Tests/Tools/SelectionTransformedWrappersTests.swift and",
+    "JasSwift/Tests/Tools/YamlToolHitTestTests.swift)."
   ],
   "setup_svg": "transformed_hidden_locked.svg",
   "click_cases": [
@@ -173,5 +174,15 @@
     {"name": "untransformed_ref_select_rect_inside", "kind": "select_rect", "x": 325, "y": 15, "width": 6, "height": 6, "expect": [[0, 13]]},
     {"name": "untransformed_ref_select_rect_misses", "kind": "select_rect", "x": 295, "y": 15, "width": 6, "height": 6, "expect": []},
     {"name": "compound_with_use_operand_select_rect_edge_cross", "kind": "select_rect", "x": 335, "y": 166, "width": 30, "height": 6, "expect": [[0, 15]]}
+  ],
+  "wand_group_click_svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 120\" width=\"240pt\" height=\"120pt\">\n  <g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\">\n    <g id=\"two-color-group\">\n      <rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>\n      <rect x=\"30\" y=\"0\" width=\"20\" height=\"20\" fill=\"rgb(0,0,255)\" stroke=\"none\"/>\n    </g>\n    <g id=\"nested-group\">\n      <g id=\"inner-group\">\n        <rect x=\"60\" y=\"0\" width=\"20\" height=\"20\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>\n        <rect x=\"90\" y=\"0\" width=\"20\" height=\"20\" fill=\"rgb(0,128,0)\" stroke=\"none\"/>\n      </g>\n    </g>\n    <rect x=\"120\" y=\"0\" width=\"20\" height=\"20\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>\n    <rect x=\"150\" y=\"0\" width=\"20\" height=\"20\" fill=\"rgb(0,0,255)\" stroke=\"none\"/>\n    <rect x=\"180\" y=\"0\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"none\"/>\n    <g id=\"transformed-group\" data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" data-jas-matrix=\"matrix(1,0,0,1,0,40)\" transform=\"matrix(1,0,0,1,0,40)\">\n      <g>\n        <rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" fill=\"rgb(255,255,0)\" stroke=\"none\"/>\n      </g>\n    </g>\n  </g>\n</svg>\n",
+  "wand_group_click_cases": [
+    {"name": "click_red_in_two_color_group", "x": 10, "y": 10, "shift": false, "alt": false, "all_criteria_off": false, "initial_selection": [], "expect": [[0, 0, 0], [0, 1, 0, 0], [0, 2]]},
+    {"name": "click_blue_in_two_color_group", "x": 40, "y": 10, "shift": false, "alt": false, "all_criteria_off": false, "initial_selection": [], "expect": [[0, 0, 1], [0, 3]]},
+    {"name": "click_green_in_nested_group", "x": 100, "y": 10, "shift": false, "alt": false, "all_criteria_off": false, "initial_selection": [], "expect": [[0, 1, 0, 1]]},
+    {"name": "shift_click_blue_in_group_unions_with_red", "x": 40, "y": 10, "shift": true, "alt": false, "all_criteria_off": false, "initial_selection": [[0, 0, 0]], "expect": [[0, 0, 0], [0, 0, 1], [0, 3]]},
+    {"name": "alt_click_blue_in_group_subtracts_only_blues", "x": 40, "y": 10, "shift": false, "alt": true, "all_criteria_off": false, "initial_selection": [[0, 0, 0], [0, 0, 1], [0, 3]], "expect": [[0, 0, 0]]},
+    {"name": "click_red_in_group_all_criteria_off_selects_seed_leaf", "x": 10, "y": 10, "shift": false, "alt": false, "all_criteria_off": true, "initial_selection": [], "expect": [[0, 0, 0]]},
+    {"name": "click_transformed_group_wrapper_selects_wrapper", "x": 10, "y": 50, "shift": false, "alt": false, "all_criteria_off": false, "initial_selection": [], "expect": [[0, 5]]}
   ]
 }
