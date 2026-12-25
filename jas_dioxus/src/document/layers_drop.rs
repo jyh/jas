@@ -217,6 +217,7 @@ pub fn moved(doc: &Document, paths: &[ElementPath], parent: &ElementPath, index:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::document::SelectionKind;
     use crate::document::test_fixture::{group, rect};
 
     /// Block B of the M9 sitting's fixture (m9-street.svg), each leaf told
@@ -276,6 +277,19 @@ mod tests {
         let (out, moved) = dropped(&doc, &[vec![0, 0, 1, 0], vec![0, 0, 1, 2]], &vec![0, 0, 0]);
         assert_eq!(moved, vec![vec![0, 0, 0], vec![0, 0, 1]]);
         assert_eq!(selected_xs(&out), vec![Some(1.0), Some(3.0)]);
+    }
+
+    /// No operation of the corpus selects single points, so this one is asked here.
+    #[test]
+    fn an_element_with_some_points_selected_keeps_them_through_a_move() {
+        let mut doc = block_b(&[]);
+        doc.selection = vec![ElementSelection::partial(vec![0, 0, 1, 1], [1usize, 2])];
+        let Move::Moved(out, landed) = moved(&doc, &[vec![0, 0, 1, 1]], &vec![0, 0], 0) else { panic!("it may move") };
+        assert_eq!(landed, vec![vec![0, 0, 0]]);
+        // An entry's own equality is its path alone, so the kind is asked by itself.
+        assert_eq!((out.selection.len(), &out.selection[0].path), (1, &landed[0]));
+        assert_eq!(out.selection[0].kind, doc.selection[0].kind);
+        assert_ne!(out.selection[0].kind, SelectionKind::All);
     }
 
     #[test]

@@ -5523,7 +5523,7 @@ pub(crate) mod tests {
     /// byte-identically across apps (deterministic txn-N counter + parent edge).
     #[test]
     fn journal_txn_metadata() {
-        for fixture in ["operations/txn_metadata.json", "operations/txn_labels.json"] {
+        for fixture in ["operations/txn_metadata.json", "operations/txn_labels.json", "operations/txn_move_elements.json"] {
             let json_str = read_fixture(fixture);
             let tests: serde_json::Value = serde_json::from_str(&json_str).unwrap();
             for tc in tests.as_array().unwrap() {

@@ -98,3 +98,17 @@ private func selectedXs(_ doc: Document) -> [Double?] {
             "a group cannot drop into its own child")
     #expect(LayersPanel.dropped(before, src: [0, 0, 0], onto: [0, 0, 0]) == nil)
 }
+
+/// No operation of the shared corpus selects single points, so `moved` is
+/// asked for them here. Twin: Rust
+/// `an_element_with_some_points_selected_keeps_them_through_a_move`.
+@Test func anElementWithSomePointsSelectedKeepsThemThroughAMove() throws {
+    let before = blockB(selecting: []).replacing(selection: [.partial([0, 0, 1, 1], [1, 2])])
+    guard case .moved(let out, let landed) = LayersPanel.moved(before, [[0, 0, 1, 1]], under: [0, 0], at: 0) else {
+        Issue.record("it may move")
+        return
+    }
+    #expect(landed == [[0, 0, 0]])
+    #expect(out.selection.map(\.path) == [[0, 0, 0]])
+    #expect(out.selection.map(\.kind) == [.partial(SortedCps([1, 2]))])
+}

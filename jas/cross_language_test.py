@@ -2656,7 +2656,7 @@ class CrossLanguageTest(absltest.TestCase):
         # OP_LOG.md Increment 3a adds txn_labels.json: a txn carrying a `label`
         # stamps a named version onto the committed transaction, which surfaces
         # in the serialized journal's `label` field.
-        fixtures = ["txn_metadata.json", "txn_labels.json"]
+        fixtures = ["txn_metadata.json", "txn_labels.json", "txn_move_elements.json"]
         for fixture in fixtures:
             for tc in json.loads(_read_fixture(f"operations/{fixture}")):
                 svg = _read_fixture(f"svg/{tc['setup_svg']}")

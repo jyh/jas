@@ -1,0 +1,89 @@
+[
+  {
+    "_doc": [
+      "The Layers panel's drop in the journal: one operation, and its targets are the ids of what moved, in the drawing's order.",
+      "The layer Front has no id and tells none. A refused drop, an empty list and a row dropped where it stands change nothing,",
+      "so their transactions leave nothing."
+    ],
+    "name": "move_elements_targets",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "drop",
+        "ops": [
+          {
+            "op": "move_elements",
+            "paths": [
+              [
+                1
+              ],
+              [
+                0,
+                2
+              ],
+              [
+                0,
+                0
+              ]
+            ],
+            "parent": [
+              0
+            ],
+            "index": 1
+          }
+        ]
+      },
+      {
+        "name": "refused",
+        "ops": [
+          {
+            "op": "move_elements",
+            "paths": [
+              [
+                0,
+                1
+              ]
+            ],
+            "parent": [
+              0,
+              1
+            ],
+            "index": 0
+          }
+        ]
+      },
+      {
+        "name": "nothing",
+        "ops": [
+          {
+            "op": "move_elements",
+            "paths": [],
+            "parent": [
+              0
+            ],
+            "index": 0
+          }
+        ]
+      },
+      {
+        "name": "where it stands",
+        "ops": [
+          {
+            "op": "move_elements",
+            "paths": [
+              [
+                0,
+                0
+              ]
+            ],
+            "parent": [
+              0
+            ],
+            "index": 0
+          }
+        ]
+      }
+    ],
+    "expected_journal_json": "txn_move_elements_golden.json"
+  }
+]

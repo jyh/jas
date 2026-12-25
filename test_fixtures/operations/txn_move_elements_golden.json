@@ -1,0 +1,1 @@
+[{"actor":"artist","label":null,"lamport":0,"name":"drop","ops":[{"op":"move_elements","targets":["wall","inner"]}],"parent":null,"txn_id":"txn-0"}]
