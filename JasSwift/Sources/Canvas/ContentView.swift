@@ -603,11 +603,9 @@ public struct ContentView: View {
     /// the bundle-driven toolbar's native FillStrokeWidget keeps the same
     /// behavior.
     private func openToolbarColorPicker(forFill: Bool) {
-        let liveState = dialogStateScope(model: workspace.activeModel)
-        yamlDialogState = openYamlDialog(
-            dialogId: "color_picker",
-            params: ["target": forFill ? "fill" : "stroke"],
-            liveState: liveState
+        yamlDialogState = DialogWidgetActions.openToolbarColorPicker(
+            forFill: forFill,
+            model: workspace.activeModel
         )
     }
 

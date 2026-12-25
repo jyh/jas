@@ -22,6 +22,30 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — What is typed in Document Setup, Print and the toolbar's colour picker is kept (Mac)
+
+**Affects:** the Mac app with a drawing open: File > Document Setup, File > Print, and the colour picker that a double click on the toolbar's fill or stroke square opens.
+
+**Before:** a typed value went back when the box was left (a 7 in Bleed Top became 0 again, a 3 in Copies became 1, and the Range menu beside it went empty), and OK changed nothing.
+
+**Now:** the value stays, and OK, Done in Print, writes it into the drawing.
+
+**Not changed:** saved drawings. With no drawing open, OK now closes the dialog; there is nothing for it to write to.
+
+**Pinned by** `documentSetupOpenedFromHostKeepsTypedBleedTopAndCommitsOnOk`, `printDialogOpenedFromHostKeepsTypedCopiesAndRangeMenu` and `toolbarColorPickerOpensInStoreKeepsTypedHexAndAppliesOnOk` (Swift).
+
+## 2026-12-25 — A `clip-rule` that stands above a `<clipPath>` is read (every app)
+
+**Affects:** an opened or pasted SVG that says `clip-rule` on its root, or on a `<g>` or `<defs>` around the `<clipPath>`, as an attribute, in a `style` or by a stylesheet.
+
+**Before:** the rule was read from the `<clipPath>` and its shape alone, so an even-odd clip was cut without its holes.
+
+**Now:** the shape takes the rule that stands nearest above it; `initial` is nonzero, and a word that is no rule counts as not said. `fill-rule` still says nothing about a clip.
+
+**Not changed:** a drawing that this app has already saved holds its clip as a mask, as it was read then; open the original file again to have the holes.
+
+**Pinned by** the fifteen new cases of `test_fixtures/svg_clips/clip_paths.json` (`clip_evenodd_from_root` and after) and three pairs of `test_fixtures/svg_css/spellings.json` (`r880_...`).
+
 ## 2026-12-25 — A soft return pasted or typed into a text begins a new line (every app)
 
 **Affects:** a text pasted from a word processor or another program that holds a soft return, a page break, or a line end other than a plain line feed.

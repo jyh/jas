@@ -211,6 +211,55 @@ def wearing(worn: TransformedElem, elem: Element, transform: Transform | None) -
     )
 
 
+def drawn_kept(t: TransformedElem, precision: float, resolver) -> tuple[Element, object] | None:
+    """What an operation that keeps strokes draws: its child with the matrix in the
+    coordinates, standing where the operation did, and the resolver to draw it
+    under. A live copy's original is mapped in the copy's place, and a shape that
+    is its own outline is that outline. None for a copy with no original. Mirrors
+    Swift ``drawnKept``."""
+    from geometry.element import FillRule, Within
+
+    def outline(rings, fill, stroke):
+        cmds: list[PathCommand] = []
+        for ring in rings:
+            if len(ring) >= 2:
+                cmds.append(MoveTo(x=ring[0][0], y=ring[0][1]))
+                for rx, ry in ring[1:]:
+                    cmds.append(LineTo(x=rx, y=ry))
+                cmds.append(ClosePath())
+        shape = Path(d=tuple(cmds), fill=fill, stroke=stroke, fill_rule=FillRule.EVENODD)
+        there = Group(
+            children=(shape,),
+            opacity=t.child.opacity,
+            transform=t.child.transform,
+            visibility=t.child.visibility,
+            blend_mode=t.child.blend_mode,
+            mask=t.child.mask,
+            locked=t.child.locked,
+        )
+        return (_map_with(there, t.matrix, 1.0), resolver)
+
+    child = t.child
+    if isinstance(child, ReferenceElem):
+        original = child.drawn(resolver)
+        if original is None:
+            return None
+        there = Group(
+            children=(original,),
+            opacity=child.opacity,
+            transform=child.transform,
+            visibility=child.visibility,
+            blend_mode=child.blend_mode,
+            mask=child.mask,
+            locked=child.locked,
+        )
+        return (_map_with(there, t.matrix, 1.0), Within(resolver, child.target))
+    if isinstance(child, (RecordedElem, GeneratedElem)):
+        rings = child.evaluate_with(precision, resolver, set())
+        return outline(rings, child.fill, child.stroke)
+    return (_map_with(child, t.matrix, 1.0), resolver)
+
+
 def placed_under(over: Transform, elem: Element) -> Element:
     """``elem``, standing under ``over`` from here on, and its mask with it.
     Mirrors Rust ``place_under``."""
@@ -343,11 +392,12 @@ def _map_shape(elem: Element, m_in: Transform, k_in: float) -> Element:
         )
     if isinstance(elem, TransformedElem):
         if elem.scale_strokes:
-            return wearing(elem, _map_with(
+            out = wearing(elem, _map_with(
                 elem.child,
                 m.multiply(elem.matrix),
                 k * uniform_scale(elem.matrix),
             ), None)
+            return dataclasses.replace(out, locked=out.locked or elem.locked)
         inner = _kept(elem.child, m.multiply(elem.matrix), k)
         return dataclasses.replace(
             elem,

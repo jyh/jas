@@ -53,12 +53,103 @@ enum DialogWidgetActions {
         return now
     }
 
-    /// A dialog that the app itself opens (a menu command, a notice of File >
-    /// Open), with its params' VALUES. No document need be open: the Mac starts
-    /// with none, and a file that is refused then must say so too.
+    /// A dialog that the app itself opens (a menu command, the toolbar's
+    /// colour picker, a notice of File > Open), with its params' VALUES.
+    /// When a document is open, opens via the `open_dialog` effect in the
+    /// model's store (just like ``openToolOptions``), so typed fields,
+    /// getters/setters, `on_change`, preview snapshots, and OK/Cancel act on
+    /// the store instead of being dropped (row 871). No document need be open:
+    /// the Mac starts with none, and a dialog opened then falls back to view
+    /// state.
     static func openFromHost(_ dialogId: String, params: [String: Any], model m: Model?) -> YamlDialogState? {
-        openYamlDialogWithOuter(dialogId: dialogId, params: params, liveState: dialogStateScope(model: m),
-                                outerScope: ["active_document": buildActiveDocumentView(model: m)])
+        guard let m = m else {
+            return openYamlDialogWithOuter(
+                dialogId: dialogId,
+                params: params,
+                liveState: dialogStateScope(model: nil),
+                outerScope: ["active_document": buildActiveDocumentView(model: nil)]
+            )
+        }
+        guard let ws = WorkspaceData.load() else { return nil }
+        // Publish live fill/stroke facts into the store before init runs so
+        // dialogs like the toolbar's Color Picker seed from the live selection
+        // or document/app default while preserving all other store keys.
+        PanelWidgetEvents.publishLivePaint(model: m, store: m.stateStore, defaults: ws.stateDefaults())
+        // The effect reads its params as expressions, and these are values (a
+        // file's name): each is named in the scope, `host.<name>`.
+        let named = Dictionary(uniqueKeysWithValues: params.keys.map { ($0, "host.\($0)") })
+        runEffects(
+            [["open_dialog": ["id": dialogId, "params": named] as [String: Any]]],
+            ctx: ["active_document": buildActiveDocumentView(model: m), "host": params],
+            store: m.stateStore,
+            actions: ws.actions(),
+            dialogs: ws.dialogs(),
+            platformEffects: buildYamlToolEffects(model: m),
+            model: m
+        )
+        return yamlDialogStateFromStore(m.stateStore)
+    }
+
+    /// Open the colour picker from the toolbar's fill/stroke widget, routing
+    /// through ``openFromHost`` so the picker opens in the active model's store
+    /// (row 871).
+    static func openToolbarColorPicker(forFill: Bool, model m: Model?) -> YamlDialogState? {
+        openFromHost("color_picker", params: ["target": forFill ? "fill" : "stroke"], model: m)
+    }
+
+    /// Whether an effect list contains a `close_dialog` effect (directly or
+    /// inside an `if`/`let` branch). Used when no document is open so OK
+    /// buttons still close view-only dialogs while non-closing actions stay
+    /// open (row 871).
+    static func effectsContainCloseDialog(_ effects: [Any]) -> Bool {
+        for item in effects {
+            if let s = item as? String, s == "close_dialog" {
+                return true
+            }
+            guard let dict = item as? [String: Any] else { continue }
+            if dict.keys.contains("close_dialog") {
+                return true
+            }
+            if let ifSpec = dict["if"] as? [String: Any] {
+                if let thenEffs = ifSpec["then"] as? [Any], effectsContainCloseDialog(thenEffs) {
+                    return true
+                }
+                if let elseEffs = ifSpec["else"] as? [Any], effectsContainCloseDialog(elseEffs) {
+                    return true
+                }
+            }
+            if let letSpec = dict["let"] as? [String: Any],
+               let inEffs = letSpec["in"] as? [Any],
+               effectsContainCloseDialog(inEffs) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Whether the named workspace action closes an open dialog.
+    static func actionClosesDialog(_ actionName: String) -> Bool {
+        guard let ws = WorkspaceData.load(),
+              let actionDef = ws.actions()[actionName] as? [String: Any],
+              let effects = actionDef["effects"] as? [Any] else {
+            return false
+        }
+        return effectsContainCloseDialog(effects)
+    }
+
+    /// Whether a widget's declared `click` behavior closes an open dialog
+    /// (e.g. `color_picker`'s `cp_ok` button when no document is open).
+    static func clickBehaviorClosesDialog(_ element: [String: Any]) -> Bool {
+        guard let behavior = element["behavior"] as? [[String: Any]] else { return false }
+        for entry in behavior where (entry["event"] as? String) == "click" {
+            if let effects = entry["effects"] as? [Any], effectsContainCloseDialog(effects) {
+                return true
+            }
+            if let actionName = entry["action"] as? String, actionClosesDialog(actionName) {
+                return true
+            }
+        }
+        return false
     }
 
     /// A dialog's button: its node-level `action`, then the dialog that is shown
@@ -92,7 +183,7 @@ enum DialogWidgetActions {
                        platformEffects: buildYamlToolEffects(model: m), model: m)
             return m.stateStore.getDialogId() == nil
         }
-        guard let m else { return false }
+        guard let m else { return actionClosesDialog(actionName) }
         // The paragraph dialogs' OK (PARAGRAPH.md §Justification Dialog,
         // §Hyphenation Dialog) writes the fields to the selection's paragraph
         // wrappers HERE, before the action's YAML clears the preview snapshot

@@ -12,9 +12,11 @@ ports.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from geometry.element import BlendMode, Element, Fill, Stroke
+from geometry.element import (
+    BlendMode, Element, Fill, Group, Layer, Stroke, TransformedElem, Visibility,
+)
 
 
 @dataclass(frozen=True)
@@ -137,3 +139,76 @@ def magic_wand_match(seed: Element, candidate: Element,
             _blend_mode_of(seed), _blend_mode_of(candidate)):
         return False
     return True
+
+
+def unit_leaves(elem: Element) -> list[Element]:
+    """Return the eligible leaves of *elem* (a single leaf, group, or
+    TransformedElem unit), composing each TransformedElem wrapper's opacity
+    (product) and blend mode (where the child has normal) onto its leaves."""
+    out: list[Element] = []
+    stack: list[tuple[Element, float, BlendMode]] = [(elem, 1.0, BlendMode.NORMAL)]
+    while stack:
+        cur, op, blend = stack.pop()
+        if cur.locked or cur.visibility == Visibility.INVISIBLE:
+            continue
+        if isinstance(cur, TransformedElem):
+            next_op = op * cur.opacity
+            next_blend = cur.blend_mode if cur.blend_mode != BlendMode.NORMAL else blend
+            stack.append((cur.child, next_op, next_blend))
+            continue
+        if isinstance(cur, (Group, Layer)):
+            for child in reversed(cur.children):
+                stack.append((child, op, blend))
+            continue
+        eff_op = cur.opacity * op
+        eff_blend = cur.blend_mode if cur.blend_mode != BlendMode.NORMAL else blend
+        if eff_op != cur.opacity or eff_blend != cur.blend_mode:
+            out.append(replace(cur, opacity=eff_op, blend_mode=eff_blend))
+        else:
+            out.append(cur)
+    return out
+
+
+def walk_eligible(doc, visit) -> None:
+    """Walk *doc* and invoke ``visit(path, leaves)`` for every eligible unit
+    (a leaf or a TransformedElem wrapper holding at least one eligible leaf).
+    Descends into Group/Layer (extending path)."""
+    stack: list[tuple[Element, tuple[int, ...]]] = [
+        (layer, (li,)) for li, layer in reversed(list(enumerate(doc.layers)))
+    ]
+    while stack:
+        elem, cur_path = stack.pop()
+        if elem.locked or elem.visibility == Visibility.INVISIBLE:
+            continue
+        if isinstance(elem, (Group, Layer)):
+            for i in range(len(elem.children) - 1, -1, -1):
+                stack.append((elem.children[i], cur_path + (i,)))
+            continue
+        leaves = unit_leaves(elem)
+        if leaves:
+            visit(cur_path, leaves)
+
+
+def magic_wand_select(doc, seed_path: tuple[int, ...],
+                      cfg: MagicWandConfig) -> list[tuple[int, ...]]:
+    """Reference implementation of ``doc.magic_wand.apply`` candidate selection.
+    Mirrors Rust ``magic_wand_apply`` and Swift ``magicWandApply``."""
+    try:
+        seed_elem = doc.get_element(seed_path)
+    except (IndexError, KeyError, TypeError):
+        return []
+    seed_leaves = unit_leaves(seed_elem)
+    if not seed_leaves:
+        return []
+
+    matches: list[tuple[int, ...]] = []
+
+    def _visit(path: tuple[int, ...], leaves: list[Element]) -> None:
+        if path == seed_path or any(
+            magic_wand_match(sl, cl, cfg)
+            for sl in seed_leaves for cl in leaves
+        ):
+            matches.append(path)
+
+    walk_eligible(doc, _visit)
+    return matches

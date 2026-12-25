@@ -3074,7 +3074,7 @@ fn run_doc_effect(
         }
         "doc.select_polygon_from_buffer" => {
             // Uses the named point buffer as a free-form polygon and
-            // selects every element whose bounds intersect it. Mirrors
+            // selects every element whose shape meets it. Mirrors
             // the Lasso tool's Controller::select_polygon call.
             if let serde_json::Value::Object(args) = spec {
                 let name = args
@@ -6858,24 +6858,28 @@ fn magic_wand_apply(
     let Some(seed_elem) = doc.get_element(&seed_path_vec_for_get)
         .map(|e| (*e).clone())
     else { return; };
+    let seed_leaves = unit_leaves(&seed_elem);
+    if seed_leaves.is_empty() {
+        return;
+    }
 
     // Read the nine state.magic_wand_* keys into a config.
     let cfg = read_magic_wand_config(store, ctx);
 
-    // Walk the document and collect every element path that is
-    // (a) eligible per §Eligibility filter, and (b) similar to
-    // the seed under cfg.
+    // Walk the document and collect every unit path that is
+    // (a) eligible per §Eligibility filter, and (b) has a leaf
+    // similar to any leaf of the seed unit under cfg.
     let mut matches: Vec<Vec<usize>> = Vec::new();
     let seed_path_vec = seed_path.to_vec();
-    walk_eligible(&doc, &mut Vec::new(), &mut |path, candidate| {
+    walk_eligible(&doc, &mut Vec::new(), &mut |path, cand_leaves| {
         // The seed itself is always part of its own wand result,
         // regardless of self-match (e.g. Fill enabled at tol 0
         // on a None-fill seed).
-        if path == seed_path_vec.as_slice() {
-            matches.push(path.to_vec());
-            return;
-        }
-        if magic_wand_match(&seed_elem, candidate, &cfg) {
+        if path == seed_path_vec.as_slice()
+            || seed_leaves.iter().any(|sl| {
+                cand_leaves.iter().any(|cl| magic_wand_match(sl, cl, &cfg))
+            })
+        {
             matches.push(path.to_vec());
         }
     });
@@ -7102,12 +7106,52 @@ fn read_eyedropper_config(
     cfg
 }
 
-/// Walk the document and invoke `visit(path, element)` for every
-/// leaf element that passes the §Eligibility filter — locked /
-/// hidden / mask-subtree / Compound Shape operands / containers
-/// (Group / Layer themselves) are skipped. Containers descend
-/// into their children.
-fn walk_eligible<F: FnMut(&[usize], &Element)>(
+/// Collect the eligible leaves of `elem` (a single leaf, group, or
+/// TransformedElem unit), composing each TransformedElem wrapper's opacity
+/// (product) and blend mode (where the child has normal) onto its leaves.
+fn unit_leaves(elem: &Element) -> Vec<Element> {
+    use crate::geometry::element::{BlendMode, Visibility};
+    fn collect(cur: &Element, op: f64, blend: BlendMode, out: &mut Vec<Element>) {
+        if cur.locked() || cur.visibility() == Visibility::Invisible {
+            return;
+        }
+        match cur {
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+                let next_op = op * t.common.opacity;
+                let next_blend = if t.common.mode != BlendMode::Normal { t.common.mode } else { blend };
+                collect(&t.child, next_op, next_blend, out);
+            }
+            Element::Group(g) => {
+                for child in &g.children {
+                    collect(child, op, blend, out);
+                }
+            }
+            Element::Layer(l) => {
+                for child in &l.children {
+                    collect(child, op, blend, out);
+                }
+            }
+            _ => {
+                let mut leaf = cur.clone();
+                let common = leaf.common_mut();
+                common.opacity *= op;
+                if common.mode == BlendMode::Normal && blend != BlendMode::Normal {
+                    common.mode = blend;
+                }
+                out.push(leaf);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    collect(elem, 1.0, BlendMode::Normal, &mut out);
+    out
+}
+
+/// Walk the document and invoke `visit(path, leaves)` for every
+/// eligible unit (a leaf or TransformedElem wrapper holding at least
+/// one eligible leaf) — locked / hidden / mask-subtree / Compound Shape
+/// operands / containers (Group / Layer themselves) are skipped.
+fn walk_eligible<F: FnMut(&[usize], &[Element])>(
     doc: &crate::document::document::Document,
     cur_path: &mut Vec<usize>,
     visit: &mut F,
@@ -7119,12 +7163,11 @@ fn walk_eligible<F: FnMut(&[usize], &Element)>(
     }
 }
 
-fn walk_eligible_in<F: FnMut(&[usize], &Element)>(
+fn walk_eligible_in<F: FnMut(&[usize], &[Element])>(
     elem: &Element, cur_path: &mut Vec<usize>, visit: &mut F,
 ) {
     use crate::geometry::element::Visibility;
-    if elem.locked() { return; }
-    if elem.visibility() == Visibility::Invisible { return; }
+    if elem.locked() || elem.visibility() == Visibility::Invisible { return; }
     match elem {
         Element::Group(g) => {
             for (i, child) in g.children.iter().enumerate() {
@@ -7140,15 +7183,15 @@ fn walk_eligible_in<F: FnMut(&[usize], &Element)>(
                 cur_path.pop();
             }
         }
-        // Mask-subtree elements aren't reachable through
-        // doc.layers iteration — masks are stored on common.mask
-        // and never appear as document children. CompoundShape
-        // operands likewise live inside the live-element field
-        // and aren't iterated as candidates here. So the implicit
-        // policy is: a leaf reachable through doc.layers is
-        // eligible.
+        // Mask-subtree elements aren't reachable through doc.layers iteration.
+        // CompoundShape operands live inside the live-element field and aren't
+        // iterated as candidates. A leaf or TransformedElem unit reachable
+        // through doc.layers is eligible when it holds at least one leaf.
         _ => {
-            visit(cur_path, elem);
+            let leaves = unit_leaves(elem);
+            if !leaves.is_empty() {
+                visit(cur_path, &leaves);
+            }
         }
     }
 }
@@ -16895,5 +16938,273 @@ mod scale_drag_corpus_tests {
             drag_vectors.len(),
             failures.join("\n")
         );
+    }
+
+    #[test]
+    fn row879_selection_transformed_wrappers_corpus() {
+        use crate::document::controller::Controller;
+        use crate::document::document::SelectionKind;
+        use crate::document::model::Model;
+        use crate::geometry::element::{Color, CommonProps, Element, Fill, RectElem};
+        use crate::geometry::svg::svg_to_document;
+        use crate::interpreter::doc_primitives::{
+            hit_test, hit_test_deep, hit_test_root, register_document,
+        };
+        use crate::interpreter::effects::run_effects;
+        use crate::interpreter::expr_types::Value;
+        use crate::interpreter::state_store::StateStore;
+
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/selection_transformed_wrappers.json"
+        ));
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture json");
+        let setup_svg = include_str!(concat!(
+            "../../../test_fixtures/",
+            "svg/transformed_hidden_locked.svg"
+        ));
+        assert_eq!(fixture["setup_svg"].as_str(), Some("transformed_hidden_locked.svg"));
+        let base_doc = svg_to_document(setup_svg);
+
+        let parse_opt_path = |v: &serde_json::Value| -> Value {
+            match v.as_array() {
+                None => Value::Null,
+                Some(arr) => Value::Path(arr.iter().map(|n| n.as_u64().unwrap() as usize).collect()),
+            }
+        };
+
+        // 1. Click cases (hit_test / hit_test_root / hit_test_deep)
+        {
+            let _g = register_document(base_doc.clone());
+            for c in fixture["click_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let x = c["x"].as_f64().unwrap();
+                let y = c["y"].as_f64().unwrap();
+                let got = if let Some(root) = c["root"].as_array() {
+                    let rp: Vec<usize> = root.iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                    hit_test_root(x, y, &rp)
+                } else if c["deep"].as_bool().unwrap() {
+                    hit_test_deep(x, y)
+                } else {
+                    hit_test(x, y)
+                };
+                let expect = parse_opt_path(&c["expect"]);
+                assert_eq!(got, expect, "click {name}: got {got:?}, want {expect:?}");
+            }
+        }
+
+        // 2. Direct Selection marquee (partial_select_rect)
+        for c in fixture["partial_marquee_cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let mut model = Model::new(base_doc.clone(), None);
+            Controller::partial_select_rect(
+                &mut model,
+                c["x"].as_f64().unwrap(),
+                c["y"].as_f64().unwrap(),
+                c["width"].as_f64().unwrap(),
+                c["height"].as_f64().unwrap(),
+                false,
+            );
+            let mut got: Vec<(Vec<usize>, Vec<usize>)> = model
+                .document()
+                .selection
+                .iter()
+                .map(|es| {
+                    let cps = match &es.kind {
+                        SelectionKind::Partial(s) => s.iter().collect(),
+                        SelectionKind::All => vec![usize::MAX],
+                    };
+                    (es.path.clone(), cps)
+                })
+                .collect();
+            got.sort_by(|a, b| a.0.cmp(&b.0));
+            let expect: Vec<(Vec<usize>, Vec<usize>)> = c["expect"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| {
+                    let p: Vec<usize> = item["path"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                    let cps: Vec<usize> = item["cps"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                    (p, cps)
+                })
+                .collect();
+            assert_eq!(got, expect, "partial {name}: got {got:?}, want {expect:?}");
+        }
+
+        // 3. Magic Wand cases
+        for c in fixture["magic_wand_cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let fill = c["seed_fill"].as_array().map(|rgb| {
+                Fill::new(Color::rgb(
+                    rgb[0].as_f64().unwrap() / 255.0,
+                    rgb[1].as_f64().unwrap() / 255.0,
+                    rgb[2].as_f64().unwrap() / 255.0,
+                ))
+            });
+            let seed_rect = Element::Rect(RectElem {
+                x: 200.0, y: 10.0, width: 16.0, height: 16.0, rx: 0.0, ry: 0.0,
+                fill, stroke: None, common: CommonProps::default(),
+                fill_gradient: None, stroke_gradient: None,
+            });
+            let mut doc = base_doc.clone();
+            if let Element::Layer(ref mut l) = doc.layers[0] {
+                l.children.push(std::rc::Rc::new(seed_rect));
+            }
+            let mut model = Model::new(doc, None);
+            let mut store = StateStore::new();
+            store.set("magic_wand_fill_color", serde_json::json!(true));
+            store.set("magic_wand_fill_tolerance", serde_json::json!(32));
+            store.set("magic_wand_stroke_color", serde_json::json!(true));
+            store.set("magic_wand_stroke_tolerance", serde_json::json!(32));
+            store.set("magic_wand_stroke_weight", serde_json::json!(true));
+            store.set("magic_wand_stroke_weight_tolerance", serde_json::json!(5.0));
+            store.set("magic_wand_opacity", serde_json::json!(true));
+            store.set("magic_wand_opacity_tolerance", serde_json::json!(5));
+            store.set("magic_wand_blending_mode", serde_json::json!(false));
+            let effects = vec![serde_json::json!({
+                "doc.magic_wand.apply": {
+                    "seed": c["seed_path"],
+                    "mode": "'replace'",
+                }
+            })];
+            run_effects(&effects, &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+            let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+            got.sort();
+            let expect: Vec<Vec<usize>> = c["expect"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                .collect();
+            assert_eq!(got, expect, "wand {name}: got {got:?}, want {expect:?}");
+        }
+
+        // 4. Hollow TransformedElem click cases
+        {
+            let hollow_doc = svg_to_document(fixture["hollow_transformed_svg"].as_str().unwrap());
+            let _g = register_document(hollow_doc);
+            for c in fixture["hollow_click_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let x = c["x"].as_f64().unwrap();
+                let y = c["y"].as_f64().unwrap();
+                let got = if c["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) };
+                let expect = parse_opt_path(&c["expect"]);
+                assert_eq!(got, expect, "hollow {name}: got {got:?}, want {expect:?}");
+            }
+        }
+
+        // 5. Live-copy <use> in Group and TransformedElem
+        {
+            let live_doc = svg_to_document(fixture["live_copy_svg"].as_str().unwrap());
+            for c in fixture["live_copy_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                match c["kind"].as_str().unwrap() {
+                    "select_rect" => {
+                        let mut model = Model::new(live_doc.clone(), None);
+                        Controller::select_rect(
+                            &mut model,
+                            c["x"].as_f64().unwrap(),
+                            c["y"].as_f64().unwrap(),
+                            c["width"].as_f64().unwrap(),
+                            c["height"].as_f64().unwrap(),
+                            false,
+                        );
+                        let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                        got.sort();
+                        let expect: Vec<Vec<usize>> = c["expect"].as_array().unwrap().iter()
+                            .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                            .collect();
+                        assert_eq!(got, expect, "live {name}: got {got:?}, want {expect:?}");
+                    }
+                    "select_polygon" => {
+                        let mut model = Model::new(live_doc.clone(), None);
+                        let poly: Vec<(f64, f64)> = c["polygon"].as_array().unwrap().iter()
+                            .map(|pt| (pt[0].as_f64().unwrap(), pt[1].as_f64().unwrap()))
+                            .collect();
+                        Controller::select_polygon(&mut model, &poly, false);
+                        let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                        got.sort();
+                        let expect: Vec<Vec<usize>> = c["expect"].as_array().unwrap().iter()
+                            .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                            .collect();
+                        assert_eq!(got, expect, "live {name}: got {got:?}, want {expect:?}");
+                    }
+                    "hit_test" => {
+                        let _g = register_document(live_doc.clone());
+                        let x = c["x"].as_f64().unwrap();
+                        let y = c["y"].as_f64().unwrap();
+                        let got = if c["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) };
+                        let expect = parse_opt_path(&c["expect"]);
+                        assert_eq!(got, expect, "live {name}: got {got:?}, want {expect:?}");
+                    }
+                    other => panic!("unknown kind {other}"),
+                }
+            }
+        }
+
+        // 6. Scale Strokes OFF click geometry & nested locked ON wrapper
+        {
+            let click_doc = svg_to_document(fixture["scale_strokes_off_click_svg"].as_str().unwrap());
+            let _g = register_document(click_doc);
+            for c in fixture["scale_strokes_off_click_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let x = c["x"].as_f64().unwrap();
+                let y = c["y"].as_f64().unwrap();
+                let got = if c["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) };
+                let expect = parse_opt_path(&c["expect"]);
+                assert_eq!(got, expect, "scale_strokes_off {name}: got {got:?}, want {expect:?}");
+            }
+        }
+
+        // 7. Magic Wand wrapper opacity, blend mode, and wrapped group leaves
+        {
+            let wand_doc = svg_to_document(fixture["wand_wrapper_attrs_svg"].as_str().unwrap());
+            for c in fixture["wand_wrapper_attrs_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let mut model = Model::new(wand_doc.clone(), None);
+                let mut store = StateStore::new();
+                store.set("magic_wand_fill_color", serde_json::json!(true));
+                store.set("magic_wand_fill_tolerance", serde_json::json!(32));
+                store.set("magic_wand_stroke_color", serde_json::json!(true));
+                store.set("magic_wand_stroke_tolerance", serde_json::json!(32));
+                store.set("magic_wand_stroke_weight", serde_json::json!(true));
+                store.set("magic_wand_stroke_weight_tolerance", serde_json::json!(5.0));
+                store.set("magic_wand_opacity", serde_json::json!(true));
+                store.set("magic_wand_opacity_tolerance", serde_json::json!(5));
+                store.set("magic_wand_blending_mode", c["blending_mode"].clone());
+                let effects = vec![serde_json::json!({
+                    "doc.magic_wand.apply": {
+                        "seed": c["seed_path"],
+                        "mode": "'replace'",
+                    }
+                })];
+                run_effects(&effects, &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+                let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                got.sort();
+                let expect: Vec<Vec<usize>> = c["expect"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                    .collect();
+                assert_eq!(got, expect, "wand_attrs {name}: got {got:?}, want {expect:?}");
+            }
+        }
+
+        // 8. map_element_geometry preserves locked on nested scale_strokes=true TransformedElem
+        {
+            use crate::geometry::element::Transform;
+            use crate::geometry::live::{LiveVariant, TransformedElem};
+            use crate::geometry::transformed::map_element_geometry;
+            let child = Element::Rect(RectElem {
+                x: 10.0, y: 10.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::rgb(1.0, 0.0, 0.0))), stroke: None,
+                common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+            });
+            let mut inner = TransformedElem::new(std::rc::Rc::new(child), Transform::scale(2.0, 2.0), true);
+            inner.common.locked = true;
+            let mapped = map_element_geometry(&Element::Live(LiveVariant::Transformed(inner)), &Transform::scale(2.0, 2.0));
+            assert!(mapped.locked(), "map_element_geometry must keep lock on inner scale_strokes=true wrapper");
+        }
     }
 }

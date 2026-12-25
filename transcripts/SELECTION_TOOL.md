@@ -54,6 +54,10 @@ is never hit, and neither is anything inside it.
   standing where the copy stands (SYMBOLS.md §3).
 - **Recorded and generated elements.** Their evaluated rings stand in for
   the outline, as a compound shape's do.
+- **Transformed wrapper.** When Scale Strokes is on, the point is mapped
+  back through the wrapper's matrix and tested against its child; when
+  Scale Strokes is off, hit-testing asks what is drawn — the child's
+  geometry mapped through the matrix with its stroke width kept.
 
 `HIT_TOLERANCE` is 3 document units. Curves are flattened with the
 path flattener's 20 steps per segment; ellipses and circles are tested
@@ -64,6 +68,24 @@ rounded corners of a rect are tested as square corners; dashes, caps,
 joins, arrowheads and variable-width profiles do not change the
 stroke band; the tolerance is in document units, so it looks smaller
 on screen when zoomed out.
+
+## What a marquee or a lasso meets
+
+A region goes by the shape, as a click does, and not by the bounding
+box; but it does not ask for the painted band of a stroke. An element
+is met when any part of what is named here is in the region:
+
+- **Line, and any shape without a fill:** its outline. A region inside
+  an unfilled rectangle, ellipse, polygon or path meets nothing.
+- **Filled rectangle, circle, ellipse:** its filled area.
+- **Filled polygon, polyline, path and compound shape:** its outline;
+  and, so that a small region inside the fill is seen, also a region with
+  a corner inside the shape's bounding box, in its empty corners too.
+- **Text, text on a path:** the bounding box.
+- **Live copy (reference):** what it draws, by these rules.
+
+A stroke's width does not count: a region that touches only the outer
+half of a wide stroke misses the shape, where a click there hits it.
 
 ## Selection tool
 
@@ -80,15 +102,17 @@ translate.
 - **Click on empty space** — clears the selection (unless Shift
   is held).
 - **Drag from empty space** — rubber-band marquee that selects
-  any element whose bounding box intersects the rectangle on
-  release. The test is made where the element is DRAWN: for an
+  any element whose shape meets the rectangle on release (see
+  "What a marquee or a lasso meets"). The test is made where the element is DRAWN: for an
   element under a transformed layer or group, the rectangle is
   mapped into the element's parent space and tested there (with
   the element's own transform applied as usual). A group, or a
   layer in a layer, is selected whole when any unlocked, visible
   member meets the band; a hidden member does not answer for its
   group. With Shift, an element the band meets is taken out if it
-  was selected and added if it was not, and the rest of the
+  was selected whole and added if it was not selected; a path of
+  which only some points were selected becomes selected whole (a
+  click with Shift takes such a path out instead). The rest of the
   selection stays. An element whose frame is singular is never
   selected.
 - **Drag on selected element** — translates the selection. The

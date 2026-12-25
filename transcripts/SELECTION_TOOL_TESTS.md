@@ -498,7 +498,7 @@ If any P0 here fails, stop and flag.
               rects become selected.
       — last: 2026-04-30 (Rust)
 
-- [x] **SEL-031** [wired] Marquee selects any element whose bbox intersects
+- [x] **SEL-031** [wired] Marquee selects any element whose shape meets
   the rectangle.
       Setup: 3-rect fixture; nothing selected.
       Do: Drag a marquee that crosses only the middle rect partially.

@@ -228,7 +228,24 @@ def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver) -> bool:
     if local is None:
         return False
     px, py = local
-    from geometry.element import ReferenceElem, Visibility, Within
+    from geometry.element import ReferenceElem, TransformedElem, Visibility, Within
+    if isinstance(elem, TransformedElem):
+        vis = Visibility.OUTLINE if outline_mode else Visibility.PREVIEW
+        if elem.scale_strokes:
+            inv = elem.matrix.inverse()
+            if inv is None:
+                return False
+            lx, ly = inv.apply_point(px, py)
+            return painted_hit(elem.child, lx, ly, vis, resolver)
+        if blocks_hit(elem.child, vis) is None:
+            return False
+        from geometry.live import DEFAULT_PRECISION
+        from geometry.transformed import drawn_kept
+        dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
+        if dk is None:
+            return False
+        drawn, within = dk
+        return painted_hit(drawn, px, py, vis, within)
     if isinstance(elem, ReferenceElem):
         original = elem.drawn(resolver)
         return original is not None and painted_hit(
@@ -265,8 +282,9 @@ def blocks_hit(elem, cap):
 def painted_hit(elem, px, py, cap, resolver) -> bool:
     """Whether `elem` is hit at (px, py), given in its PARENT's
     coordinates, under the inherited visibility `cap`. A group is hit
-    when any child is, and a live copy where what it draws is."""
-    from geometry.element import ReferenceElem, Visibility, Within
+    when any child is, a transformed wrapper when its child is (under
+    its own transform and matrix), and a live copy where what it draws is."""
+    from geometry.element import ReferenceElem, TransformedElem, Visibility, Within
     stack = [(elem, px, py, cap, resolver, 0)]
     while stack:
         cur, cx, cy, cur_cap, cur_res, ref_depth = stack.pop()
@@ -279,6 +297,32 @@ def painted_hit(elem, px, py, cap, resolver) -> bool:
                 continue
             for c in cur.children:
                 stack.append((c, local[0], local[1], vis, cur_res, ref_depth))
+            continue
+        if isinstance(cur, TransformedElem):
+            local = to_local(cur, cx, cy)
+            if local is None:
+                continue
+            if cur.scale_strokes:
+                inv = cur.matrix.inverse()
+                if inv is None:
+                    continue
+                lx, ly = inv.apply_point(local[0], local[1])
+                stack.append((cur.child, lx, ly, vis, cur_res, ref_depth))
+                continue
+            if blocks_hit(cur.child, vis) is None:
+                continue
+            is_ref = isinstance(cur.child, ReferenceElem)
+            if is_ref and ref_depth >= 64:
+                continue
+            from geometry.live import DEFAULT_PRECISION
+            from geometry.transformed import drawn_kept
+            dk = drawn_kept(cur, DEFAULT_PRECISION, cur_res)
+            if dk is not None:
+                drawn, within = dk
+                stack.append((
+                    drawn, local[0], local[1], vis, within,
+                    ref_depth + 1 if is_ref else ref_depth,
+                ))
             continue
         if isinstance(cur, ReferenceElem):
             if ref_depth >= 64:

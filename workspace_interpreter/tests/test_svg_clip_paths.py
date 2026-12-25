@@ -92,9 +92,10 @@ def test_svg_clip_paths_corpus():
                 assert abs(g_v - w_v) < 1e-3, f"{name}: tf[{i}]={g_v}, expected {w_v}"
 
         if "expect_fill_rule" in c:
-            assert isinstance(sub, Path), f"{name}: expected Path for fill_rule check"
+            target_leaf = sub.children[0] if isinstance(sub, Group) and len(sub.children) == 1 else sub
+            assert isinstance(target_leaf, Path), f"{name}: expected Path for fill_rule check"
             want_fr = FillRule.EVENODD if c["expect_fill_rule"] == "evenodd" else FillRule.NONZERO
-            assert sub.fill_rule == want_fr, f"{name}: fill_rule={sub.fill_rule}, expected {want_fr}"
+            assert target_leaf.fill_rule == want_fr, f"{name}: fill_rule={target_leaf.fill_rule}, expected {want_fr}"
 
         if isinstance(sub, Group):
             assert len(sub.children) == c["expect_child_count"], (

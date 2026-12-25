@@ -68,7 +68,7 @@ and crossing-but-not-enclosed (LAS-011 / LAS-201, not driven) — both are
 pinned by the per-app gesture-seam tests above.
 
 The manual suite below covers overlay appearance (buffer_polygon
-render, 0.8-alpha stroke + 0.1-alpha fill), bbox-intersection
+render, 0.8-alpha stroke + 0.1-alpha fill), shape-crossing
 intuition, Shift-at-press additive semantics, click-to-clear
 edge case, cross-tool interaction, undo.
 
@@ -93,10 +93,10 @@ rectangles at (50,50,40×40), (150,100,60×40), (260,60,40×60).
 ## Tier definitions
 
 - **P0 — existential.** Tool doesn't activate or doesn't select.
-- **P1 — core.** Freehand polygon → releases → selection replaces or
-  unions with the prior state.
+- **P1 — core.** Freehand polygon → releases → selection replaces the
+  prior state or, with Shift, toggles what the polygon meets.
 - **P2 — edge & polish.** Overlay styling, tiny-buffer click-to-clear,
-  bbox-crossing vs enclosed, cross-tool handoff, appearance
+  crossing vs enclosed, cross-tool handoff, appearance
   theming, undo.
 
 ---
@@ -141,13 +141,13 @@ Full pass: ~30 min.
               Overlay polygon disappears on release.
       — last: 2026-06-26 (GUI, all 4 apps)
 
-- [ ] **LAS-011** [wired] Polygon crossing a rect's bbox still selects
+- [ ] **LAS-011** [wired] Polygon crossing a rect still selects
   it.
       Setup: 3-rect fixture.
       Do: Drag a polygon that cuts through (but doesn't fully
           enclose) the middle rect.
-      Expect: Middle rect selects — crossing is sufficient per the
-              bbox-intersection hit-test.
+      Expect: Middle rect selects — crossing any part of its shape
+              is sufficient.
       — last: —
 
 - [ ] **LAS-012** [wired] Click (tiny buffer) without Shift clears
@@ -255,10 +255,10 @@ Full pass: ~30 min.
 
 - **LAS-201** [wired] Crossing lasso still selects (not-fully-
   enclosed).
-      Do: Drag a polygon that cuts through the middle rect's bbox.
+      Do: Drag a polygon that cuts through the middle rect.
       Expect: Middle rect selects in every app.
       Note: not GUI-driven in the 2026-06-26 pass (crossing-only gesture
-        not exercised); bbox-intersection hit-test pinned by the per-app
+        not exercised); the region hit-test is pinned by the per-app
         gesture-seam tests.
       - [ ] Rust       last: —
       - [ ] Swift      last: —

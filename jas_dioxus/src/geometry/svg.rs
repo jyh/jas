@@ -5918,11 +5918,16 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
             {
                 continue;
             }
-            let c_rule = child
+            let rule_node = if strip_ns(&child.tag) == "g" && child.children.len() == 1 {
+                &child.children[0]
+            } else {
+                child
+            };
+            let c_rule = rule_node
                 .attrs
                 .get("clip-rule")
                 .map(|s| trim_svg_ws(s))
-                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
+                .filter(|s| s.eq_ignore_ascii_case("evenodd") || s.eq_ignore_ascii_case("nonzero"))
                 .unwrap_or(parent_clip_rule);
             let evenodd = c_rule.eq_ignore_ascii_case("evenodd");
             if let Some(parsed) = parse_element(child) {
@@ -19626,6 +19631,7 @@ mod clip_path_and_mask_save_tests {
             Element::Rect(_) => "rect",
             Element::Ellipse(_) => "ellipse",
             Element::Path(_) => "path",
+            Element::Text(_) => "text",
             Element::Group(_) => "group",
             Element::Layer(_) => "layer",
             Element::Live(crate::geometry::live::LiveVariant::Reference(_)) => "reference",
@@ -19717,7 +19723,11 @@ mod clip_path_and_mask_save_tests {
                 }
             }
             if let Some(fr) = c.get("expect_fill_rule").and_then(|v| v.as_str()) {
-                let Element::Path(p) = sub else { panic!("{name}: expected Path for fill_rule") };
+                let target_leaf = match sub {
+                    Element::Group(g) if g.children.len() == 1 => g.children[0].as_ref(),
+                    other => other,
+                };
+                let Element::Path(p) = target_leaf else { panic!("{name}: expected Path for fill_rule") };
                 let want = if fr == "evenodd" { FillRule::EvenOdd } else { FillRule::NonZero };
                 assert_eq!(p.fill_rule, want, "{name}: fill_rule");
             }

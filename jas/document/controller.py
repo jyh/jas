@@ -1285,21 +1285,24 @@ class Controller:
     def _select_recursive(
         self,
         leaf_handler: Callable[
-            [ElementPath, Element], ElementSelection | None],
+            [ElementPath, Element, Visibility, Transform | None],
+            ElementSelection | None,
+        ],
         *, extend: bool = False,
     ) -> None:
         """Recursive selection traversal.
 
-        Walks every layer/group tree.  When a leaf element (non-group,
-        non-layer) is reached, *leaf_handler* is called with ``(path,
-        element)`` and may return an :class:`ElementSelection` or
-        ``None``.
+        Walks every layer/group tree, composing each ancestor's transform into
+        the parent frame. When a non-container element is reached,
+        *leaf_handler* is called with ``(path, element, effective_vis, frame)``
+        and may return an :class:`ElementSelection` or ``None``.
         """
         doc = self._model.document
         entries: list[ElementSelection] = []
 
         def _walk(path: ElementPath, elem: Element,
-                  ancestor_vis: Visibility) -> None:
+                  ancestor_vis: Visibility,
+                  frame: Transform | None) -> None:
             if elem.locked:
                 return
             effective = min(ancestor_vis, elem.visibility,
@@ -1307,15 +1310,16 @@ class Controller:
             if effective == Visibility.INVISIBLE:
                 return
             if isinstance(elem, (Group, Layer)):
+                child_frame = self._compose_frame(frame, elem.transform)
                 for i, child in enumerate(elem.children):
-                    _walk(path + (i,), child, effective)
+                    _walk(path + (i,), child, effective, child_frame)
                 return
-            result = leaf_handler(path, elem)
+            result = leaf_handler(path, elem, effective, frame)
             if result is not None:
                 entries.append(result)
 
         for li, layer in enumerate(doc.layers):
-            _walk((li,), layer, Visibility.PREVIEW)
+            _walk((li,), layer, Visibility.PREVIEW, None)
 
         new_sel = frozenset(entries)
         if extend:
@@ -1330,7 +1334,7 @@ class Controller:
     def select_rect(self, x: float, y: float, width: float, height: float,
                     *, extend: bool = False,
                     root: ElementPath | None = None) -> None:
-        """Select all elements whose bounds intersect the given rectangle.
+        """Select all elements whose shape meets the given rectangle.
 
         A group or transformed wrapper answers alone when any free, visible
         member intersects (section 16.4, row 856). With ``root`` (the
@@ -1338,16 +1342,18 @@ class Controller:
         a band outside it selects nothing.
         """
         from algorithms.hit_test import element_intersects_polygon
+        from geometry.live import DocResolver
+        resolver = DocResolver(self._model.document)
         corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
 
         def _pred(elem: Element, frame: Transform | None) -> bool:
             if frame is None:
-                return element_intersects_rect(elem, x, y, width, height)
+                return element_intersects_rect(elem, x, y, width, height, resolver=resolver)
             inv = frame.inverse()
             if inv is None:
                 return False
             poly = [inv.apply_point(px, py) for px, py in corners]
-            return element_intersects_polygon(elem, poly)
+            return element_intersects_polygon(elem, poly, resolver=resolver)
 
         self._select_flat(_pred, extend=extend, root=root)
 
@@ -1355,15 +1361,17 @@ class Controller:
                        extend: bool = False) -> None:
         """Select all elements intersecting the given polygon."""
         from algorithms.hit_test import element_intersects_polygon
+        from geometry.live import DocResolver
+        resolver = DocResolver(self._model.document)
 
         def _pred(elem: Element, frame: Transform | None) -> bool:
             if frame is None:
-                return element_intersects_polygon(elem, polygon)
+                return element_intersects_polygon(elem, polygon, resolver=resolver)
             inv = frame.inverse()
             if inv is None:
                 return False
             poly = [inv.apply_point(px, py) for px, py in polygon]
-            return element_intersects_polygon(elem, poly)
+            return element_intersects_polygon(elem, poly, resolver=resolver)
 
         self._select_flat(_pred, extend=extend)
 
@@ -1371,10 +1379,31 @@ class Controller:
                           *, extend: bool = False) -> None:
         """Group selection marquee: selects individual elements with all
         control points.  Groups are traversed (not expanded) so elements
-        inside groups can be individually selected.
+        inside groups can be individually selected; a TransformedElem wrapper
+        answers by ``_selectable_unit_hits`` (row 879).
         """
-        def _leaf(path: ElementPath, elem: Element) -> ElementSelection | None:
-            if element_intersects_rect(elem, x, y, width, height):
+        from algorithms.hit_test import element_intersects_polygon
+        from geometry.live import DocResolver
+        resolver = DocResolver(self._model.document)
+        corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+
+        def _body_pred(e: Element, frame: Transform | None) -> bool:
+            if frame is None:
+                return element_intersects_rect(e, x, y, width, height, resolver=resolver)
+            inv = frame.inverse()
+            if inv is None:
+                return False
+            poly = [inv.apply_point(px, py) for px, py in corners]
+            return element_intersects_polygon(e, poly, resolver=resolver)
+
+        def _leaf(path: ElementPath, elem: Element,
+                  vis: Visibility, frame: Transform | None) -> ElementSelection | None:
+            hit = (
+                self._selectable_unit_hits(elem, vis, frame, _body_pred)
+                if isinstance(elem, TransformedElem)
+                else _body_pred(elem, frame)
+            )
+            if hit:
                 return ElementSelection.all(path)
             return None
         self._select_recursive(_leaf, extend=extend)
@@ -1383,17 +1412,46 @@ class Controller:
                            *, extend: bool = False) -> None:
         """Direct selection marquee: select individual elements and only the
         control points that fall within the rectangle.  Groups are not
-        expanded — elements inside groups can be individually selected.
+        expanded — elements inside groups can be individually selected; a
+        TransformedElem wrapper answers by ``_selectable_unit_hits`` (row 879).
         """
-        def _leaf(path: ElementPath, elem: Element) -> ElementSelection | None:
-            cps = control_points(elem)
+        from algorithms.hit_test import element_intersects_polygon
+        from geometry.live import DocResolver
+        resolver = DocResolver(self._model.document)
+        corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+
+        def _body_pred(e: Element, frame: Transform | None) -> bool:
+            if frame is None:
+                return element_intersects_rect(e, x, y, width, height, resolver=resolver)
+            inv = frame.inverse()
+            if inv is None:
+                return False
+            poly = [inv.apply_point(px, py) for px, py in corners]
+            return element_intersects_polygon(e, poly, resolver=resolver)
+
+        def _leaf(path: ElementPath, elem: Element,
+                  vis: Visibility, frame: Transform | None) -> ElementSelection | None:
+            is_wrapper = isinstance(elem, TransformedElem)
+            body_hit = (
+                self._selectable_unit_hits(elem, vis, frame, _body_pred)
+                if is_wrapper else _body_pred(elem, frame)
+            )
+            if is_wrapper and not body_hit:
+                return None
+            full = self._compose_frame(frame, elem.transform)
+            if full is not None and full.inverse() is None:
+                return None
+            cps = control_points(elem, resolver=resolver)
             hit_cps = [
                 i for i, (px, py) in enumerate(cps)
-                if point_in_rect(px, py, x, y, width, height)
+                if point_in_rect(
+                    *(full.apply_point(px, py) if full is not None else (px, py)),
+                    x, y, width, height,
+                )
             ]
             if hit_cps:
                 return ElementSelection.partial(path, hit_cps)
-            if element_intersects_rect(elem, x, y, width, height):
+            if body_hit:
                 # Marquee crosses the body but no CPs. Select the
                 # element with an empty CP set -- the Partial Selection
                 # tool must not promote "body intersects" to "every CP

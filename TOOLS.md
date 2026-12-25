@@ -138,7 +138,7 @@ MARQUEE ──release──> IDLE (calls select_rect)
 |--------|--------|
 | Click on element | Select it (with all CPs). If parent is a Group, select the whole Group. |
 | Click on empty space | Clear selection |
-| Drag from empty space | Draw marquee; on release, select all elements whose bounds intersect |
+| Drag from empty space | Draw marquee; on release, select all elements whose shape it meets |
 | Click on selected element, then drag | Move selection |
 | Shift-click | Toggle element in/out of selection |
 | Shift-marquee | Toggle intersected elements (symmetric difference) |
