@@ -4,7 +4,7 @@
       "The Layers panel's drop in the journal: one operation, and its targets are the ids of what moved, in the drawing's order.",
       "The layer Front has no id and tells none. A refused drop, an empty list and a row dropped where it stands change nothing,",
       "so their transactions leave nothing.",
-      "Beside a drop that moves something, the other two are not in the journal either."
+      "Beside a drop that moves something, the four that move nothing are not in the journal either."
     ],
     "name": "move_elements_targets",
     "setup_svg": "layers_drop.svg",
@@ -85,7 +85,7 @@
         ]
       },
       {
-        "name": "one of three",
+        "name": "one of five",
         "ops": [
           {
             "op": "move_elements",
@@ -108,6 +108,33 @@
               0
             ],
             "index": 0
+          },
+          {
+            "op": "move_elements",
+            "paths": [
+              [
+                7
+              ]
+            ],
+            "parent": [
+              0
+            ],
+            "index": 0,
+            "expected_error": "MissingTarget"
+          },
+          {
+            "op": "move_elements",
+            "paths": [
+              [
+                0,
+                1
+              ]
+            ],
+            "parent": [
+              0
+            ],
+            "index": 9,
+            "expected_error": "MissingTarget"
           },
           {
             "op": "move_elements",
