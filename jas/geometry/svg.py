@@ -14431,8 +14431,6 @@ def _settle_write_text(
                     if stroke_keys[0] is None:
                         for p in _SETTLE_STROKE_PROPS:
                             named.pop(p, None)
-                        if "stroke" in here.named:
-                            named["stroke"] = "none"
                     else:
                         first = non_blank[0]
                         for p in _SETTLE_STROKE_PROPS:
@@ -14441,6 +14439,7 @@ def _settle_write_text(
                             else:
                                 named.pop(p, None)
     named.setdefault("fill", "rgb(0,0,0)")
+    named.setdefault("stroke", "none")
     if not ours:
         text_paint = _settle_paint_of(named, diagonal, here)
         text_sk = _settle_stroke_key(text_paint)
@@ -15168,6 +15167,8 @@ def _settle_node(
                         node.attrib["rx"] = ry_v
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
+                if "stroke" not in here.named:
+                    here.named["stroke"] = "none"
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
                 _settle_path_length(node, local, here.unit)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
