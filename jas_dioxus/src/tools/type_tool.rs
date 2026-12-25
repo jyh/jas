@@ -1069,6 +1069,39 @@ mod tests {
         assert!(!tool.is_editing(), "CONTROL: the same write to the document itself ends it");
     }
 
+    #[test]
+    fn structural_edit_in_a_copy_does_not_shift_live_typing_path() {
+        use crate::document::op_apply::op_apply as apply_op;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><text id="t1" x="10" y="20" font-size="12">same</text><text id="t2" x="10" y="80" font-size="12">same</text><text id="t3" x="10" y="140" font-size="12">same</text></svg>"#;
+        let mut model = Model::new(crate::geometry::svg::svg_to_document(svg), None);
+        let mut tool = TypeTool::new();
+        let (tx, ty) = match model.document().get_element(&vec![0, 2]).unwrap() {
+            Element::Text(t) => (t.x + 2.0, t.y + 4.0),
+            other => panic!("expected Text, got {other:?}"),
+        };
+        tool.on_press(&mut model, tx, ty, false, false);
+        tool.on_release(&mut model, tx, ty, false, false);
+        assert!(tool.is_editing());
+        assert_eq!(tool.session.as_ref().unwrap().current_path(), vec![0, 2]);
+        // Pre-flight dry run on a clone (as panel_behavior.rs does) must NOT mutate the live session's path.
+        let mut dry = model.clone();
+        dry.begin_txn();
+        apply_op(&mut dry, &serde_json::json!({"op": "delete_at", "path": [0, 0]})).unwrap();
+        dry.commit_txn();
+        assert_eq!(tool.session.as_ref().unwrap().current_path(), vec![0, 2], "H1: dry-run clone must not shift live typing path");
+        // Now run the real delete on model: t3 moves [0, 2] -> [0, 1], not [0, 0].
+        model.begin_txn();
+        apply_op(&mut model, &serde_json::json!({"op": "delete_at", "path": [0, 0]})).unwrap();
+        model.commit_txn();
+        assert!(tool.is_editing());
+        assert_eq!(tool.session.as_ref().unwrap().current_path(), vec![0, 1]);
+        tool.on_key_event(&mut model, "!", KeyMods::default());
+        let Element::Text(t2) = model.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        let Element::Text(t3) = model.document().get_element(&vec![0, 1]).unwrap() else { panic!() };
+        assert_eq!(t2.content(), "same", "t2 must remain untouched");
+        assert!(t3.content().contains('!'), "keystroke must land in t3, got {:?}", t3.content());
+    }
+
     /// Typing that ended shows everywhere at once: no caret, no session for a
     /// panel to write into, the keyboard and the Edit menu the document's again.
     #[test]

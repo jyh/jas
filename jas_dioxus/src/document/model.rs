@@ -190,7 +190,10 @@ impl Drop for Typing {
 /// text must not close the session of the one being typed in.
 impl Clone for Typing {
     fn clone(&self) -> Self {
-        Typing { path: self.path.clone(), open: std::rc::Rc::new(std::cell::Cell::new(self.open.get())) }
+        Typing {
+            path: std::rc::Rc::new(std::cell::RefCell::new(self.path.borrow().clone())),
+            open: std::rc::Rc::new(std::cell::Cell::new(self.open.get())),
+        }
     }
 }
 

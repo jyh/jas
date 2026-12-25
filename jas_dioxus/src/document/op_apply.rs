@@ -618,20 +618,24 @@ pub enum PathRemap {
     },
     WrapInGroup {
         removed: Vec<ElementPath>,
+        deleted_rev: Vec<ElementPath>,
         insert_parent: ElementPath,
         insert_index: usize,
     },
     UnwrapGroup {
         removed: Vec<ElementPath>,
+        deleted_rev: Vec<ElementPath>,
         insert_parent: ElementPath,
         insert_index: usize,
     },
     WrapInLayer {
         removed: Vec<ElementPath>,
+        deleted_rev: Vec<ElementPath>,
         new_layer_index: usize,
     },
     UnwrapLayer {
         removed: Vec<ElementPath>,
+        deleted_rev: Vec<ElementPath>,
         new_layer_index: usize,
     },
     MoveElements {
@@ -674,29 +678,33 @@ impl PathRemap {
             PathRemap::RewrapGroup { path, child_count } => {
                 PathRemap::UnpackGroup { path: path.clone(), child_count: *child_count }
             }
-            PathRemap::WrapInGroup { removed, insert_parent, insert_index } => {
+            PathRemap::WrapInGroup { removed, deleted_rev, insert_parent, insert_index } => {
                 PathRemap::UnwrapGroup {
                     removed: removed.clone(),
+                    deleted_rev: deleted_rev.clone(),
                     insert_parent: insert_parent.clone(),
                     insert_index: *insert_index,
                 }
             }
-            PathRemap::UnwrapGroup { removed, insert_parent, insert_index } => {
+            PathRemap::UnwrapGroup { removed, deleted_rev, insert_parent, insert_index } => {
                 PathRemap::WrapInGroup {
                     removed: removed.clone(),
+                    deleted_rev: deleted_rev.clone(),
                     insert_parent: insert_parent.clone(),
                     insert_index: *insert_index,
                 }
             }
-            PathRemap::WrapInLayer { removed, new_layer_index } => {
+            PathRemap::WrapInLayer { removed, deleted_rev, new_layer_index } => {
                 PathRemap::UnwrapLayer {
                     removed: removed.clone(),
+                    deleted_rev: deleted_rev.clone(),
                     new_layer_index: *new_layer_index,
                 }
             }
-            PathRemap::UnwrapLayer { removed, new_layer_index } => {
+            PathRemap::UnwrapLayer { removed, deleted_rev, new_layer_index } => {
                 PathRemap::WrapInLayer {
                     removed: removed.clone(),
+                    deleted_rev: deleted_rev.clone(),
                     new_layer_index: *new_layer_index,
                 }
             }
@@ -769,7 +777,7 @@ impl PathRemap {
                 }
                 Some(path.to_vec())
             }
-            PathRemap::WrapInGroup { removed, insert_parent, insert_index } => {
+            PathRemap::WrapInGroup { removed, deleted_rev, insert_parent, insert_index } => {
                 let mut group_path = insert_parent.clone();
                 group_path.push(*insert_index);
                 for (j, r) in removed.iter().enumerate() {
@@ -781,12 +789,12 @@ impl PathRemap {
                     }
                 }
                 let mut q = path.to_vec();
-                for r in removed.iter().rev() {
-                    q = remap_path_after_delete(&q, r)?;
+                for d in deleted_rev {
+                    q = remap_path_after_delete(&q, d)?;
                 }
                 Some(remap_path_after_insert(&q, insert_parent, *insert_index))
             }
-            PathRemap::UnwrapGroup { removed, insert_parent, insert_index } => {
+            PathRemap::UnwrapGroup { removed, deleted_rev, insert_parent, insert_index } => {
                 let mut group_path = insert_parent.clone();
                 group_path.push(*insert_index);
                 if path == group_path.as_slice() {
@@ -800,14 +808,14 @@ impl PathRemap {
                     return Some(out);
                 }
                 let mut q = remap_path_after_delete(path, &group_path)?;
-                for r in removed {
-                    if let Some((&idx, parent)) = r.split_last() {
+                for d in deleted_rev.iter().rev() {
+                    if let Some((&idx, parent)) = d.split_last() {
                         q = remap_path_after_insert(&q, parent, idx);
                     }
                 }
                 Some(q)
             }
-            PathRemap::WrapInLayer { removed, new_layer_index } => {
+            PathRemap::WrapInLayer { removed, deleted_rev, new_layer_index } => {
                 for (j, r) in removed.iter().enumerate() {
                     if path.starts_with(r) {
                         let mut out = vec![*new_layer_index, j];
@@ -816,12 +824,12 @@ impl PathRemap {
                     }
                 }
                 let mut q = path.to_vec();
-                for r in removed.iter().rev() {
-                    q = remap_path_after_delete(&q, r)?;
+                for d in deleted_rev {
+                    q = remap_path_after_delete(&q, d)?;
                 }
                 Some(q)
             }
-            PathRemap::UnwrapLayer { removed, new_layer_index } => {
+            PathRemap::UnwrapLayer { removed, deleted_rev, new_layer_index } => {
                 let layer_path = vec![*new_layer_index];
                 if path == layer_path.as_slice() {
                     return None;
@@ -834,8 +842,8 @@ impl PathRemap {
                     return Some(out);
                 }
                 let mut q = remap_path_after_delete(path, &layer_path)?;
-                for r in removed {
-                    if let Some((&idx, parent)) = r.split_last() {
+                for d in deleted_rev.iter().rev() {
+                    if let Some((&idx, parent)) = d.split_last() {
                         q = remap_path_after_insert(&q, parent, idx);
                     }
                 }
@@ -1041,15 +1049,24 @@ pub fn apply_insert_element_after(
 ) -> Vec<String> {
     let targets: Vec<String> = element_id(&element).into_iter().collect();
     let doc = model.document().clone();
-    let mut new_doc = doc.insert_element_after(path, element);
+    let new_doc = doc.insert_element_after(path, element);
     if let Some((&last, parent)) = path.split_last() {
-        let ins_idx = last + 1;
-        let (remapped, remap) = remap_selection_and_layer(
-            &doc,
-            new_doc,
-            PathRemap::Insert { parent: parent.to_vec(), index: ins_idx },
-        );
-        model.edit_document_with_remap(remapped, remap);
+        let parent_len = if parent.is_empty() {
+            Some(doc.layers.len())
+        } else {
+            doc.get_element(&parent.to_vec()).and_then(|e| e.children()).map(|c| c.len())
+        };
+        if let Some(len) = parent_len {
+            let ins_idx = (last + 1).min(len);
+            let (remapped, remap) = remap_selection_and_layer(
+                &doc,
+                new_doc,
+                PathRemap::Insert { parent: parent.to_vec(), index: ins_idx },
+            );
+            model.edit_document_with_remap(remapped, remap);
+        } else {
+            model.edit_document(new_doc);
+        }
     } else {
         model.edit_document(new_doc);
     }
@@ -1226,8 +1243,13 @@ pub fn apply_wrap_in_group(
     let insert_index = first[first.len() - 1];
     // Reverse-delete the sources (descending paths keep indices valid).
     let mut new_doc = doc.clone();
+    let mut deleted_rev: Vec<ElementPath> = Vec::new();
     for p in sorted.iter().rev() {
-        new_doc = new_doc.delete_element(p);
+        if new_doc.get_element(p).is_some() {
+            let actual = new_doc.deletion_target(p);
+            new_doc = new_doc.delete_element(p);
+            deleted_rev.push(actual);
+        }
     }
     // Build the group (value-in-op id when assigned, else id-less).
     let common = CommonProps {
@@ -1264,6 +1286,7 @@ pub fn apply_wrap_in_group(
         new_doc,
         PathRemap::WrapInGroup {
             removed: sorted,
+            deleted_rev,
             insert_parent,
             insert_index: actual_idx,
         },
@@ -1292,8 +1315,13 @@ pub fn apply_wrap_in_layer(
         return (false, Vec::new());
     }
     let mut new_doc = doc.clone();
+    let mut deleted_rev: Vec<ElementPath> = Vec::new();
     for p in sorted.iter().rev() {
-        new_doc = new_doc.delete_element(p);
+        if new_doc.get_element(p).is_some() {
+            let actual = new_doc.deletion_target(p);
+            new_doc = new_doc.delete_element(p);
+            deleted_rev.push(actual);
+        }
     }
     let common = CommonProps {
         name: Some(name.to_string()),
@@ -1316,7 +1344,7 @@ pub fn apply_wrap_in_layer(
     let (new_doc, remap) = remap_selection_and_layer(
         &doc,
         new_doc,
-        PathRemap::WrapInLayer { removed: sorted, new_layer_index: new_layer_idx },
+        PathRemap::WrapInLayer { removed: sorted, deleted_rev, new_layer_index: new_layer_idx },
     );
     model.edit_document_with_remap(new_doc, remap);
     (true, targets)
@@ -4705,6 +4733,71 @@ mod scale_wrap_corpus_tests {
             failures.len(),
             wrap_vectors.len(),
             failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn wrap_in_layer_of_transformed_child_remaps_following_sibling_focus() {
+        use crate::document::document::Document;
+        use crate::document::model::{EditingTarget, Model};
+        use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem, Mask, RectElem, Transform};
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use std::rc::Rc;
+
+        let mk_masked = |id: &str, x: f64| -> Element {
+            let mc = Element::Rect(RectElem {
+                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps::default(),
+            });
+            let mask = Some(Box::new(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: vec![Rc::new(mc)],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+            }));
+            Element::Rect(RectElem {
+                x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(id.into()), mask, ..Default::default() },
+            })
+        };
+
+        let wrapped = Element::Live(LiveVariant::Transformed(TransformedElem {
+            child: Rc::new(mk_masked("r0", 0.0)),
+            matrix: Transform::scale(2.0, 2.0),
+            scale_strokes: true,
+            common: CommonProps::default(),
+        }));
+        let doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(wrapped), Rc::new(mk_masked("r1", 20.0)), Rc::new(mk_masked("r2", 40.0))],
+                common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            })],
+            ..Document::default()
+        };
+        let mut model = Model::new(doc, None);
+        model.editing_target = EditingTarget::Mask(vec![0, 1]);
+        model.begin_txn();
+        let (changed, _) = super::apply_wrap_in_layer(&mut model, &[vec![0, 0, 0]], "L2", None);
+        model.commit_txn();
+        assert!(changed);
+        assert_eq!(
+            model.editing_target,
+            EditingTarget::Mask(vec![0, 0]),
+            "M2: wrapping Transformed child [0,0,0] deletes wrapper [0,0], so r1's mask must shift [0,1] -> [0,0]"
+        );
+        model.undo();
+        assert_eq!(
+            model.editing_target,
+            EditingTarget::Mask(vec![0, 1]),
+            "M2: undo must restore r1's mask to [0,1]"
         );
     }
 }

@@ -118,7 +118,7 @@ impl TypeOnPathTool {
 
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((tp, lay)) = self.build_layout(model) else { return 0; };
-        let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
+        let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.current_path(), x, y)) else { return 0; };
         crate::algorithms::text_runs::CaseMap::for_text_path(&tp).to_source(lay.hit_test(x, y))
     }
 
@@ -185,7 +185,7 @@ impl TypeOnPathTool {
     /// Insert clipboard text into the active session, if any.
     /// Tspan-aware when the session clipboard still matches.
     pub fn paste_text(&mut self, model: &mut Model, text: &str) -> bool {
-        let Some(path) = self.session.as_ref().map(|s| s.path.clone()) else { return false };
+        let Some(path) = self.session.as_ref().map(|s| s.current_path()) else { return false };
         // Nothing to paste is the session's to do nothing with.
         if text.is_empty() { return true; }
         // Rich-paste preference order:
@@ -1516,5 +1516,36 @@ mod tests {
         neg_click_tool.on_key_event(&mut neg_click_model, "!", KeyMods::default());
         let Element::TextPath(after_c) = neg_click_model.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
         assert_eq!(after_c.content(), "AB!CD", "click on painted 'C' must insert before 'C'");
+    }
+
+    #[test]
+    fn paste_text_and_cursor_at_follow_structural_shift() {
+        use crate::document::op_apply::op_apply as apply_op;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200">
+            <rect id="a" x="0" y="0" width="10" height="10"/>
+            <text id="tp1" font-family="Courier New" font-size="24"><textPath path="M20,60 L380,60">ABCD</textPath></text>
+            <text id="tp2" font-family="Courier New" font-size="24"><textPath path="M20,140 L380,140">WXYZ</textPath></text>
+        </svg>"#;
+        let mut model = Model::new(crate::geometry::svg::svg_to_document(svg), None);
+        let Element::TextPath(tp1) = model.document().get_element(&vec![0, 1]).unwrap().clone() else { panic!() };
+        let mut tool = TypeOnPathTool::new();
+        tool.begin_session_existing(&mut model, vec![0, 1], &tp1, 4);
+        // Put a styled tspan into the session clipboard so paste_text takes the rich tspan path.
+        tool.session.as_mut().unwrap().set_insertion(0, false);
+        tool.session.as_mut().unwrap().set_insertion(2, true);
+        let _ = tool.session.as_mut().unwrap().copy_selection_with_tspans(&tp1.tspans);
+        tool.session.as_mut().unwrap().set_insertion(4, false);
+        // Delete rect `a` at [0, 0] -> tp1 shifts [0, 1] -> [0, 0], tp2 shifts [0, 2] -> [0, 1].
+        model.begin_txn();
+        apply_op(&mut model, &serde_json::json!({"op": "delete_at", "path": [0, 0]})).unwrap();
+        model.commit_txn();
+        assert!(tool.is_editing());
+        assert_eq!(tool.session.as_ref().unwrap().current_path(), vec![0, 0]);
+        // Before M1 fix, paste_text reads stale s.path ([0, 1] = tp2), splices into tp2 instead of tp1!
+        assert!(tool.paste_text(&mut model, "AB"));
+        let Element::TextPath(after1) = model.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        let Element::TextPath(after2) = model.document().get_element(&vec![0, 1]).unwrap() else { panic!() };
+        assert_eq!(after1.content(), "ABCDAB", "M1: rich paste must modify shifted tp1");
+        assert_eq!(after2.content(), "WXYZ", "M1: neighbour tp2 must remain untouched");
     }
 }

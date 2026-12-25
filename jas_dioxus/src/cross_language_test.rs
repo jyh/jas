@@ -6963,7 +6963,7 @@ pub(crate) mod tests {
         use crate::document::document::{Document, ElementSelection};
         use crate::document::model::{EditingTarget, Model};
         use crate::document::op_apply::op_apply as apply_op;
-        use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem, Mask, RectElem, TextElem};
+        use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem, Mask, RectElem};
         use crate::tools::tool::{CanvasTool, KeyMods};
         use crate::tools::type_tool::TypeTool;
         use std::rc::Rc;

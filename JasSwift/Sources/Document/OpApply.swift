@@ -673,10 +673,10 @@ public enum PathRemap: Sendable {
     case insert(parent: ElementPath, index: Int)
     case unpackGroup(path: ElementPath, childCount: Int)
     case rewrapGroup(path: ElementPath, childCount: Int)
-    case wrapInGroup(removed: [ElementPath], insertParent: ElementPath, insertIndex: Int)
-    case unwrapGroup(removed: [ElementPath], insertParent: ElementPath, insertIndex: Int)
-    case wrapInLayer(removed: [ElementPath], newLayerIndex: Int)
-    case unwrapLayer(removed: [ElementPath], newLayerIndex: Int)
+    case wrapInGroup(removed: [ElementPath], deletedRev: [ElementPath], insertParent: ElementPath, insertIndex: Int)
+    case unwrapGroup(removed: [ElementPath], deletedRev: [ElementPath], insertParent: ElementPath, insertIndex: Int)
+    case wrapInLayer(removed: [ElementPath], deletedRev: [ElementPath], newLayerIndex: Int)
+    case unwrapLayer(removed: [ElementPath], deletedRev: [ElementPath], newLayerIndex: Int)
     case moveElements(roots: [ElementPath], at: ElementPath, index: Int)
     case unmoveElements(roots: [ElementPath], at: ElementPath, index: Int)
     case deleteMany(deletedPaths: [ElementPath])
@@ -694,14 +694,14 @@ public enum PathRemap: Sendable {
             return .rewrapGroup(path: path, childCount: childCount)
         case .rewrapGroup(let path, let childCount):
             return .unpackGroup(path: path, childCount: childCount)
-        case .wrapInGroup(let removed, let insertParent, let insertIndex):
-            return .unwrapGroup(removed: removed, insertParent: insertParent, insertIndex: insertIndex)
-        case .unwrapGroup(let removed, let insertParent, let insertIndex):
-            return .wrapInGroup(removed: removed, insertParent: insertParent, insertIndex: insertIndex)
-        case .wrapInLayer(let removed, let newLayerIndex):
-            return .unwrapLayer(removed: removed, newLayerIndex: newLayerIndex)
-        case .unwrapLayer(let removed, let newLayerIndex):
-            return .wrapInLayer(removed: removed, newLayerIndex: newLayerIndex)
+        case .wrapInGroup(let removed, let deletedRev, let insertParent, let insertIndex):
+            return .unwrapGroup(removed: removed, deletedRev: deletedRev, insertParent: insertParent, insertIndex: insertIndex)
+        case .unwrapGroup(let removed, let deletedRev, let insertParent, let insertIndex):
+            return .wrapInGroup(removed: removed, deletedRev: deletedRev, insertParent: insertParent, insertIndex: insertIndex)
+        case .wrapInLayer(let removed, let deletedRev, let newLayerIndex):
+            return .unwrapLayer(removed: removed, deletedRev: deletedRev, newLayerIndex: newLayerIndex)
+        case .unwrapLayer(let removed, let deletedRev, let newLayerIndex):
+            return .wrapInLayer(removed: removed, deletedRev: deletedRev, newLayerIndex: newLayerIndex)
         case .moveElements(let roots, let at, let index):
             return .unmoveElements(roots: roots, at: at, index: index)
         case .unmoveElements(let roots, let at, let index):
@@ -749,7 +749,7 @@ public enum PathRemap: Sendable {
                 }
             }
             return path
-        case .wrapInGroup(let removed, let insertParent, let insertIndex):
+        case .wrapInGroup(let removed, let deletedRev, let insertParent, let insertIndex):
             let groupPath = insertParent + [insertIndex]
             for (j, r) in removed.enumerated() {
                 if path.starts(with: r) {
@@ -757,12 +757,12 @@ public enum PathRemap: Sendable {
                 }
             }
             var q = path
-            for r in removed.reversed() {
-                guard let next = remapPathAfterDelete(q, r) else { return nil }
+            for d in deletedRev {
+                guard let next = remapPathAfterDelete(q, d) else { return nil }
                 q = next
             }
             return remapPathAfterInsert(q, insertParent, insertIndex)
-        case .unwrapGroup(let removed, let insertParent, let insertIndex):
+        case .unwrapGroup(let removed, let deletedRev, let insertParent, let insertIndex):
             let groupPath = insertParent + [insertIndex]
             if path == groupPath { return nil }
             if path.count > groupPath.count && path.starts(with: groupPath) {
@@ -771,25 +771,25 @@ public enum PathRemap: Sendable {
                 return removed[j] + path.dropFirst(groupPath.count + 1)
             }
             guard var q = remapPathAfterDelete(path, groupPath) else { return nil }
-            for r in removed {
-                if let idx = r.last {
-                    q = remapPathAfterInsert(q, Array(r.dropLast()), idx)
+            for d in deletedRev.reversed() {
+                if let idx = d.last {
+                    q = remapPathAfterInsert(q, Array(d.dropLast()), idx)
                 }
             }
             return q
-        case .wrapInLayer(let removed, let newLayerIndex):
+        case .wrapInLayer(let removed, let deletedRev, let newLayerIndex):
             for (j, r) in removed.enumerated() {
                 if path.starts(with: r) {
                     return [newLayerIndex, j] + path.dropFirst(r.count)
                 }
             }
             var q = path
-            for r in removed.reversed() {
-                guard let next = remapPathAfterDelete(q, r) else { return nil }
+            for d in deletedRev {
+                guard let next = remapPathAfterDelete(q, d) else { return nil }
                 q = next
             }
             return q
-        case .unwrapLayer(let removed, let newLayerIndex):
+        case .unwrapLayer(let removed, let deletedRev, let newLayerIndex):
             let layerPath = [newLayerIndex]
             if path == layerPath { return nil }
             if path.count >= 2 && path[0] == newLayerIndex {
@@ -798,9 +798,9 @@ public enum PathRemap: Sendable {
                 return removed[j] + path.dropFirst(2)
             }
             guard var q = remapPathAfterDelete(path, layerPath) else { return nil }
-            for r in removed {
-                if let idx = r.last {
-                    q = remapPathAfterInsert(q, Array(r.dropLast()), idx)
+            for d in deletedRev.reversed() {
+                if let idx = d.last {
+                    q = remapPathAfterInsert(q, Array(d.dropLast()), idx)
                 }
             }
             return q
@@ -960,16 +960,23 @@ func applyDeleteSelection(_ model: Model) -> (Bool, [String]) {
 func applyInsertElementAfter(_ model: Model, _ path: ElementPath, _ element: Element) -> [String] {
     let targets = elementId(element).map { [$0] } ?? []
     let doc = model.document
-    var newDoc = doc.insertElementAfter(path, element: element)
+    let newDoc = doc.insertElementAfter(path, element: element)
     if let last = path.last {
         let parent = Array(path.dropLast())
-        let insIdx = last + 1
-        let (remapped, remap) = remapSelectionAndLayer(
-            doc, newDoc, .insert(parent: parent, index: insIdx)
-        )
-        model.editDocument(remapped, remap: remap)
+        let parentLen: Int? = parent.isEmpty
+            ? doc.layers.count
+            : doc.tryGetElement(parent)?.pathChildren.count
+        if let len = parentLen {
+            let insIdx = min(max(0, last + 1), len)
+            let (remapped, remap) = remapSelectionAndLayer(
+                doc, newDoc, .insert(parent: parent, index: insIdx)
+            )
+            model.editDocument(remapped, remap: remap)
+        } else {
+            model.editDocument(newDoc)
+        }
     } else {
-        model.setDocument(newDoc)
+        model.editDocument(newDoc)
     }
     return targets
 }
@@ -1004,7 +1011,7 @@ func applyInsertElementAt(
             )
             model.editDocument(remapped, remap: remap)
         } else {
-            model.setDocument(newDoc)
+            model.editDocument(newDoc)
         }
     }
     return targets
@@ -1135,8 +1142,13 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
     let insertIndex = first[first.count - 1]
     // Reverse-delete the sources (descending paths keep indices valid).
     var newDoc = doc
+    var deletedRev: [ElementPath] = []
     for p in sorted.reversed() {
-        newDoc = newDoc.deleteElement(p)
+        if newDoc.tryGetElement(p) != nil {
+            let actual = newDoc.deletionTarget(p)
+            newDoc = newDoc.deleteElement(p)
+            deletedRev.append(actual)
+        }
     }
     let group = Element.group(Group(
         children: children, opacity: 1.0, transform: nil,
@@ -1160,7 +1172,7 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
         let (remapped, remap) = remapSelectionAndLayer(
             doc,
             newDoc,
-            .wrapInGroup(removed: sorted, insertParent: insertParent, insertIndex: actualIdx)
+            .wrapInGroup(removed: sorted, deletedRev: deletedRev, insertParent: insertParent, insertIndex: actualIdx)
         )
         model.editDocument(remapped, remap: remap)
         return (true, targets)
@@ -1192,8 +1204,13 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     let (children, childIds, sorted) = collectChildrenForWrap(doc, paths)
     if children.isEmpty { return (false, []) }
     var newDoc = doc
+    var deletedRev: [ElementPath] = []
     for p in sorted.reversed() {
-        newDoc = newDoc.deleteElement(p)
+        if newDoc.tryGetElement(p) != nil {
+            let actual = newDoc.deletionTarget(p)
+            newDoc = newDoc.deleteElement(p)
+            deletedRev.append(actual)
+        }
     }
     let newLayer = Layer(
         name: name, children: children, opacity: 1.0, transform: nil,
@@ -1206,7 +1223,7 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     let (remapped, remap) = remapSelectionAndLayer(
         doc,
         withLayers(newDoc, layers),
-        .wrapInLayer(removed: sorted, newLayerIndex: newLayerIdx)
+        .wrapInLayer(removed: sorted, deletedRev: deletedRev, newLayerIndex: newLayerIdx)
     )
     model.editDocument(remapped, remap: remap)
     return (true, targets)

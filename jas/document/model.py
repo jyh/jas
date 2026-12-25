@@ -300,8 +300,9 @@ class Model:
             self.begin_txn()
         old = self._document
         self._pending_remaps.append(remap)
-        self._write_document(document)
+        self._document = document
         self._apply_focus_remaps(old, [remap])
+        self._notify()
         if opened:
             self.commit_txn()
 
@@ -690,6 +691,8 @@ class Model:
             # Drop the per-frame checkpoint — this frame adds no undo step.
             if self._undo_stack:
                 self._undo_stack.pop()
+            if self._undo_remaps:
+                self._undo_remaps.pop()
             return True
 
         # ── Branch B: the original move+move fold (same verb). ────────────
@@ -722,6 +725,8 @@ class Model:
         # this pop, ``_undo_stack[-1]`` is T_prev's ORIGIN checkpoint.
         if self._undo_stack:
             self._undo_stack.pop()
+        if self._undo_remaps:
+            self._undo_remaps.pop()
 
         # ── NET-ZERO WHOLE-DRAG: the coalesced run round-tripped. ─────────
         # If the merged delta is exactly (0,0) AND the live document now
@@ -741,6 +746,8 @@ class Model:
                 self._op_journal.pop()
                 self._journal_head = len(self._op_journal)
                 self._undo_stack.pop()
+                if self._undo_remaps:
+                    self._undo_remaps.pop()
         return True
 
     def _drop_round_tripped_move_before_copy(
@@ -813,6 +820,8 @@ class Model:
         self._op_journal.pop()
         self._journal_head = len(self._op_journal)
         del self._undo_stack[n - 1]
+        if n - 1 < len(self._undo_remaps):
+            del self._undo_remaps[n - 1]
         return True
 
     def abort_txn(self) -> None:
@@ -822,8 +831,15 @@ class Model:
             return
         self._in_txn = False
         self._pending_txn = None
+        pending = list(self._pending_remaps)
+        self._pending_remaps.clear()
         if self._undo_stack:
+            old = self._document
             self._document = self._undo_stack.pop()
+            if self._undo_remaps:
+                self._undo_remaps.pop()
+            inv_remaps = [rm.inverse() for rm in reversed(pending)]
+            self._apply_focus_remaps(old, inv_remaps)
             self._notify()
 
     def with_txn(self, body: Callable[[], None]) -> None:
