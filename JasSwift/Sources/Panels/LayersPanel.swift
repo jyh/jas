@@ -131,7 +131,7 @@ public enum LayersPanel {
         default: holds = false
         }
         let edge = holds ? 0.25 : 0.5
-        let zone: Zone = at < edge ? .before : holds && at < 1 - edge ? .into : .after
+        let zone: Zone = at < edge ? .before : at < 1 - edge ? .into : .after
         let parent = zone == .into ? row : ElementPath(row.dropLast())
         let below = switch zone {
         case .into: over.pathChildren.count

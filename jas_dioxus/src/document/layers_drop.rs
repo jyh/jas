@@ -103,7 +103,7 @@ pub fn landing(doc: &Document, dragged: &[ElementPath], row: &ElementPath, at: f
     let edge = if over.is_group_or_layer() { 0.25 } else { 0.5 };
     let (zone, parent, below) = if at < edge {
         (Zone::Before, above.to_vec(), slot + 1)
-    } else if over.is_group_or_layer() && at < 1.0 - edge {
+    } else if at < 1.0 - edge {
         (Zone::Into, row.clone(), over.children().map_or(0, |c| c.len()))
     } else {
         (Zone::After, above.to_vec(), slot)

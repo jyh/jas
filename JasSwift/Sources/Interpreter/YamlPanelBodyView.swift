@@ -4303,8 +4303,9 @@ struct TreeViewContent: View {
     @State private var editingName: String = ""
     /// The row under a drag of rows of this tree, and where they would land.
     @State private var dropMark: LayersPanel.DropMark? = nil
-    /// Whether a drag began on a row of this tree, so that another one's is refused.
-    @State private var dragging = false
+    /// The rows that a drag took up from this tree, whatever is selected
+    /// later. Empty when none began here, so that another one's is refused.
+    @State private var dragged: Set<ElementPath> = []
     /// `panel.search_query` / `panel.type_filter`, read from the store rather
     /// than held in view-lived `@State`. lp_tree DECLARES both binds and this
     /// port honoured neither -- it drew its own search field and its own menu
@@ -4552,12 +4553,12 @@ struct TreeViewContent: View {
         }
     }
 
-    /// The rows `panelSelection` are over the row `path`, `at` of its height
+    /// The rows `dragged` are over the row `path`, `at` of its height
     /// from its top: mark where they would land. Whether they may go there.
     private func dragOver(_ path: ElementPath, at: Double) -> Bool {
-        let landing = dragging ? LayersPanel.landing(
-            model.document, panelSelection, over: path, at: at,
-            filtering: !searchQuery.isEmpty || !checkedTypes.isEmpty) : nil
+        let landing = dragged.isEmpty ? nil : LayersPanel.landing(
+            model.document, dragged, over: path, at: at,
+            filtering: !searchQuery.isEmpty || !checkedTypes.isEmpty)
         let next = landing.map { LayersPanel.DropMark(over: path, landing: $0) }
         if next != dropMark {
             dropMark = next
@@ -4573,9 +4574,9 @@ struct TreeViewContent: View {
     }
 
     private func performDrop() -> Bool {
-        defer { dropMark = nil; dragging = false }
+        defer { dropMark = nil; dragged = [] }
         guard let to = dropMark?.landing,
-              let landed = LayersPanel.drop(panelSelection, to: to, model: model) else { return false }
+              let landed = LayersPanel.drop(dragged, to: to, model: model) else { return false }
         panelSelection = Set(landed)
         panelSelectionAnchor = nil
         return true
@@ -4742,6 +4743,10 @@ struct TreeViewContent: View {
                         editingName = elem.name ?? ""
                         renamingPath = path
                     }
+                    // The first click at once: the row's own tap, below, waits
+                    // for a second one here, and by then a drag of another row
+                    // or a Cmd-click has gone by the rows selected before.
+                    .simultaneousGesture(TapGesture().onEnded { handleRowTap(path: path) })
             }
             // Select square
             Rectangle()
@@ -4811,7 +4816,7 @@ struct TreeViewContent: View {
         }
         .onDrag {
             if !panelSelection.contains(path) { panelSelection = [path] }
-            dragging = true
+            dragged = panelSelection
             return NSItemProvider(object: pathToString(path) as NSString)
         }
         .onDrop(of: ["public.text"], delegate: LayersRowDropDelegate(
@@ -4827,7 +4832,7 @@ struct TreeViewContent: View {
     private func dropMarkView(row: FlatRow, lineAt: ElementPath?) -> some View {
         if let mark = dropMark, mark.landing.refused == nil {
             if mark.landing.zone == .into {
-                if mark.over == row.path { Rectangle().stroke(SwiftUI.Color.blue, lineWidth: 2) }
+                if mark.over == row.path { Rectangle().strokeBorder(SwiftUI.Color.blue, lineWidth: 2) }
             } else if lineAt == row.path {
                 Rectangle().fill(SwiftUI.Color.blue).frame(height: 2)
                     .padding(.leading, CGFloat(4 + mark.landing.parent.count * 16 - isolationDepth * 16))

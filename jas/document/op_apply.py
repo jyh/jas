@@ -960,7 +960,7 @@ def drop_landing(doc, dragged: list[tuple[int, ...]], row: tuple[int, ...], at: 
     except (IndexError, ValueError):
         return None
     edge = 0.25 if holds else 0.5
-    zone = "before" if at < edge else "into" if holds and at < 1 - edge else "after"
+    zone = "before" if at < edge else "into" if at < 1 - edge else "after"
     parent = row if zone == "into" else row[:-1]
     kids = len(doc.get_element(parent).children if parent else doc.layers)
     below = {"into": kids, "before": row[-1] + 1, "after": row[-1]}[zone]
