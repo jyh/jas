@@ -5028,11 +5028,11 @@ fn is_number(node: &XmlNode, p: &str, unit: &str) -> bool {
     node.attrs.get(p).is_none_or(|v| v.strip_suffix(unit).is_some_and(|v| super::parse_svg_number_strict(v).is_some()))
 }
 
-const LINK_LOOKS: &[&str] = &[
+const SPAN_LOOKS: &[&str] = &[
     "font-family", "font-size", "font-weight", "font-style",
     "font-variant", "letter-spacing", "line-height",
     "baseline-shift", "text-decoration", "text-transform",
-    "text-rendering", "xml:lang",
+    "text-rendering",
 ];
 
 fn is_display_none(node: &XmlNode) -> bool {
@@ -5116,23 +5116,30 @@ fn resolve_line_height_px(raw: &str, font: f64, root_font: f64, root_vw: f64, ro
     length_vp(s, font, font, root_font, root_vw, root_vh, false).filter(|v| *v >= 0.0)
 }
 
-fn clean_span_attr(k: &str, v: &str) -> Option<String> {
-    let low = super::trim_svg_ws(v).to_ascii_lowercase();
-    if takes(&low) {
-        return None;
+/// What a `<tspan>` or a link says for its letters. A word that takes the value
+/// from above says nothing; `initial` says the first value of the property, or
+/// nothing where a span of ours has no word for it. A link says its looks alone.
+fn span_says(span: &XmlNode, link: bool, ours: bool) -> HashMap<String, String> {
+    let mut says = HashMap::new();
+    for (k, v) in &span.attrs {
+        let low = super::trim_svg_ws(v).to_ascii_lowercase();
+        let said = if SPAN_LOOKS.contains(&k.as_str()) {
+            match (low.as_str(), k.as_str()) {
+                ("initial", "font-family") => Some("sans-serif".to_string()),
+                ("initial", "letter-spacing" | "line-height") => None,
+                ("initial", _) => FROM_ABOVE.iter().find(|(p, _)| p == k).map(|(_, unsaid)| unsaid.to_string()),
+                _ => (!takes(&low)).then(|| v.clone()),
+            }
+        } else if link {
+            (k == "xml:lang" && !takes(&low)).then(|| v.clone())
+        } else {
+            (ours || !matches!(k.as_str(), "direction" | "text-anchor")).then(|| v.clone())
+        };
+        if let Some(said) = said {
+            says.insert(k.clone(), said);
+        }
     }
-    if low == "initial" {
-        if k == "font-family" {
-            return Some("sans-serif".to_string());
-        }
-        if matches!(k, "line-height" | "baseline-shift") {
-            return None;
-        }
-        if let Some((_, unsaid)) = FROM_ABOVE.iter().find(|(p, _)| *p == k) {
-            return Some((*unsaid).to_string());
-        }
-    }
-    Some(v.to_string())
+    says
 }
 
 fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_b: Option<&str>) -> f64 {
@@ -5463,13 +5470,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         if a_has_tp[aid] {
                             let mut inner = top.here.clone();
                             take_named(&mut child, &mut inner);
-                            let mut says: HashMap<String, String> = child.attrs.iter()
-                                .filter(|(k, v)| {
-                                    LINK_LOOKS.contains(&k.as_str())
-                                        && !takes(super::trim_svg_ws(v))
-                                })
-                                .map(|(k, v)| (k.clone(), v.clone()))
-                                .collect();
+                            let mut says = span_says(&child, true, false);
                             say_lines(&mut says, &inner);
                             let link_has_looks = !says.is_empty();
                             if let Some(parent_outer) = &top.outer {
@@ -6371,40 +6372,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                             *next = take_place(&mut child, &inner, *next, replace_deltas);
                         }
                     }
-                    const SPAN_CLEAN_KEYS: &[&str] = &[
-                        "font-family", "font-size", "font-weight", "font-style",
-                        "font-variant", "letter-spacing", "line-height",
-                        "baseline-shift", "text-decoration", "text-transform",
-                        "text-rendering",
-                    ];
-                    let mut says: HashMap<String, String> = if link {
-                        let mut m = HashMap::new();
-                        for (k, v) in &child.attrs {
-                            if SPAN_CLEAN_KEYS.contains(&k.as_str()) {
-                                if let Some(cleaned) = clean_span_attr(k, v) {
-                                    m.insert(k.clone(), cleaned);
-                                }
-                            } else if k == "xml:lang" && !takes(super::trim_svg_ws(v)) {
-                                m.insert(k.clone(), v.clone());
-                            }
-                        }
-                        m
-                    } else {
-                        let mut m = HashMap::new();
-                        for (k, v) in &child.attrs {
-                            if !ours && matches!(k.as_str(), "direction" | "text-anchor") {
-                                continue;
-                            }
-                            if SPAN_CLEAN_KEYS.contains(&k.as_str()) {
-                                if let Some(cleaned) = clean_span_attr(k, v) {
-                                    m.insert(k.clone(), cleaned);
-                                }
-                            } else {
-                                m.insert(k.clone(), v.clone());
-                            }
-                        }
-                        m
-                    };
+                    let mut says = span_says(&child, link, ours);
                     if !ours { say_lines(&mut says, &inner); }
                     let link_has_looks = link && !says.is_empty();
                     if let Some(parent_outer) = &top.outer {

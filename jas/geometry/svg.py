@@ -15518,47 +15518,7 @@ def _settle_gather_runs(
                         if not link:
                             taken = _settle_take_place(child, inner, nxt, replace_deltas=replace_deltas)
                             nxt.x, nxt.y, nxt.dx, nxt.dy = taken.x, taken.y, taken.dx, taken.dy
-                    _SPAN_CLEAN_KEYS = (
-                        "font-family", "font-size", "font-weight", "font-style",
-                        "font-variant", "letter-spacing", "line-height",
-                        "baseline-shift", "text-decoration", "text-transform",
-                        "text-rendering",
-                    )
-                    if link:
-                        says = {}
-                        for k, v in child.attrib.items():
-                            if k in _SPAN_CLEAN_KEYS:
-                                low_v = _ascii_lower(_trim_svg_ws(v))
-                                if low_v in _SETTLE_TAKES:
-                                    continue
-                                if low_v == "initial":
-                                    if k == "font-family":
-                                        says[k] = "sans-serif"
-                                    elif k not in ("line-height", "baseline-shift") and k in _SETTLE_UNSAID:
-                                        says[k] = _SETTLE_UNSAID[k]
-                                else:
-                                    says[k] = v
-                            elif k in ("xml:lang", "{http://www.w3.org/XML/1998/namespace}lang"):
-                                if _ascii_lower(_trim_svg_ws(v)) not in _SETTLE_TAKES:
-                                    says[k] = v
-                    else:
-                        says = {}
-                        for k, v in child.attrib.items():
-                            if not ours and k in ("direction", "text-anchor"):
-                                continue
-                            if k in _SPAN_CLEAN_KEYS:
-                                low_v = _ascii_lower(_trim_svg_ws(v))
-                                if low_v in _SETTLE_TAKES:
-                                    continue
-                                if low_v == "initial":
-                                    if k == "font-family":
-                                        says[k] = "sans-serif"
-                                    elif k not in ("line-height", "baseline-shift") and k in _SETTLE_UNSAID:
-                                        says[k] = _SETTLE_UNSAID[k]
-                                else:
-                                    says[k] = v
-                            else:
-                                says[k] = v
+                    says = _settle_span_says(child, link, ours)
                     if not ours:
                         _settle_say_lines(says, inner)
                     link_has_looks = link and bool(says)
@@ -15957,13 +15917,35 @@ def _settle_bs_px(raw: str | None, here: _SettleAbove) -> float:
     return v if (v is not None and math.isfinite(v)) else 0.0
 
 
-_SETTLE_LINK_LOOKS = (
+_SETTLE_SPAN_LOOKS = frozenset({
     "font-family", "font-size", "font-weight", "font-style",
     "font-variant", "letter-spacing", "line-height",
     "baseline-shift", "text-decoration", "text-transform",
-    "text-rendering", "xml:lang",
-    "{http://www.w3.org/XML/1998/namespace}lang",
-)
+    "text-rendering",
+})
+
+
+def _settle_span_says(span: ET.Element, link: bool, ours: bool) -> dict[str, str]:
+    """What a `<tspan>` or a link says for its letters. A word that takes the value
+    from above says nothing; `initial` says the first value of the property, or
+    nothing where a span of ours has no word for it. A link says its looks alone."""
+    says: dict[str, str] = {}
+    for k, v in span.attrib.items():
+        low = _ascii_lower(_trim_svg_ws(v))
+        if k in _SETTLE_SPAN_LOOKS:
+            if low == "initial":
+                if k == "font-family":
+                    says[k] = "sans-serif"
+                elif k != "line-height" and k in _SETTLE_UNSAID:
+                    says[k] = _SETTLE_UNSAID[k]
+            elif low not in _SETTLE_TAKES:
+                says[k] = v
+        elif link:
+            if k in ("xml:lang", "{http://www.w3.org/XML/1998/namespace}lang") and low not in _SETTLE_TAKES:
+                says[k] = v
+        elif ours or k not in ("direction", "text-anchor"):
+            says[k] = v
+    return says
 
 
 def _is_display_none(node: ET.Element) -> bool:
@@ -16288,10 +16270,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     top_here = top[1]
                     inner = top_here.clone()
                     _settle_take_named(child, inner)
-                    says = {
-                        k: v for k, v in child.attrib.items()
-                        if k in _SETTLE_LINK_LOOKS and _ascii_lower(_trim_svg_ws(v)) not in _SETTLE_TAKES
-                    }
+                    says = _settle_span_says(child, True, False)
                     _settle_say_lines(says, inner)
                     parent_outer = top[0]
                     if parent_outer is not None:

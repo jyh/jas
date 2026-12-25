@@ -5237,11 +5237,11 @@ private func settleBsPx(_ raw: String?, _ here: Above) -> Double {
     }
 }
 
-private let svgLinkLookNames: [[UInt8]] = [
+private let svgSpanLookNames: [[UInt8]] = [
     "font-family", "font-size", "font-weight", "font-style",
     "font-variant", "letter-spacing", "line-height",
     "baseline-shift", "text-decoration", "text-transform",
-    "text-rendering", "xml:lang",
+    "text-rendering",
 ].map { Array($0.utf8) }
 
 private func isSvgTag(_ s: String, _ literal: String) -> Bool {
@@ -5322,22 +5322,33 @@ private func resolveLineHeightPx(_ raw: String, _ font: Double, _ rootFont: Doub
     return nil
 }
 
-private func isSpanCleanKey(_ k: String) -> Bool {
-    cssSame(k, "font-family") || cssSame(k, "font-size") || cssSame(k, "font-weight")
-        || cssSame(k, "font-style") || cssSame(k, "font-variant") || cssSame(k, "letter-spacing")
-        || cssSame(k, "line-height") || cssSame(k, "baseline-shift") || cssSame(k, "text-decoration")
-        || cssSame(k, "text-transform") || cssSame(k, "text-rendering")
-}
-
-private func cleanSpanAttr(_ k: String, _ v: String) -> String? {
-    let low = cssAsciiLower(trimSvgWs(v))
-    if takes(low) { return nil }
-    if cssSame(low, "initial") {
-        if cssSame(k, "font-family") { return "sans-serif" }
-        if cssSame(k, "line-height") || cssSame(k, "baseline-shift") { return nil }
-        if let row = fromAbove.first(where: { cssSame($0.name, k) }) { return row.unsaid }
+/// What a `<tspan>` or a link says for its letters. A word that takes the value
+/// from above says nothing; `initial` says the first value of the property, or
+/// nothing where a span of ours has no word for it. A link says its looks alone.
+private func spanSays(_ span: XMLElement, link: Bool, ours: Bool) -> [String: String] {
+    var says: [String: String] = [:]
+    for a in span.attributes ?? [] {
+        guard let k = a.name else { continue }
+        let v = a.stringValue ?? ""
+        let low = cssAsciiLower(trimSvgWs(v))
+        if svgSpanLookNames.contains(Array(k.utf8)) {
+            if cssSame(low, "initial") {
+                if cssSame(k, "font-family") {
+                    says[k] = "sans-serif"
+                } else if !cssSame(k, "letter-spacing"), !cssSame(k, "line-height"),
+                          let row = fromAbove.first(where: { cssSame($0.name, k) }) {
+                    says[k] = row.unsaid
+                }
+            } else if !takes(low) {
+                says[k] = v
+            }
+        } else if link {
+            if cssSame(k, "xml:lang"), !takes(low) { says[k] = v }
+        } else if ours || !(cssSame(k, "direction") || cssSame(k, "text-anchor")) {
+            says[k] = v
+        }
     }
-    return v
+    return says
 }
 
 private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool, _ textDomB: String?) -> Double {
@@ -5622,16 +5633,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 } else if isSvgTag(e.tag, "a") && linksWithTp.contains(ObjectIdentifier(e)) {
                     var inner = topHere
                     takeNamed(e, &inner)
-                    var says: [String: String] = [:]
-                    for a in e.attributes ?? [] {
-                        if let n = a.name {
-                            let nb = Array(n.utf8)
-                            if svgLinkLookNames.contains(nb) {
-                                let v = a.stringValue ?? ""
-                                if !takes(trimSvgWs(v)) { says[n] = v }
-                            }
-                        }
-                    }
+                    var says = spanSays(e, link: true, ours: false)
                     sayLines(&says, inner)
                     let linkHasLooks = !says.isEmpty
                     for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
@@ -6414,29 +6416,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
                     next = takePlace(e, inner, next, replaceDeltas: replaceDeltas)
                 }
             }
-            var says: [String: String] = [:]
-            if link {
-                for a in e.attributes ?? [] {
-                    guard let n = a.name else { continue }
-                    let v = a.stringValue ?? ""
-                    if isSpanCleanKey(n) {
-                        if let cleaned = cleanSpanAttr(n, v) { says[n] = cleaned }
-                    } else if cssSame(n, "xml:lang"), !takes(trimSvgWs(v)) {
-                        says[n] = v
-                    }
-                }
-            } else {
-                for a in e.attributes ?? [] {
-                    guard let n = a.name else { continue }
-                    if !ours && (cssSame(n, "direction") || cssSame(n, "text-anchor")) { continue }
-                    let v = a.stringValue ?? ""
-                    if isSpanCleanKey(n) {
-                        if let cleaned = cleanSpanAttr(n, v) { says[n] = cleaned }
-                    } else {
-                        says[n] = v
-                    }
-                }
-            }
+            var says = spanSays(e, link: link, ours: ours)
             if !ours { sayLines(&says, inner) }
             let linkHasLooks = link && !says.isEmpty
             for (p, v) in outer ?? [:] where says[p] == nil { says[p] = v }
