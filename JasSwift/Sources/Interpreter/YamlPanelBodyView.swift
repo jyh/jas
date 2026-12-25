@@ -4301,8 +4301,10 @@ struct TreeViewContent: View {
     /// because focus is still on the tree.
     @FocusState private var renameFieldFocused: Bool
     @State private var editingName: String = ""
-    @State private var dragSource: ElementPath? = nil
-    @State private var dragTarget: ElementPath? = nil
+    /// The row under a drag of rows of this tree, and where they would land.
+    @State private var dropMark: LayersPanel.DropMark? = nil
+    /// Whether a drag began on a row of this tree, so that another one's is refused.
+    @State private var dragging = false
     /// `panel.search_query` / `panel.type_filter`, read from the store rather
     /// than held in view-lived `@State`. lp_tree DECLARES both binds and this
     /// port honoured neither -- it drew its own search field and its own menu
@@ -4442,6 +4444,7 @@ struct TreeViewContent: View {
         // selection change runs actions.yaml's `scroll_to_selected` from
         // `Model.document`'s setter (row 78, `revealLayersSelection`).
         let rows = applyFilters(flatten(doc))
+        let lineAt = dropMark?.lineAt(rows.map(\.path))
         // Row 316 (309d): each row's and square's accessible names, from the
         // spec's templates over the engine's own row for that path.
         var axLabels: [ElementPath: (row: String?, square: String?)] = [:]
@@ -4473,7 +4476,7 @@ struct TreeViewContent: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(rows) { row in
-                            rowView(row: row, selectedPaths: selectedPaths,
+                            rowView(row: row, selectedPaths: selectedPaths, lineAt: lineAt,
                                     ax: axLabels[row.path] ?? (nil, nil),
                                     btn: btnLabels[row.path] ?? [nil, nil, nil])
                                 .id(row.id)
@@ -4549,14 +4552,32 @@ struct TreeViewContent: View {
         }
     }
 
-    private func performDrop(onto target: ElementPath) -> Bool {
-        defer { dragSource = nil; dragTarget = nil }
-        guard let src = dragSource,
-              let doc = LayersPanel.dropped(model.document, src: src, onto: target) else {
-            return false
+    /// The rows `panelSelection` are over the row `path`, `at` of its height
+    /// from its top: mark where they would land. Whether they may go there.
+    private func dragOver(_ path: ElementPath, at: Double) -> Bool {
+        let landing = dragging ? LayersPanel.landing(
+            model.document, panelSelection, over: path, at: at,
+            filtering: !searchQuery.isEmpty || !checkedTypes.isEmpty) : nil
+        let next = landing.map { LayersPanel.DropMark(over: path, landing: $0) }
+        if next != dropMark {
+            dropMark = next
+            // The middle of a collapsed container opens it after 500 ms, while
+            // the pointer is still there.
+            if landing?.zone == .into, collapsed.contains(path) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    if dropMark?.over == path, dropMark?.landing.zone == .into { collapsed.remove(path) }
+                }
+            }
         }
-        // Undoable layer reorder: editDocument self-brackets one undo step.
-        model.editDocument(doc)
+        return landing != nil && landing?.refused == nil
+    }
+
+    private func performDrop() -> Bool {
+        defer { dropMark = nil; dragging = false }
+        guard let to = dropMark?.landing,
+              let landed = LayersPanel.drop(panelSelection, to: to, model: model) else { return false }
+        panelSelection = Set(landed)
+        panelSelectionAnchor = nil
         return true
     }
 
@@ -4596,7 +4617,7 @@ struct TreeViewContent: View {
     }
 
     @ViewBuilder
-    private func rowView(row: FlatRow, selectedPaths: Set<ElementPath>,
+    private func rowView(row: FlatRow, selectedPaths: Set<ElementPath>, lineAt: ElementPath?,
                          ax: (row: String?, square: String?) = (nil, nil),
                          btn: [String?] = [nil, nil, nil]) -> some View {
         let elem = row.elem
@@ -4753,12 +4774,7 @@ struct TreeViewContent: View {
         .frame(height: 24)
         .padding(.horizontal, 4)
         .background(isPanelSelected ? SwiftUI.Color.blue.opacity(0.3) : SwiftUI.Color.clear)
-        .overlay(
-            dragTarget == path && dragSource != nil && dragSource != path
-                ? Rectangle().fill(SwiftUI.Color.blue).frame(height: 2)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                : nil
-        )
+        .overlay { dropMarkView(row: row, lineAt: lineAt) }
         .contentShape(Rectangle())
         // Row 316 (309d): the row is its own accessibility element CONTAINING
         // its controls, named by the spec's row summary for this row.
@@ -4794,34 +4810,33 @@ struct TreeViewContent: View {
             }
         }
         .onDrag {
-            dragSource = path
+            if !panelSelection.contains(path) { panelSelection = [path] }
+            dragging = true
             return NSItemProvider(object: pathToString(path) as NSString)
         }
-        .onDrop(of: ["public.text"], isTargeted: Binding(
-            get: { dragTarget == path },
-            set: { isOver in
-                if isOver && dragSource != nil && dragSource != path {
-                    dragTarget = path
-                    // Auto-expand collapsed containers after 500ms hover
-                    let isCont = row.isContainer
-                    let isColl = row.isCollapsed
-                    if isCont && isColl {
-                        let p = path
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                            let still = (dragTarget == p) && (dragSource != nil)
-                            if still {
-                                collapsed.remove(p)
-                            }
-                        }
-                    }
-                } else if !isOver && dragTarget == path {
-                    dragTarget = nil
-                }
+        .onDrop(of: ["public.text"], delegate: LayersRowDropDelegate(
+            over: { dragOver(path, at: $0.y / 24) },
+            left: { if dropMark?.over == path { dropMark = nil } },
+            drop: performDrop))
+    }
+
+    /// Where the dragged rows would land: a line at the edge of the row, from
+    /// the depth they would have, or the outline of the container they would go
+    /// into. Where they may not go, nothing but the pointer.
+    @ViewBuilder
+    private func dropMarkView(row: FlatRow, lineAt: ElementPath?) -> some View {
+        if let mark = dropMark, mark.landing.refused == nil {
+            if mark.landing.zone == .into {
+                if mark.over == row.path { Rectangle().stroke(SwiftUI.Color.blue, lineWidth: 2) }
+            } else if lineAt == row.path {
+                Rectangle().fill(SwiftUI.Color.blue).frame(height: 2)
+                    .padding(.leading, CGFloat(4 + mark.landing.parent.count * 16 - isolationDepth * 16))
+                    .frame(maxHeight: .infinity, alignment: mark.landing.zone == .before ? .top : .bottom)
             }
-        )) { _ in
-            return performDrop(onto: path)
         }
     }
+
+    private var isolationDepth: Int { isolationStack.last?.count ?? 0 }
 
     // MARK: - Context menu actions
 
@@ -5607,5 +5622,24 @@ struct RepeatIterationAx: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// A drag of Layers rows over one row: where the pointer is in it, that it has
+/// left, and the release.
+private struct LayersRowDropDelegate: DropDelegate {
+    let over: (CGPoint) -> Bool
+    let left: () -> Void
+    let drop: () -> Bool
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: over(info.location) ? .move : .forbidden)
+    }
+
+    func dropExited(info: DropInfo) { left() }
+
+    func performDrop(info: DropInfo) -> Bool {
+        _ = over(info.location)
+        return drop()  // refused or not, the mark goes
     }
 }

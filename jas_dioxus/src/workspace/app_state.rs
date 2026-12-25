@@ -353,13 +353,11 @@ pub(crate) struct AppState {
     /// `panel.selected_swatches.contains(swatch._index)` for the
     /// selection-highlight binding.
     pub(crate) swatches_panel: SwatchesPanelState,
-    /// Active drag in the layers panel: drop target path and position.
-    /// The drop inserts before the element at this path.
-    pub(crate) layers_drag_target: Option<Vec<usize>>,
-    /// Row the layers-panel drag started on (set on mousedown). Used
-    /// by on_mouseup to distinguish a true drag (target != source —
-    /// at least one mouseenter on a different row fired) from a
-    /// pure click that never moved (target == source — no drop).
+    /// Active drag in the layers panel: the row the pointer is over and where
+    /// the dragged rows would land. None while a press has not left its row,
+    /// so a click never drops.
+    pub(crate) layers_drag_target: Option<(Vec<usize>, crate::document::layers_drop::Landing)>,
+    /// Row the layers-panel press started on (set on mousedown).
     pub(crate) layers_drag_source: Option<Vec<usize>>,
     /// Layers panel search query (case-insensitive name filter).
     pub(crate) layers_search_query: String,

@@ -1,104 +1,12 @@
-//! The Layers panel's drop, as the document sees it (STATUS-jas row 307).
-//!
-//! A drop removes the dragged elements and inserts them, in the order given,
-//! at an insertion path the panel computed from the document before the
-//! drag. [`dropped`] performs exactly those edits, and carries the canvas
-//! selection through them: every selected element stays selected at its new
-//! path, the moved ones included. This is the Mac's `LayersPanel.dropped`
-//! (jyh/jas #1177), whose control build trapped on a stale selected path in
-//! the M9 sitting; his notes on the fork read "Selection does not change, as
-//! expected". Before this, the web replaced the canvas selection with the
-//! moved elements.
-//!
-//! Where a drop LANDS (the insertion path) is the panel's and is unchanged
-//! here; row 310 owns that rule.
+//! The Layers panel's drop, as the document sees it (row 310):
+//! where dragged rows would land ([`landing`]), and the move that puts them
+//! there ([`moved`]). The canvas selection keeps its elements: every selected
+//! element stays selected at its new path, a moved one included, and nothing
+//! else becomes selected.
 
 use super::document::{Document, ElementPath, ElementSelection};
 use crate::geometry::element::Element;
 use crate::geometry::live::LiveVariant;
-
-/// `p` after the element at `removed` is taken out: None when `p` is that
-/// element or inside it; one lower where `p` passes through a later sibling
-/// of it. Twin: JasSwift `LayersPanel.pathAfterRemoving`.
-pub fn path_after_removing(p: &[usize], removed: &[usize]) -> Option<ElementPath> {
-    let Some(k) = removed.len().checked_sub(1) else { return Some(p.to_vec()) };
-    if p.len() <= k || p[..k] != removed[..k] {
-        return Some(p.to_vec());
-    }
-    if p[k] == removed[k] {
-        return None;
-    }
-    let mut q = p.to_vec();
-    if q[k] > removed[k] {
-        q[k] -= 1;
-    }
-    Some(q)
-}
-
-/// `p` after an element is inserted to sit at `at`: one higher where `p`
-/// passes through that slot or a later sibling. Twin: JasSwift
-/// `LayersPanel.pathAfterInserting`.
-pub fn path_after_inserting(p: &[usize], at: &[usize]) -> ElementPath {
-    let mut q = p.to_vec();
-    let Some(k) = at.len().checked_sub(1) else { return q };
-    if q.len() > k && q[..k] == at[..k] && q[k] >= at[k] {
-        q[k] += 1;
-    }
-    q
-}
-
-/// The document after moving `sources` (in this order) to `insert_path`, and
-/// the moved elements' new paths. The edits are the web panel's own: every
-/// source is deleted, highest path first, then each element is inserted at
-/// `insert_path`, the next one slot after it. A source that does not resolve
-/// is not moved. The canvas selection keeps its elements.
-pub fn dropped(doc: &Document, sources: &[ElementPath], insert_path: &ElementPath)
-    -> (Document, Vec<ElementPath>)
-{
-    let moved: Vec<(ElementPath, _)> = sources.iter()
-        .filter_map(|s| doc.get_element(s).map(|e| (s.clone(), e.clone())))
-        .collect();
-    let mut order = sources.to_vec();
-    order.sort();
-    order.reverse();
-    let mut out = doc.clone();
-    let mut removed = Vec::with_capacity(order.len());
-    for src in &order {
-        removed.push(out.deletion_target(src));
-        out = out.delete_element(src);
-    }
-    let mut at = insert_path.clone();
-    let mut new_paths = Vec::with_capacity(moved.len());
-    for (_, elem) in &moved {
-        out = out.insert_element_at(&at, elem.clone());
-        new_paths.push(at.clone());
-        if let Some(last) = at.last_mut() {
-            *last += 1;
-        }
-    }
-    let mut selection = Vec::with_capacity(doc.selection.len());
-    for es in &doc.selection {
-        let p = &es.path;
-        let next = if let Some(j) = moved.iter().position(|(s, _)| p.starts_with(s)) {
-            let mut n = new_paths[j].clone();
-            n.extend_from_slice(&p[moved[j].0.len()..]);
-            Some(n)
-        } else if let Some(j) = moved.iter().position(|(s, _)| {
-            p.starts_with(&doc.deletion_target(s))
-        }) {
-            Some(new_paths[j].clone())  // the wrapper (or its frame) of a moved element
-        } else {
-            removed.iter()
-                .try_fold(p.clone(), |q, r| path_after_removing(&q, r))
-                .map(|q| new_paths.iter().fold(q, |q, at| path_after_inserting(&q, at)))
-        };
-        if let Some(path) = next {
-            selection.push(ElementSelection { path, kind: es.kind.clone() });
-        }
-    }
-    out.selection = selection;
-    (out, new_paths)
-}
 
 /// What [`moved`] answers.
 #[derive(Debug, Clone)]
@@ -118,6 +26,8 @@ pub enum Refusal {
     IntoItselfOrDescendant,
     LockedParent,
     WrongParentKind,
+    /// The panel's own rule: a search or a type filter hides rows.
+    FilterActive,
 }
 
 /// The row of the Layers panel that `path` names, or None when it names
@@ -148,6 +58,63 @@ pub fn move_refusal(doc: &Document, roots: &[ElementPath], parent: &ElementPath)
     (!roots.iter().all(may_stand)).then_some(Refusal::WrongParentKind)
 }
 
+/// Of the rows `named`, in document order, those that move by themselves: one
+/// named beside its own container travels inside it.
+fn roots_of(named: &[ElementPath]) -> Vec<ElementPath> {
+    let mut roots: Vec<ElementPath> = named.iter()
+        .filter(|p| !(1..p.len()).any(|n| named.iter().any(|q| q[..] == p[..n])))
+        .cloned().collect();
+    roots.sort();
+    roots.dedup();
+    roots
+}
+
+/// The part of a row that a drop is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    Before,
+    Into,
+    After,
+}
+
+/// Where dragged rows land: `move_elements`' `parent` and `index`, the part of
+/// the row that says so, and the first rule that forbids it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Landing {
+    pub zone: Zone,
+    pub parent: ElementPath,
+    pub index: usize,
+    pub refused: Option<Refusal>,
+}
+
+/// Where the rows `dragged` land when they are let go over `row`, `at` of its
+/// height from its top (0 to 1), or None when `row` names nothing. The top
+/// quarter of a layer or group is before it, the bottom quarter after, and the
+/// middle into it, on top of what it holds; any other row has an upper and a
+/// lower half. The panel draws the top of the drawing first, so before is above
+/// in the drawing. `index` counts the children that are not dragged.
+/// `filtering`: a search or a type filter hides rows. Twins: JasSwift
+/// `LayersPanel.landing`, the reference's `drop_landing`; the cases are
+/// `algorithms/layers_drop_landing.json`.
+pub fn landing(doc: &Document, dragged: &[ElementPath], row: &ElementPath, at: f64,
+               filtering: bool) -> Option<Landing> {
+    let over = doc.get_element(row)?;
+    let (&slot, above) = row.split_last()?;
+    let edge = if over.is_group_or_layer() { 0.25 } else { 0.5 };
+    let (zone, parent, below) = if at < edge {
+        (Zone::Before, above.to_vec(), slot + 1)
+    } else if over.is_group_or_layer() && at < 1.0 - edge {
+        (Zone::Into, row.clone(), over.children().map_or(0, |c| c.len()))
+    } else {
+        (Zone::After, above.to_vec(), slot)
+    };
+    let stays = |i: &usize| !dragged.iter().any(|d| d.split_last() == Some((i, &parent[..])));
+    let index = (0..below).filter(stays).count();
+    let refused = move_refusal(doc, &roots_of(dragged), &parent)
+        .or(filtering.then_some(Refusal::FilterActive));
+    Some(Landing { zone, parent, index, refused })
+}
+
 /// The elements at `paths` moved under `parent`, side by side in document
 /// order: the Layers panel's drop. Every path names a row of the panel in the
 /// document as it stands before the move. `index` counts the children of
@@ -157,16 +124,12 @@ pub fn move_refusal(doc: &Document, roots: &[ElementPath], parent: &ElementPath)
 /// top-level layer that holds it now. Twins: JasSwift `LayersPanel.moved`, the reference's
 /// `apply_move_elements`; the cases are `operations/move_elements.json`.
 pub fn moved(doc: &Document, paths: &[ElementPath], parent: &ElementPath, index: usize) -> Move {
-    let Some(mut named) = paths.iter().map(|p| panel_row(doc, p)).collect::<Option<Vec<_>>>() else {
+    let Some(named) = paths.iter().map(|p| panel_row(doc, p)).collect::<Option<Vec<_>>>() else {
         return Move::NotThere;
     };
-    named.sort();
-    named.dedup();
     let parent = if parent.is_empty() { Some(Vec::new()) } else { panel_row(doc, parent) };
     let Some(parent) = parent else { return Move::NotThere };
-    let roots: Vec<ElementPath> = named.iter()
-        .filter(|p| !(1..p.len()).any(|n| named.iter().any(|q| q[..] == p[..n])))
-        .cloned().collect();
+    let roots = roots_of(&named);
     if let Some(why) = move_refusal(doc, &roots, &parent) {
         return Move::Refused(why);
     }
@@ -234,51 +197,6 @@ mod tests {
         doc
     }
 
-    fn x(doc: &Document, p: &[usize]) -> Option<f64> {
-        match doc.get_element(&p.to_vec()) {
-            Some(Element::Rect(r)) => Some(r.x),
-            _ => None,
-        }
-    }
-
-    fn selected_xs(doc: &Document) -> Vec<Option<f64>> {
-        doc.selection.iter().map(|es| x(doc, &es.path)).collect()
-    }
-
-    #[test]
-    fn the_m9_drag_keeps_the_canvas_selection_on_its_element() {
-        // Window B1 selected; Window B2 dropped at Wall B's slot.
-        let doc = block_b(&[&[0, 0, 1, 0]]);
-        let (out, moved) = dropped(&doc, &[vec![0, 0, 1, 1]], &vec![0, 0, 0]);
-        assert_eq!(moved, vec![vec![0, 0, 0]]);
-        assert_eq!(x(&out, &[0, 0, 0]), Some(2.0), "B2 lands at Wall B's slot");
-        assert_eq!(selected_xs(&out), vec![Some(1.0)], "Window B1 stays selected at its new path");
-    }
-
-    #[test]
-    fn a_selected_element_that_is_dragged_stays_selected_where_it_lands() {
-        let doc = block_b(&[&[0, 0, 1, 1]]);
-        let (out, _) = dropped(&doc, &[vec![0, 0, 1, 1]], &vec![0, 0, 0]);
-        assert_eq!(selected_xs(&out), vec![Some(2.0)]);
-    }
-
-    #[test]
-    fn every_selected_element_keeps_its_selection_through_a_drop() {
-        // B1 and B3 around the source in its group, and Door B in a later
-        // sibling of the source's group; Wall B is pushed up by the landing.
-        let doc = block_b(&[&[0, 0, 1, 0], &[0, 0, 1, 2], &[0, 0, 2], &[0, 0, 0]]);
-        let (out, _) = dropped(&doc, &[vec![0, 0, 1, 1]], &vec![0, 0, 0]);
-        assert_eq!(selected_xs(&out), vec![Some(1.0), Some(3.0), Some(200.0), Some(100.0)]);
-    }
-
-    #[test]
-    fn two_sources_move_in_order_and_both_keep_their_selection() {
-        let doc = block_b(&[&[0, 0, 1, 0], &[0, 0, 1, 2]]);
-        let (out, moved) = dropped(&doc, &[vec![0, 0, 1, 0], vec![0, 0, 1, 2]], &vec![0, 0, 0]);
-        assert_eq!(moved, vec![vec![0, 0, 0], vec![0, 0, 1]]);
-        assert_eq!(selected_xs(&out), vec![Some(1.0), Some(3.0)]);
-    }
-
     /// No operation of the corpus selects single points, so this one is asked here.
     #[test]
     fn an_element_with_some_points_selected_keeps_them_through_a_move() {
@@ -292,14 +210,69 @@ mod tests {
         assert_ne!(out.selection[0].kind, SelectionKind::All);
     }
 
+    /// The drawing in one line, bottom first: a layer by its name, any other
+    /// element by its id, and what a layer or a group holds in brackets. A
+    /// scaled group is told as one element.
+    fn outline(doc: &Document) -> String {
+        fn one(e: &Element) -> String {
+            match e {
+                Element::Live(LiveVariant::Transformed(t)) => t.common.id.clone()
+                    .or_else(|| t.child.common().id.clone()).unwrap_or_default(),
+                _ => match e.children() {
+                    Some(kids) => {
+                        let label = if e.is_layer() { e.common().name.clone() } else { e.common().id.clone() };
+                        let kids: Vec<String> = kids.iter().map(|k| one(k)).collect();
+                        format!("{}({})", label.unwrap_or_default(), kids.join(" "))
+                    }
+                    None => e.common().id.clone().unwrap_or_default(),
+                },
+            }
+        }
+        doc.layers.iter().map(one).collect::<Vec<_>>().join(" ")
+    }
+
     #[test]
-    fn the_path_helpers_shift_only_their_own_level() {
-        assert_eq!(path_after_removing(&[0, 2, 1], &[0, 1]), Some(vec![0, 1, 1]));
-        assert_eq!(path_after_removing(&[0, 0, 1], &[0, 1]), Some(vec![0, 0, 1]));
-        assert_eq!(path_after_removing(&[0, 1, 3], &[0, 1]), None);
-        assert_eq!(path_after_removing(&[1], &[0, 1]), Some(vec![1]));
-        assert_eq!(path_after_inserting(&[0, 1, 4], &[0, 1]), vec![0, 2, 4]);
-        assert_eq!(path_after_inserting(&[0, 0, 4], &[0, 1]), vec![0, 0, 4]);
-        assert_eq!(path_after_inserting(&[0], &[0, 1]), vec![0]);
+    fn every_landing_of_the_shared_corpus() {
+        use crate::document::{model::Model, op_apply::op_apply};
+        let corpus: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../test_fixtures/algorithms/layers_drop_landing.json")).unwrap();
+        assert_eq!(corpus["setup_svg"], "layers_drop.svg");
+        let svg = include_str!("../../../test_fixtures/svg/layers_drop.svg");
+        let path = |v: &serde_json::Value| -> ElementPath { serde_json::from_value(v.clone()).unwrap() };
+        let cases = corpus["cases"].as_array().unwrap();
+        assert!(cases.len() >= 48, "{} cases", cases.len());
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let mut model = Model::new(crate::geometry::svg::svg_to_document(svg), None);
+            let run = |model: &mut Model, op: &serde_json::Value| {
+                model.with_txn(|m| { let _ = op_apply(m, op); });
+            };
+            for op in case["ops"].as_array().into_iter().flatten() {
+                run(&mut model, op);
+            }
+            let before = outline(model.document());
+            let dragged: Vec<ElementPath> = case["dragged"].as_array().unwrap().iter().map(path).collect();
+            let got = landing(model.document(), &dragged, &path(&case["row"]), case["at"].as_f64().unwrap(),
+                              case["filtering"].as_bool().unwrap_or(false));
+            let told = got.map_or(serde_json::Value::Null, |l| serde_json::json!({
+                "zone": match l.zone { Zone::Before => "before", Zone::Into => "into", Zone::After => "after" },
+                "parent": l.parent, "index": l.index,
+                "refused": l.refused.map(|r| match r {
+                    Refusal::IntoItselfOrDescendant => "into_itself_or_descendant",
+                    Refusal::LockedParent => "locked_parent",
+                    Refusal::WrongParentKind => "wrong_parent_kind",
+                    Refusal::FilterActive => "filter_active",
+                }),
+            }));
+            let want = &case["want"];
+            assert_eq!(&told, want, "{name}");
+            // A search is the panel's own rule: the operation knows none.
+            if want.is_null() || want["refused"] == "filter_active" {
+                continue;
+            }
+            run(&mut model, &serde_json::json!({"op": "move_elements", "paths": case["dragged"],
+                                                "parent": want["parent"], "index": want["index"]}));
+            assert_eq!(outline(model.document()), case["after"].as_str().unwrap_or(&before), "{name}");
+        }
     }
 }

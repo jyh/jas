@@ -1,14 +1,10 @@
+import Foundation
 import Testing
 @testable import JasLib
 
-// The Layers panel's drag-and-drop (`LayersPanel.dropped`), row 306.
-//
-// The M9 blind sitting (2026-11-28) crashed the control build on one drag:
-// with Window B1 selected, he dragged Window B2 below Wall B. The drop moved
-// B2 out of its group and left the canvas selection's PATH as it was, so the
-// selection pointed through Wall B (a rect) and `Document.getElement`
-// trapped (EXC_BREAKPOINT) in the Fill/Stroke widget's next redraw. The
-// fork kept the selection on Window B1, which he noted as expected.
+// The Layers panel's drag-and-drop (row 310): where dragged rows would land
+// (`LayersPanel.landing`), the line that says so, and the drop. What a move does
+// to the drawing and to the selection is `operations/move_elements.json`.
 
 private func r(_ x: Double) -> Element { .rect(Rect(x: x, y: 0, width: 1, height: 1)) }
 private func g(_ children: [Element]) -> Element { .group(Group(children: children)) }
@@ -21,82 +17,42 @@ private func blockB(selecting paths: [ElementPath]) -> Document {
              selection: paths.map { ElementSelection.all($0) })
 }
 
-private func x(_ e: Element?) -> Double? {
-    if case .rect(let rect)? = e { return rect.x }
-    return nil
+@Test func aDropIsOneJournalledMoveAndTellsWhereTheRowsAre() throws {
+    let model = Model(document: blockB(selecting: [[0, 0, 1, 0]]))
+    let steps = model.journal.count
+    let rows: Set<ElementPath> = [[0, 0, 1, 1], [0, 0, 2]]
+    let to = try #require(LayersPanel.landing(model.document, rows, over: [0, 0, 0], at: 0.9, filtering: false))
+    #expect(LayersPanel.drop(rows, to: to, model: model) == [[0, 0, 0], [0, 0, 1]])
+    #expect(model.journal.count == steps + 1)
+    #expect(model.journal.last?.ops.map(\.op) == ["move_elements"])
+    #expect(model.document.selectedPaths == [[0, 0, 3, 0]], "Window B1 stays the selected one")
 }
 
-/// The x of each selected element, in selection order; nil where a selected
-/// path no longer resolves (the shape that trapped).
-private func selectedXs(_ doc: Document) -> [Double?] {
-    doc.selection.map { x(doc.tryGetElement($0.path)) }
-}
-
-@Test func theM9DragKeepsTheCanvasSelectionOnItsElement() throws {
-    let before = blockB(selecting: [[0, 0, 1, 0]])          // Window B1
-    let out = try #require(LayersPanel.dropped(before, src: [0, 0, 1, 1], onto: [0, 0, 0]))
-    #expect(selectedXs(out) == [1], "the selection must still be Window B1, at its new path")
-    // Window B2 left Windows B and sits in Block B beside Wall B.
-    #expect(x(out.tryGetElement([0, 0, 0])) == 100 || x(out.tryGetElement([0, 0, 1])) == 100)
-    if selectedXs(out).allSatisfy({ $0 != nil }) {
-        // The reader that trapped in the sitting answers instead.
-        #expect(selectionFillSummary(out) == .uniform(nil))
+@Test func aDropThatIsRefusedChangesNothing() throws {
+    let model = Model(document: blockB(selecting: []))
+    let (before, steps) = (model.document, model.journal.count)
+    for (row, at, filtering): (ElementPath, Double, Bool) in [([0], 0.1, false), ([0, 0, 1, 0], 0.1, false), ([0, 0, 0], 0.1, true)] {
+        let to = try #require(LayersPanel.landing(before, [[0, 0, 1]], over: row, at: at, filtering: filtering))
+        #expect(to.refused != nil, "\(row)")
+        #expect(LayersPanel.drop([[0, 0, 1]], to: to, model: model) == nil, "\(row)")
     }
+    #expect(model.document.layers == before.layers)
+    #expect(model.journal.count == steps)
 }
 
-@Test func aSelectedElementThatIsDraggedStaysSelectedWhereItLands() throws {
-    let before = blockB(selecting: [[0, 0, 1, 1]])          // Window B2, the one dragged
-    let out = try #require(LayersPanel.dropped(before, src: [0, 0, 1, 1], onto: [0, 0, 0]))
-    #expect(selectedXs(out) == [2])
-}
-
-@Test func everySelectedElementKeepsItsSelectionThroughADrop() throws {
-    // B1, B3 and Door B: one before the source, one after it in the same
-    // group, and one in a later sibling of the source's group.
-    let before = blockB(selecting: [[0, 0, 1, 0], [0, 0, 1, 2], [0, 0, 2]])
-    let out = try #require(LayersPanel.dropped(before, src: [0, 0, 1, 1], onto: [0, 0, 0]))
-    #expect(Set(selectedXs(out).compactMap { $0 }) == [1, 3, 200])
-    #expect(selectedXs(out).count == 3)
-}
-
-@Test func aTargetInsideALaterSiblingOfTheSourceIsReadAfterTheRemoval() throws {
-    // Drag Wall B onto Window B3's row: removing Wall B moves Windows B from
-    // [0,0,1] to [0,0,0], so the target is Window B3 at [0,0,0,2] by then.
-    let before = blockB(selecting: [[0, 0, 2]])             // Door B
-    let out = try #require(LayersPanel.dropped(before, src: [0, 0, 0], onto: [0, 0, 1, 2]))
-    let windows = try #require(out.tryGetElement([0, 0, 0]))
-    guard case .group(let grp) = windows else {
-        Issue.record("Windows B should be Block B's first child after the drop: \(windows)")
-        return
+@Test func theDropLineIsDrawnWhereTheRowsWouldLand() throws {
+    let doc = blockB(selecting: [])
+    // Block B, Door B, Windows B, B3, B2, B1, Wall B, as drawn.
+    let rows: [ElementPath] = [[0], [0, 0], [0, 0, 2], [0, 0, 1], [0, 0, 1, 2], [0, 0, 1, 1], [0, 0, 1, 0], [0, 0, 0]]
+    func line(_ row: ElementPath, _ at: Double) throws -> ElementPath? {
+        let to = try #require(LayersPanel.landing(doc, [[0, 0, 2]], over: row, at: at, filtering: false))
+        return LayersPanel.DropMark(over: row, landing: to).lineAt(rows)
     }
-    #expect(grp.children.compactMap { x($0) }.sorted() == [1, 2, 3, 100],
-            "Wall B lands inside Windows B")
-    #expect(selectedXs(out) == [200], "Door B stays selected")
-}
-
-/// Row 359: a shape dropped on a top-level LAYER row would land at the root,
-/// where only layers live (layers.yaml, Drag-and-Drop: "elements cannot be
-/// dragged to the root level unless they are layers"). The app trapped there,
-/// read live on main 5cb7c1ae: `insertElementAfter` "Inserting at layer level
-/// requires a .layer element", under `performDrop`. The drop is refused
-/// instead. Where such a drop SHOULD land (the web drops it into the layer)
-/// is the landing rule, row 310's.
-@Test func aShapeDroppedOnALayerRowIsRefusedNotLandedAtTheRoot() {
-    let before = Document(layers: [Layer(children: [r(1)]), Layer(children: [r(2)])],
-                          selection: [ElementSelection.all([1, 0])])
-    #expect(LayersPanel.dropped(before, src: [1, 0], onto: [0]) == nil,
-            "a shape on another layer's row would land at the root")
-    #expect(LayersPanel.dropped(before, src: [1, 0], onto: [1]) == nil,
-            "a shape on its own layer's row would land at the root")
-    // The control: a LAYER dropped on a layer row still moves, since layers live at the root.
-    #expect(LayersPanel.dropped(before, src: [1], onto: [0]) != nil)
-}
-
-@Test func aRefusedDropChangesNothing() {
-    let before = blockB(selecting: [[0, 0, 1, 0]])
-    #expect(LayersPanel.dropped(before, src: [0, 0, 1], onto: [0, 0, 1, 0]) == nil,
-            "a group cannot drop into its own child")
-    #expect(LayersPanel.dropped(before, src: [0, 0, 0], onto: [0, 0, 0]) == nil)
+    #expect(try line([0, 0, 1], 0.1) == [0, 0, 1])
+    #expect(try line([0, 0, 1], 0.5) == nil, "into: an outline, no line")
+    #expect(try line([0, 0, 1], 0.9) == [0, 0, 1, 0], "under everything that Windows B holds")
+    #expect(try line([0, 0, 0], 0.9) == [0, 0, 0])
+    #expect(try line([0], 0.1) == nil, "a shape may not stand at the top level")
 }
 
 /// No operation of the shared corpus selects single points, so `moved` is
@@ -111,4 +67,63 @@ private func selectedXs(_ doc: Document) -> [Double?] {
     #expect(landed == [[0, 0, 0]])
     #expect(out.selection.map(\.path) == [[0, 0, 0]])
     #expect(out.selection.map(\.kind) == [.partial(SortedCps([1, 2]))])
+}
+
+/// The drawing in one line, bottom first: a layer by its name, any other
+/// element by its id, and what a layer or a group holds in brackets. A scaled
+/// group is told as one element.
+private func outline(_ elements: [Element]) -> String {
+    elements.map { e in
+        switch e {
+        case .layer(let l): return "\(l.name ?? "")(\(outline(l.children)))"
+        case .group(let g): return "\(g.id ?? "")(\(outline(g.children)))"
+        case .live(.transformed(let t)): return e.id ?? t.child.id ?? ""
+        default: return e.id ?? ""
+        }
+    }.joined(separator: " ")
+}
+
+@Test func everyLandingOfTheSharedCorpus() throws {
+    let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures")
+    let data = try Data(contentsOf: fixtures.appendingPathComponent("algorithms/layers_drop_landing.json"))
+    let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let setup = try #require(corpus["setup_svg"] as? String)
+    let svg = try String(contentsOf: fixtures.appendingPathComponent("svg/\(setup)"), encoding: .utf8)
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 48)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let model = Model(document: svgToDocument(svg))
+        func run(_ op: [String: Any]) {
+            model.withTxn { _ = opApply(model, Controller(model: model), op) }
+        }
+        for op in c["ops"] as? [[String: Any]] ?? [] { run(op) }
+        let before = outline(model.document.layers.map { .layer($0) })
+        let dragged = try #require(c["dragged"] as? [[Int]])
+        let got = LayersPanel.landing(model.document, Set(dragged), over: try #require(c["row"] as? [Int]),
+                                      at: try #require(c["at"] as? Double),
+                                      filtering: c["filtering"] as? Bool ?? false)
+        guard let want = c["want"] as? [String: Any] else {
+            #expect(got == nil, "\(name)")
+            continue
+        }
+        let landing = try #require(got, "\(name)")
+        let zone = switch landing.zone { case .before: "before"; case .into: "into"; case .after: "after" }
+        let refused: String? = switch landing.refused {
+        case nil: nil
+        case .intoItselfOrDescendant?: "into_itself_or_descendant"
+        case .lockedParent?: "locked_parent"
+        case .wrongParentKind?: "wrong_parent_kind"
+        case .filterActive?: "filter_active"
+        }
+        #expect(zone == want["zone"] as? String, "\(name)")
+        #expect(landing.parent == want["parent"] as? [Int], "\(name)")
+        #expect(landing.index == want["index"] as? Int, "\(name)")
+        #expect(refused == want["refused"] as? String, "\(name)")
+        // A search is the panel's own rule: the operation knows none.
+        if refused == "filter_active" { continue }
+        run(["op": "move_elements", "paths": dragged, "parent": landing.parent, "index": landing.index])
+        #expect(outline(model.document.layers.map { .layer($0) }) == c["after"] as? String ?? before, "\(name)")
+    }
 }

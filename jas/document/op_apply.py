@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 from document.controller import Controller, selection_to_ids
 from document.model import Model
@@ -928,6 +928,47 @@ def move_refusal(doc, roots: list[tuple[int, ...]], parent: tuple[int, ...]) -> 
     return None
 
 
+def _drop_roots(named) -> list[tuple[int, ...]]:
+    """Of the rows ``named``, in document order, those that move by themselves:
+    one named beside its own container travels inside it."""
+    named = set(named)
+    return sorted(p for p in named if not any(p[:n] in named for n in range(1, len(p))))
+
+
+class DropLanding(NamedTuple):
+    """Where dragged rows land: ``move_elements``' ``parent`` and ``index``, the
+    part of the row that says so, and the first rule that forbids it, or None."""
+    zone: str
+    parent: tuple[int, ...]
+    index: int
+    refused: str | None
+
+
+def drop_landing(doc, dragged: list[tuple[int, ...]], row: tuple[int, ...], at: float,
+                 filtering: bool = False) -> DropLanding | None:
+    """Where the rows ``dragged`` land when they are let go over ``row``, ``at``
+    of its height from its top (0 to 1), or None when ``row`` names nothing. The
+    top quarter of a layer or group is ``before`` it, the bottom quarter
+    ``after``, and the middle ``into``, on top of what it holds; any other row
+    has an upper and a lower half. The panel draws the top of the drawing first,
+    so ``before`` is above in the drawing. ``index`` counts the children that
+    are not dragged. ``filtering``: a search or a type filter hides rows. The
+    cases are ``algorithms/layers_drop_landing.json``."""
+    from geometry.element import Group
+    try:
+        holds = isinstance(doc.get_element(row), Group)
+    except (IndexError, ValueError):
+        return None
+    edge = 0.25 if holds else 0.5
+    zone = "before" if at < edge else "into" if holds and at < 1 - edge else "after"
+    parent = row if zone == "into" else row[:-1]
+    kids = len(doc.get_element(parent).children if parent else doc.layers)
+    below = {"into": kids, "before": row[-1] + 1, "after": row[-1]}[zone]
+    index = sum(parent + (i,) not in dragged for i in range(below))
+    refused = move_refusal(doc, _drop_roots(dragged), parent)
+    return DropLanding(zone, parent, index, refused or ("filter_active" if filtering else None))
+
+
 def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tuple[int, ...],
                         index: int) -> tuple[bool, list[str]]:
     """Move the elements at ``paths`` under ``parent``, side by side in document
@@ -942,11 +983,10 @@ def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tupl
     from document.document import Selection
     doc = model.document
     try:
-        named = sorted({_panel_row(doc, p) for p in paths})
+        roots = _drop_roots(_panel_row(doc, p) for p in paths)
         parent = _panel_row(doc, parent) if parent else ()
     except (IndexError, ValueError):
         return (False, [])
-    roots = [p for p in named if not any(p[:n] in named for n in range(1, len(p)))]
     if move_refusal(doc, roots, parent) is not None:
         return (False, [])
     elems = [doc.get_element(r) for r in roots]
