@@ -794,9 +794,11 @@ private func runOne(
     if let od = effect["open_dialog"] {
         let dlgId: String
         var rawParams: [String: Any] = [:]
+        var literalParams: [String: Any]? = nil
         if let odDict = od as? [String: Any] {
             dlgId = odDict["id"] as? String ?? ""
             rawParams = odDict["params"] as? [String: Any] ?? [:]
+            literalParams = odDict["literal_params"] as? [String: Any]
         } else if let s = od as? String {
             dlgId = s
         } else {
@@ -808,8 +810,10 @@ private func runOne(
         let stateDefs = dlgDef["state"] as? [String: Any] ?? [:]
         let defaults = stateDefaults(stateDefs)
 
-        // Resolve params
-        var resolvedParams: [String: Any] = [:]
+        // Resolve params (literal_params carries pre-evaluated values from host
+        // openers such as Document Setup, Print, Color Picker, and Open notices;
+        // YAML `open_dialog` effects pass expression strings in `params`).
+        var resolvedParams: [String: Any] = literalParams ?? [:]
         for (k, v) in rawParams {
             let val = evalExpr(v, store: store, ctx: ctx)
             // A null param is KEPT as NSNull: assigning nil would remove the
