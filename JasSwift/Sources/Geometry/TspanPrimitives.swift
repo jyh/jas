@@ -137,6 +137,62 @@ public func tspansToJsonClipboard(_ tspans: [Tspan]) -> String {
 }
 
 /// Parse a rich-clipboard JSON payload back into a tspan list with
+/// Replace soft returns and non-LF line ends (U+000B, U+000C, U+0085, U+2028,
+/// U+2029, CRLF, CR) with U+000A so pasted or typed text breaks lines and
+/// survives XML 1.0 serialization. Iterates Unicode scalars so `\r\n` is
+/// handled identically to Python `normalize_text_line_breaks` and Rust
+/// `normalize_text_line_breaks`.
+public func normalizeTextLineBreaks(_ text: String) -> String {
+    let needs = text.unicodeScalars.contains { s in
+        let v = s.value
+        return v == 0x0D || v == 0x0B || v == 0x0C || v == 0x85 || v == 0x2028 || v == 0x2029
+    }
+    if !needs { return text }
+    var out = String.UnicodeScalarView()
+    out.reserveCapacity(text.unicodeScalars.count)
+    let scalars = Array(text.unicodeScalars)
+    var i = 0
+    while i < scalars.count {
+        let v = scalars[i].value
+        if v == 0x0D {
+            out.append("\n")
+            if i + 1 < scalars.count && scalars[i + 1].value == 0x0A {
+                i += 2
+            } else {
+                i += 1
+            }
+        } else if v == 0x0B || v == 0x0C || v == 0x85 || v == 0x2028 || v == 0x2029 {
+            out.append("\n")
+            i += 1
+        } else {
+            out.append(scalars[i])
+            i += 1
+        }
+    }
+    return String(out)
+}
+
+/// Normalize line breaks across a pasted tspan list, collapsing CRLF even when
+/// `\r` and `\n` sit on adjacent tspans.
+public func normalizeTspanLineBreaks(_ tspans: [Tspan]) -> [Tspan] {
+    var out = tspans
+    var prevEndedCR = false
+    for i in out.indices {
+        let content = out[i].content
+        if content.isEmpty { continue }
+        var scalars = content.unicodeScalars
+        let stripLeadingLF = prevEndedCR && scalars.first?.value == 0x0A
+        if stripLeadingLF {
+            scalars.removeFirst()
+        }
+        let endedCR = scalars.last?.value == 0x0D
+        let slice = stripLeadingLF ? String(scalars) : content
+        out[i].content = normalizeTextLineBreaks(slice)
+        prevEndedCR = endedCR
+    }
+    return out
+}
+
 /// fresh ids (0, 1, 2, …). Returns `nil` if the payload is malformed.
 public func tspansFromJsonClipboard(_ jsonStr: String) -> [Tspan]? {
     guard let data = jsonStr.data(using: .utf8),

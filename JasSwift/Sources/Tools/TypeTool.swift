@@ -234,23 +234,21 @@ class TypeTool: CanvasTool {
         //   2. Rich-format pasteboard (application/x-jas-tspans, then
         //      image/svg+xml) — survives cross-app paste too.
         //   3. Flat insert.
-        let spliced = { [pasteboard] (tspans: [Tspan]) -> [Tspan]? in
-            s.tryPasteTspans(tspans, text: text)
-                ?? richClipboardReadTspans(pasteboard: pasteboard).map { insertTspansAt(tspans, charPos: s.insertion, $0) }
-        }
-        let elemTspans = currentElementTspans(ctx)
-        var newTspans: [Tspan]? = spliced(elemTspans)
+        let richPayload: [Tspan]? = { [pasteboard] in
+            if let payload = s.matchingPasteTspans(text: text) {
+                return normalizeTspanLineBreaks(payload)
+            }
+            return richClipboardReadTspans(pasteboard: pasteboard).map(normalizeTspanLineBreaks)
+        }()
         // A tspan paste replaces the selected letters and is one undo entry of
         // the session, as the flat insert below is: open it, put the element
         // without those letters back in the document, then splice.
-        if newTspans != nil {
+        if let payload = richPayload {
             s.openPaste()
             syncToModel(ctx)
-            newTspans = spliced(currentElementTspans(ctx))
-        }
-        if let new = newTspans {
+            let new = insertTspansAt(currentElementTspans(ctx), charPos: s.insertion, payload)
             replaceElementTspans(ctx, path: s.path, tspans: new)
-            let pastedScalars = text.unicodeScalars.count
+            let pastedScalars = concatTspanContent(payload).unicodeScalars.count
             s.setContent(concatTspanContent(new),
                          insertion: s.insertion + pastedScalars,
                          anchor: s.insertion + pastedScalars)

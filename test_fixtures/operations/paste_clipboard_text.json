@@ -261,5 +261,28 @@
       }
     ],
     "expected_json": "paste_single_unnamed_layer_flattens_into_active_expected.json"
+  },
+  {
+    "_doc": [
+      "Row 861: soft returns (U+000B, U+2028), form feed (U+000C), paragraph",
+      "separator (U+2029), next line (U+0085), CRLF, and bare CR pasted from",
+      "a word processor or another app become plain line feeds (U+000A) so",
+      "every line breaks and survives saving to XML 1.0."
+    ],
+    "name": "paste_clipboard_soft_returns_become_line_feeds",
+    "setup_svg": "multi_layer.svg",
+    "txns": [
+      {
+        "name": "paste",
+        "ops": [
+          {
+            "op": "paste",
+            "text": "one\u000btwo\u2028three\u000cfour\r\nfive\rsix\u2029seven\u0085eight",
+            "offset": 24.0
+          }
+        ]
+      }
+    ],
+    "expected_json": "paste_clipboard_soft_returns_expected.json"
   }
 ]

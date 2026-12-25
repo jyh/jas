@@ -384,6 +384,54 @@ pub fn tspans_from_svg_fragment(svg_str: &str) -> Option<Vec<Tspan>> {
     crate::geometry::svg::tspans_from_svg_fragment(svg_str)
 }
 
+/// Replace soft returns and non-LF line ends (U+000B, U+000C, U+0085, U+2028,
+/// U+2029, CRLF, CR) with U+000A so pasted or typed text breaks lines and
+/// survives XML 1.0 serialization. Mirrors Python `normalize_text_line_breaks`
+/// and Swift `normalizeTextLineBreaks`.
+pub fn normalize_text_line_breaks(text: &str) -> std::borrow::Cow<'_, str> {
+    let needs = text.chars().any(|c| {
+        matches!(c, '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}')
+    });
+    if !needs {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                out.push('\n');
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+            }
+            '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}' => out.push('\n'),
+            _ => out.push(c),
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// Normalize line breaks across a pasted tspan list, collapsing CRLF even when
+/// `\r` and `\n` sit on adjacent tspans.
+pub fn normalize_tspan_line_breaks(mut tspans: Vec<Tspan>) -> Vec<Tspan> {
+    let mut prev_ended_cr = false;
+    for ts in &mut tspans {
+        if ts.content.is_empty() {
+            continue;
+        }
+        let strip_leading_lf = prev_ended_cr && ts.content.starts_with('\n');
+        let slice = if strip_leading_lf { &ts.content[1..] } else { &ts.content[..] };
+        let ended_cr = slice.ends_with('\r');
+        let norm = normalize_text_line_breaks(slice);
+        if strip_leading_lf || matches!(norm, std::borrow::Cow::Owned(_)) {
+            ts.content = norm.into_owned();
+        }
+        prev_ended_cr = ended_cr;
+    }
+    tspans
+}
+
 /// Copy every non-`None` override field from `source` into `target`.
 /// Does not touch `id` or `content`. Used by the next-typed-character
 /// state (the "pending override" template) when applying captured

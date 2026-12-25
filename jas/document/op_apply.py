@@ -1511,6 +1511,33 @@ def clipboard_text_is_svg(text: str) -> bool:
             and all(_is_xml_name_char(ord(c)) for c in tag[1]))
 
 
+def normalize_text_line_breaks(text: str) -> str:
+    """Replace soft returns and non-LF line ends (U+000B, U+000C, U+0085,
+    U+2028, U+2029, CRLF, CR) with U+000A so pasted text breaks lines and
+    survives XML 1.0 serialization. Mirrors Rust ``normalize_text_line_breaks``
+    and Swift ``normalizeTextLineBreaks``."""
+    if not any(ch in text for ch in ("\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029")):
+        return text
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\r":
+            out.append("\n")
+            if i + 1 < n and text[i + 1] == "\n":
+                i += 2
+            else:
+                i += 1
+        elif ch in ("\x0b", "\x0c", "\x85", "\u2028", "\u2029"):
+            out.append("\n")
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
 def _paste_text_element_into(doc, text: str, offset: float):
     """A non-SVG payload as a Text element in the ACTIVE layer at ``(offset,
     offset + 16)``, every other field at its default and NO fill. A locked
@@ -1524,7 +1551,8 @@ def _paste_text_element_into(doc, text: str, offset: float):
     layer = doc.layers[active]
     at = len(layer.children)
     layer = dataclasses.replace(
-        layer, children=layer.children + (Text(x=offset, y=offset + 16.0, content=text),))
+        layer, children=layer.children + (
+            Text(x=offset, y=offset + 16.0, content=normalize_text_line_breaks(text)),))
     return dataclasses.replace(
         doc, layers=doc.layers[:active] + (layer,) + doc.layers[active + 1:],
         selection=frozenset({ElementSelection.all((active, at))}))
