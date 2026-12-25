@@ -17,7 +17,7 @@ private let paintNames = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke
 /// The font and layout a text takes from above it. (A decoration is not
 /// inherited, it is drawn across everything inside: the same thing here.)
 private let fontNames = ["font-family", "font-size", "font-weight", "font-style", "font-variant", "text-transform",
-                         "text-anchor", "text-decoration", "letter-spacing", "line-height", "dominant-baseline"]
+                         "text-anchor", "text-decoration", "letter-spacing", "line-height", "dominant-baseline", "direction"]
 /// The shapes a reader reads, text aside.
 private let shapeTags: Set<String> = ["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"]
 
@@ -869,18 +869,18 @@ private let fromAbove: [(name: String, unsaid: String)] = [
     ("stroke-miterlimit", "4"), ("stroke-dasharray", "none"), ("stroke-dashoffset", "0"),
     ("font-weight", "normal"), ("font-style", "normal"), ("font-variant", "normal"), ("text-transform", "none"),
     ("text-anchor", "start"), ("text-decoration", "none"), ("letter-spacing", "normal"), ("line-height", "normal"),
-    ("dominant-baseline", "auto"),
+    ("dominant-baseline", "auto"), ("direction", "ltr"),
 ]
 private let takesFill: UInt32 = 1 << 4
 private let takesRule: UInt32 = 1 << 5
 private let takesStroke: UInt32 = 0x7f << 6
-private let takesLetters: UInt32 = 0x1ff << 13
-private let saysNoFill: UInt32 = 1 << 22
-private let saysNoStroke: UInt32 = 1 << 23
+private let takesLetters: UInt32 = 0x3ff << 13
+private let saysNoFill: UInt32 = 1 << 23
+private let saysNoStroke: UInt32 = 1 << 24
 /// Its spaces, the size of the letters round it, and the drawing it is in.
-private let takesSpaces: UInt32 = 1 << 24
-private let takesSize: UInt32 = 1 << 25
-private let takesBox: UInt32 = 1 << 26
+private let takesSpaces: UInt32 = 1 << 25
+private let takesSize: UInt32 = 1 << 26
+private let takesBox: UInt32 = 1 << 27
 /// The attributes that hold a length.
 private let lengthNames = [
     "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width",
@@ -2810,6 +2810,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     plainLengths(node, here)
                     if tag == "rect" || tag == "ellipse" { bothCorners(node) }
                     if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
+                    if here.named["stroke"] == nil { here.named["stroke"] = "none" }
                     writeNamed(node, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
                     settlePathLength(node, tag, here.unit)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
@@ -3499,7 +3500,8 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
           paintsAsWeDo(node),
           node.said("class") == nil,
           node.said("style").map(isOurTextStyle) ?? true,
-          here.named["dominant-baseline"] == nil else { return false }
+          here.named["dominant-baseline"] == nil,
+          here.named["direction"] == nil else { return false }
     var hasTp = false
     var stack = elements(node)
     while let c = stack.popLast() {
@@ -3508,12 +3510,16 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
             hasTp = true
             if c.said("visibility") != nil
                 || c.said("dominant-baseline") != nil
-                || c.said("baseline-shift") != nil {
+                || c.said("baseline-shift") != nil
+                || c.said("direction") != nil
+                || c.said("text-anchor") != nil {
                 return false
             }
             stack.append(contentsOf: elements(c))
         } else if t.utf8.elementsEqual("tspan".utf8) || t.utf8.elementsEqual("a".utf8) {
-            if c.said("visibility") != nil { return false }
+            if c.said("visibility") != nil
+                || c.said("direction") != nil
+                || c.said("text-anchor") != nil { return false }
             stack.append(contentsOf: elements(c))
         }
     }
@@ -4076,7 +4082,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     }
                     var lines = linesOf(segRuns, curX, curY, keepLastSpace: keepLastSpace)
                     var segHere = here
-                    if let pitch = joinLines(&lines, segHere.font) {
+                    if let pitch = joinLines(&lines, segHere.font, segHere.named) {
                         segHere.named["line-height"] = points(pitch, segHere)
                     }
                     for (li, line) in lines.enumerated() {
@@ -4084,11 +4090,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         for (p, v) in each { t.say(p, v) }
                         t.say("x", fmtFull(line.x))
                         t.say("y", fmtFull(line.y))
-                        var lineHere = segHere
-                        if afterTp && li == 0 && !firstHadX {
-                            lineHere.named.removeValue(forKey: "text-anchor")
-                        }
-                        writeText(t, nil, lineHere, line.runs, false)
+                        writeText(t, nil, segHere, line.runs, false, dropAnchor: afterTp && li == 0 && !firstHadX)
                         node.addChild(t)
                     }
                 case .textPath(let tpNode, let tpHere, var tpRuns, let endPt, let tpX, let tpShiftUp):
@@ -4120,7 +4122,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         if ours { writeText(node, nil, here, runs, true); return }
     }
     var lines = linesOf(runs, x, y)
-    if let pitch = joinLines(&lines, here.font) { here.named["line-height"] = points(pitch, here) }
+    if let pitch = joinLines(&lines, here.font, here.named) { here.named["line-height"] = points(pitch, here) }
     if lines.count <= 1 {
         let line = lines.first ?? PlacedRuns(x: x, y: y, runs: [])
         node.say("x", fmtFull(line.x))
@@ -4225,9 +4227,25 @@ private func linesOf(_ runs: [Run], _ x: Double, _ y: Double, keepLastSpace: Boo
 private let closest = 0.25
 private let farthest = 10.0
 
+/// Effective visual `text-anchor` (`""`, `"middle"`, or `"end"`) for a text
+/// chunk (SVG 2 §11.5): determined by the first non-empty run (or `fallback`),
+/// with `direction: rtl` swapping `start` and `end`.
+private func visualTextAnchor(_ runs: [Run], _ fallback: [String: String]) -> String {
+    let src = runs.first(where: { !$0.text.isEmpty })?.named ?? fallback
+    let anchor = src["text-anchor"] ?? ""
+    if let dir = src["direction"], cssSame(dir, "rtl") {
+        if cssSame(anchor, "end") { return "" }
+        if !cssSame(anchor, "middle") { return "end" }
+    }
+    return (cssSame(anchor, "middle") || cssSame(anchor, "end")) ? anchor : ""
+}
+
 /// Lines under one another, evenly apart and in one paint, are one text with
 /// line ends in it. Answers the distance from one to the next.
-private func joinLines(_ lines: inout [PlacedRuns], _ font: Double) -> Double? {
+private func joinLines(_ lines: inout [PlacedRuns], _ font: Double, _ fallbackNamed: [String: String]) -> Double? {
+    guard lines.count >= 2 else { return nil }
+    let firstAnchor = visualTextAnchor(lines[0].runs, fallbackNamed)
+    guard lines.dropFirst().allSatisfy({ cssSame(visualTextAnchor($0.runs, fallbackNamed), firstAnchor) }) else { return nil }
     let steps = zip(lines.dropFirst(), lines).map { $0.y - $1.y }
     guard let pitch = steps.min(), pitch > 0, pitch >= closest * font,
           steps.allSatisfy({ let n = ($0 / pitch).rounded(); return n <= farthest && abs($0 - n * pitch) <= 0.02 * pitch + 0.01 }),
@@ -4268,7 +4286,7 @@ private func strokeKey(_ paint: [String: String]) -> [String?]? {
 }
 
 /// Write the runs and everything they take from above as this app writes a text.
-private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run], _ ours: Bool) {
+private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _ runs: [Run], _ ours: Bool, dropAnchor: Bool = false) {
     let diagonal = here.diagonal
     var named = here.named
     var runs = runs
@@ -4323,7 +4341,6 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
                 if paints.dropFirst().allSatisfy({ strokeKey($0) == sk0 }) {
                     if sk0 == nil {
                         for p in strokePropNames { named.removeValue(forKey: p) }
-                        if here.named["stroke"] != nil { named["stroke"] = "none" }
                     } else {
                         for p in strokePropNames { named[p] = first[p] }
                     }
@@ -4332,6 +4349,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
         }
     }
     if named["fill"] == nil { named["fill"] = black }
+    if named["stroke"] == nil { named["stroke"] = "none" }
     if !ours {
         let textPaint = paintOf(named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
         let textSk = strokeKey(textPaint)
@@ -4382,6 +4400,15 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
         }
     } else {
         holder.addChild(XMLNode.text(withStringValue: runs.map(\.text).joined()) as! XMLNode)
+    }
+    if !ours {
+        named.removeValue(forKey: "direction")
+        let va = dropAnchor ? "" : visualTextAnchor(runs, here.named)
+        if !va.isEmpty {
+            named["text-anchor"] = va
+        } else {
+            named.removeValue(forKey: "text-anchor")
+        }
     }
     writeNamed(node, named, paintNames, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
     writeNamed(node, named, fontNames, .nan, here.font, here.rootFont, here.rootVw, here.rootVh)
@@ -4504,6 +4531,10 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
                 }
             } else {
                 for a in e.attributes ?? [] { if let n = a.name { says[n] = a.stringValue ?? "" } }
+                if !ours {
+                    says.removeValue(forKey: "direction")
+                    says.removeValue(forKey: "text-anchor")
+                }
             }
             if !ours { sayLines(&says, inner) }
             let linkHasLooks = link && !says.isEmpty

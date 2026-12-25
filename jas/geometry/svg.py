@@ -5032,7 +5032,7 @@ _FLATTEN_INHERITED_ATTRS = (
     "color",
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
-    "dominant-baseline",
+    "dominant-baseline", "direction",
     "visibility",
 )
 _FLATTEN_NON_VISUAL_TAGS = frozenset({
@@ -11240,6 +11240,8 @@ def _normalize_css_presentation_value(
         return s if _is_valid_css_geometry_length(s, False) else None
     if prop == "text-anchor":
         return low if low in ("start", "middle", "end") else None
+    if prop == "direction":
+        return low if low in ("ltr", "rtl") else None
     if prop == "text-decoration":
         return _parse_css_text_decoration(s, is_css)
     if prop == "text-decoration-line":
@@ -12521,7 +12523,7 @@ _SETTLE_PAINT_PROPS = (
 _SETTLE_FONT_PROPS = (
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing",
-    "line-height", "dominant-baseline",
+    "line-height", "dominant-baseline", "direction",
 )
 _SETTLE_SHAPES = frozenset({"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"})
 _SETTLE_READABLE = _SETTLE_SHAPES | frozenset({"g", "a", "switch", "svg", "use", "text"})
@@ -12548,6 +12550,7 @@ _SETTLE_UNSAID = {
     "stroke-dasharray": "none", "stroke-dashoffset": "0", "font-weight": "normal",
     "font-style": "normal", "font-variant": "normal", "text-transform": "none",
     "text-anchor": "start", "text-decoration": "none", "line-height": "normal", "dominant-baseline": "auto",
+    "direction": "ltr",
 }
 _SETTLE_LENGTHS = (
     "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2",
@@ -13650,7 +13653,7 @@ def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidd
     style = node.attrib.get("style")
     if style is not None and not _is_our_text_style(style):
         return False
-    if "dominant-baseline" in here_named:
+    if "dominant-baseline" in here_named or "direction" in here_named:
         return False
     has_tp = False
     stack = list(node)
@@ -13663,11 +13666,13 @@ def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidd
                 "visibility" in c.attrib
                 or "dominant-baseline" in c.attrib
                 or "baseline-shift" in c.attrib
+                or "direction" in c.attrib
+                or "text-anchor" in c.attrib
             ):
                 return False
             stack.extend(c)
         elif ctag in ("tspan", "a"):
-            if "visibility" in c.attrib:
+            if "visibility" in c.attrib or "direction" in c.attrib or "text-anchor" in c.attrib:
                 return False
             stack.extend(c)
     if has_tp and ("x" in node.attrib or "y" in node.attrib):
@@ -14175,6 +14180,9 @@ def _settle_gather_runs(
                         }
                     else:
                         says = dict(child.attrib)
+                        if not ours:
+                            says.pop("direction", None)
+                            says.pop("text-anchor", None)
                     if not ours:
                         _settle_say_lines(says, inner)
                     link_has_looks = link and bool(says)
@@ -14276,9 +14284,26 @@ def _settle_lines_of(
     return lines
 
 
-def _settle_join_lines(lines: list[_SettleLine], font: float) -> float | None:
+def _visual_text_anchor(runs: list[_SettleRun], fallback: dict[str, str]) -> str:
+    """Effective visual `text-anchor` (`""`, `"middle"`, or `"end"`) for a text
+    chunk (SVG 2 §11.5): determined by the first non-empty run (or `fallback`),
+    with `direction: rtl` swapping `start` and `end`."""
+    src = next((r.named for r in runs if r.text != ""), fallback)
+    anchor = src.get("text-anchor") or ""
+    if src.get("direction") == "rtl":
+        if anchor == "end":
+            return ""
+        if anchor != "middle":
+            return "end"
+    return anchor if anchor in ("middle", "end") else ""
+
+
+def _settle_join_lines(lines: list[_SettleLine], font: float, fallback_named: dict[str, str]) -> float | None:
     """Mirror Rust `foreign::join_lines` (using half-away-from-zero)."""
     if len(lines) < 2:
+        return None
+    first_anchor = _visual_text_anchor(lines[0].runs, fallback_named)
+    if any(_visual_text_anchor(line.runs, fallback_named) != first_anchor for line in lines[1:]):
         return None
     steps = [lines[i + 1].y - lines[i].y for i in range(len(lines) - 1)]
     pitch = min(steps)
@@ -14348,6 +14373,7 @@ def _settle_write_text(
     ours: bool,
     kept_non_text: list[ET.Element],
     tspan_tag: str,
+    drop_anchor: bool = False,
 ) -> None:
     """Mirror Rust `foreign::write_text`."""
     diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
@@ -14405,8 +14431,6 @@ def _settle_write_text(
                     if stroke_keys[0] is None:
                         for p in _SETTLE_STROKE_PROPS:
                             named.pop(p, None)
-                        if "stroke" in here.named:
-                            named["stroke"] = "none"
                     else:
                         first = non_blank[0]
                         for p in _SETTLE_STROKE_PROPS:
@@ -14415,6 +14439,7 @@ def _settle_write_text(
                             else:
                                 named.pop(p, None)
     named.setdefault("fill", "rgb(0,0,0)")
+    named.setdefault("stroke", "none")
     if not ours:
         text_paint = _settle_paint_of(named, diagonal, here)
         text_sk = _settle_stroke_key(text_paint)
@@ -14468,6 +14493,13 @@ def _settle_write_text(
             holder.append(sp)
     else:
         holder.text = "".join(r.text for r in runs)
+    if not ours:
+        named.pop("direction", None)
+        va = "" if drop_anchor else _visual_text_anchor(runs, here.named)
+        if va:
+            named["text-anchor"] = va
+        else:
+            named.pop("text-anchor", None)
     _settle_write_named(node, named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
     _settle_write_named(node, named, _SETTLE_FONT_PROPS)
 
@@ -14933,17 +14965,17 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                                 r.at.y = prev_y
                     lines = _settle_lines_of(seg_runs, cur_x, cur_y, keep_last_space=keep_last_space)
                     seg_here = here.clone()
-                    pitch = _settle_join_lines(lines, seg_here.font)
+                    pitch = _settle_join_lines(lines, seg_here.font, seg_here.named)
                     if pitch is not None:
                         seg_here.named["line-height"] = _settle_points(pitch, seg_here)
                     for li, line in enumerate(lines):
                         t_el = ET.Element(text_tag, dict(each))
                         t_el.attrib["x"] = repr(line.x)
                         t_el.attrib["y"] = repr(line.y)
-                        line_here = seg_here.clone()
-                        if after_tp and li == 0 and not first_had_x:
-                            line_here.named.pop("text-anchor", None)
-                        _settle_write_text(t_el, None, line_here, line.runs, False, [], tspan_tag)
+                        _settle_write_text(
+                            t_el, None, seg_here, line.runs, False, [], tspan_tag,
+                            drop_anchor=(after_tp and li == 0 and not first_had_x),
+                        )
                         node.append(t_el)
                 else:
                     _, tp_node, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up = s
@@ -14975,7 +15007,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             _settle_write_text(node, None, here, runs, True, kept_non_text, tspan_tag)
             return
     lines = _settle_lines_of(runs, x, y)
-    pitch = _settle_join_lines(lines, here.font)
+    pitch = _settle_join_lines(lines, here.font, here.named)
     if pitch is not None:
         here.named["line-height"] = _settle_points(pitch, here)
     if len(lines) <= 1:
@@ -15134,6 +15166,8 @@ def _settle_node(
                         node.attrib["rx"] = ry_v
                 if local != "line" and "fill" not in here.named:
                     here.named["fill"] = "rgb(0,0,0)"
+                if "stroke" not in here.named:
+                    here.named["stroke"] = "none"
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
                 _settle_path_length(node, local, here.unit)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)

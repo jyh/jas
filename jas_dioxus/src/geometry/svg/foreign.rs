@@ -58,7 +58,7 @@ const PAINT: &[&str] = &[
 /// inherited, it is drawn across everything inside: the same thing here.)
 const FONT: &[&str] = &[
     "font-family", "font-size", "font-weight", "font-style", "font-variant", "text-transform", "text-anchor",
-    "text-decoration", "letter-spacing", "line-height", "dominant-baseline",
+    "text-decoration", "letter-spacing", "line-height", "dominant-baseline", "direction",
 ];
 /// The shapes a reader reads, text aside.
 const SHAPES: &[&str] = &["rect", "circle", "ellipse", "line", "polyline", "polygon", "path"];
@@ -885,24 +885,24 @@ const FOUR: [&str; 4] = ["fill", "stroke", "font-family", "font-size"];
 /// What a drawing takes from where it stands when it does not say it itself (row
 /// 796), each a bit above the four, with what it is where nobody says it: the paint
 /// of a fill, of a stroke, and the letters of a text.
-const FROM_ABOVE: [(&str, &str); 18] = [
+const FROM_ABOVE: [(&str, &str); 19] = [
     ("fill-opacity", "1"), ("fill-rule", "nonzero"),
     ("stroke-width", "1"), ("stroke-opacity", "1"), ("stroke-linecap", "butt"), ("stroke-linejoin", "miter"),
     ("stroke-miterlimit", "4"), ("stroke-dasharray", "none"), ("stroke-dashoffset", "0"),
     ("font-weight", "normal"), ("font-style", "normal"), ("font-variant", "normal"), ("text-transform", "none"),
     ("text-anchor", "start"), ("text-decoration", "none"), ("letter-spacing", "normal"), ("line-height", "normal"),
-    ("dominant-baseline", "auto"),
+    ("dominant-baseline", "auto"), ("direction", "ltr"),
 ];
 const TAKES_FILL: u32 = 1 << 4;
 const TAKES_RULE: u32 = 1 << 5;
 const TAKES_STROKE: u32 = 0x7f << 6;
-const TAKES_LETTERS: u32 = 0x1ff << 13;
-const SAYS_NO_FILL: u32 = 1 << 22;
-const SAYS_NO_STROKE: u32 = 1 << 23;
+const TAKES_LETTERS: u32 = 0x3ff << 13;
+const SAYS_NO_FILL: u32 = 1 << 23;
+const SAYS_NO_STROKE: u32 = 1 << 24;
 /// Its spaces, the size of the letters round it, and the drawing it is in.
-const TAKES_SPACES: u32 = 1 << 24;
-const TAKES_SIZE: u32 = 1 << 25;
-const TAKES_BOX: u32 = 1 << 26;
+const TAKES_SPACES: u32 = 1 << 25;
+const TAKES_SIZE: u32 = 1 << 26;
+const TAKES_BOX: u32 = 1 << 27;
 /// The attributes that hold a length.
 const LENGTHS: [&str; 16] = [
     "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width",
@@ -3022,6 +3022,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     plain_lengths(node, &here);
                     if matches!(t, "rect" | "ellipse") { both_corners(node); }
                     if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
+                    here.named.entry("stroke").or_insert_with(|| "none".into());
                     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
                     write_named(node, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
                     settle_path_length(node, t, here.unit);
@@ -3827,7 +3828,8 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
         && paints_as_we_do(node)
         && !node.attrs.contains_key("class")
         && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s))
-        && !here.named.contains_key("dominant-baseline"))
+        && !here.named.contains_key("dominant-baseline")
+        && !here.named.contains_key("direction"))
     {
         return false;
     }
@@ -3840,13 +3842,18 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
                 if c.attrs.contains_key("visibility")
                     || c.attrs.contains_key("dominant-baseline")
                     || c.attrs.contains_key("baseline-shift")
+                    || c.attrs.contains_key("direction")
+                    || c.attrs.contains_key("text-anchor")
                 {
                     return false;
                 }
                 stack.extend(c.children.iter());
             }
             "tspan" | "a" => {
-                if c.attrs.contains_key("visibility") {
+                if c.attrs.contains_key("visibility")
+                    || c.attrs.contains_key("direction")
+                    || c.attrs.contains_key("text-anchor")
+                {
                     return false;
                 }
                 stack.extend(c.children.iter());
@@ -4205,7 +4212,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         gather(&mut node.children[i], None, &here, true, &mut start, &mut runs, false);
         fold_spaces(&mut runs, placed);
         runs.retain(|r| !(r.bare && r.text.is_empty()));
-        return write_text(node, Some(i), &here, runs, true);
+        return write_text(node, Some(i), &here, runs, true, false);
     }
     let mut runs = Vec::new();
     if has_tp {
@@ -4412,7 +4419,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
 
         node.children = kept_non_text;
         if segments.is_empty() {
-            return write_text(node, None, &here, Vec::new(), false);
+            return write_text(node, None, &here, Vec::new(), false, false);
         }
         if segments.len() == 1 {
             match segments.pop().unwrap() {
@@ -4422,7 +4429,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                     node.text.clear();
                     let tp_idx = node.children.len();
                     node.children.push(tp_node);
-                    return write_text(node, Some(tp_idx), &tp_here, tp_runs, false);
+                    return write_text(node, Some(tp_idx), &tp_here, tp_runs, false, false);
                 }
                 TextSeg::Text(rs) => {
                     runs = rs;
@@ -4492,18 +4499,14 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         }
                         let mut lines = lines_of_with_tail(seg_runs, cur_x, cur_y, keep_last_space);
                         let mut seg_here = here.clone();
-                        if let Some(pitch) = join_lines(&mut lines, seg_here.font) {
+                        if let Some(pitch) = join_lines(&mut lines, seg_here.font, &seg_here.named) {
                             seg_here.named.insert("line-height", points(pitch, &seg_here));
                         }
                         for (li, line) in lines.into_iter().enumerate() {
                             let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: Vec::new(), text: String::new() };
                             t.attrs.insert("x".into(), line.x.to_string());
                             t.attrs.insert("y".into(), line.y.to_string());
-                            let mut line_here = seg_here.clone();
-                            if after_tp && li == 0 && !first_had_x {
-                                line_here.named.remove("text-anchor");
-                            }
-                            write_text(&mut t, None, &line_here, line.runs, false);
+                            write_text(&mut t, None, &seg_here, line.runs, false, after_tp && li == 0 && !first_had_x);
                             node.children.push(t);
                         }
                     }
@@ -4515,7 +4518,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         apply_textpath_runs_offsets(&mut tp_node, &mut tp_runs, tp_x);
                         let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: vec![tp_node], text: String::new() };
                         apply_textpath_baseline_shift(&mut t, tp_shift_up, &tp_here);
-                        write_text(&mut t, Some(0), &tp_here, tp_runs, false);
+                        write_text(&mut t, Some(0), &tp_here, tp_runs, false, false);
                         node.children.push(t);
                         if let Some((ex, ey)) = end_pt {
                             cur_x = ex;
@@ -4533,18 +4536,18 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         fold_spaces(&mut runs, placed);
         runs.retain(|r| !(r.bare && r.text.is_empty()));
         if ours {
-            return write_text(node, None, &here, runs, true);
+            return write_text(node, None, &here, runs, true, false);
         }
     }
     let mut lines = lines_of(runs, x, y);
-    if let Some(pitch) = join_lines(&mut lines, here.font) {
+    if let Some(pitch) = join_lines(&mut lines, here.font, &here.named) {
         here.named.insert("line-height", points(pitch, &here));
     }
     if lines.len() <= 1 {
         let line = lines.pop().unwrap_or(Line { x, y, runs: Vec::new() });
         node.attrs.insert("x".into(), line.x.to_string());
         node.attrs.insert("y".into(), line.y.to_string());
-        return write_text(node, None, &here, line.runs, false);
+        return write_text(node, None, &here, line.runs, false, false);
     }
     // Letters in places no one text has are a text for each place.
     let rest = std::mem::take(&mut node.children);
@@ -4556,7 +4559,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
         let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: Vec::new(), text: String::new() };
         t.attrs.insert("x".into(), line.x.to_string());
         t.attrs.insert("y".into(), line.y.to_string());
-        write_text(&mut t, None, &here, line.runs, false);
+        write_text(&mut t, None, &here, line.runs, false, false);
         t
     }).collect();
     node.children.extend(rest);
@@ -4647,9 +4650,31 @@ fn lines_of_with_tail(runs: Vec<Run>, x: f64, y: f64, keep_last_space: bool) -> 
 const CLOSEST: f64 = 0.25;
 const FARTHEST: f64 = 10.0;
 
+/// Effective visual `text-anchor` (`""`, `"middle"`, or `"end"`) for a text
+/// chunk (SVG 2 §11.5): determined by the first non-empty run (or `fallback`),
+/// with `direction: rtl` swapping `start` and `end`.
+fn visual_text_anchor<'a>(runs: &'a [Run], fallback: &'a HashMap<&'static str, String>) -> &'a str {
+    let src = runs.iter().find(|r| !r.text.is_empty()).map(|r| &r.named).unwrap_or(fallback);
+    let anchor = src.get("text-anchor").map(String::as_str).unwrap_or("");
+    if src.get("direction").map(String::as_str) == Some("rtl") {
+        if anchor == "end" {
+            return "";
+        }
+        if anchor != "middle" {
+            return "end";
+        }
+    }
+    if anchor == "middle" || anchor == "end" { anchor } else { "" }
+}
+
 /// Lines under one another, evenly apart and in one paint, are one text with
 /// line ends in it. Answers the distance from one to the next.
-fn join_lines(lines: &mut Vec<Line>, font: f64) -> Option<f64> {
+fn join_lines(lines: &mut Vec<Line>, font: f64, fallback_named: &HashMap<&'static str, String>) -> Option<f64> {
+    if lines.len() < 2 { return None; }
+    let first_anchor = visual_text_anchor(&lines[0].runs, fallback_named);
+    if lines[1..].iter().any(|l| visual_text_anchor(&l.runs, fallback_named) != first_anchor) {
+        return None;
+    }
     let steps: Vec<f64> = lines.windows(2).map(|w| w[1].y - w[0].y).collect();
     let pitch = steps.iter().copied().fold(f64::INFINITY, f64::min);
     let even = |s: &f64| { let n = (s / pitch).round(); n <= FARTHEST && (s - n * pitch).abs() <= 0.02 * pitch + 0.01 };
@@ -4706,7 +4731,7 @@ fn stroke_key(paint: &HashMap<&'static str, String>) -> Option<[Option<String>; 
 }
 
 /// Write the runs and everything they take from above as this app writes a text.
-fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool) {
+fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: Vec<Run>, ours: bool, drop_anchor: bool) {
     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
     let mut named = here.named.clone();
     // For foreign files: where every letter wears the same paint, lift it to
@@ -4784,9 +4809,6 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                         for p in STROKE_PROPS {
                             named.remove(*p);
                         }
-                        if here.named.contains_key("stroke") {
-                            named.insert("stroke", "none".into());
-                        }
                     } else {
                         for p in STROKE_PROPS {
                             match first.get(*p) { Some(v) => named.insert(*p, v.clone()), None => named.remove(*p) };
@@ -4797,6 +4819,7 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
         }
     }
     named.entry("fill").or_insert_with(|| BLACK.into());
+    named.entry("stroke").or_insert_with(|| "none".into());
     if !ours {
         let text_paint = paint_of(&named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
         let text_sk = stroke_key(&text_paint);
@@ -4846,6 +4869,15 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                 }
                 r.bare = false;
             }
+        }
+    }
+    if !ours {
+        named.remove("direction");
+        let va = if drop_anchor { "" } else { visual_text_anchor(&runs, &here.named) }.to_string();
+        if !va.is_empty() {
+            named.insert("text-anchor", va);
+        } else {
+            named.remove("text-anchor");
         }
     }
     let has_tspans = runs.iter().any(|r| !r.bare);
@@ -4978,7 +5010,12 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                             .map(|(k, v)| (k.clone(), v.clone()))
                             .collect()
                     } else {
-                        child.attrs.clone()
+                        let mut m = child.attrs.clone();
+                        if !ours {
+                            m.remove("direction");
+                            m.remove("text-anchor");
+                        }
+                        m
                     };
                     if !ours { say_lines(&mut says, &inner); }
                     let link_has_looks = link && !says.is_empty();
