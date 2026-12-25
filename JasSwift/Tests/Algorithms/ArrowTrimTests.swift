@@ -123,3 +123,24 @@ private func approx(_ a: Double, _ b: Double, _ tol: Double = 1e-4) -> Bool {
     #expect(approx(start, Double.pi))
     #expect(approx(end, 0))
 }
+
+/// Row 831, the twin of Rust's `what_lies_past_an_end_is_square_to_the_path_there`: the box
+/// past each end, also where a point of the path stands on its end and gives no direction.
+@Test func whatLiesPastAnEndIsSquareToThePathThere() throws {
+    func corners(_ box: [PathCommand]) -> [[Int]] {
+        box.compactMap { c in
+            switch c {
+            case .moveTo(let x, let y), .lineTo(let x, let y): [Int(x.rounded()), Int(y.rounded())]
+            default: nil
+            }
+        }
+    }
+    let bent: [PathCommand] = [.moveTo(10, 20), .curveTo(x1: 10, y1: 20, x2: 40, y2: 20, x: 50, y: 60),
+                               .curveTo(x1: 50, y1: 70, x2: 50, y2: 90, x: 50, y: 90)]
+    let past = try #require(ArrowTrim.pastEnds(bent, width: 4))
+    #expect(corners(past.start) == [[10, 16], [6, 16], [6, 24], [10, 24]], "left of the start")
+    #expect(corners(past.end) == [[46, 90], [46, 94], [54, 94], [54, 90]], "below the end")
+    #expect(past.start.last == .closePath)
+    #expect(ArrowTrim.pastEnds([.moveTo(1, 1), .lineTo(1, 1)], width: 4) == nil)
+    #expect(ArrowTrim.pastEnds([], width: 4) == nil)
+}

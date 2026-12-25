@@ -228,8 +228,10 @@ In this order, on every kind of shape:
 
 1. **Cut short.** A stroke with an arrowhead ends inside the head or at its base, so
    that it does not show past the tip. The cut end is square whatever the cap: the
-   head covers it. Where the heads are longer than the
-   path, the heads are drawn and no line.
+   head covers it. Every other end has its cap: the end with no head, the ends of the
+   path's other pieces, and the ends of every dash (so the dots of the dash-dot preset
+   are there beside a head). Where the heads are longer than the path, the heads are
+   drawn and no line.
 2. **The line.** One line along the path (with `stroke-dashoffset` shifting where
    the dash pattern begins, modulo the full dash cycle); or, with *Align dashes to
    corners*, one for each dash (`DASH_ALIGN.md`), on any shape: a box, an ellipse (its

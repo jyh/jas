@@ -854,8 +854,22 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
     let back = shape.hasEnds ? arrowSetbacks(stroke) : (start: 0, end: 0)
     let cut = back.start > 0 || back.end > 0 ? ArrowTrim.trimPath(shape.cmds, startSetback: back.start, endSetback: back.end) : nil
     let drawn = cut ?? shape.cmds
-    // The head covers the end of the line, which is cut square under it.
-    let cap = cut == nil ? stroke.linecap : .butt
+    let side = stroke.on(closed: isClosedPath(shape.cmds))
+    let width = side == .center ? stroke.width : stroke.width * 2
+    let cap = stroke.linecap
+    ctx.saveGState()
+    // The head covers the end that was cut for it, which is square: what a cap would draw
+    // past the cut is kept out. Every other end, and every dash, has its cap.
+    let widest = shape.widths.isEmpty ? width : shape.widths.reduce(0) { max($0, 2 * $1.widthLeft, 2 * $1.widthRight) }
+    if let cut, cap != .butt, let past = ArrowTrim.pastEnds(cut, width: widest) {
+        for (setback, end) in [(back.start, past.start), (back.end, past.end)] where setback > 0 {
+            let path = CGMutablePath()
+            buildCGPath(path, end)
+            ctx.addPath(path)
+            ctx.addRect(CGRect(x: -1e6, y: -1e6, width: 2e6, height: 2e6))
+            ctx.clip(using: .evenOdd)
+        }
+    }
     if !shape.widths.isEmpty {
         let outlines: [StrokeOutline]
         if drawn.count == 2, case .moveTo(let x1, let y1) = drawn[0], case .lineTo(let x2, let y2) = drawn[1] {
@@ -882,8 +896,6 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
         }
     } else {
         let dashes = stroke.dashAlignAnchors && !stroke.dashPattern.isEmpty
-        let side = stroke.on(closed: isClosedPath(shape.cmds))
-        let width = side == .center ? stroke.width : stroke.width * 2
         let expanded = dashes ? DashRenderer.expandDashedStroke(path: drawn, dashArray: stroke.dashPattern, alignAnchors: true).flatMap { $0 } : drawn
         // Row 629: CoreGraphics strokes a zero-length square-cap subpath as a
         // 45-degree rotated diamond instead of an axis-aligned square. Open
@@ -899,7 +911,6 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
         } else {
             lines = shape.exact
         }
-        ctx.saveGState()
         // On one side: twice as wide, and the other side clipped away.
         switch side {
         case .center: break
@@ -920,8 +931,8 @@ private func drawStroke(_ ctx: CGContext, _ shape: ShapeOutline, _ stroke: Strok
         } else {
             ctx.strokePath()
         }
-        ctx.restoreGState()
     }
+    ctx.restoreGState()
     if shape.hasEnds {
         let paintFill: ((CGContext) -> Void)? = gradient.map { g in
             { ctx in fillCurrentPathWithGradient(ctx, g, shape.box, .nonzero, opacity: stroke.opacity) }

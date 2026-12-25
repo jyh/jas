@@ -421,6 +421,27 @@ fn collect_points(cmds: &[PathCommand]) -> Vec<P> {
     points
 }
 
+/// What lies past the start of a path and past its end, as far as the cap of a line
+/// `width` wide can reach and half as far again: a box square to the path there. Where an
+/// end was cut for a head the painter keeps the line out of its box, so that end is square
+/// and every other end, and every dash, has its cap (STROKE.md, How a stroke is drawn).
+/// None for a path that goes nowhere.
+pub fn past_ends(cmds: &[PathCommand], width: f64) -> Option<[Vec<PathCommand>; 2]> {
+    let points = collect_points(cmds);
+    let (first, last) = (*points.first()?, *points.last()?);
+    let past = |at: P, from: P| {
+        let (dx, dy, far) = (at.0 - from.0, at.1 - from.1, dist(at, from));
+        let (ux, uy) = (dx / far * width, dy / far * width);
+        let corner = |out: f64, side: f64| (at.0 + ux * out - uy * side, at.1 + uy * out + ux * side);
+        let line = |(x, y): P| PathCommand::LineTo { x, y };
+        let (x, y) = corner(0.0, 1.0);
+        vec![PathCommand::MoveTo { x, y }, line(corner(1.0, 1.0)), line(corner(1.0, -1.0)), line(corner(0.0, -1.0)), PathCommand::ClosePath]
+    };
+    let next = *points.iter().find(|p| dist(**p, first) > EPS)?;
+    let before = *points.iter().rev().find(|p| dist(**p, last) > EPS)?;
+    Some([past(first, next), past(last, before)])
+}
+
 /// Last-resort tangent walk at the END, a pure mirror of
 /// `canvas::arrowheads::end_tangent` (threshold 0.1). Returns the angle only.
 fn tangent_walk_end(points: &[P]) -> f64 {
@@ -538,6 +559,21 @@ mod tests {
             | PathCommand::QuadTo { x, y, .. } => (x, y),
             _ => (f64::NAN, f64::NAN),
         }
+    }
+
+    /// Row 831: the box past each end, from the end outward and square to the path there,
+    /// also where a point of the path stands on its end and gives no direction.
+    #[test]
+    fn what_lies_past_an_end_is_square_to_the_path_there() {
+        let corners = |b: &[PathCommand]| b.iter().map(pt_of).take(4).map(|(x, y)| (x.round() as i64, y.round() as i64)).collect::<Vec<_>>();
+        let bent = [M { x: 10.0, y: 20.0 }, C { x1: 10.0, y1: 20.0, x2: 40.0, y2: 20.0, x: 50.0, y: 60.0 },
+                    C { x1: 50.0, y1: 70.0, x2: 50.0, y2: 90.0, x: 50.0, y: 90.0 }];
+        let [before, after] = past_ends(&bent, 4.0).unwrap();
+        assert_eq!(corners(&before), [(10, 16), (6, 16), (6, 24), (10, 24)], "left of the start");
+        assert_eq!(corners(&after), [(46, 90), (46, 94), (54, 94), (54, 90)], "below the end");
+        assert_eq!(before.last(), Some(&PathCommand::ClosePath));
+        assert_eq!(past_ends(&[M { x: 1.0, y: 1.0 }, L { x: 1.0, y: 1.0 }], 4.0), None);
+        assert_eq!(past_ends(&[], 4.0), None);
     }
 
     fn approx(a: f64, b: f64) {

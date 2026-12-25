@@ -293,6 +293,25 @@ public enum ArrowTrim {
         return atan2(dy, dx)
     }
 
+    /// What lies past the start of a path and past its end, as far as the cap of a line
+    /// `width` wide can reach and half as far again: a box square to the path there. Where
+    /// an end was cut for a head the painter keeps the line out of its box, so that end is
+    /// square and every other end, and every dash, has its cap (STROKE.md, How a stroke is
+    /// drawn). Nil for a path that goes nowhere. Port of `arrow_trim.rs::past_ends`.
+    static func pastEnds(_ cmds: [PathCommand], width: Double) -> (start: [PathCommand], end: [PathCommand])? {
+        let points = collectPoints(cmds)
+        guard let first = points.first, let last = points.last,
+              let next = points.first(where: { dist($0, first) > eps }),
+              let before = points.last(where: { dist($0, last) > eps }) else { return nil }
+        func past(_ at: Pt, _ from: Pt) -> [PathCommand] {
+            let far = dist(at, from), ux = (at.0 - from.0) / far * width, uy = (at.1 - from.1) / far * width
+            func corner(_ out: Double, _ side: Double) -> Pt { (at.0 + ux * out - uy * side, at.1 + uy * out + ux * side) }
+            let (a, b, c, d) = (corner(0, 1), corner(1, 1), corner(1, -1), corner(0, -1))
+            return [.moveTo(a.0, a.1), .lineTo(b.0, b.1), .lineTo(c.0, c.1), .lineTo(d.0, d.1), .closePath]
+        }
+        return (past(first, next), past(last, before))
+    }
+
     /// Head-orientation angles `(startAngle, endAngle)` in radians for the same
     /// `cmds` and setbacks fed to `trimPath`. POSITION is unchanged — the caller
     /// still anchors each head at the original endpoint; this supplies the ANGLE.
