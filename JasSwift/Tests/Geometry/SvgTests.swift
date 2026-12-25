@@ -2651,7 +2651,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 76)
+    #expect(cases.count == 93)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
@@ -4495,4 +4495,37 @@ private func visName(_ v: Visibility) -> String {
     #expect(spInit.fontFamily == "sans-serif")
     #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
     #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
+}
+
+@Test func doctypeNamesMatchChromeAndKeepQnameControls() throws {
+    let ns = #"xmlns="http://www.w3.org/2000/svg""#
+    for ok in [
+        #"<!DOCTYPE a:b><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE a:b:c><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ELEMENT a:b:c ANY>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg[]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY % p "">%p;]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+    ] {
+        let doc = try #require(trySvgToDocument(ok), "must open: \(ok)")
+        #expect(doc.layers.first?.children.count == 1, "expected 1 rect: \(ok)")
+    }
+    for bad in [
+        #"<!DOCTYPE 1a><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE ><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE []><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY a:b "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY 1a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY % :a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ENTITY %a "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!NOTATION a: SYSTEM "x">]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ELEMENT 1a ANY>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg 1a CDATA #IMPLIED>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!ATTLIST svg ok (x|y) "x" 1a CDATA #IMPLIED>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<?a:b x?>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<?xml x?>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+        #"<!DOCTYPE svg [<!FOO bar>]><svg \#(ns)><rect width="10" height="10"/></svg>"#,
+    ] {
+        #expect(trySvgToDocument(bad) == nil, "must refuse: \(bad)")
+    }
 }

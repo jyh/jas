@@ -400,6 +400,93 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:日本=\"u\" xmlns:é=\"v\"><日本:g/><é:rect é:k=\"1\"/><rect width=\"10\" height=\"10\"/></svg>",
       "well_formed": true,
       "expected_elements": 1
+    },
+    {
+      "name": "doctype_entity_name_colon",
+      "svg": "<!DOCTYPE svg [<!ENTITY a:b \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_entity_name_digit",
+      "svg": "<!DOCTYPE svg [<!ENTITY 1a \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_notation_name_colon",
+      "svg": "<!DOCTYPE svg [<!NOTATION a: SYSTEM \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_notation_name_digit",
+      "svg": "<!DOCTYPE svg [<!NOTATION 1a SYSTEM \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_pe_name_leading_colon",
+      "svg": "<!DOCTYPE svg [<!ENTITY % :a \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_pe_name_digit",
+      "svg": "<!DOCTYPE svg [<!ENTITY % 1a \"x\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_subset_pi_target_colon",
+      "svg": "<!DOCTYPE svg [<?a:b x?>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_subset_pi_target_digit",
+      "svg": "<!DOCTYPE svg [<?1a x?>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_subset_pi_target_xml",
+      "svg": "<!DOCTYPE svg [<?xml x?>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_name_digit",
+      "svg": "<!DOCTYPE 1a><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_name_missing",
+      "svg": "<!DOCTYPE ><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_element_name_digit",
+      "svg": "<!DOCTYPE svg [<!ELEMENT 1a ANY>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_attlist_attr_name_digit",
+      "svg": "<!DOCTYPE svg [<!ATTLIST svg 1a CDATA #IMPLIED>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_attlist_elem_name_digit",
+      "svg": "<!DOCTYPE svg [<!ATTLIST 1a b CDATA #IMPLIED>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_attlist_second_attr_name_digit",
+      "svg": "<!DOCTYPE svg [<!ATTLIST svg ok CDATA #IMPLIED 1a CDATA #IMPLIED>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "valid_doctype_qname_two_halves",
+      "svg": "<!DOCTYPE a:b><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "valid_doctype_subset_decls",
+      "svg": "<!DOCTYPE a:b [<!ENTITY x \"10\"><!ENTITY % p \"\"><!NOTATION n SYSTEM \"u\"><!ELEMENT a:b ANY><!ATTLIST a:b c:d CDATA #IMPLIED e (x|y) \"x\" f CDATA #FIXED \"z\"><?pi ok?>]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"&x;\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
     }
   ],
   "refused_notice": {

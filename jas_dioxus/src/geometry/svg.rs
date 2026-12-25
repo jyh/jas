@@ -2866,6 +2866,11 @@ fn is_valid_xml_name(s: &str) -> bool {
     chars.next().is_some_and(is_xml_name_start) && chars.all(is_xml_name_char)
 }
 
+/// Whether `s` is a valid XML Namespaces `NCName` (a `Name` without `:`).
+fn is_valid_xml_ncname(s: &str) -> bool {
+    is_valid_xml_name(s) && !s.contains(':')
+}
+
 /// Whether what follows the root element is valid XML `Misc*` (whitespace,
 /// comments, and processing instructions other than `xml`).
 fn is_valid_epilog(mut rest: &str) -> bool {
@@ -3026,42 +3031,255 @@ pub fn begins_an_svg(text: &str) -> bool {
         .is_some_and(|(tag, _)| strip_ns(&tag) == "svg")
 }
 
-/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
-/// internal subset. A quoted `>` or `]`, and one in a comment, ends nothing.
-fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
-    let mut rest = &input[2..];
-    let mut inside = false;
+fn skip_dtd_decl_tail(mut s: &str) -> Option<&str> {
     loop {
-        let at = rest.find(['"', '\'', '<', '>', '[', ']'])?;
-        let here = &rest[at..];
-        rest = &here[1..];
-        match here.as_bytes()[0] {
-            q @ (b'"' | b'\'') => rest = &rest[rest.find(q as char)? + 1..],
-            b'[' => inside = true,
-            b']' => inside = false,
-            b'>' if !inside => return Some(rest),
-            b'<' => {
-                if let Some(after) = here.strip_prefix("<!--") {
-                    let end = after.find("-->")?;
-                    let body = &after[..end];
-                    if body.contains("--") || body.ends_with('-') {
-                        return None;
-                    }
-                    rest = &after[end + 3..];
-                } else if let Some(after) = here.strip_prefix("<!ENTITY") {
-                    let after = after.trim_start_matches(XML_WS);
-                    let end = after.find(|c: char| c.is_ascii_whitespace())?;
-                    let value = after[end..].trim_start_matches(XML_WS);
-                    // A parameter entity (`%`) and an external one (`SYSTEM`)
-                    // put nothing in the document.
-                    if let Some(q) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
-                        let close = value[1..].find(q)? + 1;
-                        entities.push((after[..end].to_string(), value[1..close].to_string()));
-                        rest = &value[close + 1..];
-                    }
+        let at = s.find(['"', '\'', '>', '<'])?;
+        let b = s.as_bytes()[at];
+        s = &s[at + 1..];
+        match b {
+            b'"' | b'\'' => {
+                let close = s.find(b as char)?;
+                s = &s[close + 1..];
+            }
+            b'>' => return Some(s),
+            _ => return None,
+        }
+    }
+}
+
+fn skip_entity_ext_tail(s: &str) -> Option<&str> {
+    let rest = if let Some(a) = s.strip_prefix("SYSTEM") {
+        let ws = a.trim_start_matches(XML_WS);
+        if ws.len() == a.len() {
+            return None;
+        }
+        let q = ws.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let close = ws[1..].find(q)? + 1;
+        &ws[close + 1..]
+    } else if let Some(a) = s.strip_prefix("PUBLIC") {
+        let ws1 = a.trim_start_matches(XML_WS);
+        if ws1.len() == a.len() {
+            return None;
+        }
+        let q1 = ws1.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let c1 = ws1[1..].find(q1)? + 1;
+        let after_p = &ws1[c1 + 1..];
+        let ws2 = after_p.trim_start_matches(XML_WS);
+        if ws2.len() == after_p.len() {
+            return None;
+        }
+        let q2 = ws2.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let c2 = ws2[1..].find(q2)? + 1;
+        &ws2[c2 + 1..]
+    } else {
+        return skip_dtd_decl_tail(s);
+    };
+    let trimmed = rest.trim_start_matches(XML_WS);
+    if let Some(after_gt) = trimmed.strip_prefix('>') {
+        return Some(after_gt);
+    }
+    if trimmed.len() == rest.len() {
+        return None;
+    }
+    if let Some(after_nd) = trimmed.strip_prefix("NDATA") {
+        let after_ws = after_nd.trim_start_matches(XML_WS);
+        if after_ws.len() == after_nd.len() {
+            return None;
+        }
+        let end = after_ws.find(|c: char| XML_WS.contains(&c) || c == '>')?;
+        if !is_valid_xml_name(&after_ws[..end]) {
+            return None;
+        }
+        return after_ws[end..].trim_start_matches(XML_WS).strip_prefix('>');
+    }
+    skip_dtd_decl_tail(trimmed)
+}
+
+fn parse_attlist_decl(s: &str) -> Option<&str> {
+    let after_ws = s.trim_start_matches(XML_WS);
+    if after_ws.len() == s.len() {
+        return None;
+    }
+    let elem_end = after_ws.find(|c: char| XML_WS.contains(&c) || c == '>')?;
+    if !is_valid_xml_name(&after_ws[..elem_end]) {
+        return None;
+    }
+    let mut rest = &after_ws[elem_end..];
+    loop {
+        let trimmed = rest.trim_start_matches(XML_WS);
+        if let Some(after_gt) = trimmed.strip_prefix('>') {
+            return Some(after_gt);
+        }
+        if trimmed.len() == rest.len() {
+            return None;
+        }
+        let name_end = trimmed.find(XML_WS)?;
+        if !is_valid_xml_name(&trimmed[..name_end]) {
+            return None;
+        }
+        let after_name = trimmed[name_end..].trim_start_matches(XML_WS);
+        let after_type = if let Some(after_lp) = after_name.strip_prefix('(') {
+            let close = after_lp.find(')')?;
+            &after_lp[close + 1..]
+        } else {
+            let tok_end = after_name.find(|c: char| XML_WS.contains(&c) || c == '(')?;
+            let tok = &after_name[..tok_end];
+            if tok.is_empty() {
+                return None;
+            }
+            let after_tok = &after_name[tok_end..];
+            if tok == "NOTATION" {
+                let ws = after_tok.trim_start_matches(XML_WS);
+                if ws.len() == after_tok.len() {
+                    return None;
+                }
+                let after_lp = ws.strip_prefix('(')?;
+                let close = after_lp.find(')')?;
+                &after_lp[close + 1..]
+            } else {
+                after_tok
+            }
+        };
+        let after_type_ws = after_type.trim_start_matches(XML_WS);
+        if after_type_ws.len() == after_type.len() {
+            return None;
+        }
+        if let Some(q) = after_type_ws.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+            let close = after_type_ws[1..].find(q)? + 1;
+            rest = &after_type_ws[close + 1..];
+        } else if let Some(after_fixed) = after_type_ws.strip_prefix("#FIXED") {
+            let val = after_fixed.trim_start_matches(XML_WS);
+            if val.len() == after_fixed.len() {
+                return None;
+            }
+            let q = val.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let close = val[1..].find(q)? + 1;
+            rest = &val[close + 1..];
+        } else if let Some(after_kw) = after_type_ws
+            .strip_prefix("#REQUIRED")
+            .or_else(|| after_type_ws.strip_prefix("#IMPLIED"))
+        {
+            rest = after_kw;
+        } else {
+            return None;
+        }
+    }
+}
+
+/// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
+/// internal subset and enforcing XML 1.0 / Namespaces 1.0 name rules matching
+/// Chrome (`Name` on DOCTYPE/ELEMENT/ATTLIST, `NCName` on ENTITY/NOTATION/PI).
+fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
+    let after_kw = input.strip_prefix("<!DOCTYPE")?;
+    let after_ws = after_kw.trim_start_matches(XML_WS);
+    if after_ws.len() == after_kw.len() {
+        return None;
+    }
+    let name_end = after_ws.find(|c: char| XML_WS.contains(&c) || matches!(c, '[' | '>'))?;
+    if !is_valid_xml_name(&after_ws[..name_end]) {
+        return None;
+    }
+    let mut rest = &after_ws[name_end..];
+    loop {
+        rest = rest.trim_start_matches(XML_WS);
+        if let Some(after_gt) = rest.strip_prefix('>') {
+            return Some(after_gt);
+        }
+        if let Some(after_lb) = rest.strip_prefix('[') {
+            rest = after_lb;
+            break;
+        }
+        if let Some(q) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+            let close = rest[1..].find(q)? + 1;
+            rest = &rest[close + 1..];
+        } else if rest.is_empty() || rest.starts_with(['<', ']']) {
+            return None;
+        } else {
+            let next = rest.find(|c: char| XML_WS.contains(&c) || matches!(c, '"' | '\'' | '[' | ']' | '<' | '>'))?;
+            rest = &rest[next..];
+        }
+    }
+    loop {
+        rest = rest.trim_start_matches(XML_WS);
+        if let Some(after_rb) = rest.strip_prefix(']') {
+            return after_rb.trim_start_matches(XML_WS).strip_prefix('>');
+        }
+        if let Some(after_pct) = rest.strip_prefix('%') {
+            let semi = after_pct.find(';')?;
+            if !is_valid_xml_ncname(&after_pct[..semi]) {
+                return None;
+            }
+            rest = &after_pct[semi + 1..];
+        } else if let Some(after) = rest.strip_prefix("<!--") {
+            let end = after.find("-->")?;
+            let body = &after[..end];
+            if body.contains("--") || body.ends_with('-') {
+                return None;
+            }
+            rest = &after[end + 3..];
+        } else if let Some(after) = rest.strip_prefix("<?") {
+            let end = after.find("?>")?;
+            let body = &after[..end];
+            let target_end = body.find(XML_WS).unwrap_or(body.len());
+            let target = &body[..target_end];
+            if !is_valid_xml_ncname(target) || target.eq_ignore_ascii_case("xml") {
+                return None;
+            }
+            rest = &after[end + 2..];
+        } else if let Some(after) = rest.strip_prefix("<!ENTITY") {
+            let after_ws = after.trim_start_matches(XML_WS);
+            if after_ws.len() == after.len() {
+                return None;
+            }
+            if let Some(after_pct) = after_ws.strip_prefix('%') {
+                let after_pct_ws = after_pct.trim_start_matches(XML_WS);
+                if after_pct_ws.len() == after_pct.len() {
+                    return None;
+                }
+                let end = after_pct_ws.find(XML_WS)?;
+                if !is_valid_xml_ncname(&after_pct_ws[..end]) {
+                    return None;
+                }
+                rest = skip_dtd_decl_tail(&after_pct_ws[end..])?;
+            } else {
+                let end = after_ws.find(XML_WS)?;
+                let name = &after_ws[..end];
+                if !is_valid_xml_ncname(name) {
+                    return None;
+                }
+                let value = after_ws[end..].trim_start_matches(XML_WS);
+                if let Some(q) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+                    let close = value[1..].find(q)? + 1;
+                    entities.push((name.to_string(), value[1..close].to_string()));
+                    rest = value[close + 1..].trim_start_matches(XML_WS).strip_prefix('>')?;
+                } else {
+                    rest = skip_entity_ext_tail(value)?;
                 }
             }
-            _ => {}
+        } else if let Some(after) = rest.strip_prefix("<!NOTATION") {
+            let after_ws = after.trim_start_matches(XML_WS);
+            if after_ws.len() == after.len() {
+                return None;
+            }
+            let end = after_ws.find(XML_WS)?;
+            if !is_valid_xml_ncname(&after_ws[..end]) {
+                return None;
+            }
+            rest = skip_dtd_decl_tail(&after_ws[end..])?;
+        } else if let Some(after) = rest.strip_prefix("<!ELEMENT") {
+            let after_ws = after.trim_start_matches(XML_WS);
+            if after_ws.len() == after.len() {
+                return None;
+            }
+            let end = after_ws.find(XML_WS)?;
+            if !is_valid_xml_name(&after_ws[..end]) {
+                return None;
+            }
+            rest = skip_dtd_decl_tail(&after_ws[end..])?;
+        } else if let Some(after) = rest.strip_prefix("<!ATTLIST") {
+            rest = parse_attlist_decl(after)?;
+        } else {
+            return None;
         }
     }
 }
@@ -19438,7 +19656,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 76);
+        assert_eq!(cases.len(), 93);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
@@ -21319,5 +21537,42 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(sp_init.font_weight.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
+    }
+
+    #[test]
+    fn doctype_names_match_chrome_and_keep_qname_controls() {
+        let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
+        // Chrome opens <!DOCTYPE a:b>, <!DOCTYPE a:b:c>, <!ELEMENT a:b:c ANY>, and <!ATTLIST svg>
+        for ok in [
+            format!(r#"<!DOCTYPE a:b><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE a:b:c><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ELEMENT a:b:c ANY>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ATTLIST svg>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg[]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY % p "">%p;]><svg {ns}><rect width="10" height="10"/></svg>"#),
+        ] {
+            let doc = try_svg_to_document(&ok).unwrap_or_else(|| panic!("must open: {ok}"));
+            let Element::Layer(l) = &doc.layers[0] else { panic!("layer") };
+            assert_eq!(l.children.len(), 1, "expected 1 rect: {ok}");
+        }
+        // Refused: invalid names inside DOCTYPE / subset declarations & PIs
+        for bad in [
+            format!(r#"<!DOCTYPE 1a><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE ><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE []><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY a:b "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY 1a "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY % :a "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ENTITY %a "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!NOTATION a: SYSTEM "x">]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ELEMENT 1a ANY>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ATTLIST svg 1a CDATA #IMPLIED>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!ATTLIST svg ok (x|y) "x" 1a CDATA #IMPLIED>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<?a:b x?>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<?xml x?>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+            format!(r#"<!DOCTYPE svg [<!FOO bar>]><svg {ns}><rect width="10" height="10"/></svg>"#),
+        ] {
+            assert!(try_svg_to_document(&bad).is_none(), "must refuse: {bad}");
+        }
     }
 }
