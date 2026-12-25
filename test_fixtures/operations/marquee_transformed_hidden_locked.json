@@ -1,0 +1,67 @@
+[
+ {
+  "_doc": [
+   "Row 856: marquee (`select_rect`) must apply the same hidden/locked rule to a",
+   "`TransformedElem` wrapper (around a shape or around a group) as to a plain `Group`.",
+   "`#wrap-hidden` [0,0] wraps a hidden Rect drawn at x=12..36, y=6..18.",
+   "`#wrap-locked` [0,1] wraps a locked Rect drawn at x=60..84, y=6..18.",
+   "`#wrap-group-hidden` [0,2] wraps a Group(hidden at 12..36,30..42; visible at 120..144,30..42).",
+   "`#wrap-group-locked` [0,3] wraps a Group(locked at 12..36,60..72; visible at 120..144,60..72).",
+   "`#plain-group` [0,4] is a plain Group(hidden at 12..36,90..102; locked at 60..84,90..102)."
+  ],
+  "name": "marquee_over_transformed_hidden_shape_selects_nothing",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 10, "y": 4, "width": 30, "height": 18, "extend": false}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_none_expected.json"
+ },
+ {
+  "name": "marquee_over_transformed_locked_shape_selects_nothing",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 58, "y": 4, "width": 30, "height": 18, "extend": false}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_none_expected.json"
+ },
+ {
+  "name": "marquee_over_hidden_member_of_transformed_group_selects_nothing",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 10, "y": 28, "width": 30, "height": 18, "extend": false}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_none_expected.json"
+ },
+ {
+  "name": "marquee_over_visible_member_of_transformed_group_selects_it",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 118, "y": 28, "width": 30, "height": 18, "extend": false}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_group_hidden_vis_expected.json"
+ },
+ {
+  "name": "marquee_over_locked_member_of_transformed_group_selects_nothing",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 10, "y": 58, "width": 30, "height": 18, "extend": false}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_none_expected.json"
+ },
+ {
+  "name": "marquee_over_visible_member_of_transformed_locked_group_selects_it",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 118, "y": 58, "width": 30, "height": 18, "extend": false}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_group_locked_vis_expected.json"
+ },
+ {
+  "name": "marquee_over_plain_group_hidden_and_locked_selects_nothing",
+  "setup_svg": "transformed_hidden_locked.svg",
+  "ops": [
+   {"op": "select_rect", "x": 10, "y": 88, "width": 80, "height": 18, "extend": false}
+  ],
+  "expected_json": "marquee_transformed_hidden_locked_none_expected.json"
+ }
+]
