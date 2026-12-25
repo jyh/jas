@@ -384,5 +384,12 @@
       "{{param.filename}}.svg",
       "Sketch (1).svg"
     ]
+  },
+  "paste_refused_notice": {
+    "summary": "The File Was Not Opened",
+    "lines": [
+      "The clipboard is not a complete SVG drawing. It may be damaged or cut short.",
+      "Nothing was pasted."
+    ]
   }
 }

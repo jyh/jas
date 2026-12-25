@@ -446,7 +446,7 @@ pub(crate) fn make_keydown_handler(
                 // The session is asked first; what it declines (artwork) is the
                 // document's, by the same action as when nothing is typed.
                 let action = if mods.shift() { "paste_in_place" } else { "paste" };
-                clipboard_read_and_paste(app_for_keys.clone(), revision_for_keys, action);
+                clipboard_read_and_paste(app_for_keys.clone(), revision_for_keys, dialog_sig, action);
                 return;
             }
         }
@@ -578,7 +578,7 @@ pub(crate) fn make_keydown_handler(
                 // R2: the keyboard paste is always the FLATTENING one. R3 is
                 // menu-only by design (see workspace/shortcuts.yaml).
                 let action = if mods.shift() { "paste_in_place" } else { "paste" };
-                clipboard_read_and_paste(app_for_keys.clone(), revision_for_keys, action);
+                clipboard_read_and_paste(app_for_keys.clone(), revision_for_keys, dialog_sig, action);
             }
             Key::Character(ref c) if (c == "a" || c == "A") && cmd => {
                 evt.prevent_default();

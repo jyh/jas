@@ -1200,10 +1200,13 @@ private func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Elem
 }
 
 /// The pasted document for a drawing's markup, or nil when nothing lands:
-/// `settleNames`, then ``pasteFragmentInto(_:fragment:offset:preserveLayers:)``.
+/// refuses ill-formed XML via `trySvgToDocument` rather than allocating a
+/// fallback empty layer, then `settleNames` and
+/// ``pasteFragmentInto(_:fragment:offset:preserveLayers:)``.
 /// Mirrors Rust `paste_drawing_into`.
 private func pasteDrawingInto(_ doc: Document, svg: String, offset: Double, preserveLayers: Bool) -> Document? {
-    let (layers, originals) = settleNames(doc, svgToDocument(svg))
+    guard let drawing = trySvgToDocument(svg) else { return nil }
+    let (layers, originals) = settleNames(doc, drawing)
     guard let pasted = pasteFragmentInto(doc, fragment: layers, offset: offset, preserveLayers: preserveLayers) else { return nil }
     return originals.isEmpty ? pasted : pasted.replacing(symbols: pasted.symbols + originals)
 }
@@ -1346,6 +1349,16 @@ private func pasteTextElementInto(_ doc: Document, text: String, offset: Double)
     // printPreferences survive — the designated initializer's empty defaults
     // silently drop unset fields.
     return doc.replacing(layers: layers, selection: [ElementSelection.all([active, at])])
+}
+
+/// Row 862: when clipboard text announces itself as SVG yet is not well-formed
+/// XML, return the parameters of `workspace/dialogs/open_refused_notice.yaml`;
+/// otherwise nil. Well-formed SVG (including an empty `<svg/>`), plain text,
+/// empty and unreadable clipboards stay silent. Mirrors Rust
+/// `paste_refused_notice_params` and Python `paste_refused_notice_params`.
+public func pasteRefusedNoticeParams(_ text: String?) -> [String: Any]? {
+    guard let text, !text.isEmpty, clipboardTextIsSvg(text) else { return nil }
+    return trySvgToDocument(text) == nil ? ["from_clipboard": true] : nil
 }
 
 /// THE DISPATCH. Given the raw clipboard payload, produce the pasted document —

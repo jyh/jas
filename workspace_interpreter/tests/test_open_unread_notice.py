@@ -261,3 +261,34 @@ def test_undeclared_layer_and_attlist_not_mended():
     finally:
         svg_mod._mend_svg_namespaces = orig
     assert calls == []
+
+
+def test_a_refused_pasted_svg_says_so():
+    """Row 862: a clipboard payload that begins as SVG yet is not well-formed
+    XML opens ``open_refused_notice.yaml`` in the corpus's clipboard words; a
+    well-formed SVG (including an empty one) and non-SVG text stay silent."""
+    from document import op_apply as op_mod
+
+    with open(BROKEN_XML_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    want = data["paste_refused_notice"]
+    ws = load_workspace(os.path.join(REPO_ROOT, "workspace"))
+    spec = ws["dialogs"]["open_refused_notice"]
+    assert spec["summary"] == want["summary"]
+
+    def said(params):
+        dlg = _open_dialog_state(ws, "open_refused_notice", params)
+        ctx = {"state": {}, "dialog": dlg["state"], "param": dlg["params"]}
+        return [evaluate_text(c["content"], ctx) for c in spec["content"]["children"] if c.get("type") == "text"]
+
+    for case in data["cases"]:
+        name = case["name"]
+        params = op_mod.paste_refused_notice_params(case["svg"])
+        if not case["well_formed"]:
+            assert params is not None, f"{name}: expected paste notice params"
+            assert said(params) == want["lines"], name
+        else:
+            assert params is None, f"{name}: well-formed SVG must not show refused notice"
+
+    for silent in (None, "", "hello from another app", "<b>not svg</b>", "   "):
+        assert op_mod.paste_refused_notice_params(silent) is None, repr(silent)

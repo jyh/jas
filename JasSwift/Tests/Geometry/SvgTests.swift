@@ -2598,12 +2598,15 @@ private func everyFieldTspan() -> Tspan {
     let cases = try #require(fixture["cases"] as? [[String: Any]])
     #expect(cases.count == 70)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
+    let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
     let lines = try #require(notice["lines"] as? [String])
+    let pasteLines = try #require(pasteNotice["lines"] as? [String])
     // What the person is told, in the words of open_refused_notice.yaml.
     let ws = try #require(WorkspaceData.load())
     let spec = try #require(ws.dialog("open_refused_notice"))
     #expect(spec["summary"] as? String == notice["summary"] as? String)
+    #expect(spec["summary"] as? String == pasteNotice["summary"] as? String)
     let children = try #require((spec["content"] as? [String: Any])?["children"] as? [[String: Any]])
     let templates = children.filter { $0["type"] as? String == "text" }.compactMap { $0["content"] as? String }
     func said(_ params: [String: Any]) -> [String] {
@@ -2629,6 +2632,11 @@ private func everyFieldTspan() -> Tspan {
             } else {
                 Issue.record("\(name): opened")
             }
+            if let pasteParams = pasteRefusedNoticeParams(svg) {
+                #expect(said(pasteParams) == pasteLines, "\(name): paste refused notice")
+            } else {
+                Issue.record("\(name): expected paste refused notice")
+            }
             let fallback = svgToDocument(svg)
             #expect(fallback.layers.count == 1, "\(name): expected 1 layer")
             #expect(fallback.layers[0].children.isEmpty, "\(name): expected empty layer")
@@ -2639,7 +2647,11 @@ private func everyFieldTspan() -> Tspan {
             let want = try #require(c["expected_elements"] as? Int)
             #expect(count == want, "\(name): expected \(want) elements, got \(count)")
             if case .refused = openSvgOrRefuse(svg, filename: filename) { Issue.record("\(name): refused") }
+            #expect(pasteRefusedNoticeParams(svg) == nil, "\(name): well-formed SVG must not show paste refused notice")
         }
+    }
+    for silent in [nil, "", "hello", "<b>not svg</b>", "   "] as [String?] {
+        #expect(pasteRefusedNoticeParams(silent) == nil, "silent payload \(String(describing: silent))")
     }
 }
 

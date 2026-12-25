@@ -2920,10 +2920,54 @@ fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Opt
     }
 }
 
+/// Skip comments, instructions and `<!...>` declarations before the root element
+/// without enforcing XML 1.0 prolog well-formedness (which `parse_xml` checks).
+/// Used only by [`begins_an_svg`] so a clipboard payload with a malformed prolog
+/// before `<svg>` still enters the SVG path and is refused with a notice rather
+/// than pasted as raw markup text (row 862).
+fn skip_prolog_lenient(input: &str) -> Option<&str> {
+    let mut rest = input.strip_prefix('\u{feff}').unwrap_or(input);
+    loop {
+        rest = rest.trim_start_matches(XML_WS);
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let end = after.find("-->")?;
+            rest = &after[end + 3..];
+        } else if let Some(after) = rest.strip_prefix("<?") {
+            let end = after.find("?>")?;
+            rest = &after[end + 2..];
+        } else if let Some(after) = rest.strip_prefix("<!") {
+            let mut r = after;
+            let mut inside = false;
+            loop {
+                let at = r.find(['"', '\'', '<', '>', '[', ']'])?;
+                let here = &r[at..];
+                r = &here[1..];
+                match here.as_bytes()[0] {
+                    q @ (b'"' | b'\'') => r = &r[r.find(q as char)? + 1..],
+                    b'[' => inside = true,
+                    b']' => inside = false,
+                    b'>' if !inside => {
+                        rest = r;
+                        break;
+                    }
+                    b'<' => {
+                        if let Some(c) = here.strip_prefix("<!--") {
+                            r = &c[c.find("-->")? + 3..];
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            return Some(rest);
+        }
+    }
+}
+
 /// Whether the first element of `text` is an `<svg>`, whatever a program puts
 /// before it. A web page is not one, whatever it holds.
 pub fn begins_an_svg(text: &str) -> bool {
-    after_prolog(text, &mut Vec::new()).and_then(|rest| parse_tag_name(rest.strip_prefix('<')?))
+    skip_prolog_lenient(text).and_then(|rest| parse_tag_name(rest.strip_prefix('<')?))
         .is_some_and(|(tag, _)| strip_ns(&tag) == "svg")
 }
 
@@ -18948,11 +18992,13 @@ mod damaged_path_data_tests {
         let cases = data["cases"].as_array().expect("cases array");
         assert_eq!(cases.len(), 70);
         let notice = &data["refused_notice"];
+        let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
         // What the person is told, in the words of open_refused_notice.yaml.
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
         let spec = ws.dialog("open_refused_notice").expect("open_refused_notice dialog exists");
         assert_eq!(spec["summary"], notice["summary"]);
+        assert_eq!(spec["summary"], paste_notice["summary"]);
         let said = |params: &serde_json::Map<String, serde_json::Value>| -> Vec<serde_json::Value> {
             let ds = crate::interpreter::dialog_state::build_dialog_state(
                 "open_refused_notice", params, &serde_json::Map::new(), &serde_json::Value::Null).expect("the dialog opens");
@@ -18990,6 +19036,10 @@ mod damaged_path_data_tests {
                     Err(params) if serde_json::json!(said(&params)) == notice["lines"] => {}
                     other => failed.push(format!("{name}: opened, or said {:?}", other.map(|_| ()).map_err(|p| said(&p)))),
                 }
+                match crate::document::op_apply::paste_refused_notice_params(Some(svg)) {
+                    Some(params) if serde_json::json!(said(&params)) == paste_notice["lines"] => {}
+                    other => failed.push(format!("{name}: paste refused notice {:?}", other.map(|p| said(&p)))),
+                }
                 let fallback = svg_to_document(svg);
                 if fallback.layers.len() != 1
                     || !fallback.layers[0].children().unwrap().is_empty()
@@ -19010,6 +19060,14 @@ mod damaged_path_data_tests {
                 if open_svg_or_refuse(svg, filename).is_err() {
                     failed.push(format!("{name}: refused"));
                 }
+                if crate::document::op_apply::paste_refused_notice_params(Some(svg)).is_some() {
+                    failed.push(format!("{name}: well-formed SVG triggered paste refused notice"));
+                }
+            }
+        }
+        for silent in [None, Some(""), Some("hello"), Some("<b>not svg</b>"), Some("   ")] {
+            if crate::document::op_apply::paste_refused_notice_params(silent).is_some() {
+                failed.push(format!("silent payload {silent:?} triggered paste refused notice"));
             }
         }
         assert!(failed.is_empty(), "broken_xml.json mismatches ({}/{}):\n{}", failed.len(), cases.len(), failed.join("\n"));
