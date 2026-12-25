@@ -408,14 +408,16 @@
       "The clipboard is not a complete SVG drawing. It may be damaged or cut short.",
       "Nothing was pasted."
     ],
+    "_byte_order_marks": "Each row: how many U+FEFF the reader puts before the text, the text, and whether that begins as an SVG. They are not written in the text, because Apple's JSON reader drops a U+FEFF that begins a string.",
+    "after_byte_order_marks": [[1, "<svg>", true], [1, " <svg>", true], [2, "<svg>", false]],
     "begins_as_svg": [
-      "<svg>", "<svg/>", "<svg x", "<svg\n", " \t\n<svg ", "<s:svg>", "<é:svg>", "\ufeff<svg>",
+      "<svg>", "<svg/>", "<svg x", "<svg\n", " \t\n<svg ", "<s:svg>", "<é:svg>",
       "<?xml version=\"1.0\"?><html>", "<?pi it's?><svg>", "<!-- it's --><svg>", "<!-- a -- b --><svg>",
       "<!bang><svg>", "<!DOCTYPE svg [<!ENTITY a \"]>\">]><svg>", "<!DOCTYPE svg [<!-- ' ]> --> ]>\n<svg>"
     ],
     "begins_as_text": [
       "<svg", " <svg", "<svgx>", "<SVG>", "< svg>", "</svg>", "<a:b:svg>", "<1:svg>", "<svg:g>", "<<s:svg>",
-      "<svg\u00a0>", "<svg\f>", "\f<svg>", "\u00a0<svg>", "\ufeff\ufeff<svg>", "x<svg>", "<html><svg>",
+      "<svg\u00a0>", "<svg\f>", "\f<svg>", "\u00a0<svg>", "x<svg>", "<html><svg>",
       "<!-- <svg>", "<? <svg>", "<!DOCTYPE svg [ <svg>", "<!DOCTYPE svg \"><svg>"
     ]
   }

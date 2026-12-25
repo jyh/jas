@@ -2655,6 +2655,13 @@ private func everyFieldTspan() -> Tspan {
             #expect(clipboardTextIsSvg(text) == svg, "\(key): \(text.debugDescription)")
         }
     }
+    let marks = try #require(pasteNotice["after_byte_order_marks"] as? [[Any]])
+    #expect(marks.count >= 3)
+    for row in marks {
+        let count = try #require(row[0] as? Int), rest = try #require(row[1] as? String), svg = try #require(row[2] as? Bool)
+        let text = String(repeating: "\u{FEFF}", count: count) + rest
+        #expect(clipboardTextIsSvg(text) == svg, "\(count) marks before \(rest.debugDescription)")
+    }
     for silent in [nil, "", "hello", "<b>not svg</b>", "   "] as [String?] {
         #expect(pasteRefusedNoticeParams(silent) == nil, "silent payload \(String(describing: silent))")
     }
