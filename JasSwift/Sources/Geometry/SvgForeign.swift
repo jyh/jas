@@ -4090,8 +4090,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         for (p, v) in each { t.say(p, v) }
                         t.say("x", fmtFull(line.x))
                         t.say("y", fmtFull(line.y))
-                        let lineHere = segHere
-                        writeText(t, nil, lineHere, line.runs, false, dropAnchor: afterTp && li == 0 && !firstHadX)
+                        writeText(t, nil, segHere, line.runs, false, dropAnchor: afterTp && li == 0 && !firstHadX)
                         node.addChild(t)
                     }
                 case .textPath(let tpNode, let tpHere, var tpRuns, let endPt, let tpX, let tpShiftUp):

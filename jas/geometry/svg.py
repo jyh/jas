@@ -14972,9 +14972,8 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         t_el = ET.Element(text_tag, dict(each))
                         t_el.attrib["x"] = repr(line.x)
                         t_el.attrib["y"] = repr(line.y)
-                        line_here = seg_here.clone()
                         _settle_write_text(
-                            t_el, None, line_here, line.runs, False, [], tspan_tag,
+                            t_el, None, seg_here, line.runs, False, [], tspan_tag,
                             drop_anchor=(after_tp and li == 0 and not first_had_x),
                         )
                         node.append(t_el)

@@ -30,6 +30,10 @@ here.*
 
 **Now:** `direction` inherits and cascades like other CSS text properties (`ltr` initial, `rtl` valid; `initial`, `inherit`, `unset`, `revert` honoured; invalid spellings ignored). For each settled text chunk (each line of `<text>` and each `<textPath>`), the first non-empty run's `direction` and `text-anchor` determine its visual anchor, with `direction="rtl"` swapping `start` and `end` while keeping `middle` centered and unanchored trailing text after `</textPath>` left-anchored. Lines with differing visual anchors stay separate rather than merging into one multiline element.
 
+**Also:** a `text-anchor` said on a `<tspan>` or a link inside a text was dropped too, in a file that says no direction as well. It counts now when it stands on the first letters of a line.
+
+**Not read:** the order that a browser gives to letters of both directions in one line, and to a full stop or an exclamation mark beside them. The whole of such a line stands in the right place; its parts keep the order they had.
+
 **Pinned by** five shared twin pairs in `test_fixtures/svg_css/spellings.json` (`direction_rtl_plain_text_anchors`, `direction_rtl_css_style_sheet_group_use_and_keywords`, `direction_rtl_multiline_and_tspan_overrides`, `direction_rtl_textpath_and_trailing_text`, `direction_rtl_root_link_empty_and_ours_children`).
 
 ## 2026-12-24 — A drawing with a layer in a layer keeps its shapes (web, Mac and Windows)

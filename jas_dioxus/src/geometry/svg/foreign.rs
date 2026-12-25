@@ -4506,8 +4506,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             let mut t = XmlNode { tag: "text".into(), attrs: each.clone(), children: Vec::new(), text: String::new() };
                             t.attrs.insert("x".into(), line.x.to_string());
                             t.attrs.insert("y".into(), line.y.to_string());
-                            let line_here = seg_here.clone();
-                            write_text(&mut t, None, &line_here, line.runs, false, after_tp && li == 0 && !first_had_x);
+                            write_text(&mut t, None, &seg_here, line.runs, false, after_tp && li == 0 && !first_had_x);
                             node.children.push(t);
                         }
                     }
