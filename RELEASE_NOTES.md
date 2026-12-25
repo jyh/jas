@@ -32,6 +32,16 @@ here.*
 
 **Pinned by:** `r762_color_css_values4_math_functions` in `test_fixtures/svg_css/spellings.json`.
 
+## 2026-12-24 — A translucent colour on a part of a text is kept as that part's opacity (web, Mac and Windows)
+
+**Affects:** texts, and texts on a path, in which a part has a translucent fill or stroke of its own (for example `<tspan fill="rgba(9,9,9,.5)">`).
+
+**Before:** the text's own translucent colour was kept as a solid colour with an opacity, and a part's as a translucent colour, so the panels showed the same paint in two ways and a part that repeated the text's stroke was kept as a difference.
+
+**Now:** both are a solid colour with an opacity, and a part that repeats the text's paint is no difference. What is drawn does not change.
+
+**Pinned by** `r763_text_range_translucent_color_folds_alpha_into_opacity` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-24 — CSS Values 4 math functions, `clamp(none, ...)`, typed dimensional `calc()`, container/font-relative length units, comments/escapes, and depth 100 (every app)
 
 **Affects:** imported SVG drawings whose lengths, transforms, opacity, or stroke widths use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`), `clamp()` with `none` bounds, container-query or font-relative length units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`, `ic`, `ric`, `rch`, `rex`, `cap`, `rcap`, `lh`, `rlh`), intermediate dimensional products/quotients (`1px * 1px / 1px`, `1 / 1px * 1px`), CSS comments or backslash escapes inside math expressions, or nesting depths 33 through 100.
