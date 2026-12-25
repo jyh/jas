@@ -21,9 +21,10 @@ open_unread_notice:
     pattern:        { type: bool, default: false }
     marker:         { type: bool, default: false }
     foreign_object: { type: bool, default: false }
-    animation:      { type: bool, default: false }
-    deep_groups:    { type: bool, default: false }
-    can_overwrite:  { type: bool, default: false }
+    animation:           { type: bool, default: false }
+    deep_groups:         { type: bool, default: false }
+    external_stylesheet: { type: bool, default: false }
+    can_overwrite:       { type: bool, default: false }
   state:
     can_overwrite:  { type: bool, default: false }
     items:          { type: list, default: [] }
@@ -40,7 +41,8 @@ open_unread_notice:
         if param.marker == true then "markers" else "",
         if param.foreign_object == true then "embedded objects" else "",
         if param.animation == true then "animations" else "",
-        if param.deep_groups == true then "deeply nested groups" else ""
+        if param.deep_groups == true then "deeply nested groups" else "",
+        if param.external_stylesheet == true then "external stylesheets" else ""
       ], fun x -> x != "")
     parts: >
       (if dialog.items.length >= 1 then dialog.items[0] else "")
@@ -51,7 +53,8 @@ open_unread_notice:
       + (if dialog.items.length >= 6 then (if dialog.items.length == 6 then " and " else ", ") + dialog.items[5] else "")
       + (if dialog.items.length >= 7 then (if dialog.items.length == 7 then " and " else ", ") + dialog.items[6] else "")
       + (if dialog.items.length >= 8 then (if dialog.items.length == 8 then " and " else ", ") + dialog.items[7] else "")
-      + (if dialog.items.length >= 9 then " and " + dialog.items[8] else "")
+      + (if dialog.items.length >= 9 then (if dialog.items.length == 9 then " and " else ", ") + dialog.items[8] else "")
+      + (if dialog.items.length >= 10 then " and " + dialog.items[9] else "")
   content:
     type: container
     layout: column

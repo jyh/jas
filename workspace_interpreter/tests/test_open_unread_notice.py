@@ -61,7 +61,7 @@ def test_open_unread_notice_corpus():
     with open(FIXTURE_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) >= 17
+    assert len(cases) >= 30
 
     unread_fn = getattr(svg_mod, "svg_unread_parts", None)
     assert unread_fn is not None, "jas/geometry/svg.py missing svg_unread_parts"
@@ -86,6 +86,23 @@ def test_open_unread_notice_corpus():
         assert vis2 == case["expected_overwrite_visible"], f"{name}: overwrite visible={vis2}"
         line2 = evaluate_text(text_nodes[1]["content"], ctx)
         assert line2 == "If you save over it, they will be gone."
+
+    # Verify all 10 unread kinds join cleanly in open_unread_notice.yaml.
+    all_params = {
+        k: True
+        for k in (
+            "image", "clip_path", "mask", "filter", "pattern", "marker",
+            "foreign_object", "animation", "deep_groups", "external_stylesheet",
+        )
+    }
+    all_params["can_overwrite"] = True
+    dlg_all = _open_dialog_state(ws, "open_unread_notice", all_params)
+    ctx_all = {"state": {}, "dialog": dlg_all["state"], "param": dlg_all["params"]}
+    assert evaluate_text(text_nodes[0]["content"], ctx_all) == (
+        "This file has things that were left out: images, clipping paths, masks, "
+        "filters, patterns, markers, embedded objects, animations, deeply nested groups "
+        "and external stylesheets."
+    )
 
 
 def test_open_unread_notice_deep_use_chain_and_cycles():

@@ -192,6 +192,54 @@
       "expected_kinds": [],
       "expected_sentence": null,
       "expected_overwrite_visible": false
+    },
+    {
+      "name": "external_css_import_notice",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 60 40\"><style>@import url(x.css);</style><rect width=\"8\" height=\"8\" fill=\"red\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["external_stylesheet"],
+      "expected_sentence": "This file has things that were left out: external stylesheets.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "external_css_import_layer_and_image",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 60 40\"><style>@import url(\"theme.css\") layer(a);</style><image x=\"0\" y=\"0\" width=\"10\" height=\"10\" href=\"a.png\"/></svg>",
+      "can_overwrite": false,
+      "expected_kinds": ["image", "external_stylesheet"],
+      "expected_sentence": "This file has things that were left out: images and external stylesheets.",
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "data_css_import_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 60 40\"><style>@import url(\"data:text/css,rect{fill:red}\");</style><rect width=\"8\" height=\"8\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "data_css_import_filter_detected",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 60 40\"><defs><filter id=\"f\"><feGaussianBlur stdDeviation=\"2\"/></filter></defs><style>@import url(\"data:text/css,rect{filter:url(%23f)}\");</style><rect width=\"8\" height=\"8\" fill=\"red\"/></svg>",
+      "can_overwrite": false,
+      "expected_kinds": ["filter"],
+      "expected_sentence": "This file has things that were left out: filters.",
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "external_css_import_after_rule_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 60 40\"><style>rect{fill:red}@import url(x.css);</style><rect width=\"8\" height=\"8\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "external_css_import_print_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 60 40\"><style>@import url(print.css) print;</style><rect width=\"8\" height=\"8\" fill=\"red\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
     }
   ]
 }
