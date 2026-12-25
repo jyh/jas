@@ -1,0 +1,173 @@
+"""Row 879: click, Direct/Group Selection marquees, Magic Wand, and live-copy
+marquee resolution over TransformedElem wrappers (reference arm).
+
+Replays `test_fixtures/algorithms/selection_transformed_wrappers.json` on
+`test_fixtures/svg/transformed_hidden_locked.svg` and the inline hollow /
+live-copy SVGs. Mirrors Rust (`jas_dioxus/src/interpreter/effects.rs`) and
+Swift (`JasSwift/Tests/Tools/SelectionTransformedWrappersTests.swift`).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import sys
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_JAS_DIR = os.path.join(_ROOT, "jas")
+if _JAS_DIR not in sys.path:
+    sys.path.insert(0, _JAS_DIR)
+
+from algorithms.magic_wand import MagicWandConfig
+from document.controller import Controller
+from document.model import Model
+from geometry.element import Color, Fill, Rect
+from geometry.svg import svg_to_document
+from workspace_interpreter import doc_primitives
+
+_FIXTURE = os.path.join(
+    _ROOT, "test_fixtures", "algorithms", "selection_transformed_wrappers.json"
+)
+_SVG_DIR = os.path.join(_ROOT, "test_fixtures", "svg")
+
+
+def _load_fixture() -> dict:
+    with open(_FIXTURE, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _setup_doc(data: dict):
+    svg_path = os.path.join(_SVG_DIR, data["setup_svg"])
+    with open(svg_path, encoding="utf-8") as f:
+        return svg_to_document(f.read())
+
+
+def test_click_cases_over_transformed_hidden_locked():
+    data = _load_fixture()
+    doc = _setup_doc(data)
+    with doc_primitives.with_doc(doc):
+        for c in data["click_cases"]:
+            if c["root"] is not None:
+                got = doc_primitives.hit_test(c["x"], c["y"], c["root"])
+            elif c["deep"]:
+                got = doc_primitives.hit_test_deep(c["x"], c["y"])
+            else:
+                got = doc_primitives.hit_test(c["x"], c["y"])
+            assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_partial_marquee_cases_over_transformed_hidden_locked():
+    data = _load_fixture()
+    doc = _setup_doc(data)
+    for c in data["partial_marquee_cases"]:
+        model = Model(doc)
+        Controller(model).partial_select_rect(c["x"], c["y"], c["width"], c["height"])
+        got = sorted(
+            [
+                {
+                    "path": list(es.path),
+                    "cps": sorted(es.kind.cps) if hasattr(es.kind, "cps") else None,
+                }
+                for es in model.document.selection
+            ],
+            key=lambda item: item["path"],
+        )
+        assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_group_marquee_cases_over_transformed_hidden_locked():
+    data = _load_fixture()
+    doc = _setup_doc(data)
+    for c in data["group_marquee_cases"]:
+        model = Model(doc)
+        Controller(model).interior_select_rect(c["x"], c["y"], c["width"], c["height"])
+        got = sorted(list(es.path) for es in model.document.selection)
+        assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_magic_wand_cases_over_transformed_hidden_locked():
+    from algorithms.magic_wand import magic_wand_select
+    data = _load_fixture()
+    base_doc = _setup_doc(data)
+    cfg = MagicWandConfig()
+    for c in data["magic_wand_cases"]:
+        rgb = c["seed_fill"]
+        fill = None if rgb is None else Fill(color=Color.rgb(rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0))
+        seed_rect = Rect(x=200.0, y=10.0, width=16.0, height=16.0, fill=fill, stroke=None)
+        layer0 = base_doc.layers[0]
+        new_layer0 = dataclasses.replace(layer0, children=layer0.children + (seed_rect,))
+        doc = dataclasses.replace(base_doc, layers=(new_layer0,) + base_doc.layers[1:])
+        got = [list(p) for p in magic_wand_select(doc, tuple(c["seed_path"]), cfg)]
+        assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_hollow_transformed_click_cases():
+    data = _load_fixture()
+    doc = svg_to_document(data["hollow_transformed_svg"])
+    with doc_primitives.with_doc(doc):
+        for c in data["hollow_click_cases"]:
+            got = (
+                doc_primitives.hit_test_deep(c["x"], c["y"])
+                if c["deep"]
+                else doc_primitives.hit_test(c["x"], c["y"])
+            )
+            assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_live_copy_in_group_and_wrapper_cases():
+    data = _load_fixture()
+    doc = svg_to_document(data["live_copy_svg"])
+    for c in data["live_copy_cases"]:
+        kind = c["kind"]
+        if kind == "select_rect":
+            model = Model(doc)
+            Controller(model).select_rect(c["x"], c["y"], c["width"], c["height"])
+            got = sorted(list(es.path) for es in model.document.selection)
+        elif kind == "select_polygon":
+            model = Model(doc)
+            Controller(model).select_polygon([(p[0], p[1]) for p in c["polygon"]])
+            got = sorted(list(es.path) for es in model.document.selection)
+        elif kind == "hit_test":
+            with doc_primitives.with_doc(doc):
+                got = (
+                    doc_primitives.hit_test_deep(c["x"], c["y"])
+                    if c["deep"]
+                    else doc_primitives.hit_test(c["x"], c["y"])
+                )
+        else:
+            raise AssertionError(f"unknown kind {kind}")
+        assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_scale_strokes_off_click_and_wand_wrapper_attrs():
+    from algorithms.magic_wand import magic_wand_select
+    from geometry.element import Stroke, Transform, TransformedElem
+    from geometry.transformed import map_element_geometry
+
+    data = _load_fixture()
+    click_doc = svg_to_document(data["scale_strokes_off_click_svg"])
+    with doc_primitives.with_doc(click_doc):
+        for c in data["scale_strokes_off_click_cases"]:
+            got = (
+                doc_primitives.hit_test_deep(c["x"], c["y"])
+                if c["deep"]
+                else doc_primitives.hit_test(c["x"], c["y"])
+            )
+            assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+    wand_doc = svg_to_document(data["wand_wrapper_attrs_svg"])
+    for c in data["wand_wrapper_attrs_cases"]:
+        cfg = MagicWandConfig(blending_mode=bool(c["blending_mode"]))
+        got = [list(p) for p in magic_wand_select(wand_doc, tuple(c["seed_path"]), cfg)]
+        assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+    inner = TransformedElem(
+        child=Rect(x=10.0, y=10.0, width=10.0, height=10.0,
+                   fill=Fill(color=Color.rgb(1.0, 0.0, 0.0)),
+                   stroke=Stroke(color=Color.rgb(0.0, 0.0, 0.0), width=2.0)),
+        matrix=Transform(a=2.0, d=2.0),
+        scale_strokes=True,
+        locked=True,
+    )
+    assert map_element_geometry(inner, Transform(a=2.0, d=2.0)).locked is True

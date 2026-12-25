@@ -338,7 +338,9 @@ private func mapShape(_ elem: Element, _ mIn: Transform, _ kIn: Double) -> Eleme
         // An OFF wrapper inside composes into one OFF wrapper (exact); an ON
         // one scales what it holds by its √|det|, the renderer's rule.
         if t.scaleStrokes {
-            return wearing(t, mapGeometry(t.child, m.multiply(t.matrix), k * uniformScale(t.matrix)), transform: nil)
+            var out = wearing(t, mapGeometry(t.child, m.multiply(t.matrix), k * uniformScale(t.matrix)), transform: nil)
+            if t.locked { out = out.withLocked(true) }
+            return out
         }
         let inner = kept(t.child, m.multiply(t.matrix), k)
         (t.child, t.matrix, t.transform) = (inner.child, inner.matrix, nil)
