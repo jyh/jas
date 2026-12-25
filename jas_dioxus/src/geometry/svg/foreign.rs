@@ -52,7 +52,7 @@ pub(super) const TEXTPATH_EXTRA_OFFSET_ATTR: &str = "_jas_tp_offset_px";
 /// The paint SVG hands down: what a shape does not name is its parent's.
 const PAINT: &[&str] = &[
     "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
-    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+    "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "paint-order",
 ];
 /// The font and layout a text takes from above it. (A decoration is not
 /// inherited, it is drawn across everything inside: the same thing here.)
@@ -778,6 +778,7 @@ fn open_uses(root: &mut XmlNode) {
         unit: 0.75,
         parent_tf: None,
         ls: LetterSpacing::Normal,
+        in_clip: false,
     };
     open_uses_in(root, &default_above);
 }
@@ -885,24 +886,25 @@ const FOUR: [&str; 4] = ["fill", "stroke", "font-family", "font-size"];
 /// What a drawing takes from where it stands when it does not say it itself (row
 /// 796), each a bit above the four, with what it is where nobody says it: the paint
 /// of a fill, of a stroke, and the letters of a text.
-const FROM_ABOVE: [(&str, &str); 19] = [
+const FROM_ABOVE: [(&str, &str); 20] = [
     ("fill-opacity", "1"), ("fill-rule", "nonzero"),
     ("stroke-width", "1"), ("stroke-opacity", "1"), ("stroke-linecap", "butt"), ("stroke-linejoin", "miter"),
     ("stroke-miterlimit", "4"), ("stroke-dasharray", "none"), ("stroke-dashoffset", "0"),
     ("font-weight", "normal"), ("font-style", "normal"), ("font-variant", "normal"), ("text-transform", "none"),
     ("text-anchor", "start"), ("text-decoration", "none"), ("letter-spacing", "normal"), ("line-height", "normal"),
-    ("dominant-baseline", "auto"), ("direction", "ltr"),
+    ("dominant-baseline", "auto"), ("direction", "ltr"), ("paint-order", "normal"),
 ];
 const TAKES_FILL: u32 = 1 << 4;
 const TAKES_RULE: u32 = 1 << 5;
 const TAKES_STROKE: u32 = 0x7f << 6;
 const TAKES_LETTERS: u32 = 0x3ff << 13;
-const SAYS_NO_FILL: u32 = 1 << 23;
-const SAYS_NO_STROKE: u32 = 1 << 24;
+const TAKES_PAINT_ORDER: u32 = 1 << 23;
+const SAYS_NO_FILL: u32 = 1 << 24;
+const SAYS_NO_STROKE: u32 = 1 << 25;
 /// Its spaces, the size of the letters round it, and the drawing it is in.
-const TAKES_SPACES: u32 = 1 << 25;
-const TAKES_SIZE: u32 = 1 << 26;
-const TAKES_BOX: u32 = 1 << 27;
+const TAKES_SPACES: u32 = 1 << 26;
+const TAKES_SIZE: u32 = 1 << 27;
+const TAKES_BOX: u32 = 1 << 28;
 /// The attributes that hold a length.
 const LENGTHS: [&str; 16] = [
     "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width",
@@ -926,6 +928,7 @@ fn leaf_takes(tag: &str, said: u32) -> u32 {
         if matches!(tag, "path" | "polyline" | "polygon") { takes |= TAKES_RULE; }
     }
     if said & SAYS_NO_STROKE == 0 { takes |= TAKES_STROKE; }
+    if tag != "line" && said & SAYS_NO_FILL == 0 && said & SAYS_NO_STROKE == 0 { takes |= TAKES_PAINT_ORDER; }
     if tag == "text" { takes |= TAKES_LETTERS | TAKES_SPACES; }
     takes & !said
 }
@@ -1590,6 +1593,8 @@ struct Above {
     parent_tf: Option<InheritedTransform>,
     /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
     ls: LetterSpacing,
+    /// Inside a `<clipPath>` subtree (geometry only; never split paint-order).
+    in_clip: bool,
 }
 
 /// Settle a whole file, its style sheet already applied.
@@ -1623,6 +1628,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         unit,
         parent_tf: None,
         ls: LetterSpacing::Normal,
+        in_clip: false,
     };
     open_uses_in(root, &root_above);
     if let Some(ctx) = use_css_ctx {
@@ -3013,9 +3019,10 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     settle_place(node, &tag, &here);
                 }
                 "text" => {
-                    let (rw, rh, rf, rrf, ru, rpt, rvw, rvh) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh);
+                    let (rw, rh, rf, rrf, ru, rpt, rvw, rvh, in_clip) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh, here.in_clip);
                     settle_text(node, here);
                     settle_transform(node, rw, rh, rf, rrf, ru, rpt.as_ref(), rvw, rvh);
+                    apply_paint_order_text(node, in_clip);
                     return None;
                 }
                 "image" => {
@@ -3032,10 +3039,12 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     write_named(node, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
                     settle_path_length(node, t, here.unit);
                     settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
+                    apply_paint_order_shape(node, t, here.in_clip);
                     return None;
                 }
                 _ => {}
             }
+            if tag == "clipPath" { here.in_clip = true; }
             // A live shape's paint is its wrapper's and goes no further.
             if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
             here.parent_tf = next_parent_tf;
@@ -3855,7 +3864,8 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
         && !node.attrs.contains_key("class")
         && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s))
         && !here.named.contains_key("dominant-baseline")
-        && !here.named.contains_key("direction"))
+        && !here.named.contains_key("direction")
+        && here.named.get("paint-order").map(String::as_str) != Some("stroke"))
     {
         return false;
     }
@@ -4597,6 +4607,105 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
 
 /// What a text says as an element, and not of its letters.
 const GROUPS_OWN: &[&str] = &["id", "transform", "opacity", "mix-blend-mode", "display", "inkscape:label", "jas:locked"];
+/// Wrapper attributes carried onto the `<g>` when splitting stroke-before-fill (row 812).
+const SPLIT_GROUPS_OWN: &[&str] = &["id", "transform", "opacity", "mix-blend-mode", "display", "clip-path", "mask", "inkscape:label", "jas:locked"];
+
+fn has_active_stroke_attrs(attrs: &HashMap<String, String>) -> bool {
+    let Some(st) = attrs.get("stroke") else { return false };
+    let low = trim_svg_ws(st).to_ascii_lowercase();
+    if low.is_empty() || low == "none" { return false; }
+    if let Some(sw) = attrs.get("stroke-width")
+        && let Some(v) = super::parse_svg_number_strict(trim_svg_ws(sw))
+        && v <= 0.0
+    {
+        return false;
+    }
+    true
+}
+
+fn has_active_fill_attrs(attrs: &HashMap<String, String>) -> bool {
+    let Some(f) = attrs.get("fill") else { return false };
+    let low = trim_svg_ws(f).to_ascii_lowercase();
+    !low.is_empty() && low != "none"
+}
+
+fn apply_paint_order_shape(node: &mut XmlNode, local: &str, in_clip: bool) {
+    let po = node.attrs.remove("paint-order");
+    if in_clip || po.as_deref() != Some("stroke") || local == "line" { return; }
+    if !has_active_fill_attrs(&node.attrs) || !has_active_stroke_attrs(&node.attrs) { return; }
+    let orig_tag = node.tag.clone();
+    let mut each = node.attrs.clone();
+    for p in SPLIT_GROUPS_OWN { each.remove(*p); }
+    let mut stroke_attrs = each.clone();
+    stroke_attrs.remove("fill-opacity");
+    stroke_attrs.remove("fill-rule");
+    stroke_attrs.insert("fill".into(), "none".into());
+    let mut fill_attrs = each;
+    for p in STROKE_PROPS { fill_attrs.remove(*p); }
+    fill_attrs.insert("stroke".into(), "none".into());
+    node.tag = "g".into();
+    node.attrs.retain(|p, _| SPLIT_GROUPS_OWN.contains(&p.as_str()));
+    node.children = vec![
+        XmlNode { tag: orig_tag.clone(), attrs: stroke_attrs, children: Vec::new(), text: String::new() },
+        XmlNode { tag: orig_tag, attrs: fill_attrs, children: Vec::new(), text: String::new() },
+    ];
+}
+
+fn split_one_paint_order_text(t_node: &mut XmlNode, in_clip: bool) {
+    let po = t_node.attrs.remove("paint-order");
+    let mut has_fill = has_active_fill_attrs(&t_node.attrs);
+    let mut has_stroke = has_active_stroke_attrs(&t_node.attrs);
+    let mut stack: Vec<&mut XmlNode> = t_node.children.iter_mut().collect();
+    while let Some(d) = stack.pop() {
+        d.attrs.remove("paint-order");
+        if has_active_fill_attrs(&d.attrs) { has_fill = true; }
+        if has_active_stroke_attrs(&d.attrs) { has_stroke = true; }
+        stack.extend(d.children.iter_mut());
+    }
+    if in_clip || po.as_deref() != Some("stroke") || !has_fill || !has_stroke { return; }
+    let mut stroke_t = t_node.clone();
+    let mut fill_t = t_node.clone();
+    for p in SPLIT_GROUPS_OWN {
+        stroke_t.attrs.remove(*p);
+        fill_t.attrs.remove(*p);
+    }
+    stroke_t.attrs.insert("fill".into(), "none".into());
+    stroke_t.attrs.remove("fill-opacity");
+    stroke_t.attrs.remove("fill-rule");
+    stroke_t.attrs.remove("text-decoration");
+    let mut s_stack: Vec<&mut XmlNode> = stroke_t.children.iter_mut().collect();
+    while let Some(d) = s_stack.pop() {
+        d.attrs.remove("fill");
+        d.attrs.remove("fill-opacity");
+        d.attrs.remove("fill-rule");
+        d.attrs.remove("text-decoration");
+        s_stack.extend(d.children.iter_mut());
+    }
+    for p in STROKE_PROPS { fill_t.attrs.remove(*p); }
+    fill_t.attrs.insert("stroke".into(), "none".into());
+    let mut f_stack: Vec<&mut XmlNode> = fill_t.children.iter_mut().collect();
+    while let Some(d) = f_stack.pop() {
+        for p in STROKE_PROPS { d.attrs.remove(*p); }
+        f_stack.extend(d.children.iter_mut());
+    }
+    t_node.tag = "g".into();
+    t_node.attrs.retain(|p, _| SPLIT_GROUPS_OWN.contains(&p.as_str()));
+    t_node.text.clear();
+    t_node.children = vec![stroke_t, fill_t];
+}
+
+fn apply_paint_order_text(node: &mut XmlNode, in_clip: bool) {
+    if strip_ns(&node.tag) == "text" {
+        split_one_paint_order_text(node, in_clip);
+    } else {
+        node.attrs.remove("paint-order");
+        for ch in &mut node.children {
+            if strip_ns(&ch.tag) == "text" {
+                split_one_paint_order_text(ch, in_clip);
+            }
+        }
+    }
+}
 
 /// A length as this app writes a line height.
 fn points(v: f64, here: &Above) -> String { format!("{}pt", fmt(v * here.unit)) }

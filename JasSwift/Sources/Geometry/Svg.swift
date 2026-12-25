@@ -5499,7 +5499,7 @@ private let presentationProperties: Set<String> = [
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
     "image-rendering", "kerning", "letter-spacing", "lighting-color",
     "marker", "marker-end", "marker-mid", "marker-start", "mask", "opacity",
-    "overflow", "pointer-events", "shape-rendering", "stop-color",
+    "overflow", "paint-order", "pointer-events", "shape-rendering", "stop-color",
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
@@ -8291,7 +8291,7 @@ private let cssSupportsExtraProperties: Set<String> = [
     "overflow", "overflow-x", "overflow-y", "box-sizing", "box-shadow", "outline",
     "animation", "animation-name", "animation-duration", "transition",
     "font", "line-height", "text-align", "white-space", "cursor", "pointer-events", "user-select",
-    "paint-order", "vector-effect", "shape-rendering", "text-rendering", "image-rendering",
+    "vector-effect", "shape-rendering", "text-rendering", "image-rendering",
     "color-interpolation", "color-interpolation-filters",
     "mask", "clip-path", "filter", "backdrop-filter", "isolation", "will-change", "contain",
     "aspect-ratio", "container", "container-type", "container-name", "content",
@@ -9966,8 +9966,42 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         case "horizontal-tb", "vertical-rl", "vertical-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl": return low
         default: return nil
         }
+    case "paint-order":
+        return normalizeCssPaintOrder(s)
     default: return s
     }
+}
+
+/// Validate SVG 2 `paint-order` (`normal | [ fill || stroke || markers ]`),
+/// normalizing to `"stroke"` when stroke precedes fill and `"normal"` otherwise.
+private func normalizeCssPaintOrder(_ raw: String) -> String? {
+    let low = cssAsciiLower(raw)
+    if cssSame(low, "normal") { return "normal" }
+    var seen: [String] = []
+    var cur = String.UnicodeScalarView()
+    func flush() -> Bool {
+        if cur.isEmpty { return true }
+        let tok = String(cur)
+        cur.removeAll(keepingCapacity: true)
+        if !(cssSame(tok, "fill") || cssSame(tok, "stroke") || cssSame(tok, "markers")) { return false }
+        if seen.contains(where: { cssSame($0, tok) }) { return false }
+        seen.append(tok)
+        return true
+    }
+    for u in low.unicodeScalars {
+        if isSvgWsScalar(u) {
+            if !flush() { return nil }
+        } else {
+            cur.append(u)
+        }
+    }
+    if !flush() || seen.isEmpty { return nil }
+    for k in ["fill", "stroke", "markers"] {
+        if !seen.contains(where: { cssSame($0, k) }) { seen.append(k) }
+    }
+    guard let sPos = seen.firstIndex(where: { cssSame($0, "stroke") }),
+          let fPos = seen.firstIndex(where: { cssSame($0, "fill") }) else { return nil }
+    return sPos < fPos ? "stroke" : "normal"
 }
 
 private let svgNs = "http://www.w3.org/2000/svg"

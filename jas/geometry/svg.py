@@ -5739,7 +5739,7 @@ _CSS_PRESENTATION_PROPERTIES: frozenset[str] = frozenset({
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
     "image-rendering", "kerning", "letter-spacing", "lighting-color",
     "marker", "marker-end", "marker-mid", "marker-start", "mask", "opacity",
-    "overflow", "pointer-events", "shape-rendering", "stop-color",
+    "overflow", "paint-order", "pointer-events", "shape-rendering", "stop-color",
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
@@ -9963,7 +9963,7 @@ _CSS_SUPPORTS_EXTRA_PROPERTIES: frozenset[str] = frozenset({
     "overflow", "overflow-x", "overflow-y", "box-sizing", "box-shadow", "outline",
     "animation", "animation-name", "animation-duration", "transition",
     "font", "line-height", "text-align", "white-space", "cursor", "pointer-events", "user-select",
-    "paint-order", "vector-effect", "shape-rendering", "text-rendering", "image-rendering",
+    "vector-effect", "shape-rendering", "text-rendering", "image-rendering",
     "color-interpolation", "color-interpolation-filters",
     "mask", "clip-path", "filter", "backdrop-filter", "isolation", "will-change", "contain",
     "aspect-ratio", "container", "container-type", "container-name", "content",
@@ -11311,7 +11311,44 @@ def _normalize_css_presentation_value(
         return low if low in _CSS_BLEND_WORDS else None
     if prop == "writing-mode":
         return low if low in _CSS_WRITING_MODE_WORDS else None
+    if prop == "paint-order":
+        return _normalize_css_paint_order(s)
     return s
+
+
+def _normalize_css_paint_order(raw: str) -> str | None:
+    """Validate SVG 2 `paint-order` (`normal | [ fill || stroke || markers ]`),
+    normalizing to `"stroke"` when stroke precedes fill and `"normal"` otherwise."""
+    low = _ascii_lower(raw)
+    if low == "normal":
+        return "normal"
+    toks = [t for t in _split_svg_ws(low) if t]
+    if not toks or len(toks) > 3:
+        return None
+    seen: list[str] = []
+    for t in toks:
+        if t not in ("fill", "stroke", "markers") or t in seen:
+            return None
+        seen.append(t)
+    for k in ("fill", "stroke", "markers"):
+        if k not in seen:
+            seen.append(k)
+    return "stroke" if seen.index("stroke") < seen.index("fill") else "normal"
+
+
+def _split_svg_ws(s: str) -> list[str]:
+    out: list[str] = []
+    cur: list[str] = []
+    for ch in s:
+        if ch in _SVG_WS:
+            if cur:
+                out.append("".join(cur))
+                cur = []
+        else:
+            cur.append(ch)
+    if cur:
+        out.append("".join(cur))
+    return out
 
 
 def _collect_css_style_sheets(
@@ -12564,6 +12601,7 @@ _SETTLE_PAINT_PROPS = (
     "fill", "fill-opacity", "fill-rule",
     "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+    "paint-order",
 )
 _SETTLE_FONT_PROPS = (
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
@@ -12586,13 +12624,15 @@ def _settle_says(*props: str) -> int:
 _TAKES_FILL = _settle_says("fill-opacity")
 _TAKES_RULE = _settle_says("fill-rule")
 _TAKES_STROKE = _settle_says(*(p for p in _SETTLE_FROM_ABOVE if p.startswith("stroke-")))
+_TAKES_PAINT_ORDER = _settle_says("paint-order")
 _TAKES_LETTERS = _settle_says(*(p for p in _SETTLE_FROM_ABOVE if p in _SETTLE_FONT_PROPS))
 _SAYS_NO_FILL, _SAYS_NO_STROKE, _TAKES_SPACES, _TAKES_SIZE, _TAKES_BOX = (1 << (len(_SETTLE_SAYS) + i) for i in range(5))
 # What each is where nobody says it.
 _SETTLE_UNSAID = {
     "fill-opacity": "1", "fill-rule": "nonzero", "stroke-width": "1", "stroke-opacity": "1",
     "stroke-linecap": "butt", "stroke-linejoin": "miter", "stroke-miterlimit": "4",
-    "stroke-dasharray": "none", "stroke-dashoffset": "0", "font-weight": "normal",
+    "stroke-dasharray": "none", "stroke-dashoffset": "0", "paint-order": "normal",
+    "font-weight": "normal",
     "font-style": "normal", "font-variant": "normal", "text-transform": "none",
     "text-anchor": "start", "text-decoration": "none", "line-height": "normal", "dominant-baseline": "auto",
     "direction": "ltr",
@@ -12700,6 +12740,8 @@ def _settle_leaf_takes(node: ET.Element, tag: str, said: int) -> int:
         takes |= _TAKES_FILL | (_TAKES_RULE if tag in ("path", "polyline", "polygon") else 0)
     if not said & _SAYS_NO_STROKE:
         takes |= _TAKES_STROKE
+    if tag != "line" and not (said & _SAYS_NO_FILL) and not (said & _SAYS_NO_STROKE):
+        takes |= _TAKES_PAINT_ORDER
     if tag == "text":
         takes |= _TAKES_LETTERS | _TAKES_SPACES
     return takes & ~said
@@ -13708,7 +13750,7 @@ def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidd
     style = node.attrib.get("style")
     if style is not None and not _is_our_text_style(style):
         return False
-    if "dominant-baseline" in here_named or "direction" in here_named:
+    if "dominant-baseline" in here_named or "direction" in here_named or here_named.get("paint-order") == "stroke":
         return False
     has_tp = False
     stack = list(node)
@@ -13749,6 +13791,7 @@ _SETTLE_GROUPS_OWN = frozenset({
     "inkscape:label", f"{{{_INKSCAPE_NS}}}label",
     "jas:locked", f"{{{_JAS_NS}}}locked",
 })
+_SPLIT_GROUPS_OWN = _SETTLE_GROUPS_OWN | frozenset({"clip-path", "mask"})
 _SETTLE_CLOSEST = 0.25
 _SETTLE_FARTHEST = 10.0
 
@@ -13767,7 +13810,7 @@ def _ls_to_em(ls: tuple[str, float] | None, font: float) -> str:
 
 
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls")
+    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls", "in_clip")
 
     def __init__(
         self,
@@ -13783,6 +13826,7 @@ class _SettleAbove:
         root_vw: float = 300.0,
         root_vh: float = 150.0,
         ls: tuple[str, float] | None = None,
+        in_clip: bool = False,
     ) -> None:
         self.named = named
         self.wide = wide
@@ -13796,12 +13840,13 @@ class _SettleAbove:
         self.unit = unit
         self.parent_tf = parent_tf
         self.ls = ls
+        self.in_clip = in_clip
 
     def clone(self) -> "_SettleAbove":
         return _SettleAbove(
             dict(self.named), self.wide, self.tall, self.font,
             self.keep_spaces, self.hidden, self.unit, self.root_font, self.parent_tf,
-            self.root_vw, self.root_vh, self.ls,
+            self.root_vw, self.root_vh, self.ls, self.in_clip,
         )
 
 
@@ -15198,6 +15243,7 @@ def _settle_node(
             elif local == "text":
                 _settle_text(node, here, g_tag, text_tag, tspan_tag)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
+                _settle_apply_paint_order_text(node, g_tag, here.in_clip)
                 continue
             elif local in _SETTLE_SHAPES:
                 diagonal = math.sqrt((here.wide * here.wide + here.tall * here.tall) / 2.0)
@@ -15230,7 +15276,11 @@ def _settle_node(
                 _settle_write_named(node, here.named, _SETTLE_PAINT_PROPS, diagonal, here.font, here.root_font, here.root_vw, here.root_vh)
                 _settle_path_length(node, local, here.unit)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
+                _settle_apply_paint_order_shape(node, local, g_tag, here.in_clip)
                 continue
+
+        if local == "clipPath":
+            here.in_clip = True
 
         if "data-jas-live" in node.attrib:
             here.named.clear()
@@ -15243,6 +15293,84 @@ def _settle_node(
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):
             stack.append((False, child, False, child_in_text, here))
+
+
+def _has_active_stroke_attrs(attrs: dict[str, str]) -> bool:
+    st = _ascii_lower(_trim_svg_ws(attrs.get("stroke", "none")))
+    if st in ("", "none"):
+        return False
+    sw = attrs.get("stroke-width")
+    if sw is not None:
+        v = _parse_svg_number_strict(_trim_svg_ws(sw))
+        if v is not None and v <= 0.0:
+            return False
+    return True
+
+
+def _settle_apply_paint_order_shape(node: ET.Element, local: str, g_tag: str, in_clip: bool) -> None:
+    """Lower a stroke-before-fill shape into `<g><shape stroke/><shape fill/></g>` (row 812)."""
+    po = node.attrib.pop("paint-order", None)
+    if in_clip or po != "stroke" or local == "line":
+        return
+    fill_v = _ascii_lower(_trim_svg_ws(node.attrib.get("fill", "none")))
+    if fill_v in ("", "none") or not _has_active_stroke_attrs(node.attrib):
+        return
+    orig_tag = node.tag
+    each = {k: v for k, v in node.attrib.items() if k not in _SPLIT_GROUPS_OWN}
+    stroke_attrs = {k: v for k, v in each.items() if k not in ("fill", "fill-opacity", "fill-rule")}
+    stroke_attrs["fill"] = "none"
+    fill_attrs = {k: v for k, v in each.items() if k not in _SETTLE_STROKE_PROPS}
+    fill_attrs["stroke"] = "none"
+    node.tag = g_tag
+    node.attrib = {k: v for k, v in node.attrib.items() if k in _SPLIT_GROUPS_OWN}
+    node[:] = [ET.Element(orig_tag, stroke_attrs), ET.Element(orig_tag, fill_attrs)]
+
+
+def _settle_apply_paint_order_text(node: ET.Element, g_tag: str, in_clip: bool) -> None:
+    """Lower stroke-before-fill `<text>` (single or multi-line group) into stroke-then-fill (row 812)."""
+    is_text = _strip_ns(node.tag) == "text"
+    targets = [node] if is_text else [c for c in node if _strip_ns(c.tag) == "text"]
+    if not is_text:
+        node.attrib.pop("paint-order", None)
+    for t_node in targets:
+        po = t_node.attrib.pop("paint-order", None)
+        desc = list(t_node.iter())[1:]
+        for d in desc:
+            d.attrib.pop("paint-order", None)
+        if in_clip or po != "stroke":
+            continue
+        has_fill = _ascii_lower(_trim_svg_ws(t_node.attrib.get("fill", "none"))) not in ("", "none") or any(
+            _ascii_lower(_trim_svg_ws(d.attrib.get("fill", "none"))) not in ("", "none") for d in desc
+        )
+        has_stroke = _has_active_stroke_attrs(t_node.attrib) or any(
+            _has_active_stroke_attrs(d.attrib) for d in desc
+        )
+        if not (has_fill and has_stroke):
+            continue
+        stroke_t = _clone_et_tree(t_node)
+        fill_t = _clone_et_tree(t_node)
+        for k in list(stroke_t.attrib):
+            if k in _SPLIT_GROUPS_OWN:
+                del stroke_t.attrib[k]
+        for k in list(fill_t.attrib):
+            if k in _SPLIT_GROUPS_OWN:
+                del fill_t.attrib[k]
+        stroke_t.attrib["fill"] = "none"
+        for k in ("fill-opacity", "fill-rule", "text-decoration"):
+            stroke_t.attrib.pop(k, None)
+        for d in list(stroke_t.iter())[1:]:
+            for k in ("fill", "fill-opacity", "fill-rule", "text-decoration"):
+                d.attrib.pop(k, None)
+        for k in _SETTLE_STROKE_PROPS:
+            fill_t.attrib.pop(k, None)
+        fill_t.attrib["stroke"] = "none"
+        for d in list(fill_t.iter())[1:]:
+            for k in _SETTLE_STROKE_PROPS:
+                d.attrib.pop(k, None)
+        t_node.tag = g_tag
+        t_node.attrib = {k: v for k, v in t_node.attrib.items() if k in _SPLIT_GROUPS_OWN}
+        t_node.text = ""
+        t_node[:] = [stroke_t, fill_t]
 
 
 def _ellipse_perimeter(rx: float, ry: float) -> float:

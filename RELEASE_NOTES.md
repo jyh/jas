@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — `paint-order` renders strokes under fills on import (web, Mac and Windows)
+
+**Affects:** imported SVG drawings using the `paint-order` presentation attribute or CSS property (including inheritance from `<g>`/`<svg>`, `<use href="#..." paint-order="stroke"/>`, CSS custom properties `var()`, and `<text>`) where `stroke` precedes `fill` on an element that has both fill and stroke.
+
+**Before:** `paint-order` was ignored on import, so strokes always painted on top of fills and a `<use>` setting `paint-order="stroke"` stayed a live reference with fill-first painting.
+
+**Now:** `paint-order` is validated per SVG 2, inherited through containers and `<use>` (opening a live `<use>` only when the effective stroke-before-fill order changes on a filled-and-stroked target), and any element whose stroke precedes its fill is lowered on import into a stroke-only element beneath a fill-only element inside a group carrying its opacity, blend mode, transform, clip-path, and mask, matching Chrome 159.
+
+**Pinned by** `paint_order_on_use_opens`, `paint_order_fill_stays_live`, `paint_order_stroke_only_stays_live`, `paint_order_on_source_stays_live` in `test_fixtures/svg_symbols/live_uses.json`, and the `r812_paint_order_*` cases in `test_fixtures/svg_css/css_cascade.json`.
+
 ## 2026-12-24 — `currentColor` works inside CSS color functions (web, Mac and Windows)
 
 **Affects:** imported SVG drawings where `currentColor` appears inside `color-mix()`, relative colors (`rgb(from currentColor ...)`, `hsl(from ...)`, `color(from ...)`), or `light-dark()`, on fills, strokes, gradient stops, `url(...)` fallbacks, `<use>` targets, or `color` itself.
