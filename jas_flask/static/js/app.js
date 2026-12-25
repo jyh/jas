@@ -288,6 +288,18 @@
     cmyk_y: function (c) { var rgb = parseColor(c); return rgbToCmyk(rgb.r, rgb.g, rgb.b).y; },
     cmyk_k: function (c) { var rgb = parseColor(c); return rgbToCmyk(rgb.r, rgb.g, rgb.b).k; },
     hex: function (c) { var rgb = parseColor(c); return ((1<<24)+(rgb.r<<16)+(rgb.g<<8)+rgb.b).toString(16).slice(1); },
+    invert: function (c) {
+      var rgb = parseColor(c);
+      return "#" + rgbToHexStr(255 - rgb.r, 255 - rgb.g, 255 - rgb.b);
+    },
+    complement: function (c) {
+      var rgb = parseColor(c);
+      // Exact form (row 401): each channel becomes max + min - c, keeping S and B
+      // and rotating hue by 180° without rounding H/S/B to integers; a gray
+      // (max == min) comes back unchanged.
+      var s = Math.max(rgb.r, rgb.g, rgb.b) + Math.min(rgb.r, rgb.g, rgb.b);
+      return "#" + rgbToHexStr(s - rgb.r, s - rgb.g, s - rgb.b);
+    },
   };
 
   // ── Length-unit conversion ────────────────────────────────────
