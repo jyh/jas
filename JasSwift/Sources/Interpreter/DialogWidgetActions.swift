@@ -75,13 +75,12 @@ enum DialogWidgetActions {
         // dialogs like the toolbar's Color Picker seed from the live selection
         // or document/app default while preserving all other store keys.
         PanelWidgetEvents.publishLivePaint(model: m, store: m.stateStore, defaults: ws.stateDefaults())
-        var openSpec: [String: Any] = ["id": dialogId]
-        if !params.isEmpty {
-            openSpec["literal_params"] = params
-        }
+        // The effect reads its params as expressions, and these are values (a
+        // file's name): each is named in the scope, `host.<name>`.
+        let named = Dictionary(uniqueKeysWithValues: params.keys.map { ($0, "host.\($0)") })
         runEffects(
-            [["open_dialog": openSpec]],
-            ctx: ["active_document": buildActiveDocumentView(model: m)],
+            [["open_dialog": ["id": dialogId, "params": named] as [String: Any]]],
+            ctx: ["active_document": buildActiveDocumentView(model: m), "host": params],
             store: m.stateStore,
             actions: ws.actions(),
             dialogs: ws.dialogs(),
