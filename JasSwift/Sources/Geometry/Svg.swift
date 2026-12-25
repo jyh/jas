@@ -4003,7 +4003,7 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
     func parseClipChildren() -> [Element] {
         var out: [Element] = []
         for case let child as XMLElement in cpNode.children ?? [] {
-            if isClipChildHidden(child) { continue }
+            if child.said(clipSkipAttr) != nil || isClipChildHidden(child) { continue }
             let childElems = (child.children ?? []).compactMap { $0 as? XMLElement }
             let ruleNode = (cssSame(child.localName ?? child.name ?? "", "g") && childElems.count == 1)
                 ? childElems[0] : child
