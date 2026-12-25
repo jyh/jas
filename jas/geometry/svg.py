@@ -252,7 +252,10 @@ def _link_to(target: str) -> str:
 
 
 def _svg_text_folds(s: str) -> bool:
-    return s.startswith(" ") or s.endswith(" ") or "  " in s or "\t" in s
+    return (
+        s.startswith(" ") or s.endswith(" ") or "  " in s
+        or "\t" in s or "\n" in s or "\r" in s
+    )
 
 
 # Every character XML 1.0 has no way to say (section 2.2), not even by its number.
@@ -16040,11 +16043,6 @@ def _apply_textpath_baseline_shift(text_node: ET.Element, tp_shift_up: float, tp
 
 
 def _apply_textpath_runs_offsets(tp_node: ET.Element, tp_runs: list[_SettleRun], tp_x: float | None) -> None:
-    first = next((r for r in tp_runs if r.text != ""), None)
-    if first is not None:
-        extra_px = (first.at.x if first.at.x is not None else (tp_x if tp_x is not None else 0.0)) + first.at.dx
-        if abs(extra_px) > 1e-9:
-            tp_node.attrib[_TEXTPATH_EXTRA_OFFSET_ATTR] = repr(extra_px)
     now_dy = 0.0
     for r in tp_runs:
         now_dy += r.at.dy
@@ -16061,6 +16059,16 @@ def _apply_textpath_runs_offsets(tp_node: ET.Element, tp_runs: list[_SettleRun],
             else:
                 r.attrs["baseline-shift"] = repr(up)
                 r.bare = False
+    first_letter = next((i for i, r in enumerate(tp_runs) if _trim_svg_ws(r.text) != ""), None)
+    if first_letter is not None and first_letter > 0:
+        cut = next((i for i in range(first_letter, 0, -1) if tp_runs[i].text != "" and tp_runs[i].at.x is not None), None)
+        if cut is not None:
+            del tp_runs[:cut]
+    first = next((r for r in tp_runs if r.text != ""), None)
+    if first is not None:
+        extra_px = (first.at.x if first.at.x is not None else (tp_x if tp_x is not None else 0.0)) + first.at.dx
+        if abs(extra_px) > 1e-9:
+            tp_node.attrib[_TEXTPATH_EXTRA_OFFSET_ATTR] = repr(extra_px)
 
 
 def _textpath_end_user_units(text_path: ET.Element, unit: float) -> tuple[float, float] | None:

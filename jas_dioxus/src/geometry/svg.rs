@@ -603,7 +603,7 @@ fn container_blend_attrs(isolated_blending: bool, knockout_group: bool) -> Strin
 /// `_layer_color_attr` and JasSwift's `layerColorAttr`.
 fn layer_color_attr(color: &Option<String>) -> String {
     match color {
-        Some(c) => format!(" jas:layer-color=\"{}\"", c),
+        Some(c) => format!(" jas:layer-color=\"{}\"", escape_xml(c)),
         None => String::new(),
     }
 }
@@ -2072,29 +2072,29 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 );
             }
             let fw_attr = if e.font_weight != "normal" {
-                format!(" font-weight=\"{}\"", e.font_weight)
+                format!(" font-weight=\"{}\"", escape_xml(&e.font_weight))
             } else { String::new() };
             let fst_attr = if e.font_style != "normal" {
-                format!(" font-style=\"{}\"", e.font_style)
+                format!(" font-style=\"{}\"", escape_xml(&e.font_style))
             } else { String::new() };
             let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
                 && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
-                format!(" text-decoration=\"{}\"", e.text_decoration)
+                format!(" text-decoration=\"{}\"", escape_xml(&e.text_decoration))
             } else { String::new() };
             let tt_attr = if !e.text_transform.is_empty() {
-                format!(" text-transform=\"{}\"", e.text_transform)
+                format!(" text-transform=\"{}\"", escape_xml(&e.text_transform))
             } else { String::new() };
             let fv_attr = if !e.font_variant.is_empty() {
-                format!(" font-variant=\"{}\"", e.font_variant)
+                format!(" font-variant=\"{}\"", escape_xml(&e.font_variant))
             } else { String::new() };
             let bs_attr = if !e.baseline_shift.is_empty() {
-                format!(" baseline-shift=\"{}\"", e.baseline_shift)
+                format!(" baseline-shift=\"{}\"", escape_xml(&e.baseline_shift))
             } else { String::new() };
             let lh_attr = if !e.line_height.is_empty() {
-                format!(" line-height=\"{}\"", e.line_height)
+                format!(" line-height=\"{}\"", escape_xml(&e.line_height))
             } else { String::new() };
             let ls_attr = if !e.letter_spacing.is_empty() {
-                format!(" letter-spacing=\"{}\"", e.letter_spacing)
+                format!(" letter-spacing=\"{}\"", escape_xml(&e.letter_spacing))
             } else { String::new() };
             let lang_attr = if !e.xml_lang.is_empty() {
                 format!(" xml:lang=\"{}\"", escape_xml(&e.xml_lang))
@@ -2103,13 +2103,13 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 format!(" jas:aa-mode=\"{}\"", escape_xml(&e.aa_mode))
             } else { String::new() };
             let rotate_attr = if !e.rotate.is_empty() {
-                format!(" rotate=\"{}\"", e.rotate)
+                format!(" rotate=\"{}\"", escape_xml(&e.rotate))
             } else { String::new() };
             let hs_attr = if !e.horizontal_scale.is_empty() {
-                format!(" horizontal-scale=\"{}\"", e.horizontal_scale)
+                format!(" horizontal-scale=\"{}\"", escape_xml(&e.horizontal_scale))
             } else { String::new() };
             let vs_attr = if !e.vertical_scale.is_empty() {
-                format!(" vertical-scale=\"{}\"", e.vertical_scale)
+                format!(" vertical-scale=\"{}\"", escape_xml(&e.vertical_scale))
             } else { String::new() };
             let kern_attr = if !e.kerning.is_empty() {
                 format!(" jas:kerning-mode=\"{}\"", escape_xml(&e.kerning))
@@ -2157,29 +2157,29 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 format!(" startOffset=\"{offset_pct}%\"")
             } else { String::new() };
             let fw_attr = if e.font_weight != "normal" {
-                format!(" font-weight=\"{}\"", e.font_weight)
+                format!(" font-weight=\"{}\"", escape_xml(&e.font_weight))
             } else { String::new() };
             let fst_attr = if e.font_style != "normal" {
-                format!(" font-style=\"{}\"", e.font_style)
+                format!(" font-style=\"{}\"", escape_xml(&e.font_style))
             } else { String::new() };
             let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
                 && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
-                format!(" text-decoration=\"{}\"", e.text_decoration)
+                format!(" text-decoration=\"{}\"", escape_xml(&e.text_decoration))
             } else { String::new() };
             let tt_attr = if !e.text_transform.is_empty() {
-                format!(" text-transform=\"{}\"", e.text_transform)
+                format!(" text-transform=\"{}\"", escape_xml(&e.text_transform))
             } else { String::new() };
             let fv_attr = if !e.font_variant.is_empty() {
-                format!(" font-variant=\"{}\"", e.font_variant)
+                format!(" font-variant=\"{}\"", escape_xml(&e.font_variant))
             } else { String::new() };
             let bs_attr = if !e.baseline_shift.is_empty() {
-                format!(" baseline-shift=\"{}\"", e.baseline_shift)
+                format!(" baseline-shift=\"{}\"", escape_xml(&e.baseline_shift))
             } else { String::new() };
             let lh_attr = if !e.line_height.is_empty() {
-                format!(" line-height=\"{}\"", e.line_height)
+                format!(" line-height=\"{}\"", escape_xml(&e.line_height))
             } else { String::new() };
             let ls_attr = if !e.letter_spacing.is_empty() {
-                format!(" letter-spacing=\"{}\"", e.letter_spacing)
+                format!(" letter-spacing=\"{}\"", escape_xml(&e.letter_spacing))
             } else { String::new() };
             let lang_attr = if !e.xml_lang.is_empty() {
                 format!(" xml:lang=\"{}\"", escape_xml(&e.xml_lang))
@@ -2188,13 +2188,13 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 format!(" jas:aa-mode=\"{}\"", escape_xml(&e.aa_mode))
             } else { String::new() };
             let rotate_attr = if !e.rotate.is_empty() {
-                format!(" rotate=\"{}\"", e.rotate)
+                format!(" rotate=\"{}\"", escape_xml(&e.rotate))
             } else { String::new() };
             let hs_attr = if !e.horizontal_scale.is_empty() {
-                format!(" horizontal-scale=\"{}\"", e.horizontal_scale)
+                format!(" horizontal-scale=\"{}\"", escape_xml(&e.horizontal_scale))
             } else { String::new() };
             let vs_attr = if !e.vertical_scale.is_empty() {
-                format!(" vertical-scale=\"{}\"", e.vertical_scale)
+                format!(" vertical-scale=\"{}\"", escape_xml(&e.vertical_scale))
             } else { String::new() };
             let kern_attr = if !e.kerning.is_empty() {
                 format!(" jas:kerning-mode=\"{}\"", escape_xml(&e.kerning))
@@ -4046,9 +4046,10 @@ fn unescape_xml(s: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 /// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
-/// run of them to one, drops those at either end, and has no tab.
+/// run of them to one, drops those at either end, and has no tab and no line end.
 fn folds(s: &str) -> bool {
     s.starts_with(' ') || s.ends_with(' ') || s.contains("  ") || s.contains('\t')
+        || s.contains('\n') || s.contains('\r')
 }
 
 /// A range's own stroke as attributes: its paint, and each property in which it
@@ -4173,7 +4174,7 @@ fn join_ranges(line: &str, tspans: &[crate::geometry::tspan::Tspan], mut write: 
     for t in tspans {
         if said && t.text_decoration.is_none() != inside {
             inside = !inside;
-            out.push_str(&if inside { format!("<tspan text-decoration=\"{line}\">") } else { "</tspan>".to_string() });
+            out.push_str(&if inside { format!("<tspan text-decoration=\"{}\">", escape_xml(line)) } else { "</tspan>".to_string() });
         }
         out.push_str(&write(t));
     }
@@ -18561,6 +18562,16 @@ mod tests {
         assert_eq!(color_str(&Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 0.9999 }), "rgba(255,0,0,0.9999)");
     }
 
+    fn parse_xml_strict(input: &str) -> Option<XmlNode> {
+        // Row 873(3): `parse_xml` strips invalid XML 1.0 characters before
+        // parsing so old files still open; tests of the WRITER must refuse any
+        // invalid character anywhere in the saved text.
+        if !input.chars().all(|c| is_xml_char(c as u32)) {
+            return None;
+        }
+        parse_xml(input)
+    }
+
     #[test]
     fn characters_a_file_can_not_hold() {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/characters.json"));
@@ -18576,8 +18587,75 @@ mod tests {
             doc.layers[0].children_mut().unwrap()[0] = std::rc::Rc::new(Element::Text(text));
             let saved = document_to_svg(&doc);
             assert!(saved.contains(&format!(">{want}<")), "{name}:\n{saved}");
+            assert!(parse_xml_strict(&saved).is_some(), "{name}: saved SVG failed strict XML check:\n{saved}");
             assert!(try_svg_to_document(&saved).is_some(), "{name}: the saved drawing does not open");
         }
+        for case in data["attribute_cases"].as_array().expect("attribute_cases array") {
+            let name = case["name"].as_str().unwrap();
+            let saved = document_to_svg(&svg_to_document(case["svg"].as_str().unwrap()));
+            assert!(parse_xml_strict(&saved).is_some(), "{name}: saved SVG failed strict XML check:\n{saved}");
+            for req in case["require"].as_array().unwrap() {
+                let r = req.as_str().unwrap();
+                assert!(saved.contains(r), "{name}: missing {r:?} in:\n{saved}");
+            }
+            assert!(try_svg_to_document(&saved).is_some(), "{name}: the saved drawing does not open");
+        }
+    }
+
+    #[test]
+    fn row873_all_twelve_attributes_escape_quotes_amps_and_bad_chars() {
+        let poison = "a\"b&c\u{000b}d";
+        let escaped = "a&quot;b&amp;cd";
+        let mut doc = svg_to_document(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><text x="10" y="30">hi</text><text><textPath path="M10,60 L180,60">hi</textPath></text></svg>"#);
+        if let Element::Layer(l) = &mut doc.layers[0] {
+            l.color = Some(poison.to_string());
+        }
+        let kids = doc.layers[0].children_mut().unwrap();
+        let mut t = match kids[0].as_ref() { Element::Text(e) => e.clone(), _ => panic!("expected Text") };
+        t.font_weight = poison.to_string();
+        t.font_style = poison.to_string();
+        t.text_decoration = poison.to_string();
+        t.text_transform = poison.to_string();
+        t.font_variant = poison.to_string();
+        t.baseline_shift = poison.to_string();
+        t.line_height = poison.to_string();
+        t.letter_spacing = poison.to_string();
+        t.rotate = poison.to_string();
+        t.horizontal_scale = poison.to_string();
+        t.vertical_scale = poison.to_string();
+        let mut t_join = t.clone();
+        let mut s0 = crate::geometry::tspan::Tspan::default_tspan();
+        s0.id = 0; s0.content = "ab".to_string();
+        let mut s1 = crate::geometry::tspan::Tspan::default_tspan();
+        s1.id = 1; s1.content = "cd".to_string();
+        s1.text_decoration = Some(vec!["underline".to_string()]);
+        t_join.tspans = vec![s0, s1];
+        let mut tp = match kids[1].as_ref() { Element::TextPath(e) => e.clone(), _ => panic!("expected TextPath") };
+        tp.font_weight = poison.to_string();
+        tp.font_style = poison.to_string();
+        tp.text_decoration = poison.to_string();
+        tp.text_transform = poison.to_string();
+        tp.font_variant = poison.to_string();
+        tp.baseline_shift = poison.to_string();
+        tp.line_height = poison.to_string();
+        tp.letter_spacing = poison.to_string();
+        tp.rotate = poison.to_string();
+        tp.horizontal_scale = poison.to_string();
+        tp.vertical_scale = poison.to_string();
+        kids[0] = std::rc::Rc::new(Element::Text(t));
+        kids[1] = std::rc::Rc::new(Element::TextPath(tp));
+        kids.push(std::rc::Rc::new(Element::Text(t_join)));
+        let saved = document_to_svg(&doc);
+        assert!(parse_xml_strict(&saved).is_some(), "saved SVG failed strict XML check:\n{saved}");
+        assert!(try_svg_to_document(&saved).is_some(), "saved SVG failed to reopen:\n{saved}");
+        for attr in [
+            "jas:layer-color", "font-weight", "font-style", "text-decoration",
+            "text-transform", "font-variant", "baseline-shift", "line-height",
+            "letter-spacing", "rotate", "horizontal-scale", "vertical-scale",
+        ] {
+            assert!(saved.contains(&format!("{attr}=\"{escaped}\"")), "missing escaped {attr} in:\n{saved}");
+        }
+        assert!(saved.contains(&format!("<tspan text-decoration=\"{escaped}\">")), "missing escaped join_ranges tspan in:\n{saved}");
     }
 
     #[test]

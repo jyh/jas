@@ -22,6 +22,30 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
+
+**Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.
+
+**Before:** the words began at the blank's `x`. A saved text with a kept line end did not say `xml:space="preserve"`, so another program folded the line end away.
+
+**Now:** the words begin at their own `x`, as in Chrome, and such a text says `xml:space="preserve"`.
+
+**Not changed:** a text on a path whose first span holds a letter.
+
+**Pinned by** `r884_textpath_leading_blank_before_placed_x` in `test_fixtures/svg_css/spellings.json` and `kept_line_end_keeps_xml_space_preserve` in `test_fixtures/svg_save/default_attrs_idempotence.json`.
+
+## 2026-12-25 — A quote inside a text's own setting no longer spoils the saved drawing (every app)
+
+**Affects:** a saved drawing in which a text's weight, style, decoration, letter case, baseline, line height, letter spacing, rotation or scale, or a layer's colour, holds a `"`, a `&` or a `<`.
+
+**Before:** the web, Windows and Mac apps wrote it as it stood, and the saved drawing did not open again.
+
+**Now:** it is written escaped, as the reference did.
+
+**Not changed:** a drawing without such a character is saved byte for byte as before.
+
+**Pinned by** `attribute_cases` in `test_fixtures/svg_save/characters.json`.
+
 ## 2026-12-25 — CSS `font` shorthand cascades in rule order and the `font` attribute is ignored (every app)
 
 **Affects:** an opened or pasted SVG that sets the CSS `font` shorthand beside `font-size` or other font longhands, uses `calc(...)` or `var(...)` inside `font`, or carries an XML `font="..."` attribute.

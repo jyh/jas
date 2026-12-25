@@ -503,6 +503,30 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline\"><tspan>CD</tspan>EF</tspan></text></svg>",
       "forbid": ["text-decoration=\"underline\"><tspan>"],
       "require": ["<tspan text-decoration=\"underline\">CD</tspan><tspan text-decoration=\"underline\">EF</tspan>"]
+    },
+    {
+      "name": "kept_line_end_keeps_xml_space_preserve",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" xml:space=\"preserve\"><tspan dx=\"7\">&#10;</tspan></text></svg>",
+      "forbid": [],
+      "require": ["xml:space=\"preserve\""]
+    },
+    {
+      "name": "kept_line_end_on_textpath_keeps_xml_space_preserve",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><text font-family=\"sans-serif\" font-size=\"16\" xml:space=\"preserve\"><textPath path=\"M10,50 L180,50\">&#10;</textPath></text></svg>",
+      "forbid": [],
+      "require": ["xml:space=\"preserve\""]
+    },
+    {
+      "name": "a_space_with_an_accent_on_it_keeps_xml_space_preserve",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" xml:space=\"preserve\">&#32;&#769;b</text></svg>",
+      "forbid": [],
+      "require": ["xml:space=\"preserve\""]
+    },
+    {
+      "name": "two_spaces_with_an_accent_on_the_second_keep_xml_space_preserve",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" xml:space=\"preserve\">a&#32;&#32;&#769;b</text></svg>",
+      "forbid": [],
+      "require": ["xml:space=\"preserve\""]
     }
   ]
 }

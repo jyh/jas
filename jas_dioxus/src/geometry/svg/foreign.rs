@@ -5183,13 +5183,7 @@ fn apply_textpath_baseline_shift(text_node: &mut XmlNode, tp_shift_up: f64, tp_h
     }
 }
 
-fn apply_textpath_runs_offsets(tp_node: &mut XmlNode, tp_runs: &mut [Run], tp_x: Option<f64>) {
-    if let Some(first) = tp_runs.iter().find(|r| !r.text.is_empty()) {
-        let extra_px = first.at.x.or(tp_x).unwrap_or(0.0) + first.at.dx;
-        if extra_px.abs() > 1e-9 {
-            tp_node.attrs.insert(TEXTPATH_EXTRA_OFFSET_ATTR.into(), extra_px.to_string());
-        }
-    }
+fn apply_textpath_runs_offsets(tp_node: &mut XmlNode, tp_runs: &mut Vec<Run>, tp_x: Option<f64>) {
     let mut now_dy = 0.0;
     for r in tp_runs.iter_mut() {
         now_dy += r.at.dy;
@@ -5208,6 +5202,22 @@ fn apply_textpath_runs_offsets(tp_node: &mut XmlNode, tp_runs: &mut [Run], tp_x:
                 r.attrs.insert("baseline-shift".into(), up.to_string());
                 r.bare = false;
             }
+        }
+    }
+    if let Some(first_letter) = tp_runs.iter().position(|r| !trim_svg_ws(&r.text).is_empty()) {
+        if first_letter > 0 {
+            if let Some(cut) = (1..=first_letter)
+                .rev()
+                .find(|&i| !tp_runs[i].text.is_empty() && tp_runs[i].at.x.is_some())
+            {
+                tp_runs.drain(..cut);
+            }
+        }
+    }
+    if let Some(first) = tp_runs.iter().find(|r| !r.text.is_empty()) {
+        let extra_px = first.at.x.or(tp_x).unwrap_or(0.0) + first.at.dx;
+        if extra_px.abs() > 1e-9 {
+            tp_node.attrs.insert(TEXTPATH_EXTRA_OFFSET_ATTR.into(), extra_px.to_string());
         }
     }
 }

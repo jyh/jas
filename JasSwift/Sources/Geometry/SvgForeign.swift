@@ -5388,12 +5388,6 @@ private func applyTextPathBaselineShift(_ textNode: XMLElement, _ tpShiftUp: Dou
 }
 
 private func applyTextPathRunsOffsets(_ tpNode: XMLElement, _ tpRuns: inout [Run], _ tpX: Double?) {
-    if let first = tpRuns.first(where: { !$0.text.isEmpty }) {
-        let extraPx = (first.at.x ?? tpX ?? 0.0) + first.at.dx
-        if abs(extraPx) > 1e-9 {
-            tpNode.say(textPathExtraOffsetAttr, fmtFull(extraPx))
-        }
-    }
     var nowDy = 0.0
     for i in tpRuns.indices {
         nowDy += tpRuns[i].at.dy
@@ -5412,6 +5406,17 @@ private func applyTextPathRunsOffsets(_ tpNode: XMLElement, _ tpRuns: inout [Run
                 tpRuns[i].attrs["baseline-shift"] = fmtFull(up)
                 tpRuns[i].bare = false
             }
+        }
+    }
+    if let firstLetter = tpRuns.firstIndex(where: { !trimmed($0.text).isEmpty }), firstLetter > 0 {
+        if let cut = (1...firstLetter).reversed().first(where: { !tpRuns[$0].text.isEmpty && tpRuns[$0].at.x != nil }) {
+            tpRuns.removeFirst(cut)
+        }
+    }
+    if let first = tpRuns.first(where: { !$0.text.isEmpty }) {
+        let extraPx = (first.at.x ?? tpX ?? 0.0) + first.at.dx
+        if abs(extraPx) > 1e-9 {
+            tpNode.say(textPathExtraOffsetAttr, fmtFull(extraPx))
         }
     }
 }

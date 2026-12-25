@@ -70,10 +70,12 @@ def test_default_attrs_idempotence_corpus():
 def test_characters_a_file_can_not_hold():
     """``svg_save/characters.json``: the one function that puts a string in the file, and a text saved and opened again."""
     import dataclasses
+    import xml.etree.ElementTree as ET
     from geometry.svg import _escape_xml, try_svg_to_document
 
     with open(os.path.join(ROOT, "test_fixtures", "svg_save", "characters.json"), encoding="utf-8") as f:
-        cases = json.load(f)["cases"]
+        data = json.load(f)
+    cases = data["cases"]
     assert len(cases) == 9
     doc = svg_to_document('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 90"><text x="9" y="20">-</text></svg>')
     layer, text = doc.layers[0], doc.layers[0].children[0]
@@ -83,6 +85,16 @@ def test_characters_a_file_can_not_hold():
                                    tspans=tuple(dataclasses.replace(t, content=case["in"]) for t in text.tspans))
         saved = document_to_svg(dataclasses.replace(doc, layers=(dataclasses.replace(layer, children=(said,)),)))
         assert f">{case['out']}<" in saved, f"{case['name']}:\n{saved}"
+        # Row 873(3): ask a strict XML parser too — try_svg_to_document strips
+        # bad XML 1.0 chars before parsing, so it would hide a leaked control char.
+        ET.fromstring(saved)
+        assert try_svg_to_document(saved) is not None, f"{case['name']}: the saved drawing does not open"
+
+    for case in data["attribute_cases"]:
+        saved = document_to_svg(svg_to_document(case["svg"]))
+        ET.fromstring(saved)
+        for req in case["require"]:
+            assert req in saved, f"{case['name']}: missing {req!r} in:\n{saved}"
         assert try_svg_to_document(saved) is not None, f"{case['name']}: the saved drawing does not open"
 
 

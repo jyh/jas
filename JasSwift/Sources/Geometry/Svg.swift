@@ -470,7 +470,7 @@ private func containerBlendAttrs(_ elem: Element) -> String {
 /// `layer_color_attr`.
 private func layerColorAttr(_ color: String?) -> String {
     guard let c = color else { return "" }
-    return " jas:layer-color=\"\(c)\""
+    return " jas:layer-color=\"\(escapeXml(c))\""
 }
 
 private func pathData(_ commands: [PathCommand]) -> String {
@@ -506,16 +506,16 @@ private func textExtraAttrs(textTransform: String, fontVariant: String,
                             horizontalScale: String, verticalScale: String,
                             kerning: String, textAnchor: String = "") -> String {
     var s = ""
-    if !textTransform.isEmpty { s += " text-transform=\"\(textTransform)\"" }
-    if !fontVariant.isEmpty { s += " font-variant=\"\(fontVariant)\"" }
-    if !baselineShift.isEmpty { s += " baseline-shift=\"\(baselineShift)\"" }
-    if !lineHeight.isEmpty { s += " line-height=\"\(lineHeight)\"" }
-    if !letterSpacing.isEmpty { s += " letter-spacing=\"\(letterSpacing)\"" }
+    if !textTransform.isEmpty { s += " text-transform=\"\(escapeXml(textTransform))\"" }
+    if !fontVariant.isEmpty { s += " font-variant=\"\(escapeXml(fontVariant))\"" }
+    if !baselineShift.isEmpty { s += " baseline-shift=\"\(escapeXml(baselineShift))\"" }
+    if !lineHeight.isEmpty { s += " line-height=\"\(escapeXml(lineHeight))\"" }
+    if !letterSpacing.isEmpty { s += " letter-spacing=\"\(escapeXml(letterSpacing))\"" }
     if !xmlLang.isEmpty { s += " xml:lang=\"\(escapeXml(xmlLang))\"" }
     if !aaMode.isEmpty { s += " jas:aa-mode=\"\(escapeXml(aaMode))\"" }
-    if !rotate.isEmpty { s += " rotate=\"\(rotate)\"" }
-    if !horizontalScale.isEmpty { s += " horizontal-scale=\"\(horizontalScale)\"" }
-    if !verticalScale.isEmpty { s += " vertical-scale=\"\(verticalScale)\"" }
+    if !rotate.isEmpty { s += " rotate=\"\(escapeXml(rotate))\"" }
+    if !horizontalScale.isEmpty { s += " horizontal-scale=\"\(escapeXml(horizontalScale))\"" }
+    if !verticalScale.isEmpty { s += " vertical-scale=\"\(escapeXml(verticalScale))\"" }
     // Point-text `text-anchor` sits just before the kerning mode, as in
     // Rust's writer; both are emitted only when set, so a file without
     // either is byte-identical to what this writer produced before.
@@ -638,7 +638,7 @@ private func joinRanges(_ line: String, _ tspans: [Tspan], _ write: (Tspan) -> S
     for t in tspans {
         if said, (t.textDecoration == nil) != inside {
             inside.toggle()
-            out += inside ? "<tspan text-decoration=\"\(line)\">" : "</tspan>"
+            out += inside ? "<tspan text-decoration=\"\(escapeXml(line))\">" : "</tspan>"
         }
         out += write(t)
     }
@@ -646,8 +646,13 @@ private func joinRanges(_ line: String, _ tspans: [Tspan], _ write: (Tspan) -> S
 }
 
 /// Whether a reader that keeps no spaces would draw `s` otherwise: it folds a
-/// run of them to one, drops those at either end, and has no tab.
-private func folds(_ s: String) -> Bool { s.hasPrefix(" ") || s.hasSuffix(" ") || s.contains("  ") || s.contains("\t") }
+/// run of them to one, drops those at either end, and has no tab and no line end.
+/// By bytes: to Swift a space with an accent on it, or `\r\n`, is one letter of its own.
+private func folds(_ s: String) -> Bool {
+    let b = s.utf8
+    return b.first == 0x20 || b.last == 0x20 || b.contains { $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }
+        || zip(b, b.dropFirst()).contains { $0 == 0x20 && $1 == 0x20 }
+}
 
 /// `tspanSvg` around its content already written as XML.
 private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool = false, parentStroke: Stroke? = nil) -> String {
@@ -1851,11 +1856,11 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let areaAttrs = v.isAreaText
             ? " style=\"inline-size: \(fmt(px(v.width)))px; white-space: pre-wrap;\" jas:box-height=\"\(fmt(px(v.height)))\""
             : ""
-        let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
-        let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
+        let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(escapeXml(v.fontWeight))\"" : ""
+        let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(escapeXml(v.fontStyle))\"" : ""
         let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
                       && !saysLineInRanges(v.textDecoration, v.tspans))
-            ? " text-decoration=\"\(v.textDecoration)\"" : ""
+            ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : ""
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
             baselineShift: v.baselineShift, lineHeight: v.lineHeight,
@@ -1886,11 +1891,11 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
 
     case .textPath(let v):
         let d = pathData(v.d)
-        let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(v.fontWeight)\"" : ""
-        let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(v.fontStyle)\"" : ""
+        let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(escapeXml(v.fontWeight))\"" : ""
+        let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(escapeXml(v.fontStyle))\"" : ""
         let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
                       && !saysLineInRanges(v.textDecoration, v.tspans))
-            ? " text-decoration=\"\(v.textDecoration)\"" : ""
+            ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : ""
         let extraAttrs = textExtraAttrs(
             textTransform: v.textTransform, fontVariant: v.fontVariant,
             baselineShift: v.baselineShift, lineHeight: v.lineHeight,

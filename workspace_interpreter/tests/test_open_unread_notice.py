@@ -318,3 +318,21 @@ def test_mend_svg_namespaces_linear_depth():
     elapsed = time.perf_counter() - t0
     assert 'xmlns:a="urn:undeclared:a"' in mended
     assert elapsed < 2.0, f"_mend_svg_namespaces took {elapsed:.2f}s for depth {depth} (expected < 2.0s)"
+
+
+def test_old_jas_svg_with_bad_xml_char_keeps_miter_and_unread_parts():
+    """Row 873(2): an old jas drawing carrying U+000B still opens with miter
+    limit 10 and still reports its unread parts (both `_is_old_jas_svg` and
+    `_svg_unread_parts_counted` go through `_svg_for_parser`, not raw text)."""
+    old_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" viewBox="0 0 100 100">'
+        '<defs><filter id="f"/></defs>'
+        '<path d="M0,0 L10,10" stroke="#000" filter="url(#f)"/>'
+        '<text x="1" y="10">a\x0bb</text>'
+        '</svg>'
+    )
+    assert svg_mod._is_old_jas_svg(old_svg) is True
+    doc = svg_mod.svg_to_document(old_svg)
+    assert doc.layers[0].children[0].stroke.miter_limit == 10.0
+    parts, _, _ = svg_mod._svg_unread_parts_counted(old_svg)
+    assert "filter" in parts, parts

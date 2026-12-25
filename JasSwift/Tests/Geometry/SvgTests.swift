@@ -1890,8 +1890,63 @@ private func spelledMultiplier(_ v: Double) -> String {
         let text = Element.text(Text(x: 9, y: 20, tspans: [Tspan(id: 0, content: said)]))
         let saved = documentToSvg(Document(layers: [Layer(children: [text])]))
         #expect(saved.range(of: ">\(want)<", options: .literal) != nil, "\(name):\n\(saved)")
+        // Row 873(3): ask Foundation's strict XML parser too — trySvgToDocument
+        // strips bad XML 1.0 chars first, so it would hide a leaked control char.
+        #expect((try? XMLDocument(xmlString: saved, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil,
+                "\(name): saved SVG failed strict XMLDocument parse:\n\(saved)")
         #expect(trySvgToDocument(saved) != nil, "\(name): the saved drawing does not open")
     }
+    let attrCases = try #require(data["attribute_cases"] as? [[String: Any]])
+    for c in attrCases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let reqs = try #require(c["require"] as? [String])
+        let saved = documentToSvg(svgToDocument(svg))
+        #expect((try? XMLDocument(xmlString: saved, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil,
+                "\(name): saved SVG failed strict XMLDocument parse:\n\(saved)")
+        for req in reqs {
+            #expect(saved.range(of: req, options: .literal) != nil, "\(name): missing \(req) in:\n\(saved)")
+        }
+        #expect(trySvgToDocument(saved) != nil, "\(name): the saved drawing does not open")
+    }
+}
+
+@Test func row873AllTwelveAttributesEscapeQuotesAmpsAndBadChars() throws {
+    let poison = "a\"b&c\u{000B}d"
+    let escaped = "a&quot;b&amp;cd"
+    let baseDoc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><text x="10" y="30">hi</text><text><textPath path="M10,60 L180,60">hi</textPath></text></svg>"#)
+    var layer = baseDoc.layers[0]
+    layer.color = poison
+    guard case .text(var t) = layer.children[0],
+          case .textPath(var tp) = layer.children[1] else {
+        Issue.record("expected Text and TextPath")
+        return
+    }
+    t.fontWeight = poison; t.fontStyle = poison; t.textDecoration = poison
+    t.textTransform = poison; t.fontVariant = poison; t.baselineShift = poison
+    t.lineHeight = poison; t.letterSpacing = poison; t.rotate = poison
+    t.horizontalScale = poison; t.verticalScale = poison
+    var tJoin = t
+    tJoin.tspans = [Tspan(id: 0, content: "ab"), Tspan(id: 1, content: "cd", textDecoration: ["underline"])]
+    tp.fontWeight = poison; tp.fontStyle = poison; tp.textDecoration = poison
+    tp.textTransform = poison; tp.fontVariant = poison; tp.baselineShift = poison
+    tp.lineHeight = poison; tp.letterSpacing = poison; tp.rotate = poison
+    tp.horizontalScale = poison; tp.verticalScale = poison
+    layer.children = [.text(t), .textPath(tp), .text(tJoin)]
+    let saved = documentToSvg(Document(layers: [layer]))
+    #expect((try? XMLDocument(xmlString: saved, options: .nodeLoadExternalEntitiesNever))?.rootElement() != nil,
+            "saved SVG failed strict XMLDocument parse:\n\(saved)")
+    #expect(trySvgToDocument(saved) != nil, "saved SVG failed to reopen:\n\(saved)")
+    for attr in [
+        "jas:layer-color", "font-weight", "font-style", "text-decoration",
+        "text-transform", "font-variant", "baseline-shift", "line-height",
+        "letter-spacing", "rotate", "horizontal-scale", "vertical-scale",
+    ] {
+        #expect(saved.range(of: "\(attr)=\"\(escaped)\"", options: .literal) != nil,
+                "missing escaped \(attr) in:\n\(saved)")
+    }
+    #expect(saved.range(of: "<tspan text-decoration=\"\(escaped)\">", options: .literal) != nil,
+            "missing escaped joinRanges tspan in:\n\(saved)")
 }
 
 @Test func defaultAttrsIdempotenceCorpus() throws {
