@@ -169,12 +169,22 @@ fn element_intersects_polygon_local(
         }),
         // A transformed wrapper places its child under `t.matrix` (the
         // wrapper's own `common.transform` is already off `poly`).
-        Element::Live(LiveVariant::Transformed(t)) => t.matrix.inverse().is_some_and(|inv| {
-            let child_poly: Vec<(f64, f64)> = poly.iter()
-                .map(|&(x, y)| inv.apply_point(x, y))
-                .collect();
-            element_intersects_polygon_with(&t.child, &child_poly, resolver)
-        }),
+        Element::Live(LiveVariant::Transformed(t)) => match t.matrix.inverse() {
+            Some(inv) => {
+                let child_poly: Vec<(f64, f64)> = poly.iter()
+                    .map(|&(x, y)| inv.apply_point(x, y))
+                    .collect();
+                element_intersects_polygon_with(&t.child, &child_poly, resolver)
+            }
+            None if t.scale_strokes => false,
+            None => crate::geometry::transformed::drawn_kept_with(
+                t,
+                crate::geometry::live::DEFAULT_PRECISION,
+                resolver,
+                |mapped, within| flattened_intersects_polygon_with(mapped, poly, within),
+            )
+            .unwrap_or(false),
+        },
         Element::Line(e) => {
             segment_intersects_polygon(e.x1, e.y1, e.x2, e.y2, poly)
         }
@@ -536,15 +546,25 @@ fn element_intersects_rect_local(
         }),
         // A transformed wrapper places its child under `t.matrix` (the
         // wrapper's own `common.transform` is already off the region).
-        Element::Live(LiveVariant::Transformed(t)) => t.matrix.inverse().is_some_and(|inv| {
-            let corners = [
-                inv.apply_point(rx, ry),
-                inv.apply_point(rx + rw, ry),
-                inv.apply_point(rx + rw, ry + rh),
-                inv.apply_point(rx, ry + rh),
-            ];
-            element_intersects_polygon_with(&t.child, &corners, resolver)
-        }),
+        Element::Live(LiveVariant::Transformed(t)) => match t.matrix.inverse() {
+            Some(inv) => {
+                let corners = [
+                    inv.apply_point(rx, ry),
+                    inv.apply_point(rx + rw, ry),
+                    inv.apply_point(rx + rw, ry + rh),
+                    inv.apply_point(rx, ry + rh),
+                ];
+                element_intersects_polygon_with(&t.child, &corners, resolver)
+            }
+            None if t.scale_strokes => false,
+            None => crate::geometry::transformed::drawn_kept_with(
+                t,
+                crate::geometry::live::DEFAULT_PRECISION,
+                resolver,
+                |mapped, within| flattened_intersects_rect_with(mapped, rx, ry, rw, rh, within),
+            )
+            .unwrap_or(false),
+        },
         Element::Line(e) => {
             segment_intersects_rect(e.x1, e.y1, e.x2, e.y2, rx, ry, rw, rh)
         }
@@ -630,6 +650,140 @@ fn element_intersects_rect_local(
                     .iter()
                     .any(|&(x1, y1, x2, y2)| segment_intersects_rect(x1, y1, x2, y2, rx, ry, rw, rh))
             }
+        }
+    }
+}
+
+/// Marquee rect test against a shape already flattened by a singular
+/// `scale_strokes=false` matrix (row 889): fills have zero area, so only
+/// stroked leaves can match.
+fn flattened_intersects_rect_with(
+    elem: &Element,
+    rx: f64,
+    ry: f64,
+    rw: f64,
+    rh: f64,
+    resolver: &dyn ElementResolver,
+) -> bool {
+    if let Some(t) = elem.transform() {
+        let Some(inv) = t.inverse() else { return false };
+        let corners = [
+            inv.apply_point(rx, ry),
+            inv.apply_point(rx + rw, ry),
+            inv.apply_point(rx + rw, ry + rh),
+            inv.apply_point(rx, ry + rh),
+        ];
+        return flattened_intersects_polygon_local_with(elem, &corners, resolver);
+    }
+    flattened_intersects_rect_local_with(elem, rx, ry, rw, rh, resolver)
+}
+
+fn flattened_intersects_rect_local_with(
+    elem: &Element,
+    rx: f64,
+    ry: f64,
+    rw: f64,
+    rh: f64,
+    resolver: &dyn ElementResolver,
+) -> bool {
+    match elem {
+        Element::Group(g) => g.children.iter().any(|c| flattened_intersects_rect_with(c, rx, ry, rw, rh, resolver)),
+        Element::Layer(l) => l.children.iter().any(|c| flattened_intersects_rect_with(c, rx, ry, rw, rh, resolver)),
+        Element::Live(LiveVariant::Reference(r)) => r.drawn(resolver).is_some_and(|original| {
+            flattened_intersects_rect_with(&original, rx, ry, rw, rh, &Within { outside: resolver, original: &r.target })
+        }),
+        Element::Live(LiveVariant::Transformed(t)) => match t.matrix.inverse() {
+            Some(inv) => {
+                let corners = [
+                    inv.apply_point(rx, ry),
+                    inv.apply_point(rx + rw, ry),
+                    inv.apply_point(rx + rw, ry + rh),
+                    inv.apply_point(rx, ry + rh),
+                ];
+                flattened_intersects_polygon_with(&t.child, &corners, resolver)
+            }
+            None if t.scale_strokes => false,
+            None => crate::geometry::transformed::drawn_kept_with(
+                t,
+                crate::geometry::live::DEFAULT_PRECISION,
+                resolver,
+                |mapped, within| flattened_intersects_rect_with(mapped, rx, ry, rw, rh, within),
+            )
+            .unwrap_or(false),
+        },
+        _ => {
+            if elem.stroke().is_none() {
+                return false;
+            }
+            if let Element::Ellipse(e) = elem {
+                if e.rx == 0.0 || e.ry == 0.0 {
+                    return segment_intersects_rect(
+                        e.cx - e.rx, e.cy - e.ry,
+                        e.cx + e.rx, e.cy + e.ry,
+                        rx, ry, rw, rh,
+                    );
+                }
+            }
+            element_intersects_rect_local(elem, rx, ry, rw, rh, resolver)
+        }
+    }
+}
+
+/// Marquee polygon test against a shape already flattened by a singular
+/// `scale_strokes=false` matrix (row 889): fills have zero area, so only
+/// stroked leaves can match.
+fn flattened_intersects_polygon_with(
+    elem: &Element,
+    poly: &[(f64, f64)],
+    resolver: &dyn ElementResolver,
+) -> bool {
+    if let Some(t) = elem.transform() {
+        let Some(inv) = t.inverse() else { return false };
+        let local_poly: Vec<(f64, f64)> = poly.iter().map(|&(x, y)| inv.apply_point(x, y)).collect();
+        return flattened_intersects_polygon_local_with(elem, &local_poly, resolver);
+    }
+    flattened_intersects_polygon_local_with(elem, poly, resolver)
+}
+
+fn flattened_intersects_polygon_local_with(
+    elem: &Element,
+    poly: &[(f64, f64)],
+    resolver: &dyn ElementResolver,
+) -> bool {
+    match elem {
+        Element::Group(g) => g.children.iter().any(|c| flattened_intersects_polygon_with(c, poly, resolver)),
+        Element::Layer(l) => l.children.iter().any(|c| flattened_intersects_polygon_with(c, poly, resolver)),
+        Element::Live(LiveVariant::Reference(r)) => r.drawn(resolver).is_some_and(|original| {
+            flattened_intersects_polygon_with(&original, poly, &Within { outside: resolver, original: &r.target })
+        }),
+        Element::Live(LiveVariant::Transformed(t)) => match t.matrix.inverse() {
+            Some(inv) => {
+                let child_poly: Vec<(f64, f64)> = poly.iter().map(|&(x, y)| inv.apply_point(x, y)).collect();
+                flattened_intersects_polygon_with(&t.child, &child_poly, resolver)
+            }
+            None if t.scale_strokes => false,
+            None => crate::geometry::transformed::drawn_kept_with(
+                t,
+                crate::geometry::live::DEFAULT_PRECISION,
+                resolver,
+                |mapped, within| flattened_intersects_polygon_with(mapped, poly, within),
+            )
+            .unwrap_or(false),
+        },
+        _ => {
+            if elem.stroke().is_none() {
+                return false;
+            }
+            if let Element::Ellipse(e) = elem {
+                if e.rx == 0.0 || e.ry == 0.0 {
+                    return segment_intersects_polygon(
+                        e.cx - e.rx, e.cy - e.ry,
+                        e.cx + e.rx, e.cy + e.ry,
+                        poly,
+                    );
+                }
+            }
+            element_intersects_polygon_local(elem, poly, resolver)
         }
     }
 }

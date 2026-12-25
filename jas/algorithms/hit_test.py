@@ -255,7 +255,14 @@ def _element_intersects_rect_local(elem: Element,
         case TransformedElem():
             inv = elem.matrix.inverse()
             if inv is None:
-                return False
+                if elem.scale_strokes:
+                    return False
+                from geometry.live import DEFAULT_PRECISION
+                from geometry.transformed import drawn_kept
+                dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
+                if dk is None:
+                    return False
+                return _flattened_intersects_rect(dk[0], rx, ry, rw, rh, resolver=dk[1])
             corners = [
                 inv.apply_point(rx, ry),
                 inv.apply_point(rx + rw, ry),
@@ -317,6 +324,126 @@ def _element_intersects_rect_local(elem: Element,
 
         case _:
             return rects_intersect(*elem.bounds(), rx, ry, rw, rh)
+
+
+def _flattened_intersects_rect(
+    elem: Element,
+    rx: float, ry: float, rw: float, rh: float,
+    *, resolver: ElementResolver | None = None,
+) -> bool:
+    """Marquee rect test against a shape already flattened by a singular
+    ``scale_strokes=False`` matrix (row 889): fills have zero area, so only
+    stroked leaves can match."""
+    if elem.transform is not None:
+        inv = elem.transform.inverse()
+        if inv is None:
+            return False
+        corners = [
+            inv.apply_point(rx, ry),
+            inv.apply_point(rx + rw, ry),
+            inv.apply_point(rx + rw, ry + rh),
+            inv.apply_point(rx, ry + rh),
+        ]
+        return _flattened_intersects_polygon_local(elem, corners, resolver=resolver)
+    return _flattened_intersects_rect_local(elem, rx, ry, rw, rh, resolver=resolver)
+
+
+def _flattened_intersects_rect_local(
+    elem: Element,
+    rx: float, ry: float, rw: float, rh: float,
+    *, resolver: ElementResolver | None = None,
+) -> bool:
+    if isinstance(elem, (Group, Layer)):
+        return any(_flattened_intersects_rect(c, rx, ry, rw, rh, resolver=resolver) for c in elem.children)
+    if isinstance(elem, ReferenceElem):
+        if resolver is None:
+            return False
+        original = elem.drawn(resolver)
+        if original is None:
+            return False
+        return _flattened_intersects_rect(original, rx, ry, rw, rh, resolver=Within(resolver, elem.target))
+    if isinstance(elem, TransformedElem):
+        inv = elem.matrix.inverse()
+        if inv is None:
+            if elem.scale_strokes:
+                return False
+            from geometry.live import DEFAULT_PRECISION
+            from geometry.transformed import drawn_kept
+            dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
+            if dk is None:
+                return False
+            return _flattened_intersects_rect(dk[0], rx, ry, rw, rh, resolver=dk[1])
+        corners = [
+            inv.apply_point(rx, ry),
+            inv.apply_point(rx + rw, ry),
+            inv.apply_point(rx + rw, ry + rh),
+            inv.apply_point(rx, ry + rh),
+        ]
+        return _flattened_intersects_polygon(elem.child, corners, resolver=resolver)
+    if getattr(elem, "stroke", None) is None:
+        return False
+    if isinstance(elem, Ellipse) and (elem.rx == 0.0 or elem.ry == 0.0):
+        return segment_intersects_rect(
+            elem.cx - elem.rx, elem.cy - elem.ry,
+            elem.cx + elem.rx, elem.cy + elem.ry,
+            rx, ry, rw, rh,
+        )
+    return _element_intersects_rect_local(elem, rx, ry, rw, rh, resolver=resolver)
+
+
+def _flattened_intersects_polygon(
+    elem: Element,
+    poly: list[tuple[float, float]],
+    *, resolver: ElementResolver | None = None,
+) -> bool:
+    """Marquee polygon test against a shape already flattened by a singular
+    ``scale_strokes=False`` matrix (row 889): fills have zero area, so only
+    stroked leaves can match."""
+    if elem.transform is not None:
+        inv = elem.transform.inverse()
+        if inv is None:
+            return False
+        local_poly = [inv.apply_point(x, y) for x, y in poly]
+        return _flattened_intersects_polygon_local(elem, local_poly, resolver=resolver)
+    return _flattened_intersects_polygon_local(elem, poly, resolver=resolver)
+
+
+def _flattened_intersects_polygon_local(
+    elem: Element,
+    poly: list[tuple[float, float]],
+    *, resolver: ElementResolver | None = None,
+) -> bool:
+    if isinstance(elem, (Group, Layer)):
+        return any(_flattened_intersects_polygon(c, poly, resolver=resolver) for c in elem.children)
+    if isinstance(elem, ReferenceElem):
+        if resolver is None:
+            return False
+        original = elem.drawn(resolver)
+        if original is None:
+            return False
+        return _flattened_intersects_polygon(original, poly, resolver=Within(resolver, elem.target))
+    if isinstance(elem, TransformedElem):
+        inv = elem.matrix.inverse()
+        if inv is None:
+            if elem.scale_strokes:
+                return False
+            from geometry.live import DEFAULT_PRECISION
+            from geometry.transformed import drawn_kept
+            dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
+            if dk is None:
+                return False
+            return _flattened_intersects_polygon(dk[0], poly, resolver=dk[1])
+        child_poly = [inv.apply_point(x, y) for x, y in poly]
+        return _flattened_intersects_polygon(elem.child, child_poly, resolver=resolver)
+    if getattr(elem, "stroke", None) is None:
+        return False
+    if isinstance(elem, Ellipse) and (elem.rx == 0.0 or elem.ry == 0.0):
+        return segment_intersects_polygon(
+            elem.cx - elem.rx, elem.cy - elem.ry,
+            elem.cx + elem.rx, elem.cy + elem.ry,
+            poly,
+        )
+    return _element_intersects_polygon_local(elem, poly, resolver=resolver)
 
 
 def _region_corner_inside_bounds(elem: Element,
@@ -398,7 +525,14 @@ def _element_intersects_polygon_local(elem: Element,
         case TransformedElem():
             inv = elem.matrix.inverse()
             if inv is None:
-                return False
+                if elem.scale_strokes:
+                    return False
+                from geometry.live import DEFAULT_PRECISION
+                from geometry.transformed import drawn_kept
+                dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
+                if dk is None:
+                    return False
+                return _flattened_intersects_polygon(dk[0], poly, resolver=dk[1])
             child_poly = [inv.apply_point(x, y) for x, y in poly]
             return element_intersects_polygon(elem.child, child_poly, resolver=resolver)
         case Line():

@@ -1211,10 +1211,45 @@ class Controller:
                 for gc in elem.children
             )
         if isinstance(elem, TransformedElem):
+            if not elem.scale_strokes and elem.matrix.inverse() is None:
+                own_frame = cls._compose_frame(parent_frame, elem.transform)
+                return cls._flattened_unit_hits(elem.child, vis, own_frame, elem.matrix, predicate)
             wrapper_frame = cls._compose_frame(elem.transform, elem.matrix)
             child_frame = cls._compose_frame(parent_frame, wrapper_frame)
             return cls._selectable_unit_hits(elem.child, vis, child_frame, predicate)
         return predicate(elem, parent_frame)
+
+    @classmethod
+    def _flattened_unit_hits(
+        cls,
+        elem: Element,
+        ancestor_vis: Visibility,
+        own_frame: Transform | None,
+        inner_m: Transform,
+        predicate: Callable[[Element, Transform | None], bool],
+    ) -> bool:
+        """Walk free, visible leaves inside a singular ``scale_strokes=False``
+        wrapper, keeping ``own_frame`` invertible and testing each leaf with
+        ``inner_m`` baked into coordinates (row 889)."""
+        if elem.locked:
+            return False
+        vis = min(ancestor_vis, elem.visibility, key=lambda v: v.value)
+        if vis == Visibility.INVISIBLE:
+            return False
+        if isinstance(elem, Group):
+            nm = inner_m.multiply(elem.transform) if elem.transform is not None else inner_m
+            return any(
+                cls._flattened_unit_hits(gc, vis, own_frame, nm, predicate)
+                for gc in elem.children
+            )
+        if isinstance(elem, TransformedElem):
+            if elem.scale_strokes:
+                return False
+            wf = cls._compose_frame(elem.transform, elem.matrix)
+            nm = inner_m.multiply(wf) if wf is not None else inner_m
+            return cls._flattened_unit_hits(elem.child, vis, own_frame, nm, predicate)
+        wrapped = TransformedElem(child=elem, matrix=inner_m, scale_strokes=False)
+        return predicate(wrapped, own_frame)
 
     def _select_flat(self, predicate: Callable[[Element, Transform | None], bool],
                      *, extend: bool = False,

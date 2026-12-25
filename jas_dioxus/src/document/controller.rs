@@ -3586,10 +3586,51 @@ fn selectable_unit_hits(
         });
     }
     if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem {
+        if !t.scale_strokes && t.matrix.inverse().is_none() {
+            let own_frame = compose_selection_frame(parent_frame, elem.transform().copied());
+            return flattened_unit_hits(&t.child, vis, own_frame, t.matrix, predicate);
+        }
         let child_frame = compose_selection_frame(parent_frame, elem.child_frame_transform());
         return selectable_unit_hits(&t.child, vis, child_frame, predicate);
     }
     predicate(elem, parent_frame)
+}
+
+/// Walk free, visible leaves inside a singular `scale_strokes=false` wrapper,
+/// keeping `own_frame` invertible and testing each leaf with `inner_m` baked
+/// into coordinates (row 889). Twin of JasSwift `flattenedUnitHits`.
+fn flattened_unit_hits(
+    elem: &Element,
+    ancestor_vis: crate::geometry::element::Visibility,
+    own_frame: Option<crate::geometry::element::Transform>,
+    inner_m: crate::geometry::element::Transform,
+    predicate: &dyn Fn(&Element, Option<crate::geometry::element::Transform>) -> bool,
+) -> bool {
+    use crate::geometry::element::Visibility;
+    if elem.locked() {
+        return false;
+    }
+    let vis = std::cmp::min(ancestor_vis, elem.visibility());
+    if vis == Visibility::Invisible {
+        return false;
+    }
+    if elem.is_group_or_layer() {
+        let nm = elem.transform().map_or(inner_m, |t| inner_m.multiply(t));
+        return elem.children().is_some_and(|children| {
+            children.iter().any(|c| flattened_unit_hits(c, vis, own_frame, nm, predicate))
+        });
+    }
+    if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem {
+        if t.scale_strokes {
+            return false;
+        }
+        let nm = elem.child_frame_transform().map_or(inner_m, |wf| inner_m.multiply(&wf));
+        return flattened_unit_hits(&t.child, vis, own_frame, nm, predicate);
+    }
+    let wrapped = Element::Live(crate::geometry::live::LiveVariant::Transformed(
+        crate::geometry::live::TransformedElem::new(Rc::new(elem.clone()), inner_m, false),
+    ));
+    predicate(&wrapped, own_frame)
 }
 
 /// The predicate's second argument is the element's PARENT frame: the

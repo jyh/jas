@@ -328,7 +328,11 @@ private func elementIntersectsRectLocal(_ elem: Element,
     // A transformed wrapper places its child under `t.matrix` (the wrapper's
     // own `transform` is already off the region).
     case .live(.transformed(let t)):
-        guard let inv = t.matrix.inverse() else { return false }
+        guard let inv = t.matrix.inverse() else {
+            if t.scaleStrokes { return false }
+            guard let (mapped, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return false }
+            return flattenedIntersectsRectWith(mapped, rx, ry, rw, rh, within)
+        }
         let corners = [
             inv.applyPoint(rx, ry),
             inv.applyPoint(rx + rw, ry),
@@ -415,6 +419,104 @@ private func elementIntersectsRectLocal(_ elem: Element,
     }
 }
 
+/// Marquee rect test against a shape already flattened by a singular
+/// `scaleStrokes=false` matrix (row 889): fills have zero area, so only
+/// stroked leaves can match.
+private func flattenedIntersectsRectWith(_ elem: Element, _ rx: Double, _ ry: Double, _ rw: Double, _ rh: Double,
+                                         _ resolver: ElementResolver) -> Bool {
+    if let t = elem.transform {
+        guard let inv = t.inverse() else { return false }
+        let corners = [
+            inv.applyPoint(rx, ry),
+            inv.applyPoint(rx + rw, ry),
+            inv.applyPoint(rx + rw, ry + rh),
+            inv.applyPoint(rx, ry + rh),
+        ]
+        return flattenedIntersectsPolygonLocalWith(elem, corners, resolver)
+    }
+    return flattenedIntersectsRectLocalWith(elem, rx, ry, rw, rh, resolver)
+}
+
+private func flattenedIntersectsRectLocalWith(_ elem: Element, _ rx: Double, _ ry: Double, _ rw: Double, _ rh: Double,
+                                              _ resolver: ElementResolver) -> Bool {
+    switch elem {
+    case .group(let g):
+        return g.children.contains { flattenedIntersectsRectWith($0, rx, ry, rw, rh, resolver) }
+    case .layer(let l):
+        return l.children.contains { flattenedIntersectsRectWith($0, rx, ry, rw, rh, resolver) }
+    case .live(.reference(let r)):
+        guard let original = r.drawn(resolver) else { return false }
+        return flattenedIntersectsRectWith(original, rx, ry, rw, rh, Within(outside: resolver, original: r.target))
+    case .live(.transformed(let t)):
+        guard let inv = t.matrix.inverse() else {
+            if t.scaleStrokes { return false }
+            guard let (mapped, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return false }
+            return flattenedIntersectsRectWith(mapped, rx, ry, rw, rh, within)
+        }
+        let corners = [
+            inv.applyPoint(rx, ry),
+            inv.applyPoint(rx + rw, ry),
+            inv.applyPoint(rx + rw, ry + rh),
+            inv.applyPoint(rx, ry + rh),
+        ]
+        return flattenedIntersectsPolygonWith(t.child, corners, resolver)
+    default:
+        guard elem.stroke != nil else { return false }
+        if case .ellipse(let e) = elem, e.rx == 0 || e.ry == 0 {
+            return segmentIntersectsRect(
+                e.cx - e.rx, e.cy - e.ry,
+                e.cx + e.rx, e.cy + e.ry,
+                rx, ry, rw, rh
+            )
+        }
+        return elementIntersectsRectLocal(elem, rx, ry, rw, rh, resolver)
+    }
+}
+
+/// Marquee polygon test against a shape already flattened by a singular
+/// `scaleStrokes=false` matrix (row 889): fills have zero area, so only
+/// stroked leaves can match.
+private func flattenedIntersectsPolygonWith(_ elem: Element, _ poly: [(Double, Double)],
+                                            _ resolver: ElementResolver) -> Bool {
+    if let t = elem.transform {
+        guard let inv = t.inverse() else { return false }
+        let localPoly = poly.map { inv.applyPoint($0.0, $0.1) }
+        return flattenedIntersectsPolygonLocalWith(elem, localPoly, resolver)
+    }
+    return flattenedIntersectsPolygonLocalWith(elem, poly, resolver)
+}
+
+private func flattenedIntersectsPolygonLocalWith(_ elem: Element, _ poly: [(Double, Double)],
+                                                 _ resolver: ElementResolver) -> Bool {
+    switch elem {
+    case .group(let g):
+        return g.children.contains { flattenedIntersectsPolygonWith($0, poly, resolver) }
+    case .layer(let l):
+        return l.children.contains { flattenedIntersectsPolygonWith($0, poly, resolver) }
+    case .live(.reference(let r)):
+        guard let original = r.drawn(resolver) else { return false }
+        return flattenedIntersectsPolygonWith(original, poly, Within(outside: resolver, original: r.target))
+    case .live(.transformed(let t)):
+        guard let inv = t.matrix.inverse() else {
+            if t.scaleStrokes { return false }
+            guard let (mapped, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return false }
+            return flattenedIntersectsPolygonWith(mapped, poly, within)
+        }
+        let childPoly = poly.map { inv.applyPoint($0.0, $0.1) }
+        return flattenedIntersectsPolygonWith(t.child, childPoly, resolver)
+    default:
+        guard elem.stroke != nil else { return false }
+        if case .ellipse(let e) = elem, e.rx == 0 || e.ry == 0 {
+            return segmentIntersectsPolygon(
+                e.cx - e.rx, e.cy - e.ry,
+                e.cx + e.rx, e.cy + e.ry,
+                poly
+            )
+        }
+        return elementIntersectsPolygonLocal(elem, poly, resolver)
+    }
+}
+
 // MARK: - Polygon geometry
 
 public func pointInPolygon(_ px: Double, _ py: Double, _ poly: [(Double, Double)]) -> Bool {
@@ -472,7 +574,11 @@ private func elementIntersectsPolygonLocal(_ elem: Element, _ poly: [(Double, Do
     // A transformed wrapper places its child under `t.matrix` (the wrapper's
     // own `transform` is already off `poly`).
     case .live(.transformed(let t)):
-        guard let inv = t.matrix.inverse() else { return false }
+        guard let inv = t.matrix.inverse() else {
+            if t.scaleStrokes { return false }
+            guard let (mapped, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return false }
+            return flattenedIntersectsPolygonWith(mapped, poly, within)
+        }
         let childPoly = poly.map { inv.applyPoint($0.0, $0.1) }
         return elementIntersectsPolygonWith(t.child, childPoly, resolver)
     case .line(let v):

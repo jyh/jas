@@ -808,10 +808,36 @@ public class Controller {
             return members.contains { selectableUnitHits($0, vis, childFrame, predicate) }
         }
         if case .live(.transformed(let t)) = elem {
+            if !t.scaleStrokes && t.matrix.inverse() == nil {
+                let ownFrame = composeSelectionFrame(parentFrame, elem.transform)
+                return flattenedUnitHits(t.child, vis, ownFrame, t.matrix, predicate)
+            }
             let childFrame = composeSelectionFrame(parentFrame, elem.childFrameTransform)
             return selectableUnitHits(t.child, vis, childFrame, predicate)
         }
         return predicate(elem, parentFrame)
+    }
+
+    /// Walk free, visible leaves inside a singular `scaleStrokes=false`
+    /// wrapper, keeping `ownFrame` invertible and testing each leaf with
+    /// `innerM` baked into coordinates (row 889). Twin of Rust `flattened_unit_hits`.
+    private func flattenedUnitHits(_ elem: Element, _ ancestorVis: Visibility,
+                                   _ ownFrame: Transform?, _ innerM: Transform,
+                                   _ predicate: (Element, Transform?) -> Bool) -> Bool {
+        if elem.isLocked { return false }
+        let vis = min(ancestorVis, elem.visibility)
+        if vis == .invisible { return false }
+        if let members = elem.members {
+            let nm = elem.transform.map { innerM.multiply($0) } ?? innerM
+            return members.contains { flattenedUnitHits($0, vis, ownFrame, nm, predicate) }
+        }
+        if case .live(.transformed(let t)) = elem {
+            if t.scaleStrokes { return false }
+            let nm = elem.childFrameTransform.map { innerM.multiply($0) } ?? innerM
+            return flattenedUnitHits(t.child, vis, ownFrame, nm, predicate)
+        }
+        let wrapped = Element.live(.transformed(TransformedElem(child: elem, matrix: innerM, scaleStrokes: false)))
+        return predicate(wrapped, ownFrame)
     }
 
     /// The predicate's second argument is the element's PARENT frame: the
