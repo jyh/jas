@@ -3444,6 +3444,7 @@ def _is_old_jas_svg(
     has_ink_ns = False
     has_ink_layer = False
     has_ink_meta = False
+    root_seen = False      # the mend declares on the root alone; a deeper declaration is the file's own
     jas_clark = f"{{{_JAS_NS}}}"
     ink_clark = f"{{{_INKSCAPE_NS}}}"
     # Inkscape's own; ours (`_SODIPODI_NS`) says 0.0.
@@ -3459,14 +3460,14 @@ def _is_old_jas_svg(
         for event, item in ET.iterparse(io.StringIO(src), events=("start-ns", "start")):
             if event == "start-ns":
                 pfx, uri = item
-                if pfx in skip_pfx:
+                if not root_seen and pfx in skip_pfx:
                     continue  # synthetic declaration added by _mend_svg_namespaces, not the file's own
                 if uri == _JAS_NS:
                     has_jas = True
                 elif uri == _INKSCAPE_NS:
                     has_ink_ns = True
             else:
-                elem = item
+                elem, root_seen = item, True
                 tag = elem.tag
                 if tag.startswith(jas_clark) or tag.startswith("jas:"):
                     has_jas = True
