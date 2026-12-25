@@ -4080,7 +4080,11 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         }
                         ownY = ownNow
                     }
-                    var lines = linesOf(segRuns, curX, curY, keepLastSpace: keepLastSpace)
+                    var lines = linesOf(
+                        segRuns, curX, curY, here.named,
+                        keepLastSpace: keepLastSpace,
+                        dropFirstAnchor: afterTp && !firstHadX
+                    )
                     var segHere = here
                     if let pitch = joinLines(&lines, segHere.font, segHere.named) {
                         segHere.named["line-height"] = points(pitch, segHere)
@@ -4121,7 +4125,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         runs.removeAll { $0.bare && $0.text.isEmpty }
         if ours { writeText(node, nil, here, runs, true); return }
     }
-    var lines = linesOf(runs, x, y)
+    var lines = linesOf(runs, x, y, here.named)
     if let pitch = joinLines(&lines, here.font, here.named) { here.named["line-height"] = points(pitch, here) }
     if lines.count <= 1 {
         let line = lines.first ?? PlacedRuns(x: x, y: y, runs: [])
@@ -4184,11 +4188,27 @@ private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place, repla
                  dy: replaceDeltas ? (rdy ?? before.dy) : (before.dy + (rdy ?? 0)))
 }
 
+/// Whether a line followed by another line keeps its trailing space:
+/// true for LTR text anchored at `middle` or `end` (row 824).
+private func lineKeepsTrailingSpace(_ runs: [Run], _ fallback: [String: String]) -> Bool {
+    let src = runs.first(where: { !$0.text.isEmpty })?.named ?? fallback
+    if let dir = src["direction"], cssSame(dir, "rtl") { return false }
+    let anchor = src["text-anchor"] ?? ""
+    return cssSame(anchor, "middle") || cssSame(anchor, "end")
+}
+
 /// Part the runs wherever the file names a new `x`. A step up or down with no
 /// new `x` raises or lowers the letters, as a superscript written that way. A
 /// step to the side inside a line is not read: the Windows painter refuses a
 /// page that holds one.
-private func linesOf(_ runs: [Run], _ x: Double, _ y: Double, keepLastSpace: Bool = false) -> [PlacedRuns] {
+private func linesOf(
+    _ runs: [Run],
+    _ x: Double,
+    _ y: Double,
+    _ fallbackNamed: [String: String],
+    keepLastSpace: Bool = false,
+    dropFirstAnchor: Bool = false
+) -> [PlacedRuns] {
     var lines: [PlacedRuns] = []
     var now = y
     for run in runs {
@@ -4205,10 +4225,18 @@ private func linesOf(_ runs: [Run], _ x: Double, _ y: Double, keepLastSpace: Boo
             lines.append(PlacedRuns(x: (r.at.x ?? x) + r.at.dx, y: now, runs: [r]))
         }
     }
-    // The space between one line and the next is neither's (except the last line
-    // immediately before a `<textPath>`, whose trailing space anchors the chunk).
-    let limit = (keepLastSpace && !lines.isEmpty) ? (lines.count - 1) : lines.count
-    for i in 0..<limit {
+    // The space between one line and the next is neither's — except the last
+    // line immediately before a `<textPath>`, and a line followed by another
+    // line whose LTR anchor is `middle` or `end` (row 824).
+    let lastIdx = lines.count - 1
+    for i in lines.indices {
+        let keep: Bool
+        if i < lastIdx {
+            keep = !(dropFirstAnchor && i == 0) && lineKeepsTrailingSpace(lines[i].runs, fallbackNamed)
+        } else {
+            keep = keepLastSpace
+        }
+        if keep { continue }
         while let last = lines[i].runs.last, !last.keepSpaces {
             var text = Substring(last.text)
             while text.hasSuffix(" ") { text = text.dropLast() }

@@ -14253,11 +14253,22 @@ def _settle_fold_spaces(runs: list[_SettleRun], placed: bool) -> None:
     _settle_fold_spaces_groups([runs], placed)
 
 
+def _line_keeps_trailing_space(runs: list[_SettleRun], fallback: dict[str, str]) -> bool:
+    """Whether a line followed by another line keeps its trailing space:
+    true for LTR text anchored at `middle` or `end` (row 824)."""
+    src = next((r.named for r in runs if r.text != ""), fallback)
+    if src.get("direction") == "rtl":
+        return False
+    return (src.get("text-anchor") or "") in ("middle", "end")
+
+
 def _settle_lines_of(
     runs: list[_SettleRun],
     x: float,
     y: float,
+    fallback_named: dict[str, str],
     keep_last_space: bool = False,
+    drop_first_anchor: bool = False,
 ) -> list[_SettleLine]:
     """Mirror Rust `foreign::lines_of`."""
     lines: list[_SettleLine] = []
@@ -14274,7 +14285,14 @@ def _settle_lines_of(
         else:
             lx = (r.at.x if r.at.x is not None else x) + r.at.dx
             lines.append(_SettleLine(lx, now, [r]))
-    for line in (lines[:-1] if keep_last_space else lines):
+    last_idx = len(lines) - 1
+    for i, line in enumerate(lines):
+        if i < last_idx:
+            keep = not (drop_first_anchor and i == 0) and _line_keeps_trailing_space(line.runs, fallback_named)
+        else:
+            keep = keep_last_space
+        if keep:
+            continue
         while line.runs and not line.runs[-1].keep_spaces:
             last = line.runs[-1]
             last.text = last.text.rstrip(" ")
@@ -14963,7 +14981,11 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                                 r.at.dy = 0.0
                             elif r.at.x is not None and r.at.y is None:
                                 r.at.y = prev_y
-                    lines = _settle_lines_of(seg_runs, cur_x, cur_y, keep_last_space=keep_last_space)
+                    lines = _settle_lines_of(
+                        seg_runs, cur_x, cur_y, here.named,
+                        keep_last_space=keep_last_space,
+                        drop_first_anchor=(after_tp and not first_had_x),
+                    )
                     seg_here = here.clone()
                     pitch = _settle_join_lines(lines, seg_here.font, seg_here.named)
                     if pitch is not None:
@@ -15006,7 +15028,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         if ours:
             _settle_write_text(node, None, here, runs, True, kept_non_text, tspan_tag)
             return
-    lines = _settle_lines_of(runs, x, y)
+    lines = _settle_lines_of(runs, x, y, here.named)
     pitch = _settle_join_lines(lines, here.font, here.named)
     if pitch is not None:
         here.named["line-height"] = _settle_points(pitch, here)
