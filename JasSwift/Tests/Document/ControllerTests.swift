@@ -1990,3 +1990,63 @@ private func setupTwoRectSelection() -> Controller {
     #expect(gLarge.elements <= 2 * 400 + 4,
             "expected O(N) copied child slots in group for 400 shapes, got \(gLarge.elements)")
 }
+
+/// Row 856: marquee and lasso apply the same hidden/locked rule to
+/// `TransformedElem` wrappers (around a shape or a group) as to plain `Group`s.
+@Test func marqueeAndLassoSkipHiddenAndLockedInTransformedWrapper() {
+    func makeRect(x: Double, locked: Bool = false, vis: Visibility = .preview) -> Element {
+        .rect(Rect(x: x, y: 5, width: 10, height: 10,
+                   fill: Fill(color: Color(r: 1, g: 0, b: 0)),
+                   locked: locked, visibility: vis))
+    }
+    let r = makeRect(x: 5)
+    let hid = makeRect(x: 5, vis: .invisible)
+    let lock = makeRect(x: 5, locked: true)
+    let seenFar = makeRect(x: 100)
+    let scale2 = Transform.scale(2, 1)
+    func wrap(_ child: Element) -> Element {
+        .live(.transformed(TransformedElem(child: child, matrix: scale2, scaleStrokes: false)))
+    }
+    func grp(_ kids: [Element]) -> Element {
+        .group(Group(children: kids))
+    }
+    func runBoth(_ elem: Element, _ rect: (Double, Double, Double, Double)) -> ([[Int]], [[Int]]) {
+        let (rx, ry, rw, rh) = rect
+        let poly = [(rx, ry), (rx + rw, ry), (rx + rw, ry + rh), (rx, ry + rh)]
+        let doc = Document(layers: [Layer(children: [elem])])
+        let m1 = Model(document: doc)
+        Controller(model: m1).selectRect(x: rx, y: ry, width: rw, height: rh, extend: false)
+        let m2 = Model(document: doc)
+        Controller(model: m2).selectPolygon(polygon: poly, extend: false)
+        return (m1.document.selection.map(\.path), m2.document.selection.map(\.path))
+    }
+
+    let (w1, w2) = runBoth(wrap(r), (0, 0, 40, 40))
+    #expect(w1 == [[0, 0]] && w2 == [[0, 0]])
+    let (h1, h2) = runBoth(wrap(hid), (0, 0, 40, 40))
+    #expect(h1.isEmpty && h2.isEmpty)
+    let (l1, l2) = runBoth(wrap(lock), (0, 0, 40, 40))
+    #expect(l1.isEmpty && l2.isEmpty)
+    let (n1, n2) = runBoth(wrap(wrap(hid)), (0, 0, 80, 40))
+    #expect(n1.isEmpty && n2.isEmpty)
+
+    let wgHid = wrap(grp([hid, seenFar]))
+    let wgLock = wrap(grp([lock, seenFar]))
+    let (gh1, gh2) = runBoth(wgHid, (0, 0, 40, 40))
+    #expect(gh1.isEmpty && gh2.isEmpty)
+    let (gv1, gv2) = runBoth(wgHid, (190, 0, 40, 40))
+    #expect(gv1 == [[0, 0]] && gv2 == [[0, 0]])
+    let (gl1, gl2) = runBoth(wgLock, (0, 0, 40, 40))
+    #expect(gl1.isEmpty && gl2.isEmpty)
+    let (glv1, glv2) = runBoth(wgLock, (190, 0, 40, 40))
+    #expect(glv1 == [[0, 0]] && glv2 == [[0, 0]])
+
+    let (gw1, gw2) = runBoth(grp([wrap(hid)]), (0, 0, 40, 40))
+    #expect(gw1.isEmpty && gw2.isEmpty)
+    let (gwl1, gwl2) = runBoth(grp([wrap(lock)]), (0, 0, 40, 40))
+    #expect(gwl1.isEmpty && gwl2.isEmpty)
+    let (pg1, pg2) = runBoth(grp([hid, seenFar]), (0, 0, 18, 40))
+    #expect(pg1.isEmpty && pg2.isEmpty)
+    let (pgl1, pgl2) = runBoth(grp([lock, seenFar]), (0, 0, 18, 40))
+    #expect(pgl1.isEmpty && pgl2.isEmpty)
+}

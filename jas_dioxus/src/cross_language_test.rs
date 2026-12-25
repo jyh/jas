@@ -6794,6 +6794,12 @@ pub(crate) mod tests {
         run_operation_fixture("operations/marquee_transformed.json");
     }
 
+    /// Row 856: marquee selection skips hidden/locked shapes and group members inside TransformedElem.
+    #[test]
+    fn operation_marquee_transformed_hidden_locked() {
+        run_operation_fixture("operations/marquee_transformed_hidden_locked.json");
+    }
+
     /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through
     /// `Document::cycling_element_visibility` / `naming_element`.
     #[test]

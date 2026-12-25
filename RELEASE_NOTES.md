@@ -22,6 +22,58 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — A marquee and a lasso pass over a hidden or locked shape inside a transformed wrapper (web, Mac and Windows)
+
+**Affects:** drawings with a shape or a group whose scale is kept beside it, as a file of ours may hold, and groups inside groups.
+
+**Before:** a marquee over a hidden or locked shape inside such a wrapper selected the wrapper. A marquee over the empty gap between the members of a group inside a group selected the outer group.
+
+**Now:** one rule at every depth: a group or a wrapper is selected when a free, visible shape inside it is touched, and it is selected alone.
+
+**Not changed:** a click on such a wrapper still selects it.
+
+**Pinned by** `test_fixtures/operations/marquee_transformed_hidden_locked.json`.
+
+## 2026-12-25 — Pasting a damaged SVG drawing says so (web and Mac)
+
+**Affects:** Paste, Paste in Place and Paste, Preserving Layers when the clipboard holds a text that begins as an SVG drawing and is not well-formed (cut short, for example).
+
+**Before:** nothing was pasted and nothing was said.
+
+**Now:** a notice says that the clipboard is not a complete SVG drawing and that nothing was pasted. The title of this notice and of the one that File > Open shows is now "The Drawing Could Not Be Read"; it was "The File Was Not Opened". A text that only looks like a drawing, one cut at `<svg` for example, is pasted as a text in every app.
+
+**Pinned by** `paste_refused_notice` in `test_fixtures/svg_open_notice/broken_xml.json`.
+
+## 2026-12-25 — Font-relative root `<svg>` `width`/`height` (`em`, `rem`, `ex`, `ch`, `calc()`) scale the `viewBox` and page sheet (every app)
+
+**Affects:** imported SVG drawings whose root `<svg>` declares `width` and/or `height` in font-relative units (`em`, `rem`, `ex`, `ch`, `rex`, `rch`, `ic`, `ric`) or `calc()` expressions combining them, with or without an explicit root `font-size` (by presentation attribute, inline `style`, `<style>` rule, or `font` shorthand) and with or without a `viewBox`.
+
+**Before:** `_root_user_unit_pt` / `root_user_unit_pt` / `rootUserUnitPt` and `root_sheet` / `rootSheet` only resolved absolute length units on the root `<svg>`, so `<svg width="20em" height="10em" viewBox="0 0 200 100">` fell back to the `viewBox` size (`200×100`) instead of `320×160` (and opened without a `viewBox` onto the default Letter sheet instead of `320×160`).
+
+**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg.rs`), and Swift (`JasSwift/Sources/Geometry/Svg.swift`) resolve concrete root `<svg>` `width`/`height` lengths against the root's computed `font-size` (default `16px`, honouring `font-size` and `font` shorthand from attributes, inline `style`, and `<style>` rules, while rejecting negative values, `%`, and viewport-relative units) for both the `viewBox` scale and the opened document's root sheet.
+
+**Pinned by:** `r813_root_size_*` (13 cases) in `test_fixtures/svg_css/css_geometry.json` and updated `a_page_size_of_10em` / `a_page_size_of_2ex` in `test_fixtures/svg_css/spellings.json` across Python, Rust, and Swift, plus `font_relative_root_sizes_become_the_sheet` (`jas_dioxus/src/geometry/svg.rs`) and `svgFontRelativeRootSizesBecomeTheSheet` (`JasSwift/Tests/Geometry/SvgRootSheetTests.swift`).
+
+## 2026-12-25 — CSS `@import` for `data:text/css` stylesheets, `@import ... layer(...)` ordering, and external-stylesheet notice (every app)
+
+**Affects:** imported SVG drawings whose `<style>` block begins with `@import` rules pointing to inline `data:text/css` stylesheets (quoted, unquoted `url(...)`, bare string, or `;base64`), `@import ... layer(...)` / `layer` cascade-layer declarations, `supports(...)` or media conditions on `@import`, or external stylesheet references.
+
+**Before:** all `@import` rules were silently skipped: `data:text/css` stylesheets never applied, `@import url(...) layer(a)` failed to register layer `a` ahead of later `@layer` blocks, and external `@import` URLs were omitted from the File > Open unread-parts notice.
+
+**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg.rs`), and Swift (`JasSwift/Sources/Geometry/Svg.swift`) parse top-level `@import` rules before `@namespace` and style/block rules, register named or anonymous `layer` entries when `supports(...)` and media conditions match, decode and apply inline `data:text/css` sheets (bounded in depth, count, and total decoded bytes) with isolated `@namespace` scope, and report non-`data:` `@import` rules as `external stylesheets` (`external_stylesheet` in `workspace/dialogs/open_unread_notice.yaml`) without ever fetching external URLs.
+
+**Pinned by:** `r779_import_*` in `test_fixtures/svg_css/css_cascade.json` and `external_css_import_*` / `data_css_import_*` in `test_fixtures/svg_open_notice/unread_parts.json`.
+
+## 2026-12-25 — SVG files with undeclared namespace prefixes or non-URI `xmlns` declarations open across every app
+
+**Affects:** imported SVG drawings that use a namespace prefix without declaring it (such as `xlink:href` with no `xmlns:xlink`, common in SVGs copied out of a web page, or custom prefixes on tags/attributes) or that declare a namespace whose value is not a strict URI (such as `xmlns:a="h tp://x"`).
+
+**Before:** the web and Windows opened these files, while the Mac and the reference refused undeclared prefixes and the Mac also refused non-URI namespace declarations. The Mac app stopped, with every open drawing, when such a fault stood before an element whose default namespace has no scheme (`<metadata xmlns="notes">`).
+
+**Now:** when Expat (reference) or Foundation `XMLDocument` (Mac) refuses an SVG, `_mend_svg_namespaces` (`jas/geometry/svg.py`) and `mendSvgNamespaces` (`JasSwift/Sources/Geometry/SvgForeign.swift`) declare missing namespace prefixes on the root element (binding `xlink`, `svg`, `jas`, `inkscape`, and `sodipodi` to their standard URIs and arbitrary prefixes to unique `urn:undeclared:*` URIs, without letting synthetic declarations trigger old-file miter-limit 10 detection) and on the Mac replace non-URI `xmlns` / `xmlns:<prefix>` values with deterministic valid URIs; sound SVGs (including DOCTYPE `ATTLIST` namespace declarations) bypass the mend completely, while ill-formed XML stays refused. On the Mac a default namespace with no scheme is written as an absolute one before the parser reads it, and the tree then gets the file's own word back, so a style sheet's `@namespace` still goes by it.
+
+**Pinned by:** `undeclared_xlink_prefix`, `undeclared_tag_and_attr_prefix`, `undeclared_prefix_outside_child_scope`, `non_uri_prefixed_namespace`, `non_uri_default_namespace` and the three `*_relative_default_namespace` cases in `test_fixtures/svg_open_notice/broken_xml.json` (73 cases), `r878_a_sheet_goes_by_a_relative_namespace` in `test_fixtures/svg_css/css_cascade.json`, `undeclared_inkscape_layer_defaults_to_4` in `test_fixtures/svg_miter/miter_limit.json`, plus `test_undeclared_xlink_resolves_target_and_unread` / `test_undeclared_layer_and_attlist_not_mended` / `svg_undeclared_xlink_resolves_target_and_unread` / `svgUndeclaredXlinkResolvesTargetAndUnread`.
+
 ## 2026-12-24 — CSS Values 4 math functions and `clamp(none, ...)` inside CSS color values (every app)
 
 **Affects:** imported SVG drawings whose color channels, hue angles, alpha values, relative-color channel expressions, or `color-mix()` percentage weights (in presentation attributes, inline `style`, or `<style>` rules) use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`) or `clamp()` with `none` bounds.

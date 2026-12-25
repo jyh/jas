@@ -766,6 +766,8 @@ public enum LayersPanel {
         // when unreadable), handed to the op layer's `paste` op: the run, the
         // SVG-or-text rule and the lock are that one law, which self-brackets,
         // so a paste of nothing records nothing. Rust's `doc.paste`.
+        // Row 862: when nothing landed because the payload begins as SVG yet is
+        // not well-formed XML, open `open_refused_notice` with clipboard wording.
         let docPasteHandler: PlatformEffect = { value, callCtx, _ in
             guard let spec = value as? [String: Any],
                   let offset = jsonNumber(spec["offset"]) else { return nil }
@@ -773,8 +775,24 @@ public enum LayersPanel {
             if let expr = spec["text"] as? String, case .string(let t) = evaluate(expr, context: callCtx) {
                 text = t
             }
+            let genBefore = model.generation
             opApply(model, controller, ["op": "paste", "text": text, "offset": offset,
                                         "preserve_layers": jsonBool(spec["preserve_layers"]) ?? false])
+            if model.generation == genBefore, let notice = pasteRefusedNoticeParams(text as? String) {
+                var literal: [String: Any] = [:]
+                for (k, v) in notice {
+                    if let b = v as? Bool {
+                        literal[k] = b ? "true" : "false"
+                    } else if let s = v as? String {
+                        literal[k] = "'\(s)'"
+                    }
+                }
+                let ws = WorkspaceData.load()
+                runEffects([["open_dialog": ["id": "open_refused_notice", "params": literal] as [String: Any]]],
+                           ctx: callCtx, store: model.stateStore,
+                           actions: ws?.actions(), dialogs: ws?.data["dialogs"] as? [String: Any],
+                           model: model)
+            }
             return nil
         }
 

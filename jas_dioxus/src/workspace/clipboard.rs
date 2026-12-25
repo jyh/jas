@@ -497,6 +497,7 @@ pub(crate) fn paste_into_session(st: &mut AppState, text: Option<&str>) -> bool 
 pub(crate) fn clipboard_read_and_paste(
     app: Rc<RefCell<AppState>>,
     mut revision: Signal<u64>,
+    mut dialog_sig: Signal<Option<crate::interpreter::dialog_state::DialogState>>,
     action: &'static str,
 ) {
     wasm_bindgen_futures::spawn_local(async move {
@@ -524,11 +525,14 @@ pub(crate) fn clipboard_read_and_paste(
         // clipboard, "" for an empty one), and the op layer's one paste law
         // (the run, the SVG-or-text rule, the lock, one undo step) does the
         // rest. The offsets are the YAML's, so no web site carries one.
+        // Row 862: a malformed SVG payload returns a deferred `open_dialog`
+        // for `open_refused_notice`, applied once the AppState borrow drops.
         let mut params = serde_json::Map::new();
         params.insert("clipboard".into(),
             clipboard_text.map_or(serde_json::Value::Null, serde_json::Value::String));
-        let _ = crate::interpreter::renderer::dispatch_action(action, &params, &mut st);
+        let deferred = crate::interpreter::renderer::dispatch_action(action, &params, &mut st);
         drop(st);
+        crate::interpreter::renderer::apply_deferred_dialog_effects(&deferred, &app, &mut dialog_sig);
         revision += 1;
     });
 }

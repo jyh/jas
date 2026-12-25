@@ -3539,11 +3539,54 @@ fn polygon_in_parent_space(
     Some(poly.iter().map(|&(x, y)| inv.apply_point(x, y)).collect())
 }
 
+/// `outer · inner`, where `None` is the identity.
+fn compose_selection_frame(
+    outer: Option<crate::geometry::element::Transform>,
+    inner: Option<crate::geometry::element::Transform>,
+) -> Option<crate::geometry::element::Transform> {
+    match (outer, inner) {
+        (Some(o), Some(i)) => Some(o.multiply(&i)),
+        (o, i) => o.or(i),
+    }
+}
+
+/// Whether a free, visible leaf of this unit is hit: one rule for a group, a
+/// layer in a layer, a `TransformedElem` wrapper and a leaf (row 856). A locked
+/// or hidden element never answers for its unit, and a lock binds what is
+/// inside it (transcripts/LAYER_STRUCTURE.md section 13). The band ASKS about
+/// members and ANSWERS with the unit alone (section 16.4), so the caller pushes
+/// one path. Twin of JasSwift `selectableUnitHits`.
+fn selectable_unit_hits(
+    elem: &Element,
+    ancestor_vis: crate::geometry::element::Visibility,
+    parent_frame: Option<crate::geometry::element::Transform>,
+    predicate: &dyn Fn(&Element, Option<crate::geometry::element::Transform>) -> bool,
+) -> bool {
+    use crate::geometry::element::Visibility;
+    if elem.locked() {
+        return false;
+    }
+    let vis = std::cmp::min(ancestor_vis, elem.visibility());
+    if vis == Visibility::Invisible {
+        return false;
+    }
+    if elem.is_group_or_layer() {
+        let child_frame = compose_selection_frame(parent_frame, elem.transform().copied());
+        return elem.children().is_some_and(|children| {
+            children.iter().any(|c| selectable_unit_hits(c, vis, child_frame, predicate))
+        });
+    }
+    if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem {
+        let child_frame = compose_selection_frame(parent_frame, elem.child_frame_transform());
+        return selectable_unit_hits(&t.child, vis, child_frame, predicate);
+    }
+    predicate(elem, parent_frame)
+}
+
 /// The predicate's second argument is the element's PARENT frame: the
 /// transform mapping its parent's space to document space (`None` is the
-/// identity) — the layer's transform for a layer child, and the layer's
-/// composed with the group's for a group member (transform-correct path verbs
-/// S6). Twin of JasSwift `selectFlat`.
+/// identity), composed down through each group and wrapper (transform-correct
+/// path verbs S6). Twin of JasSwift `selectFlat`.
 fn select_flat(
     model: &mut Model,
     predicate: impl Fn(&Element, Option<crate::geometry::element::Transform>) -> bool,
@@ -3554,19 +3597,6 @@ fn select_flat(
     let mut entries: Selection = Vec::new();
     for (li, layer) in doc.layers.iter().enumerate() {
         let layer_vis = layer.visibility();
-        // A locked layer's subtree is non-selectable by INHERITANCE — lock is
-        // not materialized onto children (transcripts/LAYER_STRUCTURE.md §13,
-        // RULED 2026-07-28), so the guard has to be an ancestor-aware read at
-        // every level rather than a flag on each element. Mirrors the hit_test
-        // path and JasSwift `selectFlat`.
-        //
-        // HONEST NOTE ON WHAT IS WATCHED. This walk is three levels deep, and
-        // the layer guard below is the one that enforces at levels 1 and 2:
-        // under it, `effective_locked` at those depths is ALGEBRAICALLY the
-        // element's own flag, so those two reads are expressive rather than
-        // behavioural and no mutation can turn them red (measured: reverting
-        // either to `.locked()` leaves the whole suite green). The GRANDCHILD
-        // read further down is the behavioural change, and it does red.
         if doc.effective_locked(&vec![li]) || layer_vis == Visibility::Invisible {
             continue;
         }
@@ -3576,43 +3606,7 @@ fn select_flat(
                 if doc.effective_locked(&vec![li, ci]) {
                     continue;
                 }
-                let child_vis = std::cmp::min(layer_vis, child.visibility());
-                if child_vis == Visibility::Invisible {
-                    continue;
-                }
-                // A layer in a layer answers as a group does.
-                if child.is_group_or_layer() {
-                    // A locked grandchild neither TRIGGERS the group selection
-                    // nor JOINS it. Before §13 the predicate ran over every
-                    // grandchild unguarded, so a rubber band that touched only
-                    // a locked member dragged the group and its unlocked
-                    // siblings into the selection with it.
-                    //
-                    // §16.4 (RULED 2026-07-29): the band ASKS about members,
-                    // but ANSWERS with the group alone. This branch used to
-                    // push the group AND every unlocked member, which is the
-                    // one selection shape no operation reads coherently:
-                    // `copy_selection` copies the group whole and then copies
-                    // each member INTO the source group, so marquee-then-
-                    // duplicate left the SOURCE holding four children instead
-                    // of two. Move and delete survived it only by accident.
-                    let group_frame = match (layer_frame, child.transform()) {
-                        (Some(l), Some(g)) => Some(l.multiply(g)),
-                        (l, g) => l.or(g.copied()),
-                    };
-                    if let Some(grandchildren) = child.children()
-                        && grandchildren.iter().enumerate().any(|(gi, gc)| {
-                            // A hidden member does not answer for its group
-                            // (INVISIBLE, 2026-10-17); the group's own and its
-                            // layer's visibility were read above.
-                            !doc.effective_locked(&vec![li, ci, gi])
-                                && std::cmp::min(child_vis, gc.visibility()) != Visibility::Invisible
-                                && predicate(gc, group_frame)
-                        })
-                    {
-                        entries.push(ElementSelection::all(vec![li, ci]));
-                    }
-                } else if predicate(child, layer_frame) {
+                if selectable_unit_hits(child, layer_vis, layer_frame, &predicate) {
                     entries.push(ElementSelection::all(vec![li, ci]));
                 }
             }
@@ -3632,14 +3626,9 @@ fn select_flat(
 /// seat design 2026-11-08 g11-marquee-scope). The descent to `root` composes
 /// each ancestor's visibility cap and transform, as `select_flat`'s layer and
 /// group steps do; a root that does not resolve to a container selects
-/// NOTHING, never the layer walk (a root naming nothing is a defect, and a
-/// fallback would hide it). Each child then answers as a layer child does: a
-/// group with the group alone (section 16.4), a leaf on the predicate in the
-/// root's frame. There is no guard on the root's own lock or visibility: each
-/// child's `effective_locked` reads the root's lock down the path and its
-/// visibility folds the root's, so such a guard would be expressive only (the
-/// reference measured it by mutant). Twin of JasSwift `selectFlatIn` and the
-/// reference `_select_flat_in`.
+/// NOTHING, never the layer walk. Each child answers via `selectable_unit_hits`
+/// (one rule for groups and transformed wrappers, row 856). Twin of JasSwift
+/// `selectFlatIn` and the reference `_select_flat_in`.
 fn select_flat_in(
     model: &mut Model,
     root: &[usize],
@@ -3658,10 +3647,7 @@ fn select_flat_in(
                 return None;
             }
             let kid: &Element = node.children()?.get(idx)?;
-            let kid_frame = match (frame, kid.transform()) {
-                (Some(f), Some(t)) => Some(f.multiply(t)),
-                (f, t) => f.or(t.copied()),
-            };
+            let kid_frame = compose_selection_frame(frame, kid.transform().copied());
             Some((kid, std::cmp::min(vis, kid.visibility()), kid_frame))
         });
     }
@@ -3675,27 +3661,7 @@ fn select_flat_in(
             if doc.effective_locked(&path) {
                 continue;
             }
-            let child_vis = std::cmp::min(vis, child.visibility());
-            if child_vis == Visibility::Invisible {
-                continue;
-            }
-            if child.is_group_or_layer() {
-                let group_frame = match (frame, child.transform()) {
-                    (Some(f), Some(g)) => Some(f.multiply(g)),
-                    (f, g) => f.or(g.copied()),
-                };
-                if let Some(grandchildren) = child.children()
-                    && grandchildren.iter().enumerate().any(|(gi, gc)| {
-                        let mut gpath = path.clone();
-                        gpath.push(gi);
-                        !doc.effective_locked(&gpath)
-                            && std::cmp::min(child_vis, gc.visibility()) != Visibility::Invisible
-                            && predicate(gc, group_frame)
-                    })
-                {
-                    entries.push(ElementSelection::all(path));
-                }
-            } else if predicate(child, frame) {
+            if selectable_unit_hits(child, vis, frame, &predicate) {
                 entries.push(ElementSelection::all(path));
             }
         }
@@ -11055,5 +11021,85 @@ mod ungroup_all_preservation_tests {
         let Some(TspanStroke::Paint(b4)) = t4.tspans[1].stroke else { panic!() };
         assert_eq!(b4.opacity, 0.4);
         assert_eq!(t4.tspans[2].stroke, Some(TspanStroke::None));
+    }
+
+    #[test]
+    fn marquee_and_lasso_skip_hidden_and_locked_in_transformed_wrapper() {
+        use crate::geometry::element::{CommonProps, Fill, GroupElem, LayerElem, RectElem, Transform, Visibility};
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use std::rc::Rc;
+
+        let make_rect = |x: f64, locked: bool, vis: Visibility| {
+            Element::Rect(RectElem {
+                x,
+                y: 5.0,
+                width: 10.0,
+                height: 10.0,
+                rx: 0.0,
+                ry: 0.0,
+                fill: Some(Fill::new(Color::rgb(1.0, 0.0, 0.0))),
+                stroke: None,
+                fill_gradient: None,
+                stroke_gradient: None,
+                common: CommonProps { locked, visibility: vis, ..Default::default() },
+            })
+        };
+        let r = make_rect(5.0, false, Visibility::Preview);
+        let hid = make_rect(5.0, false, Visibility::Invisible);
+        let lock = make_rect(5.0, true, Visibility::Preview);
+        let seen_far = make_rect(100.0, false, Visibility::Preview);
+        let scale2 = Transform::scale(2.0, 1.0);
+        let wrap = |child: Element| {
+            Element::Live(LiveVariant::Transformed(TransformedElem::new(Rc::new(child), scale2, false)))
+        };
+        let grp = |kids: Vec<Element>| {
+            Element::Group(GroupElem {
+                children: kids.into_iter().map(Rc::new).collect(),
+                common: Default::default(),
+                isolated_blending: false,
+                knockout_group: false,
+            })
+        };
+        let run_both = |elem: Element, rect: (f64, f64, f64, f64)| -> (Vec<ElementPath>, Vec<ElementPath>) {
+            let (rx, ry, rw, rh) = rect;
+            let poly = [(rx, ry), (rx + rw, ry), (rx + rw, ry + rh), (rx, ry + rh)];
+            let mk_doc = || Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(elem.clone())],
+                    common: Default::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: vec![],
+                ..Document::default()
+            };
+            let mut m1 = Model::new(mk_doc(), None);
+            Controller::select_rect(&mut m1, rx, ry, rw, rh, false);
+            let mut m2 = Model::new(mk_doc(), None);
+            Controller::select_polygon(&mut m2, &poly, false);
+            (
+                m1.document().selection.iter().map(|s| s.path.clone()).collect(),
+                m2.document().selection.iter().map(|s| s.path.clone()).collect(),
+            )
+        };
+
+        assert_eq!(run_both(wrap(r.clone()), (0.0, 0.0, 40.0, 40.0)), (vec![vec![0, 0]], vec![vec![0, 0]]));
+        assert_eq!(run_both(wrap(hid.clone()), (0.0, 0.0, 40.0, 40.0)), (vec![], vec![]));
+        assert_eq!(run_both(wrap(lock.clone()), (0.0, 0.0, 40.0, 40.0)), (vec![], vec![]));
+        assert_eq!(run_both(wrap(wrap(hid.clone())), (0.0, 0.0, 80.0, 40.0)), (vec![], vec![]));
+
+        let wg_hid = wrap(grp(vec![hid.clone(), seen_far.clone()]));
+        let wg_lock = wrap(grp(vec![lock.clone(), seen_far.clone()]));
+        assert_eq!(run_both(wg_hid.clone(), (0.0, 0.0, 40.0, 40.0)), (vec![], vec![]));
+        assert_eq!(run_both(wg_hid, (190.0, 0.0, 40.0, 40.0)), (vec![vec![0, 0]], vec![vec![0, 0]]));
+        assert_eq!(run_both(wg_lock.clone(), (0.0, 0.0, 40.0, 40.0)), (vec![], vec![]));
+        assert_eq!(run_both(wg_lock, (190.0, 0.0, 40.0, 40.0)), (vec![vec![0, 0]], vec![vec![0, 0]]));
+
+        assert_eq!(run_both(grp(vec![wrap(hid.clone())]), (0.0, 0.0, 40.0, 40.0)), (vec![], vec![]));
+        assert_eq!(run_both(grp(vec![wrap(lock.clone())]), (0.0, 0.0, 40.0, 40.0)), (vec![], vec![]));
+        assert_eq!(run_both(grp(vec![hid, seen_far.clone()]), (0.0, 0.0, 18.0, 40.0)), (vec![], vec![]));
+        assert_eq!(run_both(grp(vec![lock, seen_far]), (0.0, 0.0, 18.0, 40.0)), (vec![], vec![]));
     }
 }

@@ -3581,6 +3581,7 @@ class CanvasNSView: NSView {
     var onToolRead: (() -> Tool)?
     var onToolChange: ((Tool) -> Void)?
     var onFocus: (() -> Void)?
+    var onOpenDialog: ((String, [String: Any]) -> Void)?
     /// Tool to restore when spacebar pass-through to Hand
     /// releases. nil when no Space-held pass-through is active. Per
     /// HAND_TOOL.md §Spacebar pass-through.
@@ -4866,7 +4867,7 @@ class CanvasNSView: NSView {
 
     @objc private func contextPaste(_ sender: Any?) {
         guard let model = controller?.model, !MenuActions.runInTextSession("paste", model: model) else { return }
-        EditClipboard.paste(action: "paste", model: model, pasteboard: pasteboard)
+        EditClipboard.paste(action: "paste", model: model, pasteboard: pasteboard, onDialogOpened: onOpenDialog)
     }
 
     @objc private func contextDelete(_ sender: Any?) {
@@ -5049,6 +5050,7 @@ struct CanvasRepresentable: NSViewRepresentable {
     let controller: Controller
     @Binding var currentTool: Tool
     var onFocus: (() -> Void)?
+    var onOpenDialog: ((String, [String: Any]) -> Void)?
 
     func makeNSView(context: Context) -> CanvasNSView {
         let view = CanvasNSView()
@@ -5064,6 +5066,7 @@ struct CanvasRepresentable: NSViewRepresentable {
         view.onToolRead = { [self] in self.currentTool }
         view.onToolChange = { [self] tool in self.currentTool = tool }
         view.onFocus = onFocus
+        view.onOpenDialog = onOpenDialog
         return view
     }
 
@@ -5074,6 +5077,7 @@ struct CanvasRepresentable: NSViewRepresentable {
         nsView.onToolRead = { [self] in self.currentTool }
         nsView.onToolChange = { [self] tool in self.currentTool = tool }
         nsView.onFocus = onFocus
+        nsView.onOpenDialog = onOpenDialog
         // SH-5: repaint only when canvas-relevant state changed. SwiftUI re-runs
         // updateNSView for any observed @Published churn (panel state, recent
         // colors, hover, …); most does not touch the canvas, and unconditionally

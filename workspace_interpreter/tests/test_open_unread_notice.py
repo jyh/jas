@@ -61,7 +61,7 @@ def test_open_unread_notice_corpus():
     with open(FIXTURE_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) >= 17
+    assert len(cases) >= 30
 
     unread_fn = getattr(svg_mod, "svg_unread_parts", None)
     assert unread_fn is not None, "jas/geometry/svg.py missing svg_unread_parts"
@@ -86,6 +86,23 @@ def test_open_unread_notice_corpus():
         assert vis2 == case["expected_overwrite_visible"], f"{name}: overwrite visible={vis2}"
         line2 = evaluate_text(text_nodes[1]["content"], ctx)
         assert line2 == "If you save over it, they will be gone."
+
+    # Verify all 10 unread kinds join cleanly in open_unread_notice.yaml.
+    all_params = {
+        k: True
+        for k in (
+            "image", "clip_path", "mask", "filter", "pattern", "marker",
+            "foreign_object", "animation", "deep_groups", "external_stylesheet",
+        )
+    }
+    all_params["can_overwrite"] = True
+    dlg_all = _open_dialog_state(ws, "open_unread_notice", all_params)
+    ctx_all = {"state": {}, "dialog": dlg_all["state"], "param": dlg_all["params"]}
+    assert evaluate_text(text_nodes[0]["content"], ctx_all) == (
+        "This file has things that were left out: images, clipping paths, masks, "
+        "filters, patterns, markers, embedded objects, animations, deeply nested groups "
+        "and external stylesheets."
+    )
 
 
 def test_open_unread_notice_deep_use_chain_and_cycles():
@@ -141,7 +158,7 @@ def test_broken_xml_corpus():
     with open(BROKEN_XML_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) == 65
+    assert len(cases) == 73
     notice = data["refused_notice"]
     for case in cases:
         name = case["name"]
@@ -183,3 +200,100 @@ def test_a_refused_file_says_so():
     assert len(want["names"]) == 8
     for name in want["names"]:
         assert said(name) == [line.replace(want["filename"], name) for line in want["lines"]], name
+
+
+def test_undeclared_xlink_resolves_target_and_unread():
+    """Row 860: undeclared ``xlink:href`` resolves its target and feeds unread-parts."""
+    svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10"/></defs><use xlink:href="#r"/></svg>'
+    doc = svg_mod.try_svg_to_document(svg)
+    assert doc is not None
+    assert len(doc.layers) == 1 and len(doc.layers[0].children) == 1
+    assert type(doc.layers[0].children[0]).__name__ == "Rect"
+
+    unread_svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>'
+    assert svg_mod.svg_unread_parts(unread_svg) == ["image"]
+
+
+def test_undeclared_layer_and_attlist_not_mended():
+    """Row 860 review (line 306): synthetic xmlns added by the mend must not flip
+    _is_old_jas_svg to miter 10, and sound SVGs (including DOCTYPE ATTLIST
+    namespace declarations) must bypass the mend entirely."""
+    undecl_layer = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<g inkscape:groupmode="layer" inkscape:label="Bg">'
+        '<path d="M0 0 L10 0 L10 10" fill="none" stroke="black"/>'
+        '</g></svg>'
+    )
+    doc = svg_mod.try_svg_to_document(undecl_layer)
+    assert doc is not None
+    assert doc.layers[0].name == "Bg"
+    assert doc.layers[0].children[0].stroke.miter_limit == 4.0
+
+    attlist_ink = (
+        '<!DOCTYPE svg [<!ATTLIST svg xmlns:ink CDATA #FIXED '
+        '"http://www.inkscape.org/namespaces/inkscape">]>'
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<g ink:groupmode="layer" ink:label="Bg"><rect width="10" height="10"/></g></svg>'
+    )
+    doc_ink = svg_mod.try_svg_to_document(attlist_ink)
+    assert doc_ink is not None
+    assert doc_ink.layers[0].name == "Bg"
+
+    attlist_jas = (
+        '<!DOCTYPE svg [<!ATTLIST svg xmlns:jas CDATA #FIXED '
+        '"http://example.com/not-jas">]>'
+        '<svg xmlns="http://www.w3.org/2000/svg" jas:note="1">'
+        '<path d="M0 0 L10 0 L10 10" fill="none" stroke="black"/></svg>'
+    )
+    doc_jas = svg_mod.try_svg_to_document(attlist_jas)
+    assert doc_jas is not None
+    assert doc_jas.layers[0].children[0].stroke.miter_limit == 4.0
+
+    # Sound files must not invoke _mend_svg_namespaces at all.
+    calls = []
+    orig = svg_mod._mend_svg_namespaces
+    def spy(*a, **k):
+        calls.append(1)
+        return orig(*a, **k)
+    svg_mod._mend_svg_namespaces = spy
+    try:
+        assert svg_mod.try_svg_to_document('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>') is not None
+    finally:
+        svg_mod._mend_svg_namespaces = orig
+    assert calls == []
+
+
+def test_a_refused_pasted_svg_says_so():
+    """Row 862: a clipboard payload that begins as SVG yet is not well-formed
+    XML opens ``open_refused_notice.yaml`` in the corpus's clipboard words; a
+    well-formed SVG (including an empty one) and non-SVG text stay silent."""
+    from document import op_apply as op_mod
+
+    with open(BROKEN_XML_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    want = data["paste_refused_notice"]
+    ws = load_workspace(os.path.join(REPO_ROOT, "workspace"))
+    spec = ws["dialogs"]["open_refused_notice"]
+    assert spec["summary"] == want["summary"]
+
+    def said(params):
+        dlg = _open_dialog_state(ws, "open_refused_notice", params)
+        ctx = {"state": {}, "dialog": dlg["state"], "param": dlg["params"]}
+        return [evaluate_text(c["content"], ctx) for c in spec["content"]["children"] if c.get("type") == "text"]
+
+    for case in data["cases"]:
+        name = case["name"]
+        params = op_mod.paste_refused_notice_params(case["svg"])
+        if not case["well_formed"]:
+            assert params is not None, f"{name}: expected paste notice params"
+            assert said(params) == want["lines"], name
+        else:
+            assert params is None, f"{name}: well-formed SVG must not show refused notice"
+
+    for silent in (None, "", "hello from another app", "<b>not svg</b>", "   "):
+        assert op_mod.paste_refused_notice_params(silent) is None, repr(silent)
+    for key, svg in (("begins_as_svg", True), ("begins_as_text", False)):
+        assert [t for t in want[key] if op_mod.clipboard_text_is_svg(t) != svg] == [], key
+    marks = want["after_byte_order_marks"]
+    assert [r for r in marks if op_mod.clipboard_text_is_svg("\ufeff" * r[0] + r[1]) != r[2]] == []
+    assert len(marks) >= 3

@@ -1151,13 +1151,39 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
     # read, `param.clipboard`; null when the read failed) through the op
     # layer's one paste law, as the `paste` op (the run, the SVG-or-text rule,
     # the locked-layer refusal). `offset` is the run's base step.
+    # Row 862: when nothing landed because the payload announced itself as SVG
+    # yet is not well-formed XML, open `open_refused_notice` with clipboard
+    # wording instead of staying silent.
     if "doc.paste" in effect:
         spec = effect["doc.paste"]
         if isinstance(spec, dict) and isinstance(spec.get("offset"), (int, float)):
             text = evaluate(str(spec.get("text", "")), store.eval_context(ctx)).value
-            store.apply_op({"op": "paste", "text": text if isinstance(text, str) else None,
+            clip = text if isinstance(text, str) else None
+            before = store._document
+            store.apply_op({"op": "paste", "text": clip,
                             "offset": float(spec["offset"]),
                             "preserve_layers": spec.get("preserve_layers") is True})
+            if store._document is before and clip:
+                from document.op_apply import paste_refused_notice_params
+                notice = paste_refused_notice_params(clip)
+                if notice is not None:
+                    _dialogs = dialogs
+                    if not _dialogs or "open_refused_notice" not in _dialogs:
+                        import os
+                        from workspace_interpreter.loader import load_workspace
+                        _ws_dir = os.path.join(os.path.dirname(__file__), "..", "workspace")
+                        _dialogs = load_workspace(_ws_dir).get("dialogs", {})
+                    _run_one(
+                        {"open_dialog": {
+                            "id": "open_refused_notice",
+                            "params": {
+                                k: ("true" if v is True else "false" if v is False else repr(v))
+                                for k, v in notice.items()
+                            },
+                        }},
+                        ctx, store, actions, platform_effects, _dialogs,
+                        schema, diagnostics,
+                    )
         return None
 
     # doc.place_instance: { master: <expr> } — the Symbols panel's Place

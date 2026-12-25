@@ -48,12 +48,10 @@ private func trimmed(_ s: String) -> String { trimSvgWs(s) }
 /// character (U+FFFB).
 let svgGapMark = "\u{FFFB}"
 
-/// The file as Foundation's parser must be given it: no DOCTYPE, its own
-/// entities put in place of their names, and the gaps of every text marked.
-/// `nil` when it is malformed before the root, or its entities would fill the
-/// memory. The parser is never shown a DOCTYPE, because it reads the files an
-/// external entity names. Mirrors Rust `parse_xml`.
-func svgForParser(_ svg: String) -> String? {
+/// The file body after stripping non-XML chars, normalizing line ends, dropping
+/// any DOCTYPE (after expanding internal entities), and checking stray `&`.
+/// `nil` when malformed before the root, or its entities would fill memory.
+func svgBodyForParser(_ svg: String) -> String? {
     // A character no XML file can hold is left out: this app saved such files
     // itself until 2026-12-24, and the drawing around it is whole.
     let svg = svg.unicodeScalars.allSatisfy { isXmlChar($0.value) } ? svg
@@ -64,7 +62,470 @@ func svgForParser(_ svg: String) -> String? {
     guard let rest = afterProlog(one, &entities),
           let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities),
           !holdsAStrayAmpersand(body) else { return nil }
-    return markTextGaps(body)
+    return body
+}
+
+/// The file as Foundation's parser must be given it: no DOCTYPE, its own
+/// entities put in place of their names, and the gaps of every text marked.
+/// `nil` when it is malformed before the root, or its entities would fill the
+/// memory. The parser is never shown a DOCTYPE, because it reads the files an
+/// external entity names. Mirrors Rust `parse_xml`.
+func svgForParser(_ svg: String) -> String? {
+    svgBodyForParser(svg).map(markTextGaps)
+}
+
+/// Declares missing XML namespace prefixes (e.g. `xlink:href` without
+/// `xmlns:xlink`) on the root element and replaces non-URI `xmlns` /
+/// `xmlns:<p>` values (e.g. `xmlns:a="h tp://x"`), and a default namespace with
+/// no scheme (`xmlns="notes"`), with a deterministic valid URI, so Foundation's
+/// `XMLDocument` opens the same files as Rust and Python (row 860) and does not
+/// stop the app (`holdsARelativeDefaultNamespace`). `added` holds the UTF-8
+/// bytes of prefixes synthesized onto the root so `isOldJasSvg` does not mistake
+/// them for the file's own declarations; `rewrote` says that a URI was replaced,
+/// for `restoreSaidNamespaces`. `nil` for malformed markup, which is refused.
+func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, rewrote: Bool)? {
+    let bytes = Array(body.utf8)
+    let n = bytes.count
+    guard n > 0, bytes[0] == 0x3C else { return nil } // '<'
+
+    func isWs(_ b: UInt8) -> Bool {
+        b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
+    }
+    func startsWith(_ idx: Int, _ lit: [UInt8]) -> Bool {
+        guard idx + lit.count <= n else { return false }
+        for k in 0..<lit.count where bytes[idx + k] != lit[k] { return false }
+        return true
+    }
+    func findSeq(_ from: Int, _ lit: [UInt8]) -> Int? {
+        let m = lit.count
+        guard m > 0, from + m <= n else { return nil }
+        var p = from
+        let limit = n - m
+        while p <= limit {
+            if bytes[p] == lit[0] {
+                var ok = true
+                for k in 1..<m where bytes[p + k] != lit[k] { ok = false; break }
+                if ok { return p }
+            }
+            p += 1
+        }
+        return nil
+    }
+    func utf8Str(_ a: Int, _ b: Int) -> String {
+        String(decoding: bytes[a..<b], as: UTF8.self)
+    }
+    func isValidNcNameBytes(_ a: Int, _ b: Int) -> Bool {
+        guard a < b else { return false }
+        for k in a..<b where bytes[k] == 0x3A { return false }
+        let s = utf8Str(a, b)
+        return isValidXmlName(s[...])
+    }
+    func qnamePrefix(_ a: Int, _ b: Int) -> String? {
+        var colon = -1
+        for k in a..<b where bytes[k] == 0x3A {
+            if colon >= 0 { return nil }
+            colon = k
+        }
+        guard colon > a, colon + 1 < b else { return nil }
+        let pfx = utf8Str(a, colon)
+        if pfx.utf8.elementsEqual("xml".utf8) || pfx.utf8.elementsEqual("xmlns".utf8) { return nil }
+        guard isValidNcNameBytes(a, colon), isValidNcNameBytes(colon + 1, b) else { return nil }
+        return pfx
+    }
+    func percentEncodeUtf8(_ s: String) -> String {
+        let hex = Array("0123456789ABCDEF".utf8)
+        var out: [UInt8] = []
+        out.reserveCapacity(s.utf8.count)
+        for b in s.utf8 {
+            let unreserved = (0x41...0x5A).contains(b) || (0x61...0x7A).contains(b)
+                || (0x30...0x39).contains(b) || b == 0x2D || b == 0x2E || b == 0x5F || b == 0x7E
+            if unreserved {
+                out.append(b)
+            } else {
+                out.append(0x25)
+                out.append(hex[Int(b >> 4)])
+                out.append(hex[Int(b & 0x0F)])
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+    func undeclaredPrefixUri(_ pfx: String) -> String {
+        switch pfx {
+        case "xlink": return "http://www.w3.org/1999/xlink"
+        case "svg": return "http://www.w3.org/2000/svg"
+        case "jas": return "urn:jas:1"
+        case "inkscape": return "http://www.inkscape.org/namespaces/inkscape"
+        case "sodipodi": return "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+        default: return "urn:undeclared:\(percentEncodeUtf8(pfx))"
+        }
+    }
+    /// Unescape XML 1.0 attribute value (including §3.3.3 whitespace normalization).
+    func unescapeXmlAttr(_ a: Int, _ b: Int) -> String? {
+        var out: [UInt8] = []
+        out.reserveCapacity(b - a)
+        var k = a
+        while k < b {
+            let ch = bytes[k]
+            if ch == 0x09 || ch == 0x0A || ch == 0x0D {
+                out.append(0x20)
+                k += 1
+            } else if ch == 0x26 { // '&'
+                guard let semi = bytes[k..<b].firstIndex(of: 0x3B) else { return nil }
+                let ref = bytes[(k + 1)..<semi]
+                if ref.elementsEqual("amp".utf8) { out.append(0x26) }
+                else if ref.elementsEqual("lt".utf8) { out.append(0x3C) }
+                else if ref.elementsEqual("gt".utf8) { out.append(0x3E) }
+                else if ref.elementsEqual("quot".utf8) { out.append(0x22) }
+                else if ref.elementsEqual("apos".utf8) { out.append(0x27) }
+                else if ref.first == 0x23 {
+                    let isHex = ref.dropFirst().first == 0x78
+                    let digits = ref.dropFirst(isHex ? 2 : 1)
+                    if digits.isEmpty { return nil }
+                    var code: UInt32 = 0
+                    for d in digits {
+                        let v: UInt32
+                        if (0x30...0x39).contains(d) { v = UInt32(d - 0x30) }
+                        else if isHex && (0x41...0x46).contains(d) { v = UInt32(d - 0x41 + 10) }
+                        else if isHex && (0x61...0x66).contains(d) { v = UInt32(d - 0x61 + 10) }
+                        else { return nil }
+                        if code > 0x10FFFF { return nil }
+                        code = code * (isHex ? 16 : 10) + v
+                    }
+                    guard isXmlChar(code), let sc = UnicodeScalar(code) else { return nil }
+                    out.append(contentsOf: String(sc).utf8)
+                } else {
+                    return nil
+                }
+                k = semi + 1
+            } else {
+                out.append(ch)
+                k += 1
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+    /// Strict RFC 3986 ASCII URI-reference check matching libxml2's `xmlParseURI`.
+    func isValidRfc3986UriRef(_ u: String) -> Bool {
+        let bs = Array(u.utf8)
+        let len = bs.count
+        func isAlpha(_ c: UInt8) -> Bool { (0x41...0x5A).contains(c) || (0x61...0x7A).contains(c) }
+        func isDigit(_ c: UInt8) -> Bool { (0x30...0x39).contains(c) }
+        func isHex(_ c: UInt8) -> Bool { isDigit(c) || (0x41...0x46).contains(c) || (0x61...0x66).contains(c) }
+        func isUnreserved(_ c: UInt8) -> Bool {
+            isAlpha(c) || isDigit(c) || c == 0x2D || c == 0x2E || c == 0x5F || c == 0x7E
+        }
+        func isSubDelim(_ c: UInt8) -> Bool {
+            switch c {
+            case 0x21, 0x24, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x3B, 0x3D: return true
+            default: return false
+            }
+        }
+        func checkRange(_ lo: Int, _ hi: Int, allowColon: Bool, allowAt: Bool, allowSlash: Bool, allowQuest: Bool) -> Bool {
+            var p = lo
+            while p < hi {
+                let c = bs[p]
+                if c == 0x25 { // '%'
+                    guard p + 2 < hi, isHex(bs[p + 1]), isHex(bs[p + 2]) else { return false }
+                    p += 3
+                    continue
+                }
+                let ok = isUnreserved(c) || isSubDelim(c)
+                    || (allowColon && c == 0x3A)
+                    || (allowAt && c == 0x40)
+                    || (allowSlash && c == 0x2F)
+                    || (allowQuest && c == 0x3F)
+                if !ok { return false }
+                p += 1
+            }
+            return true
+        }
+        func checkAuthority(_ lo: Int, _ hi: Int) -> Bool {
+            var hostStart = lo
+            if let at = bs[lo..<hi].firstIndex(of: 0x40) {
+                guard checkRange(lo, at, allowColon: true, allowAt: false, allowSlash: false, allowQuest: false) else { return false }
+                hostStart = at + 1
+            }
+            if hostStart < hi && bs[hostStart] == 0x5B { // '[' IP-literal
+                guard let rb = bs[hostStart..<hi].firstIndex(of: 0x5D) else { return false }
+                let inner = (hostStart + 1)..<rb
+                if inner.isEmpty { return false }
+                for k in inner {
+                    let c = bs[k]
+                    if !(isHex(c) || c == 0x3A || c == 0x2E) { return false }
+                }
+                let after = rb + 1
+                if after < hi {
+                    guard bs[after] == 0x3A, after + 1 < hi else { return false }
+                    for k in (after + 1)..<hi where !isDigit(bs[k]) { return false }
+                }
+                return true
+            }
+            var hostEnd = hi
+            if let colon = bs[hostStart..<hi].firstIndex(of: 0x3A) {
+                hostEnd = colon
+                guard colon + 1 < hi else { return false }
+                for k in (colon + 1)..<hi where !isDigit(bs[k]) { return false }
+            }
+            return checkRange(hostStart, hostEnd, allowColon: false, allowAt: false, allowSlash: false, allowQuest: false)
+        }
+        // Reject any non-ASCII or control/space characters up front.
+        for c in bs where c <= 0x20 || c >= 0x7F { return false }
+        var end = len
+        if let hash = bs[0..<end].firstIndex(of: 0x23) {
+            guard checkRange(hash + 1, end, allowColon: true, allowAt: true, allowSlash: true, allowQuest: true) else { return false }
+            end = hash
+        }
+        if let qm = bs[0..<end].firstIndex(of: 0x3F) {
+            guard checkRange(qm + 1, end, allowColon: true, allowAt: true, allowSlash: true, allowQuest: true) else { return false }
+            end = qm
+        }
+        // Determine whether there is a scheme (first ':' before any '/').
+        var colonPos: Int? = nil
+        for k in 0..<end {
+            if bs[k] == 0x2F { break }
+            if bs[k] == 0x3A { colonPos = k; break }
+        }
+        var hierStart = 0
+        if let cp = colonPos {
+            guard cp > 0, isAlpha(bs[0]) else { return false }
+            for k in 1..<cp {
+                let c = bs[k]
+                if !(isAlpha(c) || isDigit(c) || c == 0x2B || c == 0x2D || c == 0x2E) { return false }
+            }
+            hierStart = cp + 1
+        }
+        if hierStart + 2 <= end && bs[hierStart] == 0x2F && bs[hierStart + 1] == 0x2F {
+            let authStart = hierStart + 2
+            let pathStart = bs[authStart..<end].firstIndex(of: 0x2F) ?? end
+            guard checkAuthority(authStart, pathStart) else { return false }
+            return checkRange(pathStart, end, allowColon: true, allowAt: true, allowSlash: true, allowQuest: false)
+        }
+        return checkRange(hierStart, end, allowColon: true, allowAt: true, allowSlash: true, allowQuest: false)
+    }
+
+    /// `scheme:` of RFC 3986: what makes a namespace absolute to libxml2.
+    func hasScheme(_ u: String) -> Bool {
+        let bs = Array(u.utf8)
+        guard let colon = bs.firstIndex(of: 0x3A), colon > 0, (bs[0] | 0x20) >= 0x61, (bs[0] | 0x20) <= 0x7A else { return false }
+        return bs[..<colon].allSatisfy { ((0x61...0x7A).contains($0 | 0x20)) || (0x30...0x39).contains($0) || $0 == 0x2B || $0 == 0x2D || $0 == 0x2E }
+    }
+
+    let litCommentOpen: [UInt8] = Array("<!--".utf8)
+    let litCommentClose: [UInt8] = Array("-->".utf8)
+    let litCdataOpen: [UInt8] = Array("<![CDATA[".utf8)
+    let litCdataClose: [UInt8] = Array("]]>".utf8)
+    let litPiClose: [UInt8] = Array("?>".utf8)
+    let litXmlns: [UInt8] = Array("xmlns".utf8)
+    let litXmlnsColon: [UInt8] = Array("xmlns:".utf8)
+
+    var rootInsertPos: Int? = nil
+    var rootDeclared: [[UInt8]] = []
+    var scopeStack: [[[UInt8]]] = []
+    var missing: [String] = []
+    var missingBytes: [[UInt8]] = []
+    var uriRewrites: [(Int, Int, String)] = []
+
+    func isDeclared(_ pfx: [UInt8]) -> Bool {
+        if rootDeclared.contains(where: { $0 == pfx }) { return true }
+        for frame in scopeStack where frame.contains(where: { $0 == pfx }) { return true }
+        return false
+    }
+
+    var i = 0
+    while i < n {
+        guard let lt = bytes[i..<n].firstIndex(of: 0x3C) else { break }
+        i = lt
+        if startsWith(i, litCommentOpen) {
+            guard let end = findSeq(i + 4, litCommentClose) else { return nil }
+            i = end + 3
+            continue
+        }
+        if startsWith(i, litCdataOpen) {
+            guard let end = findSeq(i + 9, litCdataClose) else { return nil }
+            i = end + 3
+            continue
+        }
+        if i + 1 < n && bytes[i + 1] == 0x3F { // '<?'
+            guard let end = findSeq(i + 2, litPiClose) else { return nil }
+            i = end + 2
+            continue
+        }
+        if i + 1 < n && bytes[i + 1] == 0x2F { // '</'
+            guard let end = bytes[(i + 2)..<n].firstIndex(of: 0x3E) else { return nil }
+            if !scopeStack.isEmpty { scopeStack.removeLast() }
+            i = end + 1
+            continue
+        }
+        if i + 1 < n && bytes[i + 1] == 0x21 { // '<!'
+            return nil
+        }
+
+        // Start tag
+        var j = i + 1
+        let tagStart = j
+        while j < n && !isWs(bytes[j]) && bytes[j] != 0x2F && bytes[j] != 0x3E { j += 1 }
+        if j == tagStart { return nil }
+
+        var elemDeclared: [[UInt8]] = []
+        var elemUsed: [String] = []
+        if let tp = qnamePrefix(tagStart, j) { elemUsed.append(tp) }
+
+        let isRoot = (rootInsertPos == nil)
+        var selfClosing = false
+        while true {
+            let wsStart = j
+            while j < n && isWs(bytes[j]) { j += 1 }
+            guard j < n else { return nil }
+            if bytes[j] == 0x3E { // '>'
+                if isRoot { rootInsertPos = j }
+                j += 1
+                break
+            }
+            if j + 1 < n && bytes[j] == 0x2F && bytes[j + 1] == 0x3E { // '/>'
+                if isRoot { rootInsertPos = j }
+                selfClosing = true
+                j += 2
+                break
+            }
+            if j == wsStart { return nil } // missing required space between attrs
+
+            let attrStart = j
+            while j < n && !isWs(bytes[j]) && bytes[j] != 0x3D && bytes[j] != 0x2F && bytes[j] != 0x3E { j += 1 }
+            let attrEnd = j
+            if attrEnd == attrStart { return nil }
+            while j < n && isWs(bytes[j]) { j += 1 }
+            guard j < n && bytes[j] == 0x3D else { return nil } // '='
+            j += 1
+            while j < n && isWs(bytes[j]) { j += 1 }
+            guard j < n && (bytes[j] == 0x22 || bytes[j] == 0x27) else { return nil }
+            let quote = bytes[j]
+            let valStart = j + 1
+            guard let valEnd = bytes[valStart..<n].firstIndex(of: quote) else { return nil }
+            if bytes[valStart..<valEnd].contains(0x3C) { return nil }
+            j = valEnd + 1
+
+            let attrSlice = bytes[attrStart..<attrEnd]
+            let isDefaultXmlns = attrSlice.elementsEqual(litXmlns)
+            let isPrefixedXmlns = attrSlice.count > 6 && startsWith(attrStart, litXmlnsColon)
+            if isDefaultXmlns || isPrefixedXmlns {
+                var checkUri = isDefaultXmlns
+                if isPrefixedXmlns {
+                    let declStart = attrStart + 6
+                    if isValidNcNameBytes(declStart, attrEnd) {
+                        let declBytes = Array(bytes[declStart..<attrEnd])
+                        if !declBytes.elementsEqual("xml".utf8) && !declBytes.elementsEqual("xmlns".utf8) {
+                            elemDeclared.append(declBytes)
+                            if isRoot { rootDeclared.append(declBytes) }
+                            checkUri = true
+                        }
+                    }
+                }
+                if checkUri, let unescaped = unescapeXmlAttr(valStart, valEnd), !unescaped.isEmpty {
+                    let isReserved = unescaped.utf8.elementsEqual("http://www.w3.org/2000/xmlns/".utf8)
+                        || unescaped.utf8.elementsEqual("http://www.w3.org/XML/1998/namespace".utf8)
+                    if !isReserved && (!isValidRfc3986UriRef(unescaped) || (isDefaultXmlns && !hasScheme(unescaped))) {
+                        uriRewrites.append((valStart, valEnd, "\(svgSaidUriMark)\(percentEncodeUtf8(unescaped))"))
+                    }
+                }
+            } else if let ap = qnamePrefix(attrStart, attrEnd) {
+                elemUsed.append(ap)
+            }
+        }
+
+        scopeStack.append(elemDeclared)
+        for pfx in elemUsed {
+            let pb = Array(pfx.utf8)
+            if !isDeclared(pb) && !missingBytes.contains(where: { $0 == pb }) {
+                missingBytes.append(pb)
+                missing.append(pfx)
+            }
+        }
+        if selfClosing { scopeStack.removeLast() }
+        i = j
+    }
+
+    if missing.isEmpty && uriRewrites.isEmpty { return (body, [], false) }
+
+    // Build sorted edit list: (startByte, endByte, replacementUtf8)
+    var edits: [(Int, Int, [UInt8])] = []
+    edits.reserveCapacity(uriRewrites.count + (missing.isEmpty ? 0 : 1))
+    for (lo, hi, rep) in uriRewrites {
+        edits.append((lo, hi, Array(rep.utf8)))
+    }
+    var addedSet: Set<[UInt8]> = []
+    if !missing.isEmpty, let ins = rootInsertPos {
+        var decl = ""
+        for pfx in missing {
+            addedSet.insert(Array(pfx.utf8))
+            decl += " xmlns:\(pfx)=\"\(undeclaredPrefixUri(pfx))\""
+        }
+        edits.append((ins, ins, Array(decl.utf8)))
+    }
+    edits.sort { $0.0 < $1.0 }
+
+    var out: [UInt8] = []
+    out.reserveCapacity(n + 64)
+    var cursor = 0
+    for (lo, hi, rep) in edits {
+        if lo > cursor { out.append(contentsOf: bytes[cursor..<lo]) }
+        out.append(contentsOf: rep)
+        cursor = hi
+    }
+    if cursor < n { out.append(contentsOf: bytes[cursor..<n]) }
+    return (String(decoding: out, as: UTF8.self), addedSet, !uriRewrites.isEmpty)
+}
+
+/// Stands before a namespace that Foundation's parser is not shown as the file
+/// says it; the file's own word follows, percent-encoded.
+private let svgSaidUriMark = "urn:jas:as-said:"
+
+/// Whether an element may say a default namespace with no scheme
+/// (`xmlns="notes"`). Foundation's parser stops the app with a segmentation
+/// fault, which `try?` does not catch, when any namespace error stands before
+/// such an element (macOS 27.3): a drawing cut out of a web page has both. By
+/// bytes and without the tags, so a comment can say yes too: that costs a walk.
+func holdsARelativeDefaultNamespace(_ body: String) -> Bool {
+    let b = Array(body.utf8), word = Array("xmlns".utf8)
+    func past(_ from: Int) -> Int { var k = from; while k < b.count, b[k] == 0x20 || b[k] == 0x09 || b[k] == 0x0A || b[k] == 0x0D { k += 1 }; return k }
+    var i = 0
+    while i + word.count < b.count {
+        guard b[i] == word[0], b[i..<(i + word.count)].elementsEqual(word) else { i += 1; continue }
+        i += word.count
+        var k = past(i)
+        guard k < b.count, b[k] == 0x3D else { continue }
+        k = past(k + 1)
+        guard k < b.count, b[k] == 0x22 || b[k] == 0x27 else { continue }
+        let start = k + 1
+        guard let end = b[start...].firstIndex(of: b[k]) else { return true }
+        i = end
+        // Every absolute one in use is `http:`, `https:` or `urn:`; any other is read whole by the mend.
+        let absolute = ["http:", "https:", "urn:"].contains { b[start..<end].starts(with: $0.utf8) }
+        if !absolute && start < end { return true }
+    }
+    return false
+}
+
+/// Gives a tree the namespaces its file says, where `mendSvgNamespaces` showed
+/// the parser others: `@namespace` and `[a|b]` of a style sheet go by them.
+func restoreSaidNamespaces(_ root: XMLElement) {
+    func said(_ uri: String?) -> String? {
+        guard let uri, uri.utf8.starts(with: svgSaidUriMark.utf8) else { return nil }
+        return String(decoding: uri.utf8.dropFirst(svgSaidUriMark.utf8.count), as: UTF8.self).removingPercentEncoding
+    }
+    var stack = [root]
+    while let e = stack.popLast() {
+        if let u = said(e.uri) { e.uri = u }
+        for n in e.namespaces ?? [] { if let u = said(n.stringValue) { n.stringValue = u } }
+        for a in e.attributes ?? [] { if let u = said(a.uri) { a.uri = u } }
+        for case let c as XMLElement in e.children ?? [] { stack.append(c) }
+    }
+}
+
+/// Mark runs of spaces/tabs inside text nodes so Foundation's XMLDocument does
+/// not drop them. Internal wrapper so `Svg.swift` can call `markTextGaps` on
+/// both the un-mended fast path and the refused-parse fallback.
+func svgMarkTextGaps(_ body: String) -> String {
+    markTextGaps(body)
 }
 
 /// Whether an `&` of the file begins no reference XML has (`xmlns="a&b"`,
@@ -105,13 +566,90 @@ func isXmlChar(_ c: UInt32) -> Bool {
         || (0x10000...0x10FFFF).contains(c)
 }
 
+/// Skip comments, instructions and `<!...>` declarations before the root element
+/// without enforcing XML 1.0 prolog well-formedness (which `afterProlog` checks).
+/// Mirrors Rust `skip_prolog_lenient` (row 862).
+private func skipPrologLenient(_ text: String) -> Substring? {
+    let bytes = Array(text.utf8)
+    let n = bytes.count
+    var i = 0
+    // Optional UTF-8 BOM (EF BB BF).
+    if n >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF { i = 3 }
+    func isWs(_ b: UInt8) -> Bool { b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D }
+    func hasPrefix(_ pat: [UInt8], at pos: Int) -> Bool {
+        guard pos + pat.count <= n else { return false }
+        for k in 0..<pat.count { if bytes[pos + k] != pat[k] { return false } }
+        return true
+    }
+    func findSeq(_ pat: [UInt8], from start: Int) -> Int? {
+        guard start + pat.count <= n else { return nil }
+        var p = start
+        while p + pat.count <= n {
+            var ok = true
+            for k in 0..<pat.count {
+                if bytes[p + k] != pat[k] { ok = false; break }
+            }
+            if ok { return p }
+            p += 1
+        }
+        return nil
+    }
+    let commentOpen: [UInt8] = [0x3C, 0x21, 0x2D, 0x2D] // <!--
+    let commentClose: [UInt8] = [0x2D, 0x2D, 0x3E]      // -->
+    let piOpen: [UInt8] = [0x3C, 0x3F]                  // <?
+    let piClose: [UInt8] = [0x3F, 0x3E]                 // ?>
+    let declOpen: [UInt8] = [0x3C, 0x21]                // <!
+    while true {
+        while i < n && isWs(bytes[i]) { i += 1 }
+        if hasPrefix(commentOpen, at: i) {
+            guard let end = findSeq(commentClose, from: i + 4) else { return nil }
+            i = end + 3
+        } else if hasPrefix(piOpen, at: i) {
+            guard let end = findSeq(piClose, from: i + 2) else { return nil }
+            i = end + 2
+        } else if hasPrefix(declOpen, at: i) {
+            var p = i + 2
+            var inside = false
+            var closed = false
+            while p < n {
+                let b = bytes[p]
+                if b == 0x22 || b == 0x27 { // " or '
+                    p += 1
+                    while p < n && bytes[p] != b { p += 1 }
+                    guard p < n else { return nil }
+                    p += 1
+                } else if b == 0x5B { // [
+                    inside = true; p += 1
+                } else if b == 0x5D { // ]
+                    inside = false; p += 1
+                } else if b == 0x3E && !inside { // >
+                    i = p + 1; closed = true; break
+                } else if b == 0x3C && hasPrefix(commentOpen, at: p) {
+                    guard let end = findSeq(commentClose, from: p + 4) else { return nil }
+                    p = end + 3
+                } else {
+                    p += 1
+                }
+            }
+            guard closed else { return nil }
+        } else {
+            let idx = text.utf8.index(text.utf8.startIndex, offsetBy: i)
+            return text[idx...]
+        }
+    }
+}
+
 /// Whether the first element of `text` is an `<svg>`, whatever a program puts
 /// before it. A web page is not one, whatever it holds. Mirrors Rust.
 func beginsAnSvg(_ text: String) -> Bool {
-    var entities: [(String, String)] = []
-    guard let rest = afterProlog(text, &entities), rest.first == "<" else { return false }
-    let tag = rest.dropFirst().prefix { !isSvgWsChar($0) && $0 != "/" && $0 != ">" }
-    return tag.split(separator: ":").last == "svg"
+    guard let rest = skipPrologLenient(text), rest.utf8.first == 0x3C else { return false }
+    // The name must end (a white space, `/` or `>`): a text cut at `<svg` is a text.
+    guard let end = rest.utf8.firstIndex(where: { b in
+        b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x2F || b == 0x3E
+    }) else { return false }
+    let tag = rest[rest.utf8.index(after: rest.utf8.startIndex)..<end]
+    let local = tag.utf8.split(separator: 0x3A, maxSplits: 1, omittingEmptySubsequences: false).last
+    return local?.elementsEqual("svg".utf8) == true && isValidXmlName(tag)
 }
 
 /// XML 1.0 §2.3 whitespace (`#x20 | #x9 | #xD | #xA`).

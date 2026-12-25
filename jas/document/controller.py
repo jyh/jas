@@ -1175,49 +1175,70 @@ class Controller:
     # Private helpers for selection
     # ------------------------------------------------------------------
 
-    def _select_flat(self, predicate: Callable[[Element], bool],
+    @staticmethod
+    def _compose_frame(outer: Transform | None,
+                       inner: Transform | None) -> Transform | None:
+        if outer is None:
+            return inner
+        if inner is None:
+            return outer
+        return outer.multiply(inner)
+
+    @classmethod
+    def _selectable_unit_hits(
+        cls,
+        elem: Element,
+        ancestor_vis: Visibility,
+        parent_frame: Transform | None,
+        predicate: Callable[[Element, Transform | None], bool],
+    ) -> bool:
+        """Whether a free, visible leaf of this unit is hit: one rule for a group,
+        a layer in a layer, a TransformedElem wrapper and a leaf (row 856).
+
+        A locked or hidden element never answers for its unit, and a lock binds
+        what is inside it (transcripts/LAYER_STRUCTURE.md section 13). The band
+        ASKS about members and ANSWERS with the unit alone (section 16.4), so
+        the caller adds one path."""
+        if elem.locked:
+            return False
+        vis = min(ancestor_vis, elem.visibility, key=lambda v: v.value)
+        if vis == Visibility.INVISIBLE:
+            return False
+        if isinstance(elem, Group):
+            child_frame = cls._compose_frame(parent_frame, elem.transform)
+            return any(
+                cls._selectable_unit_hits(gc, vis, child_frame, predicate)
+                for gc in elem.children
+            )
+        if isinstance(elem, TransformedElem):
+            wrapper_frame = cls._compose_frame(elem.transform, elem.matrix)
+            child_frame = cls._compose_frame(parent_frame, wrapper_frame)
+            return cls._selectable_unit_hits(elem.child, vis, child_frame, predicate)
+        return predicate(elem, parent_frame)
+
+    def _select_flat(self, predicate: Callable[[Element, Transform | None], bool],
                      *, extend: bool = False,
                      root: ElementPath | None = None) -> None:
-        """Flat 2-level selection.
+        """The units are the direct children of each layer.
 
-        Iterates layers and their direct children. A group containing at
-        least one unlocked hit is selected ALONE (section 20). Parameterized
-        by *predicate*, which receives an element and returns whether it is
-        hit.
-        """
+        A group or transformed wrapper holding at least one free, visible hit,
+        at any depth, is selected ALONE (section 16.4; ``_selectable_unit_hits``).
+        Parameterized by *predicate*, which receives an
+        element and its parent frame (mapping parent space to document space)."""
         doc = self._model.document
         if root:
             self._select_flat_in(doc, tuple(root), predicate, extend)
             return
         entries: list[ElementSelection] = []
         for li, layer in enumerate(doc.layers):
-            # The lock is read DOWN THE PATH (LOCKINHERIT, LAYER_STRUCTURE.md
-            # section 13), as in the ports' `select_flat`: a locked layer
-            # yields nothing, and a locked member neither triggers its
-            # group's selection nor joins it. HONEST NOTE: the layer guard is
-            # expressive, not behavioural -- the child read below already ORs
-            # the layer's flag, so deleting the guard leaves every test green
-            # (measured). Rust's walk is the mirror image (its layer guard
-            # enforces and its child read is expressive).
             if (doc.effective_locked((li,))
                     or layer.visibility == Visibility.INVISIBLE):
                 continue
+            layer_frame = layer.transform
             for ci, child in enumerate(layer.children):
                 if doc.effective_locked((li, ci)):
                     continue
-                child_vis = min(layer.visibility, child.visibility,
-                                key=lambda v: v.value)
-                if child_vis == Visibility.INVISIBLE:
-                    continue
-                if isinstance(child, Group):
-                    # The band ASKS about members and ANSWERS with the group,
-                    # or the layer in a layer, alone (sections 16.4 / 20). A
-                    # locked or a hidden member does not answer for it.
-                    if any(predicate(gc) for gi, gc in enumerate(child.children)
-                           if not doc.effective_locked((li, ci, gi))
-                           and gc.visibility != Visibility.INVISIBLE):
-                        entries.append(ElementSelection.all((li, ci)))
-                elif predicate(child):
+                if self._selectable_unit_hits(child, layer.visibility, layer_frame, predicate):
                     entries.append(ElementSelection.all((li, ci)))
         new_sel = frozenset(entries)
         if extend:
@@ -1226,47 +1247,35 @@ class Controller:
         self._model.set_document_unbracketed(replace(doc, selection=new_sel))
 
     def _select_flat_in(self, doc: Document, root: ElementPath,
-                        predicate: Callable[[Element], bool],
+                        predicate: Callable[[Element, Transform | None], bool],
                         extend: bool) -> None:
         """The flat walk with the isolation ROOT's children as the units (G11).
 
-        The descent to ``root`` folds visibility and reads the lock down the
-        path; a root that does not resolve to a visible, unlocked container
-        selects NOTHING, never the layer walk (a root naming nothing is a
-        defect, and a fallback would hide it). Each child then answers as a
-        layer child does in ``_select_flat``: a group or a layer alone
-        (section 16.4 / 20). The reference takes no parent frame here either;
-        the ports compose the root's transforms (S6)."""
+        The descent to ``root`` folds visibility, lock, and parent transform;
+        a root that does not resolve to a visible, unlocked container selects
+        NOTHING, never the layer walk. Each child answers via
+        ``_selectable_unit_hits`` (one rule for groups and transformed wrappers)."""
         entries: list[ElementSelection] = []
         node: Element | None = None
         vis = Visibility.PREVIEW
+        frame: Transform | None = None
         if all(i >= 0 for i in root) and root[0] < len(doc.layers):
             node = doc.layers[root[0]]
             vis = node.visibility
+            frame = node.transform
             for idx in root[1:]:
                 if not isinstance(node, Group) or idx >= len(node.children):
                     node = None
                     break
                 node = node.children[idx]
                 vis = min(vis, node.visibility, key=lambda v: v.value)
-        # No guard on the root's own lock or visibility: each child's
-        # ``effective_locked`` reads the root's lock down the path and its
-        # visibility folds ``vis``, so a root-level guard would be expressive
-        # only (measured: deleting it left every arm green).
+                frame = self._compose_frame(frame, node.transform)
         if isinstance(node, Group):
             for ci, child in enumerate(node.children):
                 path = root + (ci,)
                 if doc.effective_locked(path):
                     continue
-                child_vis = min(vis, child.visibility, key=lambda v: v.value)
-                if child_vis == Visibility.INVISIBLE:
-                    continue
-                if isinstance(child, Group):
-                    if any(predicate(gc) for gi, gc in enumerate(child.children)
-                           if not doc.effective_locked(path + (gi,))
-                           and gc.visibility != Visibility.INVISIBLE):
-                        entries.append(ElementSelection.all(path))
-                elif predicate(child):
+                if self._selectable_unit_hits(child, vis, frame, predicate):
                     entries.append(ElementSelection.all(path))
         new_sel = frozenset(entries)
         if extend:
@@ -1323,24 +1332,40 @@ class Controller:
                     root: ElementPath | None = None) -> None:
         """Select all elements whose bounds intersect the given rectangle.
 
-        A group answers alone when any free member intersects (section
-        16.4 / 20). With ``root`` (the innermost isolation entry, G11) the
-        units are that container's children; a band outside it selects
-        nothing.
+        A group or transformed wrapper answers alone when any free, visible
+        member intersects (section 16.4, row 856). With ``root`` (the
+        innermost isolation entry, G11) the units are that container's children;
+        a band outside it selects nothing.
         """
-        self._select_flat(
-            lambda elem: element_intersects_rect(elem, x, y, width, height),
-            extend=extend, root=root,
-        )
+        from algorithms.hit_test import element_intersects_polygon
+        corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+
+        def _pred(elem: Element, frame: Transform | None) -> bool:
+            if frame is None:
+                return element_intersects_rect(elem, x, y, width, height)
+            inv = frame.inverse()
+            if inv is None:
+                return False
+            poly = [inv.apply_point(px, py) for px, py in corners]
+            return element_intersects_polygon(elem, poly)
+
+        self._select_flat(_pred, extend=extend, root=root)
 
     def select_polygon(self, polygon: list[tuple[float, float]], *,
                        extend: bool = False) -> None:
         """Select all elements intersecting the given polygon."""
         from algorithms.hit_test import element_intersects_polygon
-        self._select_flat(
-            lambda elem: element_intersects_polygon(elem, polygon),
-            extend=extend,
-        )
+
+        def _pred(elem: Element, frame: Transform | None) -> bool:
+            if frame is None:
+                return element_intersects_polygon(elem, polygon)
+            inv = frame.inverse()
+            if inv is None:
+                return False
+            poly = [inv.apply_point(px, py) for px, py in polygon]
+            return element_intersects_polygon(elem, poly)
+
+        self._select_flat(_pred, extend=extend)
 
     def interior_select_rect(self, x: float, y: float, width: float, height: float,
                           *, extend: bool = False) -> None:

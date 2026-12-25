@@ -2337,6 +2337,23 @@ def _parse_view_box(vb_raw: str | None) -> tuple[float, float, float, float] | N
     return None
 
 
+def _root_font_px(root: ET.Element) -> float:
+    """Computed root `<svg>` font-size in CSS px (default 16px, matching Chrome)."""
+    raw = root.get("font-size")
+    if raw is None:
+        return 16.0
+    init_vw, init_vh = _root_viewport_size(root.attrib, 16.0)
+    v = _settle_font_size(raw, 16.0, 16.0, init_vw, init_vh)
+    return v if (v is not None and math.isfinite(v)) else 16.0
+
+
+def _root_length_px(s: str, root_font: float) -> float | None:
+    """Concrete root `<svg>` width/height length in CSS px (absolute, font-relative,
+    or calc() thereof; rejects `%`, viewport-relative units, and negative values)."""
+    v = _flatten_svg_length_px(s, math.nan, root_font, root_font, math.nan, math.nan)
+    return v if (v is not None and math.isfinite(v) and v >= 0.0) else None
+
+
 def _root_user_unit_pt(root: ET.Element) -> float:
     """Points per user unit from the root `<svg>`'s `width`/`height` over its
     `viewBox` (SVG 1.1 §7.7), matching Rust `root_user_unit_pt`.
@@ -2344,10 +2361,11 @@ def _root_user_unit_pt(root: ET.Element) -> float:
     vb = _parse_view_box(root.get("viewBox"))
     if vb is None:
         return _PX_TO_PT
+    root_font = _root_font_px(root)
     w_raw = root.get("width")
     h_raw = root.get("height")
-    w = _absolute_length_px(w_raw) if w_raw is not None else None
-    h = _absolute_length_px(h_raw) if h_raw is not None else None
+    w = _root_length_px(w_raw, root_font) if w_raw is not None else None
+    h = _root_length_px(h_raw, root_font) if h_raw is not None else None
     sx = (w / vb[2]) if w is not None else None
     sy = (h / vb[3]) if h is not None else None
     if sx is not None and sy is not None:
@@ -3403,7 +3421,12 @@ _INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
 _DEFAULT_MITER_LIMIT = 4.0
 
 
-def _is_old_jas_svg(svg: str) -> bool:
+def _is_old_jas_svg(
+    svg: str,
+    *,
+    mended_svg: str | None = None,
+    added_prefixes: set[str] | None = None,
+) -> bool:
     """Whether `svg` was written by an older version of this app, where an
     omitted `stroke-miterlimit` meant 10 rather than SVG's 4 (row 589).
 
@@ -3425,10 +3448,19 @@ def _is_old_jas_svg(svg: str) -> bool:
     ink_clark = f"{{{_INKSCAPE_NS}}}"
     # Inkscape's own; ours (`_SODIPODI_NS`) says 0.0.
     sod_clark = "{http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd}"
+    if mended_svg is None:
+        added_list: list[str] = []
+        src = _svg_for_parser(svg, added_list)
+        skip_pfx = set(added_list)
+    else:
+        src = mended_svg
+        skip_pfx = added_prefixes or set()
     try:
-        for event, item in ET.iterparse(io.StringIO(svg), events=("start-ns", "start")):
+        for event, item in ET.iterparse(io.StringIO(src), events=("start-ns", "start")):
             if event == "start-ns":
-                _, uri = item
+                pfx, uri = item
+                if pfx in skip_pfx:
+                    continue  # synthetic declaration added by _mend_svg_namespaces, not the file's own
                 if uri == _JAS_NS:
                     has_jas = True
                 elif uri == _INKSCAPE_NS:
@@ -11277,6 +11309,204 @@ def _scan_css_at_rule(s: str, start: int) -> tuple[str, int, str, int, int, bool
     return (at_name, n, s[prelude_start:], -1, -1, False)
 
 
+_CSS_IMPORT_MAX_DEPTH = 16
+_CSS_IMPORT_MAX_COUNT = 64
+_CSS_IMPORT_MAX_BYTES = 262144
+
+
+def _css_hex_nibble(b: int) -> int:
+    if 48 <= b <= 57:
+        return b - 48
+    if 65 <= b <= 70:
+        return b - 55
+    if 97 <= b <= 102:
+        return b - 87
+    return -1
+
+
+def _css_forgiving_base64_decode(data: bytes) -> bytes | None:
+    cleaned = bytearray(b for b in data if b not in (9, 10, 12, 13, 32))
+    n = len(cleaned)
+    if n % 4 == 0:
+        if n >= 1 and cleaned[-1] == 61:
+            cleaned.pop()
+            n -= 1
+            if n >= 1 and cleaned[-1] == 61:
+                cleaned.pop()
+                n -= 1
+    if n % 4 == 1:
+        return None
+    sextets: list[int] = []
+    for b in cleaned:
+        if 65 <= b <= 90:
+            sextets.append(b - 65)
+        elif 97 <= b <= 122:
+            sextets.append(b - 71)
+        elif 48 <= b <= 57:
+            sextets.append(b + 4)
+        elif b == 43:
+            sextets.append(62)
+        elif b == 47:
+            sextets.append(63)
+        else:
+            return None
+    out = bytearray()
+    i = 0
+    while i + 4 <= n:
+        v = (sextets[i] << 18) | (sextets[i + 1] << 12) | (sextets[i + 2] << 6) | sextets[i + 3]
+        out.append((v >> 16) & 0xFF)
+        out.append((v >> 8) & 0xFF)
+        out.append(v & 0xFF)
+        i += 4
+    rem = n - i
+    if rem == 2:
+        out.append(((sextets[i] << 2) | (sextets[i + 1] >> 4)) & 0xFF)
+    elif rem == 3:
+        out.append(((sextets[i] << 2) | (sextets[i + 1] >> 4)) & 0xFF)
+        out.append((((sextets[i + 1] & 0xF) << 4) | (sextets[i + 2] >> 2)) & 0xFF)
+    return bytes(out)
+
+
+def _decode_css_data_url(url: str) -> str | None:
+    """Decode a ``data:text/css[,;base64]`` URL for ``@import`` (row 779).
+    Strips any ``#fragment`` before decoding, requires MIME type ``text/css``,
+    percent-decodes bytes, and supports optional ``;base64``."""
+    u = _trim_svg_ws(url)
+    if _ascii_lower(u[:5]) != "data:":
+        return None
+    hash_idx = u.find("#")
+    if hash_idx >= 0:
+        u = u[:hash_idx]
+    comma = u.find(",", 5)
+    if comma < 0:
+        return None
+    meta = u[5:comma]
+    payload = u[comma + 1:]
+    parts = meta.split(";")
+    if _ascii_lower(_trim_svg_ws(parts[0])) != "text/css":
+        return None
+    is_base64 = len(parts) > 1 and _ascii_lower(_trim_svg_ws(parts[-1])) == "base64"
+    pb = payload.encode("utf-8")
+    raw = bytearray()
+    i = 0
+    pn = len(pb)
+    while i < pn:
+        if pb[i] == 37 and i + 2 < pn:
+            hi = _css_hex_nibble(pb[i + 1])
+            lo = _css_hex_nibble(pb[i + 2])
+            if hi >= 0 and lo >= 0:
+                raw.append((hi << 4) | lo)
+                i += 3
+                continue
+        raw.append(pb[i])
+        i += 1
+    if is_base64:
+        decoded = _css_forgiving_base64_decode(bytes(raw))
+        if decoded is None:
+            return None
+        raw = bytearray(decoded)
+    # A byte order mark says how the sheet is encoded and is no part of it.
+    return bytes(raw).removeprefix(b"\xef\xbb\xbf").decode("utf-8", "replace")
+
+
+def _parse_css_import_url(prelude: str, pos: int) -> tuple[str, int] | None:
+    n = len(prelude)
+    while pos < n and prelude[pos] in _CSS_TOK_SEP:
+        pos += 1
+    if pos >= n:
+        return None
+    if prelude[pos] in ("'", '"'):
+        return _css_parse_string_at(prelude, pos)
+    pi = _css_parse_ident_at(prelude, pos)
+    if pi is None or _ascii_lower(pi[0]) != "url" or pi[1] >= n or prelude[pi[1]] != "(":
+        return None
+    j = pi[1] + 1
+    while j < n and prelude[j] in _CSS_TOK_SEP:
+        j += 1
+    if j < n and prelude[j] in ("'", '"'):
+        ps = _css_parse_string_at(prelude, j)
+        if ps is None:
+            return None
+        url_str, k = ps
+        while k < n and prelude[k] in _CSS_TOK_SEP:
+            k += 1
+        if k >= n or prelude[k] != ")":
+            return None
+        return (url_str, k + 1)
+    k = j
+    while k < n:
+        c = prelude[k]
+        if c == "\\":
+            if k + 1 < n and prelude[k + 1] in ("\n", "\r", "\f"):
+                return None
+            k = _skip_css_escape(prelude, k)
+        elif c in ("'", '"', "("):
+            return None
+        elif c == ")" or c in _CSS_TOK_SEP:
+            break
+        else:
+            k += 1
+    raw_url = prelude[j:k]
+    while k < n and prelude[k] in _CSS_TOK_SEP:
+        k += 1
+    if k >= n or prelude[k] != ")":
+        return None
+    dec = _css_decode_escapes_in_text(raw_url)
+    return (dec, k + 1) if dec is not None else None
+
+
+def _parse_css_import_prelude(
+    prelude: str,
+    namespaces: dict[str, str],
+    root_vw: float,
+    root_vh: float,
+) -> tuple[str, tuple[str, list[str] | None] | None, bool] | None:
+    """Parse CSS Cascade 5 ``@import`` prelude:
+    ``<url|string> [ layer | layer(<layer-name>) ]? [ supports(<cond|decl>) ]? <media-query-list>?``.
+    Returns ``(url_str, layer_spec, active)`` or ``None`` if syntactically invalid."""
+    parsed_url = _parse_css_import_url(prelude, 0)
+    if parsed_url is None:
+        return None
+    url_str, pos = parsed_url
+    n = len(prelude)
+    while pos < n and prelude[pos] in _CSS_TOK_SEP:
+        pos += 1
+    layer_spec: tuple[str, list[str] | None] | None = None
+    if pos < n:
+        pi = _css_parse_ident_at(prelude, pos)
+        if pi is not None and _ascii_lower(pi[0]) == "layer":
+            if pi[1] < n and prelude[pi[1]] == "(":
+                close_p = _find_css_matching_paren(prelude, pi[1])
+                if close_p < 0:
+                    return None
+                inner = _trim_css_tok_sep(prelude[pi[1] + 1:close_p])
+                if not inner or "," in inner:
+                    return None
+                pn = _parse_css_layer_name(inner)
+                if pn is None:
+                    return None
+                layer_spec = ("named", pn)
+                pos = close_p + 1
+            else:
+                layer_spec = ("anon", None)
+                pos = pi[1]
+            while pos < n and prelude[pos] in _CSS_TOK_SEP:
+                pos += 1
+    supports_ok = True
+    if pos < n:
+        pi = _css_parse_ident_at(prelude, pos)
+        if pi is not None and _ascii_lower(pi[0]) == "supports" and pi[1] < n and prelude[pi[1]] == "(":
+            res = _css_supports_eval_in_parens(prelude, pi[1], namespaces, 0)
+            if res is None:
+                return None
+            supports_ok, pos = res
+            while pos < n and prelude[pos] in _CSS_TOK_SEP:
+                pos += 1
+    media_str = _trim_css_tok_sep(prelude[pos:])
+    media_ok = _eval_css_media_query_list(media_str, root_vw, root_vh) if media_str else True
+    return (url_str, layer_spec, supports_ok and media_ok)
+
+
 def _parse_css_block(
     s: str,
     rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]],
@@ -11295,12 +11525,14 @@ def _parse_css_block(
     scope_chain: tuple,
     depth: int,
     prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] | None = None,
+    import_state: list[int] | None = None,
 ) -> None:
     if depth > 32:
         return
     n = len(s)
     pos = 0
     saw_valid_rule = False
+    saw_namespace = False
     pending_decls: list[tuple[str, str, bool]] = []
     in_decl_block = allow_decls
 
@@ -11338,6 +11570,7 @@ def _parse_css_block(
                     ns_entry, tail = _parse_css_namespace_rule(s[pos:])
                     if ns_entry is not None and not saw_valid_rule:
                         namespaces[ns_entry[0]] = ns_entry[1]
+                        saw_namespace = True
                     pos = n - len(tail)
                     continue
                 at_name, next_pos, prelude, open_idx, close_idx, had_block = _scan_css_at_rule(s, pos)
@@ -11348,6 +11581,45 @@ def _parse_css_block(
                         if parsed_names and all(pn is not None for pn in parsed_names):
                             for pn in parsed_names:
                                 layers.ensure_path(layer_id, pn)
+                    elif at_name == "import" and is_top_level and not saw_valid_rule and not saw_namespace:
+                        imp = _parse_css_import_prelude(prelude, namespaces, root_vw, root_vh)
+                        if imp is not None:
+                            url_str, layer_spec, active = imp
+                            if active:
+                                if layer_spec is None:
+                                    imp_layer = layer_id
+                                elif layer_spec[0] == "anon":
+                                    imp_layer = layers.new_anon(layer_id)
+                                else:
+                                    imp_layer = layers.ensure_path(layer_id, layer_spec[1])
+                                u_trim = _trim_svg_ws(url_str)
+                                if _ascii_lower(u_trim[:5]) == "data:":
+                                    decoded = _decode_css_data_url(u_trim)
+                                    if decoded is not None:
+                                        st = import_state if import_state is not None else [0, 0, 0, 0]
+                                        d_bytes = len(decoded.encode("utf-8"))
+                                        if (
+                                            st[0] < _CSS_IMPORT_MAX_DEPTH
+                                            and st[1] < _CSS_IMPORT_MAX_COUNT
+                                            and st[2] + d_bytes <= _CSS_IMPORT_MAX_BYTES
+                                        ):
+                                            st[0] += 1
+                                            st[1] += 1
+                                            st[2] += d_bytes
+                                            inner_stripped = _css_close_open_eof(_strip_css_comments(decoded))
+                                            _parse_css_block(
+                                                inner_stripped, rules, order_ref, layers, {},
+                                                root_vw, root_vh, style_parent_nid,
+                                                is_top_level=True, parent_arms=None,
+                                                in_scope_ctx=False, allow_decls=False,
+                                                layer_id=imp_layer, scope_chain=(),
+                                                depth=depth + 1, prop_defs_raw=prop_defs_raw,
+                                                import_state=st,
+                                            )
+                                            st[0] -= 1
+                                elif u_trim:
+                                    if import_state is not None:
+                                        import_state[3] = 1
                     pos = next_pos
                     continue
                 flush_pending()
@@ -11587,16 +11859,18 @@ def _parse_css_stylesheet(
     root_vh: float = 0.0,
     style_parent_nid: int | None = None,
     prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] | None = None,
+    import_state: list[int] | None = None,
 ) -> tuple[list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]], int]:
     stripped = _css_close_open_eof(_strip_css_comments(text))
     rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]] = []
     order_ref = [order_start]
     layer_tree = layers if layers is not None else _CssLayerTree()
     namespaces: dict[str, str] = {}
+    st = import_state if import_state is not None else [0, 0, 0, 0]
     _parse_css_block(
         stripped, rules, order_ref, layer_tree, namespaces, root_vw, root_vh, style_parent_nid,
         is_top_level=True, parent_arms=None, in_scope_ctx=False, allow_decls=False,
-        layer_id=0, scope_chain=(), depth=0, prop_defs_raw=prop_defs_raw,
+        layer_id=0, scope_chain=(), depth=0, prop_defs_raw=prop_defs_raw, import_state=st,
     )
     return rules, order_ref[0]
 
@@ -12702,7 +12976,11 @@ def _prenormalize_css_rule_decl(prop: str, value: str) -> tuple[str, str, bool, 
     return (dest, norm, False, False, False) if norm is not None else None
 
 
-def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | None:
+def _apply_css_only(
+    root: ET.Element,
+    record_use_vars: bool = False,
+    external_import_out: list[bool] | None = None,
+) -> dict | None:
     """Apply `<style>` rules and inline `style` attributes iteratively,
     matching Rust `apply_css_only` and Swift `applyCssOnly` (Row 619).
     When `record_use_vars` is True and the document contains `<use>` elements
@@ -12712,6 +12990,7 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
     layers = _CssLayerTree()
     rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]] = []
     prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] = []
+    import_state = [0, 0, 0, 0]
     order = 0
     for sheet, style_parent_nid in _collect_css_style_sheets(root, root_vp_ref[0], root_vp_ref[1]):
         if _trim_svg_ws(sheet):
@@ -12720,8 +12999,11 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
                 root_vw=root_vp_ref[0], root_vh=root_vp_ref[1],
                 style_parent_nid=style_parent_nid,
                 prop_defs_raw=prop_defs_raw,
+                import_state=import_state,
             )
             rules.extend(sheet_rules)
+    if external_import_out is not None and import_state[3]:
+        external_import_out.append(True)
     layer_ranks = layers.compute_ranks()
     max_layer_rank = layer_ranks[0] if layer_ranks else 0
     prop_defs: dict[str, tuple[str, bool, str | None]] = {}
@@ -16909,16 +17191,313 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     return outcome
 
 
+_XML_WS_CHARS = frozenset((" ", "\t", "\n", "\r"))
+
+
+def _is_xml_name_start(cp: int) -> bool:
+    return (
+        cp == 0x3A or cp == 0x5F
+        or (0x41 <= cp <= 0x5A) or (0x61 <= cp <= 0x7A)
+        or (0xC0 <= cp <= 0xD6) or (0xD8 <= cp <= 0xF6)
+        or (0xF8 <= cp <= 0x2FF) or (0x370 <= cp <= 0x37D)
+        or (0x37F <= cp <= 0x1FFF) or (0x200C <= cp <= 0x200D)
+        or (0x2070 <= cp <= 0x218F) or (0x2C00 <= cp <= 0x2FEF)
+        or (0x3001 <= cp <= 0xD7FF) or (0xF900 <= cp <= 0xFDCF)
+        or (0xFDF0 <= cp <= 0xFFFD) or (0x10000 <= cp <= 0xEFFFF)
+    )
+
+
+def _is_xml_name_char(cp: int) -> bool:
+    return (
+        _is_xml_name_start(cp)
+        or cp == 0x2D or cp == 0x2E or (0x30 <= cp <= 0x39)
+        or cp == 0xB7 or (0x0300 <= cp <= 0x036F) or (0x203F <= cp <= 0x2040)
+    )
+
+
+def _is_xml_ncname(name: str) -> bool:
+    if not name or ":" in name:
+        return False
+    first = ord(name[0])
+    if not _is_xml_name_start(first):
+        return False
+    for ch in name[1:]:
+        if not _is_xml_name_char(ord(ch)):
+            return False
+    return True
+
+
+def _qname_prefix(name: str) -> str | None:
+    colon = name.find(":")
+    if colon <= 0 or name.find(":", colon + 1) != -1:
+        return None
+    prefix = name[:colon]
+    local = name[colon + 1:]
+    if prefix in ("xml", "xmlns"):
+        return None
+    if not (_is_xml_ncname(prefix) and _is_xml_ncname(local)):
+        return None
+    return prefix
+
+
+def _percent_encode_uri_component(text: str) -> str:
+    out: list[str] = []
+    for b in text.encode("utf-8"):
+        if (0x41 <= b <= 0x5A) or (0x61 <= b <= 0x7A) or (0x30 <= b <= 0x39) or b in (0x2D, 0x2E, 0x5F, 0x7E):
+            out.append(chr(b))
+        else:
+            out.append(f"%{b:02X}")
+    return "".join(out)
+
+
+def _undeclared_prefix_uri(prefix: str) -> str:
+    well_known = {
+        "xlink": _XLINK_NS,
+        "svg": _SVG_NS,
+        "jas": _JAS_NS,
+        "inkscape": _INKSCAPE_NS,
+        "sodipodi": _SODIPODI_NS,
+    }
+    return well_known.get(prefix) or f"urn:undeclared:{_percent_encode_uri_component(prefix)}"
+
+
+def _skip_xml_prolog(svg: str) -> int | None:
+    n = len(svg)
+    i = 1 if svg.startswith("\ufeff") else 0
+    while True:
+        while i < n and svg[i] in _XML_WS_CHARS:
+            i += 1
+        if svg.startswith("<!--", i):
+            end = svg.find("-->", i + 4)
+            if end < 0:
+                return None
+            i = end + 3
+        elif svg.startswith("<?", i):
+            end = svg.find("?>", i + 2)
+            if end < 0:
+                return None
+            i = end + 2
+        elif svg.startswith("<!DOCTYPE", i):
+            j = i + 9
+            if j >= n or svg[j] not in _XML_WS_CHARS:
+                return None
+            inside = False
+            while j < n:
+                ch = svg[j]
+                if ch in ('"', "'"):
+                    close = svg.find(ch, j + 1)
+                    if close < 0:
+                        return None
+                    j = close + 1
+                elif ch == "[":
+                    inside = True
+                    j += 1
+                elif ch == "]":
+                    inside = False
+                    j += 1
+                elif ch == ">" and not inside:
+                    j += 1
+                    break
+                elif ch == "<" and svg.startswith("<!--", j):
+                    end = svg.find("-->", j + 4)
+                    if end < 0:
+                        return None
+                    j = end + 3
+                else:
+                    j += 1
+            else:
+                return None
+            i = j
+        else:
+            return i
+
+
+def _mend_svg_namespaces(svg: str, added: list[str] | None = None) -> str:
+    """Declare any XML namespace prefixes used without an in-scope ``xmlns:<p>``
+    declaration on the root element so Expat opens drawings copied without
+    ``xmlns:xlink`` (row 860), matching Rust and Swift. Malformed markup is
+    returned untouched so the XML parser refuses it."""
+    if ":" not in svg:
+        return svg
+    start = _skip_xml_prolog(svg)
+    if start is None or start >= len(svg) or svg[start] != "<":
+        return svg
+    n = len(svg)
+    i = start
+    root_insert_pos: int | None = None
+    root_declared: set[str] = set()
+    scope_stack: list[set[str]] = []
+    missing: list[str] = []
+    missing_set: set[str] = set()
+
+    def _is_declared(prefix: str) -> bool:
+        if prefix in root_declared:
+            return True
+        return any(prefix in frame for frame in scope_stack)
+
+    while i < n:
+        lt = svg.find("<", i)
+        if lt < 0:
+            break
+        i = lt
+        if svg.startswith("<!--", i):
+            end = svg.find("-->", i + 4)
+            if end < 0:
+                return svg
+            i = end + 3
+            continue
+        if svg.startswith("<![CDATA[", i):
+            end = svg.find("]]>", i + 9)
+            if end < 0:
+                return svg
+            i = end + 3
+            continue
+        if svg.startswith("<?", i):
+            end = svg.find("?>", i + 2)
+            if end < 0:
+                return svg
+            i = end + 2
+            continue
+        if svg.startswith("</", i):
+            end = svg.find(">", i + 2)
+            if end < 0:
+                return svg
+            if scope_stack:
+                scope_stack.pop()
+            i = end + 1
+            continue
+        if svg.startswith("<!", i):
+            return svg
+
+        # Start tag
+        j = i + 1
+        tag_start = j
+        while j < n and svg[j] not in _XML_WS_CHARS and svg[j] not in ("/", ">"):
+            j += 1
+        tag_name = svg[tag_start:j]
+        if not tag_name:
+            return svg
+
+        elem_declared: set[str] = set()
+        elem_used: list[str] = []
+        tag_pfx = _qname_prefix(tag_name)
+        if tag_pfx is not None:
+            elem_used.append(tag_pfx)
+
+        is_root = root_insert_pos is None
+        self_closing = False
+        while True:
+            ws_start = j
+            while j < n and svg[j] in _XML_WS_CHARS:
+                j += 1
+            if j >= n:
+                return svg
+            if svg[j] == ">":
+                if is_root:
+                    root_insert_pos = j
+                j += 1
+                break
+            if svg.startswith("/>", j):
+                if is_root:
+                    root_insert_pos = j
+                self_closing = True
+                j += 2
+                break
+            if j == ws_start:
+                # Missing required whitespace before attribute.
+                return svg
+            attr_start = j
+            while j < n and svg[j] not in _XML_WS_CHARS and svg[j] not in ("=", "/", ">"):
+                j += 1
+            attr_name = svg[attr_start:j]
+            if not attr_name:
+                return svg
+            while j < n and svg[j] in _XML_WS_CHARS:
+                j += 1
+            if j >= n or svg[j] != "=":
+                return svg
+            j += 1
+            while j < n and svg[j] in _XML_WS_CHARS:
+                j += 1
+            if j >= n or svg[j] not in ('"', "'"):
+                return svg
+            quote = svg[j]
+            j += 1
+            val_end = svg.find(quote, j)
+            if val_end < 0:
+                return svg
+            if "<" in svg[j:val_end]:
+                return svg
+            j = val_end + 1
+
+            if attr_name.startswith("xmlns:"):
+                decl_pfx = attr_name[6:]
+                if decl_pfx not in ("xml", "xmlns") and _is_xml_ncname(decl_pfx):
+                    elem_declared.add(decl_pfx)
+                    if is_root:
+                        root_declared.add(decl_pfx)
+            elif attr_name != "xmlns":
+                apfx = _qname_prefix(attr_name)
+                if apfx is not None:
+                    elem_used.append(apfx)
+
+        scope_stack.append(elem_declared)
+        for pfx in elem_used:
+            if not _is_declared(pfx) and pfx not in missing_set:
+                missing_set.add(pfx)
+                missing.append(pfx)
+        if self_closing:
+            scope_stack.pop()
+        i = j
+
+    if not missing or root_insert_pos is None:
+        return svg
+    if added is not None:
+        added.extend(missing)
+    decl_str = "".join(f' xmlns:{p}="{_undeclared_prefix_uri(p)}"' for p in missing)
+    return svg[:root_insert_pos] + decl_str + svg[root_insert_pos:]
+
+
+def _svg_for_parser(svg: str, added: list[str] | None = None) -> str:
+    """Clean raw SVG text before ElementTree parses it: strip characters XML
+    1.0 cannot hold, and only mend undeclared namespace prefixes when Expat
+    refuses the raw text (row 860, so sound files and DOCTYPE ATTLIST
+    declarations are never scanned or overwritten)."""
+    cleaned = _NOT_XML.sub("", svg)
+    try:
+        ET.fromstring(cleaned)
+        return cleaned
+    except ET.ParseError:
+        return _mend_svg_namespaces(cleaned, added)
+
+
+def _parse_svg_root(svg: str) -> tuple[ET.Element, str, set[str]] | None:
+    """Parse cleaned SVG text once; only run `_mend_svg_namespaces` if Expat
+    refuses the raw text. Returns `(root, parsed_svg, added_prefixes)`."""
+    cleaned = _NOT_XML.sub("", svg)
+    try:
+        return ET.fromstring(cleaned), cleaned, set()
+    except ET.ParseError:
+        added: list[str] = []
+        mended = _mend_svg_namespaces(cleaned, added)
+        if not added:
+            return None
+        try:
+            return ET.fromstring(mended), mended, set(added)
+        except ET.ParseError:
+            return None
+
+
 def try_svg_to_document(svg: str) -> Document | None:
     """Parse an SVG string and return a Document, or ``None`` if the XML is ill-formed.
 
     Mirrors Rust ``try_svg_to_document`` and Swift ``trySvgToDocument``.
     """
-    try:
-        root = ET.fromstring(_NOT_XML.sub("", svg))
-    except ET.ParseError:
+    parsed = _parse_svg_root(svg)
+    if parsed is None:
         return None
-    return _svg_root_to_document(root, svg)
+    root, src, added = parsed
+    return _svg_root_to_document(root, svg, mended_svg=src, added_prefixes=added)
 
 
 def open_svg_or_refuse(svg: str, filename: str) -> tuple[Document | None, dict | None]:
@@ -16936,15 +17515,21 @@ def svg_to_document(svg: str) -> Document:
     Returns an empty document if the SVG is malformed, logging a warning.
     """
     import logging
-    try:
-        root = ET.fromstring(_NOT_XML.sub("", svg))
-    except ET.ParseError as e:
-        logging.warning("Failed to parse SVG: %s", e)
+    parsed = _parse_svg_root(svg)
+    if parsed is None:
+        logging.warning("Failed to parse SVG: malformed XML")
         return Document(layers=(Layer(name="Layer", children=()),))
-    return _svg_root_to_document(root, svg)
+    root, src, added = parsed
+    return _svg_root_to_document(root, svg, mended_svg=src, added_prefixes=added)
 
 
-def _svg_root_to_document(root: ET.Element, svg: str) -> Document:
+def _svg_root_to_document(
+    root: ET.Element,
+    svg: str,
+    *,
+    mended_svg: str | None = None,
+    added_prefixes: set[str] | None = None,
+) -> Document:
     use_css_ctx = _apply_css_only(root, record_use_vars=True)
     _set_aside_undrawn(root)
     _defer_flatten = bool(use_css_ctx and use_css_ctx.get("has_ctx_rules"))
@@ -16960,8 +17545,9 @@ def _svg_root_to_document(root: ET.Element, svg: str) -> Document:
     prev_masks = _ACTIVE_SAVED_MASKS
     prev_vclips = _VISITING_CLIPS
     prev_vmasks = _VISITING_MASKS
+    _settle_open_font(root)
     _USER_UNIT_SCALE = _root_user_unit_pt(root)
-    _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
+    _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg, mended_svg=mended_svg, added_prefixes=added_prefixes) else 4.0
     try:
         _opened_uses = _open_uses(root)
         if use_css_ctx is not None:
@@ -17053,6 +17639,7 @@ _UNREAD_ORDER = (
     "foreign_object",
     "animation",
     "deep_groups",
+    "external_stylesheet",
 )
 _UNREAD_NON_RENDERED_CONTAINERS = frozenset({
     "defs", "clipPath", "mask", "filter", "pattern", "marker",
@@ -17102,11 +17689,12 @@ def _unread_parse_css_decls(text: str) -> dict[str, str]:
 
 def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     try:
-        root = ET.fromstring(svg)
+        root = ET.fromstring(_svg_for_parser(svg))
     except ET.ParseError:
         return ([], 0, 0)
 
-    _apply_css_only(root)
+    external_imports: list[bool] = []
+    _apply_css_only(root, external_import_out=external_imports)
     flat = _flatten_deep_groups(root)
     pattern_ids: set[str] = set()
     by_id: dict[str, ET.Element] = {}
@@ -17120,6 +17708,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
                 pattern_ids.add(nid)
 
     found: set[str] = set()
+    if external_imports:
+        found.add("external_stylesheet")
     if flat["flattened"]:
         found.add("deep_groups")
     if flat["dropped_clip"]:

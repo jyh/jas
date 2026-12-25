@@ -2519,7 +2519,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/unread_parts.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count >= 17)
+    #expect(cases.count >= 30)
 
     let ws = try #require(WorkspaceData.load())
     let dlgSpec = try #require(ws.dialog("open_unread_notice"))
@@ -2596,14 +2596,17 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 65)
+    #expect(cases.count == 73)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
+    let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
     let lines = try #require(notice["lines"] as? [String])
+    let pasteLines = try #require(pasteNotice["lines"] as? [String])
     // What the person is told, in the words of open_refused_notice.yaml.
     let ws = try #require(WorkspaceData.load())
     let spec = try #require(ws.dialog("open_refused_notice"))
     #expect(spec["summary"] as? String == notice["summary"] as? String)
+    #expect(spec["summary"] as? String == pasteNotice["summary"] as? String)
     let children = try #require((spec["content"] as? [String: Any])?["children"] as? [[String: Any]])
     let templates = children.filter { $0["type"] as? String == "text" }.compactMap { $0["content"] as? String }
     func said(_ params: [String: Any]) -> [String] {
@@ -2629,6 +2632,11 @@ private func everyFieldTspan() -> Tspan {
             } else {
                 Issue.record("\(name): opened")
             }
+            if let pasteParams = pasteRefusedNoticeParams(svg) {
+                #expect(said(pasteParams) == pasteLines, "\(name): paste refused notice")
+            } else {
+                Issue.record("\(name): expected paste refused notice")
+            }
             let fallback = svgToDocument(svg)
             #expect(fallback.layers.count == 1, "\(name): expected 1 layer")
             #expect(fallback.layers[0].children.isEmpty, "\(name): expected empty layer")
@@ -2639,7 +2647,50 @@ private func everyFieldTspan() -> Tspan {
             let want = try #require(c["expected_elements"] as? Int)
             #expect(count == want, "\(name): expected \(want) elements, got \(count)")
             if case .refused = openSvgOrRefuse(svg, filename: filename) { Issue.record("\(name): refused") }
+            #expect(pasteRefusedNoticeParams(svg) == nil, "\(name): well-formed SVG must not show paste refused notice")
         }
+    }
+    for (key, svg) in [("begins_as_svg", true), ("begins_as_text", false)] {
+        for text in try #require(pasteNotice[key] as? [String]) {
+            #expect(clipboardTextIsSvg(text) == svg, "\(key): \(text.debugDescription)")
+        }
+    }
+    let marks = try #require(pasteNotice["after_byte_order_marks"] as? [[Any]])
+    #expect(marks.count >= 3)
+    for row in marks {
+        let count = try #require(row[0] as? Int), rest = try #require(row[1] as? String), svg = try #require(row[2] as? Bool)
+        let text = String(repeating: "\u{FEFF}", count: count) + rest
+        #expect(clipboardTextIsSvg(text) == svg, "\(count) marks before \(rest.debugDescription)")
+    }
+    for silent in [nil, "", "hello", "<b>not svg</b>", "   "] as [String?] {
+        #expect(pasteRefusedNoticeParams(silent) == nil, "silent payload \(String(describing: silent))")
+    }
+}
+
+/// Row 860: undeclared `xlink:href` resolves its target and feeds unread-parts.
+@Test func svgUndeclaredXlinkResolvesTargetAndUnread() throws {
+    let svg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10"/></defs><use xlink:href="#r"/></svg>"##
+    let doc = try #require(trySvgToDocument(svg))
+    #expect(doc.layers.count == 1)
+    #expect(doc.layers[0].children.count == 1)
+    if case .rect = doc.layers[0].children[0] {
+        // resolved <use> to Rect
+    } else {
+        Issue.record("expected resolved Rect, got \(doc.layers[0].children[0])")
+    }
+
+    let unreadSvg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>"##
+    #expect(svgUnreadParts(unreadSvg) == ["image"])
+
+    // Row 860 review (line 306): synthetic xmlns:inkscape must not flip isOldJasSvg to miter 10.
+    let undeclLayer = ##"<svg xmlns="http://www.w3.org/2000/svg"><g inkscape:groupmode="layer" inkscape:label="Bg"><path d="M0 0 L10 0 L10 10" fill="none" stroke="black"/></g></svg>"##
+    let layerDoc = try #require(trySvgToDocument(undeclLayer))
+    #expect(layerDoc.layers.count == 1)
+    #expect(layerDoc.layers[0].name == "Bg")
+    if case .path(let p) = layerDoc.layers[0].children.first {
+        #expect(p.stroke?.miterLimit == 4.0)
+    } else {
+        Issue.record("expected Path inside undeclared inkscape layer")
     }
 }
 
@@ -3575,13 +3626,33 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 297)
+    #expect(cases.count >= 305)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
     }
+}
+
+/// Row 779: wide and deeply nested `data:text/css` `@import` chains stay bounded.
+@Test func cssImportDataCostBounded() {
+    var wide = ""
+    for i in 1...80 {
+        let hex = String(format: "%02x", i)
+        wide += "@import url(\"data:text/css,rect{fill:%23\(hex)0000}\");"
+    }
+    let svgWide = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(wide)</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/></svg>"
+    let docWide = svgToDocument(svgWide)
+    #expect(docWide.layers[0].children.count == 1)
+    var inner = "rect{fill:#0000ff}"
+    for _ in 0..<20 {
+        let enc = inner.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "\"", with: "%22")
+        inner = "@import url(\"data:text/css,\(enc)\");"
+    }
+    let svgDeep = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(inner)rect{fill:#00aa00}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/></svg>"
+    let docDeep = svgToDocument(svgDeep)
+    #expect(docDeep.layers[0].children.count == 1)
 }
 
 /// Row 799: the 65,536-byte var() expansion budget counts UTF-8 bytes consistently across all three ports.

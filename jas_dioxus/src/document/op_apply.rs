@@ -1247,14 +1247,16 @@ fn settle_names(
 }
 
 /// The pasted document for a drawing's markup, or `None` when nothing lands:
-/// [`settle_names`], then [`paste_fragment_into`].
+/// refuses ill-formed XML via `try_svg_to_document` rather than allocating a
+/// fallback empty layer, then [`settle_names`] and [`paste_fragment_into`].
 fn paste_drawing_into(
     doc: &crate::document::document::Document,
     svg: &str,
     offset: f64,
     preserve_layers: bool,
 ) -> Option<crate::document::document::Document> {
-    let (layers, originals) = settle_names(doc, crate::geometry::svg::svg_to_document(svg));
+    let drawing = crate::geometry::svg::try_svg_to_document(svg)?;
+    let (layers, originals) = settle_names(doc, drawing);
     let mut new_doc = paste_fragment_into(doc, &layers, offset, preserve_layers)?;
     new_doc.symbols.extend(originals);
     Some(new_doc)
@@ -1458,6 +1460,25 @@ fn paste_text_element_into(
     kids.push(std::rc::Rc::new(elem));
     new_doc.selection = vec![ElementSelection::all(vec![active, at])];
     Some(new_doc)
+}
+
+/// Row 862: when clipboard text announces itself as SVG yet is not well-formed
+/// XML, return the parameters of `workspace/dialogs/open_refused_notice.yaml`;
+/// otherwise `None`. Well-formed SVG (including an empty `<svg/>`), plain text,
+/// empty and unreadable clipboards stay silent. Mirrors Swift
+/// `pasteRefusedNoticeParams` and Python `paste_refused_notice_params`.
+pub fn paste_refused_notice_params(
+    text: Option<&str>,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let text = text.filter(|t| !t.is_empty())?;
+    if clipboard_text_is_svg(text) && crate::geometry::svg::try_svg_to_document(text).is_none() {
+        Some(serde_json::Map::from_iter([(
+            "from_clipboard".to_string(),
+            serde_json::Value::Bool(true),
+        )]))
+    } else {
+        None
+    }
 }
 
 /// THE DISPATCH. Given the raw clipboard payload, produce the pasted document

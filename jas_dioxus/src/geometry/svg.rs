@@ -145,6 +145,23 @@ pub(super) fn parse_view_box(v: &str) -> Option<[f64; 4]> {
     (left.is_done() && nums[2] > 0.0 && nums[3] > 0.0).then_some(nums)
 }
 
+/// Computed root `<svg>` font-size in CSS px (default 16 px, matching Chrome).
+fn root_font_px(root: &XmlNode) -> f64 {
+    let Some(raw) = root.attrs.get("font-size") else {
+        return 16.0;
+    };
+    let (init_vw, init_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
+    foreign::font_size_vp(raw, 16.0, 16.0, init_vw, init_vh)
+        .filter(|v| v.is_finite())
+        .unwrap_or(16.0)
+}
+
+/// Concrete root `<svg>` width/height length in CSS px (absolute, font-relative,
+/// or `calc()` thereof; rejects `%`, viewport-relative units, and negative values).
+fn root_length_px(s: &str, root_font: f64) -> Option<f64> {
+    foreign::length(s, f64::NAN, root_font, root_font).filter(|v| v.is_finite() && *v >= 0.0)
+}
+
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
 /// `viewBox` (SVG 1.1 §7.7). With no `viewBox`, user units are px whatever
 /// the root size says. With both axes sized, the default
@@ -159,8 +176,9 @@ fn root_user_unit_pt(root: &XmlNode) -> f64 {
     let Some(vb) = root.attrs.get("viewBox").and_then(|v| parse_view_box(v)) else {
         return PX_TO_PT;
     };
-    let sx = root.attrs.get("width").and_then(|w| absolute_length_px(w)).map(|w| w / vb[2]);
-    let sy = root.attrs.get("height").and_then(|h| absolute_length_px(h)).map(|h| h / vb[3]);
+    let root_font = root_font_px(root);
+    let sx = root.attrs.get("width").and_then(|w| root_length_px(w, root_font)).map(|w| w / vb[2]);
+    let sy = root.attrs.get("height").and_then(|h| root_length_px(h, root_font)).map(|h| h / vb[3]);
     let px_per_unit = match (sx, sy) {
         (Some(a), Some(b)) => a.min(b),
         (Some(a), None) | (None, Some(a)) => a,
@@ -2902,10 +2920,54 @@ fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Opt
     }
 }
 
+/// Skip comments, instructions and `<!...>` declarations before the root element
+/// without enforcing XML 1.0 prolog well-formedness (which `parse_xml` checks).
+/// Used only by [`begins_an_svg`] so a clipboard payload with a malformed prolog
+/// before `<svg>` still enters the SVG path and is refused with a notice rather
+/// than pasted as raw markup text (row 862).
+fn skip_prolog_lenient(input: &str) -> Option<&str> {
+    let mut rest = input.strip_prefix('\u{feff}').unwrap_or(input);
+    loop {
+        rest = rest.trim_start_matches(XML_WS);
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let end = after.find("-->")?;
+            rest = &after[end + 3..];
+        } else if let Some(after) = rest.strip_prefix("<?") {
+            let end = after.find("?>")?;
+            rest = &after[end + 2..];
+        } else if let Some(after) = rest.strip_prefix("<!") {
+            let mut r = after;
+            let mut inside = false;
+            loop {
+                let at = r.find(['"', '\'', '<', '>', '[', ']'])?;
+                let here = &r[at..];
+                r = &here[1..];
+                match here.as_bytes()[0] {
+                    q @ (b'"' | b'\'') => r = &r[r.find(q as char)? + 1..],
+                    b'[' => inside = true,
+                    b']' => inside = false,
+                    b'>' if !inside => {
+                        rest = r;
+                        break;
+                    }
+                    b'<' => {
+                        if let Some(c) = here.strip_prefix("<!--") {
+                            r = &c[c.find("-->")? + 3..];
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            return Some(rest);
+        }
+    }
+}
+
 /// Whether the first element of `text` is an `<svg>`, whatever a program puts
 /// before it. A web page is not one, whatever it holds.
 pub fn begins_an_svg(text: &str) -> bool {
-    after_prolog(text, &mut Vec::new()).and_then(|rest| parse_tag_name(rest.strip_prefix('<')?))
+    skip_prolog_lenient(text).and_then(|rest| parse_tag_name(rest.strip_prefix('<')?))
         .is_some_and(|(tag, _)| strip_ns(&tag) == "svg")
 }
 
@@ -10711,6 +10773,240 @@ fn scan_css_at_rule(s: &str, start: usize) -> (String, usize, &str, Option<(usiz
     (at_name, n, &s[prelude_start..], None, false)
 }
 
+const CSS_IMPORT_MAX_DEPTH: usize = 16;
+const CSS_IMPORT_MAX_COUNT: usize = 64;
+const CSS_IMPORT_MAX_BYTES: usize = 262_144;
+
+struct CssImportState {
+    depth: usize,
+    count: usize,
+    bytes: usize,
+    has_external: bool,
+}
+
+enum CssImportLayer {
+    None,
+    Anon,
+    Named(Vec<String>),
+}
+
+fn css_hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    }
+}
+
+fn css_forgiving_base64_decode(data: &[u8]) -> Option<Vec<u8>> {
+    let mut cleaned: Vec<u8> = data
+        .iter()
+        .copied()
+        .filter(|&b| !matches!(b, b'\t' | b'\n' | 0x0C | b'\r' | b' '))
+        .collect();
+    if cleaned.len() % 4 == 0 {
+        if cleaned.last() == Some(&b'=') {
+            cleaned.pop();
+            if cleaned.last() == Some(&b'=') {
+                cleaned.pop();
+            }
+        }
+    }
+    let n = cleaned.len();
+    if n % 4 == 1 {
+        return None;
+    }
+    let mut sextets = Vec::with_capacity(n);
+    for b in cleaned {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        sextets.push(v);
+    }
+    let mut out = Vec::with_capacity((n * 3) / 4);
+    let mut i = 0;
+    while i + 4 <= n {
+        let v = ((sextets[i] as u32) << 18)
+            | ((sextets[i + 1] as u32) << 12)
+            | ((sextets[i + 2] as u32) << 6)
+            | (sextets[i + 3] as u32);
+        out.push(((v >> 16) & 0xFF) as u8);
+        out.push(((v >> 8) & 0xFF) as u8);
+        out.push((v & 0xFF) as u8);
+        i += 4;
+    }
+    match n - i {
+        2 => {
+            out.push((sextets[i] << 2) | (sextets[i + 1] >> 4));
+        }
+        3 => {
+            out.push((sextets[i] << 2) | (sextets[i + 1] >> 4));
+            out.push(((sextets[i + 1] & 0x0F) << 4) | (sextets[i + 2] >> 2));
+        }
+        _ => {}
+    }
+    Some(out)
+}
+
+fn decode_css_data_url(url: &str) -> Option<String> {
+    let mut u = trim_svg_ws(url);
+    if u.len() < 5 || !u.as_bytes()[..5].eq_ignore_ascii_case(b"data:") {
+        return None;
+    }
+    if let Some(hash_idx) = u.find('#') {
+        u = &u[..hash_idx];
+    }
+    let rest = &u[5..];
+    let comma = rest.find(',')?;
+    let meta = &rest[..comma];
+    let payload = &rest[comma + 1..];
+    let parts: Vec<&str> = meta.split(';').collect();
+    if !trim_svg_ws(parts[0]).eq_ignore_ascii_case("text/css") {
+        return None;
+    }
+    let is_base64 = parts.len() > 1
+        && trim_svg_ws(parts[parts.len() - 1]).eq_ignore_ascii_case("base64");
+    let pb = payload.as_bytes();
+    let mut raw = Vec::with_capacity(pb.len());
+    let mut i = 0;
+    while i < pb.len() {
+        if pb[i] == b'%' && i + 2 < pb.len() {
+            if let (Some(hi), Some(lo)) = (css_hex_nibble(pb[i + 1]), css_hex_nibble(pb[i + 2])) {
+                raw.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        raw.push(pb[i]);
+        i += 1;
+    }
+    if is_base64 {
+        raw = css_forgiving_base64_decode(&raw)?;
+    }
+    // A byte order mark says how the sheet is encoded and is no part of it.
+    let sheet = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+    Some(String::from_utf8_lossy(sheet).into_owned())
+}
+
+fn parse_css_import_url(prelude: &str, mut pos: usize) -> Option<(String, usize)> {
+    let b = prelude.as_bytes();
+    let n = b.len();
+    while pos < n && is_css_tok_sep(b[pos]) {
+        pos += 1;
+    }
+    if pos >= n {
+        return None;
+    }
+    if matches!(b[pos], b'\'' | b'"') {
+        return css_parse_string_at(prelude, pos);
+    }
+    let (ident, id_end) = css_parse_ident_at(prelude, pos)?;
+    if !ident.eq_ignore_ascii_case("url") || id_end >= n || b[id_end] != b'(' {
+        return None;
+    }
+    let mut j = id_end + 1;
+    while j < n && is_css_tok_sep(b[j]) {
+        j += 1;
+    }
+    if j < n && matches!(b[j], b'\'' | b'"') {
+        let (url_str, mut k) = css_parse_string_at(prelude, j)?;
+        while k < n && is_css_tok_sep(b[k]) {
+            k += 1;
+        }
+        if k >= n || b[k] != b')' {
+            return None;
+        }
+        return Some((url_str, k + 1));
+    }
+    let mut k = j;
+    while k < n {
+        match b[k] {
+            b'\\' => {
+                if k + 1 < n && matches!(b[k + 1], b'\n' | b'\r' | 0x0C) {
+                    return None;
+                }
+                k = skip_css_escape(prelude, k);
+            }
+            b'\'' | b'"' | b'(' => return None,
+            b')' => break,
+            c if is_css_tok_sep(c) => break,
+            _ => k += 1,
+        }
+    }
+    let raw_url = &prelude[j..k];
+    while k < n && is_css_tok_sep(b[k]) {
+        k += 1;
+    }
+    if k >= n || b[k] != b')' {
+        return None;
+    }
+    let dec = css_decode_escapes_in_text(raw_url)?;
+    Some((dec, k + 1))
+}
+
+fn parse_css_import_prelude(
+    prelude: &str,
+    namespaces: &HashMap<String, String>,
+    root_vw: f64,
+    root_vh: f64,
+) -> Option<(String, CssImportLayer, bool)> {
+    let (url_str, mut pos) = parse_css_import_url(prelude, 0)?;
+    let b = prelude.as_bytes();
+    let n = b.len();
+    while pos < n && is_css_tok_sep(b[pos]) {
+        pos += 1;
+    }
+    let mut layer_spec = CssImportLayer::None;
+    if pos < n {
+        if let Some((ident, id_end)) = css_parse_ident_at(prelude, pos) {
+            if ident.eq_ignore_ascii_case("layer") {
+                if id_end < n && b[id_end] == b'(' {
+                    let close_p = find_css_matching_paren(prelude, id_end)?;
+                    let inner = trim_css_tok_sep(&prelude[id_end + 1..close_p]);
+                    if inner.is_empty() || inner.contains(',') {
+                        return None;
+                    }
+                    let pn = parse_css_layer_name(inner)?;
+                    layer_spec = CssImportLayer::Named(pn);
+                    pos = close_p + 1;
+                } else {
+                    layer_spec = CssImportLayer::Anon;
+                    pos = id_end;
+                }
+                while pos < n && is_css_tok_sep(b[pos]) {
+                    pos += 1;
+                }
+            }
+        }
+    }
+    let mut supports_ok = true;
+    if pos < n {
+        if let Some((ident, id_end)) = css_parse_ident_at(prelude, pos) {
+            if ident.eq_ignore_ascii_case("supports") && id_end < n && b[id_end] == b'(' {
+                let (ok, nxt) = css_supports_eval_in_parens(prelude, id_end, namespaces, 0)?;
+                supports_ok = ok;
+                pos = nxt;
+                while pos < n && is_css_tok_sep(b[pos]) {
+                    pos += 1;
+                }
+            }
+        }
+    }
+    let media_str = trim_css_tok_sep(&prelude[pos..]);
+    let media_ok = if media_str.is_empty() {
+        true
+    } else {
+        eval_css_media_query_list(media_str, root_vw, root_vh)
+    };
+    Some((url_str, layer_spec, supports_ok && media_ok))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_css_block(
     s: &str,
@@ -10729,6 +11025,7 @@ fn parse_css_block(
     layer_id: usize,
     scope_chain: &std::rc::Rc<Vec<CssScope>>,
     depth: usize,
+    import_state: &mut CssImportState,
 ) {
     if depth > 32 { return; }
     let b = s.as_bytes();
@@ -10736,6 +11033,7 @@ fn parse_css_block(
     let is_ws = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\x0C' | b'\r');
     let mut pos = 0usize;
     let mut saw_valid_rule = false;
+    let mut saw_namespace = false;
     let mut pending_decls: Vec<CssDecl> = Vec::new();
     let in_decl_block = allow_decls;
 
@@ -10791,6 +11089,7 @@ fn parse_css_block(
                 let (entry, tail) = parse_namespace_at_rule(&s[pos..]);
                 if let Some((pfx, uri)) = entry && !saw_valid_rule {
                     namespaces.insert(pfx, uri);
+                    saw_namespace = true;
                 }
                 pos = n - tail.len();
                 continue;
@@ -10803,6 +11102,44 @@ fn parse_css_block(
                     if let Some(names) = parsed && !names.is_empty() {
                         for pn in names {
                             layers.ensure_path(layer_id, &pn);
+                        }
+                    }
+                } else if at_name == "import" && is_top_level && !saw_valid_rule && !saw_namespace {
+                    if let Some((url_str, layer_spec, active)) =
+                        parse_css_import_prelude(prelude, namespaces, root_vw, root_vh)
+                    {
+                        if active {
+                            let imp_layer = match layer_spec {
+                                CssImportLayer::None => layer_id,
+                                CssImportLayer::Anon => layers.new_anon(layer_id),
+                                CssImportLayer::Named(pn) => layers.ensure_path(layer_id, &pn),
+                            };
+                            let u_trim = trim_svg_ws(&url_str);
+                            if u_trim.len() >= 5 && u_trim.as_bytes()[..5].eq_ignore_ascii_case(b"data:") {
+                                if let Some(decoded) = decode_css_data_url(u_trim) {
+                                    let d_bytes = decoded.len();
+                                    if import_state.depth < CSS_IMPORT_MAX_DEPTH
+                                        && import_state.count < CSS_IMPORT_MAX_COUNT
+                                        && import_state.bytes + d_bytes <= CSS_IMPORT_MAX_BYTES
+                                    {
+                                        import_state.depth += 1;
+                                        import_state.count += 1;
+                                        import_state.bytes += d_bytes;
+                                        let inner_stripped = css_close_open_eof(&strip_css_comments(&decoded));
+                                        let mut inner_ns: HashMap<String, String> = HashMap::new();
+                                        let empty_scopes = std::rc::Rc::new(Vec::new());
+                                        parse_css_block(
+                                            &inner_stripped, rules, order, layers, &mut inner_ns,
+                                            prop_defs_raw, root_vw, root_vh, style_parent_nid,
+                                            true, None, false, false, imp_layer, &empty_scopes,
+                                            depth + 1, import_state,
+                                        );
+                                        import_state.depth -= 1;
+                                    }
+                                }
+                            } else if !u_trim.is_empty() {
+                                import_state.has_external = true;
+                            }
                         }
                     }
                 }
@@ -10828,7 +11165,7 @@ fn parse_css_block(
                     if eval_css_media_query_list(prelude, root_vw, root_vh) {
                         parse_css_block(
                             inner_body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
-                            false, parent_arms, in_scope_ctx, parent_arms.is_some(), layer_id, scope_chain, depth + 1,
+                            false, parent_arms, in_scope_ctx, parent_arms.is_some(), layer_id, scope_chain, depth + 1, import_state,
                         );
                     }
                 }
@@ -10836,7 +11173,7 @@ fn parse_css_block(
                     if eval_css_supports_condition(prelude, namespaces, 0) {
                         parse_css_block(
                             inner_body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
-                            false, parent_arms, in_scope_ctx, parent_arms.is_some(), layer_id, scope_chain, depth + 1,
+                            false, parent_arms, in_scope_ctx, parent_arms.is_some(), layer_id, scope_chain, depth + 1, import_state,
                         );
                     }
                 }
@@ -10852,7 +11189,7 @@ fn parse_css_block(
                     if let Some(sl) = sub_layer {
                         parse_css_block(
                             inner_body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
-                            false, parent_arms, in_scope_ctx, parent_arms.is_some(), sl, scope_chain, depth + 1,
+                            false, parent_arms, in_scope_ctx, parent_arms.is_some(), sl, scope_chain, depth + 1, import_state,
                         );
                     }
                 }
@@ -10865,7 +11202,7 @@ fn parse_css_block(
                         let next_chain = std::rc::Rc::new(next_vec);
                         parse_css_block(
                             inner_body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
-                            false, None, true, true, layer_id, &next_chain, depth + 1,
+                            false, None, true, true, layer_id, &next_chain, depth + 1, import_state,
                         );
                     }
                 }
@@ -10941,7 +11278,7 @@ fn parse_css_block(
                 if let Some(nested_arms) = parse_css_selector_list_in_ctx(selectors, namespaces, parent_arms, in_scope_ctx) {
                     parse_css_block(
                         body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
-                        false, Some(&nested_arms), false, true, layer_id, scope_chain, depth + 1,
+                        false, Some(&nested_arms), false, true, layer_id, scope_chain, depth + 1, import_state,
                     );
                 }
                 pos = next_pos;
@@ -10981,7 +11318,7 @@ fn parse_css_block(
             saw_valid_rule = true;
             parse_css_block(
                 body, rules, order, layers, namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
-                false, Some(&parsed_arms), false, true, layer_id, scope_chain, depth + 1,
+                false, Some(&parsed_arms), false, true, layer_id, scope_chain, depth + 1, import_state,
             );
         } else {
             *order += 1;
@@ -11002,13 +11339,14 @@ fn parse_stylesheet_into(
     root_vw: f64,
     root_vh: f64,
     style_parent_nid: Option<usize>,
+    import_state: &mut CssImportState,
 ) {
     let text = css_close_open_eof(&strip_css_comments(text));
     let mut namespaces: HashMap<String, String> = HashMap::new();
     let empty_scopes = std::rc::Rc::new(Vec::new());
     parse_css_block(
         &text, rules, order, layers, &mut namespaces, prop_defs_raw, root_vw, root_vh, style_parent_nid,
-        true, None, false, false, 0, &empty_scopes, 0,
+        true, None, false, false, 0, &empty_scopes, 0, import_state,
     );
 }
 
@@ -13547,11 +13885,21 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
 
 /// Run the CSS cascade iteratively over the whole tree before flattening so
 /// `class` rules are materialized before any deep container is opened.
-fn apply_css_only(root: &mut XmlNode, record_use_vars: bool) -> Option<CssUseContext> {
+fn apply_css_only(
+    root: &mut XmlNode,
+    record_use_vars: bool,
+    has_external_import: Option<&mut bool>,
+) -> Option<CssUseContext> {
     let (root_vw, root_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
     let mut layers = CssLayerTree::new();
     let mut rules = Vec::new();
     let mut prop_defs_raw: Vec<(String, CssPropertyDef, usize, usize)> = Vec::new();
+    let mut import_state = CssImportState {
+        depth: 0,
+        count: 0,
+        bytes: 0,
+        has_external: false,
+    };
     let mut order = 0usize;
     {
         let mut sheets = Vec::new();
@@ -13560,10 +13908,13 @@ fn apply_css_only(root: &mut XmlNode, record_use_vars: bool) -> Option<CssUseCon
             if !trim_svg_ws(sheet).is_empty() {
                 parse_stylesheet_into(
                     sheet, &mut rules, &mut order, &mut layers, &mut prop_defs_raw,
-                    root_vw, root_vh, style_parent_nid,
+                    root_vw, root_vh, style_parent_nid, &mut import_state,
                 );
             }
         }
+    }
+    if let Some(flag) = has_external_import {
+        *flag = import_state.has_external;
     }
     let layer_ranks = layers.compute_ranks();
     let mut prop_defs: HashMap<String, CssPropertyDef> = HashMap::new();
@@ -13596,17 +13947,26 @@ pub fn svg_to_document(svg: &str) -> Document {
 /// no drawable content legitimately yields an empty `Document`, and saying
 /// otherwise would refuse real blank drawings.
 pub fn try_svg_to_document(svg: &str) -> Option<Document> {
+    try_svg_to_document_with_sheet(svg, false).map(|(doc, _)| doc)
+}
+
+fn try_svg_to_document_with_sheet(
+    svg: &str,
+    capture_sheet: bool,
+) -> Option<(Document, Option<crate::document::artboard::Artboard>)> {
     let mut root = parse_xml(svg)?;
-    let use_css_ctx = apply_css_only(&mut root, true);
+    let use_css_ctx = apply_css_only(&mut root, true, None);
     let old_jas = is_old_jas_svg(&root);
     set_aside_undrawn(&mut root);
     let defer_flatten = use_css_ctx.as_ref().is_some_and(|c| c.has_ctx_rules);
     if !defer_flatten {
         flatten_deep_groups(&mut root);
     }
+    foreign::open_font(&mut root);
     let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
+    let sheet = if capture_sheet { root_sheet(&root) } else { None };
     foreign::settle(&mut root, root_unit, use_css_ctx.as_ref());
     // Row 574: `<use>` expansion during `foreign::settle` can compose shallow
     // definitions into >64 nested groups; flatten a second time (fast no-op
@@ -13701,7 +14061,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
         // Some(...): a well-formed SVG with no drawable layers is an EMPTY
         // drawing, not a parse failure. Only `parse_xml` returning None is a
         // failure, and it is handled at the top.
-        return Some(d);
+        return Some((d, sheet));
     }
     let doc = Document {
         layers,
@@ -13715,7 +14075,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     };
     // Opacity normalization, then enforce the unique-id invariant
     // (first-pre-order-wins) so the live-reference index never collides.
-    Some(dedupe_element_ids(&normalize_document(&doc)))
+    Some((dedupe_element_ids(&normalize_document(&doc)), sheet))
 }
 
 /// Parse <inkscape:page> children of any top-level
@@ -13735,9 +14095,14 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
 /// person is where a stated paper size should become the page they print on,
 /// and where a Letter default used to be invented instead.
 pub fn open_svg_document(svg: &str) -> Document {
-    let mut doc = svg_to_document(svg);
-    open_pages(&mut doc, svg);
-    doc
+    if let Some((mut doc, sheet)) = try_svg_to_document_with_sheet(svg, true) {
+        finalize_open_pages(&mut doc, sheet);
+        doc
+    } else {
+        let mut doc = Document::default();
+        finalize_open_pages(&mut doc, None);
+        doc
+    }
 }
 
 /// [`open_svg_document`] for a caller that must REFUSE a file it cannot read
@@ -13746,8 +14111,8 @@ pub fn open_svg_document(svg: &str) -> Document {
 /// export read the codec alone, so every drawing opened on WinUI had NO
 /// artboard and its Artboards panel drew no rows (flask STATUS § 313).
 pub fn try_open_svg_document(svg: &str) -> Option<Document> {
-    let mut doc = try_svg_to_document(svg)?;
-    open_pages(&mut doc, svg);
+    let (mut doc, sheet) = try_svg_to_document_with_sheet(svg, true)?;
+    finalize_open_pages(&mut doc, sheet);
     Some(doc)
 }
 
@@ -13763,12 +14128,9 @@ pub fn open_svg_or_refuse(svg: &str, filename: &str) -> Result<Document, serde_j
 
 /// The pages a person gets on open: the root's stated sheet when the file
 /// declares none, then the at-least-one-artboard invariant (ARTBOARDS.md).
-fn open_pages(doc: &mut Document, svg: &str) {
+fn finalize_open_pages(doc: &mut Document, sheet: Option<crate::document::artboard::Artboard>) {
     if doc.artboards.is_empty() {
-        if let Some(root) = parse_xml(svg) {
-            let _unit = UserUnitScope::enter(root_user_unit_pt(&root));
-            doc.artboards.extend(root_sheet(&root));
-        }
+        doc.artboards.extend(sheet);
     }
     crate::document::artboard::ensure_artboards_invariant(&mut doc.artboards, None);
 }
@@ -13783,6 +14145,7 @@ const UNREAD_ORDER: &[&str] = &[
     "foreign_object",
     "animation",
     "deep_groups",
+    "external_stylesheet",
 ];
 
 fn unread_extract_url_id(val: &str) -> Option<String> {
@@ -13906,7 +14269,8 @@ fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
     let Some(mut root) = parse_xml(svg) else {
         return (Vec::new(), 0, 0);
     };
-    let _ = apply_css_only(&mut root, false);
+    let mut has_external_import = false;
+    let _ = apply_css_only(&mut root, false, Some(&mut has_external_import));
     let flat = flatten_deep_groups(&mut root);
 
     let mut pattern_ids = std::collections::HashSet::new();
@@ -13914,6 +14278,9 @@ fn svg_unread_parts_counted(svg: &str) -> (Vec<&'static str>, usize, usize) {
     let total_nodes = unread_collect_defs(&root, &mut pattern_ids, &mut by_id);
 
     let mut found = std::collections::HashSet::new();
+    if has_external_import {
+        found.insert("external_stylesheet");
+    }
     if flat.flattened {
         found.insert("deep_groups");
     }
@@ -13970,8 +14337,9 @@ fn root_sheet(root: &XmlNode) -> Option<crate::document::artboard::Artboard> {
         (pt(vb[0]), pt(vb[1]), pt(vb[2]), pt(vb[3]))
     } else {
         // No viewBox: user units are px, so the size converts px -> pt.
-        let w = absolute_length_px(root.attrs.get("width")?)?;
-        let h = absolute_length_px(root.attrs.get("height")?)?;
+        let root_font = root_font_px(root);
+        let w = root_length_px(root.attrs.get("width")?, root_font)?;
+        let h = root_length_px(root.attrs.get("height")?, root_font)?;
         (0.0, 0.0, w * PX_TO_PT, h * PX_TO_PT)
     };
     if !(w > 0.0 && h > 0.0) {
@@ -18102,6 +18470,34 @@ mod root_artboard_tests {
         let again = svg_to_document(&document_to_svg(&d));
         assert_eq!(one(&again), one(&d));
     }
+
+    #[test]
+    fn font_relative_root_sizes_become_the_sheet() {
+        // Row 813: em/rem/ex/ch with and without viewBox, root font-size via attr/style/<style>, and mixed em/px.
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em" viewBox="0 0 200 100""#, ""));
+        assert!(close(w, 240.0) && close(h, 120.0), "20em x 10em + viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20rem" height="10rem" font-size="20" viewBox="0 0 200 100""#, ""));
+        assert!(close(w, 300.0) && close(h, 150.0), "20rem x 10rem + font-size=20: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em" style="font-size:20px" viewBox="0 0 200 100""#, ""));
+        assert!(close(w, 300.0) && close(h, 150.0), "style font-size + viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em" viewBox="0 0 200 100""#, "<style>svg{font-size:20px}</style>"));
+        assert!(close(w, 300.0) && close(h, 150.0), "<style> font-size + viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="10em" height="200px" viewBox="0 0 200 100""#, ""));
+        assert!(close(w, 120.0) && close(h, 60.0), "mixed em/px smaller w: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em""#, ""));
+        assert!(close(w, 240.0) && close(h, 120.0), "20em x 10em without viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em" style="font-size:20px""#, ""));
+        assert!(close(w, 300.0) && close(h, 150.0), "style font-size without viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="40ch" height="20ex""#, ""));
+        assert!(close(w, 240.0) && close(h, 120.0), "40ch x 20ex without viewBox: {w} x {h}");
+    }
 }
 
 /// SVG transform lists (SVG 1.1 §7.6): a `transform` attribute is a LIST of
@@ -18497,7 +18893,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/unread_parts.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 17);
+        assert!(cases.len() >= 30);
 
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
         let dlg_spec = ws.dialog("open_unread_notice").expect("open_unread_notice dialog exists");
@@ -18594,13 +18990,15 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 65);
+        assert_eq!(cases.len(), 73);
         let notice = &data["refused_notice"];
+        let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
         // What the person is told, in the words of open_refused_notice.yaml.
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
         let spec = ws.dialog("open_refused_notice").expect("open_refused_notice dialog exists");
         assert_eq!(spec["summary"], notice["summary"]);
+        assert_eq!(spec["summary"], paste_notice["summary"]);
         let said = |params: &serde_json::Map<String, serde_json::Value>| -> Vec<serde_json::Value> {
             let ds = crate::interpreter::dialog_state::build_dialog_state(
                 "open_refused_notice", params, &serde_json::Map::new(), &serde_json::Value::Null).expect("the dialog opens");
@@ -18638,6 +19036,10 @@ mod damaged_path_data_tests {
                     Err(params) if serde_json::json!(said(&params)) == notice["lines"] => {}
                     other => failed.push(format!("{name}: opened, or said {:?}", other.map(|_| ()).map_err(|p| said(&p)))),
                 }
+                match crate::document::op_apply::paste_refused_notice_params(Some(svg)) {
+                    Some(params) if serde_json::json!(said(&params)) == paste_notice["lines"] => {}
+                    other => failed.push(format!("{name}: paste refused notice {:?}", other.map(|p| said(&p)))),
+                }
                 let fallback = svg_to_document(svg);
                 if fallback.layers.len() != 1
                     || !fallback.layers[0].children().unwrap().is_empty()
@@ -18658,9 +19060,62 @@ mod damaged_path_data_tests {
                 if open_svg_or_refuse(svg, filename).is_err() {
                     failed.push(format!("{name}: refused"));
                 }
+                if crate::document::op_apply::paste_refused_notice_params(Some(svg)).is_some() {
+                    failed.push(format!("{name}: well-formed SVG triggered paste refused notice"));
+                }
+            }
+        }
+        for (key, svg) in [("begins_as_svg", true), ("begins_as_text", false)] {
+            for text in paste_notice[key].as_array().expect(key) {
+                if crate::document::op_apply::clipboard_text_is_svg(text.as_str().unwrap()) != svg {
+                    failed.push(format!("{key}: {text}"));
+                }
+            }
+        }
+        let marks = paste_notice["after_byte_order_marks"].as_array().expect("after_byte_order_marks");
+        assert!(marks.len() >= 3);
+        for row in marks {
+            let text = "\u{FEFF}".repeat(row[0].as_u64().unwrap() as usize) + row[1].as_str().unwrap();
+            if crate::document::op_apply::clipboard_text_is_svg(&text) != row[2].as_bool().unwrap() {
+                failed.push(format!("after_byte_order_marks: {row}"));
+            }
+        }
+        for silent in [None, Some(""), Some("hello"), Some("<b>not svg</b>"), Some("   ")] {
+            if crate::document::op_apply::paste_refused_notice_params(silent).is_some() {
+                failed.push(format!("silent payload {silent:?} triggered paste refused notice"));
             }
         }
         assert!(failed.is_empty(), "broken_xml.json mismatches ({}/{}):\n{}", failed.len(), cases.len(), failed.join("\n"));
+    }
+
+    #[test]
+    fn svg_undeclared_xlink_resolves_target_and_unread() {
+        // Row 860: undeclared `xlink:href` resolves its target and feeds unread-parts.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10"/></defs><use xlink:href="#r"/></svg>"##;
+        let doc = try_svg_to_document(svg).expect("opens without xmlns:xlink");
+        assert_eq!(doc.layers.len(), 1);
+        let kids = doc.layers[0].children().unwrap();
+        assert_eq!(kids.len(), 1);
+        assert!(matches!(*kids[0], Element::Rect(_)), "expected resolved Rect, got {:?}", kids[0]);
+
+        let unread_svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>"##;
+        assert_eq!(svg_unread_parts(unread_svg), vec!["image"]);
+
+        // Row 860 review (line 306): undeclared inkscape layer keeps its label and miter limit 4.
+        let undecl_layer = r##"<svg xmlns="http://www.w3.org/2000/svg"><g inkscape:groupmode="layer" inkscape:label="Bg"><path d="M0 0 L10 0 L10 10" fill="none" stroke="black"/></g></svg>"##;
+        let layer_doc = try_svg_to_document(undecl_layer).expect("opens without xmlns:inkscape");
+        assert_eq!(layer_doc.layers.len(), 1);
+        if let Element::Layer(l) = &layer_doc.layers[0] {
+            assert_eq!(l.name(), "Bg");
+        } else {
+            panic!("expected Layer, got {:?}", layer_doc.layers[0]);
+        }
+        let layer_kids = layer_doc.layers[0].children().unwrap();
+        if let Element::Path(p) = &*layer_kids[0] {
+            assert_eq!(p.stroke.as_ref().unwrap().miter_limit, 4.0);
+        } else {
+            panic!("expected Path inside undeclared inkscape layer, got {:?}", layer_kids[0]);
+        }
     }
 
     #[test]
@@ -19676,13 +20131,38 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 297);
+        assert!(cases.len() >= 305);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
             assert_eq!(got, want, "{name}: parsed stylesheet differs from attribute-only twin");
         }
+    }
+
+    #[test]
+    fn css_import_data_cost_bounded() {
+        let t0 = std::time::Instant::now();
+        // 80 sibling data: imports (> CSS_IMPORT_MAX_COUNT = 64) + nested chain (> 16).
+        let mut wide = String::new();
+        for i in 1..=80usize {
+            wide.push_str(&format!("@import url(\"data:text/css,rect{{fill:%23{i:02x}0000}}\");"));
+        }
+        let svg_wide = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>{wide}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/></svg>"
+        );
+        let doc = svg_to_document(&svg_wide);
+        assert_eq!(doc.layers[0].children().unwrap().len(), 1);
+        let mut inner = String::from("rect{fill:#0000ff}");
+        for _ in 0..20 {
+            inner = format!("@import url(\"data:text/css,{}\");", inner.replace('%', "%25").replace('"', "%22"));
+        }
+        let svg_deep = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>{inner}rect{{fill:#00aa00}}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/></svg>"
+        );
+        let doc_deep = svg_to_document(&svg_deep);
+        assert_eq!(doc_deep.layers[0].children().unwrap().len(), 1);
+        assert!(t0.elapsed().as_secs_f64() < 5.0);
     }
 
     #[test]

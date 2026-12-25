@@ -1,28 +1,35 @@
 open_refused_notice:
-  summary: "The File Was Not Opened"
+  summary: "The Drawing Could Not Be Read"
   description: >
-    Notice shown on File > Open when the chosen file is not well-formed XML:
-    a drawing that was cut short while it was copied, one that was damaged
-    or badly edited by hand, or something that is no SVG file at all
-    (row 825).
+    Notice shown when an SVG drawing is not well-formed XML: either on
+    File > Open (a drawing that was cut short while it was copied, damaged
+    or badly edited by hand, or not an SVG file at all; row 825), or on
+    Paste when the clipboard holds text beginning as an SVG that is not
+    well-formed XML (row 862).
 
     A refused file opens no canvas. An empty canvas under the file's own
     name would look like the drawing, and saving it where File > Save
     writes to the file would put an empty drawing in its place. The
     documents that were open stay as they are, and the file is not
-    written to.
+    written to. A refused paste leaves the active document unchanged and
+    records no undo step.
 
-    All visible words live here; the app passes only the file's name.
+    The title says what is true of both, a file and the clipboard. All
+    visible words live here; File > Open passes only the file's name,
+    and Paste passes `from_clipboard: true`.
     Not shown on Revert: there a saved version that does not open changes
     nothing.
   modal: true
   width: 420
   params:
     filename: { type: string, default: "" }
+    from_clipboard: { type: bool, default: false }
   state:
     filename: { type: string, default: "" }
+    detail: { type: string, default: "" }
   init:
-    filename: "param.filename"
+    filename: "if param.from_clipboard == true then 'The clipboard' else param.filename"
+    detail: "if param.from_clipboard == true then 'Nothing was pasted.' else 'The file itself was not changed.'"
   content:
     type: container
     layout: column
@@ -33,7 +40,7 @@ open_refused_notice:
         content: "{{dialog.filename}} is not a complete SVG drawing. It may be damaged or cut short."
       - id: open_refused_notice_unchanged
         type: text
-        content: "The file itself was not changed."
+        content: "{{dialog.detail}}"
       - type: container
         layout: row
         style: { gap: 8, alignment: center }

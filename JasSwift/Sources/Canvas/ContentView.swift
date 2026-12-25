@@ -696,7 +696,8 @@ public struct ContentView: View {
                         CanvasTab(
                             model: entry.model,
                             currentTool: $currentTool,
-                            onFocus: { workspace.selectedTab = entry.id }
+                            onFocus: { workspace.selectedTab = entry.id },
+                            onOpenDialog: { id, params in openYamlDialogFromMenu(id, params: params) }
                         )
                     }
                 }
@@ -959,13 +960,15 @@ struct CanvasTab: View {
     @ObservedObject var model: Model
     @Binding var currentTool: Tool
     var onFocus: (() -> Void)?
+    var onOpenDialog: ((String, [String: Any]) -> Void)?
 
     var body: some View {
         CanvasRepresentable(
             document: model.document,
             controller: Controller(model: model),
             currentTool: $currentTool,
-            onFocus: onFocus
+            onFocus: onFocus,
+            onOpenDialog: onOpenDialog
         )
     }
 }

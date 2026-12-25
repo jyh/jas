@@ -784,73 +784,51 @@ public class Controller {
         return poly.map { inv.applyPoint($0.0, $0.1) }
     }
 
+    /// `outer · inner`, where `nil` is the identity.
+    private func composeSelectionFrame(_ outer: Transform?, _ inner: Transform?) -> Transform? {
+        switch (outer, inner) {
+        case let (o?, i?): return o.multiply(i)
+        case let (o, i): return o ?? i
+        }
+    }
+
+    /// Whether a free, visible leaf of this unit is hit: one rule for a group,
+    /// a layer in a layer, a `TransformedElem` wrapper and a leaf (row 856). A
+    /// locked or hidden element never answers for its unit, and a lock binds
+    /// what is inside it (transcripts/LAYER_STRUCTURE.md section 13). The band
+    /// ASKS about members and ANSWERS with the unit alone (section 16.4), so
+    /// the caller appends one path. Twin of Rust `selectable_unit_hits`.
+    private func selectableUnitHits(_ elem: Element, _ ancestorVis: Visibility, _ parentFrame: Transform?,
+                                    _ predicate: (Element, Transform?) -> Bool) -> Bool {
+        if elem.isLocked { return false }
+        let vis = min(ancestorVis, elem.visibility)
+        if vis == .invisible { return false }
+        if let members = elem.members {
+            let childFrame = composeSelectionFrame(parentFrame, elem.transform)
+            return members.contains { selectableUnitHits($0, vis, childFrame, predicate) }
+        }
+        if case .live(.transformed(let t)) = elem {
+            let childFrame = composeSelectionFrame(parentFrame, elem.childFrameTransform)
+            return selectableUnitHits(t.child, vis, childFrame, predicate)
+        }
+        return predicate(elem, parentFrame)
+    }
+
     /// The predicate's second argument is the element's PARENT frame: the
     /// transform mapping its parent's space to document space (`nil` is the
-    /// identity) — the layer's transform for a layer child, layer · group for
-    /// a group member (transform-correct path verbs S6). Twin of Rust
-    /// `select_flat`.
+    /// identity), composed down through each group and wrapper
+    /// (transform-correct path verbs S6). Twin of Rust `select_flat`.
     private func selectFlat(_ model: Model, predicate: (Element, Transform?) -> Bool, extend: Bool) {
         let doc = model.document
         var selection: Selection = []
         for (li, layer) in doc.layers.enumerated() {
             let layerVis = layer.visibility
-            // A locked layer's subtree is non-selectable by INHERITANCE — lock
-            // is not materialized onto children (transcripts/LAYER_STRUCTURE.md
-            // §13, RULED 2026-07-28), so the guard has to be an ancestor-aware
-            // read at every level rather than a flag on each element. Mirrors
-            // this port's own `docHitTest` / `docHitTestDeep` and jas_dioxus
-            // `select_flat`.
-            //
-            // HONEST NOTE ON WHAT IS WATCHED. This walk is three levels deep,
-            // and the layer guard on this line is the one that enforces at
-            // levels 1 and 2: under it, `effectiveLocked` at those depths is
-            // ALGEBRAICALLY the element's own flag, so those two reads are
-            // expressive rather than behavioural and no mutation can turn them
-            // red (measured: reverting either to `.isLocked` leaves the whole
-            // suite green). The GRANDCHILD read below is the behavioural
-            // change, and it does red.
             if doc.effectiveLocked([li]) || layerVis == .invisible { continue }
             let layerFrame = layer.transform
             for (ci, child) in layer.children.enumerated() {
                 if doc.effectiveLocked([li, ci]) { continue }
-                let childVis = min(layerVis, child.visibility)
-                if childVis == .invisible { continue }
-                // A layer in a layer answers as a group does.
-                if let members = child.members {
-                    // A locked grandchild neither TRIGGERS the group selection
-                    // nor JOINS it. Before §13 the predicate ran over every
-                    // grandchild unguarded, so a rubber band that touched only
-                    // a locked member dragged the group and its unlocked
-                    // siblings into the selection with it.
-                    //
-                    // §16.4 (RULED 2026-07-29): the band ASKS about members,
-                    // but ANSWERS with the group alone. This branch used to
-                    // push the group AND every unlocked member, which is the
-                    // one selection shape no operation reads coherently:
-                    // `copySelection` copies the group whole and then copies
-                    // each member INTO the source group, so marquee-then-
-                    // duplicate left the SOURCE holding four children instead
-                    // of two. Move and delete survived it only by accident.
-                    let groupFrame: Transform? = {
-                        switch (layerFrame, child.transform) {
-                        case let (l?, t?): return l.multiply(t)
-                        case let (l, t): return l ?? t
-                        }
-                    }()
-                    // A hidden member does not answer for its group
-                    // (INVISIBLE, 2026-10-17). Twin of Rust `select_flat`.
-                    let anyHit = members.enumerated().contains {
-                        !doc.effectiveLocked([li, ci, $0.offset])
-                            && min(childVis, $0.element.visibility) != .invisible
-                            && predicate($0.element, groupFrame)
-                    }
-                    if anyHit {
-                        selection.append(ElementSelection.all([li, ci]))
-                    }
-                } else {
-                    if predicate(child, layerFrame) {
-                        selection.append(ElementSelection.all([li, ci]))
-                    }
+                if selectableUnitHits(child, layerVis, layerFrame, predicate) {
+                    selection.append(ElementSelection.all([li, ci]))
                 }
             }
         }
@@ -863,12 +841,8 @@ public class Controller {
     /// seat design 2026-11-08 g11-marquee-scope). The descent to `root`
     /// composes each ancestor's visibility cap and transform; a root that does
     /// not resolve to a layer or group selects NOTHING, never the layer walk.
-    /// Each child answers as a layer child does in `selectFlat`: a group with
-    /// the group alone (§16.4), a leaf on the predicate in the root's frame. No
-    /// guard on the root's own lock or visibility: each child's
-    /// `effectiveLocked` reads the root's lock down the path and its visibility
-    /// folds the root's (measured by mutant in the reference). Twin of Rust
-    /// `select_flat_in`.
+    /// Each child answers via `selectableUnitHits` (one rule for groups and
+    /// transformed wrappers, row 856). Twin of Rust `select_flat_in`.
     private func selectFlatIn(_ model: Model, root: ElementPath,
                               predicate: (Element, Transform?) -> Bool, extend: Bool) {
         let doc = model.document
@@ -886,31 +860,13 @@ public class Controller {
                 let node = k[idx]
                 kids = members
                 vis = min(vis, node.visibility)
-                switch (frame, node.transform) {
-                case let (f?, t?): frame = f.multiply(t)
-                case let (f, t): frame = f ?? t
-                }
+                frame = composeSelectionFrame(frame, node.transform)
             }
         }
         for (ci, child) in (kids ?? []).enumerated() {
             let path = root + [ci]
             if doc.effectiveLocked(path) { continue }
-            let childVis = min(vis, child.visibility)
-            if childVis == .invisible { continue }
-            if let members = child.members {
-                let groupFrame: Transform? = {
-                    switch (frame, child.transform) {
-                    case let (f?, t?): return f.multiply(t)
-                    case let (f, t): return f ?? t
-                    }
-                }()
-                let anyHit = members.enumerated().contains {
-                    !doc.effectiveLocked(path + [$0.offset])
-                        && min(childVis, $0.element.visibility) != .invisible
-                        && predicate($0.element, groupFrame)
-                }
-                if anyHit { selection.append(ElementSelection.all(path)) }
-            } else if predicate(child, frame) {
+            if selectableUnitHits(child, vis, frame, predicate) {
                 selection.append(ElementSelection.all(path))
             }
         }

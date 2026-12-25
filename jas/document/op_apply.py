@@ -1339,9 +1339,13 @@ def _settle_names(doc, drawing):
 
 def _paste_drawing_into(doc, svg: str, offset: float, preserve_layers: bool):
     """The pasted document for a drawing's markup, or None when nothing lands.
-    Mirrors Rust ``paste_drawing_into``."""
-    from geometry.svg import svg_to_document
-    layers, originals = _settle_names(doc, svg_to_document(svg))
+    Ill-formed XML is refused cleanly via ``try_svg_to_document`` rather than
+    allocating a fallback empty layer. Mirrors Rust ``paste_drawing_into``."""
+    from geometry.svg import try_svg_to_document
+    drawing = try_svg_to_document(svg)
+    if drawing is None:
+        return None
+    layers, originals = _settle_names(doc, drawing)
     new_doc = paste_fragment_into(doc, layers, offset, preserve_layers)
     if new_doc is None or not originals:
         return new_doc
@@ -1485,7 +1489,8 @@ def apply_paste(model: Model, svg: str, offset: float, preserve_layers: bool) ->
 #: What a program may write before the root: an instruction, a comment, or a
 #: DOCTYPE, whose internal subset and quoted values may hold any ``>``.
 _BEFORE_THE_ROOT = re.compile(
-    r"""\s*(?:<\?.*?\?>|<!--.*?-->|<!(?!--)(?:"[^"]*"|'[^']*'|\[(?:"[^"]*"|'[^']*'|<!--.*?-->|[^\]"'])*\]|[^>\["'])*>)""",
+    r"""[ \t\r\n]*(?:<\?.*?\?>|<!--.*?-->|<!(?!--)(?:"[^"]*"|'[^']*'|<!--(?:(?!-->).)*-->"""
+    r"""|\[(?:"[^"]*"|'[^']*'|<!--(?:(?!-->).)*-->|[^\]"'<]|<(?!!--))*\]|[^>\["'<]|<(?!!--))*>)""",
     re.DOTALL)
 
 
@@ -1495,10 +1500,15 @@ def clipboard_text_is_svg(text: str) -> bool:
     Mirrors Rust ``clipboard_text_is_svg``."""
     if text.strip().startswith("<?xml"):
         return True
-    rest = text.lstrip("\ufeff")
+    rest = text.removeprefix("\ufeff")
     while before := _BEFORE_THE_ROOT.match(rest):
         rest = rest[before.end():]
-    return re.match(r"\s*<(?:[^\s:/>]+:)?svg(?=[\s/>])", rest) is not None
+    tag = re.match(r"[ \t\r\n]*<([^ \t\r\n/>]+)[ \t\r\n/>]", rest)
+    if tag is None or tag[1].split(":", 1)[-1] != "svg":
+        return False
+    from geometry.svg import _is_xml_name_char, _is_xml_name_start
+    return (_is_xml_name_start(ord(tag[1][0]))
+            and all(_is_xml_name_char(ord(c)) for c in tag[1]))
 
 
 def _paste_text_element_into(doc, text: str, offset: float):
@@ -1518,6 +1528,19 @@ def _paste_text_element_into(doc, text: str, offset: float):
     return dataclasses.replace(
         doc, layers=doc.layers[:active] + (layer,) + doc.layers[active + 1:],
         selection=frozenset({ElementSelection.all((active, at))}))
+
+
+def paste_refused_notice_params(text) -> dict | None:
+    """Row 862: when clipboard text announces itself as SVG yet is not
+    well-formed XML, return the parameters of
+    ``workspace/dialogs/open_refused_notice.yaml``; otherwise ``None``.
+    Well-formed SVG (including an empty ``<svg/>``), plain text, empty and
+    unreadable clipboards stay silent. Mirrors Rust
+    ``paste_refused_notice_params`` and Swift ``pasteRefusedNoticeParams``."""
+    if not isinstance(text, str) or not text or not clipboard_text_is_svg(text):
+        return None
+    from geometry.svg import try_svg_to_document
+    return {"from_clipboard": True} if try_svg_to_document(text) is None else None
 
 
 def paste_clipboard_text_into(doc, text, offset: float, preserve_layers: bool):

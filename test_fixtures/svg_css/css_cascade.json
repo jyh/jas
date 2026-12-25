@@ -1485,6 +1485,56 @@
       "name": "r816_kelvin_color_and_color4",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>.a{fill:#00aa00;fill:blac\u212a}.b{fill:#0000ff;fill:o\u212alab(0.5 0 0)}</style><rect class=\"a\" x=\"1\" y=\"2\" width=\"9\" height=\"9\"/><rect class=\"b\" x=\"12\" y=\"2\" width=\"9\" height=\"9\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"1\" y=\"2\" width=\"9\" height=\"9\" fill=\"#00aa00\"/><rect x=\"12\" y=\"2\" width=\"9\" height=\"9\" fill=\"#0000ff\"/></svg>"
+    },
+    {
+      "name": "r779_import_data_url_unquoted",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import url(data:text/css,rect%7Bfill:red%7D);ellipse{fill:#00aa00}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/><ellipse cx=\"36\" cy=\"10\" rx=\"8\" ry=\"6\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"red\"/><ellipse cx=\"36\" cy=\"10\" rx=\"8\" ry=\"6\" fill=\"#00aa00\"/></svg>"
+    },
+    {
+      "name": "r779_import_data_quoted_and_bare_string",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import url(\"data:text/css,rect{fill:%23cc0000}\");@import \"data:text/css,circle{fill:%2300aa00}\";</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/><circle cx=\"36\" cy=\"10\" r=\"8\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#cc0000\"/><circle cx=\"36\" cy=\"10\" r=\"8\" fill=\"#00aa00\"/></svg>"
+    },
+    {
+      "name": "r779_import_data_base64_and_charset",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import url(\"data:text/css;charset=utf-8;base64,cmVjdHtmaWxsOiMwYTB9\");@import url(\"data:text/css;charset=utf-8,circle{fill:blue}\");</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/><circle cx=\"36\" cy=\"10\" r=\"8\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#0a0\"/><circle cx=\"36\" cy=\"10\" r=\"8\" fill=\"blue\"/></svg>"
+    },
+    {
+      "name": "r779_import_external_layer_order",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import url(x.css) layer(a);@layer b{rect{fill:#ff0000}}@layer a{rect{fill:#00aa00}}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>"
+    },
+    {
+      "name": "r779_import_external_layer_dotted_and_inactive",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import url(x.css) layer(a.sub);@import url(y.css) layer(p) print;@import url(z.css) layer(q) supports(bogus: 1);@layer a.other{rect{fill:#ff0000}}@layer a.sub{rect{fill:#00aa00}}@layer b{circle{fill:#ff0000}}@layer p{circle{fill:#00aa00}}@layer c{ellipse{fill:#ff0000}}@layer q{ellipse{fill:#0000ff}}</style><rect x=\"2\" y=\"2\" width=\"12\" height=\"12\"/><circle cx=\"24\" cy=\"8\" r=\"6\"/><ellipse cx=\"44\" cy=\"8\" rx=\"6\" ry=\"4\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"12\" height=\"12\" fill=\"#ff0000\"/><circle cx=\"24\" cy=\"8\" r=\"6\" fill=\"#00aa00\"/><ellipse cx=\"44\" cy=\"8\" rx=\"6\" ry=\"4\" fill=\"#0000ff\"/></svg>"
+    },
+    {
+      "name": "r779_import_data_layer_supports_media",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import url(\"data:text/css,rect{fill:%2300aa00}\") layer(a) supports(fill: red) screen;@import url(\"data:text/css,circle{fill:%230000ff}\") layer;@import url(\"data:text/css,ellipse{fill:%23ff0000}\") print;@import url(\"data:text/css,ellipse{fill:%230000ff}\") supports(not (bogus: 1));@layer b{rect{fill:#ff0000}}circle{fill:#00aa00}</style><rect x=\"2\" y=\"2\" width=\"12\" height=\"12\"/><circle cx=\"24\" cy=\"8\" r=\"6\"/><ellipse cx=\"44\" cy=\"8\" rx=\"6\" ry=\"4\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"12\" height=\"12\" fill=\"#ff0000\"/><circle cx=\"24\" cy=\"8\" r=\"6\" fill=\"#00aa00\"/><ellipse cx=\"44\" cy=\"8\" rx=\"6\" ry=\"4\" fill=\"#0000ff\"/></svg>"
+    },
+    {
+      "name": "r779_import_position_and_ns_isolation",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@charset \"utf-8\";@layer b;@import url(\"data:text/css;base64,QG5hbWVzcGFjZSBzdmcgJ2h0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnJzsgc3ZnfHJlY3R7ZmlsbDojMDBhYTAwfQ==\") layer(a);@namespace p \"http://www.w3.org/2000/svg\";@import url(\"data:text/css,rect{fill:%230000ff}\");svg|rect{fill:#ff0000}p|circle{fill:#ff0000}@layer b{rect{fill:#cc00cc}}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/><circle cx=\"36\" cy=\"10\" r=\"8\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#00aa00\"/><circle cx=\"36\" cy=\"10\" r=\"8\" fill=\"#ff0000\"/></svg>"
+    },
+    {
+      "name": "r779_import_nested_sublayer_and_non_css_mime",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import url(\"data:text/css;base64,QGltcG9ydCB1cmwoJ2RhdGE6dGV4dC9jc3MscmVjdHtmaWxsOiUyMzAwYWEwMH0nKSBsYXllcihzdWIpOw==\") layer(a);@import url(\"data:text/plain,circle{fill:blue}\");@import url(\"data:text/css,circle{fill:lime}#ignored\");@layer a.other{rect{fill:#ff0000}}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/><circle cx=\"36\" cy=\"10\" r=\"8\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#ff0000\"/><circle cx=\"36\" cy=\"10\" r=\"8\" fill=\"lime\"/></svg>"
+    },
+    {
+      "name": "r878_a_sheet_goes_by_a_relative_namespace",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><metadata xmlns=\"notes\"><x/></metadata><style>@namespace n \"notes\";@namespace m \"urn:notes\";rect{fill:#c00}svg:has(n|x) .a{fill:#0a0}svg:has(m|x) .b{fill:#0a0}</style><rect class=\"a\" x=\"1\" y=\"2\" width=\"9\" height=\"9\"/><rect class=\"b\" x=\"12\" y=\"2\" width=\"9\" height=\"9\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"1\" y=\"2\" width=\"9\" height=\"9\" fill=\"#0a0\"/><rect x=\"12\" y=\"2\" width=\"9\" height=\"9\" fill=\"#c00\"/></svg>"
+    },
+    {
+      "name": "r779_import_leaves_out_a_byte_order_mark",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import \"data:text/css,%EF%BB%BFrect%7Bfill:%230a0%7D\";@import \"data:text/css;base64,77u/Y2lyY2xle2ZpbGw6IzAwZn0=\";@import \"data:text/css,%EF%BB%BF%EF%BB%BFellipse%7Bfill:red%7D\";</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/><circle cx=\"30\" cy=\"10\" r=\"8\"/><ellipse cx=\"50\" cy=\"10\" rx=\"8\" ry=\"6\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#0a0\"/><circle cx=\"30\" cy=\"10\" r=\"8\" fill=\"#00f\"/><ellipse cx=\"50\" cy=\"10\" rx=\"8\" ry=\"6\"/></svg>"
     }
   ]
 }
