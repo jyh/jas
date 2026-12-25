@@ -669,7 +669,7 @@ pub fn revert_document(model: &mut Model, saved_svg: Option<&str>) -> bool {
         return false;
     }
     let Some(saved) = saved_svg.and_then(crate::geometry::svg::try_open_svg_document) else { return false };
-    model.edit_document(saved);
+    model.edit_document_with_remap(saved, crate::document::op_apply::PathRemap::ClearAll);
     model.mark_saved();
     true
 }

@@ -681,6 +681,10 @@ public enum PathRemap: Sendable {
     case unmoveElements(roots: [ElementPath], at: ElementPath, index: Int)
     case deleteMany(deletedPaths: [ElementPath])
     case undeleteMany(deletedPaths: [ElementPath])
+    case insertMany(insertedPaths: [ElementPath])
+    case uninsertMany(insertedPaths: [ElementPath])
+    case sequence([PathRemap])
+    case clearAll
 
     /// Exact inverse map for undo.
     public func inverse() -> PathRemap {
@@ -710,6 +714,14 @@ public enum PathRemap: Sendable {
             return .undeleteMany(deletedPaths: deletedPaths)
         case .undeleteMany(let deletedPaths):
             return .deleteMany(deletedPaths: deletedPaths)
+        case .insertMany(let insertedPaths):
+            return .uninsertMany(insertedPaths: insertedPaths)
+        case .uninsertMany(let insertedPaths):
+            return .insertMany(insertedPaths: insertedPaths)
+        case .sequence(let steps):
+            return .sequence(steps.reversed().map { $0.inverse() })
+        case .clearAll:
+            return .clearAll
         }
     }
 
@@ -853,6 +865,30 @@ public enum PathRemap: Sendable {
                 }
             }
             return q
+        case .insertMany(let insertedPaths):
+            var q = path
+            for ip in insertedPaths {
+                if let idx = ip.last {
+                    q = remapPathAfterInsert(q, Array(ip.dropLast()), idx)
+                }
+            }
+            return q
+        case .uninsertMany(let insertedPaths):
+            var q = path
+            for ip in insertedPaths.reversed() where !ip.isEmpty {
+                guard let next = remapPathAfterDelete(q, ip) else { return nil }
+                q = next
+            }
+            return q
+        case .sequence(let steps):
+            var q = path
+            for step in steps {
+                guard let next = step.mapPath(q) else { return nil }
+                q = next
+            }
+            return q
+        case .clearAll:
+            return nil
         }
     }
 }
@@ -2055,6 +2091,35 @@ private func selectionPaths(_ doc: Document) -> [ElementPath] {
     doc.selection.map { $0.path }
 }
 
+private func wrapScaleRemap(
+    _ doc: Document, _ paths: [ElementPath], scaleStrokes: Bool
+) -> PathRemap? {
+    var targets: [ElementPath] = []
+    for path in paths {
+        if path.count == 1 {
+            let n = path[0] < doc.layers.count ? doc.layers[path[0]].children.count : 0
+            targets += (0..<n).map { [path[0], $0] }
+        } else {
+            targets.append(path)
+        }
+    }
+    var newlyWrapped: [ElementPath] = []
+    for path in targets {
+        guard let elem = doc.tryGetElement(path) else { continue }
+        var absorbs = false
+        if case .live(.transformed(let t)) = elem, t.scaleStrokes == scaleStrokes {
+            let pureTrans = t.transform.map { $0.a == 1 && $0.b == 0 && $0.c == 0 && $0.d == 1 } ?? true
+            if pureTrans { absorbs = true }
+        }
+        if !absorbs {
+            newlyWrapped.append(path)
+        }
+    }
+    guard !newlyWrapped.isEmpty else { return nil }
+    newlyWrapped.sort { $1.lexicographicallyPrecedes($0) }
+    return .sequence(newlyWrapped.map { .rewrapGroup(path: $0, childCount: 1) })
+}
+
 /// Apply a scale around `(rx, ry)` with RESOLVED factors + flags. Returns
 /// (changed, targets); false (no-op) for an IDENTITY scale. Mirrors Rust `apply_scale`.
 func applyScale(
@@ -2068,9 +2133,17 @@ func applyScale(
     let corners = cornerCompensation(sx: sx, sy: sy, scaleCorners: scaleCorners)
     let paths = selectionPaths(model.document)
     // `wrap` (route 4 slice 5, opt-in on the op): a wrapper, no stroke compensation.
-    model.setDocument(wrap
-        ? wrapScaleOverPaths(model.document, paths, matrix, scaleStrokes: scaleStrokes, corners: corners)
-        : composeMatrixOverPaths(model.document, paths, matrix, strokeFactor: strokeFactor, corners: corners))
+    if wrap {
+        let remap = wrapScaleRemap(model.document, paths, scaleStrokes: scaleStrokes)
+        let newDoc = wrapScaleOverPaths(model.document, paths, matrix, scaleStrokes: scaleStrokes, corners: corners)
+        if let rm = remap {
+            model.editDocument(newDoc, remap: rm)
+        } else {
+            model.setDocument(newDoc)
+        }
+    } else {
+        model.setDocument(composeMatrixOverPaths(model.document, paths, matrix, strokeFactor: strokeFactor, corners: corners))
+    }
     return (true, targets)
 }
 
@@ -2259,12 +2332,13 @@ public func opApply(
         targets = applySelectByIds(model, controller, ids)
         controller.moveSelection(dx: numField(op, "dx"), dy: numField(op, "dy"))
     case "copy_by_ids":
-        // Set the working selection from the OP's `from` ids, then run the SAME
-        // mutator `copy_selection` uses. targets = the source ids (the produced
-        // copies are born id-less, so the source is the operand).
+        // Resolve source selection directly without an intermediate
+        // unbracketed selection write so focus/typing state stays aligned until
+        // the single remapped copy edit runs.
         let from = strListField(op, "from")
-        targets = applySelectByIds(model, controller, from)
-        controller.copySelection(dx: numField(op, "dx"), dy: numField(op, "dy"))
+        let srcSel = outermost(selectionForIds(model.document, from))
+        targets = srcSel.compactMap { model.document.tryGetElement($0.path)?.id }
+        controller.copySelection(of: srcSel, dx: numField(op, "dx"), dy: numField(op, "dy"))
     case "select_rect":
         // `root` (G11): the innermost isolation entry, written by the marquee
         // effect ONLY while isolated. A present root must be an array of

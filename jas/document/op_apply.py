@@ -820,6 +820,58 @@ class PathRemap:
         return cls(fwd, inv)
 
     @classmethod
+    def insert_many(cls, inserted_paths: list[tuple[int, ...]]) -> "PathRemap":
+        """Sequence of insertions applied in execution order (each path is the
+        landed path of that insertion). Exact inverse deletes them in reverse order."""
+        ins = tuple(inserted_paths)
+
+        def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            q = p
+            for ip in ins:
+                if ip:
+                    q = _remap_path_after_insert(q, ip[:-1], ip[-1])
+            return q
+
+        def inv(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            q: tuple[int, ...] | None = p
+            for ip in reversed(ins):
+                if ip:
+                    q = _remap_path_after_delete(q, ip)
+                    if q is None:
+                        return None
+            return q
+
+        return cls(fwd, inv)
+
+    @classmethod
+    def sequence(cls, steps: list["PathRemap"]) -> "PathRemap":
+        """Compose a sequence of remaps applied in order, with exact reverse inverse."""
+        seq = tuple(steps)
+
+        def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            cur: tuple[int, ...] | None = p
+            for rm in seq:
+                cur = rm.map_path(cur)
+                if cur is None:
+                    return None
+            return cur
+
+        def inv(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            cur: tuple[int, ...] | None = p
+            for rm in reversed(seq):
+                cur = rm.inverse().map_path(cur)
+                if cur is None:
+                    return None
+            return cur
+
+        return cls(fwd, inv)
+
+    @classmethod
+    def clear_all(cls) -> "PathRemap":
+        """Whole-document replacement (e.g. Revert): closes every open focus path."""
+        return cls(lambda _p: None, lambda _p: None)
+
+    @classmethod
     def insert(cls, parent: tuple[int, ...], index: int) -> "PathRemap":
         ins_path = parent + (index,)
         return cls(
@@ -1532,6 +1584,48 @@ def _selection_paths(doc) -> list[tuple[int, ...]]:
     return [es.path for es in doc.selection]
 
 
+def _wrap_scale_remap(doc, paths, scale_strokes: bool) -> PathRemap | None:
+    """Return a PathRemap for paths newly wrapped in TransformedElem by
+    ``wrap_scale_over_paths`` (paths absorbed into an existing wrapper do not
+    change depth)."""
+    from geometry.element import TransformedElem
+    targets: list[tuple[int, ...]] = []
+    for path in paths:
+        if len(path) == 1:
+            idx = path[0]
+            if idx < len(doc.layers):
+                n = len(getattr(doc.layers[idx], "children", ()))
+                targets.extend((idx, i) for i in range(n))
+        else:
+            targets.append(path)
+    newly_wrapped: list[tuple[int, ...]] = []
+    for path in targets:
+        elem = doc.get_element_opt(path)
+        if elem is None:
+            continue
+        absorbs = (
+            isinstance(elem, TransformedElem)
+            and elem.scale_strokes == scale_strokes
+            and (
+                elem.transform is None
+                or (
+                    abs(elem.transform.a - 1.0) < 1e-9
+                    and abs(elem.transform.b) < 1e-9
+                    and abs(elem.transform.c) < 1e-9
+                    and abs(elem.transform.d - 1.0) < 1e-9
+                )
+            )
+        )
+        if not absorbs:
+            newly_wrapped.append(path)
+    if not newly_wrapped:
+        return None
+    # Wrap deepest/rightmost first so each RewrapGroup(path, 1) composes cleanly.
+    newly_wrapped.sort(reverse=True)
+    steps = [PathRemap.unpack_group(p, 1).inverse() for p in newly_wrapped]
+    return PathRemap.sequence(steps)
+
+
 def apply_scale(model: Model, sx: float, sy: float, rx: float, ry: float,
                 scale_strokes: bool, scale_corners: bool,
                 wrap: bool = False) -> tuple[bool, list[str]]:
@@ -1544,8 +1638,13 @@ def apply_scale(model: Model, sx: float, sy: float, rx: float, ry: float,
     corners = corner_compensation(sx, sy, scale_corners)
     paths = _selection_paths(model.document)
     if wrap:
-        model.document = wrap_scale_over_paths(
+        remap = _wrap_scale_remap(model.document, paths, scale_strokes)
+        new_doc = wrap_scale_over_paths(
             model.document, paths, matrix, scale_strokes, corners)
+        if remap is not None:
+            model.edit_document_with_remap(new_doc, remap)
+        else:
+            model.document = new_doc
     else:
         model.document = _compose_matrix_over_paths(
             model.document, paths, matrix, stroke_factor, corners)
@@ -2112,11 +2211,13 @@ def op_apply(model: Model, op: dict) -> None:
         targets = apply_select_by_ids(model, ctrl, str_list_field(op, "ids"))
         ctrl.move_selection(num_field(op, "dx"), num_field(op, "dy"))
     elif name == "copy_by_ids":
-        # Set the working selection from the OP's ``from`` ids, then run the SAME
-        # mutator ``copy_selection`` uses. targets = the source ids (the produced
-        # copies are born id-less, so the source is the operand).
-        targets = apply_select_by_ids(model, ctrl, str_list_field(op, "from"))
-        ctrl.copy_selection(num_field(op, "dx"), num_field(op, "dy"))
+        # Resolve the source selection directly without an intermediate
+        # unbracketed selection write so focus/typing state stays aligned until
+        # the single remapped copy edit runs.
+        from document.document import Selection
+        src_sel = Selection.of(_selection_for_ids(model.document, str_list_field(op, "from"))).outermost()
+        targets = selection_to_ids(dataclasses.replace(model.document, selection=src_sel))
+        ctrl.copy_selection_of(src_sel, num_field(op, "dx"), num_field(op, "dy"))
     elif name == "select_rect":
         # ``root`` (G11): the innermost isolation entry, written by the marquee
         # effect ONLY while isolated, so every op recorded outside isolation

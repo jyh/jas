@@ -6973,6 +6973,9 @@ pub(crate) mod tests {
                 if el.common().id.as_deref() == Some(id) {
                     return Some(el);
                 }
+                if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = el {
+                    return walk(&t.child, id);
+                }
                 if let Some(children) = el.children() {
                     for c in children {
                         if let Some(hit) = walk(c, id) {
@@ -6999,33 +7002,38 @@ pub(crate) mod tests {
                 .unwrap_or_default()
         }
 
-        fn build_item(item: &serde_json::Value) -> Rc<Element> {
+        fn build_mask(item: &serde_json::Value, id: &str) -> Option<Box<crate::geometry::element::Mask>> {
             use crate::geometry::element::{CommonProps, Element, GroupElem, Mask, RectElem};
+            if !item["masked"].as_bool().unwrap_or(false) {
+                return None;
+            }
+            let mc = Element::Rect(RectElem {
+                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(format!("m_{id}")), ..Default::default() },
+            });
+            Some(Box::new(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: vec![Rc::new(mc)],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true,
+                invert: false,
+                disabled: false,
+                linked: true,
+                unlink_transform: None,
+            }))
+        }
+
+        fn build_item(item: &serde_json::Value) -> Rc<Element> {
+            use crate::geometry::element::{CommonProps, Element, GroupElem, RectElem, Transform};
+            use crate::geometry::live::{LiveVariant, TransformedElem};
             let id = item["id"].as_str().unwrap().to_string();
             match item["type"].as_str().unwrap() {
                 "rect" => {
-                    let mask = if item["masked"].as_bool().unwrap_or(false) {
-                        let mc = Element::Rect(RectElem {
-                            x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
-                            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
-                            common: CommonProps { id: Some(format!("m_{id}")), ..Default::default() },
-                        });
-                        Some(Box::new(Mask {
-                            subtree: Box::new(Element::Group(GroupElem {
-                                children: vec![Rc::new(mc)],
-                                common: CommonProps::default(),
-                                isolated_blending: false,
-                                knockout_group: false,
-                            })),
-                            clip: true,
-                            invert: false,
-                            disabled: false,
-                            linked: true,
-                            unlink_transform: None,
-                        }))
-                    } else {
-                        None
-                    };
+                    let mask = build_mask(item, &id);
                     Rc::new(Element::Rect(RectElem {
                         x: item["x"].as_f64().unwrap(),
                         y: 0.0,
@@ -7050,6 +7058,7 @@ pub(crate) mod tests {
                     tdoc.layers[0].children().unwrap()[0].clone()
                 }
                 "group" => {
+                    let mask = build_mask(item, &id);
                     let gchildren: Vec<Rc<Element>> = item["children"]
                         .as_array()
                         .unwrap()
@@ -7058,10 +7067,21 @@ pub(crate) mod tests {
                         .collect();
                     Rc::new(Element::Group(GroupElem {
                         children: gchildren,
-                        common: CommonProps { id: Some(id), ..Default::default() },
+                        common: CommonProps { id: Some(id), mask, ..Default::default() },
                         isolated_blending: false,
                         knockout_group: false,
                     }))
+                }
+                "transformed" => {
+                    let mask = build_mask(item, &id);
+                    let child = build_item(&item["child"]);
+                    let scale_strokes = item["scale_strokes"].as_bool().unwrap_or(true);
+                    Rc::new(Element::Live(LiveVariant::Transformed(TransformedElem {
+                        child,
+                        matrix: Transform::scale(2.0, 2.0),
+                        scale_strokes,
+                        common: CommonProps { id: Some(id), mask, ..Default::default() },
+                    })))
                 }
                 other => panic!("unknown item type {other}"),
             }
@@ -7132,6 +7152,8 @@ pub(crate) mod tests {
                     model.undo();
                 } else if step.get("redo").and_then(|v| v.as_bool()).unwrap_or(false) {
                     model.redo();
+                } else if step.get("release_transform").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    Controller::release_transform(&mut model);
                 } else if let Some(st) = step.get("add_stroke") {
                     let sid = st["id"].as_str().unwrap().to_string();
                     Controller::add_element(

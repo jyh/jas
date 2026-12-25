@@ -386,12 +386,80 @@ public class Model: ObservableObject {
     ///   executes correctly either way. The fall-through below logs loudly
     ///   and self-brackets the stray write (``editDocument(_:)`` semantics):
     ///   the journal stays complete and the app survives.
+    /// True if a plain (unremapped) document write moved, removed, wrapped, or
+    /// unwrapped an open focus path (or shifted its ancestor container in a way
+    /// that is not a pure end-append). Checked by `assert` in `setDocument(_:)`
+    /// and `editDocument(_:)` so any future structural writer that forgets
+    /// `editDocument(_:remap:)` fails immediately in debug/test builds.
+    /// Mirrors Rust `Model::plain_write_moved_open_focus`.
+    public func plainWriteMovedOpenFocus(_ newDoc: Document) -> Bool {
+        var openPaths: [ElementPath] = []
+        if case .mask(let p) = editingTarget { openPaths.append(p) }
+        if let p = maskIsolationPath { openPaths.append(p) }
+        if let s = currentEditSession, s.isOpen { openPaths.append(s.path) }
+        if let kp = alignPathValue(stateStore.getPanel("align_panel_content", "key_object_path"))
+            ?? alignPathValue(stateStore.get("align_key_object_path")) {
+            openPaths.append(kp)
+        }
+        if openPaths.isEmpty { return false }
+
+        let oldDoc = document
+        for p in openPaths {
+            guard let oldEl = oldDoc.tryGetElement(p) else { continue }
+            guard let newEl = newDoc.tryGetElement(p) else { return true }
+            for d in 0..<p.count {
+                if d == 0 {
+                    if newDoc.layers.count < oldDoc.layers.count { return true }
+                    if newDoc.layers.count > oldDoc.layers.count
+                        && Array(newDoc.layers.prefix(oldDoc.layers.count)) != oldDoc.layers {
+                        return true
+                    }
+                } else {
+                    let prefix = Array(p.prefix(d))
+                    let oldKids = oldDoc.tryGetElement(prefix)?.pathChildren ?? []
+                    let newKids = newDoc.tryGetElement(prefix)?.pathChildren ?? []
+                    if newKids.count < oldKids.count { return true }
+                    if newKids.count > oldKids.count
+                        && Array(newKids.prefix(oldKids.count)) != oldKids {
+                        return true
+                    }
+                }
+            }
+            for d in 1...p.count {
+                let q = Array(p.prefix(d))
+                guard let oe = oldDoc.tryGetElement(q), let ne = newDoc.tryGetElement(q) else {
+                    return true
+                }
+                let oeTr: Bool
+                if case .live(.transformed) = oe { oeTr = true } else { oeTr = false }
+                let neTr: Bool
+                if case .live(.transformed) = ne { neTr = true } else { neTr = false }
+                if oeTr != neTr { return true }
+
+                let oeGrp: Bool
+                if case .group = oe { oeGrp = true } else { oeGrp = false }
+                let neGrp: Bool
+                if case .group = ne { neGrp = true } else { neGrp = false }
+                let oeRef: Bool
+                if case .live(.reference) = oe { oeRef = true } else { oeRef = false }
+                if oeGrp != neGrp && !oeRef { return true }
+            }
+            if let oldId = oldEl.id, newEl.id != oldId {
+                if rebuildIdIndex(newDoc)[oldId] != nil { return true }
+            }
+        }
+        return false
+    }
+
     public func setDocument(_ doc: Document) {
         assert(isInTxn,
             "setDocument outside a transaction: undoable edits use beginTxn/" +
             "commitTxn or withTxn; Controller mutators use editDocument; " +
             "non-undoable writes (selection, preview, live-drag, test setup) " +
             "use setDocumentUnbracketed.")
+        assert(typingWrites || !plainWriteMovedOpenFocus(doc),
+            "setDocument moved or removed an open focus path without a PathRemap: " +
+            "use editDocument(_:remap:) for structural edits.")
         if !isInTxn {
             // Release fail-safe (S1c): reachable only when the assert above
             // is stripped (release). Log loudly, then self-bracket so the
@@ -416,6 +484,9 @@ public class Model: ObservableObject {
     /// ``setDocumentUnbracketed(_:)`` (non-undoable). Mirrors the Rust
     /// `edit_document`.
     public func editDocument(_ doc: Document) {
+        assert(typingWrites || !plainWriteMovedOpenFocus(doc),
+            "editDocument moved or removed an open focus path without a PathRemap: " +
+            "use editDocument(_:remap:) for structural edits.")
         let opened = !isInTxn
         if opened { beginTxn() }
         document = doc

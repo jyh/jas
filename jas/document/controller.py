@@ -721,11 +721,16 @@ class Controller:
 
     def remove_layer(self, index: int) -> None:
         """Remove the layer at the given index."""
-        layers = list(self._model.document.layers)
+        from document.op_apply import PathRemap, _remap_selection_and_layer
+        doc = self._model.document
+        layers = list(doc.layers)
+        actual_idx = index if index >= 0 else len(layers) + index
         del layers[index]
-        self._model.edit_document(replace(
-            self._model.document, layers=tuple(layers),
-        ))
+        remap = PathRemap.delete((actual_idx,))
+        new_doc, remap = _remap_selection_and_layer(
+            doc, replace(doc, layers=tuple(layers)), remap
+        )
+        self._model.edit_document_with_remap(new_doc, remap)
 
     def add_element(self, element: Element) -> None:
         """Append ``element`` to the current editing target and
@@ -1731,15 +1736,22 @@ class Controller:
 
     def copy_selection(self, dx: float, dy: float) -> None:
         """Duplicate selected elements, offset by (dx, dy), leaving originals unchanged."""
+        self.copy_selection_of(self._model.document.selection, dx, dy)
+
+    def copy_selection_of(self, source_selection, dx: float, dy: float) -> None:
+        """Duplicate ``source_selection``, offset by ``(dx, dy)``, committing a
+        single remapped edit so focus paths track every shifted sibling."""
+        from document.op_apply import PathRemap
         doc = self._model.document
         new_doc = doc
         # Copying always selects the new element as a whole, so the running
         # state is a plain path list that stays rewritable as the document
         # shifts.
         copy_paths: list[ElementPath] = []
+        inserted_paths: list[ElementPath] = []
         # Sort paths in reverse so insertions don't shift the SOURCE paths
         # still to be walked.
-        sorted_sels = sorted(doc.selection, key=lambda es: es.path, reverse=True)
+        sorted_sels = sorted(source_selection, key=lambda es: es.path, reverse=True)
         for es in sorted_sels:
             elem = doc.get_element_opt(es.path)
             if elem is None:
@@ -1751,14 +1763,18 @@ class Controller:
             new_doc = new_doc.insert_element_after(es.path, copied)
             # The copy is at path with last index incremented by 1
             copy_path = es.path[:-1] + (es.path[-1] + 1,)
+            inserted_paths.append(copy_path)
             # This insertion moves every copy path already recorded that sits
             # at or after it under the same parent (section 19); without the
             # rewrite a recorded path comes to name a SOURCE.
             copy_paths = [_shift_path_for_insertion(p, copy_path)
                           for p in copy_paths]
             copy_paths.append(copy_path)
-        self._model.edit_document(replace(new_doc, selection=frozenset(
-            ElementSelection.all(p) for p in copy_paths)))
+        self._model.edit_document_with_remap(
+            replace(new_doc, selection=frozenset(
+                ElementSelection.all(p) for p in copy_paths)),
+            PathRemap.insert_many(inserted_paths),
+        )
 
     def group_selection(self) -> None:
         """Group the selection into ONE new Group, selected, as one edit.
@@ -1771,6 +1787,7 @@ class Controller:
         in the same container; and the group is a fresh container that never
         wears a member's identity.
         """
+        from document.op_apply import PathRemap
         doc = self._model.document
         if not doc.selection:
             return
@@ -1793,14 +1810,18 @@ class Controller:
         for p in reversed(roots):
             new_doc = new_doc.delete_element(p)
         new_doc = _insert_element_at(new_doc, insert_path, Group(children=tuple(elements)))
-        self._model.edit_document(replace(
-            new_doc, selection=frozenset({ElementSelection.all(insert_path)})))
+        remap = PathRemap.wrap_in_group(roots, insert_path[:-1], insert_path[-1])
+        self._model.edit_document_with_remap(
+            replace(new_doc, selection=frozenset({ElementSelection.all(insert_path)})),
+            remap,
+        )
 
     def ungroup_selection(self) -> None:
         """Replace each selected Group with its children, which become the
         selection, as one edit: the children land in the group's own parent at its
         index (MENU.md). Mirrors Rust ``Controller::ungroup_selection``.
         """
+        from document.op_apply import PathRemap
         doc = self._model.document
         if not doc.selection:
             return
@@ -1814,6 +1835,7 @@ class Controller:
         # selection is remapped in the same walk (STATUS-jas item 20).
         new_doc = doc
         recorded: list[tuple[int, ...]] = []
+        steps: list[PathRemap] = []
         for gpath in reversed(group_paths):
             if len(gpath) < 2:
                 continue
@@ -1825,6 +1847,7 @@ class Controller:
             new_doc = new_doc.delete_element(gpath)
             for j, child in enumerate(group.children):
                 new_doc = _insert_element_at(new_doc, parent + (idx + j,), child)
+            steps.append(PathRemap.unpack_group(gpath, n))
             remapped = []
             for p in recorded:
                 if len(p) > len(gpath) and p[:len(gpath)] == gpath:
@@ -1833,9 +1856,14 @@ class Controller:
                     p = p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:]
                 remapped.append(p)
             recorded = remapped + [parent + (idx + j,) for j in range(n)]
+        if not steps:
+            return
         new_selection = [ElementSelection.all(p) for p in sorted(set(recorded))
                          if new_doc.get_element_opt(p) is not None]
-        self._model.edit_document(replace(new_doc, selection=frozenset(new_selection)))
+        self._model.edit_document_with_remap(
+            replace(new_doc, selection=frozenset(new_selection)),
+            PathRemap.sequence(steps),
+        )
 
     def ungroup_all(self) -> None:
         """Flatten every Group that is not locked, where "locked" is INHERITED
@@ -1845,8 +1873,27 @@ class Controller:
         group was flattened. A layer in a layer stays, and its groups go.
         Mirrors Rust ``Controller::ungroup_all``.
         """
+        from document.op_apply import PathRemap
         doc = self._model.document
         changed = False
+        steps: list[PathRemap] = []
+
+        def _collect_steps(children, prefix: ElementPath, ancestor_locked: bool) -> int:
+            total = 0
+            for i in range(len(children) - 1, -1, -1):
+                child = children[i]
+                path = prefix + (i,)
+                locked = ancestor_locked or child.locked
+                if isinstance(child, Group) and not isinstance(child, Layer) and not locked:
+                    flat_n = _collect_steps(child.children, path, locked)
+                    steps.append(PathRemap.unpack_group(path, flat_n))
+                    total += flat_n
+                elif isinstance(child, Group):
+                    _collect_steps(child.children, path, locked)
+                    total += 1
+                else:
+                    total += 1
+            return total
 
         def _flatten(children, ancestor_locked: bool) -> tuple:
             nonlocal changed
@@ -1862,11 +1909,17 @@ class Controller:
                     result.append(child)
             return tuple(result)
 
+        for li in range(len(doc.layers) - 1, -1, -1):
+            layer = doc.layers[li]
+            _collect_steps(layer.children, (li,), layer.locked)
         new_layers = tuple(replace(layer, children=_flatten(layer.children, layer.locked))
                            for layer in doc.layers)
         if not changed:
             return
-        self._model.edit_document(replace(doc, layers=new_layers, selection=frozenset()))
+        self._model.edit_document_with_remap(
+            replace(doc, layers=new_layers, selection=frozenset()),
+            PathRemap.sequence(steps),
+        )
 
     def lock_selection(self) -> None:
         """Lock all selected elements and clear the selection.
@@ -2385,13 +2438,46 @@ class Controller:
                 _wrappers(elem, es.path)
         if not paths:
             return
-        unique_paths = sorted(set(paths))
+        unique_paths = sorted(set(paths), reverse=True)
+        from document.op_apply import PathRemap
+        from geometry.element import BlendMode
+        from geometry.transformed import keeps_its_operation
+
+        def _wearing_wraps_in_group(worn: TransformedElem, child_blend: BlendMode) -> bool:
+            blends = child_blend != BlendMode.NORMAL
+            return worn.mask is not None or (
+                blends and (worn.opacity < 1.0 or worn.blend_mode != BlendMode.NORMAL)
+            )
+
+        def _collect_release_steps(elem: Element, path: ElementPath, baking: bool, out: list[PathRemap]) -> None:
+            if isinstance(elem, TransformedElem):
+                if baking:
+                    if elem.scale_strokes:
+                        _collect_release_steps(elem.child, path + (0,), True, out)
+                        if not _wearing_wraps_in_group(elem, elem.child.blend_mode):
+                            out.append(PathRemap.unpack_group(path, 1))
+                else:
+                    if not elem.scale_strokes and keeps_its_operation(elem.child):
+                        return
+                    if not elem.scale_strokes:
+                        _collect_release_steps(elem.child, path + (0,), True, out)
+                    if not _wearing_wraps_in_group(elem, elem.child.blend_mode):
+                        out.append(PathRemap.unpack_group(path, 1))
+            elif baking and isinstance(elem, Group):
+                for i in range(len(elem.children) - 1, -1, -1):
+                    _collect_release_steps(elem.children[i], path + (i,), True, out)
+
+        steps: list[PathRemap] = []
         new_doc = doc
         for path in unique_paths:
             elem = new_doc.get_element_opt(path)
             if isinstance(elem, TransformedElem):
+                _collect_release_steps(elem, path, False, steps)
                 new_doc = new_doc.replace_element(path, elem.released())
-        self._model.edit_document(new_doc)
+        if steps:
+            self._model.edit_document_with_remap(new_doc, PathRemap.sequence(steps))
+        else:
+            self._model.edit_document(new_doc)
 
 
 # -- Fill/Stroke summary types --

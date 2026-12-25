@@ -930,6 +930,97 @@ impl Model {
     ///   self-brackets the stray write ([`edit_document`] semantics): the
     ///   journal stays complete and the app survives. Swift `setDocument`
     ///   mirrors both halves.
+    /// True if a plain (unremapped) document write moved, removed, wrapped, or
+    /// unwrapped an open focus path (or shifted its ancestor container in a way
+    /// that is not a pure end-append). Checked by `debug_assert!` in
+    /// `set_document` and `edit_document` so any future structural writer that
+    /// forgets `edit_document_with_remap` fails immediately in test builds.
+    pub(crate) fn plain_write_moved_open_focus(&self, new_doc: &Document) -> bool {
+        use crate::geometry::element::Element;
+        use crate::geometry::live::LiveVariant;
+
+        let mut open_paths: Vec<ElementPath> = Vec::new();
+        if let EditingTarget::Mask(ref p) = self.editing_target {
+            open_paths.push(p.clone());
+        }
+        if let Some(ref p) = self.mask_isolation_path {
+            open_paths.push(p.clone());
+        }
+        if let Some(ref t) = self.typing {
+            open_paths.push(t.path.borrow().clone());
+        }
+        if let Some(ref w) = self.key_watch
+            && !w.dropped
+        {
+            open_paths.push(w.path.clone());
+        }
+        if open_paths.is_empty() {
+            return false;
+        }
+
+        let old_doc = &self.document;
+        for p in &open_paths {
+            let Some(old_el) = old_doc.get_element(p) else {
+                continue;
+            };
+            let Some(new_el) = new_doc.get_element(p) else {
+                return true;
+            };
+            for d in 0..p.len() {
+                if d == 0 {
+                    if new_doc.layers.len() < old_doc.layers.len() {
+                        return true;
+                    }
+                    if new_doc.layers.len() > old_doc.layers.len()
+                        && new_doc.layers[..old_doc.layers.len()] != old_doc.layers[..]
+                    {
+                        return true;
+                    }
+                } else {
+                    let prefix = p[..d].to_vec();
+                    let old_kids = old_doc
+                        .get_element(&prefix)
+                        .and_then(|e| e.path_children())
+                        .unwrap_or(&[]);
+                    let new_kids = new_doc
+                        .get_element(&prefix)
+                        .and_then(|e| e.path_children())
+                        .unwrap_or(&[]);
+                    if new_kids.len() < old_kids.len() {
+                        return true;
+                    }
+                    if new_kids.len() > old_kids.len()
+                        && new_kids[..old_kids.len()] != old_kids[..]
+                    {
+                        return true;
+                    }
+                }
+            }
+            for d in 1..=p.len() {
+                let q = p[..d].to_vec();
+                let (Some(oe), Some(ne)) = (old_doc.get_element(&q), new_doc.get_element(&q)) else {
+                    return true;
+                };
+                let oe_tr = matches!(oe, Element::Live(LiveVariant::Transformed(_)));
+                let ne_tr = matches!(ne, Element::Live(LiveVariant::Transformed(_)));
+                if oe_tr != ne_tr {
+                    return true;
+                }
+                let oe_ref = matches!(oe, Element::Live(LiveVariant::Reference(_)));
+                if oe.is_group() != ne.is_group() && !oe_ref {
+                    return true;
+                }
+            }
+            if let Some(old_id) = old_el.common().id.as_deref()
+                && new_el.common().id.as_deref() != Some(old_id)
+                && new_doc.element_ids().contains(old_id)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn set_document(&mut self, doc: Document) {
         debug_assert!(
             self.in_txn,
@@ -937,6 +1028,11 @@ impl Model {
              commit_txn or with_txn; Controller mutators use edit_document; \
              non-undoable writes (selection, preview, live-drag, test setup) use \
              set_document_unbracketed.",
+        );
+        debug_assert!(
+            !self.plain_write_moved_open_focus(&doc),
+            "set_document moved or removed an open focus path without a PathRemap: \
+             use edit_document_with_remap for structural edits.",
         );
         #[cfg(not(debug_assertions))]
         if !self.in_txn {
@@ -965,6 +1061,11 @@ impl Model {
     /// from `set_document` (which asserts a transaction is already open, for the
     /// direct UI write paths) and `set_document_unbracketed` (non-undoable).
     pub fn edit_document(&mut self, doc: Document) {
+        debug_assert!(
+            !self.plain_write_moved_open_focus(&doc),
+            "edit_document moved or removed an open focus path without a PathRemap: \
+             use edit_document_with_remap for structural edits.",
+        );
         let opened = !self.in_txn;
         if opened {
             self.begin_txn();
@@ -3346,5 +3447,68 @@ mod tests {
             op_apply(&mut replay, &o.params).unwrap();
         }
         assert_eq!(document_to_test_json(replay.document()), document_to_test_json(m.document()));
+    }
+
+    #[test]
+    fn plain_write_guard_detects_unremapped_structural_writes_and_allows_inplace_and_append() {
+        use std::rc::Rc;
+        use crate::geometry::element::{CommonProps, Element, GroupElem, Mask, RectElem, Transform};
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        let masked_rect = |id: &str, x: f64| -> Rc<Element> {
+            let mc = Element::Rect(RectElem {
+                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps::default(),
+            });
+            let mask = Some(Box::new(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: vec![Rc::new(mc)],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+            }));
+            Rc::new(Element::Rect(RectElem {
+                x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(id.into()), mask, ..Default::default() },
+            }))
+        };
+        let r0 = masked_rect("a", 0.0);
+        let r1 = masked_rect("b", 20.0);
+        let mut doc = Document::default();
+        doc.layers[0].children_mut().unwrap().push(r0.clone());
+        doc.layers[0].children_mut().unwrap().push(r1.clone());
+        let mut m = Model::new(doc.clone(), None);
+        m.editing_target = EditingTarget::Mask(vec![0, 1]);
+
+        // Structural delete, insert-before, reorder, and wrap are all detected.
+        assert!(m.plain_write_moved_open_focus(&doc.delete_element(&vec![0, 0])));
+        assert!(m.plain_write_moved_open_focus(&doc.insert_element_after(&vec![0, 0], id_rect("ins"))));
+        let mut swapped = doc.clone();
+        swapped.layers[0].children_mut().unwrap().swap(0, 1);
+        assert!(m.plain_write_moved_open_focus(&swapped));
+        let wrapped = doc.replace_element(
+            &vec![0, 1],
+            Element::Live(LiveVariant::Transformed(TransformedElem::new(
+                r1.clone(),
+                Transform::scale(2.0, 2.0),
+                true,
+            ))),
+        );
+        assert!(m.plain_write_moved_open_focus(&wrapped));
+
+        // Controls: in-place edit and pure end-append are allowed.
+        let mut moved = (*r1).clone();
+        if let Element::Rect(ref mut re) = moved {
+            re.x = 25.0;
+        }
+        assert!(!m.plain_write_moved_open_focus(&doc.replace_element(&vec![0, 1], moved)));
+        let mut appended = doc.clone();
+        appended.layers[0].children_mut().unwrap().push(Rc::new(id_rect("tail")));
+        assert!(!m.plain_write_moved_open_focus(&appended));
+        m.edit_document(appended);
+        assert_eq!(m.document().layers[0].children().unwrap().len(), 3);
     }
 }

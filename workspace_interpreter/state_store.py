@@ -1710,7 +1710,11 @@ class StateStore:
         if not model.is_modified or self.saved_document is None:
             return False
         from geometry.test_json import document_to_test_json, test_json_to_document
-        model.edit_document(test_json_to_document(json.dumps(self.saved_document)))
+        from document.op_apply import PathRemap
+        model.edit_document_with_remap(
+            test_json_to_document(json.dumps(self.saved_document)),
+            PathRemap.clear_all(),
+        )
         model.mark_saved()
         new = json.loads(document_to_test_json(model.document))
         for k, v in self.saved_document.items():

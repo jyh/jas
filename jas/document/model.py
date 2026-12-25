@@ -241,8 +241,94 @@ class Model:
         notify listeners. Both ``set_document`` and ``set_document_unbracketed``
         funnel here so there is exactly one place document content is committed.
         Mirrors the Rust private ``write_document``."""
+        old = self._document
         self._document = document
+        if self.align_key_object_path is not None and old.selection != self._document.selection:
+            kp = tuple(self.align_key_object_path)
+            still_sel = any(es.path == kp for es in self._document.selection)
+            same_el = old.get_element_opt(kp) == self._document.get_element_opt(kp)
+            if not (still_sel and same_el):
+                self.align_key_object_path = None
         self._notify()
+
+    def _open_focus_paths(self) -> list[tuple[int, ...]]:
+        """Collect all currently open focus paths across the four focus fields."""
+        paths: list[tuple[int, ...]] = []
+        if self.editing_target.is_mask and self.editing_target.mask_path is not None:
+            paths.append(tuple(self.editing_target.mask_path))
+        if self.mask_isolation_path is not None:
+            paths.append(tuple(self.mask_isolation_path))
+        sess = self.current_edit_session
+        if sess is not None and getattr(sess, "is_open", True):
+            paths.append(tuple(sess.path))
+        if self.align_key_object_path is not None:
+            paths.append(tuple(self.align_key_object_path))
+        return paths
+
+    def _plain_write_moved_open_focus(self, old_doc: Document, new_doc: Document) -> bool:
+        """True if a plain (unremapped) document write moved, removed, wrapped,
+        or unwrapped an open focus path (or shifted its ancestor container in a
+        way that is not a pure end-append). Mirrors Rust
+        ``Model::plain_write_moved_open_focus`` and Swift ``plainWriteMovedOpenFocus``."""
+        from geometry.element import Group, Layer, ReferenceElem, TransformedElem
+
+        open_paths = self._open_focus_paths()
+        if not open_paths:
+            return False
+
+        def _path_children(el):
+            if isinstance(el, TransformedElem):
+                return (el.child,)
+            if isinstance(el, Group):
+                return el.children
+            return ()
+
+        def _doc_has_id(doc: Document, target_id: str) -> bool:
+            def _walk(el) -> bool:
+                if getattr(el, "id", None) == target_id:
+                    return True
+                if isinstance(el, TransformedElem):
+                    return _walk(el.child)
+                if isinstance(el, Group):
+                    return any(_walk(c) for c in el.children)
+                return False
+            return any(_walk(layer) for layer in doc.layers)
+
+        for p in open_paths:
+            old_el = old_doc.get_element_opt(p)
+            if old_el is None:
+                continue
+            new_el = new_doc.get_element_opt(p)
+            if new_el is None:
+                return True
+            for d in range(len(p)):
+                if d == 0:
+                    old_kids = old_doc.layers
+                    new_kids = new_doc.layers
+                else:
+                    old_kids = _path_children(old_doc.get_element_opt(p[:d]))
+                    new_kids = _path_children(new_doc.get_element_opt(p[:d]))
+                if len(new_kids) < len(old_kids):
+                    return True
+                if len(new_kids) > len(old_kids) and new_kids[:len(old_kids)] != old_kids:
+                    return True
+            for d in range(1, len(p) + 1):
+                q = p[:d]
+                oe = old_doc.get_element_opt(q)
+                ne = new_doc.get_element_opt(q)
+                if oe is None or ne is None:
+                    return True
+                if isinstance(oe, TransformedElem) != isinstance(ne, TransformedElem):
+                    return True
+                oe_is_group = isinstance(oe, Group) and not isinstance(oe, Layer)
+                ne_is_group = isinstance(ne, Group) and not isinstance(ne, Layer)
+                if oe_is_group != ne_is_group and not isinstance(oe, ReferenceElem):
+                    return True
+            old_id = getattr(old_el, "id", None)
+            if old_id is not None and getattr(new_el, "id", None) != old_id:
+                if _doc_has_id(new_doc, old_id):
+                    return True
+        return False
 
     def set_document(self, document: Document) -> None:
         """Replace the document — the committing write for UNDOABLE mutations.
@@ -258,6 +344,10 @@ class Model:
             "non-undoable writes (selection, preview, live-drag, view-state, "
             "undo/redo, test setup) use set_document_unbracketed."
         )
+        assert not self._plain_write_moved_open_focus(self._document, document), (
+            "set_document moved or removed an open focus path without a PathRemap: "
+            "use edit_document_with_remap for structural edits."
+        )
         self._write_document(document)
 
     def edit_document(self, document: Document) -> None:
@@ -271,6 +361,10 @@ class Model:
         bracket. Distinct from ``set_document`` (which asserts a transaction is
         already open) and ``set_document_unbracketed`` (non-undoable). Mirrors
         the Rust ``edit_document``."""
+        assert not self._plain_write_moved_open_focus(self._document, document), (
+            "edit_document moved or removed an open focus path without a PathRemap: "
+            "use edit_document_with_remap for structural edits."
+        )
         opened = not self._in_txn
         if opened:
             self.begin_txn()

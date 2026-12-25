@@ -55,8 +55,8 @@ enum MenuActions {
     static func revertDocument(_ model: Model, saved: () -> String?) -> Bool {
         if model.isInTransaction { model.commitTxn() }
         guard model.isModified, let version = saved().flatMap(tryDocumentForOpen) else { return false }
-        // editDocument self-brackets one undo step.
-        model.editDocument(version)
+        // editDocument(_:remap:) self-brackets one undo step and closes open focus paths.
+        model.editDocument(version, remap: .clearAll)
         model.markSaved()
         return true
     }

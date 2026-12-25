@@ -654,6 +654,14 @@ pub enum PathRemap {
     UndeleteMany {
         deleted_paths: Vec<ElementPath>,
     },
+    InsertMany {
+        inserted_paths: Vec<ElementPath>,
+    },
+    UninsertMany {
+        inserted_paths: Vec<ElementPath>,
+    },
+    Sequence(Vec<PathRemap>),
+    ClearAll,
 }
 
 impl PathRemap {
@@ -728,6 +736,16 @@ impl PathRemap {
             PathRemap::UndeleteMany { deleted_paths } => {
                 PathRemap::DeleteMany { deleted_paths: deleted_paths.clone() }
             }
+            PathRemap::InsertMany { inserted_paths } => {
+                PathRemap::UninsertMany { inserted_paths: inserted_paths.clone() }
+            }
+            PathRemap::UninsertMany { inserted_paths } => {
+                PathRemap::InsertMany { inserted_paths: inserted_paths.clone() }
+            }
+            PathRemap::Sequence(steps) => {
+                PathRemap::Sequence(steps.iter().rev().map(|s| s.inverse()).collect())
+            }
+            PathRemap::ClearAll => PathRemap::ClearAll,
         }
     }
 
@@ -910,6 +928,32 @@ impl PathRemap {
                 }
                 Some(q)
             }
+            PathRemap::InsertMany { inserted_paths } => {
+                let mut q = path.to_vec();
+                for ip in inserted_paths {
+                    if let Some((&idx, parent)) = ip.split_last() {
+                        q = remap_path_after_insert(&q, parent, idx);
+                    }
+                }
+                Some(q)
+            }
+            PathRemap::UninsertMany { inserted_paths } => {
+                let mut q = path.to_vec();
+                for ip in inserted_paths.iter().rev() {
+                    if !ip.is_empty() {
+                        q = remap_path_after_delete(&q, ip)?;
+                    }
+                }
+                Some(q)
+            }
+            PathRemap::Sequence(steps) => {
+                let mut q = path.to_vec();
+                for step in steps {
+                    q = step.map_path(&q)?;
+                }
+                Some(q)
+            }
+            PathRemap::ClearAll => None,
         }
     }
 }
@@ -2397,6 +2441,47 @@ fn selection_paths(doc: &crate::document::document::Document) -> Vec<ElementPath
 /// production confirm path and the op_apply replay arm so the matrix compose is
 /// byte-identical (the checkpoint_equivalence gate). Does NOT handle `copy` — the
 /// caller journals `copy_selection` as a separate op first (TWO-op transaction).
+fn wrap_scale_remap(
+    doc: &crate::document::document::Document,
+    paths: &[ElementPath],
+    scale_strokes: bool,
+) -> Option<PathRemap> {
+    use crate::geometry::element::Element;
+    use crate::geometry::live::LiveVariant;
+    let mut targets: Vec<ElementPath> = Vec::new();
+    for path in paths {
+        if path.len() == 1 {
+            let n = doc.get_element(path).and_then(|l| l.children()).map_or(0, |c| c.len());
+            targets.extend((0..n).map(|i| vec![path[0], i]));
+        } else {
+            targets.push(path.clone());
+        }
+    }
+    let mut newly_wrapped: Vec<ElementPath> = Vec::new();
+    for path in &targets {
+        let Some(elem) = doc.get_element(path) else { continue };
+        let absorbs = matches!(
+            elem,
+            Element::Live(LiveVariant::Transformed(t))
+                if t.scale_strokes == scale_strokes
+                    && t.common.transform.is_none_or(|w| w.a == 1.0 && w.b == 0.0 && w.c == 0.0 && w.d == 1.0)
+        );
+        if !absorbs {
+            newly_wrapped.push(path.clone());
+        }
+    }
+    if newly_wrapped.is_empty() {
+        return None;
+    }
+    newly_wrapped.sort();
+    newly_wrapped.reverse();
+    let steps = newly_wrapped
+        .into_iter()
+        .map(|path| PathRemap::RewrapGroup { path, child_count: 1 })
+        .collect();
+    Some(PathRemap::Sequence(steps))
+}
+
 pub fn apply_scale(
     model: &mut Model,
     sx: f64,
@@ -2418,12 +2503,18 @@ pub fn apply_scale(
     let paths = selection_paths(model.document());
     // `wrap` (route 4 slice 5, opt-in on the op so recorded ops without it
     // replay as they always did): a wrapper, and no stroke compensation.
-    let new_doc = if wrap {
-        wrap_scale_over_paths(model.document(), &paths, &matrix, scale_strokes, corners)
+    if wrap {
+        let remap = wrap_scale_remap(model.document(), &paths, scale_strokes);
+        let new_doc = wrap_scale_over_paths(model.document(), &paths, &matrix, scale_strokes, corners);
+        if let Some(rm) = remap {
+            model.edit_document_with_remap(new_doc, rm);
+        } else {
+            model.edit_document(new_doc);
+        }
     } else {
-        compose_matrix_over_paths(model.document(), &paths, &matrix, stroke_factor, corners)
-    };
-    model.edit_document(new_doc);
+        let new_doc = compose_matrix_over_paths(model.document(), &paths, &matrix, stroke_factor, corners);
+        model.edit_document(new_doc);
+    }
     (true, targets)
 }
 
@@ -2825,12 +2916,17 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
             Controller::move_selection(model, num_field(op, "dx"), num_field(op, "dy"));
         }
         "copy_by_ids" => {
-            // Set the working selection from the OP's `from` ids, then run the
-            // SAME mutator `copy_selection` uses. targets = the source ids (the
-            // produced copies are born id-less, so the source is the operand).
+            // Resolve source selection directly without an intermediate
+            // unbracketed selection write so focus/typing state stays aligned
+            // until the single remapped copy edit runs.
             let from = str_list_field(op, "from");
-            targets = apply_select_by_ids(model, &from);
-            Controller::copy_selection(model, num_field(op, "dx"), num_field(op, "dy"));
+            let mut src_sel = selection_for_ids(model.document(), &from);
+            crate::document::document::outermost(&mut src_sel);
+            targets = src_sel
+                .iter()
+                .filter_map(|es| model.document().get_element(&es.path).and_then(|e| e.common().id.clone()))
+                .collect();
+            Controller::copy_selection_of(model, &src_sel, num_field(op, "dx"), num_field(op, "dy"));
         }
         "select_rect" => {
             // `root` (G11): the innermost isolation entry, written by the
