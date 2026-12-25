@@ -5211,7 +5211,7 @@ private func ourTspans(_ root: XMLElement) -> Bool {
     return (elements(root) + held).filter { $0.tag == "tspan" }.allSatisfy { c in
         guard isNumber(c, "letter-spacing", "em"), isNumber(c, "line-height", ""),
               isNumber(c, "baseline-shift", "pt") || isNumber(c, "baseline-shift", ""),
-              paintsAsWeDo(c), c.said("style") == nil, c.said("class") == nil else { return false }
+              paintsAsWeDo(c), c.said("style").map(isOurTspanStyle) ?? true, c.said("class") == nil else { return false }
         return (c.said("stroke") != nil || !strokePropNames.contains { c.said($0) != nil })
             && !elements(c).contains { $0.tag == "tspan" }
     }

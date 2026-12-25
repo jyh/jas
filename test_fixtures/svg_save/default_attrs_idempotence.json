@@ -527,6 +527,90 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 100\" width=\"200\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" xml:space=\"preserve\">a&#32;&#32;&#769;b</text></svg>",
       "forbid": [],
       "require": ["xml:space=\"preserve\""]
+    },
+    {
+      "name": "text_transform_on_text_saved_in_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\" font-family=\"Georgia\" font-size=\"24\"><text x=\"60\" y=\"80\" style=\"text-transform:uppercase\">Ab cd</text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["style=\"text-transform: uppercase;\""]
+    },
+    {
+      "name": "text_transform_on_tspan_saved_in_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\" font-family=\"Georgia\" font-size=\"24\"><text x=\"60\" y=\"80\" style=\"text-transform:uppercase\">Ab <tspan style=\"text-transform:none\">cd</tspan> <tspan style=\"text-transform:lowercase\">EF</tspan></text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["style=\"text-transform: uppercase;\"", "<tspan style=\"text-transform: none;\">cd</tspan>", "<tspan style=\"text-transform: lowercase;\">EF</tspan>"]
+    },
+    {
+      "name": "text_transform_on_tspan_alone_saved_in_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\" font-family=\"Georgia\" font-size=\"24\"><text x=\"60\" y=\"80\">Ab <tspan style=\"text-transform:uppercase\">cd</tspan> ef</text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["<tspan style=\"text-transform: uppercase;\">cd</tspan>"]
+    },
+    {
+      "name": "text_transform_legacy_attribute_stays_readable_and_saves_in_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Georgia\" font-size=\"24\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>Ab </tspan><tspan text-transform=\"none\">cd</tspan></text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["style=\"text-transform: uppercase;\"", "<tspan style=\"text-transform: none;\">cd</tspan>"]
+    },
+    {
+      "name": "text_transform_on_area_text_and_blend_mode_merged_in_one_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"240\" height=\"160\"><text x=\"10\" y=\"30\" font-family=\"Georgia\" font-size=\"16\" style=\"inline-size: 200px; white-space: pre-wrap; text-transform: uppercase; mix-blend-mode: multiply\" jas:box-height=\"100\" fill=\"rgb(0,0,0)\" stroke=\"none\">Ab cd</text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["style=\"inline-size: 200px; white-space: pre-wrap; text-transform: uppercase; mix-blend-mode: multiply\""]
+    },
+    {
+      "name": "text_transform_on_textpath_and_tspan_saved_in_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-family=\"Georgia\" font-size=\"20\" style=\"text-transform: uppercase;\" fill=\"rgb(0,0,0)\" stroke=\"none\"><textPath path=\"M10,80 L220,80\" xml:space=\"preserve\"><tspan>Ab </tspan><tspan style=\"text-transform: lowercase;\">CD</tspan></textPath></text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["style=\"text-transform: uppercase;\"", "<tspan style=\"text-transform: lowercase;\">CD</tspan>"]
+    },
+    {
+      "name": "text_transform_on_text_with_blend_mode_only",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Georgia\" font-size=\"24\" style=\"text-transform: uppercase; mix-blend-mode: multiply\" fill=\"rgb(0,0,0)\" stroke=\"none\">Ab cd</text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["style=\"text-transform: uppercase; mix-blend-mode: multiply\""]
+    },
+    {
+      "name": "text_transform_in_style_stays_ours_keeping_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Georgia\" font-size=\"24\" style=\"text-transform: uppercase;\" fill=\"rgb(0,0,0)\" stroke=\"none\">Ab  cd</text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["style=\"text-transform: uppercase;\"", ">Ab  cd</text>"]
+    },
+    {
+      "name": "text_transform_on_tspan_in_style_stays_ours_keeping_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Georgia\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\"><tspan style=\"text-transform: uppercase;\">Ab  cd</tspan></text></svg>",
+      "forbid": ["text-transform=\""],
+      "require": ["<tspan style=\"text-transform: uppercase;\">Ab  cd</tspan>"]
+    },
+    {
+      "name": "text_transform_css_wide_keyword_on_text_stays_foreign_folding_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Georgia\" font-size=\"24\" style=\"text-transform: initial;\" fill=\"rgb(0,0,0)\" stroke=\"none\">Ab  cd</text></svg>",
+      "forbid": ["Ab  cd", "text-transform=\""],
+      "require": [">Ab cd</text>"]
+    },
+    {
+      "name": "text_transform_inherit_and_unset_on_text_stay_foreign_folding_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"40\" font-family=\"Georgia\" font-size=\"24\" style=\"text-transform: inherit;\" fill=\"rgb(0,0,0)\" stroke=\"none\">Ab  cd</text><text x=\"60\" y=\"100\" font-family=\"Georgia\" font-size=\"24\" style=\"text-transform: unset;\" fill=\"rgb(0,0,0)\" stroke=\"none\">Ef  gh</text></svg>",
+      "forbid": ["Ab  cd", "Ef  gh", "text-transform=\""],
+      "require": [">Ab cd</text>", ">Ef gh</text>"]
+    },
+    {
+      "name": "text_transform_important_on_text_stays_foreign_folding_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Georgia\" font-size=\"24\" style=\"text-transform: uppercase !important;\" fill=\"rgb(0,0,0)\" stroke=\"none\">Ab  cd</text></svg>",
+      "forbid": ["Ab  cd", "text-transform=\""],
+      "require": ["style=\"text-transform: uppercase;\"", ">Ab cd</text>"]
+    },
+    {
+      "name": "text_transform_uppercase_prop_on_text_stays_foreign_folding_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Georgia\" font-size=\"24\" style=\"TEXT-TRANSFORM: uppercase;\" fill=\"rgb(0,0,0)\" stroke=\"none\">Ab  cd</text></svg>",
+      "forbid": ["Ab  cd", "text-transform=\""],
+      "require": ["style=\"text-transform: uppercase;\"", ">Ab cd</text>"]
+    },
+    {
+      "name": "text_transform_css_wide_keyword_and_important_on_tspan_stay_foreign_folding_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"60\" y=\"40\" font-family=\"Georgia\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\"><tspan style=\"text-transform: initial;\">Ab  cd</tspan></text><text x=\"60\" y=\"100\" font-family=\"Georgia\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\"><tspan style=\"text-transform: uppercase !important;\">Ef  gh</tspan></text></svg>",
+      "forbid": ["Ab  cd", "Ef  gh", "text-transform=\""],
+      "require": [">Ab cd<", ">Ef gh<"]
     }
   ]
 }

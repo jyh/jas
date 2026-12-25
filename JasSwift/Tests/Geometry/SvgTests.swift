@@ -1939,12 +1939,14 @@ private func spelledMultiplier(_ v: Double) -> String {
     #expect(trySvgToDocument(saved) != nil, "saved SVG failed to reopen:\n\(saved)")
     for attr in [
         "jas:layer-color", "font-weight", "font-style", "text-decoration",
-        "text-transform", "font-variant", "baseline-shift", "line-height",
+        "font-variant", "baseline-shift", "line-height",
         "letter-spacing", "rotate", "horizontal-scale", "vertical-scale",
     ] {
         #expect(saved.range(of: "\(attr)=\"\(escaped)\"", options: .literal) != nil,
                 "missing escaped \(attr) in:\n\(saved)")
     }
+    #expect(saved.range(of: "style=\"text-transform: \(escaped);\"", options: .literal) != nil,
+            "missing escaped style text-transform in:\n\(saved)")
     #expect(saved.range(of: "<tspan text-decoration=\"\(escaped)\">", options: .literal) != nil,
             "missing escaped joinRanges tspan in:\n\(saved)")
 }

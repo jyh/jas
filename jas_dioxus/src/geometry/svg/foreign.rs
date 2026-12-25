@@ -5016,7 +5016,7 @@ fn our_tspans(root: &XmlNode) -> bool {
             && is_number(c, "line-height", "")
             && (is_number(c, "baseline-shift", "pt") || is_number(c, "baseline-shift", ""))
             && paints_as_we_do(c)
-            && !c.attrs.contains_key("style")
+            && c.attrs.get("style").is_none_or(|s| kept::is_our_tspan_style(s))
             && !c.attrs.contains_key("class")
             && (c.attrs.contains_key("stroke") || !STROKE_PROPS.iter().any(|p| c.attrs.contains_key(*p)))
             && !c.children.iter().any(|k| strip_ns(&k.tag) == "tspan")

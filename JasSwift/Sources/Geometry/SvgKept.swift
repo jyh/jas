@@ -42,17 +42,33 @@ func sayBlend(_ elem: Element, _ out: String, nameEnd: String.Index) -> String {
     return out[..<nameEnd] + " style=\"" + said + "\"" + out[nameEnd...]
 }
 
+private func isOurTextTransform(_ v: String) -> Bool {
+    cssSame(v, "uppercase") || cssSame(v, "lowercase") || cssSame(v, "capitalize") || cssSame(v, "none")
+}
+
 /// Whether a `style` is one this app writes on a text: an area text's width and
-/// its wrapping, and a blend mode, and no more.
+/// its wrapping, a `text-transform`, and a blend mode, and no more.
 func isOurTextStyle(_ style: String) -> Bool {
     style.split(separator: ";").allSatisfy { said in
         let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
-        switch halves[0] {
-        case "", "inline-size", "mix-blend-mode": return true
-        case "white-space": return halves.last == "pre-wrap"
-        default: return false
-        }
+        let p = halves[0]
+        if p.isEmpty || cssSame(p, "inline-size") || cssSame(p, "mix-blend-mode") { return true }
+        if cssSame(p, "text-transform") { return halves.count == 2 && isOurTextTransform(halves[1]) }
+        return cssSame(p, "white-space") && halves.count == 2 && cssSame(halves[1], "pre-wrap")
     }
+}
+
+/// Whether a `style` is one this app writes on a tspan: only `text-transform`.
+func isOurTspanStyle(_ style: String) -> Bool {
+    var saw = false
+    for said in style.split(separator: ";") {
+        let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
+        let p = halves[0]
+        if p.isEmpty { continue }
+        if !cssSame(p, "text-transform") || halves.count != 2 || !isOurTextTransform(halves[1]) { return false }
+        saw = true
+    }
+    return saw
 }
 
 /// `elem` blending and hidden as its node says.

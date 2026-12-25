@@ -496,17 +496,17 @@ private func pathData(_ commands: [PathCommand]) -> String {
     }.joined(separator: " ")
 }
 
-/// Build the attribute-string fragment for the 11 Character-panel
+/// Build the attribute-string fragment for the non-CSS Character-panel
 /// attributes, emitting each attribute only when non-empty (per
-/// CHARACTER.md's identity-omission rule).
-private func textExtraAttrs(textTransform: String, fontVariant: String,
+/// CHARACTER.md's identity-omission rule). `text-transform` is CSS-only and
+/// rides in `style="..."` on `<text>` instead.
+private func textExtraAttrs(fontVariant: String,
                             baselineShift: String, lineHeight: String,
                             letterSpacing: String, xmlLang: String,
                             aaMode: String, rotate: String,
                             horizontalScale: String, verticalScale: String,
                             kerning: String, textAnchor: String = "") -> String {
     var s = ""
-    if !textTransform.isEmpty { s += " text-transform=\"\(escapeXml(textTransform))\"" }
     if !fontVariant.isEmpty { s += " font-variant=\"\(escapeXml(fontVariant))\"" }
     if !baselineShift.isEmpty { s += " baseline-shift=\"\(escapeXml(baselineShift))\"" }
     if !lineHeight.isEmpty { s += " line-height=\"\(escapeXml(lineHeight))\"" }
@@ -548,6 +548,12 @@ public func tspansFromSvgFragment(_ svg: String) -> [Tspan]? {
         return nil
     }
     guard let root = svgRootElement(svg), let text = findText(root) else { return nil }
+    for case let child as XMLElement in text.children ?? [] where child.localName == "tspan" {
+        if let style = child.attribute(forName: "style")?.stringValue,
+           let tt = flattenParseStyleMap(style)["text-transform"], !tt.isEmpty {
+            child.say("text-transform", tt)
+        }
+    }
     let tspans = collectTspanChildren(text)
     return tspans.isEmpty ? nil : tspans
 }
@@ -713,9 +719,13 @@ private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool =
     if let v = t.lineHeight {
         attrs += " line-height=\"\(fmt(v))\""
     }
+    if let v = t.fontVariant {
+        attrs += " font-variant=\"\(escapeXml(v))\""
+    }
+    if let v = t.textTransform, !v.isEmpty {
+        attrs += " style=\"text-transform: \(escapeXml(v));\""
+    }
     for (name, v) in [
-        ("font-variant", t.fontVariant),
-        ("text-transform", t.textTransform),
         ("text-rendering", t.textRendering),
         ("xml:lang", t.xmlLang),
         ("jas:style-name", t.styleName),
@@ -1853,16 +1863,23 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             "\(strokeProfileAttrs(v.widthPoints, v.strokeBrush, v.strokeBrushOverrides))/>"
 
     case .text(let v):
-        let areaAttrs = v.isAreaText
-            ? " style=\"inline-size: \(fmt(px(v.width)))px; white-space: pre-wrap;\" jas:box-height=\"\(fmt(px(v.height)))\""
-            : ""
+        var styleParts: [String] = []
+        var boxHeightAttr = ""
+        if v.isAreaText {
+            styleParts.append("inline-size: \(fmt(px(v.width)))px; white-space: pre-wrap;")
+            boxHeightAttr = " jas:box-height=\"\(fmt(px(v.height)))\""
+        }
+        if !v.textTransform.isEmpty {
+            styleParts.append("text-transform: \(escapeXml(v.textTransform));")
+        }
+        let areaAttrs = (styleParts.isEmpty ? "" : " style=\"\(styleParts.joined(separator: " "))\"") + boxHeightAttr
         let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(escapeXml(v.fontWeight))\"" : ""
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(escapeXml(v.fontStyle))\"" : ""
         let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
                       && !saysLineInRanges(v.textDecoration, v.tspans))
             ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : ""
         let extraAttrs = textExtraAttrs(
-            textTransform: v.textTransform, fontVariant: v.fontVariant,
+            fontVariant: v.fontVariant,
             baselineShift: v.baselineShift, lineHeight: v.lineHeight,
             letterSpacing: v.letterSpacing, xmlLang: v.xmlLang,
             aaMode: v.aaMode, rotate: v.rotate,
@@ -1897,12 +1914,13 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
                       && !saysLineInRanges(v.textDecoration, v.tspans))
             ? " text-decoration=\"\(escapeXml(v.textDecoration))\"" : ""
         let extraAttrs = textExtraAttrs(
-            textTransform: v.textTransform, fontVariant: v.fontVariant,
+            fontVariant: v.fontVariant,
             baselineShift: v.baselineShift, lineHeight: v.lineHeight,
             letterSpacing: v.letterSpacing, xmlLang: v.xmlLang,
             aaMode: v.aaMode, rotate: v.rotate,
             horizontalScale: v.horizontalScale, verticalScale: v.verticalScale,
             kerning: v.kerning, textAnchor: v.textAnchor)
+        let ttStyle = !v.textTransform.isEmpty ? " style=\"text-transform: \(escapeXml(v.textTransform));\"" : ""
         let isFlat = v.tspans.count == 1 && v.tspans[0].hasNoOverrides
         let tpBody: String
         let tpSpaceAttr: String
@@ -1919,7 +1937,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             ? " startOffset=\"\(offsetPct)%\"" : ""
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
             " font-family=\"\(escapeXml(familyToCss(v.fontFamily)))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
-            "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
+            "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)\(ttStyle)" +
             "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))>" +
             "<textPath path=\"\(d)\"" +
             offsetAttr +

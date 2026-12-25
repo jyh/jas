@@ -52,7 +52,7 @@
       "name": "text_file_settable_attrs_with_quote_and_amp",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 60\"><text x=\"10\" y=\"30\" text-transform=\"a&quot;b&amp;c\" rotate=\"1&quot;2\" horizontal-scale=\"3&quot;4\" vertical-scale=\"5&quot;6\">hi</text></svg>",
       "require": [
-        "text-transform=\"a&quot;b&amp;c\"",
+        "style=\"text-transform: a&quot;b&amp;c;\"",
         "rotate=\"1&quot;2\"",
         "horizontal-scale=\"3&quot;4\"",
         "vertical-scale=\"5&quot;6\""
@@ -62,7 +62,7 @@
       "name": "textpath_file_settable_attrs_with_quote_and_amp",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 80\"><text text-transform=\"x&quot;y&amp;z\" rotate=\"7&quot;8\" horizontal-scale=\"9&quot;0\" vertical-scale=\"2&quot;3\"><textPath path=\"M10,40 L180,40\">hi</textPath></text></svg>",
       "require": [
-        "text-transform=\"x&quot;y&amp;z\"",
+        "style=\"text-transform: x&quot;y&amp;z;\"",
         "rotate=\"7&quot;8\"",
         "horizontal-scale=\"9&quot;0\"",
         "vertical-scale=\"2&quot;3\""

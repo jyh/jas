@@ -2064,13 +2064,23 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             )
         }
         Element::Text(e) => {
-            let mut area_attrs = String::new();
+            let mut style_parts: Vec<String> = Vec::new();
+            let mut box_height_attr = String::new();
             if e.width > 0.0 && e.height > 0.0 {
-                area_attrs = format!(
-                    " style=\"inline-size: {}px; white-space: pre-wrap;\" jas:box-height=\"{}\"",
-                    fmt(px(e.width)), fmt(px(e.height))
-                );
+                style_parts.push(format!(
+                    "inline-size: {}px; white-space: pre-wrap;",
+                    fmt(px(e.width))
+                ));
+                box_height_attr = format!(" jas:box-height=\"{}\"", fmt(px(e.height)));
             }
+            if !e.text_transform.is_empty() {
+                style_parts.push(format!("text-transform: {};", escape_xml(&e.text_transform)));
+            }
+            let area_attrs = if style_parts.is_empty() {
+                box_height_attr
+            } else {
+                format!(" style=\"{}\"{}", style_parts.join(" "), box_height_attr)
+            };
             let fw_attr = if e.font_weight != "normal" {
                 format!(" font-weight=\"{}\"", escape_xml(&e.font_weight))
             } else { String::new() };
@@ -2080,9 +2090,6 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             let td_attr = if e.text_decoration != "none" && !e.text_decoration.is_empty()
                 && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
                 format!(" text-decoration=\"{}\"", escape_xml(&e.text_decoration))
-            } else { String::new() };
-            let tt_attr = if !e.text_transform.is_empty() {
-                format!(" text-transform=\"{}\"", escape_xml(&e.text_transform))
             } else { String::new() };
             let fv_attr = if !e.font_variant.is_empty() {
                 format!(" font-variant=\"{}\"", escape_xml(&e.font_variant))
@@ -2138,11 +2145,11 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
             if !is_flat || placed.is_some() || folds(&e.content()) { space_attr.push_str(" xml:space=\"preserve\""); }
             if placed.is_some() { space_attr.push_str(&format!(" {}=\"placed\"", lines::MARK)); }
             format!(
-                "{}<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}>{}</text>\n",
+                "{}<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\"{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}>{}</text>\n",
                 indent,
                 fmt(px(e.x)), fmt(px(svg_y)),
                 escape_xml(&family_to_css(&e.font_family)), fmt(px(e.font_size)),
-                fw_attr, fst_attr, td_attr, tt_attr, fv_attr, bs_attr,
+                fw_attr, fst_attr, td_attr, fv_attr, bs_attr,
                 lh_attr, ls_attr, lang_attr, aa_attr,
                 rotate_attr, hs_attr, vs_attr, kern_attr,
                 area_attrs,
@@ -2166,8 +2173,8 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 && !says_line_in_ranges(&e.text_decoration, &e.tspans) {
                 format!(" text-decoration=\"{}\"", escape_xml(&e.text_decoration))
             } else { String::new() };
-            let tt_attr = if !e.text_transform.is_empty() {
-                format!(" text-transform=\"{}\"", escape_xml(&e.text_transform))
+            let tt_style = if !e.text_transform.is_empty() {
+                format!(" style=\"text-transform: {};\"", escape_xml(&e.text_transform))
             } else { String::new() };
             let fv_attr = if !e.font_variant.is_empty() {
                 format!(" font-variant=\"{}\"", escape_xml(&e.font_variant))
@@ -2221,9 +2228,9 @@ fn element_svg_body(elem: &Element, indent: &str) -> String {
                 indent,
                 fill_attrs(&e.fill), stroke_attrs(&e.stroke),
                 escape_xml(&family_to_css(&e.font_family)), fmt(px(e.font_size)),
-                fw_attr, fst_attr, td_attr, tt_attr, fv_attr, bs_attr,
+                fw_attr, fst_attr, td_attr, fv_attr, bs_attr,
                 lh_attr, ls_attr, lang_attr, aa_attr,
-                rotate_attr, hs_attr, vs_attr, kern_attr,
+                rotate_attr, hs_attr, vs_attr, kern_attr, tt_style,
                 common_attrs(&e.common),
                 path_data(&e.d), offset_attr, space_attr,
                 body,
@@ -4266,9 +4273,15 @@ fn tspan_svg_around(
     if let Some(v) = t.line_height {
         attrs.push_str(&format!(" line-height=\"{}\"", fmt(v)));
     }
+    if let Some(v) = &t.font_variant {
+        attrs.push_str(&format!(" font-variant=\"{}\"", escape_xml(v)));
+    }
+    if let Some(v) = &t.text_transform {
+        if !v.is_empty() {
+            attrs.push_str(&format!(" style=\"text-transform: {};\"", escape_xml(v)));
+        }
+    }
     for (name, v) in [
-        ("font-variant", &t.font_variant),
-        ("text-transform", &t.text_transform),
         ("text-rendering", &t.text_rendering),
         ("xml:lang", &t.xml_lang),
         ("jas:style-name", &t.style_name),
@@ -4411,7 +4424,17 @@ pub fn tspans_from_svg_fragment(svg: &str) -> Option<Vec<crate::geometry::tspan:
         .children
         .iter()
         .filter(|c| strip_ns(&c.tag) == "tspan")
-        .flat_map(|c| parse_tspan(c, None))
+        .flat_map(|c| {
+            if let Some(style) = c.attrs.get("style")
+                && let Some(tt) = parse_inline_style_map(style).get("text-transform")
+                && !tt.is_empty()
+            {
+                let mut node = c.clone();
+                node.attrs.insert("text-transform".to_string(), tt.clone());
+                return parse_tspan(&node, None);
+            }
+            parse_tspan(c, None)
+        })
         .enumerate()
         .map(|(idx, mut t)| { t.id = idx as u32; t })
         .collect();
@@ -18650,11 +18673,12 @@ mod tests {
         assert!(try_svg_to_document(&saved).is_some(), "saved SVG failed to reopen:\n{saved}");
         for attr in [
             "jas:layer-color", "font-weight", "font-style", "text-decoration",
-            "text-transform", "font-variant", "baseline-shift", "line-height",
+            "font-variant", "baseline-shift", "line-height",
             "letter-spacing", "rotate", "horizontal-scale", "vertical-scale",
         ] {
             assert!(saved.contains(&format!("{attr}=\"{escaped}\"")), "missing escaped {attr} in:\n{saved}");
         }
+        assert!(saved.contains(&format!("style=\"text-transform: {escaped};\"")), "missing escaped style text-transform in:\n{saved}");
         assert!(saved.contains(&format!("<tspan text-decoration=\"{escaped}\">")), "missing escaped join_ranges tspan in:\n{saved}");
     }
 

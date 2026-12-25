@@ -22,6 +22,12 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Saved text keeps its capitalization in browsers and other SVG programs (every app)
+
+`text-transform` on `<text>`, `<textPath>`, and `<tspan>` is now written inside `style="..."` (merged with area-text `inline-size` and `mix-blend-mode` when present) instead of as a bare XML attribute, because `text-transform` is CSS-only and browsers ignore it as an attribute. Drawings already saved with the legacy `text-transform="..."` attribute remain readable and upgrade to `style="..."` on save.
+
+**Pinned by** `text_transform_on_text_saved_in_style` through `text_transform_css_wide_keyword_and_important_on_tspan_stay_foreign_folding_spaces` in `test_fixtures/svg_save/default_attrs_idempotence.json` and `attribute_cases` in `test_fixtures/svg_save/characters.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.

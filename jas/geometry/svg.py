@@ -433,9 +433,11 @@ def _tspan_svg(t, parent_translucent: bool = False, parent_stroke: Stroke | None
         attrs += f' letter-spacing="{_fmt(t.letter_spacing)}em"'
     if t.line_height is not None:
         attrs += f' line-height="{_fmt(t.line_height)}"'
+    if t.font_variant is not None:
+        attrs += f' font-variant="{_escape_xml(t.font_variant)}"'
+    if t.text_transform:
+        attrs += f' style="text-transform: {_escape_xml(t.text_transform)};"'
     for attr_name, val in (
-        ("font-variant", t.font_variant),
-        ("text-transform", t.text_transform),
         ("text-rendering", t.text_rendering),
         ("xml:lang", t.xml_lang),
         ("jas:style-name", t.style_name),
@@ -522,7 +524,6 @@ def _text_extra_attrs(elem) -> str:
     def attr(name: str, v: str) -> str:
         return f' {name}="{_escape_xml(v)}"' if v else ""
     return "".join([
-        attr("text-transform", elem.text_transform),
         attr("font-variant", elem.font_variant),
         attr("baseline-shift", elem.baseline_shift),
         attr("line-height", elem.line_height),
@@ -1077,6 +1078,10 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                 f' text-anchor="{_escape_xml(elem_tp.text_anchor)}"'
                 if elem_tp.text_anchor else ""
             )
+            tt_style = (
+                f' style="text-transform: {_escape_xml(elem_tp.text_transform)};"'
+                if elem_tp.text_transform else ""
+            )
             # Pre-Tspan-compatible emission: a single no-override tspan
             # round-trips as a flat <textPath>content</textPath> (no
             # <tspan> wrapper). Multi-tspan or any override carries
@@ -1094,7 +1099,7 @@ def _element_svg_body(elem: Element, indent: str) -> str:
                     f'{_fill_attrs(elem_tp.fill)}{_stroke_attrs(elem_tp.stroke)}'
                     f' font-family="{_escape_xml(_family_to_css(elem_tp.font_family))}"'
                     f' font-size="{_fmt(_px(elem_tp.font_size))}"'
-                    f'{fw_attr}{fst_attr}{td_attr}{extra}{anchor_attr}'
+                    f'{fw_attr}{fst_attr}{td_attr}{extra}{anchor_attr}{tt_style}'
                     f'{_opacity_attr(elem_tp.opacity)}{_transform_attr(elem_tp.transform)}'
                     f'{_id_lock_attrs(elem_tp.id, elem_tp.locked)}>'
                     f'<textPath path="{_path_data(elem_tp.d)}"{offset_attr}{tp_space}>'
@@ -1103,11 +1108,14 @@ def _element_svg_body(elem: Element, indent: str) -> str:
         case Text():
             # See TextPath: attribute-access destructure.
             elem_t = elem
-            area_attrs = ""
+            style_parts: list[str] = []
+            box_height_attr = ""
             if elem_t.width > 0 and elem_t.height > 0:
-                area_attrs = (f' style="inline-size: {_fmt(_px(elem_t.width))}px;'
-                              f' white-space: pre-wrap;"'
-                              f' jas:box-height="{_fmt(_px(elem_t.height))}"')
+                style_parts.append(f"inline-size: {_fmt(_px(elem_t.width))}px; white-space: pre-wrap;")
+                box_height_attr = f' jas:box-height="{_fmt(_px(elem_t.height))}"'
+            if elem_t.text_transform:
+                style_parts.append(f"text-transform: {_escape_xml(elem_t.text_transform)};")
+            area_attrs = (f' style="{" ".join(style_parts)}"' if style_parts else "") + box_height_attr
             fw_attr = f' font-weight="{_escape_xml(elem_t.font_weight)}"' if elem_t.font_weight != "normal" else ""
             fst_attr = f' font-style="{_escape_xml(elem_t.font_style)}"' if elem_t.font_style != "normal" else ""
             td_attr = (f' text-decoration="{_escape_xml(elem_t.text_decoration)}"'
@@ -12755,8 +12763,9 @@ def _css_apply_node_style(
                         candidates.setdefault(dest, []).append((key, val_use, is_var))
         rem = _strip_presentation_from_style(closed_style)
         # A tspan that CSS hides keeps its `style`, empty: with `display` alone it
-        # would read as the line end this app writes.
-        if rem or tag == "tspan":
+        # would read as the line end this app writes. A tspan with only our own
+        # `text-transform` style clears it so `_our_tspans` still knows it is ours.
+        if rem or (tag == "tspan" and not _is_our_tspan_style(raw_style)):
             node.attrib["style"] = rem
         else:
             node.attrib.pop("style", None)
@@ -14881,6 +14890,9 @@ def _update_keep_spaces(node: ET.Element, parent_keep: bool) -> bool:
     return keep
 
 
+_OUR_TEXT_TRANSFORMS = ("uppercase", "lowercase", "capitalize", "none")
+
+
 def _is_our_text_style(style: str) -> bool:
     """Mirror Rust `kept::is_our_text_style`."""
     for part in style.split(";"):
@@ -14890,10 +14902,32 @@ def _is_our_text_style(style: str) -> bool:
             p, v = part, ""
         p = _trim_svg_ws(p)
         v = _trim_svg_ws(v)
-        if p == "" or p in ("inline-size", "mix-blend-mode") or (p == "white-space" and v == "pre-wrap"):
+        if (
+            p == ""
+            or p in ("inline-size", "mix-blend-mode")
+            or (p == "text-transform" and v in _OUR_TEXT_TRANSFORMS)
+            or (p == "white-space" and v == "pre-wrap")
+        ):
             continue
         return False
     return True
+
+
+def _is_our_tspan_style(style: str) -> bool:
+    """Mirror Rust `kept::is_our_tspan_style`: only our `text-transform` declaration."""
+    saw = False
+    for part in style.split(";"):
+        if ":" in part:
+            p, v = part.split(":", 1)
+        else:
+            p, v = part, ""
+        p = _trim_svg_ws(p)
+        if p == "":
+            continue
+        if p != "text-transform" or _trim_svg_ws(v) not in _OUR_TEXT_TRANSFORMS:
+            return False
+        saw = True
+    return saw
 
 
 def _is_number_with_unit(node: ET.Element, prop: str, unit: str) -> bool:
