@@ -1353,6 +1353,12 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("marquee_transformed.json")
 }
 
+/// Row 856: marquee selection skips hidden/locked shapes and group members inside
+/// `TransformedElem`. Rust `operation_marquee_transformed_hidden_locked`.
+@Test func operationMarqueeTransformedHiddenLocked() throws {
+    try runOperationFixture("marquee_transformed_hidden_locked.json")
+}
+
 /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through
 /// `Document.cyclingElementVisibility` / `namingElement`. Rust
 /// `operation_layers_row_ops`.

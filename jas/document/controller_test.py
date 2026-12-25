@@ -2487,5 +2487,59 @@ class TspanStrokeControllerTest(absltest.TestCase):
         self.assertEqual(t4.tspans[2].stroke, TSPAN_STROKE_NONE)
 
 
+class TransformedWrapperSelectionTest(absltest.TestCase):
+    """Row 856: marquee and lasso apply the same hidden/locked rule to
+    TransformedElem wrappers (around a shape or a group) as to plain Groups."""
+
+    def test_marquee_and_lasso_skip_hidden_and_locked_in_transformed_wrapper(self):
+        from dataclasses import replace
+        from geometry.element import (
+            Fill, Group, Layer, Rect, RgbColor, Transform, TransformedElem, Visibility,
+        )
+        from document.document import Document
+
+        r = Rect(x=5.0, y=5.0, width=10.0, height=10.0, fill=Fill(color=RgbColor(1.0, 0.0, 0.0)))
+        hid = replace(r, visibility=Visibility.INVISIBLE)
+        lock = replace(r, locked=True)
+        seen_far = replace(r, x=100.0)
+        scale2 = Transform.scale(2.0, 1.0)
+
+        def run_both(elem, rect=(0.0, 0.0, 40.0, 40.0)):
+            rx, ry, rw, rh = rect
+            poly = [(rx, ry), (rx + rw, ry), (rx + rw, ry + rh), (rx, ry + rh)]
+            m1 = Model(document=Document(layers=(Layer(children=(elem,)),)))
+            Controller(m1).select_rect(rx, ry, rw, rh, extend=False)
+            m2 = Model(document=Document(layers=(Layer(children=(elem,)),)))
+            Controller(m2).select_polygon(poly, extend=False)
+            return (
+                sorted(s.path for s in m1.document.selection),
+                sorted(s.path for s in m2.document.selection),
+            )
+
+        # Plain shape wrapped vs unwrapped: both marquee and lasso select it.
+        self.assertEqual(run_both(TransformedElem(child=r, matrix=scale2)), ([(0, 0)], [(0, 0)]))
+        # Hidden or locked shape inside wrapper (or nested wrapper) -> neither selects.
+        self.assertEqual(run_both(TransformedElem(child=hid, matrix=scale2)), ([], []))
+        self.assertEqual(run_both(TransformedElem(child=lock, matrix=scale2)), ([], []))
+        self.assertEqual(
+            run_both(TransformedElem(child=TransformedElem(child=hid, matrix=scale2), matrix=Transform.translate(0.0, 0.0))),
+            ([], []),
+        )
+        # Wrapper around group holding hidden/locked beside visible:
+        # hitting only the hidden/locked member selects nothing; hitting the visible member selects [0, 0].
+        wg_hid = TransformedElem(child=Group(children=(hid, seen_far)), matrix=scale2)
+        wg_lock = TransformedElem(child=Group(children=(lock, seen_far)), matrix=scale2)
+        self.assertEqual(run_both(wg_hid, (0.0, 0.0, 40.0, 40.0)), ([], []))
+        self.assertEqual(run_both(wg_hid, (190.0, 0.0, 40.0, 40.0)), ([(0, 0)], [(0, 0)]))
+        self.assertEqual(run_both(wg_lock, (0.0, 0.0, 40.0, 40.0)), ([], []))
+        self.assertEqual(run_both(wg_lock, (190.0, 0.0, 40.0, 40.0)), ([(0, 0)], [(0, 0)]))
+        # Plain group containing a wrapped hidden/locked shape -> neither selects.
+        self.assertEqual(run_both(Group(children=(TransformedElem(child=hid, matrix=scale2),))), ([], []))
+        self.assertEqual(run_both(Group(children=(TransformedElem(child=lock, matrix=scale2),))), ([], []))
+        # Plain group control: hidden/locked member alone selects nothing.
+        self.assertEqual(run_both(Group(children=(hid, seen_far)), (0.0, 0.0, 18.0, 40.0)), ([], []))
+        self.assertEqual(run_both(Group(children=(lock, seen_far)), (0.0, 0.0, 18.0, 40.0)), ([], []))
+
+
 if __name__ == "__main__":
     absltest.main()
