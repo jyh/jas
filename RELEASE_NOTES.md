@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — XLink `href` follows its XML namespace URI rather than a literal `xlink:` prefix
+
+SVG `<use>`, gradient, and `<textPath>` links declared under any prefix bound to `http://www.w3.org/1999/xlink` (such as `ns1:href` written by XML serializers) now resolve their targets in Rust and on the Mac, matching Chrome and the reference. Conversely, `xlink:href` bound to a different namespace URI no longer resolves a target in any port.
+
 ## 2026-12-25 — What is typed in Document Setup, Print and the toolbar's colour picker is kept (Mac)
 
 **Affects:** the Mac app with a drawing open: File > Document Setup, File > Print, and the colour picker that a double click on the toolbar's fill or stroke square opens.

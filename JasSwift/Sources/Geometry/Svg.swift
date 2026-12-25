@@ -951,7 +951,7 @@ let stdGradientInherited = [
 /// target ends the walk. Mirrors Rust's `resolve_std_gradient_hrefs`.
 func resolveStdGradientHrefs(_ found: inout [String: StdGradientDef]) {
     func hrefOf(_ d: StdGradientDef) -> String? {
-        (d.attrs["href"] ?? d.attrs["xlink:href"]).flatMap(linkFragmentId)
+        (d.attrs["href"] ?? d.attrs[svgXlinkHrefAttr]).flatMap(linkFragmentId)
     }
     var resolved: [String: StdGradientDef] = [:]
     for (id, own) in found {
@@ -4785,8 +4785,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
         // (F-svg-use: any <use> becomes a reference, incl. foreign).
         // The reference's own id/opacity/transform came from the
         // element above; href (minus the leading '#') is the target.
-        let href = elem.attribute(forName: "href")?.stringValue
-                ?? elem.attribute(forName: "xlink:href")?.stringValue ?? ""
+        let href = elem.svgHref() ?? ""
         let target = linkFragmentId(href) ?? ""
         // Symbols P4: the instance `transform` field rides
         // data-jas-instance-transform (same matrix format as the render CTM
@@ -4829,11 +4828,15 @@ private func svgRootElementWithMended(_ svg: String) -> (XMLElement, Set<[UInt8]
         return (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement()
     }
     let mendFirst = holdsARelativeDefaultNamespace(body)
-    if !mendFirst, let root = tree(body) { return (root, []) }
+    if !mendFirst, let root = tree(body) {
+        canonicalizeXlinkHref(root)
+        return (root, [])
+    }
     guard let mend = mendSvgNamespaces(body),
           mendFirst || !mend.added.isEmpty || mend.rewrote,
           let root = tree(mend.text) else { return nil }
     if mend.rewrote { restoreSaidNamespaces(root) }
+    canonicalizeXlinkHref(root)
     return (root, mend.added)
 }
 
@@ -4919,8 +4922,18 @@ private func isTier1ContainerAttrs(_ local: String, _ elem: XMLElement) -> Bool 
     case "a":
         return (elem.attributes ?? []).allSatisfy { attr in
             let n = attr.name ?? ""
-            return n == "transform" || n == "href" || n == "xlink:href" || n == "target"
-                || n == "xmlns" || n.hasPrefix("xmlns:")
+            if cssSame(n, "transform") || cssSame(n, "href") || cssSame(n, svgXlinkHrefAttr)
+                || cssSame(n, "target") || cssSame(n, "xmlns") || n.utf8.starts(with: "xmlns:".utf8)
+            {
+                return true
+            }
+            if let u = attr.uri, cssSame(u, svgXlinkNs),
+               let colon = n.utf8.firstIndex(of: 0x3A),
+               n.utf8[n.utf8.index(after: colon)...].elementsEqual("href".utf8)
+            {
+                return true
+            }
+            return false
         }
     default:
         return false
@@ -5237,7 +5250,7 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         )
 
         if local == "use" {
-            if let tid = linkFragmentId(elem.said("href") ?? elem.said("xlink:href") ?? "") {
+            if let tid = linkFragmentId(elem.svgHref() ?? "") {
                 useTargets.insert(tid)
             }
         }
@@ -6308,7 +6321,7 @@ private func buildCssDom(_ root: XMLElement) -> [CssNode] {
         var ownLang: String? = nil
         for attr in node.attributes ?? [] {
             guard let rawName = attr.name, let val = attr.stringValue else { continue }
-            if rawName == "xmlns" || rawName.hasPrefix("xmlns:") { continue }
+            if rawName == "xmlns" || rawName.hasPrefix("xmlns:") || cssSame(rawName, svgXlinkHrefAttr) { continue }
             let aNs: String
             let aLoc: String
             if let colon = rawName.firstIndex(of: ":") {
@@ -11413,7 +11426,7 @@ private func applyCssNode(
 }
 
 private func useNodeHrefId(_ node: XMLElement) -> String? {
-    guard let raw = node.said("href") ?? node.said("xlink:href") else { return nil }
+    guard let raw = node.svgHref() else { return nil }
     return linkFragmentId(raw)
 }
 
@@ -11940,7 +11953,7 @@ private func reapplyShadowRoot(
                     }
                     if isOpenedUse {
                         node.say(openedMark, "")
-                        for p in ["href", "xlink:href", "width", "height"] {
+                        for p in ["href", svgXlinkHrefAttr, "width", "height"] {
                             node.removeAttribute(forName: p)
                         }
                     }
@@ -12818,7 +12831,7 @@ private func unreadScanIterative(
             }
         }
         if tag == "use" {
-            if let tid = linkFragmentId(attr("href") ?? attr("xlink:href") ?? "") {
+            if let tid = linkFragmentId(node.svgHref() ?? "") {
                 if let target = byId[tid], visitedRefs.insert(tid).inserted {
                     worklist.append((target, true))
                 }

@@ -2694,6 +2694,84 @@ private func everyFieldTspan() -> Tspan {
     }
 }
 
+/// Rows 869 & 882 MED-3: XLink `href` is resolved by namespace URI, not literal prefix.
+@Test @MainActor func svgXlinkHrefResolvedByNamespaceUri() throws {
+    let svgNs1 = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:ns1="http://www.w3.org/1999/xlink" width="200" height="120"><defs><rect id="r" x="10" y="10" width="30" height="30" fill="#cc2222" stroke="none"/><linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><linearGradient id="g" ns1:href="#base" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse"/><path id="p" d="M10 90 L110 90"/></defs><use ns1:href="#r"/><rect x="10" y="50" width="80" height="20" fill="url(#g)"/><text font-size="14"><textPath ns1:href="#p">Hi</textPath></text></svg>"##
+    let doc = try #require(trySvgToDocument(svgNs1))
+    let kids = doc.layers[0].children
+    #expect(kids.count == 3)
+    if case .live(.reference(let ref)) = kids[0] {
+        #expect(ref.target.id == "r")
+    } else {
+        Issue.record("expected live ReferenceElem for ns1:href, got \(kids[0])")
+    }
+    if case .rect(let r) = kids[1] {
+        #expect((r.fillGradient?.stops.count ?? 0) >= 2)
+    } else {
+        Issue.record("expected Rect with gradient for ns1:href, got \(kids[1])")
+    }
+    if case .textPath(let tp) = kids[2] {
+        #expect(tp.d.count >= 2)
+    } else {
+        Issue.record("expected TextPath with path for ns1:href, got \(kids[2])")
+    }
+
+    for badUri in ["http://x", "http://www.w3.org/1999/xlink/", "https://www.w3.org/1999/xlink", "h tp://x"] {
+        let svgBad = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="## + badUri + ##"" width="200" height="120"><defs><rect id="r" x="10" y="10" width="30" height="30" fill="#cc2222" stroke="none"/><linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><linearGradient id="g" xlink:href="#base" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse"/><path id="p" d="M10 90 L110 90"/><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#r"/><rect x="10" y="50" width="80" height="20" fill="url(#g)"/><text font-size="14"><textPath xlink:href="#p">Hi</textPath></text><use xlink:href="#im"/></svg>"##
+        let badDoc = try #require(trySvgToDocument(svgBad))
+        let bkids = badDoc.layers[0].children
+        if case .live(.reference(let ref)) = bkids[0] {
+            #expect(ref.target.id.isEmpty, "badUri=\(badUri)")
+        } else {
+            Issue.record("\(badUri): expected empty ReferenceElem, got \(bkids[0])")
+        }
+        if case .rect(let r) = bkids[1] {
+            #expect(r.fillGradient == nil, "badUri=\(badUri)")
+        } else {
+            Issue.record("\(badUri): expected Rect without gradient, got \(bkids[1])")
+        }
+        if case .textPath(let tp) = bkids[2] {
+            #expect(tp.d.isEmpty, "badUri=\(badUri)")
+        } else {
+            Issue.record("\(badUri): expected empty TextPath, got \(bkids[2])")
+        }
+        #expect(svgUnreadParts(svgBad).isEmpty, "badUri=\(badUri)")
+    }
+
+    // Internal marker attribute in raw SVG cannot be spoofed.
+    let spoof = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10" fill="red" stroke="none"/></defs><use _jas_xlink_href="#r"/></svg>"##
+    let spoofDoc = try #require(trySvgToDocument(spoof))
+    if case .live(.reference(let ref)) = spoofDoc.layers[0].children[0] {
+        #expect(ref.target.id.isEmpty)
+    } else {
+        Issue.record("expected empty ReferenceElem for spoofed attr, got \(spoofDoc.layers[0].children[0])")
+    }
+
+    // Deep-group flattening preserves ns1:href target after outer <g>/<a> collapse.
+    let deep = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10" fill="red" stroke="none"/></defs><g xmlns:ns1="http://www.w3.org/1999/xlink">"##
+        + String(repeating: ##"<a ns1:href="https://example.com">"##, count: 66)
+        + ##"<use ns1:href="#r"/>"##
+        + String(repeating: "</a>", count: 66)
+        + "</g></svg>"
+    let deepDoc = try #require(trySvgToDocument(deep))
+    var stack: [Element] = deepDoc.layers.map { .layer($0) }
+    var foundTarget: String? = nil
+    while let el = stack.popLast() {
+        switch el {
+        case .live(.reference(let ref)):
+            foundTarget = ref.target.id
+            stack.removeAll()
+        case .layer(let l):
+            stack.append(contentsOf: l.children)
+        case .group(let g):
+            stack.append(contentsOf: g.children)
+        default:
+            break
+        }
+    }
+    #expect(foundTarget == "r")
+}
+
 /// Row 552 (#1411 review): a 20,000-use chain must not overflow the stack,
 /// and 2-node / self-use cycles must terminate with bounded visits.
 @Test func svgUnreadPartsDeepUseChainAndCycles() {

@@ -787,8 +787,7 @@ const STD_GRADIENT_INHERITED: &[&str] = &[
 /// stops paints nothing, as before.
 fn resolve_std_gradient_hrefs(found: &mut HashMap<String, StdGradientDef>) {
     let href_of = |d: &StdGradientDef| -> Option<String> {
-        d.attrs.get("href").or_else(|| d.attrs.get("xlink:href"))
-            .and_then(|h| link_fragment_id(h))
+        svg_href_in(&d.attrs).and_then(link_fragment_id)
     };
     let mut resolved: Vec<(String, StdGradientDef)> = Vec::new();
     for (id, own) in found.iter() {
@@ -2369,6 +2368,54 @@ const SODIPODI_LEGACY_NS: &str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0
 const JAS_NS: &str = "urn:jas:1";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
+pub(super) const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
+pub(super) const XLINK_HREF_ATTR: &str = "{http://www.w3.org/1999/xlink}href";
+
+/// Return `href` or canonical XLink `href` (namespace URI
+/// `http://www.w3.org/1999/xlink`), with unprefixed `href` taking precedence
+/// even when empty (SVG 2 / row 798 / rows 869, 882 MED-3).
+pub(super) fn svg_href_in(attrs: &HashMap<String, String>) -> Option<&str> {
+    attrs
+        .get("href")
+        .or_else(|| attrs.get(XLINK_HREF_ATTR))
+        .map(String::as_str)
+}
+
+/// Canonicalize XLink `href` attributes (`<p>:href` where `<p>` is bound to
+/// `http://www.w3.org/1999/xlink` in scope, or undeclared `xlink:href` for
+/// row 860 compatibility) to Clark-notation `XLINK_HREF_ATTR` so every reader
+/// asks by namespace URI rather than literal `"xlink:href"` and survives tree
+/// cloning/flattening (rows 869, 882 MED-3).
+fn resolve_xlink_hrefs(root: &mut XmlNode) {
+    let mut stack: Vec<(&mut XmlNode, XmlNsMap)> = vec![(root, XmlNsMap::default())];
+    while let Some((node, above)) = stack.pop() {
+        let ns_map = xml_ns_inside(node, &above);
+        let mut rename: Option<(String, String)> = None;
+        for (k, v) in &node.attrs {
+            if let Some((pfx, local)) = k.split_once(':')
+                && local == "href"
+                && pfx != "xml"
+                && pfx != "xmlns"
+            {
+                let is_xlink = match ns_map.get(pfx) {
+                    Some(uri) => uri == XLINK_NS,
+                    None => pfx == "xlink",
+                };
+                if is_xlink {
+                    rename = Some((k.clone(), v.clone()));
+                    break;
+                }
+            }
+        }
+        if let Some((old_key, val)) = rename {
+            node.attrs.remove(&old_key);
+            node.attrs.insert(XLINK_HREF_ATTR.to_string(), val);
+        }
+        for c in node.children.iter_mut().rev() {
+            stack.push((c, std::rc::Rc::clone(&ns_map)));
+        }
+    }
+}
 
 fn q_pt(v: f64) -> f64 {
     if !v.is_finite() {
@@ -2867,12 +2914,20 @@ fn parse_xml(input: &str) -> Option<XmlNode> {
     let mut entities: Vec<(String, String)> = Vec::new();
     let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
     if entities.is_empty() {
-        let (root, trailing) = parse_xml_node(rest, false)?;
-        return is_valid_epilog(trailing).then_some(root);
+        let (mut root, trailing) = parse_xml_node(rest, false)?;
+        if !is_valid_epilog(trailing) {
+            return None;
+        }
+        resolve_xlink_hrefs(&mut root);
+        return Some(root);
     }
     let body = expand_entities(rest, &entities)?;
-    let (root, trailing) = parse_xml_node(&body, false)?;
-    is_valid_epilog(trailing).then_some(root)
+    let (mut root, trailing) = parse_xml_node(&body, false)?;
+    if !is_valid_epilog(trailing) {
+        return None;
+    }
+    resolve_xlink_hrefs(&mut root);
+    Some(root)
 }
 
 /// What follows the comments, instructions and DOCTYPE before a root.
@@ -3220,7 +3275,7 @@ fn is_tier1_container_attrs(local: &str, attrs: &HashMap<String, String>) -> boo
         "a" => attrs.keys().all(|k| {
             k == "transform"
                 || k == "href"
-                || k == "xlink:href"
+                || k == XLINK_HREF_ATTR
                 || k == "target"
                 || k == "xmlns"
                 || k.starts_with("xmlns:")
@@ -3640,12 +3695,7 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 || svg_needs_use_font);
 
         if local == "use" {
-            if let Some(tid) = node
-                .attrs
-                .get("href")
-                .or_else(|| node.attrs.get("xlink:href"))
-                .and_then(|s| link_fragment_id(s))
-            {
+            if let Some(tid) = svg_href_in(&node.attrs).and_then(link_fragment_id) {
                 use_targets.insert(tid);
             }
         }
@@ -6964,9 +7014,8 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
             // Native SVG <use href="#id"> imports as a live reference
             // (F-svg-use: any <use> becomes a reference). The reference's own
             // id/opacity/transform came from `common`; href is the target.
-            let target = node.attrs.get("href")
-                .or_else(|| node.attrs.get("xlink:href"))
-                .and_then(|h| link_fragment_id(h))
+            let target = svg_href_in(&node.attrs)
+                .and_then(link_fragment_id)
                 .unwrap_or_default();
             let mut re = crate::geometry::live::ReferenceElem::new(
                 crate::geometry::live::ElementRef(target),
@@ -13079,7 +13128,7 @@ fn build_pre_rules<'a>(
 }
 
 fn use_node_href_id(node: &XmlNode) -> Option<String> {
-    let raw = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
+    let raw = svg_href_in(&node.attrs)?;
     link_fragment_id(raw)
 }
 
@@ -13593,7 +13642,7 @@ fn reapply_shadow_root(
                     }
                     if is_opened_use {
                         node.attrs.insert(foreign::OPENED.to_string(), String::new());
-                        for p in ["href", "xlink:href", "width", "height"] {
+                        for p in ["href", XLINK_HREF_ATTR, "width", "height"] {
                             node.attrs.remove(p);
                         }
                     }
@@ -14274,12 +14323,7 @@ fn unread_scan_iterative<'a>(
             worklist.push((child, false));
         }
         if tag == "use" {
-            if let Some(tid) = node
-                .attrs
-                .get("href")
-                .or_else(|| node.attrs.get("xlink:href"))
-                .and_then(|s| link_fragment_id(s))
-            {
+            if let Some(tid) = svg_href_in(&node.attrs).and_then(link_fragment_id) {
                 if let Some((&key, &target)) = by_id.get_key_value(tid.as_str()) {
                     if visited_refs.insert(key) {
                         worklist.push((target, true));
@@ -19142,6 +19186,55 @@ mod damaged_path_data_tests {
         } else {
             panic!("expected Path inside undeclared inkscape layer, got {:?}", layer_kids[0]);
         }
+    }
+
+    #[test]
+    fn svg_xlink_href_resolved_by_namespace_uri() {
+        use crate::geometry::live::LiveVariant;
+        // Rows 869 & 882 MED-3: XLink href is resolved by namespace URI, not literal prefix.
+        let svg_ns1 = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:ns1="http://www.w3.org/1999/xlink" width="200" height="120"><defs><rect id="r" x="10" y="10" width="30" height="30" fill="#cc2222" stroke="none"/><linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><linearGradient id="g" ns1:href="#base" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse"/><path id="p" d="M10 90 L110 90"/></defs><use ns1:href="#r"/><rect x="10" y="50" width="80" height="20" fill="url(#g)"/><text font-size="14"><textPath ns1:href="#p">Hi</textPath></text></svg>"##;
+        let doc = try_svg_to_document(svg_ns1).expect("ns1:href opens");
+        let kids = doc.layers[0].children().unwrap();
+        assert!(matches!(&*kids[0], Element::Live(LiveVariant::Reference(r)) if r.target.0 == "r"), "got {:?}", kids[0]);
+        assert!(matches!(&*kids[1], Element::Rect(r) if r.fill_gradient.as_ref().is_some_and(|g| g.stops.len() >= 2)), "got {:?}", kids[1]);
+        assert!(matches!(&*kids[2], Element::TextPath(tp) if tp.d.len() >= 2), "got {:?}", kids[2]);
+
+        for bad_uri in ["http://x", "http://www.w3.org/1999/xlink/", "https://www.w3.org/1999/xlink", "h tp://x"] {
+            let svg_bad = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="{bad_uri}" width="200" height="120"><defs><rect id="r" x="10" y="10" width="30" height="30" fill="#cc2222" stroke="none"/><linearGradient id="base"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><linearGradient id="g" xlink:href="#base" x1="0" y1="0" x2="100" y2="0" gradientUnits="userSpaceOnUse"/><path id="p" d="M10 90 L110 90"/><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#r"/><rect x="10" y="50" width="80" height="20" fill="url(#g)"/><text font-size="14"><textPath xlink:href="#p">Hi</textPath></text><use xlink:href="#im"/></svg>"##
+            );
+            let bad_doc = try_svg_to_document(&svg_bad).expect("bad_uri opens");
+            let bkids = bad_doc.layers[0].children().unwrap();
+            assert!(matches!(&*bkids[0], Element::Live(LiveVariant::Reference(r)) if r.target.0.is_empty()), "{bad_uri}: {:?}", bkids[0]);
+            assert!(matches!(&*bkids[1], Element::Rect(r) if r.fill_gradient.is_none()), "{bad_uri}: {:?}", bkids[1]);
+            assert!(matches!(&*bkids[2], Element::TextPath(tp) if tp.d.is_empty()), "{bad_uri}: {:?}", bkids[2]);
+            assert!(svg_unread_parts(&svg_bad).is_empty(), "{bad_uri}: unexpected unread");
+        }
+
+        // Spoofed internal attribute name cannot resolve a target.
+        let spoof = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10" fill="red" stroke="none"/></defs><use _jas_xlink_href="#r"/></svg>"##;
+        let spoof_doc = try_svg_to_document(spoof).expect("spoof opens");
+        let skids = spoof_doc.layers[0].children().unwrap();
+        assert!(matches!(&*skids[0], Element::Live(LiveVariant::Reference(r)) if r.target.0.is_empty()), "spoof: {:?}", skids[0]);
+
+        // Deep-group flattening preserves ns1:href target after outer <g>/<a> collapse.
+        let deep = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10" fill="red" stroke="none"/></defs><g xmlns:ns1="http://www.w3.org/1999/xlink">{}<use ns1:href="#r"/>{}</g></svg>"##,
+            r##"<a ns1:href="https://example.com">"##.repeat(66),
+            "</a>".repeat(66),
+        );
+        let deep_doc = try_svg_to_document(&deep).expect("deep opens");
+        let mut stack: Vec<&Element> = deep_doc.layers.iter().collect();
+        let mut found_target: Option<&str> = None;
+        while let Some(el) = stack.pop() {
+            match el {
+                Element::Live(LiveVariant::Reference(r)) => { found_target = Some(&r.target.0); break; }
+                Element::Layer(l) => stack.extend(l.children.iter().map(|c| c.as_ref())),
+                Element::Group(g) => stack.extend(g.children.iter().map(|c| c.as_ref())),
+                _ => {}
+            }
+        }
+        assert_eq!(found_target, Some("r"));
     }
 
     #[test]

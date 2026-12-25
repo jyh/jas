@@ -2586,7 +2586,7 @@ def _collect_std_gradients(
                     if k == f"{{{_XLINK_NS}}}href":
                         attrs["xlink:href"] = v
                     else:
-                        attrs[_strip_ns(k)] = v
+                        attrs[k] = v
                 out[gid] = {
                     "radial": tag == "radialGradient",
                     "user_space": attrs.get("gradientUnits") == "userSpaceOnUse",
