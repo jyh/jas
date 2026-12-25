@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Attributes with undeclared XML prefixes no longer match unprefixed CSS selectors (web/Windows)
+
+In Rust's SVG CSS matcher, attributes carrying an undeclared prefix (such as `x-bind:class` or `v-bind:id` left in drawings copied from web templates) now stay in a distinct synthetic namespace rather than collapsing into the null namespace. They no longer trigger `.class`, `#id`, or `[class=...]` rules or overwrite a real `class` or `id` attribute.
+
 ## 2026-12-25 — XLink `href` follows its XML namespace URI rather than a literal `xlink:` prefix
 
 SVG `<use>`, gradient, and `<textPath>` links declared under any prefix bound to `http://www.w3.org/1999/xlink` (such as `ns1:href` written by XML serializers) now resolve their targets in Rust and on the Mac, matching Chrome and the reference. Conversely, `xlink:href` bound to a different namespace URI no longer resolves a target in any port.
