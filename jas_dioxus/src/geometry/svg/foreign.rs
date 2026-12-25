@@ -1457,6 +1457,7 @@ fn open_uses(root: &mut XmlNode) {
         ls: LetterSpacing::Normal,
         in_clip: false,
         clip_rule_evenodd: false,
+        ab: None,
     };
     open_uses_in(root, &default_above);
 }
@@ -2347,6 +2348,8 @@ struct Above {
     in_clip: bool,
     /// Inherited CSS `clip-rule` (`true` for `evenodd`, `false` for `nonzero`).
     clip_rule_evenodd: bool,
+    /// Computed non-inherited `alignment-baseline` on this element (`None` for `auto`/`baseline`).
+    ab: Option<String>,
 }
 
 /// Settle a whole file, its style sheet already applied.
@@ -2381,6 +2384,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         ls: LetterSpacing::Normal,
         in_clip: false,
         clip_rule_evenodd: false,
+        ab: None,
     };
     open_uses_in(root, &root_above);
     if let Some(ctx) = use_css_ctx {
@@ -4308,6 +4312,20 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             None => { node.attrs.remove("baseline-shift"); }
         }
     }
+    match node.attrs.get("alignment-baseline") {
+        None => { here.ab = None; }
+        Some(raw_ab) => {
+            let ab_low = super::trim_svg_ws(raw_ab).to_ascii_lowercase();
+            if ab_low == "inherit" {
+                // Keep parent's computed alignment-baseline.
+            } else if matches!(ab_low.as_str(), "auto" | "baseline" | "initial" | "unset" | "revert") {
+                here.ab = None;
+            } else {
+                here.ab = super::normalize_css_presentation_value("alignment-baseline", raw_ab, false, false)
+                    .filter(|n| !matches!(n.as_str(), "auto" | "baseline"));
+            }
+        }
+    }
     for p in PAINT.iter().chain(FONT).copied().chain(["color"]) {
         let Some(v) = node.attrs.get(p).map(|v| super::trim_svg_ws(v)) else { continue };
         let low = v.to_ascii_lowercase();
@@ -4941,7 +4959,7 @@ struct Line {
 /// words are then taken as they are: the flat text of an old file does not say
 /// that its double spaces and its line ends are meant.
 fn is_ours(node: &XmlNode, here: &Above) -> bool {
-    if here.hidden || node.attrs.contains_key("visibility") {
+    if here.hidden || node.attrs.contains_key("visibility") || here.ab.is_some() || node.attrs.contains_key("alignment-baseline") {
         return false;
     }
     if !(FOUR.iter().all(|p| node.attrs.contains_key(*p))
@@ -4962,6 +4980,7 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
                 has_tp = true;
                 if c.attrs.contains_key("visibility")
                     || c.attrs.contains_key("dominant-baseline")
+                    || c.attrs.contains_key("alignment-baseline")
                     || c.attrs.contains_key("baseline-shift")
                     || c.attrs.contains_key("direction")
                     || c.attrs.contains_key("text-anchor")
@@ -4972,6 +4991,7 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
             }
             "tspan" | "a" => {
                 if c.attrs.contains_key("visibility")
+                    || c.attrs.contains_key("alignment-baseline")
                     || c.attrs.contains_key("direction")
                     || c.attrs.contains_key("text-anchor")
                 {
@@ -5133,7 +5153,7 @@ fn span_says(span: &XmlNode, link: bool, ours: bool) -> HashMap<String, String> 
         } else if link {
             (k == "xml:lang" && !takes(&low)).then(|| v.clone())
         } else {
-            (ours || !matches!(k.as_str(), "direction" | "text-anchor")).then(|| v.clone())
+            (ours || !matches!(k.as_str(), "direction" | "text-anchor" | "alignment-baseline")).then(|| v.clone())
         };
         if let Some(said) = said {
             says.insert(k.clone(), said);
@@ -5142,7 +5162,7 @@ fn span_says(span: &XmlNode, link: bool, ours: bool) -> HashMap<String, String> 
     says
 }
 
-fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_b: Option<&str>) -> f64 {
+fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_b: Option<&str>) -> (f64, f64) {
     tp.attrs.remove(TEXTPATH_EXTRA_OFFSET_ATTR);
     let tp_prev_font = here.font;
     let tp_own_ls = tp.attrs.get("letter-spacing").is_some_and(|v| !takes(v));
@@ -5162,14 +5182,16 @@ fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_
     }
     settle_start_offset(tp, here);
     if ours {
-        return 0.0;
+        return (0.0, 0.0);
     }
+    tp.attrs.remove("alignment-baseline");
     // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
     let dom_b = dom_b.as_deref().filter(|b| *b != "auto").or(text_dom_b);
-    let dom_b_up = dom_b.map_or(0.0, |b| -below_baseline(b) * here.font);
+    let tp_dom_dy = dom_b.map_or(0.0, |b| below_baseline(b) * here.font);
+    let dom_b_up = -tp_dom_dy;
     let tp_bs_raw = tp.attrs.remove("baseline-shift");
     let tp_bs_px = settle_bs_px(tp_bs_raw.as_deref(), here);
-    dom_b_up + tp_bs_px
+    (dom_b_up + tp_bs_px, tp_dom_dy)
 }
 
 fn apply_textpath_baseline_shift(text_node: &mut XmlNode, tp_shift_up: f64, tp_here: &Above) {
@@ -5357,6 +5379,9 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     let ours = is_ours(node, &here)
         && !lines::has_places(node)
         && (!has_tp || text_is_single_plain_textpath(node));
+    if !ours {
+        node.attrs.remove("alignment-baseline");
+    }
     here.keep_spaces |= ours || placed;
     let mut start = Place::default();
     let mut dom_dy = 0.0;
@@ -5383,9 +5408,9 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     let orig_start_dy = start.dy;
     if has_tp && ours {
         let i = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath").unwrap();
-        apply_textpath_here(&mut node.children[i], &mut here, true, None);
+        let _ = apply_textpath_here(&mut node.children[i], &mut here, true, None);
         let mut runs = Vec::new();
-        gather(&mut node.children[i], None, &here, true, &mut start, &mut runs, false);
+        gather(&mut node.children[i], None, &here, true, &mut start, &mut runs, false, 0.0);
         fold_spaces(&mut runs, placed);
         runs.retain(|r| !(r.bare && r.text.is_empty()));
         return write_text(node, Some(i), &here, runs, true, false);
@@ -5427,10 +5452,18 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         if letters {
                             seen_letters = true;
                         }
+                        let mut run_attrs = top.outer.clone().unwrap_or_default();
+                        let mut run_bare = top.outer.is_none() || text.is_empty();
+                        if !text.is_empty() && let Some(ref ab) = top.here.ab {
+                            let ab_up = dom_dy - below_baseline(ab) * top.here.font;
+                            if add_run_baseline_shift(&mut run_attrs, ab_up) {
+                                run_bare = false;
+                            }
+                        }
                         cur_runs.push(Run {
-                            attrs: top.outer.clone().unwrap_or_default(),
+                            attrs: run_attrs,
                             named: top.here.named.clone(),
-                            bare: top.outer.is_none() || text.is_empty(),
+                            bare: run_bare,
                             text,
                             keep_spaces: top.here.keep_spaces,
                             at: if letters { std::mem::take(&mut nxt) } else { Place::default() },
@@ -5443,14 +5476,14 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             segments.push(TextSeg::Text(std::mem::take(&mut cur_runs)));
                         }
                         let mut tp_here = top.here.clone();
-                        let tp_shift_up = apply_textpath_here(&mut child, &mut tp_here, false, text_dom_b.as_deref());
+                        let (tp_shift_up, tp_dom_dy) = apply_textpath_here(&mut child, &mut tp_here, false, text_dom_b.as_deref());
                         let mut tp_runs = Vec::new();
                         let (tp_x, mut tp_place) = if seen_letters {
                             (None, Place::default())
                         } else {
                             (raw_start_x, Place { x: None, y: None, dx: raw_start_dx, dy: raw_start_dy })
                         };
-                        gather_with_font(&mut child, None, &tp_here, tp_here.font, false, &mut tp_place, &mut tp_runs, true, last_run(&segments));
+                        gather_with_font(&mut child, None, &tp_here, tp_here.font, false, &mut tp_place, &mut tp_runs, true, last_run(&segments), tp_dom_dy);
                         // A last blank with an `x` of its own begins a new place: it is
                         // no part of the line on the path, which would move by it.
                         while tp_runs.len() > 1
@@ -5505,7 +5538,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                                 children: vec![child],
                                 text: String::new(),
                             };
-                            gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false, last_run(&segments));
+                            gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false, last_run(&segments), dom_dy);
                             if !seen_letters && cur_runs[prev_len..].iter().any(&run_has_letters) {
                                 seen_letters = true;
                             }
@@ -5519,7 +5552,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             children: vec![child],
                             text: String::new(),
                         };
-                        gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false, last_run(&segments));
+                        gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false, last_run(&segments), dom_dy);
                         if !seen_letters && cur_runs[prev_len..].iter().any(&run_has_letters) {
                             seen_letters = true;
                         }
@@ -5706,7 +5739,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             return;
         }
     } else {
-        gather(node, None, &here, ours, &mut start, &mut runs, false);
+        gather(node, None, &here, ours, &mut start, &mut runs, false, dom_dy);
         fold_spaces(&mut runs, placed);
         runs.retain(|r| !(r.bare && r.text.is_empty()));
         if ours {
@@ -5852,10 +5885,29 @@ fn below_baseline(name: &str) -> f64 {
         "central" => 0.35,
         "mathematical" => 0.5,
         "hanging" => 0.75,
-        "text-before-edge" | "text-top" => 0.9,
-        "text-after-edge" | "text-bottom" | "ideographic" => -0.2,
+        "before-edge" | "text-before-edge" | "text-top" => 0.9,
+        "after-edge" | "text-after-edge" | "text-bottom" | "ideographic" => -0.2,
         _ => 0.0,
     }
+}
+
+fn add_run_baseline_shift(attrs: &mut HashMap<String, String>, up: f64) -> bool {
+    if up.abs() <= 1e-6 {
+        return false;
+    }
+    if let Some(existing) = attrs.get("baseline-shift").cloned()
+        && let Some(cur) = super::parse_svg_number_strict(&existing)
+    {
+        let comb = cur + up;
+        if comb.abs() > 1e-6 {
+            attrs.insert("baseline-shift".into(), comb.to_string());
+            return true;
+        }
+        attrs.remove("baseline-shift");
+        return false;
+    }
+    attrs.insert("baseline-shift".into(), up.to_string());
+    true
 }
 
 /// Take the place a text or a tspan names off it, over the one `before` it.
@@ -5901,8 +5953,7 @@ fn lines_of_with_tail(
         match lines.last_mut() {
             Some(line) if r.at.x.is_none() => {
                 let up = line.y - now;
-                if up.abs() > 1e-6 && !r.text.is_empty() {
-                    r.attrs.entry("baseline-shift".into()).or_insert_with(|| up.to_string());
+                if up.abs() > 1e-6 && !r.text.is_empty() && add_run_baseline_shift(&mut r.attrs, up) {
                     r.bare = false;
                 }
                 line.runs.push(r);
@@ -6287,11 +6338,11 @@ fn last_run(segments: &[TextSeg]) -> Option<&Run> {
 /// Every run of letters under `node`, in order. `outer` is what the tspan they
 /// are in says; `None` for the text itself. `next` is the place waiting for the
 /// next letters.
-fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool) {
-    gather_with_font(node, outer, here, here.font, ours, next, out, replace_deltas, None);
+fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool, base_dom_dy: f64) {
+    gather_with_font(node, outer, here, here.font, ours, next, out, replace_deltas, None, base_dom_dy);
 }
 
-fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, text_font: f64, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool, before_out: Option<&Run>) {
+fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, text_font: f64, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool, before_out: Option<&Run>, base_dom_dy: f64) {
     struct GFrame {
         outer: Option<HashMap<String, String>>,
         here: Above,
@@ -6354,10 +6405,18 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                         after_space = ends_in_space(&text, top.here.keep_spaces);
                         std::mem::take(next)
                     };
+                    let mut run_attrs = top.outer.clone().unwrap_or_default();
+                    let mut run_bare = top.outer.is_none() || text.is_empty();
+                    if !ours && !text.is_empty() && let Some(ref ab) = top.here.ab {
+                        let ab_up = base_dom_dy - below_baseline(ab) * top.here.font;
+                        if add_run_baseline_shift(&mut run_attrs, ab_up) {
+                            run_bare = false;
+                        }
+                    }
                     out.push(Run {
-                        attrs: top.outer.clone().unwrap_or_default(),
+                        attrs: run_attrs,
                         named: top.here.named.clone(),
-                        bare: top.outer.is_none() || text.is_empty(),
+                        bare: run_bare,
                         text,
                         keep_spaces: top.here.keep_spaces,
                         at,

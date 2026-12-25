@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `alignment-baseline` on text spans shifts each span to its chosen baseline (every app)
+
+**Affects:** an opened or pasted SVG whose `<text>`, `<tspan>`, `<textPath>`, or inline `<a>` sets `alignment-baseline` (as an attribute or in CSS), including beside `dominant-baseline`, `baseline-shift`, or `dy`.
+
+**Before:** `alignment-baseline` was silently dropped on import, leaving shifted spans on the parent's baseline instead of the requested one.
+
+**Now:** `alignment-baseline` is settled to the matching per-span vertical baseline shift (non-inherited unless `inherit` is specified, and overriding `dominant-baseline` when an explicit baseline keyword is given), matching Chrome.
+
+**Not changed:** text without `alignment-baseline` opens and saves identically.
+
+**Pinned by** `alignment_baseline_tspan_keywords`, `alignment_baseline_non_inherited_and_explicit_inherit`, `alignment_baseline_with_dominant_baseline_and_baseline_shift`, `alignment_baseline_css_and_invalid_fallback`, and `alignment_baseline_textpath_and_inner_tspan` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.

@@ -4496,3 +4496,26 @@ private func visName(_ v: Visibility) -> String {
     #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
     #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
 }
+
+@Test func alignmentBaselineSettlesToTspanBaselineShift() throws {
+    let svg = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">
+      <text x="20" y="90" font-family="Helvetica" font-size="40">A<tspan alignment-baseline="middle">B<tspan>C</tspan><tspan alignment-baseline="inherit">D</tspan></tspan></text>
+      <text x="20" y="90" font-family="Helvetica" font-size="40" dominant-baseline="middle">E<tspan alignment-baseline="alphabetic">F</tspan></text>
+    </svg>
+    """
+    let doc = try svgToDocument(svg)
+    guard case .text(let t1) = doc.layers[0].children[0],
+          case .text(let t2) = doc.layers[0].children[1] else {
+        Issue.record("expected two Text elements")
+        return
+    }
+    #expect(t1.tspans.map(\.content) == ["A", "B", "C", "D"])
+    #expect(t1.tspans[0].baselineShift == nil)
+    #expect(abs((t1.tspans[1].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(t1.tspans[2].baselineShift == nil)
+    #expect(abs((t1.tspans[3].baselineShift ?? 0) - (-8.1)) < 1e-6)
+    #expect(t2.tspans.map(\.content) == ["E", "F"])
+    #expect(t2.tspans[0].baselineShift == nil)
+    #expect(abs((t2.tspans[1].baselineShift ?? 0) - 8.1) < 1e-6)
+}

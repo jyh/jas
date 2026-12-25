@@ -11909,6 +11909,10 @@ _CSS_DOMINANT_BASELINE_WORDS: frozenset[str] = frozenset({
     "hanging", "use-script", "no-change", "reset-size",
     "text-before-edge", "text-after-edge",
 })
+_CSS_ALIGNMENT_BASELINE_WORDS: frozenset[str] = frozenset({
+    "auto", "baseline", "before-edge", "text-before-edge", "middle", "central",
+    "after-edge", "text-after-edge", "ideographic", "alphabetic", "hanging", "mathematical",
+})
 _CSS_DISPLAY_WORDS: frozenset[str] = frozenset({
     "inline", "block", "list-item", "inline-block", "table", "inline-table",
     "table-row-group", "table-header-group", "table-footer-group", "table-row",
@@ -12536,6 +12540,8 @@ def _normalize_css_presentation_value(
         return s if _is_valid_css_geometry_length(s, False) else None
     if prop == "dominant-baseline":
         return low if low in _CSS_DOMINANT_BASELINE_WORDS else None
+    if prop == "alignment-baseline":
+        return low if low in _CSS_ALIGNMENT_BASELINE_WORDS else None
     if prop == "font-family":
         if not is_css:
             return s
@@ -14966,9 +14972,14 @@ def _text_has_places(node: ET.Element) -> bool:
     return False
 
 
-def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidden: bool = False) -> bool:
+def _settle_text_is_ours(
+    node: ET.Element,
+    here_named: dict[str, str],
+    here_hidden: bool = False,
+    here_ab: str | None = None,
+) -> bool:
     """Mirror Rust `foreign::is_ours`: our own saved `<text>` keeps spaces."""
-    if here_hidden or "visibility" in node.attrib:
+    if here_hidden or "visibility" in node.attrib or here_ab is not None or "alignment-baseline" in node.attrib:
         return False
     if not all(p in node.attrib for p in _SETTLE_FOUR):
         return False
@@ -14991,6 +15002,7 @@ def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidd
             if (
                 "visibility" in c.attrib
                 or "dominant-baseline" in c.attrib
+                or "alignment-baseline" in c.attrib
                 or "baseline-shift" in c.attrib
                 or "direction" in c.attrib
                 or "text-anchor" in c.attrib
@@ -14998,7 +15010,12 @@ def _settle_text_is_ours(node: ET.Element, here_named: dict[str, str], here_hidd
                 return False
             stack.extend(c)
         elif ctag in ("tspan", "a"):
-            if "visibility" in c.attrib or "direction" in c.attrib or "text-anchor" in c.attrib:
+            if (
+                "visibility" in c.attrib
+                or "alignment-baseline" in c.attrib
+                or "direction" in c.attrib
+                or "text-anchor" in c.attrib
+            ):
                 return False
             stack.extend(c)
     if has_tp and ("x" in node.attrib or "y" in node.attrib):
@@ -15039,7 +15056,7 @@ def _ls_to_em(ls: tuple[str, float] | None, font: float) -> str:
 
 
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls", "in_clip", "clip_rule_evenodd")
+    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls", "in_clip", "clip_rule_evenodd", "ab")
 
     def __init__(
         self,
@@ -15057,6 +15074,7 @@ class _SettleAbove:
         ls: tuple[str, float] | None = None,
         in_clip: bool = False,
         clip_rule_evenodd: bool = False,
+        ab: str | None = None,
     ) -> None:
         self.named = named
         self.wide = wide
@@ -15072,12 +15090,13 @@ class _SettleAbove:
         self.ls = ls
         self.in_clip = in_clip
         self.clip_rule_evenodd = clip_rule_evenodd
+        self.ab = ab
 
     def clone(self) -> "_SettleAbove":
         return _SettleAbove(
             dict(self.named), self.wide, self.tall, self.font,
             self.keep_spaces, self.hidden, self.unit, self.root_font, self.parent_tf,
-            self.root_vw, self.root_vh, self.ls, self.in_clip, self.clip_rule_evenodd,
+            self.root_vw, self.root_vh, self.ls, self.in_clip, self.clip_rule_evenodd, self.ab,
         )
 
 
@@ -15277,6 +15296,18 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
             node.attrib.pop("baseline-shift", None)
         else:
             node.attrib["baseline-shift"] = norm_bs
+    raw_ab = node.attrib.get("alignment-baseline")
+    if raw_ab is None:
+        here.ab = None
+    else:
+        ab_low = _ascii_lower(_trim_svg_ws(raw_ab))
+        if ab_low == "inherit":
+            pass
+        elif ab_low in ("auto", "baseline", "initial", "unset", "revert"):
+            here.ab = None
+        else:
+            norm_ab = _normalize_css_presentation_value("alignment-baseline", raw_ab, allow_css_wide=False, is_css=False)
+            here.ab = None if norm_ab in (None, "auto", "baseline") else norm_ab
     for p in (*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, "color"):
         raw = node.attrib.get(p)
         if raw is None:
@@ -15328,12 +15359,31 @@ def _settle_below_baseline(name: str) -> float:
         "central": 0.35,
         "mathematical": 0.5,
         "hanging": 0.75,
+        "before-edge": 0.9,
         "text-before-edge": 0.9,
         "text-top": 0.9,
+        "after-edge": -0.2,
         "text-after-edge": -0.2,
         "text-bottom": -0.2,
         "ideographic": -0.2,
     }.get(name, 0.0)
+
+
+def _add_run_baseline_shift(attrs: dict[str, str], up: float) -> bool:
+    """Add upward px `up` to `attrs['baseline-shift']`, removing it when the sum cancels to ~0."""
+    if abs(up) <= 1e-6:
+        return False
+    if "baseline-shift" in attrs:
+        cur = _parse_svg_number_strict(attrs["baseline-shift"])
+        if cur is not None:
+            comb = cur + up
+            if abs(comb) > 1e-6:
+                attrs["baseline-shift"] = repr(comb)
+                return True
+            attrs.pop("baseline-shift", None)
+            return False
+    attrs["baseline-shift"] = repr(up)
+    return True
 
 
 def _settle_take_place(
@@ -15439,6 +15489,7 @@ def _settle_gather_runs(
     initial_outer: dict[str, str] | None = None,
     text_font_override: float | None = None,
     before_out: "_SettleRun | None" = None,
+    base_dom_dy: float = 0.0,
 ) -> None:
     """Iterative mirror of Rust `foreign::gather` (zero Python recursion)."""
     def _stream(el: ET.Element) -> list[tuple[str, object]]:
@@ -15479,11 +15530,17 @@ def _settle_gather_runs(
                 nxt.dx = 0.0
                 nxt.dy = 0.0
                 outer = top[0]
+                run_attrs = dict(outer) if outer is not None else {}
+                run_bare = (outer is None or text == "")
+                if not ours and text != "" and top_here.ab is not None:
+                    ab_up = base_dom_dy - _settle_below_baseline(top_here.ab) * top_here.font
+                    if _add_run_baseline_shift(run_attrs, ab_up):
+                        run_bare = False
                 out.append(_SettleRun(
-                    attrs=dict(outer) if outer is not None else {},
+                    attrs=run_attrs,
                     named=dict(top_here.named),
                     text=text,
-                    bare=(outer is None or text == ""),
+                    bare=run_bare,
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,
@@ -15612,8 +15669,8 @@ def _settle_lines_of(
             line = lines[-1]
             up = line.y - now
             if abs(up) > 1e-6 and r.text != "":
-                r.attrs.setdefault("baseline-shift", repr(up))
-                r.bare = False
+                if _add_run_baseline_shift(r.attrs, up):
+                    r.bare = False
             line.runs.append(r)
         else:
             lx = (r.at.x if r.at.x is not None else x) + r.at.dx
@@ -15946,7 +16003,7 @@ def _settle_span_says(span: ET.Element, link: bool, ours: bool) -> dict[str, str
         elif link:
             if k in ("xml:lang", "{http://www.w3.org/XML/1998/namespace}lang") and low not in _SETTLE_TAKES:
                 says[k] = v
-        elif ours or k not in ("direction", "text-anchor"):
+        elif ours or k not in ("direction", "text-anchor", "alignment-baseline"):
             says[k] = v
     return says
 
@@ -16006,7 +16063,7 @@ def _settle_apply_textpath_here(
     here: _SettleAbove,
     ours: bool,
     text_dom_b: str | None,
-) -> float:
+) -> tuple[float, float]:
     text_path.attrib.pop(_TEXTPATH_EXTRA_OFFSET_ATTR, None)
     tp_prev_font = here.font
     tp_own_ls_raw = text_path.attrib.get("letter-spacing")
@@ -16023,14 +16080,16 @@ def _settle_apply_textpath_here(
         here.named["line-height"] = _settle_points(lh_px, here) if lh_px is not None else ""
     _settle_start_offset(text_path, here)
     if ours:
-        return 0.0
+        return (0.0, 0.0)
+    text_path.attrib.pop("alignment-baseline", None)
     # `auto` is the outer `<text>`'s baseline, whatever a link between them says.
     if dom_b is None or dom_b == "auto":
         dom_b = text_dom_b
-    dom_b_up = (-_settle_below_baseline(dom_b) * here.font) if dom_b is not None else 0.0
+    tp_dom_dy = (_settle_below_baseline(dom_b) * here.font) if dom_b is not None else 0.0
+    dom_b_up = -tp_dom_dy
     tp_bs_raw = text_path.attrib.pop("baseline-shift", None)
     tp_bs_px = _settle_bs_px(tp_bs_raw, here)
-    return dom_b_up + tp_bs_px
+    return (dom_b_up + tp_bs_px, tp_dom_dy)
 
 
 def _apply_textpath_baseline_shift(text_node: ET.Element, tp_shift_up: float, tp_here: _SettleAbove) -> None:
@@ -16136,11 +16195,13 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     links_with_tp = _textpath_links_set(node)
     has_tp = id(node) in links_with_tp
     ours = (
-        _settle_text_is_ours(node, here.named, here.hidden)
+        _settle_text_is_ours(node, here.named, here.hidden, here.ab)
         and not _text_has_places(node)
         and (not has_tp or _text_is_single_plain_textpath(node))
     )
     node.attrib.pop(_FOREIGN_TEXT_STYLE_ATTR, None)
+    if not ours:
+        node.attrib.pop("alignment-baseline", None)
     here.keep_spaces = here.keep_spaces or ours or placed
     start = _SettlePlace()
     dom_dy = 0.0
@@ -16226,11 +16287,17 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                 else:
                     at = _SettlePlace()
                 outer = top[0]
+                run_attrs = dict(outer) if outer is not None else {}
+                run_bare = outer is None
+                if txt != "" and top_here.ab is not None:
+                    ab_up = dom_dy - _settle_below_baseline(top_here.ab) * top_here.font
+                    if _add_run_baseline_shift(run_attrs, ab_up):
+                        run_bare = False
                 cur_runs.append(_SettleRun(
-                    attrs=dict(outer) if outer is not None else {},
+                    attrs=run_attrs,
                     named=dict(top_here.named),
                     text=txt,
-                    bare=outer is None,
+                    bare=run_bare,
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,
@@ -16246,7 +16313,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         segments.append(["text", cur_runs])
                         cur_runs = []
                     tp_here = top[1].clone()
-                    tp_shift_up = _settle_apply_textpath_here(child, tp_here, False, text_dom_b)
+                    tp_shift_up, tp_dom_dy = _settle_apply_textpath_here(child, tp_here, False, text_dom_b)
                     tp_runs: list[_SettleRun] = []
                     tp_kept: list[ET.Element] = []
                     if seen_letters:
@@ -16257,7 +16324,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         tp_place = _SettlePlace(None, None, raw_start_dx, raw_start_dy)
                     _settle_gather_runs(
                         child, tp_here, False, tp_place, tp_runs, tp_kept,
-                        replace_deltas=True, before_out=_last_run(),
+                        replace_deltas=True, before_out=_last_run(), base_dom_dy=tp_dom_dy,
                     )
                     # A last blank with an `x` of its own begins a new place: it is
                     # no part of the line on the path, which would move by it.
@@ -16294,7 +16361,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     _settle_gather_runs(
                         tmp, top[1], False, nxt, cur_runs, [],
                         initial_outer=top[0], text_font_override=text_font,
-                        before_out=_last_run(),
+                        before_out=_last_run(), base_dom_dy=dom_dy,
                     )
                     if not seen_letters and any(_run_has_letters(r) for r in cur_runs[prev_len:]):
                         seen_letters = True
@@ -16437,7 +16504,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     else:
         runs = []
         kept_non_text = []
-        _settle_gather_runs(node, here, ours, start, runs, kept_non_text)
+        _settle_gather_runs(node, here, ours, start, runs, kept_non_text, base_dom_dy=dom_dy)
         _settle_fold_spaces(runs, placed)
         runs = [r for r in runs if not (r.bare and r.text == "")]
         if ours:

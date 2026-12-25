@@ -12088,6 +12088,12 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
                 | "hanging" | "use-script" | "no-change" | "reset-size"
                 | "text-before-edge" | "text-after-edge"
         ).then_some(low),
+        "alignment-baseline" => matches!(
+            low.as_str(),
+            "auto" | "baseline" | "before-edge" | "text-before-edge" | "middle" | "central"
+                | "after-edge" | "text-after-edge" | "ideographic" | "alphabetic"
+                | "hanging" | "mathematical"
+        ).then_some(low),
         "font-family" => {
             if !is_css { Some(s.to_string()) }
             else { is_valid_css_font_family(s).then(|| s.to_string()) }
@@ -21319,5 +21325,31 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(sp_init.font_weight.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
+    }
+
+    #[test]
+    fn alignment_baseline_settles_to_tspan_baseline_shift() {
+        let svg = concat!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">"#,
+            r#"<text x="20" y="90" font-family="Helvetica" font-size="40">"#,
+            r#"A<tspan alignment-baseline="middle">B<tspan>C</tspan>"#,
+            r#"<tspan alignment-baseline="inherit">D</tspan></tspan></text>"#,
+            r#"<text x="20" y="90" font-family="Helvetica" font-size="40" dominant-baseline="middle">"#,
+            r#"E<tspan alignment-baseline="alphabetic">F</tspan></text>"#,
+            r#"</svg>"#,
+        );
+        let doc = svg_to_document(svg);
+        let Element::Text(t1) = doc.layers[0].children().unwrap()[0].as_ref() else { panic!("expected Text 1") };
+        let Element::Text(t2) = doc.layers[0].children().unwrap()[1].as_ref() else { panic!("expected Text 2") };
+        let contents1: Vec<&str> = t1.tspans.iter().map(|sp| sp.content.as_str()).collect();
+        assert_eq!(contents1, vec!["A", "B", "C", "D"]);
+        assert!(t1.tspans[0].baseline_shift.is_none());
+        assert!((t1.tspans[1].baseline_shift.unwrap() - (-8.1)).abs() < 1e-6);
+        assert!(t1.tspans[2].baseline_shift.is_none());
+        assert!((t1.tspans[3].baseline_shift.unwrap() - (-8.1)).abs() < 1e-6);
+        let contents2: Vec<&str> = t2.tspans.iter().map(|sp| sp.content.as_str()).collect();
+        assert_eq!(contents2, vec!["E", "F"]);
+        assert!(t2.tspans[0].baseline_shift.is_none());
+        assert!((t2.tspans[1].baseline_shift.unwrap() - 8.1).abs() < 1e-6);
     }
 }

@@ -2825,6 +2825,8 @@ private struct Above {
     var inClip = false
     /// Inherited CSS `clip-rule` (`true` for `evenodd`, `false` for `nonzero`).
     var clipRuleEvenOdd = false
+    /// Computed non-inherited `alignment-baseline` on this element (`nil` for `auto`/`baseline`).
+    var ab: String? = nil
 
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
@@ -4578,6 +4580,22 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     if let rawBs = node.said("baseline-shift") {
         node.say("baseline-shift", normalizeCssPresentationValue("baseline-shift", rawBs, allowCssWide: false, isCss: false))
     }
+    if let rawAb = node.said("alignment-baseline") {
+        let abLow = cssAsciiLower(trimSvgWs(rawAb))
+        if cssSame(abLow, "inherit") {
+            // Keep parent's computed alignment-baseline.
+        } else if cssSame(abLow, "auto") || cssSame(abLow, "baseline")
+            || cssSame(abLow, "initial") || cssSame(abLow, "unset") || cssSame(abLow, "revert") {
+            here.ab = nil
+        } else if let normAb = normalizeCssPresentationValue("alignment-baseline", rawAb, allowCssWide: false, isCss: false),
+                  !cssSame(normAb, "auto") && !cssSame(normAb, "baseline") {
+            here.ab = normAb
+        } else {
+            here.ab = nil
+        }
+    } else {
+        here.ab = nil
+    }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimSvgWs) else { continue }
         let low = cssAsciiLower(v)
@@ -5148,7 +5166,7 @@ private struct PlacedRuns {
 /// are then taken as they are: the flat text of an old file does not say that
 /// its double spaces and its line ends are meant.
 private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
-    if here.hidden || node.said("visibility") != nil { return false }
+    if here.hidden || node.said("visibility") != nil || here.ab != nil || node.said("alignment-baseline") != nil { return false }
     guard paintAndFont.allSatisfy({ node.said($0) != nil }),
           paintsAsWeDo(node),
           node.said("class") == nil,
@@ -5164,6 +5182,7 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
             hasTp = true
             if c.said("visibility") != nil
                 || c.said("dominant-baseline") != nil
+                || c.said("alignment-baseline") != nil
                 || c.said("baseline-shift") != nil
                 || c.said("direction") != nil
                 || c.said("text-anchor") != nil {
@@ -5172,6 +5191,7 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
             stack.append(contentsOf: elements(c))
         } else if t.utf8.elementsEqual("tspan".utf8) || t.utf8.elementsEqual("a".utf8) {
             if c.said("visibility") != nil
+                || c.said("alignment-baseline") != nil
                 || c.said("direction") != nil
                 || c.said("text-anchor") != nil { return false }
             stack.append(contentsOf: elements(c))
@@ -5344,14 +5364,14 @@ private func spanSays(_ span: XMLElement, link: Bool, ours: Bool) -> [String: St
             }
         } else if link {
             if cssSame(k, "xml:lang"), !takes(low) { says[k] = v }
-        } else if ours || !(cssSame(k, "direction") || cssSame(k, "text-anchor")) {
+        } else if ours || !(cssSame(k, "direction") || cssSame(k, "text-anchor") || cssSame(k, "alignment-baseline")) {
             says[k] = v
         }
     }
     return says
 }
 
-private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool, _ textDomB: String?) -> Double {
+private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: Bool, _ textDomB: String?) -> (Double, Double) {
     path.say(textPathExtraOffsetAttr, nil)
     let tpPrevFont = here.font
     let tpOwnLs = path.said("letter-spacing").map { !takes($0) } ?? false
@@ -5366,14 +5386,16 @@ private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: 
         here.named["line-height"] = px.map { points($0, here) } ?? ""
     }
     settleStartOffset(path, here)
-    if ours { return 0.0 }
+    if ours { return (0.0, 0.0) }
+    path.say("alignment-baseline", nil)
     // `auto` is the outer `<text>`'s baseline, whatever a link between them says.
     let domB = named.flatMap { $0.utf8.elementsEqual("auto".utf8) ? nil : $0 } ?? textDomB
-    let domBUp = domB.map { -belowBaseline($0) * here.font } ?? 0.0
+    let tpDomDy = domB.map { belowBaseline($0) * here.font } ?? 0.0
+    let domBUp = -tpDomDy
     let tpBsRaw = path.said("baseline-shift")
     path.say("baseline-shift", nil)
     let tpBsPx = settleBsPx(tpBsRaw, here)
-    return domBUp + tpBsPx
+    return (domBUp + tpBsPx, tpDomDy)
 }
 
 private func applyTextPathBaselineShift(_ textNode: XMLElement, _ tpShiftUp: Double, _ tpHere: Above) {
@@ -5507,6 +5529,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let ours = isOurs(node, here)
         && !hasPlaces(node)
         && (!hasTp || textIsSinglePlainTextPath(node))
+    if !ours { node.say("alignment-baseline", nil) }
     here.keepSpaces = here.keepSpaces || ours || placed
     var start = Place()
     var domDy = 0.0
@@ -5536,7 +5559,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         let path = elements(node).first { isSvgTag($0.tag, "textPath") }!
         _ = applyTextPathHere(path, &here, true, nil)
         var runs: [Run] = []
-        gather(path, nil, here, true, &start, &runs, replaceDeltas: false)
+        gather(path, nil, here, true, &start, &runs, replaceDeltas: false, baseDomDy: 0.0)
         foldSpaces(&runs, placed)
         runs.removeAll { $0.bare && $0.text.isEmpty }
         writeText(node, path, here, runs, true)
@@ -5603,8 +5626,14 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 if text.isEmpty { continue }
                 let letters = !trimmed(text).isEmpty || (topHere.keepSpaces && !text.contains("\n"))
                 if letters { seenLetters = true }
+                var runAttrs = outer ?? [:]
+                var runBare = outer == nil || text.isEmpty
+                if !text.isEmpty, let ab = topHere.ab {
+                    let abUp = domDy - belowBaseline(ab) * topHere.font
+                    if addRunBaselineShift(&runAttrs, abUp) { runBare = false }
+                }
                 curRuns.append(Run(
-                    attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil || text.isEmpty,
+                    attrs: runAttrs, named: topHere.named, text: text, bare: runBare,
                     keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
                     hidden: topHere.hidden
                 ))
@@ -5618,11 +5647,11 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         curRuns = []
                     }
                     var tpHere = topHere
-                    let tpShiftUp = applyTextPathHere(e, &tpHere, false, textDomB)
+                    let (tpShiftUp, tpDomDy) = applyTextPathHere(e, &tpHere, false, textDomB)
                     var tpRuns: [Run] = []
                     let tpX: Double? = seenLetters ? nil : rawStartX
                     var tpPlace = seenLetters ? Place() : Place(x: nil, y: nil, dx: rawStartDx, dy: rawStartDy)
-                    gatherWithFont(e, nil, tpHere, tpHere.font, false, &tpPlace, &tpRuns, replaceDeltas: true, beforeOut: lastRun())
+                    gatherWithFont(e, nil, tpHere, tpHere.font, false, &tpPlace, &tpRuns, replaceDeltas: true, beforeOut: lastRun(), baseDomDy: tpDomDy)
                     // A last blank with an `x` of its own begins a new place: it is
                     // no part of the line on the path, which would move by it.
                     while tpRuns.count > 1, let last = tpRuns.last,
@@ -5648,7 +5677,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     let prevLen = curRuns.count
                     let tmp = XMLElement(name: "text")
                     tmp.addChild(e)
-                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns, replaceDeltas: false, beforeOut: lastRun())
+                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns, replaceDeltas: false, beforeOut: lastRun(), baseDomDy: domDy)
                     if !seenLetters && curRuns[prevLen...].contains(where: runHasLetters) {
                         seenLetters = true
                     }
@@ -5838,7 +5867,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             return
         }
     } else {
-        gather(node, nil, here, ours, &start, &runs, replaceDeltas: false)
+        gather(node, nil, here, ours, &start, &runs, replaceDeltas: false, baseDomDy: domDy)
         foldSpaces(&runs, placed)
         runs.removeAll { $0.bare && $0.text.isEmpty }
         if ours { writeText(node, nil, here, runs, true); return }
@@ -5974,15 +6003,31 @@ private func points(_ v: Double, _ here: Above) -> String { svgFmt(v * here.unit
 /// How far under a text's `y` its baseline is, in its own size. Fonts differ;
 /// these are the common ones'.
 private func belowBaseline(_ name: String) -> Double {
+    guard isAsciiOnly(name) else { return 0 }
     switch name {
     case "middle": return 0.27
     case "central": return 0.35
     case "mathematical": return 0.5
     case "hanging": return 0.75
-    case "text-before-edge", "text-top": return 0.9
-    case "text-after-edge", "text-bottom", "ideographic": return -0.2
+    case "before-edge", "text-before-edge", "text-top": return 0.9
+    case "after-edge", "text-after-edge", "text-bottom", "ideographic": return -0.2
     default: return 0
     }
+}
+
+private func addRunBaselineShift(_ attrs: inout [String: String], _ up: Double) -> Bool {
+    guard abs(up) > 1e-6 else { return false }
+    if let existing = attrs["baseline-shift"], let cur = parseSvgNumberStrict(existing) {
+        let comb = cur + up
+        if abs(comb) > 1e-6 {
+            attrs["baseline-shift"] = fmtFull(comb)
+            return true
+        }
+        attrs.removeValue(forKey: "baseline-shift")
+        return false
+    }
+    attrs["baseline-shift"] = fmtFull(up)
+    return true
 }
 
 /// Take the place a text or a tspan names off it, over the one `before` it.
@@ -6021,8 +6066,7 @@ private func linesOf(
         now = (r.at.y ?? now) + r.at.dy
         if r.at.x == nil, let line = lines.last {
             let up = line.y - now
-            if abs(up) > 1e-6, !r.text.isEmpty {
-                if r.attrs["baseline-shift"] == nil { r.attrs["baseline-shift"] = fmtFull(up) }
+            if abs(up) > 1e-6, !r.text.isEmpty, addRunBaselineShift(&r.attrs, up) {
                 r.bare = false
             }
             lines[lines.count - 1].runs.append(r)
@@ -6314,8 +6358,8 @@ private func paintOf(_ named: [String: String], _ diagonal: Double = .nan, _ fon
 /// Take every run of letters out of `node`, in order. `outer` is what the tspan
 /// they are in says; `nil` for the text itself. `next` is the place waiting for
 /// the next letters.
-private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false) {
-    gatherWithFont(root, rootOuter, rootHere, rootHere.font, ours, &next, &out, replaceDeltas: replaceDeltas)
+private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false, baseDomDy: Double = 0.0) {
+    gatherWithFont(root, rootOuter, rootHere, rootHere.font, ours, &next, &out, replaceDeltas: replaceDeltas, baseDomDy: baseDomDy)
 }
 
 /// Whether a space that collapses vanishes right behind `text`. Behind a
@@ -6325,7 +6369,7 @@ private func endsInSpace(_ text: String, _ keepSpaces: Bool) -> Bool {
     return b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
 }
 
-private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false, beforeOut: Run? = nil) {
+private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false, beforeOut: Run? = nil, baseDomDy: Double = 0.0) {
     struct GFrame {
         let pieces: [XMLNode]
         var idx: Int
@@ -6390,7 +6434,13 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             }
             afterSpace = endsInSpace(text, here.keepSpaces)
             // What stays takes the place that waits, a blank too.
-            out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
+            var runAttrs = outer ?? [:]
+            var runBare = outer == nil
+            if !ours, let ab = here.ab {
+                let abUp = baseDomDy - belowBaseline(ab) * here.font
+                if addRunBaselineShift(&runAttrs, abUp) { runBare = false }
+            }
+            out.append(Run(attrs: runAttrs, named: here.named, text: text, bare: runBare, keepSpaces: here.keepSpaces,
                            at: next, font: here.font, hidden: here.hidden))
             next = Place()
         } else if let e = child as? XMLElement {

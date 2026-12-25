@@ -2541,6 +2541,29 @@ class SettleTextFullTest(absltest.TestCase):
         self.assertIsNotNone(t.tspans[1].fill)
         self.assertAlmostEqual(t.tspans[1].fill.color.r, 1.0, places=6)
 
+    def test_alignment_baseline_settles_to_tspan_baseline_shift(self):
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160">'
+            '<text x="20" y="90" font-family="Helvetica" font-size="40">'
+            'A<tspan alignment-baseline="middle">B<tspan>C</tspan>'
+            '<tspan alignment-baseline="inherit">D</tspan></tspan>'
+            '</text>'
+            '<text x="20" y="90" font-family="Helvetica" font-size="40" dominant-baseline="middle">'
+            'E<tspan alignment-baseline="alphabetic">F</tspan>'
+            '</text>'
+            '</svg>'
+        )
+        doc = svg_to_document(svg)
+        t1, t2 = doc.layers[0].children
+        self.assertEqual([sp.content for sp in t1.tspans], ["A", "B", "C", "D"])
+        self.assertIsNone(t1.tspans[0].baseline_shift)
+        self.assertAlmostEqual(t1.tspans[1].baseline_shift, -8.1, places=6)
+        self.assertIsNone(t1.tspans[2].baseline_shift)
+        self.assertAlmostEqual(t1.tspans[3].baseline_shift, -8.1, places=6)
+        self.assertEqual([sp.content for sp in t2.tspans], ["E", "F"])
+        self.assertIsNone(t2.tspans[0].baseline_shift)
+        self.assertAlmostEqual(t2.tspans[1].baseline_shift, 8.1, places=6)
+
 
 if __name__ == "__main__":
     absltest.main()
