@@ -2795,7 +2795,8 @@ private func emValue(_ raw: String) -> Double? {
 /// carrying the per-range character attributes `tspanSvg` writes.
 private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
-    if cssAsciiLower(trimSvgWs(val)) == "none" {
+    let low = cssAsciiLower(trimSvgWs(val))
+    if low == "none" || low == "transparent" {
         return .noFill
     }
     if let fill = parseTextFill(node) {
@@ -2858,7 +2859,8 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
     var stopAlpha = 1.0
     let color: Color
     if let val = node.attribute(forName: "stroke")?.stringValue {
-        if cssAsciiLower(trimSvgWs(val)) == "none" {
+        let low = cssAsciiLower(trimSvgWs(val))
+        if low == "none" || low == "transparent" {
             return .noStroke
         }
         if let gid = paintUrlId(val) {
@@ -3240,8 +3242,9 @@ private func collectTspanChildren(_ elem: XMLElement, parentStroke: Stroke? = ni
 /// degenerate gradients resolve in one place (rows 677, 740). Mirrors Rust
 /// `parse_text_fill`.
 private func parseTextFill(_ node: XMLElement) -> Fill? {
-    guard let val = node.attribute(forName: "fill")?.stringValue,
-          cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
+    guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
+    let low = cssAsciiLower(trimSvgWs(val))
+    guard low != "none" else { return nil }
     if let gid = paintUrlId(val), let def = SvgStdGradients.defs[gid] {
         switch resolveStdGradient(def, nil, emptyObb: false) {
         case .solid(let color, let stopAlpha), .firstStop(let color, let stopAlpha):
@@ -3257,8 +3260,9 @@ private func parseTextFill(_ node: XMLElement) -> Fill? {
 }
 
 private func parseFill(_ node: XMLElement) -> Fill? {
-    guard let val = node.attribute(forName: "fill")?.stringValue,
-          cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
+    guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
+    let low = cssAsciiLower(trimSvgWs(val))
+    guard low != "none" else { return nil }
     // `url(#g) <colour>`: the colour is the element's own fill; a bare
     // `url(#g)` has none (I1b-2, as Rust's `parse_fill`).
     guard let c = parseColor(paintUrlId(val) != nil ? paintFallback(val) : val) else { return nil }
@@ -3267,7 +3271,9 @@ private func parseFill(_ node: XMLElement) -> Fill? {
 }
 
 private func parseStroke(_ node: XMLElement) -> Stroke? {
-    guard let val = node.attribute(forName: "stroke")?.stringValue, val != "none" else { return nil }
+    guard let val = node.attribute(forName: "stroke")?.stringValue else { return nil }
+    let low = cssAsciiLower(trimSvgWs(val))
+    guard low != "none" else { return nil }
     // A `url(#g)` stroke keeps its Stroke, because the width lives there; its
     // colour is the fallback when given, else black (I1b-2, as Rust).
     let urlColor: Color? = paintUrlId(val) != nil ? (parseColor(paintFallback(val)) ?? .black) : nil
@@ -6488,7 +6494,7 @@ private func stripCssComments(_ s: String) -> String {
                 i += 1
             }
             if !closed { break }
-            if prevOk && i < n && (isAsciiAlnumOrUs(scalars[i]) || scalars[i] == "-" || scalars[i] == "\\" || scalars[i] == "(" || scalars[i].value >= 0x80) {
+            if prevOk && i < n && (isAsciiAlnumOrUs(scalars[i]) || scalars[i] == "-" || scalars[i] == "\\" || scalars[i] == "(" || scalars[i] == "%" || scalars[i].value >= 0x80) {
                 out.append("\u{01}")
             }
         } else {
@@ -10425,14 +10431,55 @@ private func isValidCssFontFamily(_ raw: String) -> Bool {
     return true
 }
 
+/// Decodes the escapes of a CSS value inside its words, so that `\72 ed` is
+/// `red` and `#\66 00` is `#f00` (CSS Syntax 3 §4.3.7). A string and an
+/// unquoted `url()` stay as they are, and so does an escape that would not be a
+/// letter of a word: a sign, or a digit where a word can not hold one (first,
+/// after a first `-`, or in a number).
+private func cssUnescapeWords(_ s: String) -> String {
+    func word(_ c: Unicode.Scalar) -> Bool { isAsciiAlnumOrUs(c) || c == "-" || c.value >= 0x80 }
+    func digit(_ c: Unicode.Scalar?) -> Bool { c.map { $0.value >= 48 && $0.value <= 57 } ?? false }
+    let scalars = Array(s.unicodeScalars)
+    var out: [Unicode.Scalar] = []
+    // Where the word that `out` ends with begins.
+    var run = 0
+    var i = 0
+    while i < scalars.count {
+        let c = scalars[i]
+        var end = i + 1
+        if c == "'" || c == "\"" {
+            end = cssStringEnd(scalars, i)
+        } else if let e = cssUnquotedUrlEnd(scalars, i) {
+            end = e
+        } else if c == "\\", let (ch, next) = cssDecodeEscape(scalars, i) {
+            let said = out[run...]
+            let number = digit(said.first { $0 != "-" })
+            let noDigit = !(run > 0 && out[run - 1] == "#") && (said.isEmpty || said.elementsEqual(["-"]) || number)
+            if word(ch) && !(digit(ch) && noDigit) {
+                out.append(ch)
+                i = next
+                continue
+            }
+            end = next
+        }
+        out.append(contentsOf: scalars[i..<end])
+        if end > i + 1 || !word(c) { run = out.count }
+        i = end
+    }
+    var view = String.UnicodeScalarView()
+    view.append(contentsOf: out)
+    return String(view)
+}
+
 /// Validate and normalize one CSS/SVG presentation property value against Chrome's
 /// grammar (Row 702). Lowercases accepted keywords while preserving family names,
 /// URLs, and IDs. For the SVG `font-family` attribute (`isCss == false`), any
 /// non-blank value is preserved so files saved by our apps with unquoted names
 /// like `Source Sans 3` or `.SF NS` reopen with their font intact.
 func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: Bool, isCss: Bool) -> String? {
-    let s = trimSvgWs(raw)
-    if s.isEmpty { return nil }
+    let sRaw = trimSvgWs(raw)
+    if sRaw.isEmpty { return nil }
+    let s = (prop != "font-family" && sRaw.utf8.contains(92)) ? cssUnescapeWords(sRaw) : sRaw
     let low = cssAsciiLower(s)
     if allowCssWide && isCssWideKeyword(s) { return low }
     switch prop {
@@ -12590,6 +12637,16 @@ private func svgRootToDocument(_ root: XMLElement) -> Document {
                 }
             }
         }
+    }
+    // The root's own opacity is over the drawing as one picture: on its one
+    // layer, or on a layer round them all.
+    let rootOpacity = min(max(parseOpacity(root), 0.0), 1.0)
+    if rootOpacity < 1.0 && layers.count == 1 {
+        if case .layer(let only) = Element.layer(layers[0]).withCommon(opacity: layers[0].opacity * rootOpacity) {
+            layers[0] = only
+        }
+    } else if rootOpacity < 1.0 && !layers.isEmpty {
+        layers = [Layer(children: layers.map { .layer($0) }, opacity: rootOpacity)]
     }
     if layers.isEmpty { layers = [Layer(name: "Layer", children: [])] }
     return dedupeElementIds(normalizeDocument(Document(

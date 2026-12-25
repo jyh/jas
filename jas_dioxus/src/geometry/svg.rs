@@ -4488,7 +4488,7 @@ fn em_value(s: &str) -> Option<f64> {
 
 fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill> {
     let val = node.attrs.get("fill")?;
-    if trim_svg_ws(val).eq_ignore_ascii_case("none") {
+    if matches!(trim_svg_ws(val).to_ascii_lowercase().as_str(), "none" | "transparent") {
         return Some(crate::geometry::tspan::TspanFill::None);
     }
     if let Some(fill) = parse_text_fill(node) {
@@ -4551,7 +4551,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
     }
     let mut stop_alpha = 1.0f64;
     let color = if let Some(val) = node.attrs.get("stroke") {
-        if trim_svg_ws(val).eq_ignore_ascii_case("none") {
+        if matches!(trim_svg_ws(val).to_ascii_lowercase().as_str(), "none" | "transparent") {
             return Some(crate::geometry::tspan::TspanStroke::None);
         }
         if let Some(gid) = paint_url_id(val) {
@@ -7965,7 +7965,7 @@ fn strip_css_comments(s: &str) -> String {
     let b = s.as_bytes();
     let n = b.len();
     let is_prev_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c >= 0x80;
-    let is_nxt_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c == b'\\' || c == b'(' || c >= 0x80;
+    let is_nxt_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c == b'\\' || c == b'(' || c == b'%' || c >= 0x80;
     let mut i = 0;
     let mut copy_from = 0;
     while i < n {
@@ -12030,14 +12030,58 @@ fn is_valid_css_font_family(raw: &str) -> bool {
     true
 }
 
+/// Decodes the escapes of a CSS value inside its words, so that `\72 ed` is
+/// `red` and `#\66 00` is `#f00` (CSS Syntax 3 §4.3.7). A string and an
+/// unquoted `url()` stay as they are, and so does an escape that would not be a
+/// letter of a word: a sign, or a digit where a word can not hold one (first,
+/// after a first `-`, or in a number).
+fn css_unescape_words(s: &str) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || !c.is_ascii();
+    let mut out = String::with_capacity(s.len());
+    // Where the word that `out` ends with begins.
+    let mut run = 0;
+    let mut i = 0;
+    while let Some(c) = s[i..].chars().next() {
+        let mut end = i + c.len_utf8();
+        if c == '\'' || c == '"' {
+            end = css_string_end(s, i);
+        } else if let Some(e) = css_unquoted_url_end(s, i) {
+            end = e;
+        } else if c == '\\' && let Some((ch, next)) = css_decode_escape(s, i) {
+            let said = &out[run..];
+            let number = said.trim_start_matches('-').starts_with(|c: char| c.is_ascii_digit());
+            let no_digit = !out[..run].ends_with('#') && (said.is_empty() || said == "-" || number);
+            if word(ch) && !(ch.is_ascii_digit() && no_digit) {
+                out.push(ch);
+                i = next;
+                continue;
+            }
+            end = next;
+        }
+        out.push_str(&s[i..end]);
+        if end > i + c.len_utf8() || !word(c) {
+            run = out.len();
+        }
+        i = end;
+    }
+    out
+}
+
 /// Validate and normalize one CSS/SVG presentation property value against Chrome's
 /// grammar (Row 702). Lowercases accepted keywords while preserving family names,
 /// URLs, and IDs. For the SVG `font-family` attribute (`is_css == false`), any
 /// non-blank value is preserved so files saved by our apps with unquoted names
 /// like `Source Sans 3` or `.SF NS` reopen with their font intact.
 fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool, is_css: bool) -> Option<String> {
-    let s = trim_svg_ws(raw);
-    if s.is_empty() { return None; }
+    let s_raw = trim_svg_ws(raw);
+    if s_raw.is_empty() { return None; }
+    let unescaped;
+    let s = if prop != "font-family" && s_raw.contains('\\') {
+        unescaped = css_unescape_words(s_raw);
+        unescaped.as_str()
+    } else {
+        s_raw
+    };
     let low = s.to_ascii_lowercase();
     if allow_css_wide && matches!(low.as_str(), "inherit" | "initial" | "unset" | "revert") {
         return Some(low);
@@ -14453,6 +14497,22 @@ fn try_svg_to_document_with_sheet(
                     le.children.push(Rc::new(elem));
                 }
             }
+        }
+    }
+    // The root's own opacity is over the drawing as one picture: on its one
+    // layer, or on a layer round them all.
+    let root_opacity = parse_opacity(&root).clamp(0.0, 1.0);
+    if root_opacity < 1.0 {
+        if let [Element::Layer(only)] = layers.as_mut_slice() {
+            only.common.opacity *= root_opacity;
+        } else if !layers.is_empty() {
+            layers = vec![Element::Layer(LayerElem {
+                children: layers.into_iter().map(Rc::new).collect(),
+                common: CommonProps { opacity: root_opacity, ..CommonProps::default() },
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            })];
         }
     }
     // SVG has no artboards concept. Parsed SVG documents produce
@@ -20488,7 +20548,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 463);
+        assert!(cases.len() >= 536);
         each_twin(cases);
     }
 

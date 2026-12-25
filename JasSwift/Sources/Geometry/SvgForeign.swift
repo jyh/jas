@@ -6173,7 +6173,9 @@ private let strokeInitialValues: [String: String] = [
 ]
 
 private func strokeKey(_ paint: [String: String]) -> [String?]? {
-    guard let st = paint["stroke"], cssAsciiLower(trimSvgWs(st)) != "none" else { return nil }
+    guard let st = paint["stroke"] else { return nil }
+    let low = cssAsciiLower(trimSvgWs(st))
+    guard low != "none" else { return nil }
     return strokePropNames.map { paint[$0] }
 }
 

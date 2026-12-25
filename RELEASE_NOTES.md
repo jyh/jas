@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — The opacity of a whole drawing, an escaped word in a style, and a transparent word of a text are read (every app)
+
+**Affects:** an opened or pasted SVG with `opacity` on its root `<svg>`; one whose style has an escape inside a word, as `fill: \72 ed`; one that writes `opacity: 50/**/%`; and a text with `fill="transparent"` or `stroke="transparent"` on a part of it.
+
+**Before:** the root's `opacity` was not read. A value with an escape was dropped. `50/**/%` was read as 50%. A transparent part of a text took the colour of the text round it.
+
+**Now:** each is as in Chrome. The root's opacity is on the drawing's one layer, or on a layer round them all when it has several. `\72 ed` is `red` and `#\66 00` is `#f00`; `50/**/%` is no value. A transparent part of a text paints nothing.
+
+**Not changed:** `opacity` on a `<tspan>` is still not read.
+
+**Pinned by** the ten cases `r874_...` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.
