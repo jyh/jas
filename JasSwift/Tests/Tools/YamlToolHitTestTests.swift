@@ -233,6 +233,55 @@ private func selectionPaths(_ model: Model) -> Set<[Int]> {
     #expect(selectionPaths(model) == Set([[0, 0], [0, 1], [0, 2]]))
 }
 
+@Test @MainActor func magicWandRow885ClickInGroupSeedsClickedLeaf() throws {
+    let fixtureUrl = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent() // Tools
+        .deletingLastPathComponent() // Tests
+        .deletingLastPathComponent() // JasSwift
+        .deletingLastPathComponent() // repo root
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("algorithms/selection_transformed_wrappers.json")
+    let data = try Data(contentsOf: fixtureUrl)
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let svg = try #require(fixture["wand_group_click_svg"] as? String)
+    let doc = svgToDocument(svg)
+    let cases = try #require(fixture["wand_group_click_cases"] as? [[String: Any]])
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let tool = try #require(magicWandTool())
+        let model = Model(document: doc)
+        let initial = try #require(c["initial_selection"] as? [[Int]])
+        if !initial.isEmpty {
+            Controller(model: model).setSelection(initial.map { ElementSelection.all($0) })
+        }
+        let allOff = (c["all_criteria_off"] as? Bool) ?? false
+        model.stateStore.set("magic_wand_fill_color", !allOff)
+        model.stateStore.set("magic_wand_fill_tolerance", 32.0)
+        model.stateStore.set("magic_wand_stroke_color", !allOff)
+        model.stateStore.set("magic_wand_stroke_tolerance", 32.0)
+        model.stateStore.set("magic_wand_stroke_weight", !allOff)
+        model.stateStore.set("magic_wand_stroke_weight_tolerance", 5.0)
+        model.stateStore.set("magic_wand_opacity", !allOff)
+        model.stateStore.set("magic_wand_opacity_tolerance", 5.0)
+        model.stateStore.set("magic_wand_blending_mode", false)
+
+        let x = (c["x"] as? NSNumber)?.doubleValue ?? 0
+        let y = (c["y"] as? NSNumber)?.doubleValue ?? 0
+        let shift = (c["shift"] as? Bool) ?? false
+        let alt = (c["alt"] as? Bool) ?? false
+        let ctx = makeCtx(model: model)
+        tool.onPress(ctx, x: x, y: y, shift: shift, alt: alt)
+        tool.onRelease(ctx, x: x, y: y, shift: shift, alt: alt)
+
+        let got = model.document.selection
+            .map { $0.path }
+            .sorted { $0.lexicographicallyPrecedes($1) }
+        let expect = try #require(c["expect"] as? [[Int]])
+        #expect(got == expect, "row885 \(name): got \(got), want \(expect)")
+    }
+}
+
 // ── eyedropper ─────────────────────────────────────────────────────
 
 @Test func eyedropperClickSourceWithSelectionCopiesFillToTarget() throws {
