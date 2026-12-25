@@ -2506,8 +2506,10 @@ HISTORY_BASELINE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 def empty_tree_sha() -> str:
     """Git's empty tree, ASKED FOR rather than hard-coded: the well-known
     constant is the SHA-1 value and would silently be wrong in a SHA-256
-    repository -- a hard-coded hash is a bet on an object format."""
-    return subprocess.run(["git", "hash-object", "-t", "tree", os.devnull],
+    repository -- a hard-coded hash is a bet on an object format.
+    Asked with NO FILE NAME, by an empty standard input: the null device's
+    name is `nul` on Windows, and git there ends with 128 when handed it."""
+    return subprocess.run(["git", "hash-object", "-t", "tree", "--stdin"], input="",
                           capture_output=True, text=True, encoding="utf-8", errors="replace",
                           check=True).stdout.strip()
 
