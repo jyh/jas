@@ -19072,6 +19072,14 @@ mod damaged_path_data_tests {
                 }
             }
         }
+        let marks = paste_notice["after_byte_order_marks"].as_array().expect("after_byte_order_marks");
+        assert!(marks.len() >= 3);
+        for row in marks {
+            let text = "\u{FEFF}".repeat(row[0].as_u64().unwrap() as usize) + row[1].as_str().unwrap();
+            if crate::document::op_apply::clipboard_text_is_svg(&text) != row[2].as_bool().unwrap() {
+                failed.push(format!("after_byte_order_marks: {row}"));
+            }
+        }
         for silent in [None, Some(""), Some("hello"), Some("<b>not svg</b>"), Some("   ")] {
             if crate::document::op_apply::paste_refused_notice_params(silent).is_some() {
                 failed.push(format!("silent payload {silent:?} triggered paste refused notice"));

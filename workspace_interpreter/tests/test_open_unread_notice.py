@@ -294,3 +294,6 @@ def test_a_refused_pasted_svg_says_so():
         assert op_mod.paste_refused_notice_params(silent) is None, repr(silent)
     for key, svg in (("begins_as_svg", True), ("begins_as_text", False)):
         assert [t for t in want[key] if op_mod.clipboard_text_is_svg(t) != svg] == [], key
+    marks = want["after_byte_order_marks"]
+    assert [r for r in marks if op_mod.clipboard_text_is_svg("\ufeff" * r[0] + r[1]) != r[2]] == []
+    assert len(marks) >= 3
