@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `clip-rule` inherited from ancestors above `<clipPath>` (every app)
+
+**Affects:** imported SVG files where `clip-rule` is set on the root `<svg>`, a `<g>`, or a `<defs>` wrapping a `<clipPath>` (as a presentation attribute, inline `style`, or stylesheet rule), including clips containing `<use>` shapes.
+
+**Before:** `clip-rule` was read only from the `<clipPath>` element and its direct shape child, so `clip-rule="evenodd"` placed on an ancestor above `<clipPath>` was ignored and self-intersecting clip holes were filled. In Rust, an invalid `clip-rule` keyword on a clip child also fell back to `nonzero` instead of inheriting the parent's rule.
+
+**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg.rs`, `foreign.rs`), and Swift (`JasSwift/Sources/Geometry/Svg.swift`, `SvgForeign.swift`) inherit `clip-rule` down the settled tree into every `<clipPath>` and its shapes and opened `<use>` targets (`evenodd`, `nonzero`, and `initial` update or reset the inherited rule; `inherit`, `unset`, `revert`, and invalid keywords keep what stands above; `fill-rule` never substitutes for `clip-rule`).
+
+**Pinned by:** `r880_clip_rule_from_root_and_keywords`, `r880_clip_rule_from_defs_g_style_and_fill_rule`, and `r880_clip_rule_from_root_stylesheet` in `test_fixtures/svg_css/spellings.json` (`test_svg_spellings_corpus` / `svg_spellings_corpus` / `svgSpellingsCorpus`).
+
 ## 2026-12-25 — A soft return pasted or typed into a text begins a new line (every app)
 
 **Affects:** a text pasted from a word processor or another program that holds a soft return, a page break, or a line end other than a plain line feed.

@@ -3188,7 +3188,7 @@ const FLATTEN_INHERITED_ATTRS: &[&str] = &[
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline", "direction",
-    "visibility",
+    "visibility", "clip-rule",
 ];
 
 fn is_non_visual_tag(tag: &str) -> bool {
@@ -5918,11 +5918,16 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
             {
                 continue;
             }
-            let c_rule = child
+            let rule_node = if strip_ns(&child.tag) == "g" && child.children.len() == 1 {
+                &child.children[0]
+            } else {
+                child
+            };
+            let c_rule = rule_node
                 .attrs
                 .get("clip-rule")
                 .map(|s| trim_svg_ws(s))
-                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
+                .filter(|s| s.eq_ignore_ascii_case("evenodd") || s.eq_ignore_ascii_case("nonzero"))
                 .unwrap_or(parent_clip_rule);
             let evenodd = c_rule.eq_ignore_ascii_case("evenodd");
             if let Some(parsed) = parse_element(child) {

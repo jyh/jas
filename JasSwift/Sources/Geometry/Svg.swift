@@ -4004,12 +4004,15 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
         var out: [Element] = []
         for case let child as XMLElement in cpNode.children ?? [] {
             if isClipChildHidden(child) { continue }
-            let childRuleStr = child.attribute(forName: "clip-rule")?.stringValue.map {
+            let childElems = (child.children ?? []).compactMap { $0 as? XMLElement }
+            let ruleNode = (cssSame(child.localName ?? child.name ?? "", "g") && childElems.count == 1)
+                ? childElems[0] : child
+            let childRuleStr = ruleNode.attribute(forName: "clip-rule")?.stringValue.map {
                 cssAsciiLower(trimSvgWs($0))
             }
             let rule: FillRule
-            if childRuleStr == "evenodd" { rule = .evenodd }
-            else if childRuleStr == "nonzero" { rule = .nonzero }
+            if let childRuleStr, cssSame(childRuleStr, "evenodd") { rule = .evenodd }
+            else if let childRuleStr, cssSame(childRuleStr, "nonzero") { rule = .nonzero }
             else { rule = outerRule }
             guard let parsed = parseElement(child) else { continue }
             out.append(normalizeClipElement(parsed, clipRule: rule))
@@ -4854,7 +4857,7 @@ private let flattenInheritedAttrs: [String] = [
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline", "direction",
-    "visibility",
+    "visibility", "clip-rule",
 ]
 let flattenNonVisualTags: Set<String> = [
     "defs", "style", "title", "desc", "metadata", "script", "namedview",

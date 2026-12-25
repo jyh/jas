@@ -2576,8 +2576,11 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           // A child that inherits takes the group's own transform; one further down, its
           // parent's, which a fold leaves alone.
           !(node.said("transform") != nil && elements(only).contains(where: inheritsTransform)),
-          node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
-          ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
+          (here.inClip || node.said("opacity") == nil || only.said("mix-blend-mode") == nil),
+          (here.inClip
+              ? ["display", "clip-path", "mask"]
+              : ["opacity", "mix-blend-mode", "display", "clip-path", "mask"])
+              .allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
           !(node.said("color") != nil && only.said("color").map { v in
               let t = trimSvgWs(v)
               return !(isAsciiOnly(t) && cssAsciiLower(t) == "currentcolor") && colorUsesCurrentColor(t)
@@ -2585,7 +2588,7 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
-    for p in paintNames + fontNames + ["color", "visibility"] {
+    for p in paintNames + fontNames + ["color", "visibility", "clip-rule"] {
         if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
     }
     if let a = node.said(lineName), let b = only.said(lineName) {
@@ -2662,6 +2665,8 @@ private struct Above {
     var ls: LetterSpacing = .normal
     /// Inside a `<clipPath>` subtree (geometry only; never split paint-order).
     var inClip = false
+    /// Inherited CSS `clip-rule` (`true` for `evenodd`, `false` for `nonzero`).
+    var clipRuleEvenOdd = false
 
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
@@ -4176,6 +4181,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 case "text":
                     settleText(node, here)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
+                    if here.inClip { node.say("clip-rule", here.clipRuleEvenOdd ? "evenodd" : "nonzero") }
                     applyPaintOrderText(node, inClip: here.inClip)
                     settledLeaf = true
                 case "image":
@@ -4190,12 +4196,16 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     writeNamed(node, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
                     settlePathLength(node, tag, here.unit)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
+                    if here.inClip { node.say("clip-rule", here.clipRuleEvenOdd ? "evenodd" : "nonzero") }
                     applyPaintOrderShape(node, local: tag, inClip: here.inClip)
                     settledLeaf = true
                 default: break
                 }
                 if !settledLeaf {
-                    if cssSame(tag, "clipPath") { here.inClip = true }
+                    if cssSame(tag, "clipPath") {
+                        here.inClip = true
+                        node.say("clip-rule", here.clipRuleEvenOdd ? "evenodd" : "nonzero")
+                    }
                     let placed = tag == "linearGradient" || tag == "radialGradient"
                         || (tag == "mask" && ["x", "y", "width", "height"].contains { node.said($0) != nil })
                     if placed { settlePlace(node, tag, here) }
@@ -4335,6 +4345,14 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         case "hidden", "collapse": here.hidden = true
         case "visible", "initial": here.hidden = false
         default: break
+        }
+    }
+    if let rawCr = node.said("clip-rule") {
+        let crLow = cssAsciiLower(trimSvgWs(rawCr))
+        if cssSame(crLow, "evenodd") {
+            here.clipRuleEvenOdd = true
+        } else if cssSame(crLow, "nonzero") || cssSame(crLow, "initial") {
+            here.clipRuleEvenOdd = false
         }
     }
     if let style = node.said("style"), let at = style.range(of: "white-space") {

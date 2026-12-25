@@ -1489,6 +1489,7 @@ fn open_uses(root: &mut XmlNode) {
         parent_tf: ParentTransform::default(),
         ls: LetterSpacing::Normal,
         in_clip: false,
+        clip_rule_evenodd: false,
     };
     open_uses_in(root, &default_above);
 }
@@ -2257,10 +2258,16 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         // A child that inherits takes the group's own transform; one further down, its
         // parent's, which a fold leaves alone.
         || (node.attrs.contains_key("transform") && only.children.iter().any(inherits_transform))
-        || node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode")
-        || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
-            .iter()
-            .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
+        || (!here.in_clip && node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode"))
+        || if here.in_clip {
+            ["display", "clip-path", "mask"]
+                .iter()
+                .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
+        } else {
+            ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
+                .iter()
+                .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
+        }
         || (node.attrs.contains_key("color")
             && only.attrs.get("color").is_some_and(|v| {
                 let t = trim_svg_ws(v);
@@ -2272,7 +2279,7 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     // What it takes from above, and a size in the size above, are the group's.
     open_font(&mut only);
     only.attrs.retain(|p, v| {
-        !PAINT.iter().chain(FONT).chain(&["color", "visibility"]).any(|q| q == p) || !takes_from_above(p, v)
+        !PAINT.iter().chain(FONT).chain(&["color", "visibility", "clip-rule"]).any(|q| q == p) || !takes_from_above(p, v)
     });
     if let (Some(a), Some(b)) = (node.attrs.get(LINE), only.attrs.get(LINE)) {
         let both = add_lines(Some(&lines_said(Some(a))), lines_said(Some(b)));
@@ -2375,6 +2382,8 @@ struct Above {
     ls: LetterSpacing,
     /// Inside a `<clipPath>` subtree (geometry only; never split paint-order).
     in_clip: bool,
+    /// Inherited CSS `clip-rule` (`true` for `evenodd`, `false` for `nonzero`).
+    clip_rule_evenodd: bool,
 }
 
 /// Settle a whole file, its style sheet already applied.
@@ -2409,6 +2418,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         parent_tf: ParentTransform::default(),
         ls: LetterSpacing::Normal,
         in_clip: false,
+        clip_rule_evenodd: false,
     };
     open_uses_in(root, &root_above);
     if let Some(ctx) = use_css_ctx {
@@ -4007,9 +4017,12 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     settle_place(node, &tag, &here);
                 }
                 "text" => {
-                    let (rw, rh, rf, rrf, ru, rpt, rvw, rvh, in_clip) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh, here.in_clip);
+                    let (rw, rh, rf, rrf, ru, rpt, rvw, rvh, in_clip, cr_eo) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh, here.in_clip, here.clip_rule_evenodd);
                     settle_text(node, here);
                     settle_transform(node, rw, rh, rf, rrf, ru, &rpt, rvw, rvh);
+                    if in_clip {
+                        node.attrs.insert("clip-rule".into(), if cr_eo { "evenodd" } else { "nonzero" }.into());
+                    }
                     apply_paint_order_text(node, in_clip);
                     return None;
                 }
@@ -4027,12 +4040,18 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     write_named(node, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
                     settle_path_length(node, t, here.unit);
                     settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, &here.parent_tf, here.root_vw, here.root_vh);
+                    if here.in_clip {
+                        node.attrs.insert("clip-rule".into(), if here.clip_rule_evenodd { "evenodd" } else { "nonzero" }.into());
+                    }
                     apply_paint_order_shape(node, t, here.in_clip);
                     return None;
                 }
                 _ => {}
             }
-            if tag == "clipPath" { here.in_clip = true; }
+            if tag == "clipPath" {
+                here.in_clip = true;
+                node.attrs.insert("clip-rule".into(), if here.clip_rule_evenodd { "evenodd" } else { "nonzero" }.into());
+            }
             // A live shape's paint is its wrapper's and goes no further.
             if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
             here.parent_tf = next_parent_tf;
@@ -4239,6 +4258,14 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             "hidden" | "collapse" => here.hidden = true,
             "visible" | "initial" => here.hidden = false,
             _ => {}
+        }
+    }
+    if let Some(cr) = node.attrs.get("clip-rule") {
+        let s = super::trim_svg_ws(cr);
+        if s.eq_ignore_ascii_case("evenodd") {
+            here.clip_rule_evenodd = true;
+        } else if s.eq_ignore_ascii_case("nonzero") || s.eq_ignore_ascii_case("initial") {
+            here.clip_rule_evenodd = false;
         }
     }
     if let Some(style) = node.attrs.get("style")
