@@ -2497,7 +2497,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/unread_parts.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count >= 14)
+    #expect(cases.count >= 17)
 
     let ws = try #require(WorkspaceData.load())
     let dlgSpec = try #require(ws.dialog("open_unread_notice"))
@@ -3472,13 +3472,30 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 276)
+    #expect(cases.count >= 280)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
     }
+}
+
+/// Row 799: the 65,536-byte var() expansion budget counts UTF-8 bytes consistently across all three ports.
+@Test func cssVarBudgetCountsUtf8Bytes() {
+    let base = "," + String(repeating: "\u{00e9}", count: 15) + ","
+    let decls = "--a:\(base);--b:var(--a)var(--a)var(--a)var(--a);--c:var(--b)var(--b)var(--b)var(--b);"
+        + "--d:var(--c)var(--c)var(--c)var(--c);--e:var(--d)var(--d)var(--d)var(--d);"
+        + "--f:var(--e)var(--e)var(--e)var(--e);--h:var(--f)var(--f);--g:var(--f)var(--f)var(--f);"
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\">"
+        + "<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#c00\" style=\"\(decls)fill:var(--g,#0a0)\"/>"
+        + "<rect x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#c00\" style=\"\(decls)fill:var(--h,#0a0)\"/>"
+        + "</svg>"
+    let twin = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\">"
+        + "<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#0a0\"/>"
+        + "<rect x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#000\"/>"
+        + "</svg>"
+    #expect(documentToTestJson(svgToDocument(svg)) == documentToTestJson(svgToDocument(twin)))
 }
 
 /// Row 742 v2: deep CSS nesting (`g{` x25, `& &{` x25, `&,&{` x18) and

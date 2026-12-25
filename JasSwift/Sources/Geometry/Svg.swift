@@ -6358,8 +6358,17 @@ private func trimCssTokSep(_ s: String) -> String {
     return String(String.UnicodeScalarView(scalars[lo..<hi]))
 }
 
+private func hasCssCommentOpen(_ s: String) -> Bool {
+    var prevSlash = false
+    for b in s.utf8 {
+        if prevSlash && b == 42 { return true }
+        prevSlash = (b == 47)
+    }
+    return false
+}
+
 private func stripCssComments(_ s: String) -> String {
-    guard s.contains("/*") else { return s }
+    guard hasCssCommentOpen(s) else { return s }
     let scalars = Array(s.unicodeScalars)
     let n = scalars.count
     var out = String.UnicodeScalarView()
@@ -6410,7 +6419,7 @@ private func skipCssEscapeScalars(_ scalars: [Unicode.Scalar], _ i: Int) -> Int 
 /// CSS Syntax Level 3 EOF auto-closing of unclosed strings, unquoted `url(...)`,
 /// and open `(`, `[`, `{` delimiters on a comment-stripped CSS string.
 private func cssCloseOpenEof(_ s: String) -> String {
-    guard s.utf8.contains(where: { $0 == 40 || $0 == 91 || $0 == 123 || $0 == 39 || $0 == 34 }) else {
+    guard s.utf8.last == 92 || s.utf8.contains(where: { $0 == 40 || $0 == 91 || $0 == 123 || $0 == 39 || $0 == 34 }) else {
         return s
     }
     let sc = Array(s.unicodeScalars)
@@ -6418,12 +6427,17 @@ private func cssCloseOpenEof(_ s: String) -> String {
     var stack: [Unicode.Scalar] = []
     var unclosedQuote: Unicode.Scalar? = nil
     var dropTrailingBs = false
+    var replaceTrailingBs = false
     var unclosedUrl = false
     var i = 0
     // Swift's plain `break` in a `switch` leaves the `switch` alone.
     scan: while i < n {
         let c = sc[i]
         if c == "\\" {
+            if i + 1 >= n {
+                replaceTrailingBs = true
+                break
+            }
             i = skipCssEscapeScalars(sc, i)
             continue
         }
@@ -6528,10 +6542,17 @@ private func cssCloseOpenEof(_ s: String) -> String {
         }
         i += 1
     }
-    if unclosedQuote == nil && !unclosedUrl && stack.isEmpty {
+    if unclosedQuote == nil && !unclosedUrl && stack.isEmpty && !replaceTrailingBs {
         return s
     }
-    var out = dropTrailingBs ? String(String.UnicodeScalarView(sc[0..<(n - 1)])) : s
+    var out: String
+    if dropTrailingBs {
+        out = String(String.UnicodeScalarView(sc[0..<(n - 1)]))
+    } else if replaceTrailingBs {
+        out = String(String.UnicodeScalarView(sc[0..<(n - 1)])) + "\u{FFFD}"
+    } else {
+        out = s
+    }
     if let q = unclosedQuote { out.unicodeScalars.append(q) }
     if unclosedUrl { out.unicodeScalars.append(")") }
     for ch in stack.reversed() { out.unicodeScalars.append(ch) }
@@ -8271,7 +8292,7 @@ private func cssMediaEvalSingleQuery(_ q: String, _ rootVw: Double, _ rootVh: Do
 }
 
 private func evalCssMediaQueryList(_ text: String, _ rootVw: Double, _ rootVh: Double) -> Bool {
-    let s = trimCssTokSep(stripCssComments(text))
+    let s = trimCssTokSep(cssCloseOpenEof(stripCssComments(text)))
     if s.isEmpty { return true }
     return splitCssTopLevel(s, sep: ",").contains { cssMediaEvalSingleQuery($0, rootVw, rootVh) == .yes }
 }
@@ -10838,6 +10859,9 @@ private func applyCssNode(
         let closedStyle = cssCloseOpenEof(stripCssComments(style))
         for (i, d) in parseCssDeclarations(closedStyle).enumerated() {
             offer(d.prop, (d.important ? 4 : 2, 0, 0, 0, 0, i), d.value)
+        }
+        if !cssSame(closedStyle, style) {
+            node.say("style", closedStyle)
         }
     }
 

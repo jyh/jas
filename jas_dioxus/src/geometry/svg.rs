@@ -7644,17 +7644,22 @@ fn skip_css_escape(s: &str, i: usize) -> usize {
 fn css_close_open_eof(s: &str) -> String {
     let b = s.as_bytes();
     let n = b.len();
-    if !b.iter().any(|&c| matches!(c, b'(' | b'[' | b'{' | b'\'' | b'"')) {
+    if b.last() != Some(&b'\\') && !b.iter().any(|&c| matches!(c, b'(' | b'[' | b'{' | b'\'' | b'"')) {
         return s.to_string();
     }
     let mut stack: Vec<u8> = Vec::new();
     let mut unclosed_quote: Option<u8> = None;
     let mut drop_trailing_bs = false;
+    let mut replace_trailing_bs = false;
     let mut unclosed_url = false;
     let mut i = 0;
     while i < n {
         let c = b[i];
         if c == b'\\' {
+            if i + 1 >= n {
+                replace_trailing_bs = true;
+                break;
+            }
             i = skip_css_escape(s, i);
             continue;
         }
@@ -7765,12 +7770,18 @@ fn css_close_open_eof(s: &str) -> String {
         }
         i += 1;
     }
-    if unclosed_quote.is_none() && !unclosed_url && stack.is_empty() {
+    if unclosed_quote.is_none() && !unclosed_url && stack.is_empty() && !replace_trailing_bs {
         return s.to_string();
     }
-    let base = if drop_trailing_bs { &s[..n - 1] } else { s };
-    let mut out = String::with_capacity(base.len() + stack.len() + 2);
-    out.push_str(base);
+    let mut out = String::with_capacity(s.len() + stack.len() + 4);
+    if drop_trailing_bs {
+        out.push_str(&s[..n - 1]);
+    } else if replace_trailing_bs {
+        out.push_str(&s[..n - 1]);
+        out.push('\u{FFFD}');
+    } else {
+        out.push_str(s);
+    }
     if let Some(q) = unclosed_quote {
         out.push(q as char);
     }
@@ -9957,7 +9968,7 @@ fn css_media_eval_single_query(q: &str, root_vw: f64, root_vh: f64) -> CssTri {
 }
 
 fn eval_css_media_query_list(text: &str, root_vw: f64, root_vh: f64) -> bool {
-    let stripped = strip_css_comments(text);
+    let stripped = css_close_open_eof(&strip_css_comments(text));
     let s = trim_css_tok_sep(&stripped);
     if s.is_empty() { return true; }
     split_css_top_level(s, b',').into_iter().any(|arm| css_media_eval_single_query(arm, root_vw, root_vh) == CssTri::True)
@@ -12151,8 +12162,8 @@ fn apply_css_node(
             }
         }
     }
-    if let Some(style) = node.attrs.get("style") {
-        let closed_style = css_close_open_eof(&strip_css_comments(style));
+    if let Some(style) = node.attrs.get("style").cloned() {
+        let closed_style = css_close_open_eof(&strip_css_comments(&style));
         for (i, d) in parse_css_declarations(&closed_style).iter().enumerate() {
             let tier = if d.important { 4u8 } else { 2u8 };
             let key = (tier, 0, 0, 0, 0, i);
@@ -12172,6 +12183,9 @@ fn apply_css_node(
                 norm
             };
             record_std(dest, key, norm_use, is_var);
+        }
+        if closed_style != style {
+            node.attrs.insert("style".to_string(), closed_style);
         }
     }
 
@@ -18257,7 +18271,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/unread_parts.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 14);
+        assert!(cases.len() >= 17);
 
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
         let dlg_spec = ws.dialog("open_unread_notice").expect("open_unread_notice dialog exists");
@@ -19334,13 +19348,37 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 276);
+        assert!(cases.len() >= 280);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["twin"].as_str().unwrap()));
             assert_eq!(got, want, "{name}: parsed stylesheet differs from attribute-only twin");
         }
+    }
+
+    #[test]
+    fn css_var_budget_counts_utf8_bytes() {
+        let base = format!(",{},", "\u{00e9}".repeat(15));
+        let decls = format!(
+            "--a:{base};--b:var(--a)var(--a)var(--a)var(--a);--c:var(--b)var(--b)var(--b)var(--b);\
+             --d:var(--c)var(--c)var(--c)var(--c);--e:var(--d)var(--d)var(--d)var(--d);\
+             --f:var(--e)var(--e)var(--e)var(--e);--h:var(--f)var(--f);--g:var(--f)var(--f)var(--f);"
+        );
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\">\
+             <rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#c00\" style=\"{decls}fill:var(--g,#0a0)\"/>\
+             <rect x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#c00\" style=\"{decls}fill:var(--h,#0a0)\"/>\
+             </svg>"
+        );
+        let twin = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\">\
+             <rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#0a0\"/>\
+             <rect x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#000\"/>\
+             </svg>";
+        assert_eq!(
+            crate::geometry::test_json::document_to_test_json(&svg_to_document(&svg)),
+            crate::geometry::test_json::document_to_test_json(&svg_to_document(twin)),
+        );
     }
 
     #[test]

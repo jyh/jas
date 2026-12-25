@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — CSS EOF backslash, unclosed `<style media>` queries, and comment/unread-parts parity (web, Mac and Windows)
+
+**Affects:** imported SVG drawings with a trailing backslash at EOF outside a CSS string (e.g. `var(--c, #0a0\`), an unclosed `(` in `<style media="...">`, a CSS comment before a combining mark on Mac, a `var()` expansion crossing the 65,536-byte limit with multibyte UTF-8 text, or unread-parts detection on unclosed `<style>` comments and deeply nested elements with cut-off inline `style` attributes.
+
+**Before:** a trailing backslash at EOF outside a string escaped the auto-closed delimiter instead of becoming U+FFFD; `<style media="(min-width: 1px">` dropped the whole stylesheet; Swift's comment pre-check skipped comments before combining marks; the reference counted code points instead of UTF-8 bytes for the 65,536-byte `var()` budget and re-scanned unclosed `<style>` comments for unread parts; and Rust/Swift kept unclosed inline `style` text during deep-group flattening.
+
+**Now:** all three readers replace a trailing backslash outside a string with U+FFFD before closing open delimiters, close open delimiters in `<style media="...">`, scan comments by UTF-8 bytes, count the 65,536-byte `var()` budget in UTF-8 bytes, and report identical unread parts.
+
+**Pinned by** `r799_eof_trailing_backslash_var_fallback_iacvt`, `r799_eof_trailing_backslash_defined_var_and_sheet`, `r799_style_media_unclosed_paren`, and `r799_comment_before_combining_mark` in `test_fixtures/svg_css/css_cascade.json`, `deep_groups_unclosed_inline_clip_path`, `unclosed_comment_in_style_no_filter`, and `unclosed_comment_after_comma_in_style_no_filter` in `test_fixtures/svg_open_notice/unread_parts.json`, and `css_var_budget_counts_utf8_bytes` in Python, Rust, and Swift.
+
 ## 2026-12-24 — `currentColor` works inside CSS color functions (web, Mac and Windows)
 
 **Affects:** imported SVG drawings where `currentColor` appears inside `color-mix()`, relative colors (`rgb(from currentColor ...)`, `hsl(from ...)`, `color(from ...)`), or `light-dark()`, on fills, strokes, gradient stops, `url(...)` fallbacks, `<use>` targets, or `color` itself.
