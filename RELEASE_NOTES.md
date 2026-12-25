@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — CSS Values 4 math functions and `clamp(none, ...)` inside CSS color values (every app)
+
+**Affects:** imported SVG drawings whose color channels, hue angles, alpha values, relative-color channel expressions, or `color-mix()` percentage weights (in presentation attributes, inline `style`, or `<style>` rules) use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`) or `clamp()` with `none` bounds.
+
+**Before:** CSS Color 4/5 color parsing only accepted `calc()`, `-webkit-calc()`, `min()`, `max()`, and 3-expression `clamp()`, rejecting the other CSS Values 4 math functions and `clamp(none, ...)` so colors fell back to inherited or default paint.
+
+**Now:** Python (`svg_color4.py`), Rust (`color4.rs`), and Swift (`SvgColor4.swift`) delegate color math evaluation directly to the shared CSS Values 4 math evaluator (`_eval_css_calc_color` / `eval_css_calc_color` / `evalCssCalcColor`) with percentage-dimension tracking and relative-color channel environments, matching Chrome 159 across attributes and `style`.
+
+**Pinned by:** `r762_color_css_values4_math_functions` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-24 — CSS Values 4 math functions, `clamp(none, ...)`, typed dimensional `calc()`, container/font-relative length units, comments/escapes, and depth 100 (every app)
 
 **Affects:** imported SVG drawings whose lengths, transforms, opacity, or stroke widths use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`), `clamp()` with `none` bounds, container-query or font-relative length units (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`, `ic`, `ric`, `rch`, `rex`, `cap`, `rcap`, `lh`, `rlh`), intermediate dimensional products/quotients (`1px * 1px / 1px`, `1 / 1px * 1px`), CSS comments or backslash escapes inside math expressions, or nesting depths 33 through 100.

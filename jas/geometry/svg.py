@@ -5168,9 +5168,10 @@ def _flatten_nested_svg_clips(attrib: dict[str, str], style_map: dict[str, str] 
     return not (ov is not None and _trim_svg_ws(ov).lower() in ("visible", "auto"))
 
 
-_CALC_DIM_NUM = (0, 0)
-_CALC_DIM_LEN = (1, 0)
-_CALC_DIM_ANG = (0, 1)
+_CALC_DIM_NUM = (0, 0, 0)
+_CALC_DIM_LEN = (1, 0, 0)
+_CALC_DIM_ANG = (0, 1, 0)
+_CALC_DIM_PCT = (0, 0, 1)
 # Blink's saturated layout max (`kMaxLayoutUnit` = 2^25 - 4); exact in f32/f64 and pt (×0.75).
 _CALC_MAX_FINITE = 33554428.0
 _CALC_MAX_DEPTH = 99
@@ -5416,7 +5417,7 @@ def _css_calc_trig(fn: str, val: float, is_angle: bool) -> float:
     return math.tan(val)
 
 
-def _eval_css_calc(
+def _eval_css_calc_raw(
     raw: str,
     *,
     mode: str,
@@ -5425,15 +5426,11 @@ def _eval_css_calc(
     root_font: float = 16.0,
     root_vw: float = 300.0,
     root_vh: float = 150.0,
-    allow_unitless: bool = False,
     allow_pct: bool = True,
     pct_as_number: bool = False,
-) -> float | None:
-    """Evaluate a CSS Values 4 math expression (`calc()`, `-webkit-calc()`, `min()`, `max()`,
-    `clamp()`, `abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`,
-    `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`).
-    `mode` is `'length'`, `'angle'`, or `'number'`.
-    Mirrors Rust `eval_css_calc` and Swift `evalCssCalc`."""
+    env: dict[str, float] | None = None,
+) -> tuple[float, tuple[int, int, int]] | None:
+    """Parse and evaluate a CSS Values 4 math expression, returning `(value, (len, ang, pct))`."""
     buf = _trim_svg_ws(raw)
     n = len(buf)
     start_pos, _ = _calc_skip_ws_and_comments(buf, 0)
@@ -5446,10 +5443,10 @@ def _eval_css_calc(
         pos[0] = new_pos
         return had_ws
 
-    def is_canonical_dim(dim: tuple[int, int]) -> bool:
-        return dim in (_CALC_DIM_NUM, _CALC_DIM_LEN, _CALC_DIM_ANG)
+    def is_canonical_dim(dim: tuple[int, int, int]) -> bool:
+        return dim in (_CALC_DIM_NUM, _CALC_DIM_LEN, _CALC_DIM_ANG, _CALC_DIM_PCT)
 
-    def resolve_unit(v: float, unit: str) -> tuple[float, tuple[int, int]] | None:
+    def resolve_unit(v: float, unit: str) -> tuple[float, tuple[int, int, int]] | None:
         if unit == "":
             return (v, _CALC_DIM_NUM)
         if unit == "%":
@@ -5461,6 +5458,8 @@ def _eval_css_calc(
             if mode == "number" and pct_as_number:
                 out = v / 100.0
                 return (out, _CALC_DIM_NUM) if math.isfinite(out) else None
+            if mode == "color" and allow_pct:
+                return (v, _CALC_DIM_PCT) if math.isfinite(v) else None
             return None
         u = _ascii_lower(unit)
         if u == "px":
@@ -5546,7 +5545,7 @@ def _eval_css_calc(
         pos[0] = saved
         return False
 
-    def parse_math_fn(depth: int) -> tuple[float, tuple[int, int]] | None:
+    def parse_math_fn(depth: int) -> tuple[float, tuple[int, int, int]] | None:
         # The caller has counted this function: its inside is no level more.
         if depth > _CALC_MAX_DEPTH:
             return None
@@ -5587,7 +5586,7 @@ def _eval_css_calc(
         if fn == "clamp":
             # clamp(lo | none, mid, hi | none)
             lo_val: float | None = None
-            lo_dim: tuple[int, int] | None = None
+            lo_dim: tuple[int, int, int] | None = None
             if not try_consume_none(expect_comma=True):
                 lo = parse_expr(depth)
                 if lo is None:
@@ -5814,7 +5813,7 @@ def _eval_css_calc(
                 return (math.inf, _CALC_DIM_NUM)
         return None
 
-    def parse_factor(depth: int) -> tuple[float, tuple[int, int]] | None:
+    def parse_factor(depth: int) -> tuple[float, tuple[int, int, int]] | None:
         if depth > _CALC_MAX_DEPTH:
             return None
         skip_ws()
@@ -5829,13 +5828,15 @@ def _eval_css_calc(
             if res is None or not close_paren_or_eof():
                 return None
             return res
-        # CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN
+        # CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN (plus relative-color env)
         ident = _calc_read_ident(buf, i, allow_leading_minus=True)
         if ident is not None:
             kw, j = ident
             if j < n and buf[j] == "(":
                 return None
             pos[0] = j
+            if env is not None and kw in env:
+                return (env[kw], _CALC_DIM_NUM)
             if kw == "pi":
                 return (math.pi, _CALC_DIM_NUM)
             if kw == "e":
@@ -5886,7 +5887,7 @@ def _eval_css_calc(
         pos[0] = i
         return resolve_unit(v, unit)
 
-    def parse_term(depth: int) -> tuple[float, tuple[int, int]] | None:
+    def parse_term(depth: int) -> tuple[float, tuple[int, int, int]] | None:
         lhs = parse_factor(depth)
         if lhs is None:
             return None
@@ -5900,13 +5901,13 @@ def _eval_css_calc(
                 if rhs is None:
                     return None
                 if op == "*":
-                    dim = (lhs[1][0] + rhs[1][0], lhs[1][1] + rhs[1][1])
-                    if abs(dim[0]) > 1000 or abs(dim[1]) > 1000:
+                    dim = (lhs[1][0] + rhs[1][0], lhs[1][1] + rhs[1][1], lhs[1][2] + rhs[1][2])
+                    if abs(dim[0]) > 1000 or abs(dim[1]) > 1000 or abs(dim[2]) > 1000:
                         return None
                     val = lhs[0] * rhs[0]
                 else:
-                    dim = (lhs[1][0] - rhs[1][0], lhs[1][1] - rhs[1][1])
-                    if abs(dim[0]) > 1000 or abs(dim[1]) > 1000:
+                    dim = (lhs[1][0] - rhs[1][0], lhs[1][1] - rhs[1][1], lhs[1][2] - rhs[1][2])
+                    if abs(dim[0]) > 1000 or abs(dim[1]) > 1000 or abs(dim[2]) > 1000:
                         return None
                     if rhs[0] == 0.0:
                         if lhs[0] == 0.0 or math.isnan(lhs[0]):
@@ -5921,7 +5922,7 @@ def _eval_css_calc(
                 break
         return lhs
 
-    def parse_expr(depth: int) -> tuple[float, tuple[int, int]] | None:
+    def parse_expr(depth: int) -> tuple[float, tuple[int, int, int]] | None:
         lhs = parse_term(depth)
         if lhs is None:
             return None
@@ -5948,6 +5949,40 @@ def _eval_css_calc(
     res = parse_math_fn(0)
     skip_ws()
     if res is None or pos[0] != n:
+        return None
+    return res
+
+
+def _eval_css_calc(
+    raw: str,
+    *,
+    mode: str,
+    whole: float = 0.0,
+    font: float = 16.0,
+    root_font: float = 16.0,
+    root_vw: float = 300.0,
+    root_vh: float = 150.0,
+    allow_unitless: bool = False,
+    allow_pct: bool = True,
+    pct_as_number: bool = False,
+) -> float | None:
+    """Evaluate a CSS Values 4 math expression (`calc()`, `-webkit-calc()`, `min()`, `max()`,
+    `clamp()`, `abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`,
+    `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`).
+    `mode` is `'length'`, `'angle'`, or `'number'`.
+    Mirrors Rust `eval_css_calc` and Swift `evalCssCalc`."""
+    res = _eval_css_calc_raw(
+        raw,
+        mode=mode,
+        whole=whole,
+        font=font,
+        root_font=root_font,
+        root_vw=root_vw,
+        root_vh=root_vh,
+        allow_pct=allow_pct,
+        pct_as_number=pct_as_number,
+    )
+    if res is None:
         return None
     val, dim = res
     if mode == "length":
@@ -5978,6 +6013,43 @@ def _eval_css_calc(
     if math.isinf(val):
         return _CALC_MAX_FINITE if val > 0.0 else -_CALC_MAX_FINITE
     return val
+
+
+def _eval_css_calc_color(
+    raw: str,
+    *,
+    pct_scale: float | None,
+    allow_angle: bool = False,
+    env: dict[str, float] | None = None,
+) -> tuple[float, bool] | None:
+    """Evaluate a CSS Values 4 math expression inside a CSS Color 4/5 channel, hue angle,
+    or `color-mix()` percentage weight. Returns `(value, was_percent)`."""
+    res = _eval_css_calc_raw(
+        raw,
+        mode="color",
+        allow_pct=(pct_scale is not None),
+        env=env,
+    )
+    if res is None:
+        return None
+    val, dim = res
+    if allow_angle:
+        if dim not in (_CALC_DIM_NUM, _CALC_DIM_ANG):
+            return None
+    else:
+        if dim not in (_CALC_DIM_NUM, _CALC_DIM_PCT):
+            return None
+    is_pct = dim == _CALC_DIM_PCT
+    if is_pct:
+        assert pct_scale is not None
+        val = val * (pct_scale / 100.0)
+    if math.isnan(val):
+        return (0.0, is_pct)
+    if math.isinf(val):
+        if allow_angle:
+            return (0.0, is_pct)
+        return (1e9 if val > 0.0 else -1e9, is_pct)
+    return (val, is_pct)
 
 
 def _is_css_calc(raw: str) -> bool:
