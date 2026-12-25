@@ -411,6 +411,10 @@ pub struct Model {
     /// (Group puts the new group at the key's path). Swift applies the same law
     /// at its document setter. Not undoable and not saved.
     key_watch: Option<KeyWatch>,
+    /// The path the host last handed in for `key_watch`, kept across structural
+    /// remaps so `harvest_key_object` recognizes a remapped watch as the same
+    /// designation and delivers its new path back to the store.
+    key_watch_seed: Option<ElementPath>,
     generation: u64,
     /// True while an undoable transaction is open (between `begin_txn` and
     /// `commit_txn`). OP_LOG.md Increment 1 consolidates every undoable mutation
@@ -529,6 +533,7 @@ impl Default for Model {
             redo_stack: Vec::new(),
             paste_run: None,
             key_watch: None,
+            key_watch_seed: None,
             generation: 0,
             in_txn: false,
             batch_action_name: None,
@@ -593,6 +598,7 @@ impl Model {
             redo_stack: Vec::new(),
             paste_run: None,
             key_watch: None,
+            key_watch_seed: None,
             generation: 0,
             in_txn: false,
             batch_action_name: None,
@@ -728,15 +734,52 @@ impl Model {
         self.key_watch.as_ref()
     }
 
+    /// The path the host last seeded `key_watch` with (before structural remaps).
+    pub fn key_watch_seed(&self) -> Option<&ElementPath> {
+        self.key_watch_seed.as_ref()
+    }
+
     /// Register, update, or clear the watched Align key object.
     pub fn set_key_watch(&mut self, watch: Option<KeyWatch>) {
+        self.key_watch_seed = watch.as_ref().map(|w| w.path.clone());
         self.key_watch = watch;
     }
 
     /// The key law after a document write; `old` is the document before it.
-    fn watch_key_across(&mut self, old: &Document) {
+    fn watch_key_across(
+        &mut self,
+        old: &Document,
+        remaps: Option<&[crate::document::op_apply::PathRemap]>,
+    ) {
         let Some(w) = self.key_watch.as_mut() else { return };
-        if w.dropped || old.selection == self.document.selection {
+        if w.dropped {
+            return;
+        }
+        if let Some(rms) = remaps {
+            let old_path = w.path.clone();
+            let mut cur = old_path.clone();
+            for rm in rms {
+                match rm.map_path(&cur) {
+                    Some(next) => cur = next,
+                    None => {
+                        w.dropped = true;
+                        return;
+                    }
+                }
+            }
+            let selected = self.document.selection.iter().any(|es| es.path == cur);
+            let same = match (old.get_element(&old_path), self.document.get_element(&cur)) {
+                (Some(a), Some(b)) => std::ptr::eq(a, b) || a == b,
+                _ => false,
+            };
+            if selected && same {
+                w.path = cur;
+            } else {
+                w.dropped = true;
+            }
+            return;
+        }
+        if old.selection == self.document.selection {
             return;
         }
         let selected = self.document.selection.iter().any(|es| es.path == w.path);
@@ -752,7 +795,7 @@ impl Model {
     /// What every document replacement asks of the things that point into it;
     /// `old` is the document before it.
     fn watch_across(&mut self, old: &Document) {
-        self.watch_key_across(old);
+        self.watch_key_across(old, None);
         self.watch_typing_across(old, None);
     }
 
@@ -790,8 +833,9 @@ impl Model {
             });
         }
 
-        self.watch_key_across(old);
-        self.watch_typing_across(old, if remaps.is_empty() { None } else { Some(remaps) });
+        let rms = if remaps.is_empty() { None } else { Some(remaps) };
+        self.watch_key_across(old, rms);
+        self.watch_typing_across(old, rms);
     }
 
     /// The typing law after a write that is not the session's own

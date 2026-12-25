@@ -7085,6 +7085,10 @@ pub(crate) mod tests {
             if let Some(ip) = init.get("mask_isolation").and_then(|v| v.as_array()) {
                 model.mask_isolation_path = Some(ip.iter().map(|v| v.as_u64().unwrap() as usize).collect());
             }
+            if let Some(kp) = init.get("align_key").and_then(|v| v.as_array()) {
+                let p: Vec<usize> = kp.iter().map(|v| v.as_u64().unwrap() as usize).collect();
+                model.set_key_watch(Some(crate::document::model::KeyWatch { path: p, dropped: false }));
+            }
             if let Some(tp) = init.get("typing_path").and_then(|v| v.as_array()) {
                 let path: Vec<usize> = tp.iter().map(|v| v.as_u64().unwrap() as usize).collect();
                 let (tx, ty) = match model.document().get_element(&path).unwrap() {
@@ -7140,6 +7144,11 @@ pub(crate) mod tests {
                 let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
                 let got = tool.session().map(|s| s.current_path());
                 assert_eq!(got, want, "{name}: typing_path");
+            }
+            if let Some(want_v) = exp.get("align_key") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+                let got = model.key_watch().filter(|w| !w.dropped).map(|w| w.path.clone());
+                assert_eq!(got, want, "{name}: align_key");
             }
             if let Some(mid_v) = exp.get("stroke_in_mask_of_id") {
                 if let Some(mid) = mid_v.as_str() {

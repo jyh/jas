@@ -45,14 +45,14 @@ def first_mask(document) -> Mask | None:
     """
     if not document.selection:
         return None
-    # The selection is ordered (D6), so "first" is its first entry, as Rust's
-    # `doc.selection.first()`. Until 2026-11-09 it was a frozenset and this
-    # took the least path.
-    first = Selection.of(document.selection)[0]
-    try:
-        return document.get_element(first.path).mask
-    except Exception:
-        return None
+    # The selection is ordered (D6), so "first" is its first entry that
+    # resolves, as Rust's `first_mask`. Until 2026-11-09 it was a frozenset
+    # and this took the least path.
+    for es in Selection.of(document.selection):
+        elem = document.get_element_opt(es.path)
+        if elem is not None:
+            return elem.mask
+    return None
 
 
 def selection_has_mask(document) -> bool:
@@ -2463,7 +2463,10 @@ def selection_fill_summary(doc: Document) -> FillSummary:
     first = None
     first_set = False
     for es in doc.selection:
-        for leaf in paintable_leaves(doc.get_element(es.path)):
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
+            continue
+        for leaf in paintable_leaves(elem):
             for fill in _leaf_fills(leaf):
                 if not first_set:
                     first = fill
@@ -2482,7 +2485,10 @@ def _selection_effective_strokes(doc: Document) -> tuple[list[Stroke | None], bo
     out: list[Stroke | None] = []
     has_text = False
     for es in doc.selection:
-        for leaf in _painted_leaves(doc.get_element(es.path)):
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
+            continue
+        for leaf in _painted_leaves(elem):
             strokes, is_text = _leaf_strokes(leaf)
             out += strokes
             has_text = has_text or is_text
@@ -2514,7 +2520,10 @@ def selection_panel_strokes(doc: Document) -> tuple[list[Stroke | None], bool]:
     text that differ (STROKE.md, "The display side has its own rule"): those of
     the first selected element, in a group its first member with a stroke."""
     for es in doc.selection:
-        leaves = [_leaf_strokes(x) for x in _painted_leaves(doc.get_element(es.path))]
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
+            continue
+        leaves = [_leaf_strokes(x) for x in _painted_leaves(elem)]
         if leaves:
             strokes, is_text = next(
                 (x for x in leaves if any(s is not None for s in x[0])), leaves[0])

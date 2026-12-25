@@ -286,6 +286,76 @@
         "typing_path": [0, 2, 0],
         "text_by_id": {"t1": "Hello!", "t2": "Hello"}
       }
+    },
+    {
+      "name": "align_key_shifted_by_delete_above",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]}
+      ],
+      "expect": {
+        "align_key": [0, 0]
+      }
+    },
+    {
+      "name": "align_key_moved_by_move_elements",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "move_elements", "paths": [[0, 2]], "parent": [0], "index": 1}
+      ],
+      "expect": {
+        "align_key": [0, 2]
+      }
+    },
+    {
+      "name": "align_key_itself_deleted",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 1]}
+      ],
+      "expect": {
+        "align_key": null
+      }
+    },
+    {
+      "name": "align_key_shifted_undo_and_redo",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]},
+        {"undo": true},
+        {"redo": true}
+      ],
+      "expect": {
+        "align_key": [0, 0]
+      }
     }
   ]
 }

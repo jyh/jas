@@ -1251,6 +1251,8 @@ class CrossLanguageTest(absltest.TestCase):
                 model.mask_isolation_path = tuple(init["mask_isolation"])
             if "typing_path" in init:
                 model.current_edit_session = _TypingSession(tuple(init["typing_path"]))
+            if "align_key" in init:
+                model.align_key_object_path = tuple(init["align_key"])
 
             for step in case["steps"]:
                 if "op" in step:
@@ -1283,6 +1285,9 @@ class CrossLanguageTest(absltest.TestCase):
                 want = tuple(exp["typing_path"]) if exp["typing_path"] is not None else None
                 got = model.current_edit_session.path if (model.current_edit_session is not None and model.current_edit_session.is_open) else None
                 self.assertEqual(got, want, f"{name}: typing_path")
+            if "align_key" in exp:
+                want = tuple(exp["align_key"]) if exp["align_key"] is not None else None
+                self.assertEqual(getattr(model, "align_key_object_path", None), want, f"{name}: align_key")
             if "stroke_in_mask_of_id" in exp:
                 mid = exp["stroke_in_mask_of_id"]
                 if mid is not None:

@@ -688,10 +688,13 @@ class Document:
             {es.path for es in self.selection if doc.get_element_opt(es.path) is not None},
             reverse=True,
         )
+        active_layer = self.selected_layer
         for path in paths:
             if doc.get_element_opt(path) is not None:
                 doc = doc.delete_element(path)
-        new_layer = 0 if not doc.layers else min(doc.selected_layer, len(doc.layers) - 1)
+                if len(path) == 1 and path[0] < active_layer:
+                    active_layer -= 1
+        new_layer = 0 if not doc.layers else min(max(0, active_layer), len(doc.layers) - 1)
         return dataclasses.replace(doc, selection=frozenset(), selected_layer=new_layer)
 
 

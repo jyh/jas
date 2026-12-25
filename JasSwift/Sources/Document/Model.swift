@@ -321,8 +321,9 @@ public class Model: ObservableObject {
             // reference-geometry recompute cache: any edit changes the
             // generation and drops the cache. Mirrors Rust `Model.generation`.
             generation &+= 1
-            if let remaps = activeRemaps {
-                activeRemaps = nil
+            let appliedRemaps = activeRemaps
+            activeRemaps = nil
+            if let remaps = appliedRemaps {
                 applyFocusRemaps(oldValue, remaps)
                 watchTyping(oldValue, remaps: remaps.isEmpty ? nil : remaps)
             } else {
@@ -332,11 +333,14 @@ public class Model: ObservableObject {
             // tree (collapsed ancestors open). Here, at the chokepoint, so a
             // canvas click, an undo and a script step all reach it, and the
             // tree's draw never writes the store.
+            let nonEmptyRemaps = appliedRemaps.flatMap { $0.isEmpty ? nil : $0 }
             if oldValue.selection != document.selection {
                 revealLayersSelection(model: self)
                 // ALIGN.md §Panel state: a selection change that leaves the
                 // Align key out clears it, on every route (row 466).
-                syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue)
+                syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue, remaps: nonEmptyRemaps)
+            } else if nonEmptyRemaps != nil {
+                syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue, remaps: nonEmptyRemaps)
             }
             notify()
         }

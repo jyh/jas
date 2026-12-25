@@ -3330,8 +3330,12 @@ public func withStrokeBrushOverrides(_ element: Element, overrides: String?) -> 
 /// (disable, unlink, and the MAKE_MASK_BUTTON label flip per
 /// OPACITY.md § States).
 public func firstMask(_ document: Document) -> Mask? {
-    guard let first = document.selection.first else { return nil }
-    return document.tryGetElement(first.path)?.mask
+    for es in document.selection {
+        if let elem = document.tryGetElement(es.path) {
+            return elem.mask
+        }
+    }
+    return nil
 }
 
 /// True when **every** selected element has an opacity mask attached.

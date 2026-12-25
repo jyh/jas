@@ -3463,11 +3463,39 @@ public func alignKeyObjectPressIntercept(model: Model, store: StateStore,
 /// Align operation reads (`AlignInput`), else the global copy; both are
 /// cleared. Idempotent: safe to call when no key is designated.
 public func syncAlignKeyObjectFromSelection(model: Model, store: StateStore,
-                                            previous: Document? = nil) {
+                                            previous: Document? = nil,
+                                            remaps: [PathRemap]? = nil) {
     let keyPath = alignPathValue(store.getPanel("align_panel_content", "key_object_path"))
         ?? alignPathValue(store.get("align_key_object_path"))
     guard let keyPath else { return }
     let doc = model.document
+    if let rms = remaps {
+        var cur = keyPath
+        for rm in rms {
+            guard let next = rm.mapPath(cur) else {
+                store.set("align_key_object_path", NSNull())
+                store.setPanel("align_panel_content", "key_object_path", NSNull())
+                model.panelStateVersion &+= 1
+                return
+            }
+            cur = next
+        }
+        let stillSelected = doc.selection.contains { $0.path == cur }
+        let sameElement = previous.map { $0.tryGetElement(keyPath) == doc.tryGetElement(cur) } ?? true
+        if stillSelected && sameElement {
+            if cur != keyPath {
+                let marker: [String: Any] = ["__path__": cur]
+                store.set("align_key_object_path", marker)
+                store.setPanel("align_panel_content", "key_object_path", marker)
+                model.panelStateVersion &+= 1
+            }
+        } else {
+            store.set("align_key_object_path", NSNull())
+            store.setPanel("align_panel_content", "key_object_path", NSNull())
+            model.panelStateVersion &+= 1
+        }
+        return
+    }
     let stillSelected = doc.selection.contains { $0.path == keyPath }
     let sameElement = previous.map { $0.tryGetElement(keyPath) == doc.tryGetElement(keyPath) } ?? true
     if !(stillSelected && sameElement) {

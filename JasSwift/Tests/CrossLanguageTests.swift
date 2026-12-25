@@ -1910,6 +1910,11 @@ private func preservationPinReport(
         if let ip = initFocus["mask_isolation"] as? [Int] {
             model.maskIsolationPath = ip
         }
+        if let kp = initFocus["align_key"] as? [Int] {
+            let marker: [String: Any] = ["__path__": kp]
+            model.stateStore.set("align_key_object_path", marker)
+            model.stateStore.setPanel("align_panel_content", "key_object_path", marker)
+        }
         if let tp = initFocus["typing_path"] as? [Int] {
             hitPathForOpen = tp
             tool.onPress(ctx, x: 15, y: 25, shift: false, alt: false)
@@ -1954,6 +1959,12 @@ private func preservationPinReport(
             let want = exp["typing_path"] as? [Int]
             let got = model.currentEditSession?.path
             #expect(got == want, "\(name): typing_path got \(String(describing: got)) want \(String(describing: want))")
+        }
+        if exp.keys.contains("align_key") {
+            let want = exp["align_key"] as? [Int]
+            let got = alignPathValue(model.stateStore.getPanel("align_panel_content", "key_object_path"))
+                ?? alignPathValue(model.stateStore.get("align_key_object_path"))
+            #expect(got == want, "\(name): align_key got \(String(describing: got)) want \(String(describing: want))")
         }
         if exp.keys.contains("stroke_in_mask_of_id") {
             if let mid = exp["stroke_in_mask_of_id"] as? String {

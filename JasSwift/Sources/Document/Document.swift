@@ -703,10 +703,14 @@ public struct Document: Equatable {
         )
             .sorted { $0.lexicographicallyPrecedes($1) }.reversed()
         var doc = self
+        var activeLayer = doc.selectedLayer
         for path in sortedPaths where doc.tryGetElement(path) != nil {
             doc = doc.deleteElement(path)
+            if path.count == 1 && path[0] < activeLayer {
+                activeLayer -= 1
+            }
         }
-        let newLayer = doc.layers.isEmpty ? 0 : min(max(0, doc.selectedLayer), doc.layers.count - 1)
+        let newLayer = doc.layers.isEmpty ? 0 : min(max(0, activeLayer), doc.layers.count - 1)
         return Document(layers: doc.layers,
                            symbols: symbols,
                            selectedLayer: newLayer,

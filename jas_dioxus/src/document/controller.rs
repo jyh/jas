@@ -30,8 +30,12 @@ use crate::document::id_index::IndexResolver;
 /// Drives "first-element-wins" toggles in the Opacity panel (disable,
 /// unlink, and the MAKE_MASK_BUTTON label flip per OPACITY.md § States).
 pub fn first_mask(doc: &Document) -> Option<&Mask> {
-    let first = doc.selection.first()?;
-    doc.get_element(&first.path)?.common().mask.as_deref()
+    for es in &doc.selection {
+        if let Some(elem) = doc.get_element(&es.path) {
+            return elem.common().mask.as_deref();
+        }
+    }
+    None
 }
 
 /// True when **every** selected element has an opacity mask attached.

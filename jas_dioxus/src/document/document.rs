@@ -670,16 +670,20 @@ impl Document {
         paths.sort();
         paths.dedup();
         paths.reverse();
+        let mut active_layer = doc.selected_layer;
         for path in paths {
             if doc.get_element(&path).is_some() {
                 doc = doc.delete_element(&path);
+                if path.len() == 1 && path[0] < active_layer {
+                    active_layer -= 1;
+                }
             }
         }
         doc.selection.clear();
         doc.selected_layer = if doc.layers.is_empty() {
             0
         } else {
-            doc.selected_layer.min(doc.layers.len() - 1)
+            active_layer.min(doc.layers.len() - 1)
         };
         doc
     }

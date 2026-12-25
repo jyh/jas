@@ -146,6 +146,8 @@ class Model:
         # MASK_PREVIEW; exited by Alt-clicking again.
         # OPACITY.md §Preview interactions.
         self.mask_isolation_path: tuple[int, ...] | None = None
+        # Align key object path (ALIGN.md §Panel state).
+        self.align_key_object_path: tuple[int, ...] | None = None
         # Per-document view state (per ZOOM_TOOL.md §State persistence).
         # Persists across tab switches within a session; reset to
         # defaults on document open. Not serialized to disk in Phase 1.
@@ -362,6 +364,16 @@ class Model:
                     if hasattr(sess, "is_open"):
                         sess.is_open = False
                     self.current_edit_session = None
+
+        if self.align_key_object_path is not None:
+            old_kp = tuple(self.align_key_object_path)
+            mapped_kp = _chain(old_kp)
+            if mapped_kp is None:
+                self.align_key_object_path = None
+            else:
+                still_sel = any(es.path == mapped_kp for es in self._document.selection)
+                same_el = old_doc.get_element_opt(old_kp) == self._document.get_element_opt(mapped_kp)
+                self.align_key_object_path = mapped_kp if (still_sel and same_el) else None
 
     def snapshot(self) -> None:
         """Save the current document state for undo."""
