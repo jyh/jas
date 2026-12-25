@@ -1,0 +1,87 @@
+{
+  "_doc": [
+    "Row 879: the rule of _selectable_unit_hits (row 856) applied across click",
+    "(hit_test / hit_test_root / hit_test_deep), Direct Selection marquee",
+    "(partial_select_rect / directSelectRect), Group Selection marquee",
+    "(interior_select_rect / groupSelectRect), Magic Wand (walk_eligible_in /",
+    "doc.magic_wand.apply), and live-copy <use> resolution in marquee/click.",
+    "Replayed by Python (workspace_interpreter/tests/test_selection_transformed_wrappers.py),",
+    "Rust (jas_dioxus/src/interpreter/effects.rs), and Swift",
+    "(JasSwift/Tests/Tools/SelectionTransformedWrappersTests.swift)."
+  ],
+  "setup_svg": "transformed_hidden_locked.svg",
+  "click_cases": [
+    {"name": "click_wrap_hidden_misses", "x": 24, "y": 12, "deep": false, "root": null, "expect": null},
+    {"name": "deep_click_wrap_hidden_misses", "x": 24, "y": 12, "deep": true, "root": null, "expect": null},
+    {"name": "click_wrap_locked_misses", "x": 72, "y": 12, "deep": false, "root": null, "expect": null},
+    {"name": "deep_click_wrap_locked_misses", "x": 72, "y": 12, "deep": true, "root": null, "expect": null},
+    {"name": "click_wrap_group_hidden_member_misses", "x": 24, "y": 36, "deep": false, "root": null, "expect": null},
+    {"name": "deep_click_wrap_group_hidden_member_misses", "x": 24, "y": 36, "deep": true, "root": null, "expect": null},
+    {"name": "click_wrap_group_hidden_gap_misses", "x": 72, "y": 36, "deep": false, "root": null, "expect": null},
+    {"name": "deep_click_wrap_group_hidden_gap_misses", "x": 72, "y": 36, "deep": true, "root": null, "expect": null},
+    {"name": "click_wrap_group_hidden_visible_hits", "x": 132, "y": 36, "deep": false, "root": null, "expect": [0, 2]},
+    {"name": "deep_click_wrap_group_hidden_visible_hits", "x": 132, "y": 36, "deep": true, "root": null, "expect": [0, 2]},
+    {"name": "click_wrap_group_locked_member_misses", "x": 24, "y": 66, "deep": false, "root": null, "expect": null},
+    {"name": "deep_click_wrap_group_locked_member_misses", "x": 24, "y": 66, "deep": true, "root": null, "expect": null},
+    {"name": "click_wrap_group_locked_visible_hits", "x": 132, "y": 66, "deep": false, "root": null, "expect": [0, 3]},
+    {"name": "deep_click_wrap_group_locked_visible_hits", "x": 132, "y": 66, "deep": true, "root": null, "expect": [0, 3]},
+    {"name": "click_plain_group_hidden_misses", "x": 24, "y": 96, "deep": false, "root": null, "expect": null},
+    {"name": "click_plain_group_locked_misses", "x": 72, "y": 96, "deep": false, "root": null, "expect": null},
+    {"name": "click_group_of_wrappers_hits_group", "x": 159, "y": 90, "deep": false, "root": null, "expect": [0, 5]},
+    {"name": "deep_click_group_of_wrappers_hits_wrapper", "x": 159, "y": 90, "deep": true, "root": null, "expect": [0, 5, 0]},
+    {"name": "isolated_click_group_of_wrappers_hits_wrapper", "x": 159, "y": 90, "deep": false, "root": [0, 5], "expect": [0, 5, 0]},
+    {"name": "click_group_of_wrappers_misses_local_coords", "x": 15, "y": 90, "deep": false, "root": null, "expect": null},
+    {"name": "click_group_of_wrappers_misses_unshifted_wrapper", "x": 15, "y": 39, "deep": false, "root": null, "expect": null}
+  ],
+  "partial_marquee_cases": [
+    {"name": "partial_wrap_hidden_empty", "x": 10, "y": 4, "width": 30, "height": 18, "expect": []},
+    {"name": "partial_wrap_locked_empty", "x": 58, "y": 4, "width": 30, "height": 18, "expect": []},
+    {"name": "partial_wrap_group_hidden_member_empty", "x": 10, "y": 28, "width": 30, "height": 18, "expect": []},
+    {"name": "partial_wrap_group_hidden_gap_empty", "x": 58, "y": 28, "width": 30, "height": 18, "expect": []},
+    {"name": "partial_wrap_group_hidden_visible_corners", "x": 118, "y": 28, "width": 30, "height": 18, "expect": [{"path": [0, 2], "cps": [1, 2]}]},
+    {"name": "partial_wrap_group_hidden_visible_body_only", "x": 126, "y": 33, "width": 12, "height": 6, "expect": [{"path": [0, 2], "cps": []}]},
+    {"name": "partial_wrap_group_locked_member_empty", "x": 10, "y": 58, "width": 30, "height": 18, "expect": []},
+    {"name": "partial_wrap_group_locked_visible_corners", "x": 118, "y": 58, "width": 30, "height": 18, "expect": [{"path": [0, 3], "cps": [1, 2]}]},
+    {"name": "partial_plain_group_hidden_and_locked_empty", "x": 10, "y": 88, "width": 80, "height": 18, "expect": []},
+    {"name": "partial_group_of_wrappers_body_only", "x": 154, "y": 87, "width": 10, "height": 6, "expect": [{"path": [0, 5, 0], "cps": []}]},
+    {"name": "partial_group_of_wrappers_all_corners", "x": 148, "y": 82, "width": 24, "height": 18, "expect": [{"path": [0, 5, 0], "cps": [0, 1, 2, 3]}]}
+  ],
+  "group_marquee_cases": [
+    {"name": "group_wrap_hidden_empty", "x": 10, "y": 4, "width": 30, "height": 18, "expect": []},
+    {"name": "group_wrap_locked_empty", "x": 58, "y": 4, "width": 30, "height": 18, "expect": []},
+    {"name": "group_wrap_group_hidden_member_empty", "x": 10, "y": 28, "width": 30, "height": 18, "expect": []},
+    {"name": "group_wrap_group_hidden_gap_empty", "x": 58, "y": 28, "width": 30, "height": 18, "expect": []},
+    {"name": "group_wrap_group_hidden_visible", "x": 118, "y": 28, "width": 30, "height": 18, "expect": [[0, 2]]},
+    {"name": "group_wrap_group_locked_member_empty", "x": 10, "y": 58, "width": 30, "height": 18, "expect": []},
+    {"name": "group_wrap_group_locked_visible", "x": 118, "y": 58, "width": 30, "height": 18, "expect": [[0, 3]]},
+    {"name": "group_plain_group_hidden_and_locked_empty", "x": 10, "y": 88, "width": 80, "height": 18, "expect": []},
+    {"name": "group_of_wrappers_selects_outer_wrapper", "x": 154, "y": 87, "width": 10, "height": 6, "expect": [[0, 5, 0]]}
+  ],
+  "magic_wand_cases": [
+    {"name": "wand_red_seed_skips_wrap_hidden_and_group_hidden", "seed_fill": [255, 0, 0], "seed_path": [0, 6], "expect": [[0, 6]]},
+    {"name": "wand_green_seed_skips_wrap_locked_and_group_locked", "seed_fill": [0, 128, 0], "seed_path": [0, 6], "expect": [[0, 6]]},
+    {"name": "wand_blue_seed_selects_visible_wrapped_members", "seed_fill": [0, 0, 255], "seed_path": [0, 6], "expect": [[0, 2], [0, 3], [0, 5, 0], [0, 6]]},
+    {"name": "wand_unfilled_seed_skips_wrapped_groups", "seed_fill": null, "seed_path": [0, 6], "expect": [[0, 6]]},
+    {"name": "wand_hidden_wrapper_seed_selects_nothing", "seed_fill": [255, 0, 0], "seed_path": [0, 0], "expect": []},
+    {"name": "wand_locked_wrapper_seed_selects_nothing", "seed_fill": [0, 128, 0], "seed_path": [0, 1], "expect": []},
+    {"name": "wand_wrapped_blue_seed_selects_other_blue_shapes", "seed_fill": [0, 0, 255], "seed_path": [0, 5, 0], "expect": [[0, 2], [0, 3], [0, 5, 0], [0, 6]]}
+  ],
+  "hollow_transformed_svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\">\n  <g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\">\n    <g id=\"wrap-hollow\" data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"matrix(2,0,0,1,0,0)\">\n      <rect x=\"16\" y=\"16\" width=\"64\" height=\"64\" fill=\"none\" stroke=\"rgb(0,0,0)\" stroke-width=\"2\"/>\n      <g display=\"none\" data-jas-transformed-source=\"true\">\n        <rect x=\"8\" y=\"16\" width=\"32\" height=\"64\" fill=\"none\" stroke=\"rgb(0,0,0)\" stroke-width=\"2\"/>\n      </g>\n    </g>\n  </g>\n</svg>\n",
+  "hollow_click_cases": [
+    {"name": "hollow_transformed_middle_misses", "x": 36, "y": 36, "deep": false, "expect": null},
+    {"name": "hollow_transformed_middle_deep_misses", "x": 36, "y": 36, "deep": true, "expect": null},
+    {"name": "hollow_transformed_edge_hits", "x": 12, "y": 36, "deep": false, "expect": [0, 0]},
+    {"name": "hollow_transformed_edge_deep_hits", "x": 12, "y": 36, "deep": true, "expect": [0, 0]}
+  ],
+  "live_copy_svg": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\">\n  <defs>\n    <rect id=\"src\" x=\"16\" y=\"16\" width=\"16\" height=\"16\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>\n  </defs>\n  <g inkscape:groupmode=\"layer\" inkscape:label=\"Layer 1\">\n    <g id=\"grp-use\">\n      <use href=\"#src\" transform=\"translate(80, 0)\"/>\n    </g>\n    <g id=\"wrap-use\" data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"matrix(2,0,0,1,0,0)\">\n      <rect x=\"24\" y=\"64\" width=\"32\" height=\"16\" fill=\"rgb(255,0,0)\" stroke=\"none\"/>\n      <g display=\"none\" data-jas-transformed-source=\"true\">\n        <use href=\"#src\" transform=\"translate(0, 64)\"/>\n      </g>\n    </g>\n  </g>\n</svg>\n",
+  "live_copy_cases": [
+    {"name": "marquee_live_copy_in_group_hits_drawn", "kind": "select_rect", "x": 74, "y": 14, "width": 8, "height": 8, "expect": [[0, 0]]},
+    {"name": "marquee_live_copy_in_wrapper_hits_drawn", "kind": "select_rect", "x": 32, "y": 62, "width": 8, "height": 8, "expect": [[0, 1]]},
+    {"name": "marquee_live_copy_misses_origin", "kind": "select_rect", "x": -2, "y": -2, "width": 6, "height": 6, "expect": []},
+    {"name": "lasso_live_copy_in_group_hits_drawn", "kind": "select_polygon", "polygon": [[74, 14], [82, 14], [82, 22], [74, 22]], "expect": [[0, 0]]},
+    {"name": "lasso_live_copy_in_wrapper_hits_drawn", "kind": "select_polygon", "polygon": [[32, 62], [40, 62], [40, 70], [32, 70]], "expect": [[0, 1]]},
+    {"name": "click_live_copy_in_group_hits_drawn", "kind": "hit_test", "x": 78, "y": 18, "deep": false, "expect": [0, 0]},
+    {"name": "click_live_copy_in_wrapper_hits_drawn", "kind": "hit_test", "x": 36, "y": 66, "deep": false, "expect": [0, 1]},
+    {"name": "deep_click_live_copy_in_wrapper_hits_drawn", "kind": "hit_test", "x": 36, "y": 66, "deep": true, "expect": [0, 1]}
+  ]
+}

@@ -886,7 +886,7 @@ public class Controller {
     /// wrapper is one leaf. Twin of Rust `select_recursive`.
     private func selectRecursive(_ model: Model,
                                  isolated: [Int]? = nil,
-                                 leafHandler: ([Int], Element, Transform?) -> ElementSelection?,
+                                 leafHandler: ([Int], Element, Visibility, Transform?) -> ElementSelection?,
                                  extend: Bool) {
         let doc = model.document
         var selection: Selection = []
@@ -912,7 +912,7 @@ public class Controller {
                 let childFrame = compose(frame, v.transform)
                 for (i, child) in v.children.enumerated() { check(path + [i], child, effective, childFrame) }
             default:
-                if let es = leafHandler(path, elem, frame) {
+                if let es = leafHandler(path, elem, effective, frame) {
                     selection.append(es)
                 }
             }
@@ -984,15 +984,42 @@ public class Controller {
 
     public func groupSelectRect(x: Double, y: Double, width: Double, height: Double, extend: Bool = false) {
         let resolver = hitResolver
-        selectRecursive(model, leafHandler: { path, elem, _ in
-            elementIntersectsRectWith(elem, x, y, width, height, resolver)
-                ? ElementSelection.all(path) : nil
+        let corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+        let bodyPred: (Element, Transform?) -> Bool = { [self] elem, parent in
+            guard let p = parent else { return elementIntersectsRectWith(elem, x, y, width, height, resolver) }
+            guard let poly = polygonInParentSpace(corners, p) else { return false }
+            return elementIntersectsPolygonWith(elem, poly, resolver)
+        }
+        selectRecursive(model, leafHandler: { [self] path, elem, vis, parent in
+            let hit: Bool
+            if case .live(.transformed) = elem {
+                hit = selectableUnitHits(elem, vis, parent, bodyPred)
+            } else {
+                hit = bodyPred(elem, parent)
+            }
+            return hit ? ElementSelection.all(path) : nil
         }, extend: extend)
     }
 
     public func directSelectRect(x: Double, y: Double, width: Double, height: Double, extend: Bool = false) {
         let resolver = hitResolver
-        selectRecursive(model, isolated: model.layersIsolationStack.last, leafHandler: { path, elem, parent in
+        let corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)]
+        let bodyPred: (Element, Transform?) -> Bool = { [self] elem, parent in
+            guard let p = parent else { return elementIntersectsRectWith(elem, x, y, width, height, resolver) }
+            guard let poly = polygonInParentSpace(corners, p) else { return false }
+            return elementIntersectsPolygonWith(elem, poly, resolver)
+        }
+        selectRecursive(model, isolated: model.layersIsolationStack.last, leafHandler: { [self] path, elem, vis, parent in
+            // A non-isolated TransformedElem wrapper follows the same
+            // selectableUnitHits rule as selectFlat (row 879): if no free,
+            // visible leaf inside intersects the marquee, neither its body nor
+            // its raw bounding-box corners may be selected.
+            let isWrapper: Bool
+            if case .live(.transformed) = elem { isWrapper = true } else { isWrapper = false }
+            let bodyHit = isWrapper
+                ? selectableUnitHits(elem, vis, parent, bodyPred)
+                : bodyPred(elem, parent)
+            if isWrapper && !bodyHit { return nil }
             // The marquee is in DOCUMENT space and is compared where the
             // element is DRAWN (transform-correct path verbs S3): each control
             // point through the full frame (`parent` · own), the body by mapping
@@ -1016,15 +1043,6 @@ public class Controller {
                 let pt = full.map { $0.applyPoint(local.0, local.1) } ?? local
                 return pointInRect(pt.0, pt.1, x, y, width, height) ? i : nil
             }
-            let bodyHit: Bool = {
-                guard let p = parent else {
-                    return elementIntersectsRectWith(elem, x, y, width, height, resolver)
-                }
-                guard let inv = p.inverse() else { return false }
-                let poly = [inv.applyPoint(x, y), inv.applyPoint(x + width, y),
-                            inv.applyPoint(x + width, y + height), inv.applyPoint(x, y + height)]
-                return elementIntersectsPolygonWith(elem, poly, resolver)
-            }()
             if !hitCPs.isEmpty {
                 return ElementSelection.partial(path, hitCPs)
             } else if bodyHit {

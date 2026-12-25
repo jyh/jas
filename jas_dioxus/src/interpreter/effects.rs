@@ -6858,6 +6858,15 @@ fn magic_wand_apply(
     let Some(seed_elem) = doc.get_element(&seed_path_vec_for_get)
         .map(|e| (*e).clone())
     else { return; };
+    if seed_elem.locked()
+        || seed_elem.visibility() == crate::geometry::element::Visibility::Invisible
+        || (matches!(
+            seed_elem,
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
+        ) && !has_eligible_leaf(&seed_elem))
+    {
+        return;
+    }
 
     // Read the nine state.magic_wand_* keys into a config.
     let cfg = read_magic_wand_config(store, ctx);
@@ -6871,12 +6880,10 @@ fn magic_wand_apply(
         // The seed itself is always part of its own wand result,
         // regardless of self-match (e.g. Fill enabled at tol 0
         // on a None-fill seed).
-        if path == seed_path_vec.as_slice() {
-            matches.push(path.to_vec());
-            return;
-        }
-        if magic_wand_match(&seed_elem, candidate, &cfg) {
-            matches.push(path.to_vec());
+        if path == seed_path_vec.as_slice() || magic_wand_match(&seed_elem, candidate, &cfg) {
+            if matches.last().map(|p| p.as_slice()) != Some(path) {
+                matches.push(path.to_vec());
+            }
         }
     });
 
@@ -7102,11 +7109,27 @@ fn read_eyedropper_config(
     cfg
 }
 
+fn has_eligible_leaf(elem: &Element) -> bool {
+    use crate::geometry::element::Visibility;
+    if elem.locked() || elem.visibility() == Visibility::Invisible {
+        return false;
+    }
+    match elem {
+        Element::Group(g) => g.children.iter().any(|c| has_eligible_leaf(c)),
+        Element::Layer(l) => l.children.iter().any(|c| has_eligible_leaf(c)),
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+            has_eligible_leaf(&t.child)
+        }
+        _ => true,
+    }
+}
+
 /// Walk the document and invoke `visit(path, element)` for every
 /// leaf element that passes the §Eligibility filter — locked /
 /// hidden / mask-subtree / Compound Shape operands / containers
 /// (Group / Layer themselves) are skipped. Containers descend
-/// into their children.
+/// into their children; TransformedElem wrappers descend into
+/// their child while keeping the wrapper's path as one unit (row 879).
 fn walk_eligible<F: FnMut(&[usize], &Element)>(
     doc: &crate::document::document::Document,
     cur_path: &mut Vec<usize>,
@@ -7114,13 +7137,13 @@ fn walk_eligible<F: FnMut(&[usize], &Element)>(
 ) {
     for (li, layer) in doc.layers.iter().enumerate() {
         cur_path.push(li);
-        walk_eligible_in(layer, cur_path, visit);
+        walk_eligible_in(layer, cur_path, false, visit);
         cur_path.pop();
     }
 }
 
 fn walk_eligible_in<F: FnMut(&[usize], &Element)>(
-    elem: &Element, cur_path: &mut Vec<usize>, visit: &mut F,
+    elem: &Element, cur_path: &mut Vec<usize>, in_wrapper: bool, visit: &mut F,
 ) {
     use crate::geometry::element::Visibility;
     if elem.locked() { return; }
@@ -7128,17 +7151,28 @@ fn walk_eligible_in<F: FnMut(&[usize], &Element)>(
     match elem {
         Element::Group(g) => {
             for (i, child) in g.children.iter().enumerate() {
-                cur_path.push(i);
-                walk_eligible_in(child, cur_path, visit);
-                cur_path.pop();
+                if !in_wrapper {
+                    cur_path.push(i);
+                }
+                walk_eligible_in(child, cur_path, in_wrapper, visit);
+                if !in_wrapper {
+                    cur_path.pop();
+                }
             }
         }
         Element::Layer(l) => {
             for (i, child) in l.children.iter().enumerate() {
-                cur_path.push(i);
-                walk_eligible_in(child, cur_path, visit);
-                cur_path.pop();
+                if !in_wrapper {
+                    cur_path.push(i);
+                }
+                walk_eligible_in(child, cur_path, in_wrapper, visit);
+                if !in_wrapper {
+                    cur_path.pop();
+                }
             }
+        }
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+            walk_eligible_in(&t.child, cur_path, true, visit);
         }
         // Mask-subtree elements aren't reachable through
         // doc.layers iteration — masks are stored on common.mask
@@ -16895,5 +16929,208 @@ mod scale_drag_corpus_tests {
             drag_vectors.len(),
             failures.join("\n")
         );
+    }
+
+    #[test]
+    fn row879_selection_transformed_wrappers_corpus() {
+        use crate::document::controller::Controller;
+        use crate::document::document::SelectionKind;
+        use crate::document::model::Model;
+        use crate::geometry::element::{Color, CommonProps, Element, Fill, RectElem};
+        use crate::geometry::svg::svg_to_document;
+        use crate::interpreter::doc_primitives::{
+            hit_test, hit_test_deep, hit_test_root, register_document,
+        };
+        use crate::interpreter::effects::run_effects;
+        use crate::interpreter::expr_types::Value;
+        use crate::interpreter::state_store::StateStore;
+
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/selection_transformed_wrappers.json"
+        ));
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture json");
+        let setup_svg = include_str!(concat!(
+            "../../../test_fixtures/",
+            "svg/transformed_hidden_locked.svg"
+        ));
+        assert_eq!(fixture["setup_svg"].as_str(), Some("transformed_hidden_locked.svg"));
+        let base_doc = svg_to_document(setup_svg);
+
+        let parse_opt_path = |v: &serde_json::Value| -> Value {
+            match v.as_array() {
+                None => Value::Null,
+                Some(arr) => Value::Path(arr.iter().map(|n| n.as_u64().unwrap() as usize).collect()),
+            }
+        };
+
+        // 1. Click cases (hit_test / hit_test_root / hit_test_deep)
+        {
+            let _g = register_document(base_doc.clone());
+            for c in fixture["click_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let x = c["x"].as_f64().unwrap();
+                let y = c["y"].as_f64().unwrap();
+                let got = if let Some(root) = c["root"].as_array() {
+                    let rp: Vec<usize> = root.iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                    hit_test_root(x, y, &rp)
+                } else if c["deep"].as_bool().unwrap() {
+                    hit_test_deep(x, y)
+                } else {
+                    hit_test(x, y)
+                };
+                let expect = parse_opt_path(&c["expect"]);
+                assert_eq!(got, expect, "click {name}: got {got:?}, want {expect:?}");
+            }
+        }
+
+        // 2. Direct Selection marquee (partial_select_rect)
+        for c in fixture["partial_marquee_cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let mut model = Model::new(base_doc.clone(), None);
+            Controller::partial_select_rect(
+                &mut model,
+                c["x"].as_f64().unwrap(),
+                c["y"].as_f64().unwrap(),
+                c["width"].as_f64().unwrap(),
+                c["height"].as_f64().unwrap(),
+                false,
+            );
+            let mut got: Vec<(Vec<usize>, Vec<usize>)> = model
+                .document()
+                .selection
+                .iter()
+                .map(|es| {
+                    let cps = match &es.kind {
+                        SelectionKind::Partial(s) => s.iter().collect(),
+                        SelectionKind::All => vec![usize::MAX],
+                    };
+                    (es.path.clone(), cps)
+                })
+                .collect();
+            got.sort_by(|a, b| a.0.cmp(&b.0));
+            let expect: Vec<(Vec<usize>, Vec<usize>)> = c["expect"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| {
+                    let p: Vec<usize> = item["path"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                    let cps: Vec<usize> = item["cps"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                    (p, cps)
+                })
+                .collect();
+            assert_eq!(got, expect, "partial {name}: got {got:?}, want {expect:?}");
+        }
+
+        // 3. Magic Wand cases
+        for c in fixture["magic_wand_cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let fill = c["seed_fill"].as_array().map(|rgb| {
+                Fill::new(Color::rgb(
+                    rgb[0].as_f64().unwrap() / 255.0,
+                    rgb[1].as_f64().unwrap() / 255.0,
+                    rgb[2].as_f64().unwrap() / 255.0,
+                ))
+            });
+            let seed_rect = Element::Rect(RectElem {
+                x: 200.0, y: 10.0, width: 16.0, height: 16.0, rx: 0.0, ry: 0.0,
+                fill, stroke: None, common: CommonProps::default(),
+                fill_gradient: None, stroke_gradient: None,
+            });
+            let mut doc = base_doc.clone();
+            if let Element::Layer(ref mut l) = doc.layers[0] {
+                l.children.push(std::rc::Rc::new(seed_rect));
+            }
+            let mut model = Model::new(doc, None);
+            let mut store = StateStore::new();
+            store.set("magic_wand_fill_color", serde_json::json!(true));
+            store.set("magic_wand_fill_tolerance", serde_json::json!(32));
+            store.set("magic_wand_stroke_color", serde_json::json!(true));
+            store.set("magic_wand_stroke_tolerance", serde_json::json!(32));
+            store.set("magic_wand_stroke_weight", serde_json::json!(true));
+            store.set("magic_wand_stroke_weight_tolerance", serde_json::json!(5.0));
+            store.set("magic_wand_opacity", serde_json::json!(true));
+            store.set("magic_wand_opacity_tolerance", serde_json::json!(5));
+            store.set("magic_wand_blending_mode", serde_json::json!(false));
+            let effects = vec![serde_json::json!({
+                "doc.magic_wand.apply": {
+                    "seed": c["seed_path"],
+                    "mode": "'replace'",
+                }
+            })];
+            run_effects(&effects, &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+            let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+            got.sort();
+            let expect: Vec<Vec<usize>> = c["expect"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                .collect();
+            assert_eq!(got, expect, "wand {name}: got {got:?}, want {expect:?}");
+        }
+
+        // 4. Hollow TransformedElem click cases
+        {
+            let hollow_doc = svg_to_document(fixture["hollow_transformed_svg"].as_str().unwrap());
+            let _g = register_document(hollow_doc);
+            for c in fixture["hollow_click_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                let x = c["x"].as_f64().unwrap();
+                let y = c["y"].as_f64().unwrap();
+                let got = if c["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) };
+                let expect = parse_opt_path(&c["expect"]);
+                assert_eq!(got, expect, "hollow {name}: got {got:?}, want {expect:?}");
+            }
+        }
+
+        // 5. Live-copy <use> in Group and TransformedElem
+        {
+            let live_doc = svg_to_document(fixture["live_copy_svg"].as_str().unwrap());
+            for c in fixture["live_copy_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                match c["kind"].as_str().unwrap() {
+                    "select_rect" => {
+                        let mut model = Model::new(live_doc.clone(), None);
+                        Controller::select_rect(
+                            &mut model,
+                            c["x"].as_f64().unwrap(),
+                            c["y"].as_f64().unwrap(),
+                            c["width"].as_f64().unwrap(),
+                            c["height"].as_f64().unwrap(),
+                            false,
+                        );
+                        let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                        got.sort();
+                        let expect: Vec<Vec<usize>> = c["expect"].as_array().unwrap().iter()
+                            .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                            .collect();
+                        assert_eq!(got, expect, "live {name}: got {got:?}, want {expect:?}");
+                    }
+                    "select_polygon" => {
+                        let mut model = Model::new(live_doc.clone(), None);
+                        let poly: Vec<(f64, f64)> = c["polygon"].as_array().unwrap().iter()
+                            .map(|pt| (pt[0].as_f64().unwrap(), pt[1].as_f64().unwrap()))
+                            .collect();
+                        Controller::select_polygon(&mut model, &poly, false);
+                        let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                        got.sort();
+                        let expect: Vec<Vec<usize>> = c["expect"].as_array().unwrap().iter()
+                            .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                            .collect();
+                        assert_eq!(got, expect, "live {name}: got {got:?}, want {expect:?}");
+                    }
+                    "hit_test" => {
+                        let _g = register_document(live_doc.clone());
+                        let x = c["x"].as_f64().unwrap();
+                        let y = c["y"].as_f64().unwrap();
+                        let got = if c["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) };
+                        let expect = parse_opt_path(&c["expect"]);
+                        assert_eq!(got, expect, "live {name}: got {got:?}, want {expect:?}");
+                    }
+                    other => panic!("unknown kind {other}"),
+                }
+            }
+        }
     }
 }

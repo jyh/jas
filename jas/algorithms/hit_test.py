@@ -8,10 +8,10 @@ depend on the document model — only on element geometry.
 from __future__ import annotations
 
 from geometry.element import (
-    Circle, CompoundShape, Element, Ellipse, GeneratedElem, Group, Layer,
+    Circle, CompoundShape, Element, ElementResolver, Ellipse, GeneratedElem, Group, Layer,
     LiveElement, Line, Path, Polygon, Polyline, RecordedElem, Rect,
-    ReferenceElem, Text, TextPath, Transform, TransformedElem,
-    control_point_count,
+    ReferenceElem, Text, TextPath, Transform, TransformedElem, Within,
+    _resolved_live_bounds, control_point_count,
     PathWalk,
 )
 
@@ -159,7 +159,8 @@ def ellipse_intersects_polygon(cx: float, cy: float, erx: float, ery: float,
 # Element-level queries
 # ---------------------------------------------------------------------------
 
-def segments_of_element(elem: Element) -> list[tuple[float, float, float, float]]:
+def segments_of_element(elem: Element,
+                        resolver: ElementResolver | None = None) -> list[tuple[float, float, float, float]]:
     """Return the line segments that make up the visible drawn edges of an element."""
     match elem:
         case Line(x1=x1, y1=y1, x2=x2, y2=y2):
@@ -185,14 +186,26 @@ def segments_of_element(elem: Element) -> list[tuple[float, float, float, float]
         case CompoundShape():
             from geometry.live import DEFAULT_PRECISION
             segs: list[tuple[float, float, float, float]] = []
-            for ring in elem.evaluate(DEFAULT_PRECISION):
+            rings = (
+                elem.evaluate_with(DEFAULT_PRECISION, resolver, set())
+                if resolver is not None else elem.evaluate(DEFAULT_PRECISION)
+            )
+            for ring in rings:
+                _push_ring_segments(ring, segs)
+            return segs
+        case RecordedElem() | GeneratedElem():
+            if resolver is None:
+                return []
+            from geometry.live import DEFAULT_PRECISION
+            segs = []
+            for ring in elem.evaluate_with(DEFAULT_PRECISION, resolver, set()):
                 _push_ring_segments(ring, segs)
             return segs
         # No coordinates without a resolver, and this verb has none: a
         # dangling reference evaluates to empty (REFERENCE_GRAPH.md §3).
         # Explicit rather than folded into the catch-all, so a new live
         # kind has to say which side of that line it falls on.
-        case ReferenceElem() | RecordedElem() | GeneratedElem() | TransformedElem():
+        case ReferenceElem() | TransformedElem():
             return []
         case _:
             return []
@@ -208,7 +221,8 @@ def _push_ring_segments(ring, segs: list) -> None:
 
 
 def element_intersects_rect(elem: Element,
-                            rx: float, ry: float, rw: float, rh: float) -> bool:
+                            rx: float, ry: float, rw: float, rh: float,
+                            *, resolver: ElementResolver | None = None) -> bool:
     """Test whether the visible drawn portion of elem intersects the selection rect."""
     if elem.transform is not None:
         inv = elem.transform.inverse()
@@ -220,14 +234,24 @@ def element_intersects_rect(elem: Element,
             inv.apply_point(rx + rw, ry + rh),
             inv.apply_point(rx, ry + rh),
         ]
-        return _element_intersects_polygon_local(elem, corners)
-    return _element_intersects_rect_local(elem, rx, ry, rw, rh)
+        return _element_intersects_polygon_local(elem, corners, resolver=resolver)
+    return _element_intersects_rect_local(elem, rx, ry, rw, rh, resolver=resolver)
 
 
 def _element_intersects_rect_local(elem: Element,
-                                   rx: float, ry: float, rw: float, rh: float) -> bool:
+                                   rx: float, ry: float, rw: float, rh: float,
+                                   *, resolver: ElementResolver | None = None) -> bool:
     """Rect hit-test against raw (untransformed) coordinates."""
     match elem:
+        case ReferenceElem():
+            if resolver is None:
+                return False
+            original = elem.drawn(resolver)
+            if original is None:
+                return False
+            return element_intersects_rect(
+                original, rx, ry, rw, rh, resolver=Within(resolver, elem.target)
+            )
         case TransformedElem():
             inv = elem.matrix.inverse()
             if inv is None:
@@ -238,7 +262,7 @@ def _element_intersects_rect_local(elem: Element,
                 inv.apply_point(rx + rw, ry + rh),
                 inv.apply_point(rx, ry + rh),
             ]
-            return element_intersects_polygon(elem.child, corners)
+            return element_intersects_polygon(elem.child, corners, resolver=resolver)
         case Line():
             return segment_intersects_rect(elem.x1, elem.y1, elem.x2, elem.y2,
                                             rx, ry, rw, rh)
@@ -279,12 +303,12 @@ def _element_intersects_rect_local(elem: Element,
         # segments, never its bounding box alone, or a marquee in a
         # compound shape's hole selects it.
         case Path() | LiveElement():
-            segs = segments_of_element(elem)
+            segs = segments_of_element(elem, resolver=resolver)
             if elem.fill is not None:
                 endpoints = [(s[0], s[1]) for s in segs] + [(s[2], s[3]) for s in segs]
                 if any(point_in_rect(px, py, rx, ry, rw, rh) for px, py in endpoints):
                     return True
-                if _region_corner_inside_bounds(elem, rx, ry, rw, rh):
+                if _region_corner_inside_bounds(elem, rx, ry, rw, rh, resolver=resolver):
                     return True
             return any(segment_intersects_rect(*seg, rx, ry, rw, rh) for seg in segs)
 
@@ -296,13 +320,17 @@ def _element_intersects_rect_local(elem: Element,
 
 
 def _region_corner_inside_bounds(elem: Element,
-                                 rx: float, ry: float, rw: float, rh: float) -> bool:
+                                 rx: float, ry: float, rw: float, rh: float,
+                                 *, resolver: ElementResolver | None = None) -> bool:
     """A marquee may lie WHOLLY INSIDE a filled shape: it touches no vertex
     and crosses no segment, yet every point of it is painted. The polygon
     path has always had this clause (a region vertex inside the bounds);
     this is the rect path's copy, so the two agree by construction. It is
     the bounding box on both paths, as in both ports."""
-    bx, by, bw, bh = elem.bounds()
+    b = _resolved_live_bounds(elem, resolver) if isinstance(elem, LiveElement) else elem.bounds()
+    if b is None:
+        return False
+    bx, by, bw, bh = b
     return any(point_in_rect(px, py, bx, by, bw, bh)
                for px, py in ((rx, ry), (rx + rw, ry),
                               (rx + rw, ry + rh), (rx, ry + rh)))
@@ -341,27 +369,38 @@ def segment_intersects_polygon(x1: float, y1: float, x2: float, y2: float,
 
 
 def element_intersects_polygon(elem: Element,
-                               poly: list[tuple[float, float]]) -> bool:
+                               poly: list[tuple[float, float]],
+                               *, resolver: ElementResolver | None = None) -> bool:
     """Test whether the visible drawn portion of elem intersects the polygon."""
     if elem.transform is not None:
         inv = elem.transform.inverse()
         if inv is None:
             return False
         local_poly = [inv.apply_point(x, y) for x, y in poly]
-        return _element_intersects_polygon_local(elem, local_poly)
-    return _element_intersects_polygon_local(elem, poly)
+        return _element_intersects_polygon_local(elem, local_poly, resolver=resolver)
+    return _element_intersects_polygon_local(elem, poly, resolver=resolver)
 
 
 def _element_intersects_polygon_local(elem: Element,
-                                      poly: list[tuple[float, float]]) -> bool:
+                                      poly: list[tuple[float, float]],
+                                      *, resolver: ElementResolver | None = None) -> bool:
     """Polygon hit-test against raw (untransformed) coordinates."""
     match elem:
+        case ReferenceElem():
+            if resolver is None:
+                return False
+            original = elem.drawn(resolver)
+            if original is None:
+                return False
+            return element_intersects_polygon(
+                original, poly, resolver=Within(resolver, elem.target)
+            )
         case TransformedElem():
             inv = elem.matrix.inverse()
             if inv is None:
                 return False
             child_poly = [inv.apply_point(x, y) for x, y in poly]
-            return element_intersects_polygon(elem.child, child_poly)
+            return element_intersects_polygon(elem.child, child_poly, resolver=resolver)
         case Line():
             return segment_intersects_polygon(elem.x1, elem.y1, elem.x2, elem.y2, poly)
         case Rect():
@@ -399,12 +438,13 @@ def _element_intersects_polygon_local(elem: Element,
             return any(segment_intersects_polygon(*seg, poly) for seg in rect_segs)
         case _:
             if elem.fill is not None:
-                segs = segments_of_element(elem)
+                segs = segments_of_element(elem, resolver=resolver)
                 endpoints = [(s[0], s[1]) for s in segs] + [(s[2], s[3]) for s in segs]
                 if any(point_in_polygon(px, py, poly) for px, py in endpoints):
                     return True
-                if any(point_in_rect(px, py, *elem.bounds()) for px, py in poly):
+                b = _resolved_live_bounds(elem, resolver) if isinstance(elem, LiveElement) else elem.bounds()
+                if b is not None and any(point_in_rect(px, py, *b) for px, py in poly):
                     return True
                 return any(segment_intersects_polygon(*seg, poly) for seg in segs)
             return any(segment_intersects_polygon(*seg, poly)
-                       for seg in segments_of_element(elem))
+                       for seg in segments_of_element(elem, resolver=resolver))
