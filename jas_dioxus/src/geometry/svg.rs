@@ -145,6 +145,23 @@ pub(super) fn parse_view_box(v: &str) -> Option<[f64; 4]> {
     (left.is_done() && nums[2] > 0.0 && nums[3] > 0.0).then_some(nums)
 }
 
+/// Computed root `<svg>` font-size in CSS px (default 16 px, matching Chrome).
+fn root_font_px(root: &XmlNode) -> f64 {
+    let Some(raw) = root.attrs.get("font-size") else {
+        return 16.0;
+    };
+    let (init_vw, init_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
+    foreign::font_size_vp(raw, 16.0, 16.0, init_vw, init_vh)
+        .filter(|v| v.is_finite())
+        .unwrap_or(16.0)
+}
+
+/// Concrete root `<svg>` width/height length in CSS px (absolute, font-relative,
+/// or `calc()` thereof; rejects `%`, viewport-relative units, and negative values).
+fn root_length_px(s: &str, root_font: f64) -> Option<f64> {
+    foreign::length(s, f64::NAN, root_font, root_font).filter(|v| v.is_finite() && *v >= 0.0)
+}
+
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
 /// `viewBox` (SVG 1.1 §7.7). With no `viewBox`, user units are px whatever
 /// the root size says. With both axes sized, the default
@@ -159,8 +176,9 @@ fn root_user_unit_pt(root: &XmlNode) -> f64 {
     let Some(vb) = root.attrs.get("viewBox").and_then(|v| parse_view_box(v)) else {
         return PX_TO_PT;
     };
-    let sx = root.attrs.get("width").and_then(|w| absolute_length_px(w)).map(|w| w / vb[2]);
-    let sy = root.attrs.get("height").and_then(|h| absolute_length_px(h)).map(|h| h / vb[3]);
+    let root_font = root_font_px(root);
+    let sx = root.attrs.get("width").and_then(|w| root_length_px(w, root_font)).map(|w| w / vb[2]);
+    let sy = root.attrs.get("height").and_then(|h| root_length_px(h, root_font)).map(|h| h / vb[3]);
     let px_per_unit = match (sx, sy) {
         (Some(a), Some(b)) => a.min(b),
         (Some(a), None) | (None, Some(a)) => a,
@@ -13596,6 +13614,13 @@ pub fn svg_to_document(svg: &str) -> Document {
 /// no drawable content legitimately yields an empty `Document`, and saying
 /// otherwise would refuse real blank drawings.
 pub fn try_svg_to_document(svg: &str) -> Option<Document> {
+    try_svg_to_document_with_sheet(svg, false).map(|(doc, _)| doc)
+}
+
+fn try_svg_to_document_with_sheet(
+    svg: &str,
+    capture_sheet: bool,
+) -> Option<(Document, Option<crate::document::artboard::Artboard>)> {
     let mut root = parse_xml(svg)?;
     let use_css_ctx = apply_css_only(&mut root, true);
     let old_jas = is_old_jas_svg(&root);
@@ -13604,9 +13629,11 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     if !defer_flatten {
         flatten_deep_groups(&mut root);
     }
+    foreign::open_font(&mut root);
     let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
+    let sheet = if capture_sheet { root_sheet(&root) } else { None };
     foreign::settle(&mut root, root_unit, use_css_ctx.as_ref());
     // Row 574: `<use>` expansion during `foreign::settle` can compose shallow
     // definitions into >64 nested groups; flatten a second time (fast no-op
@@ -13701,7 +13728,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
         // Some(...): a well-formed SVG with no drawable layers is an EMPTY
         // drawing, not a parse failure. Only `parse_xml` returning None is a
         // failure, and it is handled at the top.
-        return Some(d);
+        return Some((d, sheet));
     }
     let doc = Document {
         layers,
@@ -13715,7 +13742,7 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
     };
     // Opacity normalization, then enforce the unique-id invariant
     // (first-pre-order-wins) so the live-reference index never collides.
-    Some(dedupe_element_ids(&normalize_document(&doc)))
+    Some((dedupe_element_ids(&normalize_document(&doc)), sheet))
 }
 
 /// Parse <inkscape:page> children of any top-level
@@ -13735,9 +13762,14 @@ pub fn try_svg_to_document(svg: &str) -> Option<Document> {
 /// person is where a stated paper size should become the page they print on,
 /// and where a Letter default used to be invented instead.
 pub fn open_svg_document(svg: &str) -> Document {
-    let mut doc = svg_to_document(svg);
-    open_pages(&mut doc, svg);
-    doc
+    if let Some((mut doc, sheet)) = try_svg_to_document_with_sheet(svg, true) {
+        finalize_open_pages(&mut doc, sheet);
+        doc
+    } else {
+        let mut doc = Document::default();
+        finalize_open_pages(&mut doc, None);
+        doc
+    }
 }
 
 /// [`open_svg_document`] for a caller that must REFUSE a file it cannot read
@@ -13746,8 +13778,8 @@ pub fn open_svg_document(svg: &str) -> Document {
 /// export read the codec alone, so every drawing opened on WinUI had NO
 /// artboard and its Artboards panel drew no rows (flask STATUS § 313).
 pub fn try_open_svg_document(svg: &str) -> Option<Document> {
-    let mut doc = try_svg_to_document(svg)?;
-    open_pages(&mut doc, svg);
+    let (mut doc, sheet) = try_svg_to_document_with_sheet(svg, true)?;
+    finalize_open_pages(&mut doc, sheet);
     Some(doc)
 }
 
@@ -13763,12 +13795,9 @@ pub fn open_svg_or_refuse(svg: &str, filename: &str) -> Result<Document, serde_j
 
 /// The pages a person gets on open: the root's stated sheet when the file
 /// declares none, then the at-least-one-artboard invariant (ARTBOARDS.md).
-fn open_pages(doc: &mut Document, svg: &str) {
+fn finalize_open_pages(doc: &mut Document, sheet: Option<crate::document::artboard::Artboard>) {
     if doc.artboards.is_empty() {
-        if let Some(root) = parse_xml(svg) {
-            let _unit = UserUnitScope::enter(root_user_unit_pt(&root));
-            doc.artboards.extend(root_sheet(&root));
-        }
+        doc.artboards.extend(sheet);
     }
     crate::document::artboard::ensure_artboards_invariant(&mut doc.artboards, None);
 }
@@ -13970,8 +13999,9 @@ fn root_sheet(root: &XmlNode) -> Option<crate::document::artboard::Artboard> {
         (pt(vb[0]), pt(vb[1]), pt(vb[2]), pt(vb[3]))
     } else {
         // No viewBox: user units are px, so the size converts px -> pt.
-        let w = absolute_length_px(root.attrs.get("width")?)?;
-        let h = absolute_length_px(root.attrs.get("height")?)?;
+        let root_font = root_font_px(root);
+        let w = root_length_px(root.attrs.get("width")?, root_font)?;
+        let h = root_length_px(root.attrs.get("height")?, root_font)?;
         (0.0, 0.0, w * PX_TO_PT, h * PX_TO_PT)
     };
     if !(w > 0.0 && h > 0.0) {
@@ -18101,6 +18131,34 @@ mod root_artboard_tests {
         let d = doc(r#"width="2in" height="1in" viewBox="-5 -2 20 10""#, "");
         let again = svg_to_document(&document_to_svg(&d));
         assert_eq!(one(&again), one(&d));
+    }
+
+    #[test]
+    fn font_relative_root_sizes_become_the_sheet() {
+        // Row 813: em/rem/ex/ch with and without viewBox, root font-size via attr/style/<style>, and mixed em/px.
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em" viewBox="0 0 200 100""#, ""));
+        assert!(close(w, 240.0) && close(h, 120.0), "20em x 10em + viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20rem" height="10rem" font-size="20" viewBox="0 0 200 100""#, ""));
+        assert!(close(w, 300.0) && close(h, 150.0), "20rem x 10rem + font-size=20: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em" style="font-size:20px" viewBox="0 0 200 100""#, ""));
+        assert!(close(w, 300.0) && close(h, 150.0), "style font-size + viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em" viewBox="0 0 200 100""#, "<style>svg{font-size:20px}</style>"));
+        assert!(close(w, 300.0) && close(h, 150.0), "<style> font-size + viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="10em" height="200px" viewBox="0 0 200 100""#, ""));
+        assert!(close(w, 120.0) && close(h, 60.0), "mixed em/px smaller w: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em""#, ""));
+        assert!(close(w, 240.0) && close(h, 120.0), "20em x 10em without viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="20em" height="10em" style="font-size:20px""#, ""));
+        assert!(close(w, 300.0) && close(h, 150.0), "style font-size without viewBox: {w} x {h}");
+
+        let (_, _, w, h) = one(&doc(r#"width="40ch" height="20ex""#, ""));
+        assert!(close(w, 240.0) && close(h, 120.0), "40ch x 20ex without viewBox: {w} x {h}");
     }
 }
 

@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Font-relative root `<svg>` `width`/`height` (`em`, `rem`, `ex`, `ch`, `calc()`) scale the `viewBox` and page sheet (every app)
+
+**Affects:** imported SVG drawings whose root `<svg>` declares `width` and/or `height` in font-relative units (`em`, `rem`, `ex`, `ch`, `rex`, `rch`, `ic`, `ric`) or `calc()` expressions combining them, with or without an explicit root `font-size` (by presentation attribute, inline `style`, `<style>` rule, or `font` shorthand) and with or without a `viewBox`.
+
+**Before:** `_root_user_unit_pt` / `root_user_unit_pt` / `rootUserUnitPt` and `root_sheet` / `rootSheet` only resolved absolute length units on the root `<svg>`, so `<svg width="20em" height="10em" viewBox="0 0 200 100">` fell back to the `viewBox` size (`200×100`) instead of `320×160` (and opened without a `viewBox` onto the default Letter sheet instead of `320×160`).
+
+**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg.rs`), and Swift (`JasSwift/Sources/Geometry/Svg.swift`) resolve concrete root `<svg>` `width`/`height` lengths against the root's computed `font-size` (default `16px`, honouring `font-size` and `font` shorthand from attributes, inline `style`, and `<style>` rules, while rejecting negative values, `%`, and viewport-relative units) for both the `viewBox` scale and the opened document's root sheet.
+
+**Pinned by:** `r813_root_size_*` (13 cases) in `test_fixtures/svg_css/css_geometry.json` and updated `a_page_size_of_10em` / `a_page_size_of_2ex` in `test_fixtures/svg_css/spellings.json` across Python, Rust, and Swift, plus `font_relative_root_sizes_become_the_sheet` (`jas_dioxus/src/geometry/svg.rs`) and `svgFontRelativeRootSizesBecomeTheSheet` (`JasSwift/Tests/Geometry/SvgRootSheetTests.swift`).
+
 ## 2026-12-24 — CSS Values 4 math functions and `clamp(none, ...)` inside CSS color values (every app)
 
 **Affects:** imported SVG drawings whose color channels, hue angles, alpha values, relative-color channel expressions, or `color-mix()` percentage weights (in presentation attributes, inline `style`, or `<style>` rules) use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`) or `clamp()` with `none` bounds.

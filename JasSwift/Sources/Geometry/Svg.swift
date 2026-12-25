@@ -2524,6 +2524,24 @@ private func absoluteLengthPx(_ raw: String) -> Double? {
     length(raw, .nan, .nan, .nan).flatMap { $0.isFinite ? $0 : nil }
 }
 
+/// Computed root `<svg>` font-size in CSS px (default 16 px, matching Chrome).
+/// Mirrors Rust `root_font_px`.
+private func rootFontPx(_ root: XMLElement) -> Double {
+    guard let raw = root.attribute(forName: "font-size")?.stringValue else { return 16.0 }
+    let (initVw, initVh) = rootViewportSize(root, 16.0)
+    if let v = fontSizeVp(raw, 16.0, 16.0, initVw, initVh), v.isFinite {
+        return v
+    }
+    return 16.0
+}
+
+/// Concrete root `<svg>` width/height length in CSS px (absolute, font-relative,
+/// or `calc()` thereof; rejects `%`, viewport-relative units, and negative values).
+/// Mirrors Rust `root_length_px`.
+private func rootLengthPx(_ raw: String, _ rootFont: Double) -> Double? {
+    length(raw, .nan, rootFont, rootFont).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+}
+
 /// Points per user unit, from the root `<svg>`'s `width`/`height` over its
 /// `viewBox` (SVG 1.1 §7.7). With no `viewBox`, user units are px whatever
 /// the root size says. With both axes sized, the default
@@ -2538,8 +2556,9 @@ private func absoluteLengthPx(_ raw: String) -> Double? {
 private func rootUserUnitPt(_ root: XMLElement) -> Double {
     guard let vbRaw = root.attribute(forName: "viewBox")?.stringValue,
           let vb = parseViewBox(vbRaw) else { return pxToPt }
-    let sx = root.attribute(forName: "width")?.stringValue.flatMap(absoluteLengthPx).map { $0 / vb[2] }
-    let sy = root.attribute(forName: "height")?.stringValue.flatMap(absoluteLengthPx).map { $0 / vb[3] }
+    let rootFont = rootFontPx(root)
+    let sx = root.attribute(forName: "width")?.stringValue.flatMap { rootLengthPx($0, rootFont) }.map { $0 / vb[2] }
+    let sy = root.attribute(forName: "height")?.stringValue.flatMap { rootLengthPx($0, rootFont) }.map { $0 / vb[3] }
     let pxPerUnit: Double
     switch (sx, sy) {
     case let (a?, b?): pxPerUnit = min(a, b)
@@ -5439,7 +5458,7 @@ public func trySvgToDocument(_ svg: String) -> Document? {
     guard let root = svgRootElement(svg) else {
         return nil
     }
-    return parseSvgRootElement(root)
+    return parseSvgRootElement(root, captureSheet: false).0
 }
 
 public func svgToDocument(_ svg: String) -> Document {
@@ -5450,10 +5469,10 @@ public func svgToDocument(_ svg: String) -> Document {
         // seed a default on actual file open.
         return Document(layers: [Layer(name: "Layer", children: [])], artboards: [])
     }
-    return parseSvgRootElement(root)
+    return parseSvgRootElement(root, captureSheet: false).0
 }
 
-private func parseSvgRootElement(_ root: XMLElement) -> Document {
+private func parseSvgRootElement(_ root: XMLElement, captureSheet: Bool) -> (Document, Artboard?) {
 
     let useCssCtx = applyCssOnly(root, recordUseVars: true)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
@@ -5462,7 +5481,9 @@ private func parseSvgRootElement(_ root: XMLElement) -> Document {
     if !deferFlatten {
         flattenDeepGroups(root)
     }
+    openFont(root)
     let unit = rootUserUnitPt(root)
+    let sheet: Artboard? = captureSheet ? SvgImportUnit.$ptPerUnit.withValue(unit) { rootSheet(root) } : nil
     SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             settleForeignSvg(root, unit: unit, useCssCtx: useCssCtx)
@@ -5477,7 +5498,7 @@ private func parseSvgRootElement(_ root: XMLElement) -> Document {
     resolveStdGradientHrefs(&gradients)
     let maskDefs = MaskDefsState()
     collectMaskDefs(root, into: maskDefs)
-    return SvgImportUnit.$ptPerUnit.withValue(unit) {
+    let doc = SvgImportUnit.$ptPerUnit.withValue(unit) {
         SvgImportMiter.$defaultLimit.withValue(defaultMiter) {
             SvgStdGradients.$defs.withValue(gradients) {
                 SvgMaskDefs.$state.withValue(maskDefs) {
@@ -5486,6 +5507,7 @@ private func parseSvgRootElement(_ root: XMLElement) -> Document {
             }
         }
     }
+    return (doc, sheet)
 }
 
 // MARK: - CSS at import (G1): a style sheet and inline `style`
@@ -12313,8 +12335,9 @@ private func rootSheet(_ root: XMLElement) -> Artboard? {
         (x, y, w, h) = (toPt(vb[0]), toPt(vb[1]), toPt(vb[2]), toPt(vb[3]))
     } else {
         // No viewBox: user units are px, so the size converts px -> pt.
-        guard let wp = root.attribute(forName: "width")?.stringValue.flatMap(absoluteLengthPx),
-              let hp = root.attribute(forName: "height")?.stringValue.flatMap(absoluteLengthPx)
+        let rootFont = rootFontPx(root)
+        guard let wp = root.attribute(forName: "width")?.stringValue.flatMap({ rootLengthPx($0, rootFont) }),
+              let hp = root.attribute(forName: "height")?.stringValue.flatMap({ rootLengthPx($0, rootFont) })
         else { return nil }
         (x, y, w, h) = (0, 0, wp * pxToPt, hp * pxToPt)
     }
@@ -12347,13 +12370,16 @@ private func rootSheet(_ root: XMLElement) -> Artboard? {
 /// codec stays a faithful read: the shared cross-language corpus pins that
 /// reading a file invents no page. Mirrors Rust `open_svg_document`.
 func documentForOpen(_ svgText: String) -> Document {
-    withPagesForOpen(svgToDocument(svgText), svgText)
+    if let doc = tryDocumentForOpen(svgText) { return doc }
+    return finalizePagesForOpen(svgToDocument(svgText), nil)
 }
 
 /// `documentForOpen` for a caller that must REFUSE a file it cannot read: `nil`
 /// for text that is not well-formed XML. Mirrors Rust `try_open_svg_document`.
 func tryDocumentForOpen(_ svgText: String) -> Document? {
-    trySvgToDocument(svgText).map { withPagesForOpen($0, svgText) }
+    guard let root = svgRootElement(svgText) else { return nil }
+    let (doc, sheet) = parseSvgRootElement(root, captureSheet: true)
+    return finalizePagesForOpen(doc, sheet)
 }
 
 /// What File > Open does with a file's text.
@@ -12371,11 +12397,9 @@ func openSvgOrRefuse(_ svgText: String, filename: String) -> OpenedSvg {
     tryDocumentForOpen(svgText).map(OpenedSvg.document) ?? .refused(["filename": filename])
 }
 
-private func withPagesForOpen(_ read: Document, _ svgText: String) -> Document {
+private func finalizePagesForOpen(_ read: Document, _ sheet: Artboard?) -> Document {
     var doc = read
-    if doc.artboards.isEmpty,
-       let root = svgRootElement(svgText),
-       let sheet = SvgImportUnit.$ptPerUnit.withValue(rootUserUnitPt(root), operation: { rootSheet(root) }) {
+    if doc.artboards.isEmpty, let sheet {
         doc = doc.replacing(artboards: [sheet])
     }
     let (repaired, _) = ensureArtboardsInvariant(doc.artboards)
