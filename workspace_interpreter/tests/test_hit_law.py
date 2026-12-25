@@ -350,6 +350,43 @@ def test_tolerance_stays_three_doc_units_under_shear():
     # Along centerline past (0,0): (-5, -1) is on the endcap boundary; (-10, -2) is 5.1 past it.
     _check([ln], -5.0, -1.0, expect=(0, 0))
     _check([ln], -10.0, -2.0, expect=None)
+    # Off-axis endcap clicks under shear (s12 != 0, exercises eigensolver + bisection).
+    _check([ln], -4.0, 2.0, expect=(0, 0))
+    _check([ln], -8.0, 4.0, expect=None)
+    _check([ln], -4.0, -2.0, expect=(0, 0))
+    _check([ln], -10.0, -4.0, expect=None)
+
+
+def test_tolerance_endcaps_nested_transforms_and_degenerate_segments():
+    # Vertical-major unequal scale (1, 10) on horizontal line (0,0)-(10,0):
+    # exercises s11 < s22 branch and off-axis ellipse bisection.
+    ln = Line(x1=0, y1=0, x2=10, y2=0, stroke=INK, transform=Transform.scale(1.0, 10.0))
+    _check([ln], -2.0, 8.0, expect=(0, 0))
+    _check([ln], -5.0, 8.0, expect=None)
+    # Nested transforms (both group and element transform non-identity: compose_to_doc).
+    r = Rect(x=10, y=10, width=10, height=10, stroke=INK,
+             transform=Transform.scale(5.0, 5.0))
+    grp = Group(children=(r,), transform=Transform.scale(2.0, 2.0))
+    _check([grp], 88, 150, expect=(0, 0))
+    _check([grp], 85, 150, expect=None)
+    # Zero-length segment and single-point subpath under unequal scale (10, 1).
+    zln = Line(x1=10, y1=10, x2=10, y2=10, stroke=INK, transform=Transform.scale(10.0, 1.0))
+    _check([zln], 88, 10, expect=(0, 0))
+    _check([zln], 85, 10, expect=None)
+    pt = Path(d=(MoveTo(10, 10),), stroke=INK, transform=Transform.scale(10.0, 1.0))
+    _check([pt], 88, 10, expect=(0, 0))
+    _check([pt], 85, 10, expect=None)
+    _check([pt], 98, 10, layer_vis=Visibility.OUTLINE, expect=(0, 0))
+    _check([pt], 95, 10, layer_vis=Visibility.OUTLINE, expect=None)
+    # TransformedElem carrying its own transform on top of its matrix.
+    w = TransformedElem(
+        child=Rect(x=10, y=10, width=10, height=10, stroke=INK),
+        matrix=Transform.scale(5.0, 5.0),
+        scale_strokes=True,
+        transform=Transform.scale(2.0, 2.0),
+    )
+    _check([w], 88, 150, expect=(0, 0))
+    _check([w], 85, 150, expect=None)
 
 
 def test_tolerance_stays_three_doc_units_with_isolation_root():
@@ -404,4 +441,4 @@ def test_the_shared_corpus_is_current():
             f.write(text)
     assert CORPUS.read_text(encoding="utf-8") == text, "regenerate: JAS_WRITE_HIT_CORPUS=1 pytest " + __file__
     # Anti-vacuity: the corpus carries every row this file checks.
-    assert len(json.loads(text)["cases"]) >= 83
+    assert len(json.loads(text)["cases"]) >= 99

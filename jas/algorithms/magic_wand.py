@@ -195,7 +195,7 @@ def magic_wand_select(doc, seed_path: tuple[int, ...],
     Mirrors Rust ``magic_wand_apply`` and Swift ``magicWandApply``."""
     try:
         seed_elem = doc.get_element(seed_path)
-    except (IndexError, KeyError, TypeError):
+    except (IndexError, KeyError, TypeError, ValueError):
         return []
     seed_leaves = unit_leaves(seed_elem)
     if not seed_leaves:

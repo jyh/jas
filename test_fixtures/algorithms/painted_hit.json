@@ -3008,6 +3008,782 @@
      {
       "children": [
        {
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 1.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 10.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "line",
+        "visibility": "preview",
+        "x1": 0.0,
+        "x2": 10.0,
+        "y1": 0.0,
+        "y2": 0.0
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": [
+    0,
+    0
+   ],
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#0",
+   "x": -2.0,
+   "y": 8.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 1.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 10.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "line",
+        "visibility": "preview",
+        "x1": 0.0,
+        "x2": 10.0,
+        "y1": 0.0,
+        "y2": 0.0
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": null,
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#1",
+   "x": -5.0,
+   "y": 8.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "fill": null,
+          "height": 10.0,
+          "locked": false,
+          "name": null,
+          "opacity": 1.0,
+          "rx": 0.0,
+          "ry": 0.0,
+          "stroke": {
+           "color": {
+            "a": 1.0,
+            "b": 0.0,
+            "g": 0.0,
+            "r": 0.0,
+            "space": "rgb"
+           },
+           "linecap": "butt",
+           "linejoin": "miter",
+           "opacity": 1.0,
+           "width": 2.0
+          },
+          "transform": {
+           "a": 5.0,
+           "b": 0.0,
+           "c": 0.0,
+           "d": 5.0,
+           "e": 0.0,
+           "f": 0.0
+          },
+          "type": "rect",
+          "visibility": "preview",
+          "width": 10.0,
+          "x": 10.0,
+          "y": 10.0
+         }
+        ],
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "transform": {
+         "a": 2.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 2.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "group",
+        "visibility": "preview"
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": [
+    0,
+    0
+   ],
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#2",
+   "x": 88.0,
+   "y": 150.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "children": [
+         {
+          "fill": null,
+          "height": 10.0,
+          "locked": false,
+          "name": null,
+          "opacity": 1.0,
+          "rx": 0.0,
+          "ry": 0.0,
+          "stroke": {
+           "color": {
+            "a": 1.0,
+            "b": 0.0,
+            "g": 0.0,
+            "r": 0.0,
+            "space": "rgb"
+           },
+           "linecap": "butt",
+           "linejoin": "miter",
+           "opacity": 1.0,
+           "width": 2.0
+          },
+          "transform": {
+           "a": 5.0,
+           "b": 0.0,
+           "c": 0.0,
+           "d": 5.0,
+           "e": 0.0,
+           "f": 0.0
+          },
+          "type": "rect",
+          "visibility": "preview",
+          "width": 10.0,
+          "x": 10.0,
+          "y": 10.0
+         }
+        ],
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "transform": {
+         "a": 2.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 2.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "group",
+        "visibility": "preview"
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": null,
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#3",
+   "x": 85.0,
+   "y": 150.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 10.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "line",
+        "visibility": "preview",
+        "x1": 10.0,
+        "x2": 10.0,
+        "y1": 10.0,
+        "y2": 10.0
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": [
+    0,
+    0
+   ],
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#4",
+   "x": 88.0,
+   "y": 10.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 10.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "line",
+        "visibility": "preview",
+        "x1": 10.0,
+        "x2": 10.0,
+        "y1": 10.0,
+        "y2": 10.0
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": null,
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#5",
+   "x": 85.0,
+   "y": 10.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "d": [
+         {
+          "cmd": "M",
+          "x": 10.0,
+          "y": 10.0
+         }
+        ],
+        "fill": null,
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 10.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "path",
+        "visibility": "preview"
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": [
+    0,
+    0
+   ],
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#6",
+   "x": 88.0,
+   "y": 10.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "d": [
+         {
+          "cmd": "M",
+          "x": 10.0,
+          "y": 10.0
+         }
+        ],
+        "fill": null,
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 10.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "path",
+        "visibility": "preview"
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": null,
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#7",
+   "x": 85.0,
+   "y": 10.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "d": [
+         {
+          "cmd": "M",
+          "x": 10.0,
+          "y": 10.0
+         }
+        ],
+        "fill": null,
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 10.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "path",
+        "visibility": "preview"
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "outline"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": [
+    0,
+    0
+   ],
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#8",
+   "x": 98.0,
+   "y": 10.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "d": [
+         {
+          "cmd": "M",
+          "x": 10.0,
+          "y": 10.0
+         }
+        ],
+        "fill": null,
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 10.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "path",
+        "visibility": "preview"
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "outline"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": null,
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#9",
+   "x": 95.0,
+   "y": 10.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "child": {
+         "fill": null,
+         "height": 10.0,
+         "locked": false,
+         "name": null,
+         "opacity": 1.0,
+         "rx": 0.0,
+         "ry": 0.0,
+         "stroke": {
+          "color": {
+           "a": 1.0,
+           "b": 0.0,
+           "g": 0.0,
+           "r": 0.0,
+           "space": "rgb"
+          },
+          "linecap": "butt",
+          "linejoin": "miter",
+          "opacity": 1.0,
+          "width": 2.0
+         },
+         "transform": null,
+         "type": "rect",
+         "visibility": "preview",
+         "width": 10.0,
+         "x": 10.0,
+         "y": 10.0
+        },
+        "kind": "transformed",
+        "locked": false,
+        "matrix": {
+         "a": 5.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 5.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "name": null,
+        "opacity": 1.0,
+        "scale_strokes": true,
+        "transform": {
+         "a": 2.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 2.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "live",
+        "visibility": "preview"
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": [
+    0,
+    0
+   ],
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#10",
+   "x": 88.0,
+   "y": 150.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "child": {
+         "fill": null,
+         "height": 10.0,
+         "locked": false,
+         "name": null,
+         "opacity": 1.0,
+         "rx": 0.0,
+         "ry": 0.0,
+         "stroke": {
+          "color": {
+           "a": 1.0,
+           "b": 0.0,
+           "g": 0.0,
+           "r": 0.0,
+           "space": "rgb"
+          },
+          "linecap": "butt",
+          "linejoin": "miter",
+          "opacity": 1.0,
+          "width": 2.0
+         },
+         "transform": null,
+         "type": "rect",
+         "visibility": "preview",
+         "width": 10.0,
+         "x": 10.0,
+         "y": 10.0
+        },
+        "kind": "transformed",
+        "locked": false,
+        "matrix": {
+         "a": 5.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 5.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "name": null,
+        "opacity": 1.0,
+        "scale_strokes": true,
+        "transform": {
+         "a": 2.0,
+         "b": 0.0,
+         "c": 0.0,
+         "d": 2.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "live",
+        "visibility": "preview"
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": null,
+   "name": "tolerance_endcaps_nested_transforms_and_degenerate_segments#11",
+   "x": 85.0,
+   "y": 150.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
         "fill": null,
         "height": 10.0,
         "locked": false,
@@ -4620,6 +5396,232 @@
    "name": "tolerance_stays_three_doc_units_under_shear#3",
    "x": -10.0,
    "y": -2.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 1.0,
+         "b": 0.0,
+         "c": 5.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "line",
+        "visibility": "preview",
+        "x1": 0.0,
+        "x2": 0.0,
+        "y1": 0.0,
+        "y2": 10.0
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": [
+    0,
+    0
+   ],
+   "name": "tolerance_stays_three_doc_units_under_shear#4",
+   "x": -4.0,
+   "y": 2.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 1.0,
+         "b": 0.0,
+         "c": 5.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "line",
+        "visibility": "preview",
+        "x1": 0.0,
+        "x2": 0.0,
+        "y1": 0.0,
+        "y2": 10.0
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": null,
+   "name": "tolerance_stays_three_doc_units_under_shear#5",
+   "x": -8.0,
+   "y": 4.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 1.0,
+         "b": 0.0,
+         "c": 5.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "line",
+        "visibility": "preview",
+        "x1": 0.0,
+        "x2": 0.0,
+        "y1": 0.0,
+        "y2": 10.0
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": [
+    0,
+    0
+   ],
+   "name": "tolerance_stays_three_doc_units_under_shear#6",
+   "x": -4.0,
+   "y": -2.0
+  },
+  {
+   "deep": false,
+   "document": {
+    "layers": [
+     {
+      "children": [
+       {
+        "locked": false,
+        "name": null,
+        "opacity": 1.0,
+        "stroke": {
+         "color": {
+          "a": 1.0,
+          "b": 0.0,
+          "g": 0.0,
+          "r": 0.0,
+          "space": "rgb"
+         },
+         "linecap": "butt",
+         "linejoin": "miter",
+         "opacity": 1.0,
+         "width": 2.0
+        },
+        "transform": {
+         "a": 1.0,
+         "b": 0.0,
+         "c": 5.0,
+         "d": 1.0,
+         "e": 0.0,
+         "f": 0.0
+        },
+        "type": "line",
+        "visibility": "preview",
+        "x1": 0.0,
+        "x2": 0.0,
+        "y1": 0.0,
+        "y2": 10.0
+       }
+      ],
+      "locked": false,
+      "name": "L",
+      "opacity": 1.0,
+      "transform": null,
+      "type": "layer",
+      "visibility": "preview"
+     }
+    ],
+    "selected_layer": 0,
+    "selection": []
+   },
+   "expect": null,
+   "name": "tolerance_stays_three_doc_units_under_shear#7",
+   "x": -10.0,
+   "y": -4.0
   },
   {
    "deep": false,

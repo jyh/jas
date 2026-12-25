@@ -171,3 +171,54 @@ def test_scale_strokes_off_click_and_wand_wrapper_attrs():
         locked=True,
     )
     assert map_element_geometry(inner, Transform(a=2.0, d=2.0)).locked is True
+    unlocked_outer = TransformedElem(
+        child=Rect(x=10.0, y=10.0, width=10.0, height=10.0,
+                   fill=Fill(color=Color.rgb(1.0, 0.0, 0.0)), locked=True),
+        matrix=Transform(a=2.0, d=2.0),
+        scale_strokes=True,
+        locked=False,
+    )
+    assert map_element_geometry(unlocked_outer, Transform(a=2.0, d=2.0)).locked is True
+    assert magic_wand_select(wand_doc, (99, 99), MagicWandConfig()) == []
+
+
+def test_row887_live_children_singular_cycles_and_skewed_marquees():
+    data = _load_fixture()
+    doc = svg_to_document(data["row887_live_wrappers_svg"])
+    for c in data["row887_live_wrappers_cases"]:
+        kind = c["kind"]
+        if kind == "hit_test":
+            with doc_primitives.with_doc(doc):
+                got = (
+                    doc_primitives.hit_test_deep(c["x"], c["y"])
+                    if c["deep"]
+                    else doc_primitives.hit_test(c["x"], c["y"])
+                )
+        elif kind == "select_rect":
+            model = Model(doc)
+            Controller(model).select_rect(c["x"], c["y"], c["width"], c["height"])
+            got = sorted(list(es.path) for es in model.document.selection)
+        elif kind == "select_polygon":
+            model = Model(doc)
+            Controller(model).select_polygon([(p[0], p[1]) for p in c["polygon"]])
+            got = sorted(list(es.path) for es in model.document.selection)
+        elif kind == "interior_select_rect":
+            model = Model(doc)
+            Controller(model).interior_select_rect(c["x"], c["y"], c["width"], c["height"])
+            got = sorted(list(es.path) for es in model.document.selection)
+        elif kind == "partial_select_rect":
+            model = Model(doc)
+            Controller(model).partial_select_rect(c["x"], c["y"], c["width"], c["height"])
+            got = sorted(
+                [
+                    {
+                        "path": list(es.path),
+                        "cps": sorted(es.kind.cps) if hasattr(es.kind, "cps") else None,
+                    }
+                    for es in model.document.selection
+                ],
+                key=lambda item: item["path"],
+            )
+        else:
+            raise AssertionError(f"unknown kind {kind}")
+        assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"

@@ -336,8 +336,8 @@ func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode
     let leafToDoc = hitLawComposeToDoc(toDoc, elem.transform)
     if case .live(.transformed(let t)) = elem {
         let vis: Visibility = outlineMode ? .outline : .preview
+        guard let inv = t.matrix.inverse() else { return false }
         if t.scaleStrokes {
-            guard let inv = t.matrix.inverse() else { return false }
             let (lx, ly) = inv.applyPoint(px, py)
             return hitLawPaintedHit(
                 t.child, lx, ly, vis, resolver,

@@ -286,3 +286,86 @@ private func wandDefaults(_ store: StateStore) {
     let mapped = mapElementGeometry(.live(.transformed(inner)), .scale(2, 2))
     #expect(mapped.isLocked)
 }
+
+@Test func row887LiveChildrenSingularCyclesAndSkewedMarquees() throws {
+    let fixture = try loadSelectionTransformedWrappersFixture()
+    let svg = try #require(fixture["row887_live_wrappers_svg"] as? String)
+    let doc = svgToDocument(svg)
+    let cases = try #require(fixture["row887_live_wrappers_cases"] as? [[String: Any]])
+    #expect(cases.count >= 45)
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let kind = try #require(c["kind"] as? String)
+        switch kind {
+        case "hit_test":
+            let handle = registerDocument(doc)
+            defer { _ = handle }
+            let x = (c["x"] as? NSNumber)?.doubleValue ?? 0
+            let y = (c["y"] as? NSNumber)?.doubleValue ?? 0
+            let deep = (c["deep"] as? Bool) ?? false
+            let got = deep ? docHitTestDeep(x, y) : docHitTest(x, y)
+            let expect: Value = (c["expect"] as? [Int]).map { .path($0) } ?? .null
+            #expect(got == expect, "\(name): got \(got), want \(expect)")
+        case "select_rect":
+            let model = Model(document: doc)
+            Controller(model: model).selectRect(
+                x: (c["x"] as? NSNumber)?.doubleValue ?? 0,
+                y: (c["y"] as? NSNumber)?.doubleValue ?? 0,
+                width: (c["width"] as? NSNumber)?.doubleValue ?? 0,
+                height: (c["height"] as? NSNumber)?.doubleValue ?? 0,
+                extend: false
+            )
+            let got = model.document.selection.map { $0.path }.sorted { $0.lexicographicallyPrecedes($1) }
+            let expect = try #require(c["expect"] as? [[Int]])
+            #expect(got == expect, "\(name): got \(got), want \(expect)")
+        case "select_polygon":
+            let model = Model(document: doc)
+            let rawPoly = try #require(c["polygon"] as? [[NSNumber]])
+            let poly = rawPoly.map { ($0[0].doubleValue, $0[1].doubleValue) }
+            Controller(model: model).selectPolygon(polygon: poly, extend: false)
+            let got = model.document.selection.map { $0.path }.sorted { $0.lexicographicallyPrecedes($1) }
+            let expect = try #require(c["expect"] as? [[Int]])
+            #expect(got == expect, "\(name): got \(got), want \(expect)")
+        case "interior_select_rect":
+            let model = Model(document: doc)
+            Controller(model: model).groupSelectRect(
+                x: (c["x"] as? NSNumber)?.doubleValue ?? 0,
+                y: (c["y"] as? NSNumber)?.doubleValue ?? 0,
+                width: (c["width"] as? NSNumber)?.doubleValue ?? 0,
+                height: (c["height"] as? NSNumber)?.doubleValue ?? 0,
+                extend: false
+            )
+            let got = model.document.selection.map { $0.path }.sorted { $0.lexicographicallyPrecedes($1) }
+            let expect = try #require(c["expect"] as? [[Int]])
+            #expect(got == expect, "\(name): got \(got), want \(expect)")
+        case "partial_select_rect":
+            let model = Model(document: doc)
+            Controller(model: model).directSelectRect(
+                x: (c["x"] as? NSNumber)?.doubleValue ?? 0,
+                y: (c["y"] as? NSNumber)?.doubleValue ?? 0,
+                width: (c["width"] as? NSNumber)?.doubleValue ?? 0,
+                height: (c["height"] as? NSNumber)?.doubleValue ?? 0,
+                extend: false
+            )
+            let got: [([Int], [Int])] = model.document.selection
+                .map { es -> ([Int], [Int]) in
+                    switch es.kind {
+                    case .partial(let s): return (es.path, s.toArray())
+                    case .all: return (es.path, [-1])
+                    }
+                }
+                .sorted { $0.0.lexicographicallyPrecedes($1.0) }
+            let expectRaw = try #require(c["expect"] as? [[String: Any]])
+            let expect: [([Int], [Int])] = expectRaw.map { item in
+                (item["path"] as? [Int] ?? [], item["cps"] as? [Int] ?? [])
+            }
+            #expect(got.count == expect.count, "\(name): got \(got), want \(expect)")
+            for (g, e) in zip(got, expect) {
+                #expect(g.0 == e.0 && g.1 == e.1, "\(name): got \(got), want \(expect)")
+            }
+        default:
+            Issue.record("unknown kind \(kind)")
+        }
+    }
+}
