@@ -798,7 +798,7 @@
     },
     {
       "name": "rem_root_svg_font_shorthand",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" font=\"24px Arial\"><g font-size=\"10\"><rect x=\"1rem\" y=\"10\" width=\"20\" height=\"20\" style=\"stroke:#000;stroke-width:1rem\"/></g></svg>",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" style=\"font:24px Arial\"><g font-size=\"10\"><rect x=\"1rem\" y=\"10\" width=\"20\" height=\"20\" style=\"stroke:#000;stroke-width:1rem\"/></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g><rect x=\"24\" y=\"10\" width=\"20\" height=\"20\" stroke=\"#000\" stroke-width=\"24\"/></g></svg>"
     },
     {
@@ -2345,6 +2345,116 @@
       "name": "r883_mask_inside_a_group_of_a_clip",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><clipPath id=\"k\"><g><mask id=\"m\"><rect x=\"60\" y=\"40\" width=\"100\" height=\"70\" fill=\"#555\" stroke=\"#fff\" stroke-width=\"40\" paint-order=\"stroke\"/></mask></g></clipPath><rect mask=\"url(#m)\" width=\"240\" height=\"160\" fill=\"#06c\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><mask id=\"m\"><rect x=\"60\" y=\"40\" width=\"100\" height=\"70\" fill=\"#555\" stroke=\"#fff\" stroke-width=\"40\" paint-order=\"stroke\"/></mask><rect mask=\"url(#m)\" width=\"240\" height=\"160\" fill=\"#06c\"/></svg>"
+    },
+    {
+      "name": "r875_font_sheet_over_attr_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font:18px serif}</style><rect class=\"t\" font-size=\"40\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><rect font-size=\"18\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>"
+    },
+    {
+      "name": "r875_font_sheet_over_attr_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font:18px serif}</style><g class=\"t\" font-size=\"40\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><g font-size=\"18\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>"
+    },
+    {
+      "name": "r875_font_sheet_over_attr_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font:18px serif}</style><text class=\"t\" font-size=\"40\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"18\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_inline_over_sheet_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px}</style><rect class=\"t\" style=\"font:18px serif\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><rect font-size=\"18\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>"
+    },
+    {
+      "name": "r875_font_inline_over_sheet_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px}</style><g class=\"t\" style=\"font:18px serif\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><g font-size=\"18\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>"
+    },
+    {
+      "name": "r875_font_inline_over_sheet_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px}</style><text class=\"t\" style=\"font:18px serif\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"18\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_later_font_one_rule_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px;font:18px serif}</style><rect class=\"t\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><rect font-size=\"18\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>"
+    },
+    {
+      "name": "r875_font_later_font_one_rule_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px;font:18px serif}</style><g class=\"t\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><g font-size=\"18\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>"
+    },
+    {
+      "name": "r875_font_later_font_one_rule_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px;font:18px serif}</style><text class=\"t\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"18\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_later_rule_font_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px}.t{font:18px serif}</style><rect class=\"t\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><rect font-size=\"18\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>"
+    },
+    {
+      "name": "r875_font_later_rule_font_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px}.t{font:18px serif}</style><g class=\"t\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><g font-size=\"18\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>"
+    },
+    {
+      "name": "r875_font_later_rule_font_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px}.t{font:18px serif}</style><text class=\"t\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"18\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_attr_ignored_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><rect font=\"18px serif\" x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></svg>"
+    },
+    {
+      "name": "r875_font_attr_ignored_g",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><g font=\"18px serif\"><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><g><rect x=\"1em\" y=\"1em\" width=\"2em\" height=\"1em\" fill=\"#06c\"/></g></svg>"
+    },
+    {
+      "name": "r875_font_attr_ignored_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font=\"18px serif\" x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text x=\"10\" y=\"60\" font-family=\"serif\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_later_size_wins_one_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font:18px serif;font-size:40px}</style><text class=\"t\" x=\"10\" y=\"60\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"40\" font-family=\"serif\" x=\"10\" y=\"60\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_important_over_inline_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>text{font:24px serif !important}</style><text style=\"font-size:10px\" x=\"10\" y=\"60\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"24\" font-family=\"serif\" x=\"10\" y=\"60\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_important_size_over_inline_font",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>.t{font-size:40px !important}</style><text class=\"t\" style=\"font:18px serif\" x=\"10\" y=\"60\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"40\" font-family=\"serif\" x=\"10\" y=\"60\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_class_over_tag_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><style>text{font-size:10px}.a{font:24px serif}</style><text class=\"a\" x=\"10\" y=\"60\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"24\" font-family=\"serif\" x=\"10\" y=\"60\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_calc_size_and_line_height",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text style=\"font:calc(10px + 14px) / 1.5 serif\" x=\"10\" y=\"60\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"24\" style=\"line-height:36px\" font-family=\"serif\" x=\"10\" y=\"60\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_var_shorthand_over_size",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text style=\"font-size:40px;--f:bold 24px serif;font:var(--f)\" x=\"10\" y=\"60\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"24\" font-weight=\"bold\" font-family=\"serif\" x=\"10\" y=\"60\">Hamburg</text></svg>"
+    },
+    {
+      "name": "r875_font_resets_omitted_longhands",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-weight=\"bold\" font-style=\"italic\" font-variant=\"small-caps\" style=\"font:20px serif\" x=\"10\" y=\"60\">Hamburg</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\"><text font-size=\"20\" font-family=\"serif\" x=\"10\" y=\"60\">Hamburg</text></svg>"
     }
   ]
 }

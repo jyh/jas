@@ -1850,37 +1850,6 @@ func fontSizeVp(_ s: String, _ parent: Double, _ rootFont: Double, _ rootVw: Dou
     }
 }
 
-/// A `font` in one word: `[style] [variant] [weight] size[/line] family`. Each
-/// part it holds, or resets by leaving out, is written on the node unless the
-/// node says that part itself.
-func openFont(_ node: XMLElement) {
-    guard let font = node.said("font") else { return }
-    node.say("font", nil)
-    var parts = ["font-style": "normal", "font-weight": "normal", "font-variant": "initial", "line-height": ""]
-    var rest = Substring(trimmed(font))
-    var size = ""
-    while size.isEmpty {
-        let word = String(rest.prefix(while: { !isSvgWsChar($0) }))
-        if word.isEmpty { return }
-        rest = rest.dropFirst(word.count).drop(while: isSvgWsChar)
-        switch word {
-        case "normal": break
-        case "italic", "oblique": parts["font-style"] = word
-        case "small-caps": parts["font-variant"] = word
-        case "bold", "bolder", "lighter": parts["font-weight"] = word
-        case _ where parseSvgNumberStrict(word) != nil: parts["font-weight"] = word
-        case _ where word.hasSuffix("condensed") || word.hasSuffix("expanded"): break
-        default: size = word
-        }
-    }
-    let halves = size.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-    if rest.isEmpty || fontSizeVp(halves[0], 16, 16, 300, 150) == nil { return }
-    parts["font-size"] = halves[0]
-    parts["line-height"] = halves.count > 1 ? halves[1] : ""
-    parts["font-family"] = String(rest)
-    for (p, v) in parts where node.said(p) == nil { node.say(p, v) }
-}
-
 // MARK: - Uses
 
 /// The most elements the uses of one file may open into.
@@ -2094,7 +2063,6 @@ private func leafTakes(_ tag: String, _ said: UInt32) -> UInt32 {
 /// is is said elsewhere.
 private func stand(_ node: XMLElement, _ here: inout Above, root: Bool = false, sized: Bool = true) {
     let node = shallowCloneXmlElement(node)
-    openFont(node)
     takeNamed(node, &here)
     let parentTf = nodeInheritedTransformValue(node, here.font, here.parentTf, isRoot: root)
     if root {
@@ -2372,7 +2340,6 @@ private final class Opening {
         }
         var here = standsIn(parentOf[ObjectIdentifier(target)])
         let pClone = shallowCloneXmlElement(target)
-        openFont(pClone)
         takeNamed(pClone, &here)
         writeNamed(pClone, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
         settleTransform(pClone, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
@@ -2595,7 +2562,6 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           } == true),
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
-    openFont(only)
     for p in paintNames + fontNames + ["color", "visibility", "clip-rule"] {
         if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
     }
@@ -2681,7 +2647,6 @@ private struct Above {
 
 /// Settle a whole file, its style sheet already applied.
 func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext? = nil) {
-    openFont(root)
     let initVp = rootViewportSize(root, 16.0)
     let rootFont = plainSize(root, 16, 16, initVp.0, initVp.1) ?? 16
     let (rootVw, rootVh) = rootViewportSize(root, rootFont)
@@ -4141,7 +4106,6 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             while true {
                 here = above
                 if node.said(clipSkipAttr) != nil { here.inClip = false }
-                openFont(node)
                 takeNamed(node, &here)
                 let tag = node.tag
                 // Here it is known what a use's place is a part of, and what the shapes it
@@ -5158,7 +5122,6 @@ private func applyTextPathHere(_ path: XMLElement, _ here: inout Above, _ ours: 
     let tpPrevFont = here.font
     let tpOwnLs = path.said("letter-spacing").map { !takes($0) } ?? false
     let tpOwnLh = path.said("line-height").map { !takes($0) } ?? false
-    openFont(path)
     takeNamed(path, &here)
     let named = here.named.removeValue(forKey: "dominant-baseline")  // its own, or a link's round it
     if (!ours || tpOwnLs || here.font != tpPrevFont) && (here.ls != .normal || here.named["letter-spacing"] != nil) {
@@ -5435,7 +5398,6 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     if endPt != nil { nxt = Place() }
                 } else if isSvgTag(e.tag, "a") && linksWithTp.contains(ObjectIdentifier(e)) {
                     var inner = topHere
-                    openFont(e)
                     takeNamed(e, &inner)
                     var says: [String: String] = [:]
                     for a in e.attributes ?? [] {
@@ -6222,7 +6184,6 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             e.detach()
             let placeBefore = next
             var inner = here
-            openFont(e)
             takeNamed(e, &inner)
             if !ours {
                 tspanSpacing(e, inner, here.font, textFont, here.ls)

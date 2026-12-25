@@ -1397,40 +1397,6 @@ fn font_size(s: &str, parent: f64, root_font: f64) -> Option<f64> {
     font_size_vp(s, parent, root_font, 300.0, 150.0)
 }
 
-/// A `font` in one word: `[style] [variant] [weight] size[/line] family`. Each
-/// part it holds, or resets by leaving out, is written on the node unless the
-/// node says that part itself.
-pub(super) fn open_font(node: &mut XmlNode) {
-    let Some(font) = node.attrs.remove("font") else { return };
-    let mut parts: HashMap<&str, String> = HashMap::from([
-        ("font-style", "normal".into()), ("font-weight", "normal".into()), ("font-variant", "initial".into()), ("line-height", "".into()),
-    ]);
-    let mut rest = trim_svg_ws(&font);
-    let size = loop {
-        let end = rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len());
-        let word = &rest[..end];
-        if word.is_empty() { return; }
-        rest = rest[end..].trim_start_matches(super::SVG_WS);
-        match word {
-            "normal" => {}
-            "italic" | "oblique" => { parts.insert("font-style", word.into()); }
-            "small-caps" => { parts.insert("font-variant", word.into()); }
-            "bold" | "bolder" | "lighter" => { parts.insert("font-weight", word.into()); }
-            w if super::parse_svg_number_strict(w).is_some() => { parts.insert("font-weight", word.into()); }
-            w if w.ends_with("condensed") || w.ends_with("expanded") => {}
-            _ => break word,
-        }
-    };
-    let (size, line) = size.split_once('/').unwrap_or((size, ""));
-    if rest.is_empty() || font_size(size, 16.0, 16.0).is_none() { return; }
-    parts.insert("font-size", size.into());
-    parts.insert("line-height", line.into());
-    parts.insert("font-family", rest.into());
-    for (p, v) in parts {
-        node.attrs.entry(p.to_string()).or_insert(v);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Uses
 // ---------------------------------------------------------------------------
@@ -1650,7 +1616,6 @@ fn leaf_takes(tag: &str, said: u32) -> u32 {
 /// is is said elsewhere.
 fn stand(node: &XmlNode, here: &mut Above, is_root: bool, sized: bool) {
     let mut node = XmlNode { tag: node.tag.clone(), attrs: node.attrs.clone(), children: Vec::new(), text: String::new() };
-    open_font(&mut node);
     take_named(&mut node, here);
     let parent_tf = node_inherited_transform_value(&node, here.font, &here.parent_tf, is_root);
     if is_root {
@@ -1994,7 +1959,6 @@ impl<'a> Opening<'a> {
             children: Vec::new(),
             text: String::new(),
         };
-        open_font(&mut p_clone);
         take_named(&mut p_clone, &mut here);
         let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
         write_named(&mut p_clone, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
@@ -2277,7 +2241,6 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     { return false; }
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
-    open_font(&mut only);
     only.attrs.retain(|p, v| {
         !PAINT.iter().chain(FONT).chain(&["color", "visibility", "clip-rule"]).any(|q| q == p) || !takes_from_above(p, v)
     });
@@ -2388,7 +2351,6 @@ struct Above {
 
 /// Settle a whole file, its style sheet already applied.
 pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::CssUseContext>) {
-    open_font(root);
     let (init_vw, init_vh) = root_viewport_size(&root.attrs, 16.0);
     let root_font = plain_size(root, 16.0, 16.0, init_vw, init_vh).unwrap_or(16.0);
     let (root_vw, root_vh) = root_viewport_size(&root.attrs, root_font);
@@ -3964,7 +3926,6 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
         loop {
             let mut here = above.clone();
             if node.attrs.contains_key(CLIP_SKIP) { here.in_clip = false; }
-            open_font(node);
             take_named(node, &mut here);
             let tag = strip_ns(&node.tag).to_string();
             // Here it is known what a use's place is a part of, and what the shapes it
@@ -5142,7 +5103,6 @@ fn apply_textpath_here(tp: &mut XmlNode, here: &mut Above, ours: bool, text_dom_
     let tp_prev_font = here.font;
     let tp_own_ls = tp.attrs.get("letter-spacing").is_some_and(|v| !takes(v));
     let tp_own_lh = tp.attrs.get("line-height").is_some_and(|v| !takes(v));
-    open_font(tp);
     take_named(tp, here);
     let dom_b = here.named.remove("dominant-baseline"); // its own, or a link's round it
     if (!ours || tp_own_ls || here.font != tp_prev_font)
@@ -5467,7 +5427,6 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         a_cursor += 1;
                         if a_has_tp[aid] {
                             let mut inner = top.here.clone();
-                            open_font(&mut child);
                             take_named(&mut child, &mut inner);
                             let mut says: HashMap<String, String> = child.attrs.iter()
                                 .filter(|(k, v)| {
@@ -6364,7 +6323,6 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                     let link = strip_ns(&child.tag) == "a";
                     let place_before = *next;
                     let mut inner = top.here.clone();
-                    open_font(&mut child);
                     take_named(&mut child, &mut inner);
                     if !ours {
                         tspan_spacing(
@@ -6844,7 +6802,7 @@ mod tests {
     #[test]
     fn a_font_in_one_word() {
         let t = text(r#"<text style="font: 300 italic 20px/1.5 'A B', serif" font-weight="bold">a</text>"#);
-        assert_eq!((t.font_size, t.font_family.as_str(), t.font_style.as_str(), t.line_height.as_str()), (15.0, "'A B', serif", "italic", "22.5pt"));
+        assert_eq!((t.font_size, t.font_family.as_str(), t.font_style.as_str(), t.font_weight.as_str(), t.line_height.as_str()), (15.0, "'A B', serif", "italic", "300", "22.5pt"));
         assert_eq!(text(r#"<text style="font: inherit">a</text>"#).font_size, 12.0);
         assert_eq!(text(r#"<text style="font: bold">a</text>"#).font_weight, "normal");
     }

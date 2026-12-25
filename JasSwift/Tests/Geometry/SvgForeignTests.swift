@@ -248,6 +248,7 @@ private func drawn(_ doc: Document) -> [String] {
     #expect(t?.fontSize == 15)
     #expect(t?.fontFamily == "'A B', serif")
     #expect(t?.fontStyle == "italic")
+    #expect(t?.fontWeight == "300")
     #expect(t?.lineHeight == "22.5pt")
     #expect(text(#"<text style="font: inherit">a</text>"#)?.fontSize == 12)
     #expect(text(#"<text style="font: bold">a</text>"#)?.fontWeight == "normal")

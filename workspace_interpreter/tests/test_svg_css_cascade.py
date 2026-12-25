@@ -509,6 +509,82 @@ def test_svg_css_stroke_box_corpus():
     _each_twin(STROKE_BOX_PATH, 83)
 
 
+def test_font_shorthand_cascade_and_attr_ignored():
+    """Row 875: CSS `font` shorthand cascades in source/specificity/origin order
+    against `font-size` and resets omitted longhands; XML `font="..."` is ignored;
+    `calc(...)`, `var(...)`, `revert-layer`, and invalid `font` follow Chrome."""
+    from geometry.element import Rect, Text
+    from geometry.svg import svg_to_document
+
+    def first_text(body: str) -> Text:
+        doc = svg_to_document(f'<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160">{body}</svg>')
+        return next(el for el in doc.layers[0].children if isinstance(el, Text))
+
+    def first_rect(body: str) -> Rect:
+        doc = svg_to_document(f'<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160">{body}</svg>')
+        return next(el for el in doc.layers[0].children if isinstance(el, Rect))
+
+    # Sheet `font` beats presentation `font-size="40"`; inline beats sheet; later wins.
+    t1 = first_text('<style>.t{font:18px serif}</style><text class="t" font-size="40" x="10" y="60">H</text>')
+    assert abs(t1.font_size - 13.5) < 1e-6 and t1.font_family == "serif"
+    r1 = first_rect('<style>.t{font-size:40px}</style><rect class="t" style="font:18px serif" x="1em" y="0" width="2em" height="1em"/>')
+    assert abs(r1.x - 13.5) < 1e-6 and abs(r1.width - 27.0) < 1e-6
+    t2 = first_text('<style>.t{font-size:40px;font:18px serif}</style><text class="t" x="10" y="60">H</text>')
+    assert abs(t2.font_size - 13.5) < 1e-6
+    t3 = first_text('<style>.t{font:18px serif;font-size:40px}</style><text class="t" x="10" y="60">H</text>')
+    assert abs(t3.font_size - 30.0) < 1e-6 and t3.font_family == "serif"
+
+    # XML `font="..."` attribute is ignored on `<svg>`, `<rect>`, and `<text>`.
+    t_attr = first_text('<text font="18px serif" x="10" y="60">H</text>')
+    assert abs(t_attr.font_size - 12.0) < 1e-6
+    doc_root_attr = svg_to_document('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" font="24px Arial"><rect x="1rem" y="0" width="10" height="10"/></svg>')
+    r_root = next(el for el in doc_root_attr.layers[0].children if isinstance(el, Rect))
+    assert abs(r_root.x - 12.0) < 1e-6
+
+    # `calc(...)` in size and line-height, spaces around `/`, and `var(...)` valid + IACVT.
+    t_calc = first_text('<text style="font:bold calc(10px + 14px) / 1.5 serif" x="10" y="60">H</text>')
+    assert abs(t_calc.font_size - 18.0) < 1e-6 and t_calc.font_weight == "bold" and t_calc.font_family == "serif" and t_calc.line_height == "27pt"
+    t_var_ok = first_text('<text style="font-size:40px;--f:italic 24px serif;font:var(--f)" x="10" y="60">H</text>')
+    assert abs(t_var_ok.font_size - 18.0) < 1e-6 and t_var_ok.font_style == "italic" and t_var_ok.font_family == "serif"
+    t_var_bad = first_text('<text style="font-size:40px;--f:bogus;font:var(--f)" x="10" y="60">H</text>')
+    assert abs(t_var_bad.font_size - 12.0) < 1e-6
+
+    # `revert-layer` rolls all font longhands back to the lower layer (direct and via `var()`).
+    t_rl = first_text('<style>@layer a{text{font-size:36px;font-weight:bold}}@layer b{text{font:18px serif;font:revert-layer}}</style><text x="10" y="60">H</text>')
+    assert abs(t_rl.font_size - 27.0) < 1e-6 and t_rl.font_weight == "bold"
+    t_rl_var = first_text('<style>@layer a{text{font-size:36px}}@layer b{text{font:18px serif;font:var(--undef, revert-layer)}}</style><text x="10" y="60">H</text>')
+    assert abs(t_rl_var.font_size - 27.0) < 1e-6
+
+    # CSS-wide keywords, prefix keywords (`normal`, `small-caps`, `condensed`, `oblique`, `oblique 15deg`, numeric weight),
+    # tight `size/line`, `line-height` length & `normal`, size keyword `large`, and `0` size/line.
+    doc_inh = svg_to_document('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><g font-size="30" font-weight="bold"><text style="font-size:10px;font:inherit" x="10" y="60">H</text></g></svg>')
+    t_inh = next(el for el in doc_inh.layers[0].children if isinstance(el, Text))
+    assert abs(t_inh.font_size - 22.5) < 1e-6 and t_inh.font_weight == "bold"
+    t_full = first_text('<text style="font:normal small-caps condensed 300 20px/1.5 serif" x="10" y="60">H</text>')
+    assert abs(t_full.font_size - 15.0) < 1e-6 and t_full.font_variant == "small-caps" and t_full.font_weight == "300" and t_full.line_height == "22.5pt"
+    t_obl = first_text('<text style="font:oblique 15deg large/24px serif" x="10" y="60">H</text>')
+    assert abs(t_obl.font_size - 13.5) < 1e-6 and t_obl.font_style == "oblique 15deg" and t_obl.line_height == "18pt"
+    t_obl2 = first_text('<text line-height="2" style="font:oblique 18px/normal serif" x="10" y="60">H</text>')
+    assert abs(t_obl2.font_size - 13.5) < 1e-6 and t_obl2.font_style == "oblique" and t_obl2.line_height == ""
+    t_zero = first_text('<text font-size="40" style="font:0/0 serif" x="10" y="60">H</text>')
+    assert abs(t_zero.font_size - 0.0) < 1e-6 and t_zero.font_family == "serif"
+
+    # Invalid `font` shorthands are dropped without clobbering earlier `font-size`.
+    for bad in (
+        "20 serif", "20px/bogus serif", "italic oblique 20px serif", "bold 700 20px serif",
+        "small-caps small-caps 20px serif", "condensed expanded 20px serif",
+        "normal normal normal normal normal 20px serif", "bold", "18px",
+        "18px/ serif", "18px/-1 serif", "-10px serif", "calc(10 + 10) serif", "18px inherit",
+        "var(not-custom)",
+    ):
+        tb = first_text(f'<text font-size="40" style="font:{bad}" x="10" y="60">H</text>')
+        assert abs(tb.font_size - 30.0) < 1e-6, f"{bad}: got {tb.font_size}"
+
+    # Omitted longhands reset presentation attributes (`font-weight`, `font-style`, `font-variant`).
+    t_rst = first_text('<text font-weight="bold" font-style="italic" font-variant="small-caps" style="font:20px serif" x="10" y="60">H</text>')
+    assert abs(t_rst.font_size - 15.0) < 1e-6 and t_rst.font_weight == "normal" and t_rst.font_style == "normal" and t_rst.font_variant == ""
+
+
 def _each_twin(path, floor):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)

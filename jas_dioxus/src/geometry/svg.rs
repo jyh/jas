@@ -3588,7 +3588,6 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
     }
 
     // 1. Move XmlNode tree into flat pre-order arena (parent index < child index).
-    foreign::open_font(root);
     let (init_vw, init_vh) = foreign::root_viewport_size(&root.attrs, 16.0);
     let root_font = foreign::own_size(&root.attrs, 16.0, 16.0, init_vw, init_vh);
     let (root_vw, root_vh) = foreign::root_viewport_size(&root.attrs, root_font);
@@ -3617,7 +3616,6 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         let style_map = node.attrs.get("style").map(|s| parse_inline_style_map(s));
 
         if depth > 0 {
-            foreign::open_font(&mut node);
             if matches!(local.as_str(), "defs" | "symbol") { font = f64::NAN; }
             font = foreign::own_size(&node.attrs, font, root_font, root_vw, root_vh);
         }
@@ -7035,7 +7033,7 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "color", "color-interpolation", "color-interpolation-filters",
     "color-profile", "color-rendering", "cursor", "direction", "display",
     "dominant-baseline", "enable-background", "fill", "fill-opacity",
-    "fill-rule", "filter", "flood-color", "flood-opacity", "font",
+    "fill-rule", "filter", "flood-color", "flood-opacity",
     "font-family", "font-size", "font-size-adjust", "font-stretch",
     "font-style", "font-variant", "font-weight",
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
@@ -8326,7 +8324,8 @@ fn parse_css_declarations(body: &str) -> Vec<CssDecl> {
         let prop = css_unescape_prop_name(raw_prop);
         let (value, important) = strip_top_level_important(trim_svg_ws(&item[colon + 1..]));
         if value.is_empty()
-            || (!PRESENTATION_PROPERTIES.contains(&prop.as_str())
+            || (prop != "font"
+                && !PRESENTATION_PROPERTIES.contains(&prop.as_str())
                 && !GEOMETRY_PROPERTIES.contains(&prop.as_str()))
         {
             continue;
@@ -11416,6 +11415,175 @@ fn is_valid_css_font_style(raw: &str) -> bool {
     false
 }
 
+const CSS_FONT_STRETCH_WORDS: &[&str] = &[
+    "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+    "semi-expanded", "expanded", "extra-expanded", "ultra-expanded",
+];
+const CSS_FONT_LONGHANDS: [&str; 6] = [
+    "font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family",
+];
+const CSS_FONT_VAR_PREFIX: &str = "\0font:";
+
+fn next_css_font_token(s: &str, mut i: usize) -> (&str, usize) {
+    let b = s.as_bytes();
+    let n = b.len();
+    while i < n && is_svg_ws_char(b[i] as char) {
+        i += 1;
+    }
+    let start = i;
+    let mut depth = 0usize;
+    while i < n {
+        match b[i] {
+            b'(' => depth += 1,
+            b')' if depth > 0 => depth -= 1,
+            c if depth == 0 && (is_svg_ws_char(c as char) || c == b'/') => break,
+            _ => {}
+        }
+        i += 1;
+    }
+    (&s[start..i], i)
+}
+
+fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    let low_all = s.to_ascii_lowercase();
+    if matches!(low_all.as_str(), "inherit" | "initial" | "unset" | "revert") {
+        return Some([
+            ("font-style", low_all.clone()),
+            ("font-variant", low_all.clone()),
+            ("font-weight", low_all.clone()),
+            ("font-size", low_all.clone()),
+            ("line-height", low_all.clone()),
+            ("font-family", low_all),
+        ]);
+    }
+    let mut style = "normal".to_string();
+    let mut variant = "initial".to_string();
+    let mut weight = "normal".to_string();
+    let mut seen_style = false;
+    let mut seen_variant = false;
+    let mut seen_weight = false;
+    let mut seen_stretch = false;
+    let mut normals = 0usize;
+    let b = s.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    let size_tok = loop {
+        let (tok, next_i) = next_css_font_token(s, i);
+        if tok.is_empty() { return None; }
+        let low = tok.to_ascii_lowercase();
+        if next_i < n && b[next_i] == b'/' {
+            i = next_i;
+            break tok;
+        }
+        match low.as_str() {
+            "normal" => {
+                let used = normals + seen_style as usize + seen_variant as usize + seen_weight as usize + seen_stretch as usize;
+                if used >= 4 { return None; }
+                normals += 1;
+                i = next_i;
+            }
+            "italic" => {
+                if seen_style { return None; }
+                seen_style = true;
+                style = "italic".to_string();
+                i = next_i;
+            }
+            "oblique" => {
+                if seen_style { return None; }
+                seen_style = true;
+                let (peek, peek_end) = next_css_font_token(s, next_i);
+                if !peek.is_empty()
+                    && foreign::parse_css_angle_deg(peek).is_some_and(|a| (-90.0..=90.0).contains(&a))
+                    && !(peek_end < n && b[peek_end] == b'/')
+                {
+                    style = format!("oblique {}", peek.to_ascii_lowercase());
+                    i = peek_end;
+                } else {
+                    style = "oblique".to_string();
+                    i = next_i;
+                }
+            }
+            "small-caps" => {
+                if seen_variant { return None; }
+                seen_variant = true;
+                variant = "small-caps".to_string();
+                i = next_i;
+            }
+            "bold" | "bolder" | "lighter" => {
+                if seen_weight { return None; }
+                seen_weight = true;
+                weight = low;
+                i = next_i;
+            }
+            _ if parse_svg_number_strict(tok).is_some_and(|wv| (1.0..=1000.0).contains(&wv)) => {
+                if seen_weight { return None; }
+                seen_weight = true;
+                weight = tok.to_string();
+                i = next_i;
+            }
+            _ if CSS_FONT_STRETCH_WORDS.contains(&low.as_str()) => {
+                if seen_stretch { return None; }
+                seen_stretch = true;
+                i = next_i;
+            }
+            _ => {
+                i = next_i;
+                break tok;
+            }
+        }
+    };
+    let size_low = size_tok.to_ascii_lowercase();
+    let size_norm = if matches!(
+        size_low.as_str(),
+        "xx-small" | "x-small" | "small" | "medium" | "large"
+        | "x-large" | "xx-large" | "xxx-large" | "smaller" | "larger"
+    ) {
+        size_low
+    } else {
+        if parse_svg_number_strict(size_tok).is_some_and(|v| v != 0.0) {
+            return None;
+        }
+        if !is_valid_css_geometry_length(size_tok, true, false) {
+            return None;
+        }
+        size_tok.to_string()
+    };
+    while i < n && is_svg_ws_char(b[i] as char) {
+        i += 1;
+    }
+    let mut line_norm = "initial".to_string();
+    if i < n && b[i] == b'/' {
+        i += 1;
+        let (lh_tok, next_i) = next_css_font_token(s, i);
+        i = next_i;
+        if lh_tok.is_empty() { return None; }
+        let lh_low = lh_tok.to_ascii_lowercase();
+        if lh_low == "normal" {
+            line_norm = "initial".to_string();
+        } else if parse_svg_number_strict(lh_tok).is_some_and(|v| v >= 0.0) {
+            line_norm = lh_tok.to_string();
+        } else if is_valid_css_geometry_length(lh_tok, true, false) {
+            line_norm = lh_tok.to_string();
+        } else {
+            return None;
+        }
+    }
+    let family = trim_svg_ws(&s[i..]);
+    if family.is_empty() || !is_valid_css_font_family(family) {
+        return None;
+    }
+    Some([
+        ("font-style", style),
+        ("font-variant", variant),
+        ("font-weight", weight),
+        ("font-size", size_norm),
+        ("line-height", line_norm),
+        ("font-family", family.to_string()),
+    ])
+}
+
 fn split_css_ws_tokens(s: &str) -> Vec<&str> {
     let b = s.as_bytes();
     let n = b.len();
@@ -12279,6 +12447,31 @@ fn css_std_value(prop: &str, substituted: Option<String>, parent_geom: &HashMap<
         .unwrap_or_else(|| css_iacvt_value(prop))
 }
 
+/// Resolve a pending `var(...)` value for `prop`, including `font` shorthand
+/// pending-substitution values tagged with `CSS_FONT_VAR_PREFIX`.
+fn css_resolve_var_std(
+    prop: &str,
+    raw_v: &str,
+    get_custom: &impl Fn(&str) -> Option<std::rc::Rc<str>>,
+    parent_geom: &HashMap<String, String>,
+) -> String {
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_FONT_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        if let Some(expanded) = sub.as_deref().and_then(expand_css_font_shorthand) {
+            for (lp, lv) in expanded {
+                if lp == prop {
+                    return lv;
+                }
+            }
+        }
+        return css_iacvt_value(prop);
+    }
+    let mut budget = CSS_VAR_MAX_BYTES;
+    let sub = css_substitute_vars(raw_v, get_custom, 0, &mut budget);
+    css_std_value(prop, sub, parent_geom)
+}
+
 /// The declaration of a property that wins, `revert-layer` followed down the
 /// cascade; `None` when every one is rolled back.
 fn css_pick_declared(
@@ -12291,10 +12484,25 @@ fn css_pick_declared(
     let mut declared = CssDeclared::new(cands, max_layer_rank);
     while let Some((key, value, is_var)) = declared.standing() {
         if *is_var {
-            let mut budget = CSS_VAR_MAX_BYTES;
-            let sub = css_substitute_vars(value, get_custom, 0, &mut budget);
-            if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
-                return Some((*key, css_std_value(prop, sub, parent_geom)));
+            if let Some(shorthand_raw) = value.strip_prefix(CSS_FONT_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    if let Some(expanded) = sub.as_deref().and_then(expand_css_font_shorthand) {
+                        for (lp, lv) in expanded {
+                            if lp == prop {
+                                return Some((*key, lv));
+                            }
+                        }
+                    }
+                    return Some((*key, css_iacvt_value(prop)));
+                }
+            } else {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(value, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    return Some((*key, css_std_value(prop, sub, parent_geom)));
+                }
             }
         } else if value != "revert-layer" {
             return Some((*key, value.clone()));
@@ -12591,29 +12799,42 @@ struct PreCssRule<'a> {
     is_ctx: bool,
 }
 
-fn prenormalize_css_rule_decl(prop: &str, value: &str) -> Option<(String, String, bool, bool, bool)> {
+fn prenormalize_css_rule_decls(prop: &str, value: &str) -> Vec<(String, String, bool, bool, bool)> {
+    if prop == "font" {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            let tagged = format!("{CSS_FONT_VAR_PREFIX}{value}");
+            return CSS_FONT_LONGHANDS.iter().map(|&p| (p.to_string(), tagged.clone(), false, false, true)).collect();
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            return CSS_FONT_LONGHANDS.iter().map(|&p| (p.to_string(), "revert-layer".to_string(), false, false, false)).collect();
+        }
+        let Some(expanded) = expand_css_font_shorthand(value) else { return Vec::new() };
+        return expanded.into_iter().map(|(p, v)| (p.to_string(), v, false, false, false)).collect();
+    }
     if prop.starts_with("--") {
-        return Some((prop.to_string(), value.to_string(), false, true, false));
+        return vec![(prop.to_string(), value.to_string(), false, true, false)];
     }
     let dest = if prop == "text-decoration-line" { "text-decoration" } else { prop };
     if css_has_var(value) {
-        if !css_validate_var_syntax(value) { return None; }
-        return Some((dest.to_string(), value.to_string(), false, false, true));
+        if !css_validate_var_syntax(value) { return Vec::new(); }
+        return vec![(dest.to_string(), value.to_string(), false, false, true)];
     }
     let trimmed = trim_svg_ws(value);
     if trimmed.eq_ignore_ascii_case("revert-layer") {
-        return Some((dest.to_string(), "revert-layer".to_string(), false, false, false));
+        return vec![(dest.to_string(), "revert-layer".to_string(), false, false, false)];
     }
     if GEOMETRY_PROPERTIES.contains(&prop) {
         if trimmed.eq_ignore_ascii_case("inherit") {
-            return Some((prop.to_string(), value.to_string(), true, false, false));
+            return vec![(prop.to_string(), value.to_string(), true, false, false)];
         }
         let empty = HashMap::new();
-        let norm = resolve_css_geometry_value(prop, value, &empty)?;
-        return Some((prop.to_string(), norm, false, false, false));
+        let Some(norm) = resolve_css_geometry_value(prop, value, &empty) else { return Vec::new() };
+        return vec![(prop.to_string(), norm, false, false, false)];
     }
-    let n = normalize_css_presentation_value(prop, value, true, true)?;
-    Some((dest.to_string(), n, false, false, false))
+    let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return Vec::new() };
+    vec![(dest.to_string(), n, false, false, false)]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -12731,22 +12952,21 @@ fn apply_css_node(
         for (i, d) in parse_css_declarations(&closed_style).iter().enumerate() {
             let tier = if d.important { 4u8 } else { 2u8 };
             let key = (tier, 0, 0, 0, 0, i);
-            let Some((dest, norm, needs_pg, is_custom, is_var)) = prenormalize_css_rule_decl(&d.prop, &d.value) else {
-                continue;
-            };
-            if is_custom {
-                record_custom(dest, key, norm);
-                continue;
-            }
-            let norm_use = if needs_pg {
-                let Some(resolved) = resolve_css_geometry_value(&dest, &norm, parent_geom) else {
+            for (dest, norm, needs_pg, is_custom, is_var) in prenormalize_css_rule_decls(&d.prop, &d.value) {
+                if is_custom {
+                    record_custom(dest, key, norm);
                     continue;
+                }
+                let norm_use = if needs_pg {
+                    let Some(resolved) = resolve_css_geometry_value(&dest, &norm, parent_geom) else {
+                        continue;
+                    };
+                    resolved
+                } else {
+                    norm
                 };
-                resolved
-            } else {
-                norm
-            };
-            record_std(dest, key, norm_use, is_var);
+                record_std(dest, key, norm_use, is_var);
+            }
         }
         if closed_style != style {
             node.attrs.insert("style".to_string(), closed_style);
@@ -12810,11 +13030,7 @@ fn apply_css_node(
         resolve_std_cands("font-size".to_string(), fs_cands, orig_fs, &own_resolved, &mut winners, &mut saved_rl_std);
     }
     if let Some((fs_key, fs_raw_v)) = pending_vars.remove("font-size") {
-        let mut budget = CSS_VAR_MAX_BYTES;
-        let sub = css_substitute_vars(&fs_raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-        let final_val = sub
-            .and_then(|sv| css_validate_std_prop("font-size", &sv, parent_geom).map(|(_, n)| n))
-            .unwrap_or_else(|| css_iacvt_value("font-size"));
+        let final_val = css_resolve_var_std("font-size", &fs_raw_v, &|nm| lookup_my_custom(nm, &own_resolved), parent_geom);
         winners.insert("font-size".to_string(), (fs_key, final_val));
     }
     if !winners.contains_key("font-size") && let Some(raw_fs) = node.attrs.get("font-size").cloned() {
@@ -12877,11 +13093,7 @@ fn apply_css_node(
     }
     if !pending_vars.is_empty() {
         for (dest, (key, raw_v)) in pending_vars {
-            let mut budget = CSS_VAR_MAX_BYTES;
-            let sub = css_substitute_vars(&raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-            let final_val = sub
-                .and_then(|sv| css_validate_std_prop(&dest, &sv, parent_geom).map(|(_, n)| n))
-                .unwrap_or_else(|| css_iacvt_value(&dest));
+            let final_val = css_resolve_var_std(&dest, &raw_v, &|nm| lookup_my_custom(nm, &own_resolved), parent_geom);
             winners.insert(dest, (key, final_val));
         }
     }
@@ -13023,24 +13235,23 @@ fn build_pre_rules<'a>(
         let l_rank = layer_ranks[rule.layer_id];
         let mut pre_decls = Vec::new();
         for (idx, d) in rule.decls.iter().enumerate() {
-            let Some((dest, norm, needs_pg, is_custom, is_var)) = prenormalize_css_rule_decl(&d.prop, &d.value) else {
-                continue;
-            };
-            if (!is_custom && !is_var && norm == "revert-layer")
-                || (is_custom && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
-                || (is_var && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
-            {
-                any_doc_revert_layer = true;
+            for (dest, norm, needs_pg, is_custom, is_var) in prenormalize_css_rule_decls(&d.prop, &d.value) {
+                if (!is_custom && !is_var && norm == "revert-layer")
+                    || (is_custom && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
+                    || (is_var && (norm.to_ascii_lowercase().contains("revert-layer") || norm.contains('\\')))
+                {
+                    any_doc_revert_layer = true;
+                }
+                let (tier, l_key) = if d.important {
+                    (3u8, max_layer_rank - l_rank)
+                } else {
+                    (1u8, l_rank)
+                };
+                pre_decls.push(PreCssDecl {
+                    prop: dest, norm, tier, l_key, idx,
+                    needs_parent_geom: needs_pg, is_custom, is_var,
+                });
             }
-            let (tier, l_key) = if d.important {
-                (3u8, max_layer_rank - l_rank)
-            } else {
-                (1u8, l_rank)
-            };
-            pre_decls.push(PreCssDecl {
-                prop: dest, norm, tier, l_key, idx,
-                needs_parent_geom: needs_pg, is_custom, is_var,
-            });
         }
         if pre_decls.is_empty() {
             continue;
@@ -13795,9 +14006,8 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                         }
                     }
                     for (dest, raw_v) in pending.iter().filter(|(dest, _)| dest == "font-size") {
-                        let mut budget = CSS_VAR_MAX_BYTES;
-                        let sub = css_substitute_vars(raw_v, &|nm| lookup_my_custom(nm, &own_resolved), 0, &mut budget);
-                        node.attrs.insert(dest.clone(), css_std_value(dest, sub, parent_geom));
+                        let final_val = css_resolve_var_std(dest, raw_v, &|nm| lookup_my_custom(nm, &own_resolved), parent_geom);
+                        node.attrs.insert(dest.clone(), final_val);
                     }
 
                     let my_font = if let Some(raw) = node.attrs.get("font-size").map(String::as_str) {
@@ -13860,16 +14070,11 @@ pub(super) fn reapply_css_vars_in_opened_uses(root: &mut XmlNode, ctx: &CssUseCo
                         css_write_prop_attr(&mut node, geom_tag, false, item.0.clone(), value);
                     }
                     for (dest, raw_v) in pending.iter().filter(|(dest, _)| dest != "font-size") {
-                        let mut budget = CSS_VAR_MAX_BYTES;
-                        let sub = css_substitute_vars(raw_v, &get_custom, 0, &mut budget);
-                        let (out_prop, final_val) = match sub.and_then(|sv| css_validate_std_prop(dest, &sv, parent_geom)) {
-                            Some((p, v)) => (p.to_string(), v),
-                            None => (dest.clone(), css_iacvt_value(dest)),
-                        };
-                        if GEOMETRY_PROPERTIES.contains(&out_prop.as_str()) {
-                            my_geom.insert(out_prop.clone(), handed_down(&out_prop, &final_val));
+                        let final_val = css_resolve_var_std(dest, raw_v, &get_custom, parent_geom);
+                        if GEOMETRY_PROPERTIES.contains(&dest.as_str()) {
+                            my_geom.insert(dest.clone(), handed_down(dest, &final_val));
                         }
-                        css_write_prop_attr(&mut node, geom_tag, false, out_prop, final_val);
+                        css_write_prop_attr(&mut node, geom_tag, false, dest.clone(), final_val);
                     }
 
                     for p in ["display", "visibility", "mix-blend-mode"] {
@@ -13991,7 +14196,6 @@ fn try_svg_to_document_with_sheet(
     if !defer_flatten {
         flatten_deep_groups(&mut root);
     }
-    foreign::open_font(&mut root);
     let _miter = DefaultMiterScope::enter(if old_jas { 10.0 } else { 4.0 });
     let root_unit = root_user_unit_pt(&root);
     let _unit = UserUnitScope::enter(root_unit);
@@ -20701,5 +20905,56 @@ mod clip_path_and_mask_save_tests {
             crate::geometry::test_json::document_to_test_json(&reopened),
             crate::geometry::test_json::document_to_test_json(&doc)
         );
+    }
+
+    #[test]
+    fn svg_font_shorthand_cascade_and_attr_ignored() {
+        let text = |body: &str| {
+            let doc = svg_to_document(&format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160">{body}</svg>"#
+            ));
+            let Element::Text(t) = &*doc.layers[0].children().unwrap()[0] else {
+                panic!("expected Text for {body}");
+            };
+            t.clone()
+        };
+        let t1 = text(r#"<style>.t{font:18px serif}</style><text class="t" font-size="40" x="10" y="60">H</text>"#);
+        assert!((t1.font_size - 13.5).abs() < 1e-6 && t1.font_family == "serif", "got {:?}", (t1.font_size, &t1.font_family));
+        let t2 = text(r#"<style>.t{font-size:40px;font:18px serif}</style><text class="t" x="10" y="60">H</text>"#);
+        assert!((t2.font_size - 13.5).abs() < 1e-6);
+        let t3 = text(r#"<style>.t{font:18px serif;font-size:40px}</style><text class="t" x="10" y="60">H</text>"#);
+        assert!((t3.font_size - 30.0).abs() < 1e-6 && t3.font_family == "serif");
+        let t_attr = text(r#"<text font="18px serif" x="10" y="60">H</text>"#);
+        assert!((t_attr.font_size - 12.0).abs() < 1e-6);
+        let t_calc = text(r#"<text style="font:bold calc(10px + 14px) / 1.5 serif" x="10" y="60">H</text>"#);
+        assert!((t_calc.font_size - 18.0).abs() < 1e-6 && t_calc.font_weight == "bold" && t_calc.font_family == "serif" && t_calc.line_height == "27pt");
+        let t_var_ok = text(r#"<text style="font-size:40px;--f:italic 24px serif;font:var(--f)" x="10" y="60">H</text>"#); // css-shorthand-fixture
+        assert!((t_var_ok.font_size - 18.0).abs() < 1e-6 && t_var_ok.font_style == "italic" && t_var_ok.font_family == "serif");
+        let t_var_bad = text(r#"<text style="font-size:40px;--f:bogus;font:var(--f)" x="10" y="60">H</text>"#); // css-shorthand-fixture
+        assert!((t_var_bad.font_size - 12.0).abs() < 1e-6);
+        let t_rl = text(r#"<style>@layer a{text{font-size:36px;font-weight:bold}}@layer b{text{font:18px serif;font:revert-layer}}</style><text x="10" y="60">H</text>"#);
+        assert!((t_rl.font_size - 27.0).abs() < 1e-6 && t_rl.font_weight == "bold");
+        let t_rl_var = text(r#"<style>@layer a{text{font-size:36px}}@layer b{text{font:18px serif;font:var(--undef, revert-layer)}}</style><text x="10" y="60">H</text>"#); // css-shorthand-fixture
+        assert!((t_rl_var.font_size - 27.0).abs() < 1e-6);
+        let t_full = text(r#"<text style="font:normal small-caps condensed 300 20px/1.5 serif" x="10" y="60">H</text>"#);
+        assert!((t_full.font_size - 15.0).abs() < 1e-6 && t_full.font_variant == "small-caps" && t_full.font_weight == "300" && t_full.line_height == "22.5pt");
+        let t_obl = text(r#"<text style="font:oblique 15deg large/24px serif" x="10" y="60">H</text>"#);
+        assert!((t_obl.font_size - 13.5).abs() < 1e-6 && t_obl.font_style == "oblique 15deg" && t_obl.line_height == "18pt");
+        let t_obl2 = text(r#"<text line-height="2" style="font:oblique 18px/normal serif" x="10" y="60">H</text>"#);
+        assert!((t_obl2.font_size - 13.5).abs() < 1e-6 && t_obl2.font_style == "oblique" && t_obl2.line_height.is_empty());
+        let t_zero = text(r#"<text font-size="40" style="font:0/0 serif" x="10" y="60">H</text>"#);
+        assert!((t_zero.font_size - 0.0).abs() < 1e-6 && t_zero.font_family == "serif");
+        for bad in [
+            "20 serif", "20px/bogus serif", "italic oblique 20px serif", "bold 700 20px serif",
+            "small-caps small-caps 20px serif", "condensed expanded 20px serif",
+            "normal normal normal normal normal 20px serif", "bold", "18px",
+            "18px/ serif", "18px/-1 serif", "-10px serif", "calc(10 + 10) serif", "18px inherit",
+            "var(not-custom)",
+        ] {
+            let tb = text(&format!(r#"<text font-size="40" style="font:{bad}" x="10" y="60">H</text>"#));
+            assert!((tb.font_size - 30.0).abs() < 1e-6, "{bad}: got {}", tb.font_size);
+        }
+        let t_rst = text(r#"<text font-weight="bold" font-style="italic" font-variant="small-caps" style="font:20px serif" x="10" y="60">H</text>"#);
+        assert!((t_rst.font_size - 15.0).abs() < 1e-6 && t_rst.font_weight == "normal" && t_rst.font_style == "normal" && t_rst.font_variant.is_empty());
     }
 }
