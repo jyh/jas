@@ -1444,6 +1444,7 @@ const LIVE: u8 = 32;
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
 pub(super) const OPENED: &str = "data-jas-opened";
+pub(super) const CLIP_SKIP: &str = "data-jas-clip-skip";
 /// Internal transient attribute carrying a nested `<svg>` (or boxed `<symbol>`)
 /// viewport clip rect in post-viewBox local user units (`cx cy cw ch`, or
 /// `"empty"` when `width <= 0 || height <= 0`), consumed by
@@ -1847,6 +1848,11 @@ impl<'a> Opening<'a> {
                                 finish_node(nothing(), &mut stack, &mut self.inside);
                                 break;
                             }
+                            let t_tag = strip_ns(&target.tag);
+                            if parent_in_clip && !SHAPES.contains(&t_tag) && t_tag != "text" {
+                                finish_node(nothing(), &mut stack, &mut self.inside);
+                                break;
+                            }
                             // A use of a hidden element draws nothing; a live copy of one is drawn.
                             if target.attrs.get("display").is_some_and(|d| trim_svg_ws(d) == "none")
                                 && target.attrs.get(super::CSS_USE_VARS_ATTR).map(String::as_str) != Some("d")
@@ -1889,7 +1895,7 @@ impl<'a> Opening<'a> {
                                 remaining: kids.into_iter(),
                                 done: Vec::new(),
                                 groups: cur_groups + usize::from(c_is_container),
-                                in_clip: parent_in_clip,
+                                in_clip: false,
                                 above: None,
                             });
                             break;
@@ -1901,7 +1907,7 @@ impl<'a> Opening<'a> {
                         }
                         _ => {
                             let c_is_container = matches!(tag, "g" | "a" | "switch" | "svg");
-                            let c_in_clip = parent_in_clip || tag == "clipPath";
+                            let c_in_clip = tag == "clipPath";
                             let kids = std::mem::take(&mut child.children);
                             stack.push(WFrame::Children {
                                 elem: Some(child),
@@ -3957,6 +3963,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
     fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<OuterRef>)> {
         loop {
             let mut here = above.clone();
+            if node.attrs.contains_key(CLIP_SKIP) { here.in_clip = false; }
             open_font(node);
             take_named(node, &mut here);
             let tag = strip_ns(&node.tag).to_string();
@@ -4039,7 +4046,17 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                 }
                 _ => {}
             }
-            if tag == "clipPath" { here.in_clip = true; }
+            if tag == "clipPath" {
+                here.in_clip = true;
+                for ch in &mut node.children {
+                    let ctag = strip_ns(&ch.tag);
+                    if SHAPES.contains(&ctag) || matches!(ctag, "text" | "use") || (ctag == "g" && ch.attrs.contains_key(OPENED)) {
+                        ch.attrs.remove(CLIP_SKIP);
+                    } else {
+                        ch.attrs.insert(CLIP_SKIP.into(), String::new());
+                    }
+                }
+            }
             // A live shape's paint is its wrapper's and goes no further.
             if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
             here.parent_tf = next_parent_tf;

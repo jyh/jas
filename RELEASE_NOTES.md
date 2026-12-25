@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — A `<clipPath>` cuts only with shapes, text, and `<use>` pointing straight at them (every app)
+
+**Affects:** an opened or pasted SVG whose `<clipPath>` holds a `<g>`, `<a>`, `<switch>`, `<svg>`, or a `<use>` pointing to another `<use>`, a `<g>`, or a `<symbol>`.
+
+**Before:** the shapes inside those containers or indirect `<use>` targets were kept as part of the clip, so the clipped artwork stayed visible where the SVG standard and Chrome cut it away.
+
+**Now:** only direct shapes, `<text>`, and `<use>` elements pointing directly to a shape or `<text>` contribute to the clip; invalid containers and indirect `<use>` targets are ignored, leaving an empty clip when no valid shape remains.
+
+**Not changed:** valid shapes, `<text>`, and direct `<use>` targets beside an ignored element still clip normally, and drawings already saved keep their masks as read then.
+
+**Pinned by** `clip_use_of_use_ignored` through `clip_text_rot_opacity_stripped` in `test_fixtures/svg_clips/clip_paths.json` and `r881_clip_use_target_and_containers` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — What is typed in Document Setup, Print and the toolbar's colour picker is kept (Mac)
 
 **Affects:** the Mac app with a drawing open: File > Document Setup, File > Print, and the colour picker that a double click on the toolbar's fill or stroke square opens.
