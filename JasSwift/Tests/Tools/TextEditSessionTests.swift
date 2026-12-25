@@ -735,3 +735,13 @@ private func row636ToolContext(model: Model, ctrl: Controller) -> ToolContext {
     #expect(tool.onKeyEvent(ctx, "ArrowLeft", KeyMods()))
     #expect(ts.insertion == 0)
 }
+
+@Test func row861InsertNormalizesSoftReturnsAndCrlf() {
+    let s = session("ab")
+    s.setInsertion(1, extend: false)
+    s.insert("1\u{000B}2\u{2028}3\u{000C}4\r\n5\r6\u{2029}7\u{0085}8")
+    let expected = "a1\n2\n3\n4\n5\n6\n7\n8b"
+    #expect(s.content.utf8.elementsEqual(expected.utf8))
+    #expect(s.insertion == 16)
+    #expect(s.anchor == 16)
+}

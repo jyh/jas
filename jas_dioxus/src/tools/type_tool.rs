@@ -216,25 +216,34 @@ impl TypeTool {
         //      session cut/paste of an unchanged selection).
         //   2. App-global rich clipboard (cross-session, same-app).
         //   3. Flat insert (cross-app or mismatched flat text).
-        let spliced = |session: &TextEditSession, model: &Model| {
-            let tspans = match model.document().get_element(&path)? {
-                Element::Text(t) => &t.tspans,
-                Element::TextPath(tp) => &tp.tspans,
-                _ => return None,
-            };
-            session.try_paste_tspans(tspans, text).or_else(|| {
-                let payload = super::rich_clipboard_read_matching(text)?;
-                Some(crate::geometry::tspan::insert_tspans_at(tspans, session.insertion, &payload))
-            })
+        let elem_has_tspans = |model: &Model| {
+            matches!(model.document().get_element(&path), Some(Element::Text(_) | Element::TextPath(_)))
+        };
+        let rich_payload = if elem_has_tspans(model) {
+            self.session.as_ref().unwrap().matching_paste_tspans(text)
+                .or_else(|| super::rich_clipboard_read_matching(text))
+                .map(crate::geometry::tspan::normalize_tspan_line_breaks)
+        } else {
+            None
         };
         // A tspan paste replaces the selected letters and is one undo entry of
         // the session, as the flat insert below is: open it, put the element
         // without those letters back in the document, then splice.
         let mut tspan_result = None;
-        if spliced(self.session.as_ref().unwrap(), model).is_some() {
+        let mut pasted_chars = 0usize;
+        if let Some(payload) = rich_payload {
+            pasted_chars = crate::geometry::tspan::concat_content(&payload).chars().count();
             self.session.as_mut().unwrap().open_paste();
             self.sync_to_model(model);
-            tspan_result = spliced(self.session.as_ref().unwrap(), model);
+            let insertion = self.session.as_ref().unwrap().insertion;
+            let tspans = match model.document().get_element(&path) {
+                Some(Element::Text(t)) => Some(&t.tspans),
+                Some(Element::TextPath(tp)) => Some(&tp.tspans),
+                _ => None,
+            };
+            if let Some(tspans) = tspans {
+                tspan_result = Some(crate::geometry::tspan::insert_tspans_at(tspans, insertion, &payload));
+            }
         }
         if let Some(new_tspans) = tspan_result {
             // Tspan-aware paste: update the element directly.
@@ -258,7 +267,7 @@ impl TypeTool {
             }
             let session = self.session.as_mut().unwrap();
             session.content = crate::geometry::tspan::concat_content(&new_tspans);
-            session.insertion = session.insertion + text.chars().count();
+            session.insertion = session.insertion + pasted_chars;
             session.anchor = session.insertion;
             session.blink_epoch_ms = now_ms();
             return true;
@@ -1467,6 +1476,74 @@ mod tests {
         let handled = tool.paste_text(&mut model, "XY");
         assert!(handled);
         assert_eq!(tool.session.as_ref().unwrap().content, "aXYb");
+    }
+
+    #[test]
+    fn row861_soft_returns_pasted_and_typed_become_line_feeds() {
+        let mut tool = TypeTool::new();
+        let mut model = model_with_text("ab", 100.0, 100.0);
+        tool.on_press(&mut model, 105.0, 105.0, false, false);
+        tool.on_release(&mut model, 105.0, 105.0, false, false);
+        tool.session.as_mut().unwrap().set_insertion(1, false);
+
+        // Flat paste carrying U+000B, U+2028, U+000C, CRLF, CR, U+2029, U+0085.
+        let pasted = "1\u{000B}2\u{2028}3\u{000C}4\r\n5\r6\u{2029}7\u{0085}8";
+        assert!(tool.paste_text(&mut model, pasted));
+        let expected = "a1\n2\n3\n4\n5\n6\n7\n8b";
+        let s = tool.session.as_ref().unwrap();
+        assert_eq!(s.content, expected);
+        // Caret lands right before 'b' (CRLF collapsed from 2 scalars to 1).
+        assert_eq!(s.insertion, expected.chars().count() - 1);
+        assert_eq!(s.anchor, s.insertion);
+
+        // Layout sees 8 separate lines, not one unbroken line.
+        let lay = crate::algorithms::text_layout::layout(
+            &s.content, 0.0, 16.0, &|t: &str| t.chars().count() as f64 * 8.0,
+        );
+        assert_eq!(lay.lines.len(), 8);
+
+        // Typing soft-return characters directly also inserts LF.
+        tool.session.as_mut().unwrap().set_insertion(expected.chars().count(), false);
+        for key in ["\u{000B}", "\u{2028}", "\u{000C}"] {
+            assert!(tool.on_key_event(&mut model, key, KeyMods::default()));
+            assert!(tool.on_key_event(&mut model, "x", KeyMods::default()));
+        }
+        assert_eq!(
+            tool.session.as_ref().unwrap().content,
+            format!("{expected}\nx\nx\nx")
+        );
+
+        // Rich (session tspan-clipboard) paste also normalizes soft returns
+        // while keeping styling overrides and exact caret placement.
+        let mut rich_tool = TypeTool::new();
+        let mut rich_model = model_with_text("start", 100.0, 100.0);
+        rich_tool.on_press(&mut rich_model, 105.0, 105.0, false, false);
+        rich_tool.on_release(&mut rich_model, 105.0, 105.0, false, false);
+        {
+            let rs = rich_tool.session.as_mut().unwrap();
+            rs.set_insertion(5, false);
+            let t1 = crate::geometry::tspan::Tspan {
+                content: "A\u{000B}B\r".into(),
+                font_weight: Some("bold".into()),
+                ..crate::geometry::tspan::Tspan::default_tspan()
+            };
+            let t2 = crate::geometry::tspan::Tspan {
+                content: "\nC\u{2028}D".into(),
+                font_style: Some("italic".into()),
+                ..crate::geometry::tspan::Tspan::default_tspan()
+            };
+            rs.tspan_clipboard = Some(("A\u{000B}B\r\nC\u{2028}D".into(), vec![t1, t2]));
+        }
+        assert!(rich_tool.paste_text(&mut rich_model, "A\u{000B}B\r\nC\u{2028}D"));
+        let rs = rich_tool.session.as_ref().unwrap();
+        assert_eq!(rs.content, "startA\nB\nC\nD");
+        assert_eq!(rs.insertion, "startA\nB\nC\nD".chars().count());
+        if let Some(Element::Text(t)) = rich_model.document().get_element(&rs.path) {
+            assert!(t.tspans.iter().any(|ts| ts.font_weight.as_deref() == Some("bold") && ts.content.contains("A\nB\n")));
+            assert!(t.tspans.iter().any(|ts| ts.font_style.as_deref() == Some("italic") && ts.content == "C\nD"));
+        } else {
+            panic!("expected Text element");
+        }
     }
 
     #[test]

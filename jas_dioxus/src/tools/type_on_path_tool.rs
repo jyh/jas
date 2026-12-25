@@ -193,25 +193,34 @@ impl TypeOnPathTool {
         //      session cut/paste of an unchanged selection).
         //   2. App-global rich clipboard (cross-session, same-app).
         //   3. Flat insert (cross-app or mismatched flat text).
-        let spliced = |session: &TextEditSession, model: &Model| {
-            let tspans = match model.document().get_element(&path)? {
-                Element::Text(t) => &t.tspans,
-                Element::TextPath(tp) => &tp.tspans,
-                _ => return None,
-            };
-            session.try_paste_tspans(tspans, text).or_else(|| {
-                let payload = super::rich_clipboard_read_matching(text)?;
-                Some(crate::geometry::tspan::insert_tspans_at(tspans, session.insertion, &payload))
-            })
+        let elem_has_tspans = |model: &Model| {
+            matches!(model.document().get_element(&path), Some(Element::Text(_) | Element::TextPath(_)))
+        };
+        let rich_payload = if elem_has_tspans(model) {
+            self.session.as_ref().unwrap().matching_paste_tspans(text)
+                .or_else(|| super::rich_clipboard_read_matching(text))
+                .map(crate::geometry::tspan::normalize_tspan_line_breaks)
+        } else {
+            None
         };
         // A tspan paste replaces the selected letters and is one undo entry of
         // the session, as the flat insert below is: open it, put the element
         // without those letters back in the document, then splice.
         let mut tspan_result = None;
-        if spliced(self.session.as_ref().unwrap(), model).is_some() {
+        let mut pasted_chars = 0usize;
+        if let Some(payload) = rich_payload {
+            pasted_chars = crate::geometry::tspan::concat_content(&payload).chars().count();
             self.session.as_mut().unwrap().open_paste();
             self.sync_to_model(model);
-            tspan_result = spliced(self.session.as_ref().unwrap(), model);
+            let insertion = self.session.as_ref().unwrap().insertion;
+            let tspans = match model.document().get_element(&path) {
+                Some(Element::Text(t)) => Some(&t.tspans),
+                Some(Element::TextPath(tp)) => Some(&tp.tspans),
+                _ => None,
+            };
+            if let Some(tspans) = tspans {
+                tspan_result = Some(crate::geometry::tspan::insert_tspans_at(tspans, insertion, &payload));
+            }
         }
         if let Some(new_tspans) = tspan_result {
             let mut doc = model.document().clone();
@@ -234,7 +243,7 @@ impl TypeOnPathTool {
             }
             let session = self.session.as_mut().unwrap();
             session.content = crate::geometry::tspan::concat_content(&new_tspans);
-            session.insertion = session.insertion + text.chars().count();
+            session.insertion = session.insertion + pasted_chars;
             session.anchor = session.insertion;
             session.blink_epoch_ms = now_ms();
             return true;
@@ -1087,6 +1096,20 @@ mod tests {
         let handled = tool.paste_text(&mut model, "X");
         assert!(handled);
         assert_eq!(tool.session.as_ref().unwrap().content, "aXb");
+    }
+
+    #[test]
+    fn row861_soft_returns_pasted_and_typed_on_path_become_line_feeds() {
+        let mut tool = TypeOnPathTool::new();
+        let mut model = model_with_textpath("ab");
+        tool.on_press(&mut model, 50.0, 100.0, false, false);
+        tool.on_release(&mut model, 50.0, 100.0, false, false);
+        tool.session.as_mut().unwrap().set_insertion(1, false);
+        assert!(tool.paste_text(&mut model, "1\u{000B}2\u{2028}3\u{000C}4\r\n5"));
+        assert_eq!(tool.session.as_ref().unwrap().content, "a1\n2\n3\n4\n5b");
+        assert_eq!(tool.session.as_ref().unwrap().insertion, 10);
+        assert!(tool.on_key_event(&mut model, "\u{000B}", KeyMods::default()));
+        assert_eq!(tool.session.as_ref().unwrap().content, "a1\n2\n3\n4\n5\nb");
     }
 
     // ===================================================================

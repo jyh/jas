@@ -1440,10 +1440,11 @@ fn paste_text_element_into(
     use crate::geometry::element::{CommonProps, Element, TextElem};
     let active = active_paste_target(doc)?;
     let mut new_doc = doc.clone();
+    let normalized = crate::geometry::tspan::normalize_text_line_breaks(text);
     let elem = Element::Text(TextElem::from_string(
         offset,
         offset + 16.0,
-        text,
+        normalized.into_owned(),
         "sans-serif",
         16.0,
         "normal",

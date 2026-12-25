@@ -539,15 +539,16 @@ impl TextEditSession {
     }
 
     /// Insert a string at the insertion point, replacing the current
-    /// selection if any.
+    /// selection if any. Normalizes soft returns and non-LF line ends to `\n`.
     pub fn insert(&mut self, text: &str) {
+        let normalized = crate::geometry::tspan::normalize_text_line_breaks(text);
         self.snapshot();
         if self.has_selection() {
             self.delete_selection_inner();
         }
         let byte_idx = char_to_byte(&self.content, self.insertion);
-        self.content.insert_str(byte_idx, text);
-        let added = text.chars().count();
+        self.content.insert_str(byte_idx, &normalized);
+        let added = normalized.chars().count();
         self.insertion += added;
         self.anchor = self.insertion;
     }
@@ -653,6 +654,19 @@ impl TextEditSession {
         Some(flat)
     }
 
+    /// Return the session-scoped tspan clipboard payload when its flat text
+    /// matches `text`, or `None` when absent or stale.
+    pub fn matching_paste_tspans(
+        &self,
+        text: &str,
+    ) -> Option<Vec<crate::geometry::tspan::Tspan>> {
+        let (flat, payload) = self.tspan_clipboard.as_ref()?;
+        if flat != text {
+            return None;
+        }
+        Some(payload.clone())
+    }
+
     /// Try a tspan-aware paste: if `self.tspan_clipboard` holds a
     /// payload whose flat text equals `text`, splice the captured
     /// tspans into `element_tspans` at the caret and return the new
@@ -663,12 +677,11 @@ impl TextEditSession {
         element_tspans: &[crate::geometry::tspan::Tspan],
         text: &str,
     ) -> Option<Vec<crate::geometry::tspan::Tspan>> {
-        let (flat, payload) = self.tspan_clipboard.as_ref()?;
-        if flat != text {
-            return None;
-        }
+        let payload = crate::geometry::tspan::normalize_tspan_line_breaks(
+            self.matching_paste_tspans(text)?,
+        );
         Some(crate::geometry::tspan::insert_tspans_at(
-            element_tspans, self.insertion, payload,
+            element_tspans, self.insertion, &payload,
         ))
     }
 
@@ -1454,5 +1467,14 @@ mod tests {
         assert!(!is_single_grapheme(""));
         assert!(!is_single_grapheme("ab"));
         assert!(!is_single_grapheme("Shift"));
+    }
+
+    #[test]
+    fn row861_insert_normalizes_soft_returns_and_crlf() {
+        let mut s = TextEditSession::new(vec![0, 0], EditTarget::Text, "ab".into(), 1, 0.0);
+        s.insert("1\u{000B}2\u{2028}3\u{000C}4\r\n5\r6\u{2029}7\u{0085}8");
+        assert_eq!(s.content, "a1\n2\n3\n4\n5\n6\n7\n8b");
+        assert_eq!(s.insertion, 16);
+        assert_eq!(s.anchor, 16);
     }
 }

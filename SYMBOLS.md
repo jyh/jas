@@ -138,6 +138,8 @@ store is non-empty (mirroring `print_preferences`):
   other words (`stroke-width="1"`), or of what the target does not have (a width
   where there is no stroke), it stays live. A `<use>` that says how large a `<svg>` is
   (its `width` or its `height`) is opened too: a live copy has the size of its target.
+  So is every `<use>` in a `<clipPath>`: a clip is made of the outlines of its shapes
+  alone, and a live copy would bring its target's paint into it.
   Pinned by
   `test_fixtures/svg_symbols/live_uses.json`. A target that takes its paint from each use, a
   `<symbol>`, or one in a `<defs>` below the root is opened at import as the

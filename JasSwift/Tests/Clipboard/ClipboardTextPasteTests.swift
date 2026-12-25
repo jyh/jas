@@ -246,4 +246,25 @@ import Foundation
         #expect(pasteClipboardTextInto(doc, text: nil, offset: 24.0, preserveLayers: false) == nil,
                 "an unreadable clipboard has nothing to paste")
     }
+
+    /// Row 861: soft returns and non-LF line ends pasted from a word processor
+    /// or another app become plain line feeds (`\n`) and break lines in layout.
+    @Test func row861SoftReturnsOnPasteboardBecomeLineFeeds() {
+        let pb = Self.privatePasteboard()
+        pb.clearContents()
+        pb.setString("one\u{000B}two\u{2028}three\u{000C}four\r\nfive\rsix\u{2029}seven\u{0085}eight", forType: .string)
+        let model = Self.oneLayerModel()
+        EditClipboard.pasteClipboard(model, offset: 24.0, pasteboard: pb)
+
+        let kids = model.document.layers[0].children
+        guard kids.count == 2, case .text(let t) = kids[1] else {
+            Issue.record("expected a Text element, layer holds \(kids.count) children")
+            return
+        }
+        let expected = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight"
+        #expect(t.content.utf8.elementsEqual(expected.utf8))
+        let lay = layoutText(t.content, maxWidth: 0.0, fontSize: 16.0,
+                             measure: { Double($0.unicodeScalars.count) * 8.0 })
+        #expect(lay.lines.count == 8)
+    }
 }

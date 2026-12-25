@@ -1343,7 +1343,7 @@ private func pasteTextElementInto(_ doc: Document, text: String, offset: Double)
     var layers = doc.layers
     var target = layers[active]
     let at = target.children.count
-    target.children.append(.text(Text(x: offset, y: offset + 16.0, content: text)))
+    target.children.append(.text(Text(x: offset, y: offset + 16.0, content: normalizeTextLineBreaks(text))))
     layers[active] = target
     // `replacing(...)` so artboards / artboardOptions / documentSetup /
     // printPreferences survive — the designated initializer's empty defaults

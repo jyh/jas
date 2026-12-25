@@ -22,6 +22,38 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — A soft return pasted or typed into a text begins a new line (every app)
+
+**Affects:** a text pasted from a word processor or another program that holds a soft return, a page break, or a line end other than a plain line feed.
+
+**Before:** the character stayed in the text and broke no line, so two lines stood as one, and the saved file lost it.
+
+**Now:** each is a line feed: pasted as a new text, pasted into a text being typed, on a path too, with or without its formatting.
+
+**Not changed:** a text that is already in a drawing keeps the characters it has.
+
+**Pinned by** `paste_clipboard_soft_returns_become_line_feeds` in `test_fixtures/operations/paste_clipboard_text.json`.
+
+## 2026-12-25 — `<use>` inside `<clipPath>` clips by shape geometry alone (every app)
+
+- **What changed:** A `<use>` inside a `<clipPath>` that names an element of the file is always opened as the shape it names, never left as a live copy, so the target's `stroke`, `opacity`, `fill-opacity`, and `fill="none"` no longer leak through the saved clip mask, and `clip-rule` applies to the clipped shape. In Rust, `normalize_clip_element` also gives unresolved `<use>` elements inside `<clipPath>` the same white opaque fill and `stroke: None` as Python and Swift.
+- **What it replaced:** Previously, a `<use>` inside `<clipPath>` targeting a shape with explicit fill and stroke stayed a live reference, letting the target's stroke width and opacity show through the clip mask (and in Rust, leaving unresolved `<use>` elements in `<clipPath>` with no fill).
+- **Pinned by:** `r868_clip_use_shapes` in `test_fixtures/svg_css/spellings.json` (`test_svg_spellings_corpus` / `svg_spellings_corpus` / `svgSpellingsCorpus`) `clip_empty_use_is_white_fill_only` / `clip_missing_use_is_white_fill_only` in `test_fixtures/svg_clips/clip_paths.json` (`test_svg_clip_paths_corpus` / `svg_clip_paths_corpus` / `svgClipPathsCorpus`), and two pairs of `test_fixtures/svg_symbols/live_uses.json` whose names end in `_and_the_use_is_opened`.
+
+## 2026-12-25 — `direction="rtl"` edge spaces and placed blank `<tspan>` followed by unplaced letters in imported `<text>` (every app)
+
+**Affects:** imported foreign SVG `<text>` elements with `direction="rtl"` that carry a trailing space before a new placed `<tspan>` or a leading space after one, and foreign `<text>` elements where a whitespace-only `<tspan x="..." y="..."> </tspan>` is followed by unplaced text (`AB<tspan x="70" y="40"> </tspan>CD`).
+
+**Before:** settling dropped `direction="rtl"` and stripped trailing spaces on RTL lines while leaving leading spaces on the left (wrong side under RTL base direction), and wiped the space inside a placed blank `<tspan>` so following unplaced letters shifted one space too far left (or jumped to the blank span's coordinates even after the space collapsed away).
+
+**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg/foreign.rs`), and Swift (`JasSwift/Sources/Geometry/SvgForeign.swift`) swap edge spaces on settled RTL lines (ignoring empty edge spans) so logical trailing spaces stand on the left and logical leading spaces stand on the right under the mapped visual anchor, let a placed blank run consume its own `x`/`y` chunk (including behind or inside `<textPath>`, dropping all-blank lines, nested vanished spans, and trailing `y`-placed blank runs while preserving the leading space when unplaced letters follow), and preserve `text-anchor` on a placed line following `<textPath>` past intervening whitespace, matching Chrome 159 across these surfaces.
+
+The side goes by the direction of the `<text>` itself: `direction` on a `<tspan>` moves that line's anchor alone. Words right behind a `<textPath>` go on with its line, so the space before them stays where it is written; and a last blank with an `x` of its own is no part of the line on the path.
+
+A space behind a space that is kept (`xml:space="preserve"`) stays, where it was dropped; a line of blanks alone leaves no empty text behind; and a `dx` on a span that holds a blank alone is kept.
+
+**Pinned by:** `r867_rtl_spaces_between_places`, `r867_blank_span_with_place_then_letters`, `r867_textpath_and_edge_blanks`, `r867_the_texts_direction_and_a_path_line`, `r867_kept_spaces_and_lines_of_blanks` and `r867_words_beside_a_path_and_their_blanks` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — A marquee and a lasso pass over a hidden or locked shape inside a transformed wrapper (web, Mac and Windows)
 
 **Affects:** drawings with a shape or a group whose scale is kept beside it, as a file of ours may hold, and groups inside groups.

@@ -72,6 +72,18 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"Bg\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></g></svg>",
       "expected_miter_limit": 4.0,
       "expected_written_attr": "stroke-miterlimit=\"4\""
+    },
+    {
+      "name": "inkscape_undeclared_on_the_root_and_declared_on_a_layer_reads_the_layer",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" inkscape:note=\"1\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" inkscape:groupmode=\"layer\" inkscape:label=\"Bg\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></g></svg>",
+      "expected_miter_limit": 10.0,
+      "expected_written_attr": "stroke-miterlimit=\"10\""
+    },
+    {
+      "name": "our_own_namespace_under_another_prefix_declared_below_an_undeclared_one",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" foo:note=\"1\" viewBox=\"0 0 140 100\" width=\"140\" height=\"100\"><g xmlns:foo=\"urn:jas:1\"><path d=\"M20,40 L80,50 L20,60\" fill=\"none\" stroke=\"rgb(200,0,0)\" stroke-width=\"10\"/></g></svg>",
+      "expected_miter_limit": 10.0,
+      "expected_written_attr": "stroke-miterlimit=\"10\""
     }
   ]
 }

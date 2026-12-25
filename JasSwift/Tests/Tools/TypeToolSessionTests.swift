@@ -1,5 +1,6 @@
 import Testing
 import AppKit
+import Foundation
 @testable import JasLib
 
 // Session-based TypeTool / TypeOnPathTool integration tests. Mirrors the
@@ -217,4 +218,83 @@ private func expectTypingIsUnsaved(_ tool: CanvasTool, _ ctx: ToolContext, _ con
     tool.onPress(ctx, x: 50, y: 100, shift: false, alt: false)
     tool.onRelease(ctx, x: 50, y: 100, shift: false, alt: false)
     try expectTypingIsUnsaved(tool, ctx) { if case .textPath(let t) = $0 { return t.content } else { return nil } }
+}
+
+@Test func row861SoftReturnsPastedAndTypedInSessionsBecomeLineFeeds() throws {
+    let existing = Text(x: 0, y: 0, content: "ab", fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+    let model = Model(document: Document(layers: [Layer(name: "L", children: [.text(existing)])]))
+    let (ctx, _, _) = makeCtx(model, hitTestText: { _ in ([0, 0], existing) })
+    let tool = TypeTool()
+    let pb = NSPasteboard(name: NSPasteboard.Name(rawValue: "jas.tests.row861.\(UUID().uuidString)"))
+    pb.clearContents()
+    tool.pasteboard = pb
+    tool.onPress(ctx, x: 5, y: 5, shift: false, alt: false)
+    tool.onRelease(ctx, x: 5, y: 5, shift: false, alt: false)
+    let s = try #require(tool.currentSession)
+    s.setInsertion(1, extend: false)
+
+    // Flat paste carrying U+000B, U+2028, U+000C, CRLF, CR, U+2029, U+0085.
+    let pasted = "1\u{000B}2\u{2028}3\u{000C}4\r\n5\r6\u{2029}7\u{0085}8"
+    #expect(tool.pasteText(ctx, pasted))
+    let expected = "a1\n2\n3\n4\n5\n6\n7\n8b"
+    #expect(s.content.utf8.elementsEqual(expected.utf8))
+    #expect(s.insertion == expected.unicodeScalars.count - 1)
+    let lay = layoutText(s.content, maxWidth: 0.0, fontSize: 16.0,
+                         measure: { Double($0.unicodeScalars.count) * 8.0 })
+    #expect(lay.lines.count == 8)
+
+    // Typing soft-return characters directly also inserts LF.
+    s.setInsertion(expected.unicodeScalars.count, extend: false)
+    for key in ["\u{000B}", "\u{2028}", "\u{000C}"] {
+        #expect(tool.onKeyEvent(ctx, key, KeyMods()))
+        #expect(tool.onKeyEvent(ctx, "x", KeyMods()))
+    }
+    let afterType = expected + "\nx\nx\nx"
+    #expect(s.content.utf8.elementsEqual(afterType.utf8))
+
+    // Rich paste from NSPasteboard (application/x-jas-tspans + image/svg+xml)
+    // normalizes soft returns while preserving overrides and caret position.
+    let richPb = NSPasteboard(name: NSPasteboard.Name(rawValue: "jas.tests.row861.rich.\(UUID().uuidString)"))
+    let richTspans = [
+        Tspan(id: 0, content: "A\u{000B}B\r", fontWeight: "bold"),
+        Tspan(id: 1, content: "\nC\u{2028}D", fontStyle: "italic"),
+    ]
+    richClipboardWrite(flat: "A\u{000B}B\r\nC\u{2028}D", tspans: richTspans, pasteboard: richPb)
+    let richBase = Text(x: 0, y: 0, content: "start", fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+    let richModel = Model(document: Document(layers: [Layer(name: "L", children: [.text(richBase)])]))
+    let (richCtx, _, _) = makeCtx(richModel, hitTestText: { _ in ([0, 0], richBase) })
+    let richTool = TypeTool()
+    richTool.pasteboard = richPb
+    richTool.onPress(richCtx, x: 5, y: 5, shift: false, alt: false)
+    richTool.onRelease(richCtx, x: 5, y: 5, shift: false, alt: false)
+    let rs = try #require(richTool.currentSession)
+    rs.setInsertion(5, extend: false)
+    #expect(richTool.pasteText(richCtx, "A\u{000B}B\r\nC\u{2028}D"))
+    let richExpected = "startA\nB\nC\nD"
+    #expect(rs.content.utf8.elementsEqual(richExpected.utf8))
+    #expect(rs.insertion == richExpected.unicodeScalars.count)
+    if case .text(let t) = richModel.document.layers[0].children[0] {
+        #expect(t.tspans.contains { $0.fontWeight == "bold" && $0.content.contains("A\nB\n") })
+        #expect(t.tspans.contains { $0.fontStyle == "italic" && $0.content.utf8.elementsEqual("C\nD".utf8) })
+    } else {
+        Issue.record("expected Text element")
+    }
+
+    // TypeOnPathTool paste + typing normalize soft returns too.
+    let pathElem = Element.textPath(TextPath(d: [.moveTo(0, 100), .lineTo(200, 100)], content: "ab",
+                                             startOffset: 0, fontSize: 16,
+                                             fill: Fill(color: Color(r: 0, g: 0, b: 0))))
+    let pathModel = Model(document: Document(layers: [Layer(name: "L", children: [pathElem])]))
+    let (pathCtx, _, _) = makeCtx(pathModel, hitTestPathCurve: { _, _ in ([0, 0], pathElem) })
+    let pathTool = TypeOnPathTool()
+    pathTool.pasteboard = pb
+    pathTool.onPress(pathCtx, x: 50, y: 100, shift: false, alt: false)
+    pathTool.onRelease(pathCtx, x: 50, y: 100, shift: false, alt: false)
+    let ps = try #require(pathTool.currentSession)
+    ps.setInsertion(1, extend: false)
+    #expect(pathTool.pasteText(pathCtx, "1\u{000B}2\u{2028}3\u{000C}4\r\n5"))
+    #expect(ps.content.utf8.elementsEqual("a1\n2\n3\n4\n5b".utf8))
+    #expect(ps.insertion == 10)
+    #expect(pathTool.onKeyEvent(pathCtx, "\u{000B}", KeyMods()))
+    #expect(ps.content.utf8.elementsEqual("a1\n2\n3\n4\n5\nb".utf8))
 }

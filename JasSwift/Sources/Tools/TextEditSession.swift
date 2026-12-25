@@ -197,12 +197,14 @@ public final class TextEditSession {
     }
 
     /// Insert `text` at the caret, replacing the selection if any.
+    /// Normalizes soft returns and non-LF line ends to `\n`.
     public func insert(_ text: String) {
+        let normalized = normalizeTextLineBreaks(text)
         snapshot()
         if hasSelection { deleteSelectionInner() }
         let at = scalarIndex(content, insertion)
-        content.insert(contentsOf: text, at: at)
-        insertion += text.unicodeScalars.count
+        content.insert(contentsOf: normalized, at: at)
+        insertion += normalized.unicodeScalars.count
         anchor = insertion
     }
 
@@ -304,16 +306,25 @@ public final class TextEditSession {
         return flat
     }
 
+    /// Return the session-scoped tspan clipboard payload when its flat text
+    /// matches `text`, or `nil` when absent or stale.
+    public func matchingPasteTspans(text: String) -> [Tspan]? {
+        guard let (flat, payload) = tspanClipboard, flat.utf8.elementsEqual(text.utf8) else {
+            return nil
+        }
+        return payload
+    }
+
     /// Try a tspan-aware paste: if the clipboard's flat text equals
     /// `text`, splice the captured tspans into `elementTspans` at
     /// the caret via `insertTspansAt`. Returns `nil` when the
     /// clipboard is absent or stale; the caller falls back to the
     /// flat `insert` path.
     public func tryPasteTspans(_ elementTspans: [Tspan], text: String) -> [Tspan]? {
-        guard let (flat, payload) = tspanClipboard, flat == text else {
+        guard let payload = matchingPasteTspans(text: text) else {
             return nil
         }
-        return insertTspansAt(elementTspans, charPos: insertion, payload)
+        return insertTspansAt(elementTspans, charPos: insertion, normalizeTspanLineBreaks(payload))
     }
 
     /// Set content / insertion / anchor atomically after an external

@@ -5826,6 +5826,27 @@ fn normalize_clip_element(elem: Element, clip_rule_evenodd: bool) -> Element {
             Element::Line(l)
         }
         Element::Live(mut lv) => {
+            match &mut lv {
+                crate::geometry::live::LiveVariant::CompoundShape(cs) => {
+                    cs.fill = white_fill;
+                    cs.stroke = None;
+                }
+                crate::geometry::live::LiveVariant::Reference(r) => {
+                    r.fill = white_fill;
+                    r.stroke = None;
+                }
+                crate::geometry::live::LiveVariant::Recorded(rec) => {
+                    rec.fill = white_fill;
+                    rec.stroke = None;
+                }
+                crate::geometry::live::LiveVariant::Generated(ge) => {
+                    ge.fill = white_fill;
+                    ge.stroke = None;
+                }
+                crate::geometry::live::LiveVariant::Transformed(t) => {
+                    t.child = Rc::new(normalize_clip_element((*t.child).clone(), clip_rule_evenodd));
+                }
+            }
             *crate::geometry::live::LiveElement::common_mut(&mut lv) =
                 clean_common(crate::geometry::live::LiveElement::common(&lv).clone());
             Element::Live(lv)
@@ -19607,6 +19628,7 @@ mod clip_path_and_mask_save_tests {
             Element::Path(_) => "path",
             Element::Group(_) => "group",
             Element::Layer(_) => "layer",
+            Element::Live(crate::geometry::live::LiveVariant::Reference(_)) => "reference",
             _ => "other",
         }
     }
@@ -19913,7 +19935,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 456);
+        assert!(cases.len() >= 463);
         each_twin(cases);
     }
 
