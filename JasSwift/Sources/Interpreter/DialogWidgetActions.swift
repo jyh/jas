@@ -129,7 +129,6 @@ enum DialogWidgetActions {
 
     /// Whether the named workspace action closes an open dialog.
     static func actionClosesDialog(_ actionName: String) -> Bool {
-        if actionName == "dismiss_dialog" { return true }
         guard let ws = WorkspaceData.load(),
               let actionDef = ws.actions()[actionName] as? [String: Any],
               let effects = actionDef["effects"] as? [Any] else {
