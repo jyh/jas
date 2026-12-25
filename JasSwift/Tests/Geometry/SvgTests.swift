@@ -2566,6 +2566,35 @@ private func everyFieldTspan() -> Tspan {
     }
 }
 
+/// Shared broken-XML corpus (`svg_open_notice/broken_xml.json`, row 825).
+@Test func svgBrokenXmlCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count == 52)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let wellFormed = try #require(c["well_formed"] as? Bool)
+        let got = trySvgToDocument(svg)
+        if !wellFormed {
+            #expect(got == nil, "\(name): expected nil from trySvgToDocument")
+            let fallback = svgToDocument(svg)
+            #expect(fallback.layers.count == 1, "\(name): expected 1 layer")
+            #expect(fallback.layers[0].children.isEmpty, "\(name): expected empty layer")
+            #expect(fallback.layers[0].name == "Layer", "\(name): expected Layer fallback")
+        } else {
+            let doc = try #require(got, "\(name): expected Document from trySvgToDocument")
+            let count = doc.layers.reduce(0) { $0 + $1.children.count }
+            let want = try #require(c["expected_elements"] as? Int)
+            #expect(count == want, "\(name): expected \(want) elements, got \(count)")
+        }
+    }
+}
+
 /// Row 552 (#1411 review): a 20,000-use chain must not overflow the stack,
 /// and 2-node / self-use cycles must terminate with bounded visits.
 @Test func svgUnreadPartsDeepUseChainAndCycles() {
