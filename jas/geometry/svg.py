@@ -17743,6 +17743,47 @@ def _mend_svg_namespaces(svg: str, added: list[str] | None = None) -> str:
     return svg[:root_insert_pos] + decl_str + svg[root_insert_pos:]
 
 
+def _expat_fromstring_skipping_ext_entities(src: str) -> ET.Element:
+    """Parse XML with Expat's ``SkippedEntityHandler`` installed so undeclared
+    general entity references in documents with an external DTD subset (or
+    internal-subset parameter entity reference) and not ``standalone="yes"``
+    are skipped in element content as well as attributes (XML 1.0 §4.1,
+    matching Chrome and Expat; row 893)."""
+    import xml.parsers.expat as expat
+
+    tb = ET.TreeBuilder()
+    p = expat.ParserCreate(namespace_separator="\x01")
+    p.buffer_text = True
+
+    def _fix(name: str) -> str:
+        if "\x01" in name:
+            uri, local = name.split("\x01", 1)
+            return f"{{{uri}}}{local}"
+        return name
+
+    def _start(tag: str, attrs: dict[str, str]) -> None:
+        tb.start(_fix(tag), {_fix(k): v for k, v in attrs.items()})
+
+    p.StartElementHandler = _start
+    p.EndElementHandler = lambda tag: tb.end(_fix(tag))
+    p.CharacterDataHandler = tb.data
+    p.SkippedEntityHandler = lambda _name, _is_pe: None
+    try:
+        p.Parse(src.encode("utf-8"), True)
+    except expat.ExpatError as exc:
+        raise ET.ParseError(str(exc)) from exc
+    return tb.close()
+
+
+def _et_fromstring(src: str) -> ET.Element:
+    try:
+        return ET.fromstring(src)
+    except ET.ParseError as exc:
+        if "undefined entity" not in str(exc):
+            raise
+        return _expat_fromstring_skipping_ext_entities(src)
+
+
 def _svg_for_parser(svg: str, added: list[str] | None = None) -> str:
     """Clean raw SVG text before ElementTree parses it: strip characters XML
     1.0 cannot hold, and only mend undeclared namespace prefixes when Expat
@@ -17750,7 +17791,7 @@ def _svg_for_parser(svg: str, added: list[str] | None = None) -> str:
     declarations are never scanned or overwritten)."""
     cleaned = _NOT_XML.sub("", svg)
     try:
-        ET.fromstring(cleaned)
+        _et_fromstring(cleaned)
         return cleaned
     except ET.ParseError:
         return _mend_svg_namespaces(cleaned, added)
@@ -17761,14 +17802,14 @@ def _parse_svg_root(svg: str) -> tuple[ET.Element, str, set[str]] | None:
     refuses the raw text. Returns `(root, parsed_svg, added_prefixes)`."""
     cleaned = _NOT_XML.sub("", svg)
     try:
-        return ET.fromstring(cleaned), cleaned, set()
+        return _et_fromstring(cleaned), cleaned, set()
     except ET.ParseError:
         added: list[str] = []
         mended = _mend_svg_namespaces(cleaned, added)
         if not added:
             return None
         try:
-            return ET.fromstring(mended), mended, set(added)
+            return _et_fromstring(mended), mended, set(added)
         except ET.ParseError:
             return None
 
@@ -17973,7 +18014,7 @@ def _unread_parse_css_decls(text: str) -> dict[str, str]:
 
 def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     try:
-        root = ET.fromstring(_svg_for_parser(svg))
+        root = _et_fromstring(_svg_for_parser(svg))
     except ET.ParseError:
         return ([], 0, 0)
 

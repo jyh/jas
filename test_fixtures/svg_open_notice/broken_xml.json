@@ -400,6 +400,116 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:日本=\"u\" xmlns:é=\"v\"><日本:g/><é:rect é:k=\"1\"/><rect width=\"10\" height=\"10\"/></svg>",
       "well_formed": true,
       "expected_elements": 1
+    },
+    {
+      "name": "bom_after_doctype",
+      "svg": "<!DOCTYPE svg>\ufeff<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false,
+      "paste_as_svg": false
+    },
+    {
+      "name": "bom_after_xml_decl",
+      "svg": "<?xml version=\"1.0\"?>\ufeff<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "bom_after_comment",
+      "svg": "<!-- c -->\ufeff<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false,
+      "paste_as_svg": false
+    },
+    {
+      "name": "bom_after_pi",
+      "svg": "<?pi x?>\ufeff<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false,
+      "paste_as_svg": false
+    },
+    {
+      "name": "bom_after_leading_space",
+      "svg": " \ufeff<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false,
+      "paste_as_svg": false
+    },
+    {
+      "name": "bom_in_epilog",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>\ufeff",
+      "well_formed": false
+    },
+    {
+      "name": "ext_dtd_system_undef_entity_in_xmlns",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\"><svg xmlns=\"&g;http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "ext_dtd_public_undef_entity_in_attr",
+      "svg": "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"&g;r1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "ext_dtd_undef_entity_in_text",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"><text x=\"10\" y=\"20\">a&g;b</text></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "ext_dtd_internal_entity_ref_undef",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\" [<!ENTITY a \"X&b;Y\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"&a;\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "int_subset_pe_ref_undef_entity",
+      "svg": "<!DOCTYPE svg [<!ENTITY % pe \"\"> %pe;]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"&g;r1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "ext_dtd_standalone_yes_undef_entity_refused",
+      "svg": "<?xml version=\"1.0\" standalone=\"yes\"?><!DOCTYPE svg SYSTEM \"x.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"&g;\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "int_subset_pe_decl_no_ref_undef_entity_refused",
+      "svg": "<!DOCTYPE svg [<!ENTITY % pe SYSTEM \"x.dtd\">]><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"&g;\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "doctype_named_system_no_ext_id_undef_entity_refused",
+      "svg": "<!DOCTYPE SYSTEM><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"&g;\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "ext_dtd_malformed_digit_entity_refused",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"&1a;\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "ext_dtd_colon_entity_refused",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"&a:b;\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "ext_dtd_undef_entity_in_tag_markup_refused",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\"><svg &g; xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "ext_dtd_undef_entity_in_attr_name_refused",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id&g;=\"x\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "ext_dtd_undef_entity_in_epilog_refused",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>&g;",
+      "well_formed": false
+    },
+    {
+      "name": "ext_dtd_undeclared_xlink_and_text_undef_entity",
+      "svg": "<!DOCTYPE svg SYSTEM \"x.dtd\"><svg xmlns=\"http://www.w3.org/2000/svg\"><defs><rect id=\"r\" width=\"10\" height=\"10\"/></defs><use xlink:href=\"#r\"/><text x=\"10\" y=\"20\">a&g;b</text></svg>",
+      "well_formed": true,
+      "expected_elements": 2
     }
   ],
   "refused_notice": {
