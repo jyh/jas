@@ -179,11 +179,14 @@ fn dist_to_transformed_segment(
 }
 
 /// Document-space distance from `(dx, dy)` to `t(polylines)` expanded in local
-/// coordinates by stroke reach `r`.
+/// coordinates by stroke reach `r`; infinite where it is more than
+/// `HIT_TOLERANCE` by the bare line and the widest that `t` makes the stroke
+/// (an ellipse is asked by bisection, too dear for every segment of a drawing).
 fn dist_to_transformed_outline(
     dx: f64, dy: f64, lx: f64, ly: f64,
     polylines: &[Polyline], t: &Transform, r: f64,
 ) -> f64 {
+    let widest = r * (t.a * t.a + t.b * t.b + t.c * t.c + t.d * t.d).sqrt();
     let mut best = f64::INFINITY;
     for (pts, closed) in polylines {
         let n = pts.len();
@@ -201,6 +204,10 @@ fn dist_to_transformed_outline(
         for i in 0..last {
             let (ax, ay) = pts[i];
             let (bx, by) = pts[(i + 1) % n];
+            let ((pax, pay), (pbx, pby)) = (t.apply_point(ax, ay), t.apply_point(bx, by));
+            if dist_to_segment(dx, dy, pax, pay, pbx, pby) > widest + HIT_TOLERANCE {
+                continue;
+            }
             best = best.min(dist_to_transformed_segment(dx, dy, lx, ly, ax, ay, bx, by, t, r));
             if best == 0.0 {
                 return 0.0;
@@ -381,12 +388,8 @@ pub fn to_local(elem: &Element, px: f64, py: f64) -> Option<(f64, f64)> {
 }
 
 /// Whether a non-container element is hit at (px, py), given in its
-/// PARENT's coordinates (document space when `to_doc` is `None`).
-pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool, resolver: &dyn ElementResolver) -> bool {
-    leaf_painted_hit_in(elem, px, py, outline_mode, resolver, None)
-}
-
-fn leaf_painted_hit_in(
+/// PARENT's coordinates, which `to_doc` maps to the document's (`None` = identity).
+fn leaf_painted_hit(
     elem: &Element, px: f64, py: f64, outline_mode: bool,
     resolver: &dyn ElementResolver, to_doc: Option<&Transform>,
 ) -> bool {
@@ -400,10 +403,10 @@ fn leaf_painted_hit_in(
     let leaf_to_doc = compose_to_doc(to_doc, elem.transform());
     if let Element::Live(LiveVariant::Transformed(t)) = elem {
         let vis = if outline_mode { Visibility::Outline } else { Visibility::Preview };
-        let Some(inv) = t.matrix.inverse() else {
-            return false;
-        };
         if t.scale_strokes {
+            let Some(inv) = t.matrix.inverse() else {
+                return false;
+            };
             let (lx, ly) = inv.apply_point(px, py);
             let next_to_doc = compose_to_doc(leaf_to_doc.as_ref(), Some(&t.matrix));
             return painted_hit_in(&t.child, lx, ly, vis, resolver, next_to_doc.as_ref());
@@ -485,7 +488,7 @@ pub(crate) fn painted_hit_in(
         let next_to_doc = compose_to_doc(to_doc, elem.transform());
         return children.iter().rev().any(|c| painted_hit_in(c, lx, ly, vis, resolver, next_to_doc.as_ref()));
     }
-    leaf_painted_hit_in(elem, px, py, vis == Visibility::Outline, resolver, to_doc)
+    leaf_painted_hit(elem, px, py, vis == Visibility::Outline, resolver, to_doc)
 }
 
 /// The deepest painted leaf under (px, py) inside `elem`, as a path.
@@ -523,7 +526,7 @@ fn deep_hit_in(
         }
         return None;
     }
-    leaf_painted_hit_in(elem, px, py, vis == Visibility::Outline, resolver, to_doc).then_some(path)
+    leaf_painted_hit(elem, px, py, vis == Visibility::Outline, resolver, to_doc).then_some(path)
 }
 
 #[cfg(test)]

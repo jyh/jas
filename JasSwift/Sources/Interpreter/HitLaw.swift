@@ -164,11 +164,14 @@ private func distToTransformedSegment(_ dx: Double, _ dy: Double,
 }
 
 /// Document-space distance from `(dx, dy)` to `t(polylines)` expanded in local
-/// coordinates by stroke reach `r`.
+/// coordinates by stroke reach `r`; infinite where it is more than
+/// `HIT_TOLERANCE` by the bare line and the widest that `t` makes the stroke
+/// (an ellipse is asked by bisection, too dear for every segment of a drawing).
 private func distToTransformedOutline(_ dx: Double, _ dy: Double,
                                       _ lx: Double, _ ly: Double,
                                       _ polylines: [HitPolyline],
                                       _ t: Transform, _ r: Double) -> Double {
+    let widest = r * sqrt(t.a * t.a + t.b * t.b + t.c * t.c + t.d * t.d)
     var best = Double.infinity
     for (pts, closed) in polylines {
         let n = pts.count
@@ -184,6 +187,8 @@ private func distToTransformedOutline(_ dx: Double, _ dy: Double,
         for i in 0..<last {
             let (ax, ay) = pts[i]
             let (bx, by) = pts[(i + 1) % n]
+            let (pax, pay) = t.applyPoint(ax, ay), (pbx, pby) = t.applyPoint(bx, by)
+            if distToSegment(dx, dy, pax, pay, pbx, pby) > widest + HIT_TOLERANCE { continue }
             best = min(best, distToTransformedSegment(dx, dy, lx, ly, ax, ay, bx, by, t, r))
             if best == 0.0 { return 0.0 }
         }
@@ -336,8 +341,8 @@ func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode
     let leafToDoc = hitLawComposeToDoc(toDoc, elem.transform)
     if case .live(.transformed(let t)) = elem {
         let vis: Visibility = outlineMode ? .outline : .preview
-        guard let inv = t.matrix.inverse() else { return false }
         if t.scaleStrokes {
+            guard let inv = t.matrix.inverse() else { return false }
             let (lx, ly) = inv.applyPoint(px, py)
             return hitLawPaintedHit(
                 t.child, lx, ly, vis, resolver,

@@ -426,11 +426,11 @@ def painted_hit(elem, px, py, cap, resolver, to_doc=None) -> bool:
             local = to_local(cur, cx, cy)
             if local is None:
                 continue
-            inv = cur.matrix.inverse()
-            if inv is None:
-                continue
             after_own = _compose_to_doc(cur_to_doc, getattr(cur, "transform", None))
             if cur.scale_strokes:
+                inv = cur.matrix.inverse()
+                if inv is None:
+                    continue
                 lx, ly = inv.apply_point(local[0], local[1])
                 stack.append((
                     cur.child, lx, ly, vis, cur_res, ref_depth,
