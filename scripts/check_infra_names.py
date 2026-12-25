@@ -645,6 +645,7 @@ def _self_test_paths(failures: list) -> str:
             _self_test_git_rc(failures, pathlib.Path(tmp), contextlib, io)
             _self_test_git(failures, pathlib.Path(tmp), p_bad, d_bad, p_ren, d_ren, leaks, contextlib, io)
             _self_test_write_merge(failures, pathlib.Path(tmp), contextlib, io)
+            _self_test_hidden_lines(failures, pathlib.Path(tmp))
             _self_test_messages(failures, pathlib.Path(tmp), contextlib, io)
     except _FixtureError as e:
         failures.append(f"the scratch-repo fixture FAILED at {e} -- the path arms did NOT run (never a pass)")
@@ -903,7 +904,7 @@ def _self_test_git(failures, tmp, p_bad, d_bad, p_ren, d_ren, leaks, contextlib,
     drive(history_mode, True, cwd=str(repo), baseline=str(w5h))
     p_bin = "img/" + FORBIDDEN[3] + ".bin"
     (repo / "img").mkdir()
-    (repo / p_bin).write_bytes(b"\x00\x01\x02")
+    (repo / p_bin).write_bytes(b"")
     c6 = commit("c6")
     if added_rows(c5, c6, str(repo)):
         failures.append("CONTROL (i): a binary add must contribute NO added line, or this arm tests nothing new")
@@ -911,6 +912,42 @@ def _self_test_git(failures, tmp, p_bad, d_bad, p_ren, d_ren, leaks, contextlib,
         rc, out = drive(fn, *a, **kw)
         if rc != 1 or leaks(out) or path_digest(p_bin) not in out:
             failures.append(f"(i) a BINARY file at a name-bearing path must be refused under {label}, by digest")
+
+
+def _self_test_hidden_lines(failures, tmp) -> None:
+    """AN ADDED LINE THAT git, OR THE READER OF ITS DIFF, HIDES IS STILL AN ADDED LINE (gemini and math-gemini, 2026-12-24;
+    check_private_paths.py has the same arm). One commit adds a name to each file below, every one in a shape that added_rows
+    read as nothing; each must be charged to its own file, whatever the configuration of the reader's git says."""
+    repo = tmp / "hidden"
+    repo.mkdir()
+    bad = "a line with " + FORBIDDEN[0]
+    shapes = {"plain.md": bad, "attr.md": bad, "binary.md": bad, "driver.md": bad, "conv.md": bad, "nul.md": "\0\n" + bad, "a blank.md": bad,
+              "\u0142.md": bad, "cr.md": "fine\r" + bad, "ff.md": "fine\f" + bad, "ls.md": "fine\u2028" + bad, "plus.md": "++ " + bad, "plusb.md": "++ b/x " + bad}
+    attributes = "attr.md -diff\nbinary.md binary\ndriver.md diff=hide\nconv.md diff=conv\n"
+    settings = [("diff.hide.command", "true"), ("diff.conv.textconv", "true"), ("diff.external", "true"), ("diff.dstPrefix", "x/"),
+                ("diff.noprefix", "true"), ("core.quotePath", "true"), ("diff.relative", "true")]      # they add up, and noprefix beats dstPrefix: so it comes after
+
+    def git(*args) -> str:
+        return _fixture_git(repo, tmp / "no-hooks-hidden", *args)
+
+    git("init", "-q")
+    (repo / "clean.md").write_bytes(b"no name\n")
+    git("add", "-A"), git("commit", "-q", "--no-verify", "-m", "base")
+    base = git("rev-parse", "HEAD")
+    (repo / ".gitattributes").write_bytes(attributes.encode("utf-8"))
+    for name, text in shapes.items():
+        (repo / name).write_bytes((text + "\n").encode("utf-8"))
+    git("add", "-A"), git("commit", "-q", "--no-verify", "-m", "hidden")
+    tip = git("rev-parse", "HEAD")
+    for key, value in [("", "")] + settings:
+        if key:
+            git("config", key, value)
+        at = repo / "below" if key == "diff.relative" else repo           # git then shows the folder that it stands in, alone
+        at.mkdir(exist_ok=True)
+        seen = {f for f, _, _ in scan(added_rows(base, tip, cwd=str(at)))}
+        if seen != set(shapes):
+            failures.append(f"added_rows must charge each hidden line to its own file (after {key or 'no setting'}): "
+                            f"missed {sorted(set(shapes) - seen)}, charged {sorted(seen - set(shapes))} for nothing")
 
 
 def _self_test_write_merge(failures, tmp, contextlib, io) -> None:
@@ -1396,6 +1433,10 @@ def hist_verdict(per, path_per, base_set) -> tuple:
             [k for k in sorted(path_per) if not _hist_path_accepted(base_set, k[0], k[1])])
 
 
+# The words of every diff that a verdict reads: check_private_paths.py says beside its own ADDED_DIFF what each of them is for.
+ADDED_DIFF = ["-c", "core.quotePath=false", "diff", "--text", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-relative"]
+
+
 def added_rows(base: str, sha: str, cwd=None, keep=None) -> list:
     """(path, added text) for what this commit ADDS. A deletion is never a finding. With `keep`, only the rows
     keep() accepts are held.
@@ -1406,22 +1447,26 @@ def added_rows(base: str, sha: str, cwd=None, keep=None) -> list:
     untranslated), and a nonzero git exit raises GitReadError as `_git` does, after the stream is drained."""
     import io
     import tempfile
-    argv = ["diff", "--unified=0", "--no-color", base, sha, "--"]
+    argv = [*ADDED_DIFF, base, sha, "--"]
     rows, path = [], "?"
     with tempfile.TemporaryFile() as err:
         p = subprocess.Popen(["git"] + argv, cwd=cwd, stdout=subprocess.PIPE, stderr=err)
-        with io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline="") as out:
+        with io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline="\n") as out:
+            hunk = False
             for physical in out:
-                for line in physical.splitlines():
-                    if line.startswith("+++ b/"):
-                        path = line[6:]
-                    elif line.startswith("+") and not line.startswith("+++"):
-                        row = (path, line[1:])
+                line = physical.rstrip("\n")
+                if line.startswith(("diff --git ", "@@")):
+                    hunk = line.startswith("@@")
+                elif not hunk and line.startswith("+++ "):
+                    path = line[4:].removesuffix("\t").removeprefix("b/")   # git ends a name that holds a blank with a tab
+                elif hunk and line.startswith("+"):
+                    for part in line[1:].splitlines() or [""]:
+                        row = (path, part)
                         if keep is None or keep(row):
                             rows.append(row)
         rc = p.wait()
     if rc != 0:
-        raise GitReadError(f"`git {argv[0]}` exited {rc}")
+        raise GitReadError(f"`git diff` exited {rc}")
     return rows
 
 

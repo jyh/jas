@@ -748,18 +748,7 @@ def added_lines(rev_range: str) -> list[tuple[str, str]]:
 
     A deletion is never a finding: removing a forbidden path is the repair.
     """
-    out = subprocess.run(
-        ["git", "diff", "--unified=0", "--no-color", rev_range],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True,
-    ).stdout
-    rows: list[tuple[str, str]] = []
-    path = "?"
-    for line in out.splitlines():
-        if line.startswith("+++ b/"):
-            path = line[6:]
-        elif line.startswith("+") and not line.startswith("+++"):
-            rows.append((path, line[1:]))
-    return rows
+    return list(_stream_added([*ADDED_DIFF, rev_range]))
 
 
 def scan(rows: list[tuple[str, str]], shapes=None) -> list[tuple[str, str, str]]:
@@ -2063,6 +2052,7 @@ def _self_test_inner() -> int:
         os.chdir(here17)
         shutil.rmtree(tmp17, ignore_errors=True)
 
+    _hidden_lines_arm(failures)
     for f in failures:
         print(f"SELF-TEST FAIL: {f}")
     if failures:
@@ -2131,6 +2121,50 @@ def _history_memory_arm(failures: list) -> str:
     shown = f"{cost // 1024} KiB" if cost > 0 else "0 KiB (below the idle noise)"
     return (f"history walk cost {shown} over a {size // (1024 * 1024)} MiB diff (budget: under one copy; "
             f"walk peak {peaks['walk'] // 1024} KiB, idle peak {peaks['idle'] // 1024} KiB)")
+
+
+def _hidden_lines_arm(failures: list) -> None:
+    """AN ADDED LINE THAT git, OR THE READER OF ITS DIFF, HIDES IS STILL AN ADDED LINE (gemini and math-gemini, 2026-12-24).
+
+    One commit adds one forbidden line to each file below, every one in a shape that --range and --history read as nothing:
+    an attribute, a driver, a NUL byte, a line-break character inside the line, a text that begins with "++". Both must
+    charge every file, by its own name, whatever the configuration of the reader's git says."""
+    bad = "cited at " + _SEAT + "/briefs/hidden.md"
+    shapes = {"plain.md": bad, "attr.md": bad, "binary.md": bad, "driver.md": bad, "conv.md": bad, "nul.md": "\0\n" + bad, "a blank.md": bad,
+              "\u0142.md": bad, "cr.md": "fine\r" + bad, "ff.md": "fine\f" + bad, "ls.md": "fine\u2028" + bad, "plus.md": "++ " + bad, "plusb.md": "++ b/x " + bad}
+    attributes = "attr.md -diff\nbinary.md binary\ndriver.md diff=hide\nconv.md diff=conv\n"
+    settings = [("diff.hide.command", "true"), ("diff.conv.textconv", "true"), ("diff.external", "true"), ("diff.dstPrefix", "x/"),
+                ("diff.noprefix", "true"), ("core.quotePath", "true"), ("diff.relative", "true")]      # they add up, and noprefix beats dstPrefix: so it comes after
+    here = os.getcwd()
+    with tempfile.TemporaryDirectory() as repo:
+        def git(*a):
+            return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *a],
+                                  check=True, capture_output=True, text=True, encoding="utf-8").stdout.strip()
+
+        def put(name, text):
+            with open(os.path.join(repo, name), "w", encoding="utf-8", newline="") as fh:
+                fh.write(text + "\n")
+        git("init", "-q", "-b", "trunk")
+        put("clean.md", "nothing private")
+        git("add", "-A"), git("commit", "-q", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        put(".gitattributes", attributes)
+        for name, text in shapes.items():
+            put(name, text)
+        git("add", "-A"), git("commit", "-q", "-m", "hidden")
+        try:
+            os.chdir(repo)
+            for key, value in [("", "")] + settings:
+                if key:
+                    git("config", key, value)
+                if key == "diff.relative":           # git then shows the folder that it stands in, alone
+                    os.mkdir("below"), os.chdir("below")
+                for arm, seen in (("--range", {f for f, _, _ in scan(added_lines(f"{base}..HEAD"))}), ("--history", {f for _, f, _, _ in history_findings()})):
+                    if seen != set(shapes):
+                        failures.append(f"{arm} must charge each hidden line to its own file (after {key or 'no setting'}): "
+                                        f"missed {sorted(set(shapes) - seen)}, charged {sorted(seen - set(shapes))} for nothing")
+        finally:
+            os.chdir(here)
 
 
 # ---------------------------------------------------------------------------
@@ -2478,16 +2512,12 @@ def empty_tree_sha() -> str:
                           check=True).stdout.strip()
 
 
-def _parse_added(diff_text: str) -> list[tuple[str, str]]:
-    """(path, added text) for every `+` line of a unified diff."""
-    rows: list[tuple[str, str]] = []
-    path = "?"
-    for line in diff_text.splitlines():
-        if line.startswith("+++ b/"):
-            path = line[6:]
-        elif line.startswith("+") and not line.startswith("+++"):
-            rows.append((path, line[1:]))
-    return rows
+# EVERY DIFF THAT A VERDICT READS (gemini and math-gemini, 2026-12-24). git prints "Binary files differ" in place of the lines when an
+# attribute says so (a .gitattributes in the pushed tree itself, `*.md -diff`), when a NUL byte stands in the file, or under a driver;
+# diff.noprefix and diff.dstPrefix take the "b/" away from the name, git quotes a name that holds a letter outside ASCII, and
+# diff.relative shows only the folder that git stands in. --text and the options beside it leave none of these to the repository or to
+# the reader's own configuration. (A name with a tab, a quotation mark or a backslash is still printed in git's quotes; its lines are read.)
+ADDED_DIFF = ["git", "-c", "core.quotePath=false", "diff", "--text", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-relative"]
 
 
 def _stream_added(argv: list[str]):
@@ -2501,13 +2531,16 @@ def _stream_added(argv: list[str]):
     with tempfile.TemporaryFile() as err:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err)
         path = "?"
-        with io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline="") as out:
+        with io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline="\n") as out:
+            hunk = False
             for physical in out:
-                for line in physical.splitlines():
-                    if line.startswith("+++ b/"):
-                        path = line[6:]
-                    elif line.startswith("+") and not line.startswith("+++"):
-                        yield (path, line[1:])
+                line = physical.rstrip("\n")
+                if line.startswith(("diff --git ", "@@")):
+                    hunk = line.startswith("@@")
+                elif not hunk and line.startswith("+++ "):
+                    path = line[4:].removesuffix("\t").removeprefix("b/")   # git ends a name that holds a blank with a tab
+                elif hunk and line.startswith("+"):
+                    yield from ((path, part) for part in line[1:].splitlines() or [""])
         rc = p.wait()
     if rc != 0:
         raise subprocess.CalledProcessError(rc, argv)
@@ -2516,7 +2549,7 @@ def _stream_added(argv: list[str]):
 def _added_rows_between(base: str, sha: str, keep=None) -> list[tuple[str, str]]:
     """The added rows from base to sha; with `keep`, only the rows keep() accepts, so memory follows the
     rows kept and not the size of the diff."""
-    rows = _stream_added(["git", "diff", "--unified=0", "--no-color", base, sha])
+    rows = _stream_added([*ADDED_DIFF, base, sha])
     return [r for r in rows if keep is None or keep(r)]
 
 
@@ -2562,7 +2595,7 @@ def commit_introduced(sha: str, parents: list[str], empty: str, keep=None) -> li
     for p in order[1:]:
         if not cand:
             break
-        cand = {r for r in _stream_added(["git", "diff", "--unified=0", "--no-color", p, sha]) if r in cand}
+        cand = {r for r in _stream_added([*ADDED_DIFF, p, sha]) if r in cand}
     return sorted(cand)
 
 
