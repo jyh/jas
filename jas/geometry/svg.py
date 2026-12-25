@@ -15216,6 +15216,12 @@ def _settle_paint_of(named: dict[str, str], diagonal: float = math.nan, here: _S
     return paint
 
 
+def _settle_ends_in_space(text: str, keep_spaces: bool) -> bool:
+    """Whether a space that collapses vanishes right behind `text`. Behind a line
+    end or a tab that is kept as it is, it stays."""
+    return text[-1] == " " if keep_spaces else _trim_svg_ws(text[-1]) == ""
+
+
 def _settle_gather_runs(
     holder: ET.Element,
     here: _SettleAbove,
@@ -15241,12 +15247,7 @@ def _settle_gather_runs(
 
     text_font = here.font if text_font_override is None else text_font_override
     prev_run = next((r for r in reversed(out) if r.text), None) or before_out
-    if prev_run is None:
-        after_space = True
-    elif prev_run.keep_spaces:
-        after_space = prev_run.text[-1] == " "
-    else:
-        after_space = prev_run.text[-1] in (" ", "\t", "\n", "\r")
+    after_space = prev_run is None or _settle_ends_in_space(prev_run.text, prev_run.keep_spaces)
     # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty, the place before it]
     stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None, None]]
     while stack:
@@ -15266,13 +15267,8 @@ def _settle_gather_runs(
                     for fr in stack:
                         fr[6] = False
                     continue
-                if text:
-                    if top_here.keep_spaces:
-                        after_space = text[-1] == " "
-                    else:
-                        after_space = text[-1] in (" ", "\t", "\n", "\r")
-                has_pos = (not ours) and (nxt.x is not None or nxt.y is not None)
-                if letters or has_pos:
+                after_space = _settle_ends_in_space(text, top_here.keep_spaces)
+                if letters or nxt.x is not None or nxt.y is not None:
                     at = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
                     nxt.x = None
                     nxt.y = None
@@ -15387,7 +15383,7 @@ def _settle_fold_spaces_groups(groups: list[list[_SettleRun]], placed: bool) -> 
                 if r.bare and not alone and not placed and "\n" in r.text and _trim_svg_ws(r.text) == "":
                     r.text = ""
                 if r.text:
-                    after_space = r.text[-1] == " "
+                    after_space = _settle_ends_in_space(r.text, True)
                 continue
             folded_chars: list[str] = []
             for ch in r.text:
@@ -15441,7 +15437,7 @@ def _settle_lines_of(
     # its own `x` followed by another placed span, row 824 / row 867).
     lines = [
         l for l in lines
-        if not all(not r.keep_spaces and _trim_svg_ws(r.text) == "" and (r.text != "" or r.bare) for r in l.runs)
+        if not all(not r.keep_spaces and _trim_svg_ws(r.text) == "" and r.text != "" for r in l.runs)
     ]
     last_idx = len(lines) - 1
     # The side of an edge space goes by the direction of the TEXT; a span's own
@@ -15465,15 +15461,12 @@ def _settle_lines_of(
                 line.runs[-1].text = ""
                 break
             line.runs.pop()
-        va = "" if (drop_first_anchor and i == 0) else _visual_text_anchor(line.runs, fallback_named)
+        va = _visual_text_anchor(line.runs, fallback_named)
         # Words right behind a `<textPath>` with no place of their own go on with
         # its line: there is no edge before them, so no space changes sides.
-        if not is_rtl or (drop_first_anchor and i == 0):
-            if i < last_idx:
-                keep = va in ("middle", "end")
-            else:
-                keep = keep_last_space
-            if keep:
+        goes_on = drop_first_anchor and i == 0
+        if not is_rtl or goes_on:
+            if keep_last_space if i == last_idx else (not goes_on and va in ("middle", "end")):
                 continue
             while line.runs and not line.runs[-1].keep_spaces:
                 last = line.runs[-1]
@@ -15485,43 +15478,29 @@ def _settle_lines_of(
             # In RTL base direction, logical trailing spaces sit visually on the
             # LEFT and logical leading spaces sit visually on the RIGHT. Since
             # settling drops `direction="rtl"` and maps `text-anchor` to its
-            # visual LTR equivalent, swap edge spaces accordingly (row 867).
-            keep_trail = (i < last_idx and va in ("", "middle")) or (i == last_idx and keep_last_space)
-            keep_lead = va in ("middle", "end")
-            trail_spaces = ""
-            while line.runs:
+            # visual LTR equivalent, swap edge spaces accordingly (row 867). The
+            # letter that the line has ends both loops.
+            trail = lead = ""
+            while True:
                 last = line.runs[-1]
                 stripped = last.text.rstrip(" ")
-                n_sp = len(last.text) - len(stripped)
-                if n_sp == 0:
-                    break
-                if keep_trail or last.keep_spaces:
-                    trail_spaces = (" " * n_sp) + trail_spaces
+                if i == last_idx or va in ("", "middle") or last.keep_spaces:
+                    trail = last.text[len(stripped):] + trail
                 last.text = stripped
-                if last.text:
-                    break
-                if len(line.runs) == 1:
+                if stripped:
                     break
                 line.runs.pop()
-            lead_spaces = ""
-            while line.runs:
+            while True:
                 first = line.runs[0]
                 stripped = first.text.lstrip(" ")
-                n_sp = len(first.text) - len(stripped)
-                if n_sp == 0:
-                    break
-                if keep_lead or first.keep_spaces:
-                    lead_spaces += " " * n_sp
+                if va in ("middle", "end") or first.keep_spaces:
+                    lead += first.text[:len(first.text) - len(stripped)]
                 first.text = stripped
-                if first.text:
-                    break
-                if len(line.runs) == 1:
+                if stripped:
                     break
                 line.runs.pop(0)
-            if trail_spaces and line.runs:
-                line.runs[0].text = trail_spaces + line.runs[0].text
-            if lead_spaces and line.runs:
-                line.runs[-1].text = line.runs[-1].text + lead_spaces
+            line.runs[0].text = trail + line.runs[0].text
+            line.runs[-1].text += lead
     return lines
 
 
@@ -16011,6 +15990,12 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         def _run_has_letters(r: _SettleRun) -> bool:
             return (_trim_svg_ws(r.text) != "") or (r.keep_spaces and "\n" not in r.text)
 
+        def _runs_of(s: list) -> list[_SettleRun]:
+            return s[1] if s[0] == "text" else s[3]
+
+        def _last_run() -> "_SettleRun | None":
+            return next((r for s in reversed(segments) for r in reversed(_runs_of(s)) if r.text), None)
+
         text_font = here.font
         kept_non_text = []
         # Each segment: ["text", runs] or ["tp", tp_node, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up]
@@ -16032,10 +16017,8 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                 txt = val  # type: ignore[assignment]
                 top_here: _SettleAbove = top[1]
                 letters = (_trim_svg_ws(txt) != "") or (top_here.keep_spaces and "\n" not in txt)
-                has_pos = nxt.x is not None or nxt.y is not None
                 if letters:
                     seen_letters = True
-                if letters or has_pos:
                     at = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
                     nxt.x = None
                     nxt.y = None
@@ -16048,7 +16031,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     attrs=dict(outer) if outer is not None else {},
                     named=dict(top_here.named),
                     text=txt,
-                    bare=(outer is None or txt == ""),
+                    bare=outer is None,
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,
@@ -16073,13 +16056,9 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     else:
                         tp_x = raw_start_x
                         tp_place = _SettlePlace(None, None, raw_start_dx, raw_start_dy)
-                    prev_seg_run = next(
-                        (r for g in reversed(segments) for r in reversed(g[1] if g[0] == "text" else g[3]) if r.text),
-                        None,
-                    )
                     _settle_gather_runs(
                         child, tp_here, False, tp_place, tp_runs, tp_kept,
-                        replace_deltas=True, before_out=prev_seg_run,
+                        replace_deltas=True, before_out=_last_run(),
                     )
                     # A last blank with an `x` of its own begins a new place: it is
                     # no part of the line on the path, which would move by it.
@@ -16117,14 +16096,10 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     tmp = ET.Element(text_tag)
                     child.tail = None
                     tmp.append(child)
-                    prev_seg_run = next(
-                        (r for g in reversed(segments) for r in reversed(g[1] if g[0] == "text" else g[3]) if r.text),
-                        None,
-                    )
                     _settle_gather_runs(
                         tmp, top[1], False, nxt, cur_runs, [],
                         initial_outer=top[0], text_font_override=text_font,
-                        before_out=prev_seg_run,
+                        before_out=_last_run(),
                     )
                     if not seen_letters and any(_run_has_letters(r) for r in cur_runs[prev_len:]):
                         seen_letters = True
@@ -16144,7 +16119,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
         if any(_seg_live(s) for s in segments):
             segments = [s for s in segments if not (s[0] == "tp" and s[5] is None)]
 
-        _settle_fold_spaces_groups([s[1] if s[0] == "text" else s[3] for s in segments], placed)
+        _settle_fold_spaces_groups([_runs_of(s) for s in segments], placed)
         for s in segments:
             if s[0] == "text":
                 s[1] = [r for r in s[1] if not (r.bare and r.text == "")]
@@ -16205,24 +16180,19 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                 if s[0] == "text":
                     seg_runs = s[1]
                     keep_last_space = si + 1 < len(segments)
-                    first_idx = next(i for i, r in enumerate(seg_runs) if r.text != "")
-                    if after_tp:
-                        lettered = next((i for i, r in enumerate(seg_runs) if _run_has_letters(r)), first_idx)
-                        if seg_runs[lettered].at.x is not None:
-                            first_idx = lettered
-                    if after_tp and seg_runs[first_idx].at.x is not None:
-                        seg_runs = seg_runs[first_idx:]
-                        first_idx = 0
-                    first_had_x = seg_runs[first_idx].at.x is not None
+                    goes_on = False
                     if not after_tp:
                         applied_start_dy = True
                         for r in seg_runs:
                             own_y = (r.at.y if r.at.y is not None else own_y) + r.at.dy
                     else:
-                        first_anchored = (
-                            seg_runs[first_idx].at.x is None
-                            and seg_runs[first_idx].at.y is None
-                        )
+                        first_idx = next(i for i, r in enumerate(seg_runs) if r.text != "")
+                        lettered = next((i for i, r in enumerate(seg_runs) if _run_has_letters(r)), first_idx)
+                        placed_at = next((i for i in (lettered, first_idx) if seg_runs[i].at.x is not None), None)
+                        goes_on = placed_at is None
+                        if placed_at is not None:
+                            seg_runs = seg_runs[placed_at:]
+                        first_anchored = goes_on and seg_runs[first_idx].at.y is None
                         for ri, r in enumerate(seg_runs):
                             prev_y = own_y
                             own_y = (r.at.y if r.at.y is not None else own_y) + r.at.dy
@@ -16234,7 +16204,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     lines = _settle_lines_of(
                         seg_runs, cur_x, cur_y, here.named,
                         keep_last_space=keep_last_space,
-                        drop_first_anchor=(after_tp and not first_had_x),
+                        drop_first_anchor=goes_on,
                     )
                     seg_here = here.clone()
                     pitch = _settle_join_lines(lines, seg_here.font, seg_here.named)
@@ -16246,7 +16216,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         t_el.attrib["y"] = repr(line.y)
                         _settle_write_text(
                             t_el, None, seg_here, line.runs, False, [], tspan_tag,
-                            drop_anchor=(after_tp and li == 0 and not first_had_x),
+                            drop_anchor=goes_on and li == 0,
                         )
                         node.append(t_el)
                 else:

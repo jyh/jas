@@ -5338,6 +5338,16 @@ private func settleText(_ node: XMLElement, _ above: Above) {
         let textFont = here.font
         var keptNonText: [XMLElement] = []
         var segments: [TextSegment] = []
+        /// The last run with a letter or a space in it.
+        func lastRun() -> Run? {
+            for g in segments.reversed() {
+                switch g {
+                case .text(let rs), .textPath(_, _, let rs, _, _, _):
+                    if let last = rs.last(where: { !$0.text.isEmpty }) { return last }
+                }
+            }
+            return nil
+        }
         var curRuns: [Run] = []
         var nxt = start
         var seenLetters = false
@@ -5357,14 +5367,13 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
                 if text.isEmpty { continue }
                 let letters = !trimmed(text).isEmpty || (topHere.keepSpaces && !text.contains("\n"))
-                let hasPos = nxt.x != nil || nxt.y != nil
                 if letters { seenLetters = true }
                 curRuns.append(Run(
                     attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil || text.isEmpty,
-                    keepSpaces: topHere.keepSpaces, at: (letters || hasPos) ? nxt : Place(), font: topHere.font,
+                    keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
                     hidden: topHere.hidden
                 ))
-                if letters || hasPos { nxt = Place() }
+                if letters { nxt = Place() }
             } else if let e = child as? XMLElement {
                 e.detach()
                 if isDisplayNone(e) { continue }
@@ -5378,16 +5387,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     var tpRuns: [Run] = []
                     let tpX: Double? = seenLetters ? nil : rawStartX
                     var tpPlace = seenLetters ? Place() : Place(x: nil, y: nil, dx: rawStartDx, dy: rawStartDy)
-                    let prevSegRun: Run? = {
-                        var found: Run? = nil
-                        for g in segments.reversed() {
-                            let rs: [Run]
-                            switch g { case .text(let r), .textPath(_, _, let r, _, _, _): rs = r }
-                            if let last = rs.last(where: { !$0.text.isEmpty }) { found = last; break }
-                        }
-                        return found
-                    }()
-                    gatherWithFont(e, nil, tpHere, tpHere.font, false, &tpPlace, &tpRuns, replaceDeltas: true, beforeOut: prevSegRun)
+                    gatherWithFont(e, nil, tpHere, tpHere.font, false, &tpPlace, &tpRuns, replaceDeltas: true, beforeOut: lastRun())
                     // A last blank with an `x` of its own begins a new place: it is
                     // no part of the line on the path, which would move by it.
                     while tpRuns.count > 1, let last = tpRuns.last,
@@ -5423,16 +5423,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     let prevLen = curRuns.count
                     let tmp = XMLElement(name: "text")
                     tmp.addChild(e)
-                    let prevSegRun: Run? = {
-                        var found: Run? = nil
-                        for g in segments.reversed() {
-                            let rs: [Run]
-                            switch g { case .text(let r), .textPath(_, _, let r, _, _, _): rs = r }
-                            if let last = rs.last(where: { !$0.text.isEmpty }) { found = last; break }
-                        }
-                        return found
-                    }()
-                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns, replaceDeltas: false, beforeOut: prevSegRun)
+                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns, replaceDeltas: false, beforeOut: lastRun())
                     if !seenLetters && curRuns[prevLen...].contains(where: runHasLetters) {
                         seenLetters = true
                     }
@@ -5545,34 +5536,31 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 switch s {
                 case .text(var segRuns):
                     let keepLastSpace = si + 1 < segCount
-                    var firstIdx = segRuns.firstIndex { !$0.text.isEmpty }
-                    if afterTp {
-                        if let li = segRuns.firstIndex(where: runHasLetters), segRuns[li].at.x != nil {
-                            firstIdx = li
-                        }
-                        if let fi = firstIdx, fi > 0, segRuns[fi].at.x != nil {
-                            segRuns.removeFirst(fi)
-                            firstIdx = 0
-                        }
-                    }
-                    let firstHadX = firstIdx.map { segRuns[$0].at.x != nil } ?? false
+                    // Words right behind the path with no `x` of their own go on with its line.
+                    var goesOn = false
                     if !afterTp {
                         appliedStartDy = true
                         for r in segRuns {
                             ownY = (r.at.y ?? ownY) + r.at.dy
                         }
                     } else {
-                        let firstAnchored = firstIdx.map {
-                            segRuns[$0].at.x == nil && segRuns[$0].at.y == nil
-                        } ?? false
+                        var firstIdx = segRuns.firstIndex { !$0.text.isEmpty } ?? 0
+                        let lettered = segRuns.firstIndex(where: runHasLetters) ?? firstIdx
+                        let placedAt = [lettered, firstIdx].first { segRuns[$0].at.x != nil }
+                        goesOn = placedAt == nil
+                        if let placedAt {
+                            segRuns.removeFirst(placedAt)
+                            firstIdx = 0
+                        }
+                        let firstAnchored = goesOn && segRuns[firstIdx].at.y == nil
                         var firstDy = 0.0
-                        if firstAnchored, let fi = firstIdx {
-                            firstDy = segRuns[fi].at.dy
-                            segRuns[fi].at.dx = 0.0
-                            segRuns[fi].at.dy = 0.0
+                        if firstAnchored {
+                            firstDy = segRuns[firstIdx].at.dy
+                            segRuns[firstIdx].at.dx = 0.0
+                            segRuns[firstIdx].at.dy = 0.0
                         }
                         var ownNow = ownY
-                        var onPathChunk = !firstHadX
+                        var onPathChunk = goesOn
                         for ri in segRuns.indices {
                             let rDy = (firstAnchored && ri == firstIdx) ? firstDy : segRuns[ri].at.dy
                             ownNow = (segRuns[ri].at.y ?? ownNow) + rDy
@@ -5588,7 +5576,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     var lines = linesOf(
                         segRuns, curX, curY, here.named,
                         keepLastSpace: keepLastSpace,
-                        dropFirstAnchor: afterTp && !firstHadX
+                        dropFirstAnchor: goesOn
                     )
                     var segHere = here
                     if let pitch = joinLines(&lines, segHere.font, segHere.named) {
@@ -5599,7 +5587,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         for (p, v) in each { t.say(p, v) }
                         t.say("x", fmtFull(line.x))
                         t.say("y", fmtFull(line.y))
-                        writeText(t, nil, segHere, line.runs, false, dropAnchor: afterTp && li == 0 && !firstHadX)
+                        writeText(t, nil, segHere, line.runs, false, dropAnchor: goesOn && li == 0)
                         node.addChild(t)
                     }
                 case .textPath(let tpNode, let tpHere, var tpRuns, let endPt, let tpX, let tpShiftUp):
@@ -5820,7 +5808,7 @@ private func linesOf(
     // Drop lines that hold only collapsible whitespace (e.g. a blank span with
     // its own `x` followed by another placed span, row 824 / row 867).
     lines.removeAll { l in
-        l.runs.allSatisfy { !$0.keepSpaces && trimmed($0.text).isEmpty && (!$0.text.isEmpty || $0.bare) }
+        l.runs.allSatisfy { !$0.keepSpaces && trimmed($0.text).isEmpty && !$0.text.isEmpty }
     }
     // The space between one line and the next is neither's — except the last
     // line immediately before a `<textPath>`, a line followed by another line
@@ -5846,16 +5834,12 @@ private func linesOf(
             }
             lines[i].runs.removeLast()
         }
-        let va = (dropFirstAnchor && i == 0) ? "" : visualTextAnchor(lines[i].runs, fallbackNamed)
+        let va = visualTextAnchor(lines[i].runs, fallbackNamed)
         // Words right behind a `<textPath>` with no place of their own go on with
         // its line: there is no edge before them, so no space changes sides.
-        if !isRtl || (dropFirstAnchor && i == 0) {
-            let keep: Bool
-            if i < lastIdx {
-                keep = cssSame(va, "middle") || cssSame(va, "end")
-            } else {
-                keep = keepLastSpace
-            }
+        let goesOn = dropFirstAnchor && i == 0
+        if !isRtl || goesOn {
+            let keep = i == lastIdx ? keepLastSpace : !goesOn && (cssSame(va, "middle") || cssSame(va, "end"))
             if keep { continue }
             while let last = lines[i].runs.last, !last.keepSpaces {
                 var b = Array(last.text.utf8)
@@ -5866,38 +5850,29 @@ private func linesOf(
                 lines[i].runs.removeLast()
             }
         } else if lines[i].runs.contains(where: { !trimmed($0.text).isEmpty }) {
-            let keepTrail = (i < lastIdx && (va.isEmpty || cssSame(va, "middle")))
-                || (i == lastIdx && keepLastSpace)
+            // The letter that the line has ends both loops.
+            let keepTrail = i == lastIdx || va.isEmpty || cssSame(va, "middle")
             let keepLead = cssSame(va, "middle") || cssSame(va, "end")
-            var trailSpaces = 0
+            var trail = 0, lead = 0
             while let last = lines[i].runs.last {
-                var b = Array(last.text.utf8)
-                var nSp = 0
-                while b.last == 0x20 { b.removeLast(); nSp += 1 }
-                if nSp == 0 { break }
-                if keepTrail || last.keepSpaces { trailSpaces += nSp }
-                let s = String(decoding: b, as: UTF8.self)
-                lines[i].runs[lines[i].runs.count - 1].text = s
-                if !s.isEmpty || lines[i].runs.count == 1 { break }
+                let b = Array(last.text.utf8)
+                let n = b.reversed().prefix { $0 == 0x20 }.count
+                if keepTrail || last.keepSpaces { trail += n }
+                lines[i].runs[lines[i].runs.count - 1].text = String(decoding: b.dropLast(n), as: UTF8.self)
+                if n < b.count { break }
                 lines[i].runs.removeLast()
             }
-            var leadSpaces = 0
             while let first = lines[i].runs.first {
                 let b = Array(first.text.utf8)
-                var nSp = 0
-                while nSp < b.count && b[nSp] == 0x20 { nSp += 1 }
-                if nSp == 0 { break }
-                if keepLead || first.keepSpaces { leadSpaces += nSp }
-                let s = String(decoding: b[nSp...], as: UTF8.self)
-                lines[i].runs[0].text = s
-                if !s.isEmpty || lines[i].runs.count == 1 { break }
+                let n = b.prefix { $0 == 0x20 }.count
+                if keepLead || first.keepSpaces { lead += n }
+                lines[i].runs[0].text = String(decoding: b.dropFirst(n), as: UTF8.self)
+                if n < b.count { break }
                 lines[i].runs.removeFirst()
             }
-            if trailSpaces > 0, !lines[i].runs.isEmpty {
-                lines[i].runs[0].text = String(repeating: " ", count: trailSpaces) + lines[i].runs[0].text
-            }
-            if leadSpaces > 0, !lines[i].runs.isEmpty {
-                lines[i].runs[lines[i].runs.count - 1].text += String(repeating: " ", count: leadSpaces)
+            if let end = lines[i].runs.indices.last {
+                lines[i].runs[0].text = String(repeating: " ", count: trail) + lines[i].runs[0].text
+                lines[i].runs[end].text += String(repeating: " ", count: lead)
             }
         }
     }
@@ -6118,6 +6093,13 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
     gatherWithFont(root, rootOuter, rootHere, rootHere.font, ours, &next, &out, replaceDeltas: replaceDeltas)
 }
 
+/// Whether a space that collapses vanishes right behind `text`. Behind a line
+/// end or a tab that is kept as it is, it stays.
+private func endsInSpace(_ text: String, _ keepSpaces: Bool) -> Bool {
+    guard let b = text.utf8.last else { return false }
+    return b == 0x20 || !keepSpaces && (b == 0x09 || b == 0x0A || b == 0x0D)
+}
+
 private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false, beforeOut: Run? = nil) {
     struct GFrame {
         let pieces: [XMLNode]
@@ -6148,8 +6130,8 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         return pieces
     }
     var afterSpace: Bool = {
-        guard let prev = out.last(where: { !$0.text.isEmpty }) ?? beforeOut, let b = prev.text.utf8.last else { return true }
-        return prev.keepSpaces ? (b == 0x20) : (b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D)
+        guard let prev = out.last(where: { !$0.text.isEmpty }) ?? beforeOut else { return true }
+        return endsInSpace(prev.text, prev.keepSpaces)
     }()
     var stack = [GFrame(
         pieces: takePieces(root), idx: 0, outer: rootOuter, here: rootHere,
@@ -6184,12 +6166,8 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
                 for idx in stack.indices { stack[idx].emitEmpty = false }
                 continue
             }
-            if let lastB = text.utf8.last {
-                afterSpace = here.keepSpaces
-                    ? (lastB == 0x20)
-                    : (lastB == 0x20 || lastB == 0x09 || lastB == 0x0A || lastB == 0x0D)
-            }
-            let hasPos = !ours && (next.x != nil || next.y != nil)
+            if !text.isEmpty { afterSpace = endsInSpace(text, here.keepSpaces) }
+            let hasPos = next.x != nil || next.y != nil
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil || text.isEmpty, keepSpaces: here.keepSpaces,
                            at: (letters || hasPos) ? next : Place(), font: here.font, hidden: here.hidden))
             if letters || hasPos { next = Place() }
@@ -6298,7 +6276,7 @@ private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _
 private func foldSpacesRun(_ run: inout Run, _ alone: Bool, _ placed: Bool, _ afterSpace: inout Bool) {
     if run.keepSpaces {
         if run.bare, !alone, !placed, run.text.contains("\n"), trimmed(run.text).isEmpty { run.text = "" }
-        if let last = run.text.unicodeScalars.last { afterSpace = last == " " }
+        if !run.text.isEmpty { afterSpace = endsInSpace(run.text, true) }
         return
     }
     var folded = String.UnicodeScalarView()
