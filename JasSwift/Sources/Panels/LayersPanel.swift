@@ -117,6 +117,106 @@ public enum LayersPanel {
         return out.replacing(selection: selection)
     }
 
+    /// What `moved` answers.
+    public enum Move {
+        /// The document after the move, and the moved elements' new paths, in order.
+        case moved(Document, [ElementPath])
+        /// The drawing's rules forbid it: nothing changes.
+        case refused(Refusal)
+        /// A path names nothing, or the index is past the last place.
+        case notThere
+    }
+
+    /// Why elements may not go under a parent: the rules of layers.yaml,
+    /// Drag-and-Drop, in its order.
+    public enum Refusal { case intoItselfOrDescendant, lockedParent, wrongParentKind }
+
+    /// The row of the Layers panel that `path` names, or nil when it names
+    /// nothing. A transformed wrapper is one row, whatever it holds, so a path
+    /// that goes into one names the wrapper.
+    private static func panelRow(_ doc: Document, _ path: ElementPath) -> ElementPath? {
+        let row = path.indices.dropFirst().lazy.map { ElementPath(path[..<$0]) }.first {
+            if case .live(.transformed)? = doc.tryGetElement($0) { return true }
+            return false
+        } ?? path
+        return doc.tryGetElement(row) == nil ? nil : row
+    }
+
+    /// Why the elements at `roots` may not go under `parent` (empty is the top
+    /// level), or nil when they may: the first rule that fails.
+    public static func moveRefusal(_ doc: Document, _ roots: [ElementPath],
+                                   under parent: ElementPath) -> Refusal? {
+        if roots.contains(where: { parent.starts(with: $0) }) { return .intoItselfOrDescendant }
+        if doc.effectiveLocked(parent) { return .lockedParent }
+        let holder = doc.tryGetElement(parent)
+        for r in roots {
+            switch (doc.tryGetElement(r), holder) {
+            case (.layer?, nil), (.layer?, .layer?): continue
+            case (.layer?, _): return .wrongParentKind
+            case (_, .group?), (_, .layer?): continue
+            default: return .wrongParentKind
+            }
+        }
+        return nil
+    }
+
+    /// The elements at `paths` moved under `parent`, side by side in document
+    /// order: the Layers panel's drop. Every path names a row of the panel in
+    /// the document as it stands before the move. `index` counts the children
+    /// of `parent` that do not move, 0 at the bottom. An element named beside
+    /// its own container travels inside it. The selection keeps its elements
+    /// at their new paths, and new shapes go into the layer they went into
+    /// before, or into the top-level layer that holds it now. Twins: Rust
+    /// `layers_drop::moved`, the reference's `apply_move_elements`; the cases
+    /// are `operations/move_elements.json`.
+    public static func moved(_ doc: Document, _ paths: [ElementPath], under parent: ElementPath,
+                             at index: Int) -> Move {
+        var named: Set<ElementPath> = []
+        for p in paths {
+            guard let row = panelRow(doc, p) else { return .notThere }
+            named.insert(row)
+        }
+        guard let parent = parent.isEmpty ? parent : panelRow(doc, parent) else { return .notThere }
+        let roots = named.filter { p in
+            !p.indices.dropFirst().contains { named.contains(ElementPath(p[..<$0])) }
+        }.sorted { $0.lexicographicallyPrecedes($1) }
+        if let why = moveRefusal(doc, roots, under: parent) { return .refused(why) }
+        let kids = doc.tryGetElement(parent)?.pathChildren.count ?? doc.layers.count
+        let leaving = roots.filter { $0.dropLast().elementsEqual(parent) }.count
+        guard index >= 0, index <= kids - leaving else { return .notThere }
+        // `p` once the roots are gone.
+        func left(_ p: ElementPath) -> ElementPath {
+            p.indices.map { k in
+                p[k] - roots.filter { $0.count == k + 1 && $0.dropLast().elementsEqual(p[..<k]) && $0[k] < p[k] }.count
+            }
+        }
+        let at = left(parent)
+        let landed = roots.indices.map { at + [index + $0] }
+        func after(_ p: ElementPath) -> ElementPath {
+            if let j = roots.firstIndex(where: { p.starts(with: $0) }) {
+                return landed[j] + p.dropFirst(roots[j].count)
+            }
+            var q = left(p)
+            if q.count > at.count, q.starts(with: at), q[at.count] >= index { q[at.count] += roots.count }
+            return q
+        }
+        var out = doc
+        for r in roots.reversed() { out = out.deleteElement(r) }
+        for (r, to) in zip(roots, landed) {
+            let element = doc.getElement(r)
+            if at.isEmpty, case .layer(let l) = element {
+                var layers = out.layers
+                layers.insert(l, at: to[0])
+                out = out.replacing(layers: layers)
+            } else {
+                out = insertElementAtPath(out, at, to[at.count], element)
+            }
+        }
+        return .moved(out.replacing(
+            selectedLayer: after([doc.selectedLayer])[0],
+            selection: doc.selection.map { ElementSelection(path: after($0.path), kind: $0.kind) }), landed)
+    }
+
     /// `p` after the element at `removed` is taken out: nil when `p` is that
     /// element or inside it; one lower where `p` passes through a later
     /// sibling of it.

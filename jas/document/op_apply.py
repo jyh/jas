@@ -899,6 +899,18 @@ def apply_wrap_in_layer(model: Model, paths: list[tuple[int, ...]], name: str, i
     return (True, targets)
 
 
+def _panel_row(doc, path: tuple[int, ...]) -> tuple[int, ...]:
+    """The row of the Layers panel that ``path`` names. A transformed wrapper is
+    one row, whatever it holds, so a path that goes into one names the wrapper.
+    Raises when ``path`` names nothing."""
+    from geometry.element import TransformedElem
+    for n in range(1, len(path)):
+        if isinstance(doc.get_element(path[:n]), TransformedElem):
+            return path[:n]
+    doc.get_element(path)
+    return path
+
+
 def move_refusal(doc, roots: list[tuple[int, ...]], parent: tuple[int, ...]) -> str | None:
     """Why the elements at ``roots`` may not go under ``parent`` (``()`` is the
     top level), or None when they may: the rules of layers.yaml, Drag-and-Drop,
@@ -919,23 +931,26 @@ def move_refusal(doc, roots: list[tuple[int, ...]], parent: tuple[int, ...]) -> 
 def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tuple[int, ...],
                         index: int) -> tuple[bool, list[str]]:
     """Move the elements at ``paths`` under ``parent``, side by side in document
-    order: the Layers panel's drop. Every path names the document as it stands
-    before the move. ``index`` counts the children of ``parent`` that do not
-    move, 0 at the bottom. An element named beside its own container travels
-    inside it. The selection keeps its elements at their new paths. A refused
-    move changes nothing. Returns ``(changed, targets)``."""
+    order: the Layers panel's drop. Every path names a row of the panel in the
+    document as it stands before the move. ``index`` counts the children of
+    ``parent`` that do not move, 0 at the bottom. An element named beside its
+    own container travels inside it. The selection keeps its elements at their
+    new paths, and new shapes go into the layer they went into before, or into
+    the top-level layer that holds it now. A refused move changes nothing.
+    Returns ``(changed, targets)``."""
     import dataclasses
     from document.document import Selection
     doc = model.document
-    named = sorted(set(paths))
-    roots = [p for p in named if not any(p[:n] in named for n in range(1, len(p)))]
     try:
-        elems = [doc.get_element(r) for r in roots]
-        kids = doc.get_element(parent).children if parent else doc.layers
-    except (AttributeError, IndexError, TypeError, ValueError):
+        named = sorted({_panel_row(doc, p) for p in paths})
+        parent = _panel_row(doc, parent) if parent else ()
+    except (IndexError, ValueError):
         return (False, [])
-    if not roots or move_refusal(doc, roots, parent) is not None:
+    roots = [p for p in named if not any(p[:n] in named for n in range(1, len(p)))]
+    if move_refusal(doc, roots, parent) is not None:
         return (False, [])
+    elems = [doc.get_element(r) for r in roots]
+    kids = doc.get_element(parent).children if parent else doc.layers
     if not 0 <= index <= len(kids) - sum(r[:-1] == parent for r in roots):
         return (False, [])
 
@@ -959,7 +974,8 @@ def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tupl
     for j, e in enumerate(elems):
         out = _document_insert_element_at(out, at + (index + j,), e)
     selection = Selection(dataclasses.replace(es, path=moved(es.path)) for es in doc.selection)
-    model.document = dataclasses.replace(out, selection=selection)
+    model.document = dataclasses.replace(out, selection=selection,
+                                         selected_layer=moved((doc.selected_layer,))[0])
     return (True, [eid for e in elems if (eid := _element_id(e)) is not None])
 
 

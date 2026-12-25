@@ -1347,6 +1347,12 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("layer_in_a_layer.json")
 }
 
+/// The Layers panel's drop, one operation (row 310). Rust
+/// `operation_move_elements`.
+@Test func operationMoveElements() throws {
+    try runOperationFixture("move_elements.json")
+}
+
 /// Row 810: marquee selection over TransformedElem elements. Rust
 /// `operation_marquee_transformed`.
 @Test func operationMarqueeTransformed() throws {

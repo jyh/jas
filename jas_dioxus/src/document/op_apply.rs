@@ -697,6 +697,28 @@ fn parse_path_list(v: Option<&serde_json::Value>) -> Option<Vec<ElementPath>> {
     Some(out)
 }
 
+/// The Layers panel's drop: the elements at `paths` under `parent`, by
+/// `layers_drop::moved`. A move that the drawing's rules refuse is Ok and
+/// changes nothing; a path or a place that does not exist is `MissingTarget`.
+/// Returns `(changed, targets)`: the moved elements' ids.
+pub fn apply_move_elements(
+    model: &mut Model,
+    paths: &[ElementPath],
+    parent: &ElementPath,
+    index: usize,
+) -> Result<(bool, Vec<String>), OpError> {
+    use super::layers_drop::{moved, Move};
+    match moved(model.document(), paths, parent, index) {
+        Move::NotThere => Err(OpError::MissingTarget { id: format!("{paths:?} to {index} of {parent:?}") }),
+        Move::Refused(_) => Ok((false, Vec::new())),
+        Move::Moved(doc, landed) => {
+            let ids = landed.iter().filter_map(|p| doc.get_element(p).and_then(element_id)).collect();
+            model.edit_document(doc);
+            Ok((true, ids))
+        }
+    }
+}
+
 /// The `common.id` of an Element-like container's common props, helper for targets.
 fn opt_id(common: &crate::geometry::element::CommonProps) -> Option<String> {
     common.id.clone()
@@ -2716,6 +2738,27 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
                 // Non-empty paths but no source element resolved (or the
                 // topmost path is empty) — the addressed targets are missing.
                 return Err(OpError::MissingTarget { id: format!("{paths:?}") });
+            }
+            targets = t;
+        }
+        // The Layers panel's drop (layers.yaml, Drag-and-Drop).
+        "move_elements" => {
+            let Some(paths) = parse_path_list(op.get("paths")) else {
+                return Err(req_err(op, "paths"));
+            };
+            let Some(parent) = parse_path(op.get("parent")) else {
+                return Err(req_err(op, "parent"));
+            };
+            let Some(index) = op.get("index").and_then(|v| v.as_u64()) else {
+                return Err(req_err(op, "index"));
+            };
+            if paths.is_empty() {
+                // Benign no-op (see wrap_in_group).
+                return Ok(());
+            }
+            let (changed, t) = apply_move_elements(model, &paths, &parent, index as usize)?;
+            if !changed {
+                return Ok(());
             }
             targets = t;
         }

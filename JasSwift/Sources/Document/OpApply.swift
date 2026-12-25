@@ -2157,6 +2157,22 @@ public func opApply(
             return .missingTarget(id: String(describing: paths))
         }
         targets = t
+    // The Layers panel's drop (layers.yaml, Drag-and-Drop).
+    case "move_elements":
+        guard let paths = parsePathList(op["paths"]) else { return reqErr(op, "paths") }
+        guard let parent = parsePath(op["parent"]) else { return reqErr(op, "parent") }
+        guard let index = jsonInt(op["index"]), index >= 0 else { return reqErr(op, "index") }
+        if paths.isEmpty {
+            // Benign no-op (see wrap_in_group).
+            return nil
+        }
+        switch LayersPanel.moved(model.document, paths, under: parent, at: index) {
+        case .notThere: return .missingTarget(id: "\(paths) to \(index) of \(parent)")
+        case .refused: return nil
+        case .moved(let doc, let landed):
+            targets = landed.compactMap { doc.tryGetElement($0).flatMap(elementId) }
+            model.setDocument(doc)
+        }
     case "wrap_in_layer":
         guard let paths = parsePathList(op["paths"]) else { return reqErr(op, "paths") }
         if paths.isEmpty {

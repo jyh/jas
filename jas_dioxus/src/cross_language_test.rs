@@ -6788,6 +6788,12 @@ pub(crate) mod tests {
         run_operation_fixture("operations/layer_in_a_layer.json");
     }
 
+    /// The Layers panel's drop, one operation (row 310).
+    #[test]
+    fn operation_move_elements() {
+        run_operation_fixture("operations/move_elements.json");
+    }
+
     /// Row 810: marquee selection over TransformedElem elements.
     #[test]
     fn operation_marquee_transformed() {
