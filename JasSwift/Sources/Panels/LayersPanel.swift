@@ -187,7 +187,7 @@ public enum LayersPanel {
         // `p` once the roots are gone.
         func left(_ p: ElementPath) -> ElementPath {
             p.indices.map { k in
-                p[k] - roots.filter { $0.count == k + 1 && $0.dropLast().elementsEqual(p[..<k]) && $0[k] < p[k] }.count
+                p[k] - roots.filter { $0.dropLast().elementsEqual(p[..<k]) && $0[k] < p[k] }.count
             }
         }
         let at = left(parent)
@@ -203,14 +203,7 @@ public enum LayersPanel {
         var out = doc
         for r in roots.reversed() { out = out.deleteElement(r) }
         for (r, to) in zip(roots, landed) {
-            let element = doc.getElement(r)
-            if at.isEmpty, case .layer(let l) = element {
-                var layers = out.layers
-                layers.insert(l, at: to[0])
-                out = out.replacing(layers: layers)
-            } else {
-                out = insertElementAtPath(out, at, to[at.count], element)
-            }
+            out = insertElementAtPath(out, at, to[at.count], doc.getElement(r))
         }
         return .moved(out.replacing(
             selectedLayer: after([doc.selectedLayer])[0],
