@@ -90,6 +90,9 @@ class Model:
         self._filename_listeners: list[Callable[[str], None]] = []
         self._undo_stack: list[Document] = []
         self._redo_stack: list[Document] = []
+        self._undo_remaps: list[list] = []
+        self._redo_remaps: list[list] = []
+        self._pending_remaps: list = []
         # OP_LOG.md Increment 2: the journal-head cursor. An uncapped count of
         # undoable edits applied (snapshot increments it, undo/redo move it),
         # so is_modified is journal_head != saved_journal_head — undo back to the
@@ -286,12 +289,89 @@ class Model:
         ``Selection.outermost`` (LAYER_STRUCTURE.md, 16.4), whoever built it."""
         self._write_document(replace(document, selection=Selection.of(document.selection).outermost()))
 
+    def edit_document_with_remap(self, document: Document, remap) -> None:
+        """Structural edit write: apply ``remap`` to focus paths
+        (``editing_target``, ``mask_isolation_path``, ``current_edit_session``)
+        and record it on the active transaction so undo/redo keep them aligned."""
+        opened = not self._in_txn
+        if opened:
+            self.begin_txn()
+        old = self._document
+        self._pending_remaps.append(remap)
+        self._write_document(document)
+        self._apply_focus_remaps(old, [remap])
+        if opened:
+            self.commit_txn()
+
+    def _apply_focus_remaps(self, old_doc: Document, remaps: list) -> None:
+        """Remap (or close when deleted, never clamp) ``editing_target``,
+        ``mask_isolation_path``, and ``current_edit_session`` across ``remaps``."""
+        from geometry.element import Text, TextPath, Visibility
+
+        def _chain(path: tuple[int, ...]) -> tuple[int, ...] | None:
+            cur: tuple[int, ...] | None = path
+            for rm in remaps:
+                if cur is None:
+                    return None
+                cur = rm.map_path(cur)
+            return cur
+
+        if self.editing_target.is_mask and self.editing_target.mask_path is not None:
+            mapped = _chain(self.editing_target.mask_path)
+            if mapped is None:
+                self.editing_target = EditingTarget.content()
+            else:
+                el = self._document.get_element_opt(mapped)
+                if el is None or getattr(el, "mask", None) is None:
+                    self.editing_target = EditingTarget.content()
+                else:
+                    self.editing_target = EditingTarget.mask(mapped)
+
+        if self.mask_isolation_path is not None:
+            mapped = _chain(self.mask_isolation_path)
+            if mapped is None:
+                self.mask_isolation_path = None
+            else:
+                el = self._document.get_element_opt(mapped)
+                if el is None or getattr(el, "mask", None) is None:
+                    self.mask_isolation_path = None
+                else:
+                    self.mask_isolation_path = mapped
+
+        sess = self.current_edit_session
+        if sess is not None:
+            old_path = tuple(sess.path)
+            mapped = _chain(old_path)
+            if mapped is None:
+                if hasattr(sess, "is_open"):
+                    sess.is_open = False
+                self.current_edit_session = None
+            else:
+                el = self._document.get_element_opt(mapped)
+                old_el = old_doc.get_element_opt(old_path)
+                same_letters = (
+                    isinstance(el, (Text, TextPath))
+                    and isinstance(old_el, (Text, TextPath))
+                    and el.content == old_el.content
+                )
+                hidden = self._document.effective_visibility(mapped) == Visibility.INVISIBLE
+                locked = self._document.effective_locked(mapped)
+                if same_letters and not hidden and not locked:
+                    sess.path = mapped
+                else:
+                    if hasattr(sess, "is_open"):
+                        sess.is_open = False
+                    self.current_edit_session = None
+
     def snapshot(self) -> None:
         """Save the current document state for undo."""
         self._undo_stack.append(self._document)
+        self._undo_remaps.append([])
         if len(self._undo_stack) > _MAX_UNDO:
             self._undo_stack.pop(0)
+            self._undo_remaps.pop(0)
         self._redo_stack.clear()
+        self._redo_remaps.clear()
         # Advance the journal cursor: one undoable edit (OP_LOG.md §5). The
         # counter is uncapped, unlike the MAX_UNDO-capped stack, so is_modified
         # stays correct past the cap.
@@ -324,8 +404,13 @@ class Model:
         """Restore the previous document state."""
         if not self._undo_stack:
             return
+        old = self._document
         self._redo_stack.append(self._document)
+        remaps = self._undo_remaps.pop() if self._undo_remaps else []
+        self._redo_remaps.append(remaps)
         self._document = self._undo_stack.pop()
+        inv_remaps = [rm.inverse() for rm in reversed(remaps)]
+        self._apply_focus_remaps(old, inv_remaps)
         if self._journal_head > 0:
             self._journal_head -= 1
         self._notify()
@@ -334,8 +419,12 @@ class Model:
         """Re-apply a previously undone document state."""
         if not self._redo_stack:
             return
+        old = self._document
         self._undo_stack.append(self._document)
+        remaps = self._redo_remaps.pop() if self._redo_remaps else []
+        self._undo_remaps.append(remaps)
         self._document = self._redo_stack.pop()
+        self._apply_focus_remaps(old, remaps)
         self._journal_head += 1
         self._notify()
 
@@ -389,9 +478,12 @@ class Model:
         if self._in_txn:
             return
         self._undo_stack.append(self._document)
+        self._undo_remaps.append([])
         if len(self._undo_stack) > _MAX_UNDO:
             self._undo_stack.pop(0)
+            self._undo_remaps.pop(0)
         self._in_txn = True
+        self._pending_remaps = []
         # A transaction OPENED inside an action's batch takes the action's name,
         # by any bracket (``edit_document``, ``with_txn``, or direct
         # ``begin_txn``, row 415). Named at the open so a later explicit
@@ -411,6 +503,8 @@ class Model:
         self._in_txn = False
         pending = self._pending_txn
         self._pending_txn = None
+        remaps = list(self._pending_remaps)
+        self._pending_remaps = []
         checkpoint = self._undo_stack[-1] if self._undo_stack else None
         # No-op rule + P6 hardening (OP_LOG.md §9): a transaction whose net
         # document change is byte-identical is dropped. The canonical
@@ -431,6 +525,8 @@ class Model:
         if no_net_change:
             if self._undo_stack:
                 self._undo_stack.pop()
+            if self._undo_remaps:
+                self._undo_remaps.pop()
             return
 
         # ── Per-frame drag coalescing (OP_LOG.md §9 follow-up) ─────────────
@@ -468,7 +564,10 @@ class Model:
             # the journal cursor stay in lock-step (one drag == one undo step).
             return
 
+        if self._undo_remaps:
+            self._undo_remaps[-1] = remaps
         self._redo_stack.clear()
+        self._redo_remaps.clear()
         del self._op_journal[self._journal_head:]
         parent = self._op_journal[-1].txn_id if self._op_journal else None
         self._op_journal.append(Transaction(

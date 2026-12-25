@@ -153,6 +153,9 @@ struct PendingTxn {
     /// How many of `ops` had run when `doc.preview.capture` took its document
     /// inside this transaction: a restore of that document undoes the rest.
     ops_at_preview: Option<usize>,
+    /// Structural path remaps applied inside this transaction, stored on the
+    /// undo checkpoint so undo/redo keep focus paths aligned.
+    remaps: Vec<crate::document::op_apply::PathRemap>,
 }
 
 /// A pointer gesture in flight: from a press to its release, or to the tool
@@ -170,7 +173,7 @@ struct Gesture {
 /// The text being typed in this document ([`Model::begin_typing`]).
 #[derive(Debug)]
 struct Typing {
-    path: ElementPath,
+    path: std::rc::Rc<std::cell::RefCell<ElementPath>>,
     /// The session's own flag: out when the text can no longer be typed in.
     open: std::rc::Rc<std::cell::Cell<bool>>,
 }
@@ -321,6 +324,7 @@ struct Checkpoint {
     doc: Document,
     index: IdIndex,
     paste_run: Option<PasteRun>,
+    remaps: Vec<crate::document::op_apply::PathRemap>,
 }
 
 /// True iff `new` differs from `old` in AT MOST the `selection` field — the
@@ -749,26 +753,97 @@ impl Model {
     /// `old` is the document before it.
     fn watch_across(&mut self, old: &Document) {
         self.watch_key_across(old);
-        self.watch_typing_across(old);
+        self.watch_typing_across(old, None);
+    }
+
+    /// Apply structural `remaps` to focus paths (`editing_target`,
+    /// `mask_isolation_path`, and `typing.path`), closing any whose target was
+    /// deleted (never clamping to a neighbour), then run the typing & key
+    /// watches against the remapped path.
+    fn apply_focus_remaps_and_watch(
+        &mut self,
+        old: &Document,
+        remaps: &[crate::document::op_apply::PathRemap],
+    ) {
+        let chain = |path: &[usize]| -> Option<ElementPath> {
+            let mut cur = path.to_vec();
+            for rm in remaps {
+                cur = rm.map_path(&cur)?;
+            }
+            Some(cur)
+        };
+
+        if let EditingTarget::Mask(ref p) = self.editing_target {
+            match chain(p) {
+                Some(np) if self.document.get_element(&np).and_then(|e| e.common().mask.as_ref()).is_some() => {
+                    self.editing_target = EditingTarget::Mask(np);
+                }
+                _ => {
+                    self.editing_target = EditingTarget::Content;
+                }
+            }
+        }
+
+        if let Some(ref p) = self.mask_isolation_path {
+            self.mask_isolation_path = chain(p).filter(|np| {
+                self.document.get_element(np).and_then(|e| e.common().mask.as_ref()).is_some()
+            });
+        }
+
+        self.watch_key_across(old);
+        self.watch_typing_across(old, if remaps.is_empty() { None } else { Some(remaps) });
     }
 
     /// The typing law after a write that is not the session's own
     /// (TYPE_TOOL.md, Other commands while typing): typing goes on only while
     /// its text is there to type in, with the letters it had, the selection is
-    /// the one it had, and the text is neither hidden nor locked.
-    fn watch_typing_across(&mut self, old: &Document) {
+    /// the one it had (or the remapped selection across a structural edit), and
+    /// the text is neither hidden nor locked.
+    fn watch_typing_across(
+        &mut self,
+        old: &Document,
+        remaps: Option<&[crate::document::op_apply::PathRemap]>,
+    ) {
         use crate::geometry::element::{Element, Visibility};
         let Some(t) = &self.typing else { return };
-        let letters = |d: &Document| match d.get_element(&t.path) {
+        let old_path = t.path.borrow().clone();
+        let new_path = if let Some(rms) = remaps {
+            let mut cur = old_path.clone();
+            let mut alive = true;
+            for rm in rms {
+                match rm.map_path(&cur) {
+                    Some(next) => cur = next,
+                    None => {
+                        alive = false;
+                        break;
+                    }
+                }
+            }
+            if !alive {
+                self.end_typing();
+                return;
+            }
+            cur
+        } else {
+            old_path.clone()
+        };
+        let letters = |d: &Document, p: &ElementPath| match d.get_element(p) {
             Some(Element::Text(e)) => Some(e.content()),
             Some(Element::TextPath(e)) => Some(e.content()),
             _ => None,
         };
         let doc = &self.document;
-        if letters(doc).is_some_and(|now| Some(now) == letters(old))
-            && doc.selection == old.selection
-            && doc.effective_visibility(&t.path) != Visibility::Invisible
-            && !doc.effective_locked(&t.path) {
+        let sel_ok = if remaps.is_some() {
+            true
+        } else {
+            doc.selection == old.selection
+        };
+        if letters(doc, &new_path).is_some_and(|now| Some(now) == letters(old, &old_path))
+            && sel_ok
+            && doc.effective_visibility(&new_path) != Visibility::Invisible
+            && !doc.effective_locked(&new_path)
+        {
+            *t.path.borrow_mut() = new_path;
             return;
         }
         self.end_typing();
@@ -856,6 +931,27 @@ impl Model {
         }
     }
 
+    /// Structural edit write: updates `document` while remapping focus paths
+    /// (`editing_target`, `mask_isolation_path`, `typing`) via `remap` and
+    /// recording `remap` on the transaction so undo/redo keep them aligned.
+    pub fn edit_document_with_remap(
+        &mut self,
+        doc: Document,
+        remap: crate::document::op_apply::PathRemap,
+    ) {
+        let opened = !self.in_txn;
+        if opened {
+            self.begin_txn();
+        }
+        if let Some(p) = self.pending_txn.as_mut() {
+            p.remaps.push(remap.clone());
+        }
+        self.write_document_with_remaps(doc, &[remap]);
+        if opened {
+            self.commit_txn();
+        }
+    }
+
     /// Committing write for sanctioned NON-undoable mutations — selection-only
     /// changes, dialog-preview re-apply, and live drag (OP_LOG.md §7/§8). Same
     /// effect as [`set_document`] but the distinct name is what lets the live
@@ -931,9 +1027,6 @@ impl Model {
     /// index in O(1) instead of recomputing it (and [`abort_txn`] rolls back
     /// the same way).
     fn write_document(&mut self, doc: Document) {
-        // Incrementally bring the index from the OLD document to the new one
-        // (O(changed) via CoW `Rc::ptr_eq` diffing), instead of a full rebuild.
-        // Capture the old document before overwriting it.
         self.id_index = incremental_update_index(
             std::mem::take(&mut self.id_index),
             &self.document, // old
@@ -946,6 +1039,25 @@ impl Model {
         );
         self.generation += 1;
         self.watch_across(&old);
+    }
+
+    fn write_document_with_remaps(
+        &mut self,
+        doc: Document,
+        remaps: &[crate::document::op_apply::PathRemap],
+    ) {
+        self.id_index = incremental_update_index(
+            std::mem::take(&mut self.id_index),
+            &self.document,
+            &doc,
+        );
+        let old = std::mem::replace(&mut self.document, doc);
+        debug_assert!(
+            self.id_index == rebuild_id_index(&self.document),
+            "id index diverged from rebuild after write_document_with_remaps",
+        );
+        self.generation += 1;
+        self.apply_focus_remaps_and_watch(&old, remaps);
     }
 
     /// Capture the current document into the preview snapshot slot,
@@ -1024,6 +1136,7 @@ impl Model {
             doc: self.document.clone(),
             index: self.id_index.clone(),
             paste_run: self.paste_run.clone(),
+            remaps: Vec::new(),
         }
     }
 
@@ -1100,7 +1213,9 @@ impl Model {
         // document that is no longer the one being edited.
         self.live_baseline = None;
         if let Some(prev) = self.undo_stack.pop() {
-            self.redo_stack.push(self.checkpoint());
+            let mut redo_chk = self.checkpoint();
+            redo_chk.remaps = prev.remaps.clone();
+            self.redo_stack.push(redo_chk);
             let old = std::mem::replace(&mut self.document, prev.doc);
             self.id_index = prev.index;
             // The paste run rides the checkpoint, so undoing a paste restores
@@ -1113,7 +1228,8 @@ impl Model {
                 "id index diverged from rebuild after undo",
             );
             self.generation += 1;
-            self.watch_across(&old);
+            let inv: Vec<_> = prev.remaps.iter().rev().map(|r| r.inverse()).collect();
+            self.apply_focus_remaps_and_watch(&old, &inv);
             // Move the journal cursor back one transaction (OP_LOG.md §5). Only
             // when a checkpoint was actually popped, so a no-op undo at the
             // stack floor does not desync the cursor.
@@ -1131,7 +1247,9 @@ impl Model {
         self.settle();
         self.live_baseline = None;
         if let Some(next) = self.redo_stack.pop() {
-            self.undo_stack.push(self.checkpoint());
+            let mut undo_chk = self.checkpoint();
+            undo_chk.remaps = next.remaps.clone();
+            self.undo_stack.push(undo_chk);
             let old = std::mem::replace(&mut self.document, next.doc);
             self.id_index = next.index;
             // Mirror of undo: redo restores the run as it stood after the redone
@@ -1142,7 +1260,7 @@ impl Model {
                 "id index diverged from rebuild after redo",
             );
             self.generation += 1;
-            self.watch_across(&old);
+            self.apply_focus_remaps_and_watch(&old, &next.remaps);
             // Advance the journal cursor one transaction (OP_LOG.md §5), bounded
             // by the journal length so a no-op redo cannot overrun.
             if self.journal_head < self.op_journal.len() {
@@ -1356,6 +1474,7 @@ impl Model {
             gen_at_open: self.generation,
             held: false,
             ops_at_preview: None,
+            remaps: Vec::new(),
         });
     }
 
@@ -1423,7 +1542,11 @@ impl Model {
 
     /// A session opens on the text at `path`. `open` is its flag, put out here
     /// when a later write leaves nothing to type in ([`Self::watch_typing_across`]).
-    pub fn begin_typing(&mut self, path: ElementPath, open: std::rc::Rc<std::cell::Cell<bool>>) {
+    pub fn begin_typing(
+        &mut self,
+        path: std::rc::Rc<std::cell::RefCell<ElementPath>>,
+        open: std::rc::Rc<std::cell::Cell<bool>>,
+    ) {
         self.begin_gesture();
         self.typing = Some(Typing { path, open });
         self.session_history = Some((false, false));
@@ -1432,7 +1555,10 @@ impl Model {
     /// One change of the text being typed, by the session itself. One that
     /// changes nothing (a Backspace before the first letter) is no edit.
     pub fn write_typing(&mut self, doc: Document) {
-        if self.typing.as_ref().is_some_and(|t| doc.get_element(&t.path) == self.document.get_element(&t.path)) {
+        if self.typing.as_ref().is_some_and(|t| {
+            let p = t.path.borrow();
+            doc.get_element(&p) == self.document.get_element(&p)
+        }) {
             return;
         }
         // Another tool's gesture ran between two letters and took the slot.
@@ -1562,6 +1688,9 @@ impl Model {
         // A real edit invalidates redo on BOTH representations: clear the redo
         // snapshot stack and truncate the journal's redo tail (the relocated
         // "new edit invalidates redo" semantics — OP_LOG.md §5).
+        if let (Some(chk), Some(p)) = (self.undo_stack.last_mut(), pending.as_ref()) {
+            chk.remaps = p.remaps.clone();
+        }
         self.redo_stack.clear();
         self.op_journal.truncate(self.journal_head);
         let parent = self.op_journal.last().map(|t| t.txn_id.clone());
@@ -1637,6 +1766,7 @@ impl Model {
     pub fn abort_txn(&mut self) {
         if self.in_txn {
             let mutated = self.has_open_edits();
+            let pending_remaps = self.pending_txn.as_ref().map(|p| p.remaps.clone()).unwrap_or_default();
             if let Some(chk) = self.undo_stack.pop() {
                 let old = std::mem::replace(&mut self.document, chk.doc);
                 self.id_index = chk.index;
@@ -1647,7 +1777,12 @@ impl Model {
                     // do not stay stuck on the aborted preview (row 577).
                     self.generation += 1;
                 }
-                self.watch_across(&old);
+                if pending_remaps.is_empty() {
+                    self.watch_across(&old);
+                } else {
+                    let inv: Vec<_> = pending_remaps.iter().rev().map(|r| r.inverse()).collect();
+                    self.apply_focus_remaps_and_watch(&old, &inv);
+                }
                 // An abort rolls the paste run back with the document: the
                 // aborted transaction's paste, if any, never happened.
                 self.paste_run = chk.paste_run;

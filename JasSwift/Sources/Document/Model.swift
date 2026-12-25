@@ -145,6 +145,9 @@ private struct PendingTxn {
     /// How many of `ops` had run when `doc.preview.capture` took its document
     /// inside this transaction: a restore of that document undoes the rest.
     var opsAtPreview: Int? = nil
+    /// Structural path remaps applied inside this transaction, stored on the
+    /// undo checkpoint so undo/redo keep focus paths aligned.
+    var remaps: [PathRemap] = []
 }
 
 /// A pointer gesture in flight: from a press to its release, or to the tool
@@ -248,6 +251,7 @@ private struct Checkpoint {
     let doc: Document
     let index: IdIndex
     let pasteRun: PasteRun?
+    var remaps: [PathRemap] = []
 }
 
 /// Observable model that holds the current document.
@@ -317,7 +321,13 @@ public class Model: ObservableObject {
             // reference-geometry recompute cache: any edit changes the
             // generation and drops the cache. Mirrors Rust `Model.generation`.
             generation &+= 1
-            watchTyping(oldValue)
+            if let remaps = activeRemaps {
+                activeRemaps = nil
+                applyFocusRemaps(oldValue, remaps)
+                watchTyping(oldValue, remaps: remaps.isEmpty ? nil : remaps)
+            } else {
+                watchTyping(oldValue, remaps: nil)
+            }
             // Row 78: a selection change reveals the selection in the Layers
             // tree (collapsed ancestors open). Here, at the chokepoint, so a
             // canvas click, an undo and a script step all reach it, and the
@@ -413,6 +423,19 @@ public class Model: ObservableObject {
         if opened { commitTxn() }
     }
 
+    /// Structural edit write: updates `document` while remapping focus paths
+    /// (`editingTarget`, `maskIsolationPath`, `currentEditSession`) via `remap`
+    /// and recording `remap` on the transaction so undo/redo keep them aligned.
+    /// Mirrors Rust `Model::edit_document_with_remap`.
+    public func editDocument(_ doc: Document, remap: PathRemap) {
+        let opened = !isInTxn
+        if opened { beginTxn() }
+        pendingTxn?.remaps.append(remap)
+        activeRemaps = [remap]
+        document = doc
+        if opened { commitTxn() }
+    }
+
     /// The action whose effect batch is running, set by the batch's journal
     /// owner (`runEffects`, OP_LOG.md §9) for its duration and read only by
     /// ``beginTxn()``, so every bracket that opens a transaction inside the
@@ -474,6 +497,9 @@ public class Model: ObservableObject {
     /// document assignment, so the setter's `didSet` adopts it in O(1) rather
     /// than rebuilding from scratch. nil for all other writes.
     private var restoringIndex: IdIndex? = nil
+    /// Transient remaps carried into `document.didSet` by `editDocument(_:remap:)`,
+    /// `undo()`, `redo()`, and `abortTxn()`.
+    private var activeRemaps: [PathRemap]? = nil
     @Published public var filename: String
     @Published public var defaultFill: Fill? = nil
     @Published public var defaultStroke: Stroke? = Stroke(color: .black)
@@ -1065,7 +1091,9 @@ public class Model: ObservableObject {
         // document that is no longer the one being edited. Mirrors Rust.
         liveBaseline = nil
         guard let prev = undoStack.popLast() else { return }
-        redoStack.append(checkpoint())
+        var redoChk = checkpoint()
+        redoChk.remaps = prev.remaps
+        redoStack.append(redoChk)
         // The paste run rides the checkpoint, so undoing a paste restores the
         // count that paste incremented: the next paste lands exactly where the
         // undone one did (undo-then-paste == redo), instead of skipping a slot
@@ -1075,6 +1103,7 @@ public class Model: ObservableObject {
         // it in O(1) instead of rebuilding (Option B O(1) carry). The
         // refresh-path assert below confirms it still equals a fresh rebuild.
         restoringIndex = prev.index
+        activeRemaps = prev.remaps.reversed().map { $0.inverse() }
         document = prev.doc
         assert(idIndex == rebuildIdIndex(document),
                "id index diverged from rebuild after undo")
@@ -1091,11 +1120,14 @@ public class Model: ObservableObject {
         settle()
         liveBaseline = nil
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(checkpoint())
+        var undoChk = checkpoint()
+        undoChk.remaps = next.remaps
+        undoStack.append(undoChk)
         // Mirror of undo: redo restores the run as it stood after the redone
         // transaction, so a further paste continues rather than re-landing.
         pasteRunState = next.pasteRun
         restoringIndex = next.index
+        activeRemaps = next.remaps
         document = next.doc
         assert(idIndex == rebuildIdIndex(document),
                "id index diverged from rebuild after redo")
@@ -1275,23 +1307,70 @@ public class Model: ObservableObject {
         currentEditSession = nil
     }
 
+    /// Remap (or close when deleted, never clamp) `editingTarget` and
+    /// `maskIsolationPath` across `remaps`. Mirrors Rust `apply_focus_remaps_and_watch`.
+    private func applyFocusRemaps(_ old: Document, _ remaps: [PathRemap]) {
+        _ = old
+        func chain(_ path: ElementPath) -> ElementPath? {
+            var cur: ElementPath? = path
+            for rm in remaps {
+                guard let c = cur else { return nil }
+                cur = rm.mapPath(c)
+            }
+            return cur
+        }
+        if case .mask(let p) = editingTarget {
+            if let np = chain(p), document.tryGetElement(np)?.mask != nil {
+                editingTarget = .mask(np)
+            } else {
+                editingTarget = .content
+            }
+        }
+        if let p = maskIsolationPath {
+            if let np = chain(p), document.tryGetElement(np)?.mask != nil {
+                maskIsolationPath = np
+            } else {
+                maskIsolationPath = nil
+            }
+        }
+    }
+
     /// The typing law after a write that is not the session's own
     /// (TYPE_TOOL.md, Other commands while typing): typing goes on only while
     /// its text is there to type in, with the letters it had, the selection is
-    /// the one it had, and the text is neither hidden nor locked. Rust
-    /// `watch_typing_across`.
-    private func watchTyping(_ old: Document) {
+    /// the one it had (or the remapped selection across a structural edit), and
+    /// the text is neither hidden nor locked. Rust `watch_typing_across`.
+    private func watchTyping(_ old: Document, remaps: [PathRemap]?) {
         guard let s = currentEditSession, !typingWrites else { return }
-        func letters(_ doc: Document) -> String? {
-            guard pathIsValid(doc, s.path) else { return nil }
-            switch doc.getElement(s.path) {
+        let oldPath = s.path
+        let newPath: ElementPath
+        if let rms = remaps {
+            var cur = oldPath
+            for rm in rms {
+                guard let next = rm.mapPath(cur) else {
+                    endTyping()
+                    return
+                }
+                cur = next
+            }
+            newPath = cur
+        } else {
+            newPath = oldPath
+        }
+        func letters(_ doc: Document, _ path: ElementPath) -> String? {
+            guard let el = doc.tryGetElement(path) else { return nil }
+            switch el {
             case .text(let t): return t.content
             case .textPath(let t): return t.content
             default: return nil
             }
         }
-        if let now = letters(document), now == letters(old), document.selection == old.selection,
-           document.effectiveVisibility(s.path) != .invisible, !document.effectiveLocked(s.path) { return }
+        let selOk = (remaps != nil) || (document.selection == old.selection)
+        if let now = letters(document, newPath), now == letters(old, oldPath), selOk,
+           document.effectiveVisibility(newPath) != .invisible, !document.effectiveLocked(newPath) {
+            s.path = newPath
+            return
+        }
         endTyping()
     }
 
@@ -1394,6 +1473,9 @@ public class Model: ObservableObject {
         // always a step of its own: its frames were one transaction already.
         if !(pending?.held ?? false) && continueTipMove(pending) { return }
 
+        if !undoStack.isEmpty, let rms = pending?.remaps, !rms.isEmpty {
+            undoStack[undoStack.count - 1].remaps = rms
+        }
         // A real edit invalidates redo on BOTH representations: clear the redo
         // snapshot stack and truncate the journal's redo tail (the relocated
         // "new edit invalidates redo" semantics — OP_LOG.md §5).
@@ -1457,9 +1539,13 @@ public class Model: ObservableObject {
     public func abortTxn() {
         if !inTxn { return }
         inTxn = false
+        let pendingRemaps = pendingTxn?.remaps ?? []
         pendingTxn = nil
         if let chk = undoStack.popLast() {
             restoringIndex = chk.index
+            if !pendingRemaps.isEmpty {
+                activeRemaps = pendingRemaps.reversed().map { $0.inverse() }
+            }
             document = chk.doc
             // An abort rolls the paste run back with the document: the aborted
             // transaction's paste, if any, never happened.

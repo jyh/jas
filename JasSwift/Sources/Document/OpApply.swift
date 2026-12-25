@@ -666,14 +666,46 @@ private func remapPathAfterInsert(_ path: ElementPath, _ parent: ElementPath, _ 
     return path
 }
 
-/// Map from old document paths to new document paths after a structural edit.
-/// Mirrors Rust `op_apply::PathRemap`.
+/// Map from old document paths to new document paths after a structural edit,
+/// with an exact ``inverse()`` for undo. Mirrors Rust `op_apply::PathRemap`.
 public enum PathRemap: Sendable {
     case delete(delPath: ElementPath)
     case insert(parent: ElementPath, index: Int)
     case unpackGroup(path: ElementPath, childCount: Int)
+    case rewrapGroup(path: ElementPath, childCount: Int)
     case wrapInGroup(removed: [ElementPath], insertParent: ElementPath, insertIndex: Int)
+    case unwrapGroup(removed: [ElementPath], insertParent: ElementPath, insertIndex: Int)
     case wrapInLayer(removed: [ElementPath], newLayerIndex: Int)
+    case unwrapLayer(removed: [ElementPath], newLayerIndex: Int)
+    case moveElements(roots: [ElementPath], at: ElementPath, index: Int)
+    case unmoveElements(roots: [ElementPath], at: ElementPath, index: Int)
+
+    /// Exact inverse map for undo.
+    public func inverse() -> PathRemap {
+        switch self {
+        case .delete(let delPath):
+            guard let d = delPath.last else { return self }
+            return .insert(parent: Array(delPath.dropLast()), index: d)
+        case .insert(let parent, let index):
+            return .delete(delPath: parent + [index])
+        case .unpackGroup(let path, let childCount):
+            return .rewrapGroup(path: path, childCount: childCount)
+        case .rewrapGroup(let path, let childCount):
+            return .unpackGroup(path: path, childCount: childCount)
+        case .wrapInGroup(let removed, let insertParent, let insertIndex):
+            return .unwrapGroup(removed: removed, insertParent: insertParent, insertIndex: insertIndex)
+        case .unwrapGroup(let removed, let insertParent, let insertIndex):
+            return .wrapInGroup(removed: removed, insertParent: insertParent, insertIndex: insertIndex)
+        case .wrapInLayer(let removed, let newLayerIndex):
+            return .unwrapLayer(removed: removed, newLayerIndex: newLayerIndex)
+        case .unwrapLayer(let removed, let newLayerIndex):
+            return .wrapInLayer(removed: removed, newLayerIndex: newLayerIndex)
+        case .moveElements(let roots, let at, let index):
+            return .unmoveElements(roots: roots, at: at, index: index)
+        case .unmoveElements(let roots, let at, let index):
+            return .moveElements(roots: roots, at: at, index: index)
+        }
+    }
 
     /// Map an old document path to its new path, or `nil` if deleted.
     public func mapPath(_ path: ElementPath) -> ElementPath? {
@@ -696,6 +728,21 @@ public enum PathRemap: Sendable {
                 return out
             }
             return path
+        case .rewrapGroup(let gpath, let childCount):
+            guard let g = gpath.last else { return path }
+            let parent = Array(gpath.dropLast())
+            let k = parent.count
+            if path.count > k && path.starts(with: parent) {
+                if path[k] >= g && path[k] < g + childCount {
+                    return gpath + [path[k] - g] + path.dropFirst(k + 1)
+                }
+                if path[k] >= g + childCount {
+                    var out = path
+                    out[k] = out[k] + 1 - childCount
+                    return out
+                }
+            }
+            return path
         case .wrapInGroup(let removed, let insertParent, let insertIndex):
             let groupPath = insertParent + [insertIndex]
             for (j, r) in removed.enumerated() {
@@ -709,6 +756,21 @@ public enum PathRemap: Sendable {
                 q = next
             }
             return remapPathAfterInsert(q, insertParent, insertIndex)
+        case .unwrapGroup(let removed, let insertParent, let insertIndex):
+            let groupPath = insertParent + [insertIndex]
+            if path == groupPath { return nil }
+            if path.count > groupPath.count && path.starts(with: groupPath) {
+                let j = path[groupPath.count]
+                guard j >= 0 && j < removed.count else { return nil }
+                return removed[j] + path.dropFirst(groupPath.count + 1)
+            }
+            guard var q = remapPathAfterDelete(path, groupPath) else { return nil }
+            for r in removed {
+                if let idx = r.last {
+                    q = remapPathAfterInsert(q, Array(r.dropLast()), idx)
+                }
+            }
+            return q
         case .wrapInLayer(let removed, let newLayerIndex):
             for (j, r) in removed.enumerated() {
                 if path.starts(with: r) {
@@ -721,8 +783,89 @@ public enum PathRemap: Sendable {
                 q = next
             }
             return q
+        case .unwrapLayer(let removed, let newLayerIndex):
+            let layerPath = [newLayerIndex]
+            if path == layerPath { return nil }
+            if path.count >= 2 && path[0] == newLayerIndex {
+                let j = path[1]
+                guard j >= 0 && j < removed.count else { return nil }
+                return removed[j] + path.dropFirst(2)
+            }
+            guard var q = remapPathAfterDelete(path, layerPath) else { return nil }
+            for r in removed {
+                if let idx = r.last {
+                    q = remapPathAfterInsert(q, Array(r.dropLast()), idx)
+                }
+            }
+            return q
+        case .moveElements(let roots, let at, let index):
+            let k = at.count
+            for (j, r) in roots.enumerated() {
+                if path.starts(with: r) {
+                    return at + [index + j] + path.dropFirst(r.count)
+                }
+            }
+            var q = path
+            for r in roots.reversed() {
+                guard let next = remapPathAfterDelete(q, r) else { return nil }
+                q = next
+            }
+            if q.count > k && q.starts(with: at) && q[k] >= index {
+                q[k] += roots.count
+            }
+            return q
+        case .unmoveElements(let roots, let at, let index):
+            let landed = (0..<roots.count).map { at + [index + $0] }
+            for (j, lp) in landed.enumerated() {
+                if path.starts(with: lp) {
+                    return roots[j] + path.dropFirst(lp.count)
+                }
+            }
+            var q = path
+            for lp in landed.reversed() {
+                guard let next = remapPathAfterDelete(q, lp) else { return nil }
+                q = next
+            }
+            for r in roots {
+                if let idx = r.last {
+                    q = remapPathAfterInsert(q, Array(r.dropLast()), idx)
+                }
+            }
+            return q
         }
     }
+}
+
+private func moveElementsRemap(
+    _ doc: Document, _ paths: [ElementPath], _ parent: ElementPath, _ index: Int
+) -> PathRemap {
+    func panelRow(_ p: ElementPath) -> ElementPath {
+        if p.count > 1 {
+            for n in 1..<p.count {
+                let pref = Array(p.prefix(n))
+                if case .live(.transformed)? = doc.tryGetElement(pref) { return pref }
+            }
+        }
+        return p
+    }
+    var named = paths.map(panelRow).sorted { $0.lexicographicallyPrecedes($1) }
+    var unique: [ElementPath] = []
+    for p in named {
+        if unique.last != p { unique.append(p) }
+    }
+    named = unique
+    var roots: [ElementPath] = []
+    for p in named {
+        if !roots.contains(where: { p.starts(with: $0) }) {
+            roots.append(p)
+        }
+    }
+    let parentRow = parent.isEmpty ? [] : panelRow(parent)
+    let at: ElementPath = parentRow.enumerated().map { (k, i) in
+        let before = roots.filter { $0.count == k + 1 && Array($0.prefix(k)) == Array(parentRow.prefix(k)) && $0[k] < i }.count
+        return i - before
+    }
+    return .moveElements(roots: roots, at: at, index: index)
 }
 
 /// Carry `oldDoc.selection` and `oldDoc.selectedLayer` onto `newDoc` via
@@ -761,10 +904,10 @@ func applyDeleteElementAt(_ model: Model, _ path: ElementPath) -> (Bool, [String
     guard let existing = doc.tryGetElement(path) else { return (false, []) }
     let targets = elementId(existing).map { [$0] } ?? []
     let actualDel = doc.deletionTarget(path)
-    let (newDoc, _) = remapSelectionAndLayer(
+    let (newDoc, remap) = remapSelectionAndLayer(
         doc, doc.deleteElement(path), .delete(delPath: actualDel)
     )
-    model.setDocument(newDoc)
+    model.editDocument(newDoc, remap: remap)
     return (true, targets)
 }
 
@@ -788,11 +931,13 @@ func applyInsertElementAfter(_ model: Model, _ path: ElementPath, _ element: Ele
     if let last = path.last {
         let parent = Array(path.dropLast())
         let insIdx = last + 1
-        (newDoc, _) = remapSelectionAndLayer(
+        let (remapped, remap) = remapSelectionAndLayer(
             doc, newDoc, .insert(parent: parent, index: insIdx)
         )
+        model.editDocument(remapped, remap: remap)
+    } else {
+        model.setDocument(newDoc)
     }
-    model.setDocument(newDoc)
     return targets
 }
 
@@ -812,20 +957,22 @@ func applyInsertElementAt(
         var layers = doc.layers
         let idx = min(max(0, index), layers.count)
         layers.insert(l, at: idx)
-        let (newDoc, _) = remapSelectionAndLayer(
+        let (newDoc, remap) = remapSelectionAndLayer(
             doc, withLayers(doc, layers), .insert(parent: [], index: idx)
         )
-        model.setDocument(newDoc)
+        model.editDocument(newDoc, remap: remap)
     } else {
         let parentLen = doc.tryGetElement(parentPath)?.pathChildren.count
-        var newDoc = insertElementAtPath(doc, parentPath, index, element)
+        let newDoc = insertElementAtPath(doc, parentPath, index, element)
         if let len = parentLen {
             let actualIdx = min(max(0, index), len)
-            (newDoc, _) = remapSelectionAndLayer(
+            let (remapped, remap) = remapSelectionAndLayer(
                 doc, newDoc, .insert(parent: parentPath, index: actualIdx)
             )
+            model.editDocument(remapped, remap: remap)
+        } else {
+            model.setDocument(newDoc)
         }
-        model.setDocument(newDoc)
     }
     return targets
 }
@@ -977,14 +1124,14 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
     } else {
         let actualIdx = min(max(0, insertIndex), newDoc.tryGetElement(insertParent)?.pathChildren.count ?? insertIndex)
         newDoc = insertElementAtPath(newDoc, insertParent, insertIndex, group)
-        (newDoc, _) = remapSelectionAndLayer(
+        let (remapped, remap) = remapSelectionAndLayer(
             doc,
             newDoc,
             .wrapInGroup(removed: sorted, insertParent: insertParent, insertIndex: actualIdx)
         )
+        model.editDocument(remapped, remap: remap)
+        return (true, targets)
     }
-    model.setDocument(newDoc)
-    return (true, targets)
 }
 
 /// The Layers panel's drop: the elements at `paths` under `parent`, by
@@ -998,7 +1145,8 @@ func applyMoveElements(
     case .notThere: return nil
     case .refused: return (false, [])
     case .moved(let doc, let landed):
-        model.setDocument(doc)
+        let remap = moveElementsRemap(model.document, paths, parent, index)
+        model.editDocument(doc, remap: remap)
         return (true, landed.compactMap { doc.tryGetElement($0).flatMap(elementId) })
     }
 }
@@ -1022,12 +1170,12 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     var layers = newDoc.layers
     let newLayerIdx = layers.count
     layers.append(newLayer)
-    let (remapped, _) = remapSelectionAndLayer(
+    let (remapped, remap) = remapSelectionAndLayer(
         doc,
         withLayers(newDoc, layers),
         .wrapInLayer(removed: sorted, newLayerIndex: newLayerIdx)
     )
-    model.setDocument(remapped)
+    model.editDocument(remapped, remap: remap)
     return (true, targets)
 }
 
@@ -1591,11 +1739,13 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
         insertPath[insertPath.count - 1] += 1
     }
     if !path.isEmpty {
-        (newDoc, _) = remapSelectionAndLayer(
+        let (remapped, remap) = remapSelectionAndLayer(
             doc, newDoc, .unpackGroup(path: path, childCount: n)
         )
+        model.editDocument(remapped, remap: remap)
+    } else {
+        model.setDocument(newDoc)
     }
-    model.setDocument(newDoc)
     return (true, targets)
 }
 

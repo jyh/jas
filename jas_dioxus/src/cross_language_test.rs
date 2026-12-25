@@ -6957,6 +6957,219 @@ pub(crate) mod tests {
         run_operation_fixture("operations/selection_after_structural_edits.json");
     }
 
+    #[test]
+    fn operation_focus_paths_after_structural_edits() {
+        use crate::document::controller::Controller;
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::{EditingTarget, Model};
+        use crate::document::op_apply::op_apply as apply_op;
+        use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem, Mask, RectElem, TextElem};
+        use crate::tools::tool::{CanvasTool, KeyMods};
+        use crate::tools::type_tool::TypeTool;
+        use std::rc::Rc;
+
+        fn find_by_id<'a>(doc: &'a Document, id: &str) -> Option<&'a Element> {
+            fn walk<'a>(el: &'a Element, id: &str) -> Option<&'a Element> {
+                if el.common().id.as_deref() == Some(id) {
+                    return Some(el);
+                }
+                if let Some(children) = el.children() {
+                    for c in children {
+                        if let Some(hit) = walk(c, id) {
+                            return Some(hit);
+                        }
+                    }
+                }
+                None
+            }
+            for layer in &doc.layers {
+                if let Some(hit) = walk(layer, id) {
+                    return Some(hit);
+                }
+            }
+            None
+        }
+
+        fn mask_child_ids(el: Option<&Element>) -> Vec<String> {
+            let Some(el) = el else { return Vec::new() };
+            let Some(m) = el.common().mask.as_ref() else { return Vec::new() };
+            m.subtree
+                .children()
+                .map(|cs| cs.iter().filter_map(|c| c.common().id.clone()).collect())
+                .unwrap_or_default()
+        }
+
+        let raw = read_fixture("operations/focus_paths_after_structural_edits.json");
+        let data: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let mut children: Vec<Rc<Element>> = Vec::new();
+            for item in case["items"].as_array().unwrap() {
+                let id = item["id"].as_str().unwrap().to_string();
+                match item["type"].as_str().unwrap() {
+                    "rect" => {
+                        let mask = if item["masked"].as_bool().unwrap_or(false) {
+                            let mc = Element::Rect(RectElem {
+                                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                                common: CommonProps { id: Some(format!("m_{id}")), ..Default::default() },
+                            });
+                            Some(Box::new(Mask {
+                                subtree: Box::new(Element::Group(GroupElem {
+                                    children: vec![Rc::new(mc)],
+                                    common: CommonProps::default(),
+                                    isolated_blending: false,
+                                    knockout_group: false,
+                                })),
+                                clip: true,
+                                invert: false,
+                                disabled: false,
+                                linked: true,
+                                unlink_transform: None,
+                            }))
+                        } else {
+                            None
+                        };
+                        children.push(Rc::new(Element::Rect(RectElem {
+                            x: item["x"].as_f64().unwrap(),
+                            y: 0.0,
+                            width: 10.0,
+                            height: 10.0,
+                            rx: 0.0,
+                            ry: 0.0,
+                            fill: None,
+                            stroke: None,
+                            fill_gradient: None,
+                            stroke_gradient: None,
+                            common: CommonProps { id: Some(id), mask, ..Default::default() },
+                        })));
+                    }
+                    "text" => {
+                        let x = item["x"].as_f64().unwrap();
+                        let y = item["y"].as_f64().unwrap();
+                        let content = item["content"].as_str().unwrap();
+                        let tdoc = crate::geometry::svg::svg_to_document(&format!(
+                            r#"<svg xmlns="http://www.w3.org/2000/svg"><text id="{id}" x="{x}" y="{y}" font-size="12">{content}</text></svg>"#
+                        ));
+                        let el = tdoc.layers[0].children().unwrap()[0].clone();
+                        children.push(el);
+                    }
+                    other => panic!("{name}: unknown item type {other}"),
+                }
+            }
+            let sel: Vec<ElementSelection> = case["initial_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| ElementSelection::all(p.as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect()))
+                .collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children,
+                    common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: sel,
+                ..Document::default()
+            };
+            let mut model = Model::new(doc, None);
+            let mut tool = TypeTool::new();
+
+            let init = &case["initial_focus"];
+            if let Some(mp) = init.get("editing_target_mask").and_then(|v| v.as_array()) {
+                model.editing_target = EditingTarget::Mask(mp.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+            }
+            if let Some(ip) = init.get("mask_isolation").and_then(|v| v.as_array()) {
+                model.mask_isolation_path = Some(ip.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+            }
+            if let Some(tp) = init.get("typing_path").and_then(|v| v.as_array()) {
+                let path: Vec<usize> = tp.iter().map(|v| v.as_u64().unwrap() as usize).collect();
+                let (tx, ty) = match model.document().get_element(&path).unwrap() {
+                    Element::Text(t) => (t.x + 2.0, t.y + 4.0),
+                    other => panic!("{name}: expected Text at {path:?}, got {other:?}"),
+                };
+                tool.on_press(&mut model, tx, ty, false, false);
+                tool.on_release(&mut model, tx, ty, false, false);
+                for _ in 0..10 {
+                    tool.on_key_event(&mut model, "ArrowRight", KeyMods::default());
+                }
+                assert!(tool.is_editing(), "{name}: failed to open initial typing session");
+            }
+
+            for step in case["steps"].as_array().unwrap() {
+                if step.get("op").is_some() {
+                    model.begin_txn();
+                    apply_op(&mut model, step).unwrap_or_else(|e| panic!("{name}: apply_op failed: {e:?}"));
+                    model.commit_txn();
+                } else if step.get("undo").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    model.undo();
+                } else if step.get("redo").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    model.redo();
+                } else if let Some(st) = step.get("add_stroke") {
+                    let sid = st["id"].as_str().unwrap().to_string();
+                    Controller::add_element(
+                        &mut model,
+                        Element::Rect(RectElem {
+                            x: 1.0, y: 1.0, width: 3.0, height: 3.0, rx: 0.0, ry: 0.0,
+                            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                            common: CommonProps { id: Some(sid), ..Default::default() },
+                        }),
+                    );
+                } else if let Some(k) = step.get("type_key").and_then(|v| v.as_str()) {
+                    tool.on_key_event(&mut model, k, KeyMods::default());
+                }
+            }
+
+            let exp = &case["expect"];
+            if let Some(want_v) = exp.get("editing_target_mask") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+                let got = match &model.editing_target {
+                    EditingTarget::Mask(p) => Some(p.clone()),
+                    EditingTarget::Content => None,
+                };
+                assert_eq!(got, want, "{name}: editing_target_mask");
+            }
+            if let Some(want_v) = exp.get("mask_isolation") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+                assert_eq!(model.mask_isolation_path, want, "{name}: mask_isolation");
+            }
+            if let Some(want_v) = exp.get("typing_path") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+                let got = tool.session().map(|s| s.current_path());
+                assert_eq!(got, want, "{name}: typing_path");
+            }
+            if let Some(mid_v) = exp.get("stroke_in_mask_of_id") {
+                if let Some(mid) = mid_v.as_str() {
+                    let ids = mask_child_ids(find_by_id(model.document(), mid));
+                    assert!(ids.iter().any(|x| x == "new_stroke"), "{name}: stroke missing from mask of {mid}, got {ids:?}");
+                }
+                if let Some(li) = exp.get("stroke_in_layer_index").and_then(|v| v.as_u64()) {
+                    let lids: Vec<String> = model.document().layers[li as usize]
+                        .children()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|c| c.common().id.clone())
+                        .collect();
+                    assert!(lids.iter().any(|x| x == "new_stroke"), "{name}: stroke missing from layer {li}, got {lids:?}");
+                }
+            }
+            if let Some(uid) = exp.get("untouched_mask_of_id").and_then(|v| v.as_str()) {
+                let ids = mask_child_ids(find_by_id(model.document(), uid));
+                assert!(!ids.iter().any(|x| x == "new_stroke"), "{name}: stroke wrongly landed in mask of {uid}: {ids:?}");
+            }
+            if let Some(map) = exp.get("text_by_id").and_then(|v| v.as_object()) {
+                for (tid, want_t) in map {
+                    let el = find_by_id(model.document(), tid).unwrap_or_else(|| panic!("{name}: missing text {tid}"));
+                    let Element::Text(t) = el else { panic!("{name}: {tid} not Text") };
+                    assert_eq!(t.content(), want_t.as_str().unwrap(), "{name}: text {tid} content");
+                }
+            }
+        }
+    }
+
     /// OP_LOG.md §9 Phase P4 — Fork-4 targets: an inserting verb whose carried
     /// element has a `common.id` records that id in `targets`. The byte-gate
     /// ignores targets, so this is the only place it is pinned.

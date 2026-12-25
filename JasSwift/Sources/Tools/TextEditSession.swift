@@ -72,7 +72,7 @@ private struct EditSnapshot {
 }
 
 public final class TextEditSession {
-    public let path: ElementPath
+    public var path: ElementPath
     public let target: EditTarget
     public private(set) var content: String
     public private(set) var insertion: Int

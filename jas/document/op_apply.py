@@ -768,16 +768,180 @@ def _remap_path_after_insert(
 
 
 class PathRemap:
-    """Map from old document paths to new document paths after a structural edit."""
+    """Map from old document paths to new document paths after a structural edit,
+    paired with its exact inverse for undo."""
 
-    def __init__(self, fn):
+    def __init__(self, fn, inv_fn=None):
         self._fn = fn
+        self._inv_fn = inv_fn
 
     def map_path(self, path: tuple[int, ...]) -> tuple[int, ...] | None:
         return self._fn(path)
 
     def __call__(self, path: tuple[int, ...]) -> tuple[int, ...] | None:
         return self._fn(path)
+
+    def inverse(self) -> "PathRemap":
+        if self._inv_fn is None:
+            return PathRemap(lambda p: p, lambda p: p)
+        return PathRemap(self._inv_fn, self._fn)
+
+    @classmethod
+    def delete(cls, del_path: tuple[int, ...]) -> "PathRemap":
+        parent = del_path[:-1]
+        d = del_path[-1]
+        return cls(
+            lambda p: _remap_path_after_delete(p, del_path),
+            lambda p: _remap_path_after_insert(p, parent, d),
+        )
+
+    @classmethod
+    def insert(cls, parent: tuple[int, ...], index: int) -> "PathRemap":
+        ins_path = parent + (index,)
+        return cls(
+            lambda p: _remap_path_after_insert(p, parent, index),
+            lambda p: _remap_path_after_delete(p, ins_path),
+        )
+
+    @classmethod
+    def unpack_group(cls, path: tuple[int, ...], child_count: int) -> "PathRemap":
+        parent = path[:-1]
+        g = path[-1]
+        k = len(parent)
+        n = child_count
+
+        def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            if p == path:
+                return None
+            if len(p) > len(path) and p[:len(path)] == path:
+                return parent + (g + p[k + 1],) + p[k + 2:]
+            if len(p) > k and p[:k] == parent and p[k] > g:
+                return p[:k] + (p[k] - 1 + n,) + p[k + 1:]
+            return p
+
+        def inv(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            if len(p) > k and p[:k] == parent:
+                if g <= p[k] < g + n:
+                    return path + (p[k] - g,) + p[k + 1:]
+                if p[k] >= g + n:
+                    return p[:k] + (p[k] - n + 1,) + p[k + 1:]
+            return p
+
+        return cls(fwd, inv)
+
+    @classmethod
+    def wrap_in_group(
+        cls,
+        removed: list[tuple[int, ...]],
+        insert_parent: tuple[int, ...],
+        insert_index: int,
+    ) -> "PathRemap":
+        rem = tuple(removed)
+        group_path = insert_parent + (insert_index,)
+
+        def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            for j, r in enumerate(rem):
+                if len(p) >= len(r) and p[:len(r)] == r:
+                    return group_path + (j,) + p[len(r):]
+            q: tuple[int, ...] | None = p
+            for r in reversed(rem):
+                q = _remap_path_after_delete(q, r)
+                if q is None:
+                    return None
+            return _remap_path_after_insert(q, insert_parent, insert_index)
+
+        def inv(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            if p == group_path:
+                return None
+            if len(p) > len(group_path) and p[:len(group_path)] == group_path:
+                j = p[len(group_path)]
+                if 0 <= j < len(rem):
+                    return rem[j] + p[len(group_path) + 1:]
+                return None
+            q = _remap_path_after_delete(p, group_path)
+            if q is None:
+                return None
+            for r in rem:
+                q = _remap_path_after_insert(q, r[:-1], r[-1])
+            return q
+
+        return cls(fwd, inv)
+
+    @classmethod
+    def wrap_in_layer(
+        cls,
+        removed: list[tuple[int, ...]],
+        new_layer_index: int,
+    ) -> "PathRemap":
+        rem = tuple(removed)
+        layer_path = (new_layer_index,)
+
+        def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            for j, r in enumerate(rem):
+                if len(p) >= len(r) and p[:len(r)] == r:
+                    return (new_layer_index, j) + p[len(r):]
+            q: tuple[int, ...] | None = p
+            for r in reversed(rem):
+                q = _remap_path_after_delete(q, r)
+                if q is None:
+                    return None
+            return q
+
+        def inv(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            if p == layer_path:
+                return None
+            if len(p) >= 2 and p[0] == new_layer_index:
+                j = p[1]
+                if 0 <= j < len(rem):
+                    return rem[j] + p[2:]
+                return None
+            q = _remap_path_after_delete(p, layer_path)
+            if q is None:
+                return None
+            for r in rem:
+                q = _remap_path_after_insert(q, r[:-1], r[-1])
+            return q
+
+        return cls(fwd, inv)
+
+    @classmethod
+    def move_elements(
+        cls,
+        roots: list[tuple[int, ...]],
+        at: tuple[int, ...],
+        index: int,
+    ) -> "PathRemap":
+        rts = tuple(roots)
+        k = len(at)
+        landed = tuple(at + (index + j,) for j in range(len(rts)))
+
+        def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            for j, r in enumerate(rts):
+                if len(p) >= len(r) and p[:len(r)] == r:
+                    return landed[j] + p[len(r):]
+            q: tuple[int, ...] | None = p
+            for r in reversed(rts):
+                q = _remap_path_after_delete(q, r)
+                if q is None:
+                    return None
+            if len(q) > k and q[:k] == at and q[k] >= index:
+                return q[:k] + (q[k] + len(rts),) + q[k + 1:]
+            return q
+
+        def inv(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            for j, lp in enumerate(landed):
+                if len(p) >= len(lp) and p[:len(lp)] == lp:
+                    return rts[j] + p[len(lp):]
+            q: tuple[int, ...] | None = p
+            for lp in reversed(landed):
+                q = _remap_path_after_delete(q, lp)
+                if q is None:
+                    return None
+            for r in rts:
+                q = _remap_path_after_insert(q, r[:-1], r[-1])
+            return q
+
+        return cls(fwd, inv)
 
 
 def _remap_selection_and_layer(old_doc, new_doc, map_path) -> tuple:
@@ -820,9 +984,10 @@ def insert_element_at(model: Model, parent_path: tuple[int, ...], index: int, el
         idx = min(index, len(doc.layers))
         new_layers = doc.layers[:idx] + (element,) + doc.layers[idx:]
         new_doc = dataclasses.replace(doc, layers=new_layers)
-        model.document, _ = _remap_selection_and_layer(
-            doc, new_doc, lambda p: _remap_path_after_insert(p, (), idx)
+        remapped, remap = _remap_selection_and_layer(
+            doc, new_doc, PathRemap.insert((), idx)
         )
+        model.edit_document_with_remap(remapped, remap)
     else:
         parent_elem = doc.get_element(parent_path)
         actual_idx = min(index, len(parent_elem.children))
@@ -830,9 +995,10 @@ def insert_element_at(model: Model, parent_path: tuple[int, ...], index: int, el
         # insert-at-path semantics (insert BEFORE the element currently there).
         insert_path = parent_path + (index,)
         new_doc = _document_insert_element_at(doc, insert_path, element)
-        model.document, _ = _remap_selection_and_layer(
-            doc, new_doc, lambda p: _remap_path_after_insert(p, parent_path, actual_idx)
+        remapped, remap = _remap_selection_and_layer(
+            doc, new_doc, PathRemap.insert(parent_path, actual_idx)
         )
+        model.edit_document_with_remap(remapped, remap)
     return targets
 
 
@@ -874,9 +1040,10 @@ def apply_delete_element_at(model: Model, path: tuple[int, ...]) -> tuple[bool, 
         return (False, [])
     targets = [eid] if (eid := _element_id(existing)) is not None else []
     new_doc = doc.delete_element(path)
-    model.document, _ = _remap_selection_and_layer(
-        doc, new_doc, lambda p: _remap_path_after_delete(p, path)
+    remapped, remap = _remap_selection_and_layer(
+        doc, new_doc, PathRemap.delete(path)
     )
+    model.edit_document_with_remap(remapped, remap)
     return (True, targets)
 
 
@@ -902,10 +1069,12 @@ def apply_insert_element_after(model: Model, path: tuple[int, ...], element) -> 
     if path:
         parent = path[:-1]
         ins_idx = path[-1] + 1
-        new_doc, _ = _remap_selection_and_layer(
-            doc, new_doc, lambda p: _remap_path_after_insert(p, parent, ins_idx)
+        remapped, remap = _remap_selection_and_layer(
+            doc, new_doc, PathRemap.insert(parent, ins_idx)
         )
-    model.document = new_doc
+        model.edit_document_with_remap(remapped, remap)
+    else:
+        model.document = new_doc
     return targets
 
 
@@ -960,20 +1129,10 @@ def apply_wrap_in_group(model: Model, paths: list[tuple[int, ...]], id: str | No
         actual_idx = min(insert_index, len(new_doc.get_element(insert_parent).children))
         new_doc = _document_insert_element_at(
             new_doc, insert_parent + (insert_index,), group)
-    group_path = insert_parent + (actual_idx,)
-
-    def _map_wrap_group(p: tuple[int, ...]) -> tuple[int, ...] | None:
-        for j, r in enumerate(sorted_paths):
-            if len(p) >= len(r) and p[:len(r)] == r:
-                return group_path + (j,) + p[len(r):]
-        q: tuple[int, ...] | None = p
-        for r in reversed(sorted_paths):
-            q = _remap_path_after_delete(q, r)
-            if q is None:
-                return None
-        return _remap_path_after_insert(q, insert_parent, actual_idx)
-
-    model.document, _ = _remap_selection_and_layer(doc, new_doc, _map_wrap_group)
+    remapped, remap = _remap_selection_and_layer(
+        doc, new_doc, PathRemap.wrap_in_group(sorted_paths, insert_parent, actual_idx)
+    )
+    model.edit_document_with_remap(remapped, remap)
     return (True, targets)
 
 
@@ -997,18 +1156,10 @@ def apply_wrap_in_layer(model: Model, paths: list[tuple[int, ...]], name: str, i
     new_layer_idx = len(new_doc.layers)
     new_doc = dataclasses.replace(new_doc, layers=new_doc.layers + (new_layer,))
 
-    def _map_wrap_layer(p: tuple[int, ...]) -> tuple[int, ...] | None:
-        for j, r in enumerate(sorted_paths):
-            if len(p) >= len(r) and p[:len(r)] == r:
-                return (new_layer_idx, j) + p[len(r):]
-        q: tuple[int, ...] | None = p
-        for r in reversed(sorted_paths):
-            q = _remap_path_after_delete(q, r)
-            if q is None:
-                return None
-        return q
-
-    model.document, _ = _remap_selection_and_layer(doc, new_doc, _map_wrap_layer)
+    remapped, remap = _remap_selection_and_layer(
+        doc, new_doc, PathRemap.wrap_in_layer(sorted_paths, new_layer_idx)
+    )
+    model.edit_document_with_remap(remapped, remap)
     return (True, targets)
 
 
@@ -1128,7 +1279,10 @@ def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tupl
         out = _document_insert_element_at(out, at + (index + j,), e)
     sel = Selection(dataclasses.replace(es, path=moved(es.path)) for es in doc.selection)
     layer = moved((doc.selected_layer,))[0] if doc.layers else 0
-    model.document = dataclasses.replace(out, selection=sel, selected_layer=layer)
+    model.edit_document_with_remap(
+        dataclasses.replace(out, selection=sel, selected_layer=layer),
+        PathRemap.move_elements(roots, at, index),
+    )
     return (True, [eid for e in elems if (eid := _element_id(e)) is not None])
 
 
@@ -1153,21 +1307,10 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
     for child in children:
         new_doc = _document_insert_element_at(new_doc, tuple(insert_path), child)
         insert_path[-1] += 1
-    parent = path[:-1]
-    g = path[-1]
-    k = len(parent)
-    n = len(children)
-
-    def _map_unpack(p: tuple[int, ...]) -> tuple[int, ...] | None:
-        if p == path:
-            return None
-        if len(p) > len(path) and p[:len(path)] == path:
-            return parent + (g + p[k + 1],) + p[k + 2:]
-        if len(p) > k and p[:k] == parent and p[k] > g:
-            return p[:k] + (p[k] + n - 1,) + p[k + 1:]
-        return p
-
-    model.document, _ = _remap_selection_and_layer(doc, new_doc, _map_unpack)
+    remapped, remap = _remap_selection_and_layer(
+        doc, new_doc, PathRemap.unpack_group(path, len(children))
+    )
+    model.edit_document_with_remap(remapped, remap)
     return (True, targets)
 
 

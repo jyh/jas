@@ -1188,6 +1188,118 @@ class CrossLanguageTest(absltest.TestCase):
         # deleted elements, and track/clamp selected_layer; undo restores both.
         self._run_operation_fixture("selection_after_structural_edits.json")
 
+    def test_operation_focus_paths_after_structural_edits(self):
+        # Item 267: editing_target.mask_path, mask_isolation_path, and the active
+        # text-typing session path follow their element across all seven structural
+        # operations (and undo/redo), closing rather than clamping when deleted.
+        from dataclasses import replace
+        from document.document import Document, ElementSelection, Selection
+        from document.model import EditingTarget, Model
+        from document.controller import Controller
+        from document.op_apply import op_apply as apply_op
+        from geometry.element import Group, Layer, Mask, Rect, Text
+
+        class _TypingSession:
+            def __init__(self, path):
+                self.path = path
+                self.is_open = True
+
+        def _find_by_id(doc, target_id):
+            def walk(elem):
+                if getattr(elem, "id", None) == target_id:
+                    return elem
+                if isinstance(elem, Group):
+                    for c in elem.children:
+                        hit = walk(c)
+                        if hit is not None:
+                            return hit
+                return None
+            for layer in doc.layers:
+                hit = walk(layer)
+                if hit is not None:
+                    return hit
+            return None
+
+        def _mask_child_ids(elem):
+            if elem is None or elem.mask is None:
+                return []
+            sub = elem.mask.subtree
+            return [getattr(c, "id", None) for c in getattr(sub, "children", ())]
+
+        data = json.loads(_read_fixture("operations/focus_paths_after_structural_edits.json"))
+        for case in data["cases"]:
+            name = case["name"]
+            children = []
+            for item in case["items"]:
+                if item["type"] == "rect":
+                    mask = None
+                    if item.get("masked"):
+                        m_child = Rect(x=0, y=0, width=5, height=5, id=f"m_{item['id']}")
+                        mask = Mask(subtree=Group(children=(m_child,)), clip=True, invert=False, disabled=False, linked=True)
+                    children.append(Rect(x=float(item["x"]), y=0.0, width=10.0, height=10.0, id=item["id"], mask=mask))
+                elif item["type"] == "text":
+                    children.append(Text(x=float(item["x"]), y=float(item["y"]), content=item["content"], font_size=12.0, id=item["id"]))
+            sel = Selection(ElementSelection.all(tuple(p)) for p in case["initial_selection"])
+            doc = Document(layers=(Layer(children=tuple(children), name="L1"),), selected_layer=0, selection=sel)
+            model = Model(document=doc)
+            ctrl = Controller(model=model)
+
+            init = case["initial_focus"]
+            if "editing_target_mask" in init:
+                model.editing_target = EditingTarget.mask(tuple(init["editing_target_mask"]))
+            if "mask_isolation" in init:
+                model.mask_isolation_path = tuple(init["mask_isolation"])
+            if "typing_path" in init:
+                model.current_edit_session = _TypingSession(tuple(init["typing_path"]))
+
+            for step in case["steps"]:
+                if "op" in step:
+                    model.begin_txn()
+                    apply_op(model, step)
+                    model.commit_txn()
+                elif step.get("undo"):
+                    model.undo()
+                elif step.get("redo"):
+                    model.redo()
+                elif "add_stroke" in step:
+                    ctrl.add_element(Rect(x=1, y=1, width=3, height=3, id=step["add_stroke"]["id"]))
+                elif "type_key" in step:
+                    sess = model.current_edit_session
+                    if sess is not None and sess.is_open:
+                        elem = model.document.get_element_opt(sess.path)
+                        if isinstance(elem, Text):
+                            new_t = replace(elem, content=elem.content + step["type_key"])
+                            model.edit_document(model.document.replace_element(sess.path, new_t))
+
+            exp = case["expect"]
+            if "editing_target_mask" in exp:
+                want = tuple(exp["editing_target_mask"]) if exp["editing_target_mask"] is not None else None
+                got = model.editing_target.mask_path if model.editing_target.is_mask else None
+                self.assertEqual(got, want, f"{name}: editing_target_mask")
+            if "mask_isolation" in exp:
+                want = tuple(exp["mask_isolation"]) if exp["mask_isolation"] is not None else None
+                self.assertEqual(model.mask_isolation_path, want, f"{name}: mask_isolation")
+            if "typing_path" in exp:
+                want = tuple(exp["typing_path"]) if exp["typing_path"] is not None else None
+                got = model.current_edit_session.path if (model.current_edit_session is not None and model.current_edit_session.is_open) else None
+                self.assertEqual(got, want, f"{name}: typing_path")
+            if "stroke_in_mask_of_id" in exp:
+                mid = exp["stroke_in_mask_of_id"]
+                if mid is not None:
+                    self.assertIn("new_stroke", _mask_child_ids(_find_by_id(model.document, mid)), f"{name}: stroke in mask of {mid}")
+                if "stroke_in_layer_index" in exp:
+                    li = exp["stroke_in_layer_index"]
+                    layer_ids = [getattr(c, "id", None) for c in model.document.layers[li].children]
+                    self.assertIn("new_stroke", layer_ids, f"{name}: stroke fell back to layer {li}")
+            if "untouched_mask_of_id" in exp:
+                uid = exp["untouched_mask_of_id"]
+                self.assertNotIn("new_stroke", _mask_child_ids(_find_by_id(model.document, uid)), f"{name}: mask of {uid} must stay untouched")
+            if "text_by_id" in exp:
+                for tid, want_txt in exp["text_by_id"].items():
+                    el = _find_by_id(model.document, tid)
+                    self.assertIsNotNone(el, f"{name}: missing text {tid}")
+                    self.assertEqual(el.content, want_txt, f"{name}: text {tid} content")
+
     def test_operation_move_transform_aware(self):
         # A move converts the document delta into the element's local space
         # when the element carries a transform (rotated, translated).

@@ -1824,6 +1824,164 @@ private func preservationPinReport(
 @Test func operationBystanderContainers() throws { try runOperationFixture("bystander_containers.json") }
 @Test func operationSelectionAfterStructuralEdits() throws { try runOperationFixture("selection_after_structural_edits.json") }
 
+@Test func operationFocusPathsAfterStructuralEdits() throws {
+    let raw = readFixture("operations/focus_paths_after_structural_edits.json")
+    let data = raw.data(using: .utf8)!
+    let root = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    let cases = root["cases"] as! [[String: Any]]
+
+    func findById(_ doc: Document, _ targetId: String) -> Element? {
+        func walk(_ el: Element) -> Element? {
+            if el.id == targetId { return el }
+            switch el {
+            case .group(let g):
+                for c in g.children { if let h = walk(c) { return h } }
+            case .layer(let l):
+                for c in l.children { if let h = walk(c) { return h } }
+            default: break
+            }
+            return nil
+        }
+        for layer in doc.layers {
+            if let h = walk(.layer(layer)) { return h }
+        }
+        return nil
+    }
+
+    func maskChildIds(_ el: Element?) -> [String] {
+        guard let m = el?.mask else { return [] }
+        if case .group(let g) = m.subtreeElement {
+            return g.children.compactMap(\.id)
+        }
+        return []
+    }
+
+    for tc in cases {
+        let name = tc["name"] as! String
+        var children: [Element] = []
+        for item in tc["items"] as! [[String: Any]] {
+            let id = item["id"] as! String
+            switch item["type"] as! String {
+            case "rect":
+                var mask: Mask? = nil
+                if (item["masked"] as? Bool) == true {
+                    let mc = Element.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m_\(id)"))
+                    mask = Mask(
+                        subtreeElement: .group(Group(children: [mc])),
+                        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+                    )
+                }
+                let x = (item["x"] as! NSNumber).doubleValue
+                children.append(.rect(Rect(x: x, y: 0, width: 10, height: 10, mask: mask, id: id)))
+            case "text":
+                let x = (item["x"] as! NSNumber).doubleValue
+                let y = (item["y"] as! NSNumber).doubleValue
+                let content = item["content"] as! String
+                children.append(.text(Text(x: x, y: y, content: content, fontSize: 12, id: id)))
+            default:
+                Issue.record("\(name): unknown item type")
+            }
+        }
+        let sel = (tc["initial_selection"] as! [[Int]]).map { ElementSelection.all($0) }
+        let doc = Document(layers: [Layer(name: "L1", children: children)], selectedLayer: 0, selection: sel)
+        let model = Model(document: doc)
+        let ctrl = Controller(model: model)
+        let initFocus = tc["initial_focus"] as! [String: Any]
+
+        var hitPathForOpen: ElementPath? = nil
+        let ctx = ToolContext(
+            model: model,
+            controller: ctrl,
+            hitTestSelection: { _ in false },
+            hitTestHandle: { _ in nil },
+            hitTestText: { _ in
+                guard let p = hitPathForOpen, case .text(let t)? = model.document.tryGetElement(p) else { return nil }
+                return (p, t)
+            },
+            hitTestPathCurve: { _, _ in nil },
+            requestUpdate: {},
+            drawElementOverlay: { _, _, _ in }
+        )
+        let tool = TypeTool()
+
+        if let mp = initFocus["editing_target_mask"] as? [Int] {
+            model.editingTarget = EditingTarget.mask(mp)
+        }
+        if let ip = initFocus["mask_isolation"] as? [Int] {
+            model.maskIsolationPath = ip
+        }
+        if let tp = initFocus["typing_path"] as? [Int] {
+            hitPathForOpen = tp
+            tool.onPress(ctx, x: 15, y: 25, shift: false, alt: false)
+            tool.onRelease(ctx, x: 15, y: 25, shift: false, alt: false)
+            hitPathForOpen = nil
+            for _ in 0..<10 {
+                _ = tool.onKeyEvent(ctx, "ArrowRight", KeyMods())
+            }
+            #expect(tool.isEditing(), "\(name): failed to open initial typing session")
+        }
+
+        for step in tc["steps"] as! [[String: Any]] {
+            if step["op"] != nil {
+                model.beginTxn()
+                let err = opApply(model, ctrl, step)
+                #expect(err == nil, "\(name): opApply failed: \(String(describing: err))")
+                model.commitTxn()
+            } else if (step["undo"] as? Bool) == true {
+                model.undo()
+            } else if (step["redo"] as? Bool) == true {
+                model.redo()
+            } else if let st = step["add_stroke"] as? [String: Any] {
+                let sid = st["id"] as! String
+                ctrl.addElement(.rect(Rect(x: 1, y: 1, width: 3, height: 3, id: sid)))
+            } else if let k = step["type_key"] as? String {
+                _ = tool.onKeyEvent(ctx, k, KeyMods())
+            }
+        }
+
+        let exp = tc["expect"] as! [String: Any]
+        if exp.keys.contains("editing_target_mask") {
+            let want = exp["editing_target_mask"] as? [Int]
+            let got: [Int]?
+            if case .mask(let p) = model.editingTarget { got = p } else { got = nil }
+            #expect(got == want, "\(name): editing_target_mask got \(String(describing: got)) want \(String(describing: want))")
+        }
+        if exp.keys.contains("mask_isolation") {
+            let want = exp["mask_isolation"] as? [Int]
+            #expect(model.maskIsolationPath == want, "\(name): mask_isolation got \(String(describing: model.maskIsolationPath)) want \(String(describing: want))")
+        }
+        if exp.keys.contains("typing_path") {
+            let want = exp["typing_path"] as? [Int]
+            let got = model.currentEditSession?.path
+            #expect(got == want, "\(name): typing_path got \(String(describing: got)) want \(String(describing: want))")
+        }
+        if exp.keys.contains("stroke_in_mask_of_id") {
+            if let mid = exp["stroke_in_mask_of_id"] as? String {
+                let ids = maskChildIds(findById(model.document, mid))
+                #expect(ids.contains("new_stroke"), "\(name): stroke missing from mask of \(mid), got \(ids)")
+            }
+            if let li = exp["stroke_in_layer_index"] as? Int {
+                let lids = model.document.layers[li].children.compactMap { $0.id }
+                #expect(lids.contains("new_stroke"), "\(name): stroke missing from layer \(li), got \(lids)")
+            }
+        }
+        if let uid = exp["untouched_mask_of_id"] as? String {
+            let ids = maskChildIds(findById(model.document, uid))
+            #expect(!ids.contains("new_stroke"), "\(name): stroke wrongly landed in mask of \(uid): \(ids)")
+        }
+        if let map = exp["text_by_id"] as? [String: String] {
+            for (tid, wantTxt) in map {
+                let el = findById(model.document, tid)
+                if case .text(let t)? = el {
+                    #expect(t.content == wantTxt, "\(name): text \(tid) content got \(t.content) want \(wantTxt)")
+                } else {
+                    Issue.record("\(name): missing text \(tid)")
+                }
+            }
+        }
+    }
+}
+
 // P5 — group / layer wrapping (multi-step → one op).
 @Test func operationWrapInGroup() throws { try runOperationFixture("wrap_in_group.json") }
 @Test func operationWrapInLayer() throws { try runOperationFixture("wrap_in_layer.json") }

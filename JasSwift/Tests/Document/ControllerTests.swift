@@ -2124,3 +2124,13 @@ private func setupTwoRectSelection() -> Controller {
     c.copySelection(dx: 5, dy: 5)
     #expect(m.document.layers[0].children.count == 2)
 }
+
+@Test func addElementWithStaleMaskTargetDoesNotTrap() {
+    let r0 = Element.rect(Rect(x: 0, y: 0, width: 20, height: 20, id: "r0"))
+    let r1 = Element.rect(Rect(x: 30, y: 0, width: 20, height: 20, id: "r1"))
+    let m = Model(document: Document(layers: [Layer(name: "L1", children: [r0])]))
+    m.editingTarget = .mask([0, 99])
+    Controller(model: m).addElement(r1)
+    #expect(m.document.layers[0].children.count == 2)
+    #expect(m.document.layers[0].children[1].id == "r1")
+}

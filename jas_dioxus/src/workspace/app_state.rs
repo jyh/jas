@@ -1216,7 +1216,7 @@ impl AppState {
         let Some(tab) = self.tab() else { return FillSummary::NoSelection };
         let doc = tab.model.document();
         if let Some(session) = tab.tools.get(&self.active_tool).and_then(|t| t.edit_session()) {
-            if let Some(elem) = doc.get_element(&session.path) {
+            if let Some(elem) = doc.get_element(&session.current_path()) {
                 if session.has_selection() {
                     let (lo, hi) = session.selection_range();
                     return element_range_fill_summary(elem, lo, hi);
@@ -1246,7 +1246,7 @@ impl AppState {
         let active_tool = self.active_tool;
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return false };
         let session_info = tab.tools.get(&active_tool).and_then(|t| t.edit_session()).map(|s| {
-            (s.path.clone(), s.has_selection(), s.selection_range(), s.insertion)
+            (s.current_path(), s.has_selection(), s.selection_range(), s.insertion)
         });
         let Some((path, has_sel, (lo, hi), caret)) = session_info else { return false };
         let doc = tab.model.document().clone();
@@ -1310,7 +1310,7 @@ impl AppState {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return false };
         let session_info = tab.tools.get(&active_tool).and_then(|t| t.edit_session()).map(|s| {
             (
-                s.path.clone(),
+                s.current_path(),
                 s.has_selection(),
                 s.selection_range(),
                 s.insertion,
@@ -2016,7 +2016,7 @@ impl AppState {
                 let s = tool.edit_session_mut()?;
                 if !s.has_selection() { return None; }
                 let (lo, hi) = s.selection_range();
-                Some((s.path.clone(), lo, hi))
+                Some((s.current_path(), lo, hi))
             })
         };
         if let Some((path, lo, hi)) = range_route {

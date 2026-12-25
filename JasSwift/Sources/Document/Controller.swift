@@ -699,7 +699,7 @@ public class Controller {
     /// interactions.
     private func addElementToMask(_ element: Element, at path: [Int]) -> Bool {
         let doc = model.document
-        let target = doc.getElement(path)
+        guard let target = doc.tryGetElement(path) else { return false }
         guard let mask = target.mask else { return false }
         // Only Group / Layer accept new children; on any other root
         // the caller falls back to layer-append.

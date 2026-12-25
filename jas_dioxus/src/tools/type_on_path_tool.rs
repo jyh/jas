@@ -78,7 +78,7 @@ impl TypeOnPathTool {
         if session.target != EditTarget::TextPath {
             return None;
         }
-        let elem = model.document().get_element(&session.path)?;
+        let elem = model.document().get_element(&session.current_path())?;
         if let Element::TextPath(tp) = elem {
             let mut tp = tp.clone();
             // The session's letters, where they are ahead of the document's.
@@ -142,8 +142,8 @@ impl TypeOnPathTool {
     }
 
     fn open_session(&mut self, model: &mut Model, path: Vec<usize>, content: String, cursor: usize) {
-        let session = TextEditSession::new(path.clone(), EditTarget::TextPath, content, cursor, now_ms());
-        model.begin_typing(path, session.open.clone());
+        let session = TextEditSession::new(path, EditTarget::TextPath, content, cursor, now_ms());
+        model.begin_typing(session.shared_path.clone(), session.open.clone());
         self.session.set(session);
     }
 
@@ -343,7 +343,7 @@ impl CanvasTool for TypeOnPathTool {
         // Already editing? Click inside same element repositions cursor;
         // click outside ends the session and re-processes the press.
         if let Some(session) = self.session.as_ref() {
-            let path = session.path.clone();
+            let path = session.current_path();
             let near_elem = matches!(model.document().get_element(&path),
                 Some(Element::TextPath(tp)) if distance_to_curve(model.document(), &path, &tp.d, x, y) <= 20.0);
             if near_elem {
@@ -758,7 +758,7 @@ impl CanvasTool for TypeOnPathTool {
 
         // The letters are drawn through every transform above them and their
         // own, so the caret and the highlights are too.
-        let frame = accumulated_transform(doc, &session.path, true);
+        let frame = accumulated_transform(doc, &session.current_path(), true);
         if let Some(m) = &frame { ctx.transform(m); }
 
         let sel_color = selection_color_css(&tp);
