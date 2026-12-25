@@ -682,19 +682,9 @@ pub fn apply_insert_element_at(
 /// than panicking). An empty top-level array yields `Some(vec![])`, which the
 /// caller treats as a no-op (journals nothing).
 fn parse_path_list(v: Option<&serde_json::Value>) -> Option<Vec<ElementPath>> {
-    let arr = v?.as_array()?;
-    let mut out: Vec<ElementPath> = Vec::with_capacity(arr.len());
-    for item in arr {
-        // Each item must itself be an array of indices; a non-array entry makes
-        // the whole list malformed (hard skip — no partial wraps).
-        let inner = item.as_array()?;
-        let mut path: ElementPath = Vec::with_capacity(inner.len());
-        for n in inner {
-            path.push(n.as_u64()? as usize);
-        }
-        out.push(path);
-    }
-    Some(out)
+    // One entry that is no path makes the whole list malformed (hard skip — no
+    // partial wraps).
+    v?.as_array()?.iter().map(|item| parse_path(Some(item))).collect()
 }
 
 /// The Layers panel's drop: the elements at `paths` under `parent`, by
@@ -1987,8 +1977,11 @@ fn str_list_field(op: &serde_json::Value, key: &str) -> Vec<String> {
 /// field is absent or not an array of non-negative integers (a malformed
 /// production payload skips the op rather than panicking).
 fn parse_path(v: Option<&serde_json::Value>) -> Option<ElementPath> {
-    let arr = v?.as_array()?;
-    Some(arr.iter().map(|i| i.as_u64().unwrap_or(0) as usize).collect())
+    v?.as_array()?.iter().map(|i| {
+        // 1.0 is a whole number; `as_u64` knows only one written without a point.
+        let f = i.as_f64()?;
+        (f >= 0.0 && f.fract() == 0.0).then_some(f as usize)
+    }).collect()
 }
 
 /// Read a string field, or `None` if absent / not a string.

@@ -32,13 +32,13 @@ from document.op_log import PrimitiveOp
 
 def parse_path(v: Any) -> tuple[int, ...] | None:
     """Parse a JSON array of indices into an element path. Returns ``None`` if
-    the field is absent or not an array of integers (a malformed production
-    payload skips the op rather than raising)."""
+    the field is absent or not an array of whole numbers from 0 up (a malformed
+    production payload skips the op rather than raising)."""
     if not isinstance(v, list):
         return None
     out: list[int] = []
     for i in v:
-        if isinstance(i, bool) or not isinstance(i, (int, float)):
+        if isinstance(i, bool) or not isinstance(i, (int, float)) or i < 0 or i % 1 != 0:
             return None
         out.append(int(i))
     return tuple(out)

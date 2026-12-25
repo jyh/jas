@@ -31,11 +31,12 @@ import Foundation
 /// Mirrors `jas_dioxus`'s `document/op_apply.rs`.
 
 /// Parse a JSON array of indices into an `ElementPath`. Returns nil if the field
-/// is absent or not an array of integers (a malformed production payload skips
+/// is absent or not an array of whole numbers from 0 up (a malformed one skips
 /// the op rather than crashing).
 private func parsePath(_ v: Any?) -> ElementPath? {
     guard let arr = v as? [Any] else { return nil }
-    return arr.map { jsonInt($0) ?? 0 }
+    let path = arr.compactMap { jsonInt($0) }.filter { $0 >= 0 }
+    return path.count == arr.count ? path : nil
 }
 
 /// Read a string field, or nil if absent / not a string.
@@ -781,17 +782,8 @@ func setChildrenOfPath(_ doc: Document, _ path: ElementPath, _ newChildren: [Ele
 /// Mirrors Rust `parse_path_list`.
 private func parsePathList(_ v: Any?) -> [ElementPath]? {
     guard let arr = v as? [Any] else { return nil }
-    var out: [ElementPath] = []
-    for item in arr {
-        guard let inner = item as? [Any] else { return nil }
-        var path: ElementPath = []
-        for n in inner {
-            guard let num = n as? NSNumber, !num.isBool, num.intValue >= 0 else { return nil }
-            path.append(num.intValue)
-        }
-        out.append(path)
-    }
-    return out
+    let out = arr.compactMap { parsePath($0) }
+    return out.count == arr.count ? out : nil
 }
 
 /// Collect (in sorted document order) clones of the elements at `paths`, plus
