@@ -68,3 +68,31 @@ private func one(_ d: Document) -> (Double, Double, Double, Double)? {
     guard let a = one(again), let b = one(d) else { return }
     #expect(a == b, "\(a) vs \(b)")
 }
+
+@Test func svgFontRelativeRootSizesBecomeTheSheet() {
+    // Row 813: em/rem/ex/ch with and without viewBox, root font-size via attr/style/<style>, and mixed em/px.
+    if let (_, _, w, h) = one(rootSheetOpen(#"width="20em" height="10em" viewBox="0 0 200 100""#, "")) {
+        #expect(close(w, 240) && close(h, 120), "20em x 10em + viewBox: \(w) x \(h)")
+    }
+    if let (_, _, w, h) = one(rootSheetOpen(#"width="20rem" height="10rem" font-size="20" viewBox="0 0 200 100""#, "")) {
+        #expect(close(w, 300) && close(h, 150), "20rem x 10rem + font-size=20: \(w) x \(h)")
+    }
+    if let (_, _, w, h) = one(rootSheetOpen(#"width="20em" height="10em" style="font-size:20px" viewBox="0 0 200 100""#, "")) {
+        #expect(close(w, 300) && close(h, 150), "style font-size + viewBox: \(w) x \(h)")
+    }
+    if let (_, _, w, h) = one(rootSheetOpen(#"width="20em" height="10em" viewBox="0 0 200 100""#, "<style>svg{font-size:20px}</style>")) {
+        #expect(close(w, 300) && close(h, 150), "<style> font-size + viewBox: \(w) x \(h)")
+    }
+    if let (_, _, w, h) = one(rootSheetOpen(#"width="10em" height="200px" viewBox="0 0 200 100""#, "")) {
+        #expect(close(w, 120) && close(h, 60), "mixed em/px smaller w: \(w) x \(h)")
+    }
+    if let (_, _, w, h) = one(rootSheetOpen(#"width="20em" height="10em""#, "")) {
+        #expect(close(w, 240) && close(h, 120), "20em x 10em without viewBox: \(w) x \(h)")
+    }
+    if let (_, _, w, h) = one(rootSheetOpen(#"width="20em" height="10em" style="font-size:20px""#, "")) {
+        #expect(close(w, 300) && close(h, 150), "style font-size without viewBox: \(w) x \(h)")
+    }
+    if let (_, _, w, h) = one(rootSheetOpen(#"width="40ch" height="20ex""#, "")) {
+        #expect(close(w, 240) && close(h, 120), "40ch x 20ex without viewBox: \(w) x \(h)")
+    }
+}

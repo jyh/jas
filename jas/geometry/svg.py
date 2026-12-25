@@ -2337,6 +2337,23 @@ def _parse_view_box(vb_raw: str | None) -> tuple[float, float, float, float] | N
     return None
 
 
+def _root_font_px(root: ET.Element) -> float:
+    """Computed root `<svg>` font-size in CSS px (default 16px, matching Chrome)."""
+    raw = root.get("font-size")
+    if raw is None:
+        return 16.0
+    init_vw, init_vh = _root_viewport_size(root.attrib, 16.0)
+    v = _settle_font_size(raw, 16.0, 16.0, init_vw, init_vh)
+    return v if (v is not None and math.isfinite(v)) else 16.0
+
+
+def _root_length_px(s: str, root_font: float) -> float | None:
+    """Concrete root `<svg>` width/height length in CSS px (absolute, font-relative,
+    or calc() thereof; rejects `%`, viewport-relative units, and negative values)."""
+    v = _flatten_svg_length_px(s, math.nan, root_font, root_font, math.nan, math.nan)
+    return v if (v is not None and math.isfinite(v) and v >= 0.0) else None
+
+
 def _root_user_unit_pt(root: ET.Element) -> float:
     """Points per user unit from the root `<svg>`'s `width`/`height` over its
     `viewBox` (SVG 1.1 §7.7), matching Rust `root_user_unit_pt`.
@@ -2344,10 +2361,11 @@ def _root_user_unit_pt(root: ET.Element) -> float:
     vb = _parse_view_box(root.get("viewBox"))
     if vb is None:
         return _PX_TO_PT
+    root_font = _root_font_px(root)
     w_raw = root.get("width")
     h_raw = root.get("height")
-    w = _absolute_length_px(w_raw) if w_raw is not None else None
-    h = _absolute_length_px(h_raw) if h_raw is not None else None
+    w = _root_length_px(w_raw, root_font) if w_raw is not None else None
+    h = _root_length_px(h_raw, root_font) if h_raw is not None else None
     sx = (w / vb[2]) if w is not None else None
     sy = (h / vb[3]) if h is not None else None
     if sx is not None and sy is not None:
@@ -16960,6 +16978,7 @@ def _svg_root_to_document(root: ET.Element, svg: str) -> Document:
     prev_masks = _ACTIVE_SAVED_MASKS
     prev_vclips = _VISITING_CLIPS
     prev_vmasks = _VISITING_MASKS
+    _settle_open_font(root)
     _USER_UNIT_SCALE = _root_user_unit_pt(root)
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
     try:
