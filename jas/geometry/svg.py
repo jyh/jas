@@ -7638,7 +7638,7 @@ def _resolve_css_transform_box_val(raw_box: str | None, parent_tbox: str) -> str
     if raw_box is None:
         return "view-box"
     s = _trim_svg_ws(raw_box)
-    if s.isascii() and s.lower() == "inherit":
+    if _ascii_lower(s) == "inherit":
         return parent_tbox
     return _parse_css_transform_box(s) or "view-box"
 
@@ -7650,7 +7650,7 @@ def _resolve_css_origin_token(
     if not s:
         return None
     if s.isascii():
-        low = s.lower()
+        low = _ascii_lower(s)
         if low in ("initial", "unset"):
             return ("initial",)
         if low == "revert":
@@ -7682,7 +7682,7 @@ def _resolve_css_translate_val(css_tr: str | None, font: float, parent_tr):
         return None
     s = _trim_svg_ws(css_tr)
     if s.isascii():
-        low = s.lower()
+        low = _ascii_lower(s)
         if low == "inherit":
             return parent_tr
         if low in ("none", "initial", "unset", "revert"):
@@ -7695,7 +7695,7 @@ def _resolve_css_rotate_val(css_rot: str | None, parent_rot):
         return None
     s = _trim_svg_ws(css_rot)
     if s.isascii():
-        low = s.lower()
+        low = _ascii_lower(s)
         if low == "inherit":
             return parent_rot
         if low in ("none", "initial", "unset", "revert"):
@@ -7708,7 +7708,7 @@ def _resolve_css_scale_val(css_sc: str | None, parent_sc):
         return None
     s = _trim_svg_ws(css_sc)
     if s.isascii():
-        low = s.lower()
+        low = _ascii_lower(s)
         if low == "inherit":
             return parent_sc
         if low in ("none", "initial", "unset", "revert"):
@@ -14556,7 +14556,7 @@ def _open_uses(root: ET.Element) -> bool:
             tag = _strip_ns(nd.tag)
             lengths = [nd.attrib[p] for p in _SETTLE_LENGTHS if p in nd.attrib]
             origin_takes_box = any(
-                _trim_svg_ws(nd.attrib[p]).lower() in ("initial", "unset")
+                _ascii_lower(_trim_svg_ws(nd.attrib[p])) in ("initial", "unset")
                 for p in (_CSS_TRANSFORM_ORIGIN_ATTR, "transform-origin")
                 if p in nd.attrib
             )

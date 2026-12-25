@@ -19374,7 +19374,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/unread_parts.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 30);
+        assert!(cases.len() >= 32);
 
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
         let dlg_spec = ws.dialog("open_unread_notice").expect("open_unread_notice dialog exists");
@@ -20688,7 +20688,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 142);
+        assert!(cases.len() >= 143);
         each_twin(cases);
     }
 

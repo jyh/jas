@@ -61,7 +61,7 @@ def test_open_unread_notice_corpus():
     with open(FIXTURE_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) >= 30
+    assert len(cases) >= 32
 
     unread_fn = getattr(svg_mod, "svg_unread_parts", None)
     assert unread_fn is not None, "jas/geometry/svg.py missing svg_unread_parts"
