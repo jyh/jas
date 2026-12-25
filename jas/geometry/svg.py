@@ -5180,21 +5180,252 @@ def _flatten_nested_svg_clips(attrib: dict[str, str], style_map: dict[str, str] 
     return not (ov is not None and _ascii_lower(_trim_svg_ws(ov)) in ("visible", "auto"))
 
 
-_CALC_DIM_NUM = 0
-_CALC_DIM_LEN = 1
-_CALC_DIM_ANG = 2
+_CALC_DIM_NUM = (0, 0)
+_CALC_DIM_LEN = (1, 0)
+_CALC_DIM_ANG = (0, 1)
 # Blink's saturated layout max (`kMaxLayoutUnit` = 2^25 - 4); exact in f32/f64 and pt (×0.75).
 _CALC_MAX_FINITE = 33554428.0
-_CALC_FN_PREFIXES = ("-webkit-calc(", "clamp(", "calc(", "min(", "max(")
+_CALC_MAX_DEPTH = 99
+_CALC_FN_NAMES = frozenset({
+    "calc", "-webkit-calc", "min", "max", "clamp",
+    "abs", "sign", "round", "mod", "rem",
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+    "pow", "sqrt", "hypot", "log", "exp",
+})
+_CALC_ROUND_STRATEGIES = frozenset({"nearest", "up", "down", "to-zero"})
 
 
-def _match_calc_fn_prefix(buf: str, pos: int) -> str | None:
-    rem = len(buf) - pos
-    for pref in _CALC_FN_PREFIXES:
-        plen = len(pref)
-        if rem >= plen and _ascii_lower(buf[pos:pos + plen]) == pref:
-            return pref
+def _calc_is_ws(ch: str) -> bool:
+    return ch in (" ", "\t", "\n", "\r", "\f")
+
+
+def _calc_skip_ws_and_comments(buf: str, pos: int) -> tuple[int, bool]:
+    """Skip CSS whitespace and `/* ... */` comments starting at `pos`.
+    Returns `(new_pos, had_real_ws)` (comments alone are NOT whitespace)."""
+    n = len(buf)
+    had_ws = False
+    while pos < n:
+        if _calc_is_ws(buf[pos]):
+            had_ws = True
+            pos += 1
+        elif pos + 1 < n and buf[pos] == "/" and buf[pos + 1] == "*":
+            end = buf.find("*/", pos + 2)
+            pos = n if end < 0 else end + 2
+        else:
+            break
+    return pos, had_ws
+
+
+def _calc_read_ident(buf: str, pos: int, allow_leading_minus: bool = True) -> tuple[str, int] | None:
+    """Read a CSS identifier (with backslash escapes per CSS Syntax Level 3 §4.3.7)
+    starting at `pos`. Returns `(ascii_lowercased_ident, end_pos)` or `None`."""
+    n = len(buf)
+    i = pos
+    if i >= n:
+        return None
+
+    def is_hex(ch: str) -> bool:
+        return ("0" <= ch <= "9") or ("a" <= ch <= "f") or ("A" <= ch <= "F")
+
+    def is_ident_start_plain(ch: str) -> bool:
+        o = ord(ch)
+        return (65 <= o <= 90) or (97 <= o <= 122) or ch == "_" or o >= 0x80
+
+    def is_ident_cont_plain(ch: str) -> bool:
+        o = ord(ch)
+        return (65 <= o <= 90) or (97 <= o <= 122) or (48 <= o <= 57) or ch in ("_", "-") or o >= 0x80
+
+    def is_valid_escape_at(k: int) -> bool:
+        return k < n and buf[k] == "\\" and (k + 1 >= n or buf[k + 1] not in ("\n", "\r", "\f"))
+
+    out: list[str] = []
+    if buf[i] == "-":
+        if not allow_leading_minus or i + 1 >= n:
+            return None
+        nxt = buf[i + 1]
+        if nxt == "-":
+            out.append("--")
+            i += 2
+        elif is_ident_start_plain(nxt) or is_valid_escape_at(i + 1):
+            out.append("-")
+            i += 1
+        else:
+            return None
+    elif not (is_ident_start_plain(buf[i]) or is_valid_escape_at(i)):
+        return None
+
+    while i < n:
+        ch = buf[i]
+        if is_ident_cont_plain(ch):
+            out.append(ch)
+            i += 1
+        elif is_valid_escape_at(i):
+            i += 1
+            if i >= n:
+                out.append("\ufffd")
+                break
+            if is_hex(buf[i]):
+                hstart = i
+                hend = min(n, i + 6)
+                while i < hend and is_hex(buf[i]):
+                    i += 1
+                cp = int(buf[hstart:i], 16)
+                if i < n:
+                    if buf[i] == "\r" and i + 1 < n and buf[i + 1] == "\n":
+                        i += 2
+                    elif _calc_is_ws(buf[i]):
+                        i += 1
+                if cp == 0 or cp > 0x10FFFF or (0xD800 <= cp <= 0xDFFF):
+                    out.append("\ufffd")
+                else:
+                    out.append(chr(cp))
+            else:
+                out.append(buf[i])
+                i += 1
+        else:
+            break
+    if not out:
+        return None
+    return _ascii_lower("".join(out)), i
+
+
+def _match_calc_fn_prefix(buf: str, pos: int) -> tuple[str, int] | None:
+    parsed = _calc_read_ident(buf, pos, allow_leading_minus=True)
+    if parsed is None:
+        return None
+    name, end = parsed
+    if end < len(buf) and buf[end] == "(" and name in _CALC_FN_NAMES:
+        return name, end + 1
     return None
+
+
+def _css_calc_pow(a: float, b: float) -> float:
+    if math.isnan(a) or math.isnan(b):
+        return math.nan
+    if b == 0.0:
+        return 1.0
+    if a == 1.0:
+        return 1.0
+    if a == 0.0:
+        neg_zero = math.copysign(1.0, a) < 0.0
+        is_odd_int = math.isfinite(b) and b == math.trunc(b) and (int(b) & 1) == 1
+        if b < 0.0:
+            return -math.inf if (neg_zero and is_odd_int) else math.inf
+        return -0.0 if (neg_zero and is_odd_int) else 0.0
+    if a < 0.0 and math.isfinite(a) and math.isfinite(b) and b != math.trunc(b):
+        return math.nan
+    try:
+        return math.pow(a, b)
+    except ValueError:
+        return math.nan
+    except OverflowError:
+        if a < 0.0 and math.isfinite(b) and b == math.trunc(b) and (int(b) & 1) == 1:
+            return -math.inf
+        return math.inf
+
+
+def _css_calc_round(strategy: str, a: float, b: float) -> float:
+    if math.isnan(a) or math.isnan(b):
+        return math.nan
+    step = abs(b)
+    if step == 0.0:
+        return math.nan
+    if math.isinf(a) and math.isinf(step):
+        return math.nan
+    if math.isinf(a):
+        return a
+    if math.isinf(step):
+        if strategy in ("nearest", "to-zero"):
+            return math.copysign(0.0, a)
+        if strategy == "up":
+            if a > 0.0:
+                return math.inf
+            return a if a == 0.0 else -0.0
+        # down
+        if a < 0.0:
+            return -math.inf
+        return a if a == 0.0 else 0.0
+    q = a / step
+    if not math.isfinite(q):
+        return a
+    lo = math.floor(q) * step
+    hi = math.ceil(q) * step
+    if strategy == "up":
+        res = hi
+    elif strategy == "down":
+        res = lo
+    elif strategy == "to-zero":
+        res = math.trunc(q) * step
+    else:
+        # nearest: ties toward +infinity (CSS Values 4 §10.4)
+        if lo == hi:
+            res = lo
+        else:
+            res = hi if (hi - a) <= (a - lo) else lo
+    if res == 0.0:
+        return math.copysign(0.0, a)
+    return res
+
+
+def _css_calc_mod(a: float, b: float) -> float:
+    if math.isnan(a) or math.isnan(b) or math.isinf(a) or b == 0.0:
+        return math.nan
+    if math.isinf(b):
+        if (a > 0.0 and b < 0.0) or (a < 0.0 and b > 0.0):
+            return math.nan
+        return a
+    r = a - math.floor(a / b) * b
+    if r == 0.0:
+        return math.copysign(0.0, b)
+    return r
+
+
+def _css_calc_rem(a: float, b: float) -> float:
+    if math.isnan(a) or math.isnan(b) or math.isinf(a) or b == 0.0:
+        return math.nan
+    if math.isinf(b):
+        return a
+    return math.fmod(a, b)
+
+
+def _css_calc_trig(fn: str, val: float, is_angle: bool) -> float:
+    if math.isnan(val) or math.isinf(val):
+        return math.nan
+    if is_angle:
+        if val == 0.0:
+            return 1.0 if fn == "cos" else val
+        d = math.fmod(val, 360.0)
+        if d < 0.0:
+            d += 360.0
+        if fn == "sin":
+            if d == 0.0 or d == 180.0:
+                return 0.0
+            if d == 90.0:
+                return 1.0
+            if d == 270.0:
+                return -1.0
+            return math.sin(math.radians(d))
+        if fn == "cos":
+            if d == 0.0:
+                return 1.0
+            if d == 90.0 or d == 270.0:
+                return 0.0
+            if d == 180.0:
+                return -1.0
+            return math.cos(math.radians(d))
+        # tan
+        if d == 0.0 or d == 180.0:
+            return 0.0
+        if d == 90.0:
+            return math.inf
+        if d == 270.0:
+            return -math.inf
+        return math.tan(math.radians(d))
+    if fn == "sin":
+        return math.sin(val)
+    if fn == "cos":
+        return math.cos(val)
+    return math.tan(val)
 
 
 def _eval_css_calc(
@@ -5210,81 +5441,93 @@ def _eval_css_calc(
     allow_pct: bool = True,
     pct_as_number: bool = False,
 ) -> float | None:
-    """Evaluate a CSS math expression (`calc()`, `-webkit-calc()`, `min()`, `max()`, `clamp()`).
+    """Evaluate a CSS Values 4 math expression (`calc()`, `-webkit-calc()`, `min()`, `max()`,
+    `clamp()`, `abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`,
+    `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`).
     `mode` is `'length'`, `'angle'`, or `'number'`.
     Mirrors Rust `eval_css_calc` and Swift `evalCssCalc`."""
     buf = _trim_svg_ws(raw)
-    if _match_calc_fn_prefix(buf, 0) is None:
-        return None
     n = len(buf)
-    pos = [0]
+    start_pos, _ = _calc_skip_ws_and_comments(buf, 0)
+    if _match_calc_fn_prefix(buf, start_pos) is None:
+        return None
+    pos = [start_pos]
 
     def skip_ws() -> bool:
-        start = pos[0]
-        while pos[0] < n and buf[pos[0]] in (" ", "\t", "\n", "\r", "\f"):
-            pos[0] += 1
-        return pos[0] > start
+        new_pos, had_ws = _calc_skip_ws_and_comments(buf, pos[0])
+        pos[0] = new_pos
+        return had_ws
 
-    def resolve_unit(v: float, unit: str) -> tuple[float, int] | None:
+    def is_canonical_dim(dim: tuple[int, int]) -> bool:
+        return dim in (_CALC_DIM_NUM, _CALC_DIM_LEN, _CALC_DIM_ANG)
+
+    def resolve_unit(v: float, unit: str) -> tuple[float, tuple[int, int]] | None:
         if unit == "":
             return (v, _CALC_DIM_NUM)
-        if mode == "length":
-            if unit == "%":
+        if unit == "%":
+            if mode == "length":
                 if not allow_pct or not math.isfinite(whole):
                     return None
                 out = v * whole / 100.0
                 return (out, _CALC_DIM_LEN) if math.isfinite(out) else None
-            u = _ascii_lower(unit)
-            if u == "px":
-                out = v
-            elif u == "in":
-                out = v * 96.0
-            elif u == "cm":
-                out = v * (96.0 / 2.54)
-            elif u == "mm":
-                out = v * (96.0 / 25.4)
-            elif u == "q":
-                out = v * (96.0 / 101.6)
-            elif u == "pt":
-                out = v * (96.0 / 72.0)
-            elif u == "pc":
-                out = v * 16.0
-            elif u == "em":
-                out = v * font
-            elif u == "rem":
-                out = v * root_font
-            elif u in ("ex", "ch"):
-                out = v * (font * 0.5)
-            elif u in ("vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi"):
-                out = v * root_vw / 100.0
-            elif u in ("vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb"):
-                out = v * root_vh / 100.0
-            elif u in ("vmin", "svmin", "lvmin", "dvmin"):
-                out = v * min(root_vw, root_vh) / 100.0
-            elif u in ("vmax", "svmax", "lvmax", "dvmax"):
-                out = v * max(root_vw, root_vh) / 100.0
-            else:
-                return None
-            return (out, _CALC_DIM_LEN) if math.isfinite(out) else None
-        if mode == "angle":
-            u = _ascii_lower(unit)
-            if u == "deg":
-                out = v
-            elif u == "grad":
-                out = v * 0.9
-            elif u == "rad":
-                out = v * (180.0 / math.pi)
-            elif u == "turn":
-                out = v * 360.0
-            else:
-                return None
-            return (out, _CALC_DIM_ANG) if math.isfinite(out) else None
-        if mode == "number":
-            if unit == "%" and pct_as_number:
+            if mode == "number" and pct_as_number:
                 out = v / 100.0
                 return (out, _CALC_DIM_NUM) if math.isfinite(out) else None
             return None
-        return None
+        u = _ascii_lower(unit)
+        if u == "px":
+            out, dim = v, _CALC_DIM_LEN
+        elif u == "in":
+            out, dim = v * 96.0, _CALC_DIM_LEN
+        elif u == "cm":
+            out, dim = v * (96.0 / 2.54), _CALC_DIM_LEN
+        elif u == "mm":
+            out, dim = v * (96.0 / 25.4), _CALC_DIM_LEN
+        elif u == "q":
+            out, dim = v * (96.0 / 101.6), _CALC_DIM_LEN
+        elif u == "pt":
+            out, dim = v * (96.0 / 72.0), _CALC_DIM_LEN
+        elif u == "pc":
+            out, dim = v * 16.0, _CALC_DIM_LEN
+        elif u in ("em", "ic"):
+            out, dim = v * font, _CALC_DIM_LEN
+        elif u in ("rem", "ric"):
+            out, dim = v * root_font, _CALC_DIM_LEN
+        elif u in ("ex", "ch"):
+            out, dim = v * (font * 0.5), _CALC_DIM_LEN
+        elif u in ("rex", "rch"):
+            out, dim = v * (root_font * 0.5), _CALC_DIM_LEN
+        elif u == "cap":
+            out, dim = v * (font * 0.7), _CALC_DIM_LEN
+        elif u == "rcap":
+            out, dim = v * (root_font * 0.7), _CALC_DIM_LEN
+        elif u == "lh":
+            out, dim = v * (font * 1.2), _CALC_DIM_LEN
+        elif u == "rlh":
+            out, dim = v * (root_font * 1.2), _CALC_DIM_LEN
+        elif u in ("vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi", "cqw", "cqi"):
+            out, dim = v * root_vw / 100.0, _CALC_DIM_LEN
+        elif u in ("vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "cqh", "cqb"):
+            out, dim = v * root_vh / 100.0, _CALC_DIM_LEN
+        elif u in ("vmin", "svmin", "lvmin", "dvmin", "cqmin"):
+            if not (math.isfinite(root_vw) and math.isfinite(root_vh)):
+                return None
+            out, dim = v * min(root_vw, root_vh) / 100.0, _CALC_DIM_LEN
+        elif u in ("vmax", "svmax", "lvmax", "dvmax", "cqmax"):
+            if not (math.isfinite(root_vw) and math.isfinite(root_vh)):
+                return None
+            out, dim = v * max(root_vw, root_vh) / 100.0, _CALC_DIM_LEN
+        elif u == "deg":
+            out, dim = v, _CALC_DIM_ANG
+        elif u == "grad":
+            out, dim = v * 0.9, _CALC_DIM_ANG
+        elif u == "rad":
+            out, dim = v * (180.0 / math.pi), _CALC_DIM_ANG
+        elif u == "turn":
+            out, dim = v * 360.0, _CALC_DIM_ANG
+        else:
+            return None
+        return (out, dim) if math.isfinite(out) else None
 
     def close_paren_or_eof() -> bool:
         skip_ws()
@@ -5295,25 +5538,46 @@ def _eval_css_calc(
             return True
         return False
 
-    def parse_math_fn(depth: int) -> tuple[float, int] | None:
+    def try_consume_none(expect_comma: bool) -> bool:
+        saved = pos[0]
+        skip_ws()
+        ident = _calc_read_ident(buf, pos[0], allow_leading_minus=False)
+        if ident is not None and ident[0] == "none":
+            after, _ = _calc_skip_ws_and_comments(buf, ident[1])
+            if expect_comma:
+                if after < n and buf[after] == ",":
+                    pos[0] = after + 1
+                    return True
+            else:
+                if after >= n:
+                    pos[0] = after
+                    return True
+                if buf[after] == ")":
+                    pos[0] = after + 1
+                    return True
+        pos[0] = saved
+        return False
+
+    def parse_math_fn(depth: int) -> tuple[float, tuple[int, int]] | None:
         # The caller has counted this function: its inside is no level more.
-        if depth > 32:
+        if depth > _CALC_MAX_DEPTH:
             return None
-        pref = _match_calc_fn_prefix(buf, pos[0])
-        if pref is None:
+        matched = _match_calc_fn_prefix(buf, pos[0])
+        if matched is None:
             return None
-        pos[0] += len(pref)
-        if pref in ("calc(", "-webkit-calc("):
+        fn, after_lparen = matched
+        pos[0] = after_lparen
+        if fn in ("calc", "-webkit-calc"):
             res = parse_expr(depth)
             if res is None or not close_paren_or_eof():
                 return None
             return res
-        if pref in ("min(", "max("):
+        if fn in ("min", "max"):
             first = parse_expr(depth)
-            if first is None:
+            if first is None or not is_canonical_dim(first[1]):
                 return None
             val, dim = first
-            is_min = pref == "min("
+            is_min = fn == "min"
             while True:
                 skip_ws()
                 if pos[0] < n and buf[pos[0]] == ",":
@@ -5332,34 +5596,238 @@ def _eval_css_calc(
             if not close_paren_or_eof():
                 return None
             return (val, dim)
-        # clamp(lo, v, hi) == max(lo, min(v, hi))
-        lo = parse_expr(depth)
-        if lo is None:
-            return None
-        skip_ws()
-        if pos[0] >= n or buf[pos[0]] != ",":
-            return None
-        pos[0] += 1
-        mid = parse_expr(depth)
-        if mid is None or mid[1] != lo[1]:
-            return None
-        skip_ws()
-        if pos[0] >= n or buf[pos[0]] != ",":
-            return None
-        pos[0] += 1
-        hi = parse_expr(depth)
-        if hi is None or hi[1] != lo[1]:
-            return None
-        if not close_paren_or_eof():
-            return None
-        if math.isnan(lo[0]) or math.isnan(mid[0]) or math.isnan(hi[0]):
-            return (math.nan, lo[1])
-        clamped_hi = mid[0] if mid[0] < hi[0] else hi[0]
-        val = lo[0] if lo[0] > clamped_hi else clamped_hi
-        return (val, lo[1])
+        if fn == "clamp":
+            # clamp(lo | none, mid, hi | none)
+            lo_val: float | None = None
+            lo_dim: tuple[int, int] | None = None
+            if not try_consume_none(expect_comma=True):
+                lo = parse_expr(depth)
+                if lo is None:
+                    return None
+                lo_val, lo_dim = lo
+                skip_ws()
+                if pos[0] >= n or buf[pos[0]] != ",":
+                    return None
+                pos[0] += 1
+            mid = parse_expr(depth)
+            if mid is None or not is_canonical_dim(mid[1]):
+                return None
+            if lo_dim is not None and lo_dim != mid[1]:
+                return None
+            skip_ws()
+            if pos[0] >= n or buf[pos[0]] != ",":
+                return None
+            pos[0] += 1
+            hi_val: float | None = None
+            if not try_consume_none(expect_comma=False):
+                hi = parse_expr(depth)
+                if hi is None or hi[1] != mid[1]:
+                    return None
+                if not close_paren_or_eof():
+                    return None
+                hi_val = hi[0]
+            if (
+                (lo_val is not None and math.isnan(lo_val))
+                or math.isnan(mid[0])
+                or (hi_val is not None and math.isnan(hi_val))
+            ):
+                return (math.nan, mid[1])
+            val = mid[0]
+            if hi_val is not None and hi_val < val:
+                val = hi_val
+            if lo_val is not None and lo_val > val:
+                val = lo_val
+            return (val, mid[1])
+        if fn == "abs":
+            arg = parse_expr(depth)
+            if arg is None or not is_canonical_dim(arg[1]) or not close_paren_or_eof():
+                return None
+            return (math.fabs(arg[0]), arg[1])
+        if fn == "sign":
+            arg = parse_expr(depth)
+            if arg is None or not is_canonical_dim(arg[1]) or not close_paren_or_eof():
+                return None
+            v = arg[0]
+            if math.isnan(v):
+                return (math.nan, _CALC_DIM_NUM)
+            if v == 0.0:
+                return (v, _CALC_DIM_NUM)
+            return (1.0 if v > 0.0 else -1.0, _CALC_DIM_NUM)
+        if fn == "round":
+            strategy = "nearest"
+            saved = pos[0]
+            skip_ws()
+            ident = _calc_read_ident(buf, pos[0], allow_leading_minus=False)
+            if ident is not None and ident[0] in _CALC_ROUND_STRATEGIES:
+                after, _ = _calc_skip_ws_and_comments(buf, ident[1])
+                if after < n and buf[after] == ",":
+                    strategy = ident[0]
+                    pos[0] = after + 1
+                else:
+                    pos[0] = saved
+            else:
+                pos[0] = saved
+            a = parse_expr(depth)
+            if a is None or not is_canonical_dim(a[1]):
+                return None
+            skip_ws()
+            if pos[0] < n and buf[pos[0]] == ",":
+                pos[0] += 1
+                b = parse_expr(depth)
+                if b is None or b[1] != a[1]:
+                    return None
+                step = b[0]
+            elif a[1] == _CALC_DIM_NUM:
+                step = 1.0
+            else:
+                return None
+            if not close_paren_or_eof():
+                return None
+            return (_css_calc_round(strategy, a[0], step), a[1])
+        if fn in ("mod", "rem"):
+            a = parse_expr(depth)
+            if a is None or not is_canonical_dim(a[1]):
+                return None
+            skip_ws()
+            if pos[0] >= n or buf[pos[0]] != ",":
+                return None
+            pos[0] += 1
+            b = parse_expr(depth)
+            if b is None or b[1] != a[1] or not close_paren_or_eof():
+                return None
+            out = _css_calc_mod(a[0], b[0]) if fn == "mod" else _css_calc_rem(a[0], b[0])
+            return (out, a[1])
+        if fn in ("sin", "cos", "tan"):
+            a = parse_expr(depth)
+            if a is None or a[1] not in (_CALC_DIM_NUM, _CALC_DIM_ANG) or not close_paren_or_eof():
+                return None
+            return (_css_calc_trig(fn, a[0], a[1] == _CALC_DIM_ANG), _CALC_DIM_NUM)
+        if fn in ("asin", "acos", "atan"):
+            a = parse_expr(depth)
+            if a is None or a[1] != _CALC_DIM_NUM or not close_paren_or_eof():
+                return None
+            v = a[0]
+            if math.isnan(v):
+                return (math.nan, _CALC_DIM_ANG)
+            if fn == "asin":
+                out = math.degrees(math.asin(v)) if -1.0 <= v <= 1.0 else math.nan
+            elif fn == "acos":
+                out = math.degrees(math.acos(v)) if -1.0 <= v <= 1.0 else math.nan
+            else:
+                out = math.degrees(math.atan(v))
+            return (out, _CALC_DIM_ANG)
+        if fn == "atan2":
+            y = parse_expr(depth)
+            if y is None:
+                return None
+            skip_ws()
+            if pos[0] >= n or buf[pos[0]] != ",":
+                return None
+            pos[0] += 1
+            x = parse_expr(depth)
+            if x is None or x[1] != y[1] or not close_paren_or_eof():
+                return None
+            if math.isnan(y[0]) or math.isnan(x[0]):
+                return (math.nan, _CALC_DIM_ANG)
+            return (math.degrees(math.atan2(y[0], x[0])), _CALC_DIM_ANG)
+        if fn == "pow":
+            a = parse_expr(depth)
+            if a is None or a[1] != _CALC_DIM_NUM:
+                return None
+            skip_ws()
+            if pos[0] >= n or buf[pos[0]] != ",":
+                return None
+            pos[0] += 1
+            b = parse_expr(depth)
+            if b is None or b[1] != _CALC_DIM_NUM or not close_paren_or_eof():
+                return None
+            return (_css_calc_pow(a[0], b[0]), _CALC_DIM_NUM)
+        if fn == "sqrt":
+            a = parse_expr(depth)
+            if a is None or a[1] != _CALC_DIM_NUM or not close_paren_or_eof():
+                return None
+            v = a[0]
+            if math.isnan(v) or v < 0.0:
+                return (math.nan, _CALC_DIM_NUM)
+            return (math.sqrt(v), _CALC_DIM_NUM)
+        if fn == "hypot":
+            first = parse_expr(depth)
+            if first is None or not is_canonical_dim(first[1]):
+                return None
+            dim = first[1]
+            vals = [first[0]]
+            while True:
+                skip_ws()
+                if pos[0] < n and buf[pos[0]] == ",":
+                    pos[0] += 1
+                    nxt = parse_expr(depth)
+                    if nxt is None or nxt[1] != dim:
+                        return None
+                    vals.append(nxt[0])
+                else:
+                    break
+            if not close_paren_or_eof():
+                return None
+            if any(math.isnan(v) for v in vals):
+                return (math.nan, dim)
+            if any(math.isinf(v) for v in vals):
+                return (math.inf, dim)
+            if len(vals) == 1:
+                return (math.fabs(vals[0]), dim)
+            m = max(math.fabs(v) for v in vals)
+            if m == 0.0:
+                return (0.0, dim)
+            return (m * math.sqrt(sum((v / m) ** 2 for v in vals)), dim)
+        if fn == "log":
+            a = parse_expr(depth)
+            if a is None or a[1] != _CALC_DIM_NUM:
+                return None
+            skip_ws()
+            base: float | None = None
+            if pos[0] < n and buf[pos[0]] == ",":
+                pos[0] += 1
+                b = parse_expr(depth)
+                if b is None or b[1] != _CALC_DIM_NUM:
+                    return None
+                base = b[0]
+            if not close_paren_or_eof():
+                return None
+            v = a[0]
+            if math.isnan(v) or v < 0.0:
+                return (math.nan, _CALC_DIM_NUM)
+            if base is None:
+                if v == 0.0:
+                    return (-math.inf, _CALC_DIM_NUM)
+                if math.isinf(v):
+                    return (math.inf, _CALC_DIM_NUM)
+                return (math.log(v), _CALC_DIM_NUM)
+            if math.isnan(base) or base <= 0.0 or base == 1.0 or math.isinf(base):
+                return (math.nan, _CALC_DIM_NUM)
+            lb = math.log(base)
+            if v == 0.0:
+                return (-math.inf if lb > 0.0 else math.inf, _CALC_DIM_NUM)
+            if math.isinf(v):
+                return (math.inf if lb > 0.0 else -math.inf, _CALC_DIM_NUM)
+            return (math.log(v) / lb, _CALC_DIM_NUM)
+        if fn == "exp":
+            a = parse_expr(depth)
+            if a is None or a[1] != _CALC_DIM_NUM or not close_paren_or_eof():
+                return None
+            v = a[0]
+            if math.isnan(v):
+                return (math.nan, _CALC_DIM_NUM)
+            if v == -math.inf:
+                return (0.0, _CALC_DIM_NUM)
+            if v == math.inf:
+                return (math.inf, _CALC_DIM_NUM)
+            try:
+                return (math.exp(v), _CALC_DIM_NUM)
+            except OverflowError:
+                return (math.inf, _CALC_DIM_NUM)
+        return None
 
-    def parse_factor(depth: int) -> tuple[float, int] | None:
-        if depth > 32:
+    def parse_factor(depth: int) -> tuple[float, tuple[int, int]] | None:
+        if depth > _CALC_MAX_DEPTH:
             return None
         skip_ws()
         i = pos[0]
@@ -5374,15 +5842,11 @@ def _eval_css_calc(
                 return None
             return res
         # CSS Values 4 §10.9 `<calc-constant>`: e | pi | infinity | -infinity | NaN
-        if (buf[i].isascii() and buf[i].isalpha()) or (
-            buf[i] == "-" and i + 1 < n and buf[i + 1].isascii() and buf[i + 1].isalpha()
-        ):
-            j = i + 1
-            while j < n and buf[j].isascii() and (buf[j].isalnum() or buf[j] in "-_"):
-                j += 1
+        ident = _calc_read_ident(buf, i, allow_leading_minus=True)
+        if ident is not None:
+            kw, j = ident
             if j < n and buf[j] == "(":
                 return None
-            kw = _ascii_lower(buf[i:j])
             pos[0] = j
             if kw == "pi":
                 return (math.pi, _CALC_DIM_NUM)
@@ -5422,17 +5886,19 @@ def _eval_css_calc(
         v = _parse_svg_number_strict(buf[num_start:i])
         if v is None:
             return None
-        unit_start = i
         if i < n and buf[i] == "%":
+            unit = "%"
             i += 1
         else:
-            while i < n and buf[i].isascii() and buf[i].isalpha():
-                i += 1
-        unit = buf[unit_start:i]
+            u_ident = _calc_read_ident(buf, i, allow_leading_minus=False)
+            if u_ident is not None:
+                unit, i = u_ident
+            else:
+                unit = ""
         pos[0] = i
         return resolve_unit(v, unit)
 
-    def parse_term(depth: int) -> tuple[float, int] | None:
+    def parse_term(depth: int) -> tuple[float, tuple[int, int]] | None:
         lhs = parse_factor(depth)
         if lhs is None:
             return None
@@ -5446,18 +5912,13 @@ def _eval_css_calc(
                 if rhs is None:
                     return None
                 if op == "*":
-                    if lhs[1] == _CALC_DIM_NUM:
-                        val, dim = lhs[0] * rhs[0], rhs[1]
-                    elif rhs[1] == _CALC_DIM_NUM:
-                        val, dim = lhs[0] * rhs[0], lhs[1]
-                    else:
+                    dim = (lhs[1][0] + rhs[1][0], lhs[1][1] + rhs[1][1])
+                    if abs(dim[0]) > 1000 or abs(dim[1]) > 1000:
                         return None
+                    val = lhs[0] * rhs[0]
                 else:
-                    if rhs[1] == _CALC_DIM_NUM:
-                        dim = lhs[1]
-                    elif lhs[1] == rhs[1]:
-                        dim = _CALC_DIM_NUM
-                    else:
+                    dim = (lhs[1][0] - rhs[1][0], lhs[1][1] - rhs[1][1])
+                    if abs(dim[0]) > 1000 or abs(dim[1]) > 1000:
                         return None
                     if rhs[0] == 0.0:
                         if lhs[0] == 0.0 or math.isnan(lhs[0]):
@@ -5472,7 +5933,7 @@ def _eval_css_calc(
                 break
         return lhs
 
-    def parse_expr(depth: int) -> tuple[float, int] | None:
+    def parse_expr(depth: int) -> tuple[float, tuple[int, int]] | None:
         lhs = parse_term(depth)
         if lhs is None:
             return None
@@ -5533,7 +5994,8 @@ def _eval_css_calc(
 
 def _is_css_calc(raw: str) -> bool:
     s = _trim_svg_ws(raw)
-    return _match_calc_fn_prefix(s, 0) is not None
+    pos, _ = _calc_skip_ws_and_comments(s, 0)
+    return _match_calc_fn_prefix(s, pos) is not None
 
 
 def _root_viewport_size(root_attrib: dict[str, str], root_font: float) -> tuple[float, float]:
@@ -5594,25 +6056,44 @@ def _flatten_svg_length_px(
     if unit == "%":
         out = v * whole / 100.0
         return out if math.isfinite(out) else None
-    if unit == "em":
+    if unit in ("em", "ic"):
         out = v * font
         return out if math.isfinite(out) else None
-    if unit == "rem":
+    if unit in ("rem", "ric"):
         out = v * rf
         return out if math.isfinite(out) else None
     if unit in ("ex", "ch"):
         out = v * font * 0.5
         return out if math.isfinite(out) else None
-    if unit in ("vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi"):
+    if unit in ("rex", "rch"):
+        out = v * rf * 0.5
+        return out if math.isfinite(out) else None
+    if unit == "cap":
+        out = v * font * 0.7
+        return out if math.isfinite(out) else None
+    if unit == "rcap":
+        out = v * rf * 0.7
+        return out if math.isfinite(out) else None
+    if unit == "lh":
+        out = v * font * 1.2
+        return out if math.isfinite(out) else None
+    if unit == "rlh":
+        out = v * rf * 1.2
+        return out if math.isfinite(out) else None
+    if unit in ("vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi", "cqw", "cqi"):
         out = v * root_vw / 100.0
         return out if math.isfinite(out) else None
-    if unit in ("vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb"):
+    if unit in ("vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "cqh", "cqb"):
         out = v * root_vh / 100.0
         return out if math.isfinite(out) else None
-    if unit in ("vmin", "svmin", "lvmin", "dvmin"):
+    if unit in ("vmin", "svmin", "lvmin", "dvmin", "cqmin"):
+        if not (math.isfinite(root_vw) and math.isfinite(root_vh)):
+            return None
         out = v * min(root_vw, root_vh) / 100.0
         return out if math.isfinite(out) else None
-    if unit in ("vmax", "svmax", "lvmax", "dvmax"):
+    if unit in ("vmax", "svmax", "lvmax", "dvmax", "cqmax"):
+        if not (math.isfinite(root_vw) and math.isfinite(root_vh)):
+            return None
         out = v * max(root_vw, root_vh) / 100.0
         return out if math.isfinite(out) else None
     per = {
@@ -5932,19 +6413,33 @@ def _parse_css_length_or_pct(
         out = v * (96.0 / 72.0)
     elif u == "pc":
         out = v * 16.0
-    elif u == "em":
+    elif u in ("em", "ic"):
         out = v * font
-    elif u == "rem":
+    elif u in ("rem", "ric"):
         out = v * root_font
     elif u in ("ex", "ch"):
-        out = v * (font / 2.0)
-    elif u in ("vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi"):
+        out = v * (font * 0.5)
+    elif u in ("rex", "rch"):
+        out = v * (root_font * 0.5)
+    elif u == "cap":
+        out = v * (font * 0.7)
+    elif u == "rcap":
+        out = v * (root_font * 0.7)
+    elif u == "lh":
+        out = v * (font * 1.2)
+    elif u == "rlh":
+        out = v * (root_font * 1.2)
+    elif u in ("vw", "svw", "lvw", "dvw", "vi", "svi", "lvi", "dvi", "cqw", "cqi"):
         out = v * root_vw / 100.0
-    elif u in ("vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb"):
+    elif u in ("vh", "svh", "lvh", "dvh", "vb", "svb", "lvb", "dvb", "cqh", "cqb"):
         out = v * root_vh / 100.0
-    elif u in ("vmin", "svmin", "lvmin", "dvmin"):
+    elif u in ("vmin", "svmin", "lvmin", "dvmin", "cqmin"):
+        if not (math.isfinite(root_vw) and math.isfinite(root_vh)):
+            return None
         out = v * min(root_vw, root_vh) / 100.0
-    elif u in ("vmax", "svmax", "lvmax", "dvmax"):
+    elif u in ("vmax", "svmax", "lvmax", "dvmax", "cqmax"):
+        if not (math.isfinite(root_vw) and math.isfinite(root_vh)):
+            return None
         out = v * max(root_vw, root_vh) / 100.0
     else:
         return None
@@ -7262,11 +7757,13 @@ _CSS_GEOMETRY_PROPERTIES: frozenset[str] = frozenset({
     "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "d",
 })
 _CSS_GEOMETRY_LENGTH_UNITS: frozenset[str] = frozenset({
-    "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%",
+    "", "px", "in", "cm", "mm", "q", "pt", "pc", "%",
+    "em", "rem", "ex", "rex", "ch", "rch", "ic", "ric", "lh", "rlh", "cap", "rcap",
     "vw", "vh", "vi", "vb", "vmin", "vmax",
     "svw", "svh", "svi", "svb", "svmin", "svmax",
     "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
     "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax",
+    "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
 })
 
 

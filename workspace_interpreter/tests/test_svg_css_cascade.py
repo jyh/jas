@@ -173,7 +173,7 @@ def test_css_selector_combinator_cost_and_depth_bounded():
 
 
 def test_svg_css_geometry_corpus():
-    _each_twin(GEOMETRY_PATH, 137)
+    _each_twin(GEOMETRY_PATH, 140)
 
 
 def test_style_open_func_not_split_in_flatten_and_unread():
@@ -187,7 +187,7 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 453)
+    _each_twin(SPELLINGS_PATH, 454)
 
 
 def test_textpath_empty_path_stays_empty_and_empty_href_unread():
@@ -396,7 +396,7 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 
 def test_svg_css_transform_corpus():
-    _each_twin(TRANSFORM_PATH, 141)
+    _each_twin(TRANSFORM_PATH, 142)
 
 
 def _in_family(attribute):
