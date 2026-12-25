@@ -1735,6 +1735,8 @@ impl<'a> Opening<'a> {
                 remaining: std::vec::IntoIter<XmlNode>,
                 done: Vec<XmlNode>,
                 groups: usize,
+                in_clip: bool,
+                clip_evenodd: bool,
                 above: Option<Rc<Above>>,
             },
             FinalizeUse {
@@ -1802,6 +1804,8 @@ impl<'a> Opening<'a> {
             remaining: root_kids.into_iter(),
             done: Vec::new(),
             groups: 0,
+            in_clip: false,
+            clip_evenodd: false,
             above: Some(self.stands_in(Some(self.source_root))),
         }];
 
@@ -1825,10 +1829,12 @@ impl<'a> Opening<'a> {
         };
 
         while let Some(top) = stack.last_mut() {
-            let WFrame::Children { remaining, groups, .. } = top else {
+            let WFrame::Children { remaining, groups, in_clip, clip_evenodd, .. } = top else {
                 unreachable!("FinalizeUse is always beneath an active child");
             };
             let parent_groups = *groups;
+            let parent_in_clip = *in_clip;
+            let parent_clip_eo = *clip_evenodd;
             if let Some(mut child) = remaining.next() {
                 let mut cur_groups = parent_groups;
                 loop {
@@ -1849,7 +1855,10 @@ impl<'a> Opening<'a> {
                             {
                                 child.attrs.insert("display".into(), "none".into());
                             }
-                            if held
+                            // Inside <clipPath>, keep <use> live only when the target is already
+                            // white opaque fill-only with matching clip-rule (row 868).
+                            if (!parent_in_clip || clip_use_safe(&child, target, parent_clip_eo))
+                                && held
                                 && let Some((_, tg, takes)) = self.target_painted(target, 0)
                                 && cur_groups + tg <= super::MAX_GROUP_DEPTH
                                 && !use_sizes(&child, target)
@@ -1871,16 +1880,25 @@ impl<'a> Opening<'a> {
                             stack.push(WFrame::FinalizeUse { use_node: child, above: None });
                             cur_groups += 1;
                             child = copy;
-                            if strip_ns(&child.tag) == "use" {
+                            let c_tag = strip_ns(&child.tag);
+                            if c_tag == "use" {
                                 continue;
                             }
-                            let c_is_container = matches!(strip_ns(&child.tag), "g" | "a" | "switch" | "svg");
+                            let c_is_container = matches!(c_tag, "g" | "a" | "switch" | "svg");
+                            let c_in_clip = parent_in_clip || c_tag == "clipPath";
+                            let c_clip_eo = if c_tag == "clipPath" {
+                                child.attrs.get("clip-rule").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("evenodd"))
+                            } else {
+                                parent_clip_eo
+                            };
                             let kids = std::mem::take(&mut child.children);
                             stack.push(WFrame::Children {
                                 elem: Some(child),
                                 remaining: kids.into_iter(),
                                 done: Vec::new(),
                                 groups: cur_groups + usize::from(c_is_container),
+                                in_clip: c_in_clip,
+                                clip_evenodd: c_clip_eo,
                                 above: None,
                             });
                             break;
@@ -1892,12 +1910,20 @@ impl<'a> Opening<'a> {
                         }
                         _ => {
                             let c_is_container = matches!(tag, "g" | "a" | "switch" | "svg");
+                            let c_in_clip = parent_in_clip || tag == "clipPath";
+                            let c_clip_eo = if tag == "clipPath" {
+                                child.attrs.get("clip-rule").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("evenodd"))
+                            } else {
+                                parent_clip_eo
+                            };
                             let kids = std::mem::take(&mut child.children);
                             stack.push(WFrame::Children {
                                 elem: Some(child),
                                 remaining: kids.into_iter(),
                                 done: Vec::new(),
                                 groups: cur_groups + usize::from(c_is_container),
+                                in_clip: c_in_clip,
+                                clip_evenodd: c_clip_eo,
                                 above: None,
                             });
                             break;
@@ -1944,6 +1970,65 @@ impl<'a> Opening<'a> {
         stand(use_node, &mut here, false, true);
         !parts(takes, &here, &self.stands_in(self.parent(target)))
     }
+}
+
+/// Whether a `<use>` inside `<clipPath>` can stay live without leaking the
+/// target's stroke, opacity, visibility, non-white fill, or wrong `clip-rule`
+/// into the luminance clip mask (row 868).
+fn clip_use_safe(use_node: &XmlNode, target: &XmlNode, clip_evenodd: bool) -> bool {
+    let t_tag = strip_ns(&target.tag);
+    if !matches!(t_tag, "rect" | "circle" | "ellipse" | "polygon" | "polyline" | "path") {
+        return false;
+    }
+    let val = |nd: &XmlNode, k: &str| -> Option<String> {
+        nd.attrs.get(k).map(|v| trim_svg_ws(v).to_ascii_lowercase())
+    };
+    if val(target, "stroke").as_deref() != Some("none") {
+        return false;
+    }
+    if !matches!(
+        val(target, "fill").as_deref(),
+        Some("#fff" | "#ffffff" | "white" | "rgb(255,255,255)" | "rgb(255, 255, 255)")
+    ) {
+        return false;
+    }
+    for attr in ["opacity", "fill-opacity"] {
+        if val(target, attr).as_deref().is_some_and(|v| v != "1") {
+            return false;
+        }
+    }
+    if val(target, "visibility").as_deref().is_some_and(|v| v != "visible") {
+        return false;
+    }
+    if val(target, "display").as_deref() == Some("none") {
+        return false;
+    }
+    if val(target, "mix-blend-mode").as_deref().is_some_and(|v| v != "normal") {
+        return false;
+    }
+    for attr in ["mask", "clip-path", "paint-order"] {
+        if target.attrs.contains_key(attr) {
+            return false;
+        }
+    }
+    if matches!(t_tag, "path" | "polygon" | "polyline") {
+        let u_cr = val(use_node, "clip-rule");
+        let eff_eo = match u_cr.as_deref() {
+            Some("evenodd") => true,
+            Some("nonzero") => false,
+            _ => clip_evenodd,
+        };
+        if eff_eo
+            || val(target, "clip-rule").as_deref() == Some("evenodd")
+            || val(target, "fill-rule").as_deref() == Some("evenodd")
+        {
+            return false;
+        }
+    }
+    true
+}
+
+impl<'a> Opening<'a> {
 
     fn settle_path_transform(&mut self, target: &'a XmlNode) -> Option<String> {
         if target.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {

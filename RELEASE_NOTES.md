@@ -22,6 +22,12 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `<use>` inside `<clipPath>` clips by shape geometry alone (every app)
+
+- **What changed:** Any `<use>` inside a `<clipPath>` is expanded before clip normalization rather than left as a live reference, so the target's `stroke`, `opacity`, `fill-opacity`, and `fill="none"` no longer leak through the saved clip mask, and `clip-rule` applies to the clipped shape. In Rust, `normalize_clip_element` also gives unresolved `<use>` elements inside `<clipPath>` the same white opaque fill and `stroke: None` as Python and Swift.
+- **What it replaced:** Previously, a `<use>` inside `<clipPath>` targeting a shape with explicit fill and stroke stayed a live reference, letting the target's stroke width and opacity show through the clip mask (and in Rust, leaving unresolved `<use>` elements in `<clipPath>` with no fill).
+- **Pinned by:** `r868_clip_use_shapes` in `test_fixtures/svg_css/spellings.json` (`test_svg_spellings_corpus` / `svg_spellings_corpus` / `svgSpellingsCorpus`) and `clip_empty_use_is_white_fill_only` / `clip_missing_use_is_white_fill_only` in `test_fixtures/svg_clips/clip_paths.json` (`test_svg_clip_paths_corpus` / `svg_clip_paths_corpus` / `svgClipPathsCorpus`).
+
 ## 2026-12-25 — Font-relative root `<svg>` `width`/`height` (`em`, `rem`, `ex`, `ch`, `calc()`) scale the `viewBox` and page sheet (every app)
 
 **Affects:** imported SVG drawings whose root `<svg>` declares `width` and/or `height` in font-relative units (`em`, `rem`, `ex`, `ch`, `rex`, `rch`, `ic`, `ric`) or `calc()` expressions combining them, with or without an explicit root `font-size` (by presentation attribute, inline `style`, `<style>` rule, or `font` shorthand) and with or without a `viewBox`.

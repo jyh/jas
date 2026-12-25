@@ -3103,6 +3103,7 @@ private func visName(_ v: Visibility) -> String {
         case .path: return "path"
         case .group: return "group"
         case .layer: return "layer"
+        case .live(.reference): return "reference"
         default: return "other"
         }
     }
@@ -3135,6 +3136,7 @@ private func visName(_ v: Visibility) -> String {
         case .path(let v): fill = v.fill; stroke = v.stroke
         case .polygon(let v): fill = v.fill; stroke = v.stroke
         case .polyline(let v): fill = v.fill; stroke = v.stroke
+        case .live(.reference(let v)): fill = v.fill; stroke = v.stroke
         default: fill = nil; stroke = nil
         }
         guard let f = fill else { Issue.record("\(label): clip leaf missing fill"); return }
@@ -3362,7 +3364,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 456)
+    #expect(cases.count >= 457)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))

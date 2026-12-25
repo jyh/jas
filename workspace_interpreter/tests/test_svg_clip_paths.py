@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.join(REPO_ROOT, "jas"))
 
 from document.document import Document
 from geometry.element import (
-    Ellipse, Fill, FillRule, Group, Layer, Mask, Path, Rect, RgbColor, Transform,
+    Ellipse, Fill, FillRule, Group, Layer, Mask, Path, Rect, ReferenceElem, RgbColor, Transform,
 )
 from geometry.svg import document_to_svg, svg_to_document
 
@@ -26,6 +26,8 @@ def _kind(elem) -> str:
         return "group"
     if isinstance(elem, Layer):
         return "layer"
+    if isinstance(elem, ReferenceElem):
+        return "reference"
     return type(elem).__name__.lower()
 
 
