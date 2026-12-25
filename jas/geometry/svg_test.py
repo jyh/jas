@@ -2541,6 +2541,53 @@ class SettleTextFullTest(absltest.TestCase):
         self.assertIsNotNone(t.tspans[1].fill)
         self.assertAlmostEqual(t.tspans[1].fill.color.r, 1.0, places=6)
 
+    def test_fill_none_ignores_fill_opacity_when_comparing_ranges(self):
+        def first_text(body: str):
+            doc = svg_to_document(f'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="70">{body}</svg>')
+            return doc.layers[0].children[0]
+
+        for body in (
+            '<text x="10" y="50" fill="#fc0"><tspan fill="none" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>',
+            '<text x="10" y="50" fill="#fc0"><tspan fill="none" stroke="#00c">A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>',
+            '<text x="10" y="50" fill="#fc0"><tspan fill=" NONE " fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>',
+        ):
+            t = first_text(body)
+            self.assertIsNone(t.fill, body)
+            self.assertIsNone(t.tspans[0].fill, body)
+            self.assertIsNone(t.tspans[1].fill, body)
+
+        # Non-lifted: parent fill="none" fill-opacity=".5", first span repeats fill="none" with another opacity,
+        # second span has solid fill and still inherits parent fill-opacity=".5".
+        t_mixed = first_text(
+            '<text x="10" y="50" fill="none" fill-opacity=".5">'
+            '<tspan fill="none" fill-opacity=".2" stroke="#00c">A</tspan>'
+            '<tspan fill="#c00" stroke="#090">N</tspan></text>'
+        )
+        self.assertIsNone(t_mixed.fill)
+        self.assertIsNone(t_mixed.tspans[0].fill)
+        self.assertIsNotNone(t_mixed.tspans[1].fill)
+        self.assertAlmostEqual(t_mixed.tspans[1].fill.opacity, 0.5, places=6)
+
+        # Control: solid fill with differing fill-opacity stays distinct and is not lifted.
+        t_solid = first_text(
+            '<text x="10" y="50" fill="#fc0">'
+            '<tspan fill="#00c" fill-opacity=".5" stroke="#00c">A</tspan>'
+            '<tspan fill="#00c" stroke="#090">N</tspan></text>'
+        )
+        self.assertIsNotNone(t_solid.fill)
+        self.assertAlmostEqual(t_solid.fill.color.r, 1.0, places=6)
+        self.assertAlmostEqual(t_solid.tspans[0].fill.opacity, 0.5, places=6)
+        self.assertAlmostEqual(t_solid.tspans[1].fill.opacity, 1.0, places=6)
+
+        # Control: a single fill="none" fill-opacity=".5" span inside a filled text keeps fill="none" without fill-opacity.
+        t_one = first_text(
+            '<text x="10" y="50" fill="#fc0"><tspan>A</tspan>'
+            '<tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>'
+        )
+        self.assertIsNotNone(t_one.fill)
+        self.assertIsNone(t_one.tspans[0].fill)
+        self.assertEqual(t_one.tspans[1].fill, "none")
+
 
 if __name__ == "__main__":
     absltest.main()

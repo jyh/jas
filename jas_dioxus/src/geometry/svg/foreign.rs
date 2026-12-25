@@ -6062,6 +6062,14 @@ fn stroke_initial(prop: &str) -> Option<&'static str> {
     }
 }
 
+fn fill_key<'a>(paint: &'a HashMap<&'static str, String>) -> Option<(Option<&'a str>, Option<&'a str>)> {
+    let f = paint.get("fill").map(String::as_str);
+    if f.is_some_and(|s| super::trim_svg_ws(s).eq_ignore_ascii_case("none")) {
+        return None;
+    }
+    Some((f, paint.get("fill-opacity").map(String::as_str)))
+}
+
 fn stroke_key(paint: &HashMap<&'static str, String>) -> Option<[Option<String>; 8]> {
     let st = paint.get("stroke")?;
     if super::trim_svg_ws(st).eq_ignore_ascii_case("none") {
@@ -6137,15 +6145,6 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                     match first.get(p) { Some(v) => named.insert(p, v.clone()), None => named.remove(p) };
                 }
             } else {
-                fn fill_key<'a>(p: &'a HashMap<&'static str, String>) -> (Option<&'a str>, Option<&'a str>) {
-                    let f = p.get("fill").map(String::as_str);
-                    let op = if f.is_some_and(|s| s.eq_ignore_ascii_case("none")) {
-                        None
-                    } else {
-                        p.get("fill-opacity").map(String::as_str)
-                    };
-                    (f, op)
-                }
                 let fk0 = fill_key(first);
                 if non_blank[1..].iter().all(|p| fill_key(p) == fk0) {
                     for p in ["fill", "fill-opacity", "fill-rule"] {
@@ -6171,12 +6170,12 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
     named.entry("stroke").or_insert_with(|| "none".into());
     if !ours {
         let text_paint = paint_of(&named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
+        let text_fk = fill_key(&text_paint);
         let text_sk = stroke_key(&text_paint);
         for r in &mut runs {
             let rp = paint_of(&r.named, diagonal, r.font, here.root_font, here.root_vw, here.root_vh);
-            let same_fill = rp.get("fill") == text_paint.get("fill")
-                && rp.get("fill-opacity") == text_paint.get("fill-opacity");
-            if same_fill {
+            let r_fk = fill_key(&rp);
+            if r_fk == text_fk {
                 r.attrs.remove("fill");
                 r.attrs.remove("fill-opacity");
             } else {
@@ -6184,7 +6183,7 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                     r.attrs.insert("fill".into(), f.clone());
                 }
                 match rp.get("fill-opacity") {
-                    Some(op) if rp.get("fill").map(|s| !s.eq_ignore_ascii_case("none")).unwrap_or(true) => {
+                    Some(op) if r_fk.is_some() => {
                         r.attrs.insert("fill-opacity".into(), op.clone());
                     }
                     _ => {

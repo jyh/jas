@@ -21320,4 +21320,56 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
     }
+
+    #[test]
+    fn fill_none_ignores_fill_opacity_when_comparing_ranges() {
+        use crate::geometry::tspan::TspanFill;
+        let first_text = |body: &str| {
+            let doc = svg_to_document(&format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="70">{body}</svg>"#));
+            match &**doc.layers[0].children().unwrap().first().unwrap() {
+                Element::Text(t) => t.clone(),
+                other => panic!("expected Text, got {other:?}"),
+            }
+        };
+
+        for body in [
+            r##"<text x="10" y="50" fill="#fc0"><tspan fill="none" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>"##,
+            r##"<text x="10" y="50" fill="#fc0"><tspan fill="none" stroke="#00c">A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>"##,
+            r##"<text x="10" y="50" fill="#fc0"><tspan fill=" NONE " fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>"##,
+        ] {
+            let t = first_text(body);
+            assert!(t.fill.is_none(), "text fill should be lifted none: {body}");
+            assert!(t.tspans[0].fill.is_none(), "span 0 should inherit fill=none: {body}");
+            assert!(t.tspans[1].fill.is_none(), "span 1 should inherit fill=none: {body}");
+        }
+
+        let t_mixed = first_text(
+            r##"<text x="10" y="50" fill="none" fill-opacity=".5"><tspan fill="none" fill-opacity=".2" stroke="#00c">A</tspan><tspan fill="#c00" stroke="#090">N</tspan></text>"##,
+        );
+        assert!(t_mixed.fill.is_none());
+        assert!(t_mixed.tspans[0].fill.is_none());
+        match &t_mixed.tspans[1].fill {
+            Some(TspanFill::Paint(f)) => assert!((f.opacity - 0.5).abs() < 1e-6),
+            other => panic!("expected solid fill with inherited opacity 0.5, got {other:?}"),
+        }
+
+        let t_solid = first_text(
+            r##"<text x="10" y="50" fill="#fc0"><tspan fill="#00c" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="#00c" stroke="#090">N</tspan></text>"##,
+        );
+        assert!(t_solid.fill.is_some());
+        match (&t_solid.tspans[0].fill, &t_solid.tspans[1].fill) {
+            (Some(TspanFill::Paint(f0)), Some(TspanFill::Paint(f1))) => {
+                assert!((f0.opacity - 0.5).abs() < 1e-6);
+                assert!((f1.opacity - 1.0).abs() < 1e-6);
+            }
+            other => panic!("expected distinct solid fills, got {other:?}"),
+        }
+
+        let t_one = first_text(
+            r##"<text x="10" y="50" fill="#fc0"><tspan>A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>"##,
+        );
+        assert!(t_one.fill.is_some());
+        assert!(t_one.tspans[0].fill.is_none());
+        assert!(matches!(t_one.tspans[1].fill, Some(TspanFill::None)));
+    }
 }

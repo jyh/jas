@@ -15759,6 +15759,13 @@ _SETTLE_STROKE_INITIALS = {
 }
 
 
+def _settle_fill_key(paint: dict[str, str]) -> tuple[str, str | None] | None:
+    fl = paint["fill"]
+    if _ascii_lower(_trim_svg_ws(fl)) == "none":
+        return None
+    return (fl, paint.get("fill-opacity"))
+
+
 def _settle_stroke_key(paint: dict[str, str]) -> tuple[str | None, ...] | None:
     st = paint.get("stroke")
     if st is None or _ascii_lower(_trim_svg_ws(st)) == "none":
@@ -15816,10 +15823,7 @@ def _settle_write_text(
                     else:
                         named.pop(p, None)
             else:
-                fill_keys = [
-                    (p.get("fill"), p.get("fill-opacity") if _ascii_lower(p.get("fill") or "") != "none" else None)
-                    for p in non_blank
-                ]
+                fill_keys = [_settle_fill_key(p) for p in non_blank]
                 if all(k == fill_keys[0] for k in fill_keys[1:]):
                     first = non_blank[0]
                     for p in ("fill", "fill-opacity", "fill-rule"):
@@ -15843,14 +15847,11 @@ def _settle_write_text(
     named.setdefault("stroke", "none")
     if not ours:
         text_paint = _settle_paint_of(named, diagonal, here)
+        text_fk = _settle_fill_key(text_paint)
         text_sk = _settle_stroke_key(text_paint)
         for r in runs:
             rp = _run_paint(r)
-            same_fill = (
-                rp.get("fill") == text_paint.get("fill")
-                and rp.get("fill-opacity") == text_paint.get("fill-opacity")
-            )
-            if same_fill:
+            if _settle_fill_key(rp) == text_fk:
                 r.attrs.pop("fill", None)
                 r.attrs.pop("fill-opacity", None)
             else:

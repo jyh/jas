@@ -6164,6 +6164,12 @@ private let strokeInitialValues: [String: String] = [
     "stroke-dashoffset": "0",
 ]
 
+private func fillKey(_ paint: [String: String]) -> [[UInt8]?]? {
+    let f = paint["fill"]
+    if let f, cssAsciiLower(trimSvgWs(f)) == "none" { return nil }
+    return [f.map { Array($0.utf8) }, paint["fill-opacity"].map { Array($0.utf8) }]
+}
+
 private func strokeKey(_ paint: [String: String]) -> [String?]? {
     guard let st = paint["stroke"], cssAsciiLower(trimSvgWs(st)) != "none" else { return nil }
     return strokePropNames.map { paint[$0] }
@@ -6212,11 +6218,6 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             if paints.dropFirst().allSatisfy({ $0 == first }) {
                 for p in paintNames + ["color"] { named[p] = first[p] }
             } else {
-                func fillKey(_ p: [String: String]) -> [String?] {
-                    let f = p["fill"]
-                    let op = (f.map(cssAsciiLower) == "none") ? nil : p["fill-opacity"]
-                    return [f, op]
-                }
                 let fk0 = fillKey(first)
                 if paints.dropFirst().allSatisfy({ fillKey($0) == fk0 }) {
                     for p in ["fill", "fill-opacity", "fill-rule"] { named[p] = first[p] }
@@ -6236,18 +6237,19 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
     if named["stroke"] == nil { named["stroke"] = "none" }
     if !ours {
         let textPaint = paintOf(named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
+        let textFk = fillKey(textPaint)
         let textSk = strokeKey(textPaint)
         for i in runs.indices {
             let rp = paintOf(runs[i].named, diagonal, runs[i].font, here.rootFont, here.rootVw, here.rootVh)
-            let sameFill = rp["fill"] == textPaint["fill"] && rp["fill-opacity"] == textPaint["fill-opacity"]
-            if sameFill {
+            let rFk = fillKey(rp)
+            if rFk == textFk {
                 runs[i].attrs.removeValue(forKey: "fill")
                 runs[i].attrs.removeValue(forKey: "fill-opacity")
             } else {
                 if let f = rp["fill"] {
                     runs[i].attrs["fill"] = f
                 }
-                if let op = rp["fill-opacity"], (rp["fill"].map(cssAsciiLower) != "none") {
+                if let op = rp["fill-opacity"], rFk != nil {
                     runs[i].attrs["fill-opacity"] = op
                 } else {
                     runs[i].attrs.removeValue(forKey: "fill-opacity")

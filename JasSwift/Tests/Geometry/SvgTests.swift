@@ -4496,3 +4496,53 @@ private func visName(_ v: Visibility) -> String {
     #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
     #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
 }
+
+@Test func fillNoneIgnoresFillOpacityWhenComparingRanges() throws {
+    func firstText(_ body: String) throws -> Text {
+        let doc = svgToDocument(#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="70">"# + body + "</svg>")
+        guard case .text(let t) = try #require(doc.layers.first?.children.first) else {
+            throw NSError(domain: "SvgTests", code: 1)
+        }
+        return t
+    }
+
+    for body in [
+        ##"<text x="10" y="50" fill="#fc0"><tspan fill="none" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>"##,
+        ##"<text x="10" y="50" fill="#fc0"><tspan fill="none" stroke="#00c">A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>"##,
+        ##"<text x="10" y="50" fill="#fc0"><tspan fill=" NONE " fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="none" stroke="#090">N</tspan></text>"##,
+    ] {
+        let t = try firstText(body)
+        #expect(t.fill == nil, "text fill should be lifted none: \(body)")
+        #expect(t.tspans[0].fill == nil, "span 0 should inherit fill=none: \(body)")
+        #expect(t.tspans[1].fill == nil, "span 1 should inherit fill=none: \(body)")
+    }
+
+    let tMixed = try firstText(
+        ##"<text x="10" y="50" fill="none" fill-opacity=".5"><tspan fill="none" fill-opacity=".2" stroke="#00c">A</tspan><tspan fill="#c00" stroke="#090">N</tspan></text>"##
+    )
+    #expect(tMixed.fill == nil)
+    #expect(tMixed.tspans[0].fill == nil)
+    if case .paint(let f) = tMixed.tspans[1].fill {
+        #expect(abs(f.opacity - 0.5) < 1e-6)
+    } else {
+        Issue.record("expected solid fill with inherited opacity 0.5, got \(String(describing: tMixed.tspans[1].fill))")
+    }
+
+    let tSolid = try firstText(
+        ##"<text x="10" y="50" fill="#fc0"><tspan fill="#00c" fill-opacity=".5" stroke="#00c">A</tspan><tspan fill="#00c" stroke="#090">N</tspan></text>"##
+    )
+    #expect(tSolid.fill != nil)
+    if case .paint(let f0) = tSolid.tspans[0].fill, case .paint(let f1) = tSolid.tspans[1].fill {
+        #expect(abs(f0.opacity - 0.5) < 1e-6)
+        #expect(abs(f1.opacity - 1.0) < 1e-6)
+    } else {
+        Issue.record("expected distinct solid fills")
+    }
+
+    let tOne = try firstText(
+        ##"<text x="10" y="50" fill="#fc0"><tspan>A</tspan><tspan fill="none" fill-opacity=".5" stroke="#090">N</tspan></text>"##
+    )
+    #expect(tOne.fill != nil)
+    #expect(tOne.tspans[0].fill == nil)
+    #expect(tOne.tspans[1].fill == .noFill)
+}
