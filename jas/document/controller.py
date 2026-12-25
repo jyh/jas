@@ -1211,6 +1211,12 @@ class Controller:
                 for gc in elem.children
             )
         if isinstance(elem, TransformedElem):
+            if not elem.scale_strokes and elem.matrix.inverse() is None:
+                # The matrix is in the coordinates: ask the shape it draws.
+                from geometry.transformed import map_element_geometry
+                return cls._selectable_unit_hits(
+                    map_element_geometry(elem.child, elem.matrix), vis,
+                    cls._compose_frame(parent_frame, elem.transform), predicate)
             wrapper_frame = cls._compose_frame(elem.transform, elem.matrix)
             child_frame = cls._compose_frame(parent_frame, wrapper_frame)
             return cls._selectable_unit_hits(elem.child, vis, child_frame, predicate)

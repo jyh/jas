@@ -89,8 +89,8 @@ def circle_intersects_rect(cx: float, cy: float, r: float,
 def ellipse_intersects_rect(cx: float, cy: float, erx: float, ery: float,
                             rx: float, ry: float, rw: float, rh: float,
                             filled: bool) -> bool:
-    if erx == 0 or ery == 0:
-        return False
+    if erx == 0 or ery == 0:  # flat: a line
+        return segment_intersects_rect(cx - erx, cy - ery, cx + erx, cy + ery, rx, ry, rw, rh)
     return circle_intersects_rect(
         cx / erx, cy / ery, 1.0,
         rx / erx, ry / ery, rw / erx, rh / ery,
@@ -149,8 +149,8 @@ def ellipse_intersects_polygon(cx: float, cy: float, erx: float, ery: float,
     unit circle, then ask the circle question. An affine image of a
     polygon is a polygon, so nothing about the region is approximated.
     """
-    if erx == 0 or ery == 0:
-        return False
+    if erx == 0 or ery == 0:  # flat: a line
+        return segment_intersects_polygon(cx - erx, cy - ery, cx + erx, cy + ery, poly)
     unit = [(x / erx, y / ery) for x, y in poly]
     return circle_intersects_polygon(cx / erx, cy / ery, 1.0, unit, filled)
 
@@ -255,7 +255,14 @@ def _element_intersects_rect_local(elem: Element,
         case TransformedElem():
             inv = elem.matrix.inverse()
             if inv is None:
-                return False
+                if elem.scale_strokes:
+                    return False
+                from geometry.live import DEFAULT_PRECISION
+                from geometry.transformed import drawn_kept
+                dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
+                if dk is None:
+                    return False
+                return element_intersects_rect(dk[0], rx, ry, rw, rh, resolver=dk[1])
             corners = [
                 inv.apply_point(rx, ry),
                 inv.apply_point(rx + rw, ry),
@@ -398,7 +405,14 @@ def _element_intersects_polygon_local(elem: Element,
         case TransformedElem():
             inv = elem.matrix.inverse()
             if inv is None:
-                return False
+                if elem.scale_strokes:
+                    return False
+                from geometry.live import DEFAULT_PRECISION
+                from geometry.transformed import drawn_kept
+                dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
+                if dk is None:
+                    return False
+                return element_intersects_polygon(dk[0], poly, resolver=dk[1])
             child_poly = [inv.apply_point(x, y) for x, y in poly]
             return element_intersects_polygon(elem.child, child_poly, resolver=resolver)
         case Line():

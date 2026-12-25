@@ -808,6 +808,12 @@ public class Controller {
             return members.contains { selectableUnitHits($0, vis, childFrame, predicate) }
         }
         if case .live(.transformed(let t)) = elem {
+            if !t.scaleStrokes && t.matrix.inverse() == nil {
+                // The matrix is in the coordinates: ask the shape it draws.
+                let mapped = mapElementGeometry(t.child, t.matrix)
+                let ownFrame = composeSelectionFrame(parentFrame, elem.transform)
+                return selectableUnitHits(mapped, vis, ownFrame, predicate)
+            }
             let childFrame = composeSelectionFrame(parentFrame, elem.childFrameTransform)
             return selectableUnitHits(t.child, vis, childFrame, predicate)
         }

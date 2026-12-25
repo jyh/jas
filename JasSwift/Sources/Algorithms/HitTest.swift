@@ -77,7 +77,9 @@ public func circleIntersectsRect(_ cx: Double, _ cy: Double, _ r: Double,
 public func ellipseIntersectsRect(_ cx: Double, _ cy: Double, _ erx: Double, _ ery: Double,
                                   _ rx: Double, _ ry: Double, _ rw: Double, _ rh: Double,
                                   filled: Bool) -> Bool {
-    if erx == 0 || ery == 0 { return false }
+    if erx == 0 || ery == 0 {
+        return segmentIntersectsRect(cx - erx, cy - ery, cx + erx, cy + ery, rx, ry, rw, rh)
+    }
     return circleIntersectsRect(cx / erx, cy / ery, 1.0,
                                 rx / erx, ry / ery, rw / erx, rh / ery,
                                 filled: filled)
@@ -122,7 +124,9 @@ private func pointSegmentDistanceSq(_ px: Double, _ py: Double,
 /// transformed and untransformed answers identical.
 public func ellipseIntersectsPolygon(_ cx: Double, _ cy: Double, _ erx: Double, _ ery: Double,
                                      _ poly: [(Double, Double)], filled: Bool) -> Bool {
-    if erx == 0 || ery == 0 { return false }
+    if erx == 0 || ery == 0 {
+        return segmentIntersectsPolygon(cx - erx, cy - ery, cx + erx, cy + ery, poly)
+    }
     if poly.isEmpty { return false }
 
     let ncx = cx / erx, ncy = cy / ery
@@ -326,9 +330,15 @@ private func elementIntersectsRectLocal(_ elem: Element,
         guard let original = r.drawn(resolver) else { return false }
         return elementIntersectsRectWith(original, rx, ry, rw, rh, Within(outside: resolver, original: r.target))
     // A transformed wrapper places its child under `t.matrix` (the wrapper's
-    // own `transform` is already off the region).
+    // own `transform` is already off the region). When `scaleStrokes` is false
+    // and `t.matrix` is singular, the matrix is in the coordinates: ask the
+    // mapped shape it draws (row 889).
     case .live(.transformed(let t)):
-        guard let inv = t.matrix.inverse() else { return false }
+        guard let inv = t.matrix.inverse() else {
+            if t.scaleStrokes { return false }
+            guard let (mapped, res) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return false }
+            return elementIntersectsRectWith(mapped, rx, ry, rw, rh, res)
+        }
         let corners = [
             inv.applyPoint(rx, ry),
             inv.applyPoint(rx + rw, ry),
@@ -470,9 +480,15 @@ private func elementIntersectsPolygonLocal(_ elem: Element, _ poly: [(Double, Do
         guard let original = r.drawn(resolver) else { return false }
         return elementIntersectsPolygonWith(original, poly, Within(outside: resolver, original: r.target))
     // A transformed wrapper places its child under `t.matrix` (the wrapper's
-    // own `transform` is already off `poly`).
+    // own `transform` is already off `poly`). When `scaleStrokes` is false and
+    // `t.matrix` is singular, the matrix is in the coordinates: ask the mapped
+    // shape it draws (row 889).
     case .live(.transformed(let t)):
-        guard let inv = t.matrix.inverse() else { return false }
+        guard let inv = t.matrix.inverse() else {
+            if t.scaleStrokes { return false }
+            guard let (mapped, res) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else { return false }
+            return elementIntersectsPolygonWith(mapped, poly, res)
+        }
         let childPoly = poly.map { inv.applyPoint($0.0, $0.1) }
         return elementIntersectsPolygonWith(t.child, childPoly, resolver)
     case .line(let v):

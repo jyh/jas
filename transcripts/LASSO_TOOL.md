@@ -51,7 +51,9 @@ hidden. A member that meets the polygon selects its GROUP (or that layer) whole 
 member itself is never selected, and one that was selected alone gives way to its group. The polygon is compared where
 each element is DRAWN: under a transformed layer or group it is
 mapped into the element's parent space first, and an element whose
-frame is singular is never selected. What the polygon must meet is the element's shape, by the rule
+frame is singular is never selected; a Transformed wrapper that keeps strokes
+(`scale_strokes=false`) carries its matrix in its coordinates rather than its
+frame, so under a singular matrix it answers along its mapped geometry. What the polygon must meet is the element's shape, by the rule
 the marquee goes by (SELECTION_TOOL.md, "What a marquee or a lasso meets").
 
 The polygon need not enclose the element entirely; crossing any
