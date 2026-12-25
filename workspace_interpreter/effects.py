@@ -1109,9 +1109,8 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         model = store._held_model()
         pp = panel_from_document(model.document)
         new_val = not getattr(pp, field)
-        pp.set_field(field, new_val)
         store.set_panel(PARAGRAPH_PANEL, field, new_val)
-        store.apply_paragraph_panel(pp)
+        store.apply_paragraph_field(field, new_val)
         return None
 
     if "reset_paragraph_panel" in effect:
@@ -2456,21 +2455,21 @@ def apply_paragraph_panel_to_selection(store: StateStore, controller) -> bool:
 
 
 def apply_paragraph_field(store: StateStore, controller, key: str) -> bool:
-    """Apply a write to one Paragraph-panel ``key``, deriving untouched fields
-    from the selection first (mirrors Rust ``paragraph_host::apply_field``).
+    """Apply a write to one Paragraph-panel ``key``, writing ONLY the
+    attribute(s) owned by ``key`` so every other attribute on each selected
+    text is preserved (mirrors Rust ``paragraph_host::apply_field``).
     Derived predicates (``text_selected``, ``area_text_selected``) are refused.
     """
     from workspace_interpreter.paragraph_law import (
-        PARAGRAPH_PANEL, apply_to_document, is_field_key, panel_from_document,
+        PARAGRAPH_PANEL, PARAGRAPH_PANEL_FIELDS, apply_field_to_document, is_field_key,
     )
     if not is_field_key(key):
         return False
     model = controller.model
-    pp = panel_from_document(model.document)
     val = store.get_panel(PARAGRAPH_PANEL, key)
-    if val is not None:
-        pp.set_field(key, val)
-    new_doc, changed = apply_to_document(model.document, pp)
+    if val is None:
+        val = PARAGRAPH_PANEL_FIELDS[key]
+    new_doc, changed = apply_field_to_document(model.document, key, val)
     if changed:
         model.edit_document(new_doc)
     return changed

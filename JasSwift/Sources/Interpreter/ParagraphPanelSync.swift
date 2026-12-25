@@ -36,15 +36,47 @@ public func paragraphPanelLiveOverrides(model: Model) -> [String: Any] {
         switch elem {
         case .text(let t):
             anyText = true
-            if !(t.width > 0 && t.height > 0) {
+            let isArea = t.width > 0 && t.height > 0
+            if !isArea {
                 allArea = false
             }
-            for tspan in t.tspans where tspan.jasRole == "paragraph" {
-                wrappers.append(tspan)
+            let anchorAlign: String?
+            if !isArea {
+                if t.textAnchor == "middle" { anchorAlign = "center" }
+                else if t.textAnchor == "end" { anchorAlign = "right" }
+                else { anchorAlign = nil }
+            } else {
+                anchorAlign = nil
             }
-        case .textPath:
+            let ws = t.tspans.filter { $0.jasRole == "paragraph" }
+            if ws.isEmpty {
+                wrappers.append(Tspan(id: 0, jasRole: "paragraph", textAlign: anchorAlign))
+            } else {
+                for w in ws {
+                    if w.textAlign == nil, let aa = anchorAlign {
+                        wrappers.append(withParagraphAttrs(
+                            w,
+                            textAlign: aa, textAlignLast: w.textAlignLast,
+                            textIndent: w.textIndent,
+                            jasLeftIndent: w.jasLeftIndent, jasRightIndent: w.jasRightIndent,
+                            jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: w.jasSpaceAfter,
+                            jasHyphenate: w.jasHyphenate,
+                            jasHangingPunctuation: w.jasHangingPunctuation,
+                            jasListStyle: w.jasListStyle))
+                    } else {
+                        wrappers.append(w)
+                    }
+                }
+            }
+        case .textPath(let tp):
             anyText = true
             allArea = false
+            let ws = tp.tspans.filter { $0.jasRole == "paragraph" }
+            if ws.isEmpty {
+                wrappers.append(Tspan(id: 0, jasRole: "paragraph"))
+            } else {
+                wrappers.append(contentsOf: ws)
+            }
         default:
             break
         }

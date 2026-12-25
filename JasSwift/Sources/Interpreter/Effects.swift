@@ -1004,7 +1004,7 @@ private func runOne(
         }
         let cur = jsonBool(pstore.getPanel(paragraphPanelScopeId, field)) ?? false
         pstore.setPanel(paragraphPanelScopeId, field, !cur)
-        applyParagraphPanelToSelection(store: pstore, controller: Controller(model: m))
+        applyParagraphPanelToSelection(store: pstore, controller: Controller(model: m), edited: field)
         return
     }
     if effect.keys.contains("reset_paragraph_panel") {
@@ -2425,10 +2425,212 @@ func isCharacterPanelKey(_ key: String) -> Bool {
 /// `(text-align, text-align-last)` pair per the §Alignment
 /// sub-mapping; bullets and numbered_list both write the single
 /// `jasListStyle` attribute. Phase 4.
-public func applyParagraphPanelToSelection(store: StateStore, controller: Controller) {
+public func applyParagraphPanelToSelection(store: StateStore, controller: Controller, edited: String? = nil) {
     let p = store.getPanelState("paragraph_panel_content")
     let pid = "paragraph_panel_content"
     _ = pid
+
+    func optD(_ v: Double) -> Double? { v == 0 ? nil : v }
+    func optB(_ v: Bool) -> Bool? { v ? true : nil }
+
+    let model = controller.model
+    let doc = model.document
+    let targetPaths = doc.selection.compactMap { es -> [Int]? in
+        guard let el = doc.tryGetElement(es.path) else { return nil }
+        switch el {
+        case .text, .textPath: return es.path
+        default: return nil
+        }
+    }
+    if targetPaths.isEmpty { return }
+
+    if let key = edited {
+        let storedVal = store.getPanel(pid, key)
+        let rawVal: Any?
+        if storedVal == nil || storedVal is NSNull {
+            switch key {
+            case "align_left": rawVal = true
+            case "align_center", "align_right",
+                 "justify_left", "justify_center", "justify_right", "justify_all",
+                 "hyphenate", "hanging_punctuation": rawVal = false
+            case "bullets", "numbered_list": rawVal = ""
+            case "left_indent", "right_indent", "first_line_indent",
+                 "space_before", "space_after": rawVal = 0.0
+            default: return
+            }
+        } else {
+            rawVal = storedVal
+        }
+        enum FieldEdit {
+            case align(textAlign: String?, textAlignLast: String?, textAnchor: String)
+            case listStyle(String?)
+            case leftIndent(Double?)
+            case rightIndent(Double?)
+            case firstLineIndent(Double?)
+            case spaceBefore(Double?)
+            case spaceAfter(Double?)
+            case hyphenate(Bool?)
+            case hangingPunctuation(Bool?)
+        }
+        let fieldEdit: FieldEdit
+        switch key {
+        case "align_left":
+            guard jsonBool(rawVal) == true else { return }
+            fieldEdit = .align(textAlign: nil, textAlignLast: nil, textAnchor: "")
+        case "align_center":
+            guard jsonBool(rawVal) == true else { return }
+            fieldEdit = .align(textAlign: "center", textAlignLast: nil, textAnchor: "middle")
+        case "align_right":
+            guard jsonBool(rawVal) == true else { return }
+            fieldEdit = .align(textAlign: "right", textAlignLast: nil, textAnchor: "end")
+        case "justify_left":
+            guard jsonBool(rawVal) == true else { return }
+            fieldEdit = .align(textAlign: "justify", textAlignLast: "left", textAnchor: "")
+        case "justify_center":
+            guard jsonBool(rawVal) == true else { return }
+            fieldEdit = .align(textAlign: "justify", textAlignLast: "center", textAnchor: "")
+        case "justify_right":
+            guard jsonBool(rawVal) == true else { return }
+            fieldEdit = .align(textAlign: "justify", textAlignLast: "right", textAnchor: "")
+        case "justify_all":
+            guard jsonBool(rawVal) == true else { return }
+            fieldEdit = .align(textAlign: "justify", textAlignLast: "justify", textAnchor: "")
+        case "bullets", "numbered_list":
+            guard let s = rawVal as? String else { return }
+            fieldEdit = .listStyle(s.isEmpty ? nil : s)
+        case "left_indent":
+            guard let n = jsonNumber(rawVal) else { return }
+            fieldEdit = .leftIndent(optD(n))
+        case "right_indent":
+            guard let n = jsonNumber(rawVal) else { return }
+            fieldEdit = .rightIndent(optD(n))
+        case "first_line_indent":
+            guard let n = jsonNumber(rawVal) else { return }
+            fieldEdit = .firstLineIndent(optD(n))
+        case "space_before":
+            guard let n = jsonNumber(rawVal) else { return }
+            fieldEdit = .spaceBefore(optD(n))
+        case "space_after":
+            guard let n = jsonNumber(rawVal) else { return }
+            fieldEdit = .spaceAfter(optD(n))
+        case "hyphenate":
+            guard let b = jsonBool(rawVal) else { return }
+            fieldEdit = .hyphenate(optB(b))
+        case "hanging_punctuation":
+            guard let b = jsonBool(rawVal) else { return }
+            fieldEdit = .hangingPunctuation(optB(b))
+        default:
+            return
+        }
+
+        func applyOne(_ w: Tspan) -> Tspan {
+            switch fieldEdit {
+            case .align(let ta, let tal, _):
+                return withParagraphAttrs(
+                    w, textAlign: ta, textAlignLast: tal,
+                    textIndent: w.textIndent,
+                    jasLeftIndent: w.jasLeftIndent, jasRightIndent: w.jasRightIndent,
+                    jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: w.jasSpaceAfter,
+                    jasHyphenate: w.jasHyphenate, jasHangingPunctuation: w.jasHangingPunctuation,
+                    jasListStyle: w.jasListStyle)
+            case .listStyle(let ls):
+                return withParagraphAttrs(
+                    w, textAlign: w.textAlign, textAlignLast: w.textAlignLast,
+                    textIndent: w.textIndent,
+                    jasLeftIndent: w.jasLeftIndent, jasRightIndent: w.jasRightIndent,
+                    jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: w.jasSpaceAfter,
+                    jasHyphenate: w.jasHyphenate, jasHangingPunctuation: w.jasHangingPunctuation,
+                    jasListStyle: ls)
+            case .leftIndent(let v):
+                return withParagraphAttrs(
+                    w, textAlign: w.textAlign, textAlignLast: w.textAlignLast,
+                    textIndent: w.textIndent,
+                    jasLeftIndent: v, jasRightIndent: w.jasRightIndent,
+                    jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: w.jasSpaceAfter,
+                    jasHyphenate: w.jasHyphenate, jasHangingPunctuation: w.jasHangingPunctuation,
+                    jasListStyle: w.jasListStyle)
+            case .rightIndent(let v):
+                return withParagraphAttrs(
+                    w, textAlign: w.textAlign, textAlignLast: w.textAlignLast,
+                    textIndent: w.textIndent,
+                    jasLeftIndent: w.jasLeftIndent, jasRightIndent: v,
+                    jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: w.jasSpaceAfter,
+                    jasHyphenate: w.jasHyphenate, jasHangingPunctuation: w.jasHangingPunctuation,
+                    jasListStyle: w.jasListStyle)
+            case .firstLineIndent(let v):
+                return withParagraphAttrs(
+                    w, textAlign: w.textAlign, textAlignLast: w.textAlignLast,
+                    textIndent: v,
+                    jasLeftIndent: w.jasLeftIndent, jasRightIndent: w.jasRightIndent,
+                    jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: w.jasSpaceAfter,
+                    jasHyphenate: w.jasHyphenate, jasHangingPunctuation: w.jasHangingPunctuation,
+                    jasListStyle: w.jasListStyle)
+            case .spaceBefore(let v):
+                return withParagraphAttrs(
+                    w, textAlign: w.textAlign, textAlignLast: w.textAlignLast,
+                    textIndent: w.textIndent,
+                    jasLeftIndent: w.jasLeftIndent, jasRightIndent: w.jasRightIndent,
+                    jasSpaceBefore: v, jasSpaceAfter: w.jasSpaceAfter,
+                    jasHyphenate: w.jasHyphenate, jasHangingPunctuation: w.jasHangingPunctuation,
+                    jasListStyle: w.jasListStyle)
+            case .spaceAfter(let v):
+                return withParagraphAttrs(
+                    w, textAlign: w.textAlign, textAlignLast: w.textAlignLast,
+                    textIndent: w.textIndent,
+                    jasLeftIndent: w.jasLeftIndent, jasRightIndent: w.jasRightIndent,
+                    jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: v,
+                    jasHyphenate: w.jasHyphenate, jasHangingPunctuation: w.jasHangingPunctuation,
+                    jasListStyle: w.jasListStyle)
+            case .hyphenate(let v):
+                return withParagraphAttrs(
+                    w, textAlign: w.textAlign, textAlignLast: w.textAlignLast,
+                    textIndent: w.textIndent,
+                    jasLeftIndent: w.jasLeftIndent, jasRightIndent: w.jasRightIndent,
+                    jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: w.jasSpaceAfter,
+                    jasHyphenate: v, jasHangingPunctuation: w.jasHangingPunctuation,
+                    jasListStyle: w.jasListStyle)
+            case .hangingPunctuation(let v):
+                return withParagraphAttrs(
+                    w, textAlign: w.textAlign, textAlignLast: w.textAlignLast,
+                    textIndent: w.textIndent,
+                    jasLeftIndent: w.jasLeftIndent, jasRightIndent: w.jasRightIndent,
+                    jasSpaceBefore: w.jasSpaceBefore, jasSpaceAfter: w.jasSpaceAfter,
+                    jasHyphenate: w.jasHyphenate, jasHangingPunctuation: v,
+                    jasListStyle: w.jasListStyle)
+            }
+        }
+
+        var newDoc = doc
+        for path in targetPaths {
+            let elem = newDoc.getElement(path)
+            let newElem: Element?
+            switch elem {
+            case .text(let t):
+                var tspans = t.tspans
+                for i in ensureParagraphWrapper(&tspans) {
+                    tspans[i] = applyOne(tspans[i])
+                }
+                var nt = t.withTspans(tspans)
+                if case .align(_, _, let ta) = fieldEdit, !nt.isAreaText {
+                    nt.textAnchor = ta
+                }
+                newElem = .text(nt)
+            case .textPath(let tp):
+                var tspans = tp.tspans
+                for i in ensureParagraphWrapper(&tspans) {
+                    tspans[i] = applyOne(tspans[i])
+                }
+                newElem = .textPath(tp.withTspans(tspans))
+            default:
+                newElem = nil
+            }
+            if let ne = newElem {
+                newDoc = newDoc.replaceElement(path, with: ne)
+            }
+        }
+        controller.setDocument(newDoc)
+        return
+    }
 
     let leftIndent = jsonNumber(p["left_indent"]) ?? 0
     let rightIndent = jsonNumber(p["right_indent"]) ?? 0
@@ -2466,19 +2668,6 @@ public func applyParagraphPanelToSelection(store: StateStore, controller: Contro
     // test_fixtures/paragraph_apply/text_anchor.json.
     let textAnchor = alignCenter ? "middle" : (alignRight ? "end" : "")
 
-    func optD(_ v: Double) -> Double? { v == 0 ? nil : v }
-    func optB(_ v: Bool) -> Bool? { v ? true : nil }
-
-    let model = controller.model
-    let doc = model.document
-    let targetPaths = doc.selection.compactMap { es -> [Int]? in
-        guard let el = doc.tryGetElement(es.path) else { return nil }
-        switch el {
-        case .text, .textPath: return es.path
-        default: return nil
-        }
-    }
-    if targetPaths.isEmpty { return }
     // controller.setDocument below -> editDocument self-brackets one undo step.
     var newDoc = doc
     for path in targetPaths {
@@ -2963,7 +3152,7 @@ public func notifyPanelStateChanged(
                 edited: edited)
         }
     case "paragraph_panel_content":
-        applyParagraphPanelToSelection(store: store, controller: Controller(model: model))
+        applyParagraphPanelToSelection(store: store, controller: Controller(model: model), edited: edited)
     case "stroke_panel_content":
         // Without a named field there is nothing to apply: the Stroke
         // apply is field-scoped, and guessing which control changed is

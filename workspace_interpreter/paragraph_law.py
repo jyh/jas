@@ -363,6 +363,99 @@ def apply_to_document(doc, pp: ParagraphPanelState) -> tuple[Any, bool]:
     return new_doc, changed
 
 
+def apply_field_to_document(doc, key: str, value: Any) -> tuple[Any, bool]:
+    """Write ONLY the attribute(s) owned by Paragraph-panel ``key`` onto every
+    selected ``Text`` / ``TextPath`` in ``doc``, preserving every other
+    attribute on each element (``transcripts/PARAGRAPH.md`` Selection model
+    rule 5). Returns ``(new_doc, changed)``.
+    """
+    from geometry.element import Text, TextPath
+
+    if not is_field_key(key):
+        return doc, False
+
+    write_anchor: str | None = None
+    updates: dict[str, Any] = {}
+
+    if key in ALIGN_KEYS:
+        if not (isinstance(value, bool) and value):
+            return doc, False
+        pp = ParagraphPanelState()
+        pp.set_field(key, True)
+        ta, tal = paragraph_align_attrs(pp)
+        updates = {"text_align": ta, "text_align_last": tal}
+        write_anchor = paragraph_text_anchor(pp) or ""
+    elif key in ("bullets", "numbered_list"):
+        if not isinstance(value, str):
+            return doc, False
+        updates = {"jas_list_style": value if value else None}
+    elif key == "left_indent":
+        if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+            return doc, False
+        v = float(value)
+        updates = {"jas_left_indent": None if v == 0.0 else v}
+    elif key == "right_indent":
+        if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+            return doc, False
+        v = float(value)
+        updates = {"jas_right_indent": None if v == 0.0 else v}
+    elif key == "first_line_indent":
+        if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+            return doc, False
+        v = float(value)
+        updates = {"text_indent": None if v == 0.0 else v}
+    elif key == "space_before":
+        if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+            return doc, False
+        v = float(value)
+        updates = {"jas_space_before": None if v == 0.0 else v}
+    elif key == "space_after":
+        if not (isinstance(value, (int, float)) and not isinstance(value, bool)):
+            return doc, False
+        v = float(value)
+        updates = {"jas_space_after": None if v == 0.0 else v}
+    elif key == "hyphenate":
+        if not isinstance(value, bool):
+            return doc, False
+        updates = {"jas_hyphenate": True if value else None}
+    elif key == "hanging_punctuation":
+        if not isinstance(value, bool):
+            return doc, False
+        updates = {"jas_hanging_punctuation": True if value else None}
+    else:
+        return doc, False
+
+    paths = []
+    for es in doc.selection:
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
+            continue
+        if isinstance(elem, (Text, TextPath)):
+            paths.append(es.path)
+
+    new_doc = doc
+    changed = False
+    for path in paths:
+        elem = new_doc.get_element(path)
+        tspans = list(elem.tspans)
+        for idx in ensure_paragraph_wrapper(tspans):
+            tspans[idx] = dataclasses.replace(tspans[idx], **updates)
+        if isinstance(elem, Text):
+            if write_anchor is not None and not elem.is_area_text:
+                new_elem = dataclasses.replace(
+                    elem, tspans=tuple(tspans), text_anchor=write_anchor,
+                )
+            else:
+                new_elem = dataclasses.replace(elem, tspans=tuple(tspans))
+        elif isinstance(elem, TextPath):
+            new_elem = dataclasses.replace(elem, tspans=tuple(tspans))
+        else:
+            continue
+        new_doc = new_doc.replace_element(path, new_elem)
+        changed = True
+    return new_doc, changed
+
+
 def selected_wrappers(doc) -> list:
     """Every paragraph wrapper tspan of every selected ``Text`` / ``TextPath``."""
     from geometry.element import Text, TextPath
@@ -374,6 +467,46 @@ def selected_wrappers(doc) -> list:
             continue
         if isinstance(elem, (Text, TextPath)):
             out.extend(ts for ts in elem.tspans if ts.jas_role == "paragraph")
+    return out
+
+
+def effective_selected_wrappers(doc) -> list:
+    """Effective paragraph wrapper views for every selected ``Text`` /
+    ``TextPath`` for panel display: a text without a wrapper contributes a
+    default wrapper, and a point ``Text`` whose wrapper omits ``text_align``
+    (or has no wrapper) reflects its ``text_anchor`` (``"middle"`` ->
+    ``"center"``, ``"end"`` -> ``"right"``).
+    """
+    from geometry.element import Text, TextPath
+    from geometry.tspan import Tspan
+
+    out = []
+    for es in doc.selection:
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
+            continue
+        if isinstance(elem, Text):
+            anchor_align: str | None = None
+            if not elem.is_area_text:
+                if elem.text_anchor == "middle":
+                    anchor_align = "center"
+                elif elem.text_anchor == "end":
+                    anchor_align = "right"
+            ws = [ts for ts in elem.tspans if ts.jas_role == "paragraph"]
+            if ws:
+                for w in ws:
+                    if w.text_align is None and anchor_align is not None:
+                        out.append(dataclasses.replace(w, text_align=anchor_align))
+                    else:
+                        out.append(w)
+            else:
+                out.append(Tspan(jas_role="paragraph", text_align=anchor_align))
+        elif isinstance(elem, TextPath):
+            ws = [ts for ts in elem.tspans if ts.jas_role == "paragraph"]
+            if ws:
+                out.extend(ws)
+            else:
+                out.append(Tspan(jas_role="paragraph"))
     return out
 
 
@@ -434,7 +567,7 @@ def sync_from_wrappers(pp: ParagraphPanelState, wrappers: Sequence) -> None:
 def panel_from_document(doc) -> ParagraphPanelState:
     """The Paragraph panel state derived from ``doc``'s current selection."""
     pp = ParagraphPanelState()
-    sync_from_wrappers(pp, selected_wrappers(doc))
+    sync_from_wrappers(pp, effective_selected_wrappers(doc))
     return pp
 
 

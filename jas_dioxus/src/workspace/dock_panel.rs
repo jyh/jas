@@ -270,7 +270,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     // blank state on combos.
     let mut any_text = false;
     let mut all_area = true;
-    let mut wrappers: Vec<&crate::geometry::tspan::Tspan> = Vec::new();
+    let mut wrappers: Vec<crate::geometry::tspan::Tspan> = Vec::new();
     if let Some(tab) = st.tab() {
         let doc = tab.model.document();
         for es in doc.selection.iter() {
@@ -281,11 +281,6 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
                         if !(t.width > 0.0 && t.height > 0.0) {
                             all_area = false;
                         }
-                        for tspan in t.tspans.iter() {
-                            if tspan.jas_role.as_deref() == Some("paragraph") {
-                                wrappers.push(tspan);
-                            }
-                        }
                     }
                     crate::geometry::element::Element::TextPath(_) => {
                         any_text = true;
@@ -295,6 +290,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
                 }
             }
         }
+        wrappers = crate::interpreter::paragraph_host::effective_selected_wrappers(doc);
     }
     m.insert("text_selected".into(), J::Bool(any_text));
     m.insert("area_text_selected".into(), J::Bool(any_text && all_area));

@@ -1345,8 +1345,8 @@ fn run_one<'h>(
                     return;
                 }
             };
-            pp.set_field(field, &serde_json::json!(!cur));
-            paragraph_host::apply_to_selection(m, &pp);
+            let new_val = serde_json::json!(!cur);
+            paragraph_host::apply_field_value(m, field, &new_val);
         }
         return;
     }

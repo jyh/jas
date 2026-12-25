@@ -1,0 +1,158 @@
+{
+  "_doc": [
+    "Item 260: a single-field edit in the Paragraph panel writes ONLY the",
+    "attribute(s) its key owns, preserving every other attribute on each",
+    "selected text element (transcripts/PARAGRAPH.md Selection model rule 5).",
+    "Reset Panel writes all ten wrapper attributes and clears point-text",
+    "text-anchor to defaults. Live display reads point-text text-anchor",
+    "(middle -> align_center, end -> align_right) even when no paragraph",
+    "wrapper exists, and reads TextPath wrappers in all three ports."
+  ],
+  "vectors": [
+    {
+      "name": "mixed_align_write_space_after",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "space_after", "value": 6.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_space_after": 6.0}},
+        {"wrapper": {"text_align": "right", "jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "mixed_indents_lists_hyphenate_write_space_after",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" jas:left-indent=\"5\" jas:list-style=\"bullet-disc\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" jas:left-indent=\"40\" jas:hyphenate=\"true\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "space_after", "value": 6.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"jas_left_indent": 5.0, "jas_list_style": "bullet-disc", "jas_space_after": 6.0}},
+        {"wrapper": {"jas_left_indent": 40.0, "jas_hyphenate": true, "jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "centred_and_bare_write_space_after",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\">two</text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "space_after", "value": 6.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_space_after": 6.0}},
+        {"wrapper": {"jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "stale_store_does_not_leak_onto_disagreeing_fields",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:left-indent=\"5\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" jas:left-indent=\"40\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "seed_panel": {
+        "align_left": false,
+        "align_right": true,
+        "left_indent": 33.0,
+        "hyphenate": true,
+        "bullets": "bullet-square"
+      },
+      "writes": [
+        {"field": "space_before", "value": 8.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_left_indent": 5.0, "jas_space_before": 8.0}},
+        {"wrapper": {"jas_left_indent": 40.0, "jas_space_before": 8.0}}
+      ]
+    },
+    {
+      "name": "point_text_foreign_anchor_middle_write_space_after",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\"><g><text x=\"200\" y=\"50\" font-size=\"12\" text-anchor=\"middle\">label</text></g></svg>",
+      "select": [0],
+      "expect_live_before": {
+        "align_left": false,
+        "align_center": true,
+        "align_right": false
+      },
+      "writes": [
+        {"field": "space_after", "value": 6.0}
+      ],
+      "expect_live_after": {
+        "align_left": false,
+        "align_center": true,
+        "align_right": false,
+        "space_after": 6.0
+      },
+      "expect_elements": [
+        {"text_anchor": "middle", "wrapper": {"jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "point_text_foreign_anchor_end_write_hyphenate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\"><g><text x=\"200\" y=\"50\" font-size=\"12\" text-anchor=\"end\">label</text></g></svg>",
+      "select": [0],
+      "expect_live_before": {
+        "align_left": false,
+        "align_center": false,
+        "align_right": true
+      },
+      "writes": [
+        {"field": "hyphenate", "value": true}
+      ],
+      "expect_elements": [
+        {"text_anchor": "end", "wrapper": {"jas_hyphenate": true}}
+      ]
+    },
+    {
+      "name": "point_text_align_write_preserves_other_attrs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"200\" y=\"50\" font-size=\"12\" text-anchor=\"middle\"><tspan jas:role=\"paragraph\" jas:space-after=\"6\"></tspan><tspan>label</tspan></text></g></svg>",
+      "select": [0],
+      "writes": [
+        {"field": "align_right", "value": true}
+      ],
+      "expect_elements": [
+        {"text_anchor": "end", "wrapper": {"text_align": "right", "jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "list_style_write_preserves_alignment_and_clears_on_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:list-style=\"bullet-disc\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:list-style=\"num-decimal\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "bullets", "value": "bullet-square"},
+        {"field": "numbered_list", "value": ""}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center"}},
+        {"wrapper": {"text_align": "right"}}
+      ]
+    },
+    {
+      "name": "textpath_wrapper_read_and_single_field_write",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text font-size=\"12\"><textPath path=\"M10,80 L300,80\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-after=\"12\"></tspan><tspan>along</tspan></textPath></text></g></svg>",
+      "select": [0],
+      "expect_live_before": {
+        "align_left": false,
+        "align_center": true,
+        "space_after": 12.0
+      },
+      "writes": [
+        {"field": "space_before", "value": 4.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_space_after": 12.0, "jas_space_before": 4.0}}
+      ]
+    },
+    {
+      "name": "reset_panel_clears_all_fields_and_point_anchor",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:left-indent=\"10\" jas:list-style=\"bullet-disc\"></tspan><tspan>area</tspan></text><text x=\"200\" y=\"80\" font-size=\"12\" text-anchor=\"middle\"><tspan jas:role=\"paragraph\" jas:space-after=\"6\"></tspan><tspan>point</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"reset": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {}},
+        {"text_anchor": "", "wrapper": {}}
+      ]
+    }
+  ]
+}
