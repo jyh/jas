@@ -1,5 +1,5 @@
 {
-  "_doc": "Shared broken-XML corpus (row 825, row 860): ill-formed XML files must be refused by try_svg_to_document / trySvgToDocument (returning None / nil) and yield a single empty layer named \"Layer\" from svg_to_document / svgToDocument (never opening partial artwork or overwriting a duplicate attribute) across Rust, Swift, and Python. Positive controls pin valid XML shapes that must still open. File > Open asks open_svg_or_refuse / openSvgOrRefuse instead: a refused file opens no canvas at all, and `refused_notice` is what the person is told (workspace/dialogs/open_refused_notice.yaml), the same for every ill-formed case. The cases named stray_amp_in_* stop Foundation's own parser with a segmentation fault (macOS 27.3), so the Mac must refuse them before it. One fault is mended and not refused (the cases opens_without_*): a raw character that no XML file can hold is left out before the file is read, because this app itself saved such files until 2026-12-24 (svg_save/characters.json). Undeclared XML namespace prefixes (such as xlink:href without xmlns:xlink) and non-URI namespace declarations (such as xmlns:a=\"h tp://x\") are mended before the parser so all three readers open them (row 860).",
+  "_doc": "Shared broken-XML corpus (row 825, row 860): ill-formed XML files must be refused by try_svg_to_document / trySvgToDocument (returning None / nil) and yield a single empty layer named \"Layer\" from svg_to_document / svgToDocument (never opening partial artwork or overwriting a duplicate attribute) across Rust, Swift, and Python. Positive controls pin valid XML shapes that must still open. File > Open asks open_svg_or_refuse / openSvgOrRefuse instead: a refused file opens no canvas at all, and `refused_notice` is what the person is told (workspace/dialogs/open_refused_notice.yaml), the same for every ill-formed case. The cases named stray_amp_in_* stop Foundation's own parser with a segmentation fault (macOS 27.3), so the Mac must refuse them before it. So do the cases named *_before_a_relative_default_namespace (any namespace error, then an element with xmlns=\"notes\"): the Mac must not show its parser such a namespace. One fault is mended and not refused (the cases opens_without_*): a raw character that no XML file can hold is left out before the file is read, because this app itself saved such files until 2026-12-24 (svg_save/characters.json). Undeclared XML namespace prefixes (such as xlink:href without xmlns:xlink) and non-URI namespace declarations (such as xmlns:a=\"h tp://x\") are mended before the parser so all three readers open them (row 860).",
   "cases": [
     {
       "name": "duplicate_attr_on_child",
@@ -365,6 +365,23 @@
       "svg": "<svg xmlns=\"h tp://x\"><rect width=\"10\" height=\"10\"/></svg>",
       "well_formed": true,
       "expected_elements": 1
+    },
+    {
+      "name": "undeclared_prefix_before_a_relative_default_namespace",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><defs><rect id=\"r\" width=\"10\" height=\"10\"/></defs><use xlink:href=\"#r\"/><metadata xmlns=\"notes\"><a/></metadata></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "non_uri_namespace_before_a_relative_default_namespace",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"h tp://x\"><rect a:note=\"1\" width=\"10\" height=\"10\"/><metadata xmlns=\"notes\"><a/></metadata></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "cut_off_behind_a_relative_default_namespace",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><use xlink:href=\"#r\"/><metadata xmlns=\"notes\"><a",
+      "well_formed": false
     }
   ],
   "refused_notice": {

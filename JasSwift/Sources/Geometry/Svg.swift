@@ -4813,21 +4813,21 @@ func normalizeLegacyJasAttributes(_ svg: String) -> String {
 }
 
 /// The root of a file's tree plus any namespace prefixes synthesized onto the
-/// root after Foundation's parser refused the raw text, or `nil` when it cannot
-/// be read. Sound files bypass `mendSvgNamespaces` completely (row 860 review).
+/// root, or `nil` when it cannot be read. A sound file bypasses the mend (row
+/// 860 review), unless it holds what stops the parser when it is not sound.
 private func svgRootElementWithMended(_ svg: String) -> (XMLElement, Set<[UInt8]>)? {
     guard let body = svgBodyForParser(normalizeLegacyJasAttributes(svg)) else { return nil }
-    if let data = svgMarkTextGaps(body).data(using: .utf8),
-       let root = (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement() {
-        return (root, [])
+    func tree(_ text: String) -> XMLElement? {
+        guard let data = svgMarkTextGaps(text).data(using: .utf8) else { return nil }
+        return (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement()
     }
-    let (mended, added) = mendSvgNamespaces(body)
-    guard mended != body,
-          let data = svgMarkTextGaps(mended).data(using: .utf8),
-          let root = (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement() else {
-        return nil
-    }
-    return (root, added)
+    let mendFirst = holdsARelativeDefaultNamespace(body)
+    if !mendFirst, let root = tree(body) { return (root, []) }
+    guard let mend = mendSvgNamespaces(body),
+          mendFirst || !mend.added.isEmpty || mend.rewrote,
+          let root = tree(mend.text) else { return nil }
+    if mend.rewrote { restoreSaidNamespaces(root) }
+    return (root, mend.added)
 }
 
 /// The root of a file's tree, or `nil` when it cannot be read. EVERY reader of
@@ -9470,9 +9470,11 @@ private func decodeCssDataUrl(_ url: String) -> String? {
     }
     if isBase64 {
         guard let decoded = cssForgivingBase64Decode(raw) else { return nil }
-        return String(decoding: decoded, as: UTF8.self)
+        raw = decoded
     }
-    return String(decoding: raw, as: UTF8.self)
+    // A byte order mark says how the sheet is encoded and is no part of it.
+    let mark: [UInt8] = [0xEF, 0xBB, 0xBF]
+    return String(decoding: raw.starts(with: mark) ? raw[mark.count...] : raw[...], as: UTF8.self)
 }
 
 private func parseCssImportUrl(_ sc: [Unicode.Scalar], _ startPos: Int) -> (String, Int)? {

@@ -76,16 +76,17 @@ func svgForParser(_ svg: String) -> String? {
 
 /// Declares missing XML namespace prefixes (e.g. `xlink:href` without
 /// `xmlns:xlink`) on the root element and replaces non-URI `xmlns` /
-/// `xmlns:<p>` values (e.g. `xmlns:a="h tp://x"`) with a deterministic valid
-/// URI so Foundation's `XMLDocument` opens the same files as Rust and Python
-/// (row 860). Returns `(mended, addedPrefixUtf8)` where `addedPrefixUtf8` holds
-/// the UTF-8 bytes of prefixes synthesized onto the root so `isOldJasSvg` does
-/// not mistake them for the file's own declarations. Malformed markup is
-/// returned untouched for the parser to refuse.
-func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
+/// `xmlns:<p>` values (e.g. `xmlns:a="h tp://x"`), and a default namespace with
+/// no scheme (`xmlns="notes"`), with a deterministic valid URI, so Foundation's
+/// `XMLDocument` opens the same files as Rust and Python (row 860) and does not
+/// stop the app (`holdsARelativeDefaultNamespace`). `added` holds the UTF-8
+/// bytes of prefixes synthesized onto the root so `isOldJasSvg` does not mistake
+/// them for the file's own declarations; `rewrote` says that a URI was replaced,
+/// for `restoreSaidNamespaces`. `nil` for malformed markup, which is refused.
+func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, rewrote: Bool)? {
     let bytes = Array(body.utf8)
     let n = bytes.count
-    guard n > 0, bytes[0] == 0x3C else { return (body, []) } // '<'
+    guard n > 0, bytes[0] == 0x3C else { return nil } // '<'
 
     func isWs(_ b: UInt8) -> Bool {
         b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
@@ -302,6 +303,13 @@ func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
         return checkRange(hierStart, end, allowColon: true, allowAt: true, allowSlash: true, allowQuest: false)
     }
 
+    /// `scheme:` of RFC 3986: what makes a namespace absolute to libxml2.
+    func hasScheme(_ u: String) -> Bool {
+        let bs = Array(u.utf8)
+        guard let colon = bs.firstIndex(of: 0x3A), colon > 0, (bs[0] | 0x20) >= 0x61, (bs[0] | 0x20) <= 0x7A else { return false }
+        return bs[..<colon].allSatisfy { ((0x61...0x7A).contains($0 | 0x20)) || (0x30...0x39).contains($0) || $0 == 0x2B || $0 == 0x2D || $0 == 0x2E }
+    }
+
     let litCommentOpen: [UInt8] = Array("<!--".utf8)
     let litCommentClose: [UInt8] = Array("-->".utf8)
     let litCdataOpen: [UInt8] = Array("<![CDATA[".utf8)
@@ -328,35 +336,35 @@ func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
         guard let lt = bytes[i..<n].firstIndex(of: 0x3C) else { break }
         i = lt
         if startsWith(i, litCommentOpen) {
-            guard let end = findSeq(i + 4, litCommentClose) else { return (body, []) }
+            guard let end = findSeq(i + 4, litCommentClose) else { return nil }
             i = end + 3
             continue
         }
         if startsWith(i, litCdataOpen) {
-            guard let end = findSeq(i + 9, litCdataClose) else { return (body, []) }
+            guard let end = findSeq(i + 9, litCdataClose) else { return nil }
             i = end + 3
             continue
         }
         if i + 1 < n && bytes[i + 1] == 0x3F { // '<?'
-            guard let end = findSeq(i + 2, litPiClose) else { return (body, []) }
+            guard let end = findSeq(i + 2, litPiClose) else { return nil }
             i = end + 2
             continue
         }
         if i + 1 < n && bytes[i + 1] == 0x2F { // '</'
-            guard let end = bytes[(i + 2)..<n].firstIndex(of: 0x3E) else { return (body, []) }
+            guard let end = bytes[(i + 2)..<n].firstIndex(of: 0x3E) else { return nil }
             if !scopeStack.isEmpty { scopeStack.removeLast() }
             i = end + 1
             continue
         }
         if i + 1 < n && bytes[i + 1] == 0x21 { // '<!'
-            return (body, [])
+            return nil
         }
 
         // Start tag
         var j = i + 1
         let tagStart = j
         while j < n && !isWs(bytes[j]) && bytes[j] != 0x2F && bytes[j] != 0x3E { j += 1 }
-        if j == tagStart { return (body, []) }
+        if j == tagStart { return nil }
 
         var elemDeclared: [[UInt8]] = []
         var elemUsed: [String] = []
@@ -367,7 +375,7 @@ func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
         while true {
             let wsStart = j
             while j < n && isWs(bytes[j]) { j += 1 }
-            guard j < n else { return (body, []) }
+            guard j < n else { return nil }
             if bytes[j] == 0x3E { // '>'
                 if isRoot { rootInsertPos = j }
                 j += 1
@@ -379,21 +387,21 @@ func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
                 j += 2
                 break
             }
-            if j == wsStart { return (body, []) } // missing required space between attrs
+            if j == wsStart { return nil } // missing required space between attrs
 
             let attrStart = j
             while j < n && !isWs(bytes[j]) && bytes[j] != 0x3D && bytes[j] != 0x2F && bytes[j] != 0x3E { j += 1 }
             let attrEnd = j
-            if attrEnd == attrStart { return (body, []) }
+            if attrEnd == attrStart { return nil }
             while j < n && isWs(bytes[j]) { j += 1 }
-            guard j < n && bytes[j] == 0x3D else { return (body, []) } // '='
+            guard j < n && bytes[j] == 0x3D else { return nil } // '='
             j += 1
             while j < n && isWs(bytes[j]) { j += 1 }
-            guard j < n && (bytes[j] == 0x22 || bytes[j] == 0x27) else { return (body, []) }
+            guard j < n && (bytes[j] == 0x22 || bytes[j] == 0x27) else { return nil }
             let quote = bytes[j]
             let valStart = j + 1
-            guard let valEnd = bytes[valStart..<n].firstIndex(of: quote) else { return (body, []) }
-            if bytes[valStart..<valEnd].contains(0x3C) { return (body, []) }
+            guard let valEnd = bytes[valStart..<n].firstIndex(of: quote) else { return nil }
+            if bytes[valStart..<valEnd].contains(0x3C) { return nil }
             j = valEnd + 1
 
             let attrSlice = bytes[attrStart..<attrEnd]
@@ -415,8 +423,8 @@ func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
                 if checkUri, let unescaped = unescapeXmlAttr(valStart, valEnd), !unescaped.isEmpty {
                     let isReserved = unescaped.utf8.elementsEqual("http://www.w3.org/2000/xmlns/".utf8)
                         || unescaped.utf8.elementsEqual("http://www.w3.org/XML/1998/namespace".utf8)
-                    if !isReserved && !isValidRfc3986UriRef(unescaped) {
-                        uriRewrites.append((valStart, valEnd, "urn:jas:invalid-uri:\(percentEncodeUtf8(unescaped))"))
+                    if !isReserved && (!isValidRfc3986UriRef(unescaped) || (isDefaultXmlns && !hasScheme(unescaped))) {
+                        uriRewrites.append((valStart, valEnd, "\(svgSaidUriMark)\(percentEncodeUtf8(unescaped))"))
                     }
                 }
             } else if let ap = qnamePrefix(attrStart, attrEnd) {
@@ -436,7 +444,7 @@ func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
         i = j
     }
 
-    if missing.isEmpty && uriRewrites.isEmpty { return (body, []) }
+    if missing.isEmpty && uriRewrites.isEmpty { return (body, [], false) }
 
     // Build sorted edit list: (startByte, endByte, replacementUtf8)
     var edits: [(Int, Int, [UInt8])] = []
@@ -464,7 +472,53 @@ func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
         cursor = hi
     }
     if cursor < n { out.append(contentsOf: bytes[cursor..<n]) }
-    return (String(decoding: out, as: UTF8.self), addedSet)
+    return (String(decoding: out, as: UTF8.self), addedSet, !uriRewrites.isEmpty)
+}
+
+/// Stands before a namespace that Foundation's parser is not shown as the file
+/// says it; the file's own word follows, percent-encoded.
+private let svgSaidUriMark = "urn:jas:as-said:"
+
+/// Whether an element may say a default namespace with no scheme
+/// (`xmlns="notes"`). Foundation's parser stops the app with a segmentation
+/// fault, which `try?` does not catch, when any namespace error stands before
+/// such an element (macOS 27.3): a drawing cut out of a web page has both. By
+/// bytes and without the tags, so a comment can say yes too: that costs a walk.
+func holdsARelativeDefaultNamespace(_ body: String) -> Bool {
+    let b = Array(body.utf8), word = Array("xmlns".utf8)
+    func past(_ from: Int) -> Int { var k = from; while k < b.count, b[k] == 0x20 || b[k] == 0x09 || b[k] == 0x0A || b[k] == 0x0D { k += 1 }; return k }
+    var i = 0
+    while i + word.count < b.count {
+        guard b[i] == word[0], b[i..<(i + word.count)].elementsEqual(word) else { i += 1; continue }
+        i += word.count
+        var k = past(i)
+        guard k < b.count, b[k] == 0x3D else { continue }
+        k = past(k + 1)
+        guard k < b.count, b[k] == 0x22 || b[k] == 0x27 else { continue }
+        let start = k + 1
+        guard let end = b[start...].firstIndex(of: b[k]) else { return true }
+        i = end
+        // Every absolute one in use is `http:`, `https:` or `urn:`; any other is read whole by the mend.
+        let absolute = ["http:", "https:", "urn:"].contains { b[start..<end].starts(with: $0.utf8) }
+        if !absolute && start < end { return true }
+    }
+    return false
+}
+
+/// Gives a tree the namespaces its file says, where `mendSvgNamespaces` showed
+/// the parser others: `@namespace` and `[a|b]` of a style sheet go by them.
+func restoreSaidNamespaces(_ root: XMLElement) {
+    func said(_ uri: String?) -> String? {
+        guard let uri, uri.utf8.starts(with: svgSaidUriMark.utf8) else { return nil }
+        return String(decoding: uri.utf8.dropFirst(svgSaidUriMark.utf8.count), as: UTF8.self).removingPercentEncoding
+    }
+    var stack = [root]
+    while let e = stack.popLast() {
+        if let u = said(e.uri) { e.uri = u }
+        for n in e.namespaces ?? [] { if let u = said(n.stringValue) { n.stringValue = u } }
+        for a in e.attributes ?? [] { if let u = said(a.uri) { a.uri = u } }
+        for case let c as XMLElement in e.children ?? [] { stack.append(c) }
+    }
 }
 
 /// Mark runs of spaces/tabs inside text nodes so Foundation's XMLDocument does

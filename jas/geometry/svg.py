@@ -11404,8 +11404,9 @@ def _decode_css_data_url(url: str) -> str | None:
         decoded = _css_forgiving_base64_decode(bytes(raw))
         if decoded is None:
             return None
-        return decoded.decode("utf-8", "replace")
-    return bytes(raw).decode("utf-8", "replace")
+        raw = bytearray(decoded)
+    # A byte order mark says how the sheet is encoded and is no part of it.
+    return bytes(raw).removeprefix(b"\xef\xbb\xbf").decode("utf-8", "replace")
 
 
 def _parse_css_import_url(prelude: str, pos: int) -> tuple[str, int] | None:

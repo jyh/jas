@@ -1525,6 +1525,16 @@
       "name": "r779_import_nested_sublayer_and_non_css_mime",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import url(\"data:text/css;base64,QGltcG9ydCB1cmwoJ2RhdGE6dGV4dC9jc3MscmVjdHtmaWxsOiUyMzAwYWEwMH0nKSBsYXllcihzdWIpOw==\") layer(a);@import url(\"data:text/plain,circle{fill:blue}\");@import url(\"data:text/css,circle{fill:lime}#ignored\");@layer a.other{rect{fill:#ff0000}}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/><circle cx=\"36\" cy=\"10\" r=\"8\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#ff0000\"/><circle cx=\"36\" cy=\"10\" r=\"8\" fill=\"lime\"/></svg>"
+    },
+    {
+      "name": "r878_a_sheet_goes_by_a_relative_namespace",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><metadata xmlns=\"notes\"><x/></metadata><style>@namespace n \"notes\";@namespace m \"urn:notes\";rect{fill:#c00}svg:has(n|x) .a{fill:#0a0}svg:has(m|x) .b{fill:#0a0}</style><rect class=\"a\" x=\"1\" y=\"2\" width=\"9\" height=\"9\"/><rect class=\"b\" x=\"12\" y=\"2\" width=\"9\" height=\"9\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"1\" y=\"2\" width=\"9\" height=\"9\" fill=\"#0a0\"/><rect x=\"12\" y=\"2\" width=\"9\" height=\"9\" fill=\"#c00\"/></svg>"
+    },
+    {
+      "name": "r779_import_leaves_out_a_byte_order_mark",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>@import \"data:text/css,%EF%BB%BFrect%7Bfill:%230a0%7D\";@import \"data:text/css;base64,77u/Y2lyY2xle2ZpbGw6IzAwZn0=\";@import \"data:text/css,%EF%BB%BF%EF%BB%BFellipse%7Bfill:red%7D\";</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/><circle cx=\"30\" cy=\"10\" r=\"8\"/><ellipse cx=\"50\" cy=\"10\" rx=\"8\" ry=\"6\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\" fill=\"#0a0\"/><circle cx=\"30\" cy=\"10\" r=\"8\" fill=\"#00f\"/><ellipse cx=\"50\" cy=\"10\" rx=\"8\" ry=\"6\"/></svg>"
     }
   ]
 }

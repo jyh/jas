@@ -10887,11 +10887,11 @@ fn decode_css_data_url(url: &str) -> Option<String> {
         i += 1;
     }
     if is_base64 {
-        let decoded = css_forgiving_base64_decode(&raw)?;
-        Some(String::from_utf8_lossy(&decoded).into_owned())
-    } else {
-        Some(String::from_utf8_lossy(&raw).into_owned())
+        raw = css_forgiving_base64_decode(&raw)?;
     }
+    // A byte order mark says how the sheet is encoded and is no part of it.
+    let sheet = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+    Some(String::from_utf8_lossy(sheet).into_owned())
 }
 
 fn parse_css_import_url(prelude: &str, mut pos: usize) -> Option<(String, usize)> {
@@ -18990,7 +18990,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 70);
+        assert_eq!(cases.len(), 73);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
