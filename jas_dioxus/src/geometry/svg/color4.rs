@@ -676,222 +676,15 @@ fn has_top_comma(body: &str) -> bool {
     false
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CalcFnKind { Calc, Min, Max, Clamp }
-
-fn match_calc_prefix(b: &[u8], pos: usize) -> Option<(CalcFnKind, usize)> {
-    let rem = b.len().saturating_sub(pos);
-    if rem >= 13 && b[pos..pos + 13].eq_ignore_ascii_case(b"-webkit-calc(") { return Some((CalcFnKind::Calc, 13)); }
-    if rem >= 6 && b[pos..pos + 6].eq_ignore_ascii_case(b"clamp(") { return Some((CalcFnKind::Clamp, 6)); }
-    if rem >= 5 && b[pos..pos + 5].eq_ignore_ascii_case(b"calc(") { return Some((CalcFnKind::Calc, 5)); }
-    if rem >= 4 && b[pos..pos + 4].eq_ignore_ascii_case(b"min(") { return Some((CalcFnKind::Min, 4)); }
-    if rem >= 4 && b[pos..pos + 4].eq_ignore_ascii_case(b"max(") { return Some((CalcFnKind::Max, 4)); }
-    None
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CDim { Num, Pct, Ang }
-
-/// `(value, was_percent)`: a percentage is a kind of its own, never added to a number.
+/// Delegate color channel / hue / `color-mix()` math expressions to the shared
+/// CSS Values 4 evaluator in `foreign.rs` (`eval_css_calc_color`).
 fn eval_color_calc(
     raw: &str,
     pct_scale: Option<f64>,
     allow_angle: bool,
     env: Option<&HashMap<&'static str, f64>>,
 ) -> Option<(f64, bool)> {
-    let buf = trim_svg_ws(raw);
-    let b = buf.as_bytes();
-    match_calc_prefix(b, 0)?;
-    struct P<'a> {
-        buf: &'a str,
-        b: &'a [u8],
-        pos: usize,
-        pct_scale: Option<f64>,
-        allow_angle: bool,
-        env: Option<&'a HashMap<&'static str, f64>>,
-    }
-    impl<'a> P<'a> {
-        fn skip_ws(&mut self) -> bool {
-            let s = self.pos;
-            while self.pos < self.b.len() && is_svg_ws(self.b[self.pos]) { self.pos += 1; }
-            self.pos > s
-        }
-        fn close_paren_or_eof(&mut self) -> bool {
-            self.skip_ws();
-            if self.pos >= self.b.len() { return true; }
-            if self.b[self.pos] == b')' { self.pos += 1; return true; }
-            false
-        }
-        fn parse_math_fn(&mut self, depth: usize) -> Option<(f64, CDim)> {
-            if depth > 32 { return None; }
-            let (fk, plen) = match_calc_prefix(self.b, self.pos)?;
-            self.pos += plen;
-            if fk == CalcFnKind::Calc {
-                let v = self.parse_expr(depth + 1)?;
-                return self.close_paren_or_eof().then_some(v);
-            }
-            let mut args = Vec::new();
-            loop {
-                args.push(self.parse_expr(depth + 1)?);
-                self.skip_ws();
-                if self.b.get(self.pos) == Some(&b',') {
-                    self.pos += 1;
-                    continue;
-                }
-                if !self.close_paren_or_eof() { return None; }
-                break;
-            }
-            if fk == CalcFnKind::Clamp {
-                if args.len() != 3 { return None; }
-            } else if args.is_empty() {
-                return None;
-            }
-            let d0 = args[0].1;
-            if args.iter().any(|a| a.1 != d0) { return None; }
-            if args.iter().any(|a| a.0.is_nan()) { return Some((f64::NAN, d0)); }
-            let out = match fk {
-                CalcFnKind::Min => args.iter().map(|a| a.0).fold(f64::INFINITY, f64::min),
-                CalcFnKind::Max => args.iter().map(|a| a.0).fold(f64::NEG_INFINITY, f64::max),
-                CalcFnKind::Clamp => args[0].0.max(args[1].0.min(args[2].0)),
-                CalcFnKind::Calc => unreachable!(),
-            };
-            Some((out, d0))
-        }
-        fn parse_factor(&mut self, depth: usize) -> Option<(f64, CDim)> {
-            if depth > 32 { return None; }
-            self.skip_ws();
-            if self.pos >= self.b.len() { return None; }
-            if match_calc_prefix(self.b, self.pos).is_some() {
-                return self.parse_math_fn(depth + 1);
-            }
-            if self.b[self.pos] == b'(' {
-                self.pos += 1;
-                let v = self.parse_expr(depth + 1)?;
-                return self.close_paren_or_eof().then_some(v);
-            }
-            let i = self.pos;
-            if self.b[i].is_ascii_alphabetic()
-                || (self.b[i] == b'-' && self.b.get(i + 1).is_some_and(u8::is_ascii_alphabetic))
-            {
-                let mut j = i + 1;
-                while self.b.get(j).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'-' || *c == b'_') {
-                    j += 1;
-                }
-                if self.b.get(j) == Some(&b'(') { return None; }
-                let kw = self.buf[i..j].to_ascii_lowercase();
-                self.pos = j;
-                if let Some(env) = self.env && let Some(&ev) = env.get(kw.as_str()) {
-                    return Some((ev, CDim::Num));
-                }
-                return match kw.as_str() {
-                    "pi" => Some((std::f64::consts::PI, CDim::Num)),
-                    "e" => Some((std::f64::consts::E, CDim::Num)),
-                    "infinity" => Some((f64::INFINITY, CDim::Num)),
-                    "-infinity" => Some((f64::NEG_INFINITY, CDim::Num)),
-                    "nan" => Some((f64::NAN, CDim::Num)),
-                    _ => None,
-                };
-            }
-            let num_start = i;
-            let mut k = i;
-            if matches!(self.b.get(k), Some(b'+' | b'-')) { k += 1; }
-            let int_start = k;
-            while self.b.get(k).is_some_and(u8::is_ascii_digit) { k += 1; }
-            let mut has_d = k > int_start;
-            if self.b.get(k) == Some(&b'.') {
-                k += 1;
-                let f_start = k;
-                while self.b.get(k).is_some_and(u8::is_ascii_digit) { k += 1; }
-                has_d |= k > f_start;
-            }
-            if !has_d { return None; }
-            if matches!(self.b.get(k), Some(b'e' | b'E')) {
-                let mut j = k + 1;
-                if matches!(self.b.get(j), Some(b'+' | b'-')) { j += 1; }
-                let e_start = j;
-                while self.b.get(j).is_some_and(u8::is_ascii_digit) { j += 1; }
-                if j > e_start { k = j; }
-            }
-            let v = parse_svg_number_strict(&self.buf[num_start..k])?;
-            let u_start = k;
-            if self.b.get(k) == Some(&b'%') {
-                k += 1;
-            } else {
-                while self.b.get(k).is_some_and(u8::is_ascii_alphabetic) { k += 1; }
-            }
-            let unit = self.buf[u_start..k].to_ascii_lowercase();
-            self.pos = k;
-            if unit.is_empty() { return Some((v, CDim::Num)); }
-            if unit == "%" {
-                let ps = self.pct_scale?;
-                return Some((v * (ps / 100.0), CDim::Pct));
-            }
-            if self.allow_angle {
-                return match unit.as_str() {
-                    "deg" => Some((v, CDim::Ang)),
-                    "rad" => Some((v.to_degrees(), CDim::Ang)),
-                    "grad" => Some((v * 0.9, CDim::Ang)),
-                    "turn" => Some((v * 360.0, CDim::Ang)),
-                    _ => None,
-                };
-            }
-            None
-        }
-        fn parse_term(&mut self, depth: usize) -> Option<(f64, CDim)> {
-            let mut lhs = self.parse_factor(depth)?;
-            loop {
-                let saved = self.pos;
-                self.skip_ws();
-                if let Some(&op @ (b'*' | b'/')) = self.b.get(self.pos) {
-                    self.pos += 1;
-                    let rhs = self.parse_factor(depth)?;
-                    lhs = if op == b'*' {
-                        if lhs.1 == CDim::Num { (lhs.0 * rhs.0, rhs.1) }
-                        else if rhs.1 == CDim::Num { (lhs.0 * rhs.0, lhs.1) }
-                        else { return None; }
-                    } else {
-                        let dim = if rhs.1 == CDim::Num { lhs.1 }
-                        else if lhs.1 == rhs.1 { CDim::Num }
-                        else { return None; };
-                        (lhs.0 / rhs.0, dim)
-                    };
-                } else {
-                    self.pos = saved;
-                    break;
-                }
-            }
-            Some(lhs)
-        }
-        fn parse_expr(&mut self, depth: usize) -> Option<(f64, CDim)> {
-            let mut lhs = self.parse_term(depth)?;
-            loop {
-                let saved = self.pos;
-                let ws_b = self.skip_ws();
-                if let Some(&op @ (b'+' | b'-')) = self.b.get(self.pos) {
-                    if !ws_b { return None; }
-                    self.pos += 1;
-                    if !self.skip_ws() { return None; }
-                    let rhs = self.parse_term(depth)?;
-                    if lhs.1 != rhs.1 { return None; }
-                    lhs = (if op == b'+' { lhs.0 + rhs.0 } else { lhs.0 - rhs.0 }, lhs.1);
-                } else {
-                    self.pos = saved;
-                    break;
-                }
-            }
-            Some(lhs)
-        }
-    }
-    let mut p = P { buf, b, pos: 0, pct_scale, allow_angle, env };
-    let (val, dim) = p.parse_math_fn(0)?;
-    p.skip_ws();
-    if p.pos != p.b.len() { return None; }
-    let is_pct = dim == CDim::Pct;
-    if val.is_nan() { return Some((0.0, is_pct)); }
-    if val.is_infinite() {
-        return Some((if allow_angle { 0.0 } else if val.is_sign_positive() { 1e9 } else { -1e9 }, is_pct));
-    }
-    Some((val, is_pct))
+    super::foreign::eval_css_calc_color(raw, pct_scale, allow_angle, env)
 }
 
 fn parse_angle_tok(
@@ -908,7 +701,7 @@ fn parse_angle_tok(
         }
         return Some(Some(v));
     }
-    if match_calc_prefix(tok.as_bytes(), 0).is_some() {
+    if super::foreign::is_css_calc(tok) {
         return eval_color_calc(tok, None, true, env).map(|(v, _)| Some(v));
     }
     for (suf, mult) in [("turn", 360.0), ("grad", 0.9), ("deg", 1.0)] {
@@ -937,7 +730,7 @@ fn parse_channel_tok(
         }
         return Some((Some(v), false));
     }
-    if match_calc_prefix(tok.as_bytes(), 0).is_some() {
+    if super::foreign::is_css_calc(tok) {
         return eval_color_calc(tok, Some(pct_scale), false, env).map(|(v, p)| (Some(v), p));
     }
     if let Some(num) = tok.strip_suffix('%') {
@@ -1095,7 +888,7 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize, current_c
             };
         }
         let try_pct = |t: &str| -> Option<f64> {
-            let v = if match_calc_prefix(t.as_bytes(), 0).is_some() {
+            let v = if super::foreign::is_css_calc(t) {
                 // A sum is cut to 0 to 100 %, not refused.
                 let (v, is_pct) = eval_color_calc(t, Some(100.0), false, None)?;
                 return is_pct.then_some(cut_pct(v));

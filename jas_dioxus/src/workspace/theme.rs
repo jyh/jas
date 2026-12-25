@@ -1,42 +1,9 @@
-//! Theme constants and fill/stroke display helpers.
-
-use crate::geometry::element::Color;
+//! Theme constants.
 
 /// Brand logo SVG (color-baked, for use in menu bar, dialogs, and empty-state canvas).
 pub(crate) const BRAND_LOGO_SVG: &str = include_str!("../../../assets/brand/logo-baked.svg");
 /// Brand color (brass gold).
 pub(crate) const BRAND_COLOR: &str = "#C9900A";
-
-/// What to show in a fill or stroke square.
-pub(crate) enum FsDisplay {
-    Color(Color),
-    None,
-    Mixed,
-}
-
-/// CSS background string for a fill/stroke display state.
-pub(crate) fn fs_display_bg(d: &FsDisplay) -> String {
-    match d {
-        FsDisplay::Color(c) => {
-            let (r, g, b, _) = c.to_rgba();
-            format!("rgb({},{},{})", (r * 255.0).round() as u8, (g * 255.0).round() as u8, (b * 255.0).round() as u8)
-        }
-        // The diagonal red "no fill" indicator is drawn as an inline
-        // SVG child element by the widget (see is_none() callers),
-        // so the bare background here is a clean solid white that
-        // the diagonal sits on top of.
-        FsDisplay::None => "#fff".into(),
-        FsDisplay::Mixed => "#888".into(),
-    }
-}
-
-/// Label to show inside the square, if any.
-pub(crate) fn fs_display_label(d: &FsDisplay) -> Option<&'static str> {
-    match d {
-        FsDisplay::Mixed => Some("?"),
-        _ => Option::None,
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Theme colors — CSS variable references for dynamic appearance switching.
