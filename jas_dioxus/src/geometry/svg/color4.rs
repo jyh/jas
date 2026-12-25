@@ -10,7 +10,7 @@ use super::{lookup_named_color, parse_svg_number_strict, trim_svg_ws};
 /// Uncut CSS Color 4/5 value in its own color space.
 /// `None` in `c` or `alpha` denotes a CSS missing (`none`) or powerless component.
 #[derive(Clone, Copy, Debug)]
-struct CssColor {
+pub(super) struct CssColor {
     space: &'static str,
     c: [Option<f64>; 3],
     alpha: Option<f64>,
@@ -1003,7 +1003,7 @@ fn build_env(
     (env, env_none)
 }
 
-fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option<CssColor> {
+fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize, current_color: Option<CssColor>) -> Option<CssColor> {
     if depth > MAX_DEPTH { return None; }
     let s = trim_svg_ws(raw);
     if s.is_empty() { return None; }
@@ -1015,6 +1015,7 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
         alpha: Some(a),
     };
     if low == "transparent" { return allow_transparent.then_some(srgb_of(0.0, 0.0, 0.0, 0.0)); }
+    if low == "currentcolor" { return current_color; }
     if let Some((r, g, b)) = lookup_named_color(&low) {
         return Some(srgb_of(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0, 1.0));
     }
@@ -1059,8 +1060,8 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
     if kind == "light-dark" {
         let parts = split_top_commas(body)?;
         if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return None; }
-        let c1 = parse_color_inner(parts[0], true, depth + 1)?;
-        let _c2 = parse_color_inner(parts[1], true, depth + 1)?;
+        let c1 = parse_color_inner(parts[0], true, depth + 1, current_color)?;
+        let _c2 = parse_color_inner(parts[1], true, depth + 1, current_color)?;
         return Some(c1);
     }
 
@@ -1098,14 +1099,14 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
         let parse_stop = |seg: &str| -> Option<(CssColor, Option<f64>)> {
             let toks = split_top_tokens(seg)?;
             if toks.len() == 1 {
-                return Some((parse_color_inner(toks[0], true, depth + 1)?, None));
+                return Some((parse_color_inner(toks[0], true, depth + 1, current_color)?, None));
             }
             if toks.len() != 2 { return None; }
             if let Some(p0) = try_pct(toks[0]) {
-                return Some((parse_color_inner(toks[1], true, depth + 1)?, Some(p0)));
+                return Some((parse_color_inner(toks[1], true, depth + 1, current_color)?, Some(p0)));
             }
             if let Some(p1) = try_pct(toks[1]) {
-                return Some((parse_color_inner(toks[0], true, depth + 1)?, Some(p1)));
+                return Some((parse_color_inner(toks[0], true, depth + 1, current_color)?, Some(p1)));
             }
             None
         };
@@ -1219,7 +1220,7 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
     let mut idx = 0usize;
     if lhs[0].eq_ignore_ascii_case("from") {
         if lhs.len() < 5 { return None; }
-        origin = Some(parse_color_inner(lhs[1], true, depth + 1)?);
+        origin = Some(parse_color_inner(lhs[1], true, depth + 1, current_color)?);
         idx = 2;
     }
 
@@ -1340,8 +1341,98 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize) -> Option
     }
 }
 
-pub(super) fn parse_css_color4(s: &str) -> Option<Color> {
-    let col = parse_color_inner(s, false, 0)?;
+pub(super) const BLACK_CSS: CssColor = CssColor {
+    space: "srgb",
+    c: [Some(0.0), Some(0.0), Some(0.0)],
+    alpha: Some(1.0),
+};
+
+pub(super) fn color_uses_current_color(raw: &str) -> bool {
+    color_uses_current_color_inner(raw, 0)
+}
+
+fn color_uses_current_color_inner(raw: &str, depth: usize) -> bool {
+    if depth > MAX_DEPTH { return false; }
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return false; }
+    if s.eq_ignore_ascii_case("currentcolor") { return true; }
+    let Some((kind, inner)) = extract_fn_call(s) else { return false };
+    let body = trim_svg_ws(inner);
+    if body.is_empty() { return false; }
+    if kind == "light-dark" {
+        return split_top_commas(body).is_some_and(|parts| {
+            parts.len() == 2
+                && (color_uses_current_color_inner(parts[0], depth + 1)
+                    || color_uses_current_color_inner(parts[1], depth + 1))
+        });
+    }
+    if kind == "color-mix" {
+        let Some(parts) = split_top_commas(body) else { return false };
+        if parts.len() != 3 { return false; }
+        for seg in [parts[1], parts[2]] {
+            if let Some(toks) = split_top_tokens(seg) {
+                if (toks.len() == 1 || toks.len() == 2)
+                    && toks.iter().any(|t| color_uses_current_color_inner(t, depth + 1))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    if matches!(kind.as_str(), "rgb" | "rgba" | "hsl" | "hsla" | "hwb" | "lab" | "lch" | "oklab" | "oklch" | "color") {
+        if !has_top_comma(body) {
+            if let Some((lhs_s, _)) = split_top_slash(body) {
+                if let Some(lhs) = split_top_tokens(lhs_s) {
+                    if lhs.len() >= 5 && lhs[0].eq_ignore_ascii_case("from") {
+                        return color_uses_current_color_inner(lhs[1], depth + 1);
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+pub(super) fn format_css_color4(mut col: CssColor) -> Option<String> {
+    let needs_srgb = (col.space == "hsl" && col.c[1].is_some_and(|v| v < 0.0))
+        || (col.space == "hwb" && (col.c[1].is_some_and(|v| v < 0.0) || col.c[2].is_some_and(|v| v < 0.0)));
+    let needs_xyz = (matches!(col.space, "lab" | "lch") && col.c[0].is_some_and(|v| !(0.0..=100.0).contains(&v)))
+        || (matches!(col.space, "oklab" | "oklch") && col.c[0].is_some_and(|v| !(0.0..=1.0).contains(&v)))
+        || (matches!(col.space, "lch" | "oklch") && col.c[1].is_some_and(|v| v < 0.0));
+    if needs_srgb {
+        col = convert_color(col, "srgb")?;
+    } else if needs_xyz {
+        col = convert_color(col, "xyz-d65")?;
+    }
+    let fmt = |v: Option<f64>| -> Option<String> {
+        match v {
+            None => Some("none".to_string()),
+            Some(x) if x.is_finite() => Some(format!("{}", if x == 0.0 { 0.0 } else { x })),
+            Some(_) => None,
+        }
+    };
+    let f0 = fmt(col.c[0])?;
+    let f1 = fmt(col.c[1])?;
+    let f2 = fmt(col.c[2])?;
+    let fa = fmt(col.alpha)?;
+    if matches!(col.space, "lab" | "lch" | "oklab" | "oklch" | "hsl" | "hwb") {
+        Some(format!("{}({f0} {f1} {f2} / {fa})", col.space))
+    } else {
+        Some(format!("color({} {f0} {f1} {f2} / {fa})", col.space))
+    }
+}
+
+pub(super) fn parse_css_color4_raw(s: &str, current_color: Option<CssColor>) -> Option<CssColor> {
+    parse_color_inner(s, true, 0, current_color)
+}
+
+pub(super) fn parse_css_color4_with_current(s: &str, allow_transparent: bool, current_color: Option<CssColor>) -> Option<Color> {
+    let col = parse_color_inner(s, allow_transparent, 0, current_color)?;
     let (r, g, b, a) = css_color_to_srgb_clamped(col)?;
     Some(Color::Rgb { r, g, b, a })
+}
+
+pub(super) fn parse_css_color4(s: &str) -> Option<Color> {
+    parse_css_color4_with_current(s, false, None)
 }

@@ -1510,6 +1510,11 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
             .iter()
             .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
+        || (node.attrs.contains_key("color")
+            && only.attrs.get("color").is_some_and(|v| {
+                let t = trim_svg_ws(v);
+                !t.eq_ignore_ascii_case("currentcolor") && super::color4::color_uses_current_color(t)
+            }))
         || has_a_place && (node.attrs.contains_key("clip-path") || node.attrs.contains_key("mask"))
     { return false; }
     let mut only = node.children.remove(0);
@@ -3216,7 +3221,13 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             "initial" => { if p != LINE { here.named.remove(p); } }
             _ if p == "color" => {
                 if low != "currentcolor" && is_valid_color_value(v) {
-                    here.named.insert(p, v.to_string());
+                    let resolved = if super::color4::color_uses_current_color(v) {
+                        let parent_c = here.named.get("color").map(String::as_str).unwrap_or(BLACK);
+                        resolve_color_current_color(v, parent_c)
+                    } else {
+                        v.to_string()
+                    };
+                    here.named.insert(p, resolved);
                 }
             }
             _ => {
@@ -3495,26 +3506,41 @@ fn both_corners(node: &mut XmlNode) {
     }
 }
 
-fn paint_uses_current_color(val: &str) -> bool {
-    let t = trim_svg_ws(val);
-    if t.eq_ignore_ascii_case("currentcolor") {
-        return true;
-    }
-    if let Some((_, _, rest)) = super::split_paint_url(t) {
-        return rest.eq_ignore_ascii_case("currentcolor");
-    }
-    false
-}
-
-fn resolve_paint_current_color(val: &str, current: &str) -> String {
+fn resolve_color_current_color(val: &str, current: &str) -> String {
     let t = trim_svg_ws(val);
     if t.eq_ignore_ascii_case("currentcolor") {
         return current.to_string();
     }
-    if let Some((head, _, rest)) = super::split_paint_url(t) {
-        if rest.eq_ignore_ascii_case("currentcolor") {
-            return format!("{head} {current}");
+    if !super::color4::color_uses_current_color(t) {
+        return val.to_string();
+    }
+    let cur_css = super::color4::parse_css_color4_raw(current, None).unwrap_or(super::color4::BLACK_CSS);
+    if let Some(res) = super::color4::parse_css_color4_raw(t, Some(cur_css)) {
+        if let Some(formatted) = super::color4::format_css_color4(res) {
+            return formatted;
         }
+    }
+    val.to_string()
+}
+
+fn paint_uses_current_color(val: &str) -> bool {
+    let t = trim_svg_ws(val);
+    if let Some((_, _, rest)) = super::split_paint_url(t) {
+        return super::color4::color_uses_current_color(rest);
+    }
+    super::color4::color_uses_current_color(t)
+}
+
+fn resolve_paint_current_color(val: &str, current: &str) -> String {
+    let t = trim_svg_ws(val);
+    if let Some((head, _, rest)) = super::split_paint_url(t) {
+        if super::color4::color_uses_current_color(rest) {
+            return format!("{head} {}", resolve_color_current_color(rest, current));
+        }
+        return val.to_string();
+    }
+    if super::color4::color_uses_current_color(t) {
+        return resolve_color_current_color(t, current);
     }
     val.to_string()
 }
@@ -3865,7 +3891,11 @@ fn is_ours(node: &XmlNode, here: &Above) -> bool {
 /// Whether a text or a tspan says its paint in the form our own writer gives
 /// it: no `currentColor`, no word of CSS, no unit.
 fn paints_as_we_do(node: &XmlNode) -> bool {
-    let our_paint = |v: &str| v == "none" || v.starts_with("url(#") || (v.starts_with("rgb") && !v.contains([' ', '%']));
+    let our_paint = |v: &str| {
+        v == "none"
+            || (v.starts_with("url(#") && !paint_uses_current_color(v))
+            || (v.starts_with("rgb") && !v.contains([' ', '%']))
+    };
     let one_of = |p: &str, words: &[&str]| node.attrs.get(p).is_none_or(|v| words.contains(&v.as_str()));
     ["fill", "stroke"].iter().all(|p| node.attrs.get(*p).is_none_or(|v| our_paint(v)))
         && ["fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"].iter().all(|p| is_number(node, p, ""))
