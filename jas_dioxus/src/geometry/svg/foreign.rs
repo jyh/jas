@@ -4412,16 +4412,18 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                 }
                 match tag {
                     TEXT => {
-                        let text = std::mem::take(&mut child.text);
+                        let mut text = std::mem::take(&mut child.text);
                         let letters = !trim_svg_ws(&text).is_empty() || (top.here.keep_spaces && !text.contains('\n'));
                         if letters {
                             seen_letters = true;
+                        } else if nxt.x.is_some() || nxt.y.is_some() {
+                            text.clear(); // A blank at a new place of its own is no part of the line before it (row 824).
                         }
                         cur_runs.push(Run {
                             attrs: top.outer.clone().unwrap_or_default(),
                             named: top.here.named.clone(),
+                            bare: top.outer.is_none() || text.is_empty(),
                             text,
-                            bare: top.outer.is_none(),
                             keep_spaces: top.here.keep_spaces,
                             at: if letters { std::mem::take(&mut nxt) } else { Place::default() },
                             font: top.here.font,
@@ -5127,6 +5129,8 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
         // Only the root frame keeps non-tspan/non-text children back on `node`.
         is_root: bool,
         before_len: usize,
+        /// The place that waited for a letter when this span began.
+        place_before: Place,
         emit_empty_if_unchanged: bool,
         says_if_empty: Option<HashMap<String, String>>,
     }
@@ -5137,6 +5141,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
         remaining: root_kids.into_iter(),
         is_root: true,
         before_len: out.len(),
+        place_before: *next,
         emit_empty_if_unchanged: false,
         says_if_empty: None,
     }];
@@ -5158,14 +5163,17 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
             }
             match strip_ns(&child.tag) {
                 TEXT => {
-                    let text = std::mem::take(&mut child.text);
+                    let mut text = std::mem::take(&mut child.text);
                     // The file's indentation is no letter, and takes no place.
                     let letters = !trim_svg_ws(&text).is_empty() || (top.here.keep_spaces && !text.contains('\n'));
+                    if !ours && !letters && (next.x.is_some() || next.y.is_some()) {
+                        text.clear(); // A blank at a new place of its own is no part of the line before it (row 824).
+                    }
                     out.push(Run {
                         attrs: top.outer.clone().unwrap_or_default(),
                         named: top.here.named.clone(),
+                        bare: top.outer.is_none() || text.is_empty(),
                         text,
-                        bare: top.outer.is_none(),
                         keep_spaces: top.here.keep_spaces,
                         at: if letters { std::mem::take(next) } else { Place::default() },
                         font: top.here.font,
@@ -5174,6 +5182,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                 }
                 "tspan" | "a" => {
                     let link = strip_ns(&child.tag) == "a";
+                    let place_before = *next;
                     let mut inner = top.here.clone();
                     open_font(&mut child);
                     take_named(&mut child, &mut inner);
@@ -5228,6 +5237,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                         remaining: kids.into_iter(),
                         is_root: false,
                         before_len: out.len(),
+                        place_before,
                         emit_empty_if_unchanged: emit_empty,
                         says_if_empty: emit_empty.then_some(says),
                     });
@@ -5240,6 +5250,8 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
             }
         } else {
             let done = stack.pop().unwrap();
+            // A span with no letter names no place for the next one.
+            if !done.is_root && out.len() == done.before_len { *next = done.place_before; }
             // An empty tspan of the text's own: a paragraph mark.
             if done.emit_empty_if_unchanged && out.len() == done.before_len {
                 out.push(Run {

@@ -14296,8 +14296,8 @@ def _settle_gather_runs(
         return items
 
     text_font = here.font if text_font_override is None else text_font_override
-    # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty]
-    stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None]]
+    # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty, the place before it]
+    stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None, None]]
     while stack:
         top = stack[-1]
         items = top[2]
@@ -14316,12 +14316,15 @@ def _settle_gather_runs(
                     nxt.dy = 0.0
                 else:
                     at = _SettlePlace()
+                    # A blank at a new place of its own is no part of the line before it (row 824).
+                    if not ours and (nxt.x is not None or nxt.y is not None):
+                        text = ""
                 outer = top[0]
                 out.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},
                     named=dict(top_here.named),
                     text=text,
-                    bare=(outer is None),
+                    bare=(outer is None or text == ""),
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,
@@ -14346,6 +14349,7 @@ def _settle_gather_runs(
                     link = ctag == "a"
                     top_here = top[1]
                     inner = top_here.clone()
+                    before = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy)
                     _settle_open_font(child)
                     _settle_take_named(child, inner)
                     if not ours:
@@ -14388,13 +14392,16 @@ def _settle_gather_runs(
                     emit_empty = parent_outer_none and not link
                     stack.append([
                         next_outer, inner, _stream(child), 0, False,
-                        len(out), emit_empty, says if emit_empty else None,
+                        len(out), emit_empty, says if emit_empty else None, before,
                     ])
                 else:
                     if top[4]:  # is_root
                         kept_non_text.append(child)
         else:
             done = stack.pop()
+            # A span with no letter names no place for the next one.
+            if done[8] is not None and len(out) == done[5]:
+                nxt.x, nxt.y, nxt.dx, nxt.dy = done[8].x, done[8].y, done[8].dx, done[8].dy
             if done[6] and len(out) == done[5]:
                 done_here: _SettleAbove = done[1]
                 out.append(_SettleRun(
@@ -15011,6 +15018,9 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     nxt.dy = 0.0
                 else:
                     at = _SettlePlace()
+                    # A blank at a new place of its own is no part of the line before it (row 824).
+                    if nxt.x is not None or nxt.y is not None:
+                        txt = ""
                 outer = top[0]
                 cur_runs.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},

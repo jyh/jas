@@ -4134,12 +4134,14 @@ private func settleText(_ node: XMLElement, _ above: Above) {
             let topHere = stack[topIdx].here
             let isRoot = stack[topIdx].isRoot
             if child.kind == .text {
-                let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+                var text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
                 if text.isEmpty { continue }
                 let letters = !trimmed(text).isEmpty || (topHere.keepSpaces && !text.contains("\n"))
-                if letters { seenLetters = true }
+                if letters { seenLetters = true } else if nxt.x != nil || nxt.y != nil {
+                    text = ""  // A blank at a new place of its own is no part of the line before it (row 824).
+                }
                 curRuns.append(Run(
-                    attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil,
+                    attrs: outer ?? [:], named: topHere.named, text: text, bare: outer == nil || text.isEmpty,
                     keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
                     hidden: topHere.hidden
                 ))
@@ -4724,6 +4726,8 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         let outer: [String: String]?
         let here: Above
         let beforeLen: Int
+        /// The place that waited for a letter when this span began.
+        let placeBefore: Place
         let emitEmpty: Bool
         let saysIfEmpty: [String: String]
     }
@@ -4746,12 +4750,14 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
     }
     var stack = [GFrame(
         pieces: takePieces(root), idx: 0, outer: rootOuter, here: rootHere,
-        beforeLen: out.count, emitEmpty: false, saysIfEmpty: [:]
+        beforeLen: out.count, placeBefore: next, emitEmpty: false, saysIfEmpty: [:]
     )]
     while !stack.isEmpty {
         let topIdx = stack.count - 1
         if stack[topIdx].idx >= stack[topIdx].pieces.count {
             let done = stack.removeLast()
+            // A span with no letter names no place for the next one.
+            if !stack.isEmpty && out.count == done.beforeLen { next = done.placeBefore }
             // An empty tspan of the text's own: a paragraph mark.
             if done.emitEmpty && out.count == done.beforeLen {
                 out.append(Run(attrs: done.saysIfEmpty, named: done.here.named, text: "", bare: false, keepSpaces: done.here.keepSpaces, font: done.here.font, hidden: done.here.hidden))
@@ -4763,11 +4769,14 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         let outer = stack[topIdx].outer
         let here = stack[topIdx].here
         if child.kind == .text {
-            let text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
+            var text = (child.stringValue ?? "").replacingOccurrences(of: svgGapMark, with: "")
             if text.isEmpty { continue }
             // The file's indentation is no letter, and takes no place.
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
-            out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
+            if !ours && !letters && (next.x != nil || next.y != nil) {
+                text = ""  // A blank at a new place of its own is no part of the line before it (row 824).
+            }
+            out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil || text.isEmpty, keepSpaces: here.keepSpaces,
                            at: letters ? next : Place(), font: here.font, hidden: here.hidden))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
@@ -4789,6 +4798,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             let link = e.tag == "a"
             guard link || e.tag == "tspan" else { continue }
             e.detach()
+            let placeBefore = next
             var inner = here
             openFont(e)
             takeNamed(e, &inner)
@@ -4826,7 +4836,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             let emitEmpty = (outer == nil && !link)
             stack.append(GFrame(
                 pieces: takePieces(e), idx: 0, outer: nextOuter, here: inner,
-                beforeLen: out.count, emitEmpty: emitEmpty, saysIfEmpty: emitEmpty ? says : [:]
+                beforeLen: out.count, placeBefore: placeBefore, emitEmpty: emitEmpty, saysIfEmpty: emitEmpty ? says : [:]
             ))
         }
     }
