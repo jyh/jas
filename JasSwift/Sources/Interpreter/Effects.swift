@@ -3481,8 +3481,8 @@ public func syncAlignKeyObjectFromSelection(model: Model, store: StateStore,
             cur = next
         }
         let stillSelected = doc.selection.contains { $0.path == cur }
-        let sameElement = previous.map { $0.tryGetElement(keyPath) == doc.tryGetElement(cur) } ?? true
-        if stillSelected && sameElement {
+        let exists = doc.tryGetElement(cur) != nil
+        if stillSelected && exists {
             if cur != keyPath {
                 let marker: [String: Any] = ["__path__": cur]
                 store.set("align_key_object_path", marker)

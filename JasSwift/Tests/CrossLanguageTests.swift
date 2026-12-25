@@ -1856,32 +1856,37 @@ private func preservationPinReport(
         return []
     }
 
+    func buildItem(_ item: [String: Any], _ name: String) -> Element? {
+        let id = item["id"] as! String
+        switch item["type"] as! String {
+        case "rect":
+            var mask: Mask? = nil
+            if (item["masked"] as? Bool) == true {
+                let mc = Element.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m_\(id)"))
+                mask = Mask(
+                    subtreeElement: .group(Group(children: [mc])),
+                    clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+                )
+            }
+            let x = (item["x"] as! NSNumber).doubleValue
+            return .rect(Rect(x: x, y: 0, width: 10, height: 10, mask: mask, id: id))
+        case "text":
+            let x = (item["x"] as! NSNumber).doubleValue
+            let y = (item["y"] as! NSNumber).doubleValue
+            let content = item["content"] as! String
+            return .text(Text(x: x, y: y, content: content, fontSize: 12, id: id))
+        case "group":
+            let sub = (item["children"] as! [[String: Any]]).compactMap { buildItem($0, name) }
+            return .group(Group(children: sub, id: id))
+        default:
+            Issue.record("\(name): unknown item type")
+            return nil
+        }
+    }
+
     for tc in cases {
         let name = tc["name"] as! String
-        var children: [Element] = []
-        for item in tc["items"] as! [[String: Any]] {
-            let id = item["id"] as! String
-            switch item["type"] as! String {
-            case "rect":
-                var mask: Mask? = nil
-                if (item["masked"] as? Bool) == true {
-                    let mc = Element.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m_\(id)"))
-                    mask = Mask(
-                        subtreeElement: .group(Group(children: [mc])),
-                        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
-                    )
-                }
-                let x = (item["x"] as! NSNumber).doubleValue
-                children.append(.rect(Rect(x: x, y: 0, width: 10, height: 10, mask: mask, id: id)))
-            case "text":
-                let x = (item["x"] as! NSNumber).doubleValue
-                let y = (item["y"] as! NSNumber).doubleValue
-                let content = item["content"] as! String
-                children.append(.text(Text(x: x, y: y, content: content, fontSize: 12, id: id)))
-            default:
-                Issue.record("\(name): unknown item type")
-            }
-        }
+        let children: [Element] = (tc["items"] as! [[String: Any]]).compactMap { buildItem($0, name) }
         let sel = (tc["initial_selection"] as! [[Int]]).map { ElementSelection.all($0) }
         let doc = Document(layers: [Layer(name: "L1", children: children)], selectedLayer: 0, selection: sel)
         let model = Model(document: doc)

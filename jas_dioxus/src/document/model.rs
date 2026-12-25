@@ -768,11 +768,8 @@ impl Model {
                 }
             }
             let selected = self.document.selection.iter().any(|es| es.path == cur);
-            let same = match (old.get_element(&old_path), self.document.get_element(&cur)) {
-                (Some(a), Some(b)) => std::ptr::eq(a, b) || a == b,
-                _ => false,
-            };
-            if selected && same {
+            let exists = self.document.get_element(&cur).is_some();
+            if selected && exists {
                 w.path = cur;
             } else {
                 w.dropped = true;

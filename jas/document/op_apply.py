@@ -796,6 +796,30 @@ class PathRemap:
         )
 
     @classmethod
+    def delete_many(cls, deleted_paths: list[tuple[int, ...]]) -> "PathRemap":
+        """Sequence of deletions applied in order (each path resolved against
+        the tree as it stood right before that deletion). Exact inverse applies
+        the corresponding insertions in reverse order."""
+        ds = tuple(deleted_paths)
+
+        def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            q: tuple[int, ...] | None = p
+            for d in ds:
+                q = _remap_path_after_delete(q, d)
+                if q is None:
+                    return None
+            return q
+
+        def inv(p: tuple[int, ...]) -> tuple[int, ...] | None:
+            q = p
+            for d in reversed(ds):
+                if d:
+                    q = _remap_path_after_insert(q, d[:-1], d[-1])
+            return q
+
+        return cls(fwd, inv)
+
+    @classmethod
     def insert(cls, parent: tuple[int, ...], index: int) -> "PathRemap":
         ins_path = parent + (index,)
         return cls(
@@ -1055,7 +1079,17 @@ def apply_delete_selection(model: Model) -> tuple[bool, list[str]]:
     if not doc.selection:
         return (False, [])
     targets = selection_to_ids(doc)
-    model.document = doc.delete_selection()
+    candidates = sorted(
+        {es.path for es in doc.selection if doc.get_element_opt(es.path) is not None},
+        reverse=True,
+    )
+    deleted: list[tuple[int, ...]] = []
+    cur = doc
+    for p in candidates:
+        if cur.get_element_opt(p) is not None:
+            deleted.append(p)
+            cur = cur.delete_element(p)
+    model.edit_document_with_remap(doc.delete_selection(), PathRemap.delete_many(deleted))
     return (True, targets)
 
 

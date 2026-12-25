@@ -1226,19 +1226,23 @@ class CrossLanguageTest(absltest.TestCase):
             sub = elem.mask.subtree
             return [getattr(c, "id", None) for c in getattr(sub, "children", ())]
 
+        def _build_item(item):
+            if item["type"] == "rect":
+                mask = None
+                if item.get("masked"):
+                    m_child = Rect(x=0, y=0, width=5, height=5, id=f"m_{item['id']}")
+                    mask = Mask(subtree=Group(children=(m_child,)), clip=True, invert=False, disabled=False, linked=True)
+                return Rect(x=float(item["x"]), y=0.0, width=10.0, height=10.0, id=item["id"], mask=mask)
+            if item["type"] == "text":
+                return Text(x=float(item["x"]), y=float(item["y"]), content=item["content"], font_size=12.0, id=item["id"])
+            if item["type"] == "group":
+                return Group(children=tuple(_build_item(c) for c in item["children"]), id=item["id"])
+            raise ValueError(f"unknown item type: {item['type']}")
+
         data = json.loads(_read_fixture("operations/focus_paths_after_structural_edits.json"))
         for case in data["cases"]:
             name = case["name"]
-            children = []
-            for item in case["items"]:
-                if item["type"] == "rect":
-                    mask = None
-                    if item.get("masked"):
-                        m_child = Rect(x=0, y=0, width=5, height=5, id=f"m_{item['id']}")
-                        mask = Mask(subtree=Group(children=(m_child,)), clip=True, invert=False, disabled=False, linked=True)
-                    children.append(Rect(x=float(item["x"]), y=0.0, width=10.0, height=10.0, id=item["id"], mask=mask))
-                elif item["type"] == "text":
-                    children.append(Text(x=float(item["x"]), y=float(item["y"]), content=item["content"], font_size=12.0, id=item["id"]))
+            children = [_build_item(item) for item in case["items"]]
             sel = Selection(ElementSelection.all(tuple(p)) for p in case["initial_selection"])
             doc = Document(layers=(Layer(children=tuple(children), name="L1"),), selected_layer=0, selection=sel)
             model = Model(document=doc)

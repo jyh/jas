@@ -356,6 +356,144 @@
       "expect": {
         "align_key": [0, 0]
       }
+    },
+    {
+      "name": "mask_shifted_by_delete_selection_above",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0],
+        "mask_isolation": [0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "mask_closed_by_delete_selection_of_self",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": null,
+        "mask_isolation": null,
+        "stroke_in_mask_of_id": null,
+        "stroke_in_layer_index": 0,
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "mask_delete_selection_undo_restores_path",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "typing_closed_by_delete_selection_of_self",
+      "kind": "typing",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "Hello"},
+        {"type": "text", "id": "t2", "x": 10, "y": 80, "content": "Hello"}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"typing_path": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": null,
+        "text_by_id": {"t2": "Hello"}
+      }
+    },
+    {
+      "name": "align_key_closed_by_delete_selection",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"}
+      ],
+      "expect": {
+        "align_key": null
+      }
+    },
+    {
+      "name": "align_key_kept_when_child_added_inside_key_group",
+      "kind": "align_key",
+      "items": [
+        {"type": "group", "id": "g", "children": [
+          {"type": "rect", "id": "r1", "x": 0}
+        ]},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"align_key": [0, 0]},
+      "steps": [
+        {"op": "insert_at", "parent_path": [0, 0], "index": 0, "element": {"Rect": {"x": 5.0, "y": 0.0, "width": 5.0, "height": 5.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "fill_gradient": null, "stroke_gradient": null, "common": {"opacity": 1.0, "mode": "normal", "transform": null, "locked": false, "visibility": "Preview", "mask": null, "name": null, "id": "ins"}}}}
+      ],
+      "expect": {
+        "align_key": [0, 0]
+      }
+    },
+    {
+      "name": "align_key_kept_when_child_deleted_inside_key_group",
+      "kind": "align_key",
+      "items": [
+        {"type": "group", "id": "g", "children": [
+          {"type": "rect", "id": "r1", "x": 0},
+          {"type": "rect", "id": "r2", "x": 20}
+        ]},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"align_key": [0, 0]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0, 0]}
+      ],
+      "expect": {
+        "align_key": [0, 0]
+      }
     }
   ]
 }

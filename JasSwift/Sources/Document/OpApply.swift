@@ -679,6 +679,8 @@ public enum PathRemap: Sendable {
     case unwrapLayer(removed: [ElementPath], newLayerIndex: Int)
     case moveElements(roots: [ElementPath], at: ElementPath, index: Int)
     case unmoveElements(roots: [ElementPath], at: ElementPath, index: Int)
+    case deleteMany(deletedPaths: [ElementPath])
+    case undeleteMany(deletedPaths: [ElementPath])
 
     /// Exact inverse map for undo.
     public func inverse() -> PathRemap {
@@ -704,6 +706,10 @@ public enum PathRemap: Sendable {
             return .unmoveElements(roots: roots, at: at, index: index)
         case .unmoveElements(let roots, let at, let index):
             return .moveElements(roots: roots, at: at, index: index)
+        case .deleteMany(let deletedPaths):
+            return .undeleteMany(deletedPaths: deletedPaths)
+        case .undeleteMany(let deletedPaths):
+            return .deleteMany(deletedPaths: deletedPaths)
         }
     }
 
@@ -832,6 +838,21 @@ public enum PathRemap: Sendable {
                 }
             }
             return q
+        case .deleteMany(let deletedPaths):
+            var q = path
+            for d in deletedPaths {
+                guard let next = remapPathAfterDelete(q, d) else { return nil }
+                q = next
+            }
+            return q
+        case .undeleteMany(let deletedPaths):
+            var q = path
+            for d in deletedPaths.reversed() {
+                if let idx = d.last {
+                    q = remapPathAfterInsert(q, Array(d.dropLast()), idx)
+                }
+            }
+            return q
         }
     }
 }
@@ -915,9 +936,21 @@ func applyDeleteElementAt(_ model: Model, _ path: ElementPath) -> (Bool, [String
 /// ids and `true` iff the selection was non-empty. Mirrors Rust
 /// `apply_delete_selection`.
 func applyDeleteSelection(_ model: Model) -> (Bool, [String]) {
-    if model.document.selection.isEmpty { return (false, []) }
-    let targets = selectionToIds(model.document)
-    model.setDocument(model.document.deleteSelection())
+    let doc = model.document
+    if doc.selection.isEmpty { return (false, []) }
+    let targets = selectionToIds(doc)
+    let sortedPaths = Set(
+        doc.selection.filter { doc.tryGetElement($0.path) != nil }.map { doc.deletionTarget($0.path) }
+    )
+        .sorted { $0.lexicographicallyPrecedes($1) }.reversed()
+    var sim = doc
+    var deleted: [ElementPath] = []
+    for path in sortedPaths where sim.tryGetElement(path) != nil {
+        let actual = sim.deletionTarget(path)
+        sim = sim.deleteElement(path)
+        deleted.append(actual)
+    }
+    model.editDocument(doc.deleteSelection(), remap: .deleteMany(deletedPaths: deleted))
     return (true, targets)
 }
 

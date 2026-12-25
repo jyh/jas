@@ -644,6 +644,12 @@ pub enum PathRemap {
         at: ElementPath,
         index: usize,
     },
+    DeleteMany {
+        deleted_paths: Vec<ElementPath>,
+    },
+    UndeleteMany {
+        deleted_paths: Vec<ElementPath>,
+    },
 }
 
 impl PathRemap {
@@ -707,6 +713,12 @@ impl PathRemap {
                     at: at.clone(),
                     index: *index,
                 }
+            }
+            PathRemap::DeleteMany { deleted_paths } => {
+                PathRemap::UndeleteMany { deleted_paths: deleted_paths.clone() }
+            }
+            PathRemap::UndeleteMany { deleted_paths } => {
+                PathRemap::DeleteMany { deleted_paths: deleted_paths.clone() }
             }
         }
     }
@@ -874,6 +886,22 @@ impl PathRemap {
                 }
                 Some(q)
             }
+            PathRemap::DeleteMany { deleted_paths } => {
+                let mut q = path.to_vec();
+                for d in deleted_paths {
+                    q = remap_path_after_delete(&q, d)?;
+                }
+                Some(q)
+            }
+            PathRemap::UndeleteMany { deleted_paths } => {
+                let mut q = path.to_vec();
+                for d in deleted_paths.iter().rev() {
+                    if let Some((&idx, parent)) = d.split_last() {
+                        q = remap_path_after_insert(&q, parent, idx);
+                    }
+                }
+                Some(q)
+            }
         }
     }
 }
@@ -971,13 +999,31 @@ pub fn apply_delete_element_at(
 /// was non-empty (an empty selection is a no-op that journals nothing). The
 /// document's serialized selection IS the operand — no params.
 pub fn apply_delete_selection(model: &mut Model) -> (bool, Vec<String>) {
-    let doc = model.document();
+    let doc = model.document().clone();
     if doc.selection.is_empty() {
         return (false, Vec::new());
     }
-    let targets = controller::selection_to_ids(doc);
+    let targets = controller::selection_to_ids(&doc);
+    let mut paths: Vec<ElementPath> = doc
+        .selection
+        .iter()
+        .filter(|es| doc.get_element(&es.path).is_some())
+        .map(|es| doc.deletion_target(&es.path))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths.reverse();
+    let mut sim = doc.clone();
+    let mut deleted: Vec<ElementPath> = Vec::new();
+    for path in paths {
+        if sim.get_element(&path).is_some() {
+            let actual = sim.deletion_target(&path);
+            sim = sim.delete_element(&path);
+            deleted.push(actual);
+        }
+    }
     let new_doc = doc.delete_selection();
-    model.edit_document(new_doc);
+    model.edit_document_with_remap(new_doc, PathRemap::DeleteMany { deleted_paths: deleted });
     (true, targets)
 }
 

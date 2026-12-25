@@ -372,7 +372,10 @@ class Model:
                 self.align_key_object_path = None
             else:
                 still_sel = any(es.path == mapped_kp for es in self._document.selection)
-                same_el = old_doc.get_element_opt(old_kp) == self._document.get_element_opt(mapped_kp)
+                if remaps:
+                    same_el = self._document.get_element_opt(mapped_kp) is not None
+                else:
+                    same_el = old_doc.get_element_opt(old_kp) == self._document.get_element_opt(mapped_kp)
                 self.align_key_object_path = mapped_kp if (still_sel and same_el) else None
 
     def snapshot(self) -> None:

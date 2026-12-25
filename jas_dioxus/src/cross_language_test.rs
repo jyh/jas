@@ -6999,64 +6999,84 @@ pub(crate) mod tests {
                 .unwrap_or_default()
         }
 
+        fn build_item(item: &serde_json::Value) -> Rc<Element> {
+            use crate::geometry::element::{CommonProps, Element, GroupElem, Mask, RectElem};
+            let id = item["id"].as_str().unwrap().to_string();
+            match item["type"].as_str().unwrap() {
+                "rect" => {
+                    let mask = if item["masked"].as_bool().unwrap_or(false) {
+                        let mc = Element::Rect(RectElem {
+                            x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                            common: CommonProps { id: Some(format!("m_{id}")), ..Default::default() },
+                        });
+                        Some(Box::new(Mask {
+                            subtree: Box::new(Element::Group(GroupElem {
+                                children: vec![Rc::new(mc)],
+                                common: CommonProps::default(),
+                                isolated_blending: false,
+                                knockout_group: false,
+                            })),
+                            clip: true,
+                            invert: false,
+                            disabled: false,
+                            linked: true,
+                            unlink_transform: None,
+                        }))
+                    } else {
+                        None
+                    };
+                    Rc::new(Element::Rect(RectElem {
+                        x: item["x"].as_f64().unwrap(),
+                        y: 0.0,
+                        width: 10.0,
+                        height: 10.0,
+                        rx: 0.0,
+                        ry: 0.0,
+                        fill: None,
+                        stroke: None,
+                        fill_gradient: None,
+                        stroke_gradient: None,
+                        common: CommonProps { id: Some(id), mask, ..Default::default() },
+                    }))
+                }
+                "text" => {
+                    let x = item["x"].as_f64().unwrap();
+                    let y = item["y"].as_f64().unwrap();
+                    let content = item["content"].as_str().unwrap();
+                    let tdoc = crate::geometry::svg::svg_to_document(&format!(
+                        r#"<svg xmlns="http://www.w3.org/2000/svg"><text id="{id}" x="{x}" y="{y}" font-size="12">{content}</text></svg>"#
+                    ));
+                    tdoc.layers[0].children().unwrap()[0].clone()
+                }
+                "group" => {
+                    let gchildren: Vec<Rc<Element>> = item["children"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(build_item)
+                        .collect();
+                    Rc::new(Element::Group(GroupElem {
+                        children: gchildren,
+                        common: CommonProps { id: Some(id), ..Default::default() },
+                        isolated_blending: false,
+                        knockout_group: false,
+                    }))
+                }
+                other => panic!("unknown item type {other}"),
+            }
+        }
+
         let raw = read_fixture("operations/focus_paths_after_structural_edits.json");
         let data: serde_json::Value = serde_json::from_str(&raw).unwrap();
         for case in data["cases"].as_array().unwrap() {
             let name = case["name"].as_str().unwrap();
-            let mut children: Vec<Rc<Element>> = Vec::new();
-            for item in case["items"].as_array().unwrap() {
-                let id = item["id"].as_str().unwrap().to_string();
-                match item["type"].as_str().unwrap() {
-                    "rect" => {
-                        let mask = if item["masked"].as_bool().unwrap_or(false) {
-                            let mc = Element::Rect(RectElem {
-                                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
-                                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
-                                common: CommonProps { id: Some(format!("m_{id}")), ..Default::default() },
-                            });
-                            Some(Box::new(Mask {
-                                subtree: Box::new(Element::Group(GroupElem {
-                                    children: vec![Rc::new(mc)],
-                                    common: CommonProps::default(),
-                                    isolated_blending: false,
-                                    knockout_group: false,
-                                })),
-                                clip: true,
-                                invert: false,
-                                disabled: false,
-                                linked: true,
-                                unlink_transform: None,
-                            }))
-                        } else {
-                            None
-                        };
-                        children.push(Rc::new(Element::Rect(RectElem {
-                            x: item["x"].as_f64().unwrap(),
-                            y: 0.0,
-                            width: 10.0,
-                            height: 10.0,
-                            rx: 0.0,
-                            ry: 0.0,
-                            fill: None,
-                            stroke: None,
-                            fill_gradient: None,
-                            stroke_gradient: None,
-                            common: CommonProps { id: Some(id), mask, ..Default::default() },
-                        })));
-                    }
-                    "text" => {
-                        let x = item["x"].as_f64().unwrap();
-                        let y = item["y"].as_f64().unwrap();
-                        let content = item["content"].as_str().unwrap();
-                        let tdoc = crate::geometry::svg::svg_to_document(&format!(
-                            r#"<svg xmlns="http://www.w3.org/2000/svg"><text id="{id}" x="{x}" y="{y}" font-size="12">{content}</text></svg>"#
-                        ));
-                        let el = tdoc.layers[0].children().unwrap()[0].clone();
-                        children.push(el);
-                    }
-                    other => panic!("{name}: unknown item type {other}"),
-                }
-            }
+            let children: Vec<Rc<Element>> = case["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(build_item)
+                .collect();
             let sel: Vec<ElementSelection> = case["initial_selection"]
                 .as_array()
                 .unwrap()
