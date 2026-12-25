@@ -3074,7 +3074,7 @@ fn run_doc_effect(
         }
         "doc.select_polygon_from_buffer" => {
             // Uses the named point buffer as a free-form polygon and
-            // selects every element whose bounds intersect it. Mirrors
+            // selects every element whose shape meets it. Mirrors
             // the Lasso tool's Controller::select_polygon call.
             if let serde_json::Value::Object(args) = spec {
                 let name = args

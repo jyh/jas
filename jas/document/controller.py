@@ -1330,7 +1330,7 @@ class Controller:
     def select_rect(self, x: float, y: float, width: float, height: float,
                     *, extend: bool = False,
                     root: ElementPath | None = None) -> None:
-        """Select all elements whose bounds intersect the given rectangle.
+        """Select all elements whose shape meets the given rectangle.
 
         A group or transformed wrapper answers alone when any free, visible
         member intersects (section 16.4, row 856). With ``root`` (the

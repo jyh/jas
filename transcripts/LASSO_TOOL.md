@@ -1,9 +1,9 @@
 # Lasso tool
 
-The Lasso tool selects elements whose bounding boxes intersect
-a freehand polygon. Drag to accumulate the polygon vertices;
-on release, every element inside (or crossing) the polygon
-becomes the selection.
+The Lasso tool selects the elements that a freehand polygon
+meets, by their shape and not by their bounding box. Drag to
+accumulate the polygon vertices; on release, every element inside
+(or crossing) the polygon becomes the selection.
 
 **Shortcut:** Q.
 
@@ -17,13 +17,15 @@ becomes the selection.
 - **Drag** — pushes each intermediate position. The overlay
   draws the growing polygon.
 - **Release** —
-  - If the buffer has ≥ 3 points, snapshots the document and
-    calls `doc.select_polygon_from_buffer` with the `additive`
-    flag set from the captured Shift state. Without Shift the
+  - If the buffer has ≥ 3 points, calls
+    `doc.select_polygon_from_buffer` with the `additive`
+    flag set from the captured Shift state. A selection is not an
+    undo step, so nothing is snapshotted. Without Shift the
     elements the polygon meets become the selection. With Shift
-    each of them is taken out if it was selected and added if it
-    was not, as a click with Shift does; the rest of the
-    selection stays.
+    each of them is taken out if it was selected whole and added
+    if it was not selected; a path of which only some points were
+    selected becomes selected whole (a click with Shift takes such
+    a path out instead). The rest of the selection stays.
   - If the buffer has < 3 points (a click or tiny drag): if
     Shift was NOT held, clear the selection (click-in-empty
     semantics); if Shift was held, leave the selection
@@ -49,14 +51,12 @@ hidden. A member that meets the polygon selects its GROUP (or that layer) whole 
 member itself is never selected, and one that was selected alone gives way to its group. The polygon is compared where
 each element is DRAWN: under a transformed layer or group it is
 mapped into the element's parent space first, and an element whose
-frame is singular is never selected. Each element's bounding box is
-tested against the polygon via standard polygon-AABB intersection. An element is selected if any corner of its
-bounding box is inside the polygon OR the polygon and the
-element's bounding box have any segment-segment intersection.
+frame is singular is never selected. What the polygon must meet is the element's shape, by the rule
+the marquee goes by (SELECTION_TOOL.md, "What a marquee or a lasso meets").
 
-This matches the incumbent's lasso behaviour: the polygon need not
-enclose the element entirely; crossing any part of the bounding
-box is enough.
+The polygon need not enclose the element entirely; crossing any
+part of its shape is enough. The empty corner of an ellipse's
+bounding box is no part of it.
 
 ## Overlay
 

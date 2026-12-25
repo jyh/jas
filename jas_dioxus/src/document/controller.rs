@@ -853,7 +853,7 @@ impl Controller {
         true
     }
 
-    /// Select all elements whose bounds intersect the given rectangle.
+    /// Select all elements whose shape meets the given rectangle.
     pub fn select_rect(
         model: &mut Model,
         x: f64,
@@ -901,7 +901,7 @@ impl Controller {
         }
     }
 
-    /// Select all elements whose bounds intersect the given polygon.
+    /// Select all elements whose shape meets the given polygon.
     pub fn select_polygon(
         model: &mut Model,
         polygon: &[(f64, f64)],

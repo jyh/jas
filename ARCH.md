@@ -273,7 +273,7 @@ Three selection modes correspond to the three selection tools:
 
 | Operation | Tool | Behavior |
 |-----------|------|----------|
-| `select_rect` | Selection | Select elements whose bounds intersect rect. Groups selected as a whole. |
+| `select_rect` | Selection | Select elements whose shape meets the rect (transcripts/SELECTION_TOOL.md). Groups selected as a whole. |
 | `interior_select_rect` | Interior Selection | Traverse into groups; select individual elements with all CPs. |
 | `partial_select_rect` | Partial Selection | Select only the control points that fall within rect. |
 

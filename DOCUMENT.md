@@ -94,7 +94,7 @@ toggled off. Move/drag on `Partial(empty)` is a no-op. `All` XOR
 
 | Mode | Behavior |
 |------|----------|
-| **Selection** | Marquee selects elements whose bounding box intersects. Groups are selected as a whole. Result: `kind = All`. |
+| **Selection** | Marquee selects elements whose shape it meets (transcripts/SELECTION_TOOL.md). Groups are selected as a whole. Result: `kind = All`. |
 | **Interior Selection** | Traverses into groups; selects individual elements. Result: `kind = All`. |
 | **Partial Selection** | Selects individual control points that fall within the marquee. Result: `kind = Partial(...)`, or `kind = All` when the marquee crosses the body but no CPs. |
 
