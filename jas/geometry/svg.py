@@ -14557,48 +14557,10 @@ def _open_uses(root: ET.Element) -> bool:
                 tp_node.attrib[_TEXTPATH_PATH_LENGTH_ATTR] = raw_pl
 
     # Iterative tree walk matching Rust Opening::walk.
-    # Frame forms: ["children", elem_or_None, iter_kids, done_list, groups, in_clip, clip_evenodd, above]
+    # Frame forms: ["children", elem_or_None, iter_kids, done_list, groups, in_clip, above]
     #              ["finalize", use_node, above]
     # `above` is what the frame's element hands down, None until it is asked.
-    wstack: list = [["children", None, iter(list(root)), [], 0, False, False, stands_in(source)]]
-
-    def clip_use_safe(use_node: ET.Element, t_node: ET.Element, clip_evenodd: bool) -> bool:
-        """Whether a <use> inside <clipPath> can stay live without leaking the
-        target's stroke, opacity, visibility, non-white fill, or wrong clip-rule
-        into the luminance clip mask (row 868)."""
-        t_tag = _strip_ns(t_node.tag)
-        if t_tag not in ("rect", "circle", "ellipse", "polygon", "polyline", "path"):
-            return False
-
-        def _val(nd: ET.Element, k: str) -> str | None:
-            v = nd.attrib.get(k)
-            return _ascii_lower(_trim_svg_ws(v)) if v is not None else None
-
-        if _val(t_node, "stroke") != "none":
-            return False
-        if _val(t_node, "fill") not in ("#fff", "#ffffff", "white", "rgb(255,255,255)", "rgb(255, 255, 255)"):
-            return False
-        for attr in ("opacity", "fill-opacity"):
-            v = _val(t_node, attr)
-            if v is not None and v != "1":
-                return False
-        vis = _val(t_node, "visibility")
-        if vis is not None and vis != "visible":
-            return False
-        if _val(t_node, "display") == "none":
-            return False
-        bm = _val(t_node, "mix-blend-mode")
-        if bm is not None and bm != "normal":
-            return False
-        for attr in ("mask", "clip-path", "paint-order"):
-            if attr in t_node.attrib:
-                return False
-        if t_tag in ("path", "polygon", "polyline"):
-            u_cr = _val(use_node, "clip-rule")
-            eff_evenodd = (u_cr == "evenodd") if u_cr in ("evenodd", "nonzero") else clip_evenodd
-            if eff_evenodd or _val(t_node, "clip-rule") == "evenodd" or _val(t_node, "fill-rule") == "evenodd":
-                return False
-        return True
+    wstack: list = [["children", None, iter(list(root)), [], 0, False, stands_in(source)]]
 
     def stays_live(use_node: ET.Element, t_node: ET.Element, takes: int) -> bool:
         """Whether the target looks where the use stands as it does in its own place."""
@@ -14635,7 +14597,6 @@ def _open_uses(root: ET.Element) -> bool:
         assert top[0] == "children"
         parent_groups = top[4]
         parent_in_clip = top[5]
-        parent_clip_eo = top[6]
         try:
             child = next(top[2])
         except StopIteration:
@@ -14663,9 +14624,10 @@ def _open_uses(root: ET.Element) -> bool:
                 if _trim_svg_ws(t_node.attrib.get("display", "")) == "none" and t_node.attrib.get(_CSS_USE_VARS_ATTR) != "d":
                     child.attrib["display"] = "none"
                 tp_res = target_painted(t_node, 0) if t_held else None
+                # A clip is made of its shapes' outlines alone, so a use in one is always
+                # opened: a live copy would bring the target's paint (row 868).
                 if (
-                    (not parent_in_clip or clip_use_safe(child, t_node, parent_clip_eo))
-                    and t_held and tp_res is not None and cur_groups + tp_res[1] <= _MAX_GROUP_DEPTH
+                    not parent_in_clip and t_held and tp_res is not None and cur_groups + tp_res[1] <= _MAX_GROUP_DEPTH
                     and not _settle_use_sizes(child, t_node) and stays_live(child, t_node, tp_res[2])
                 ):
                     finish_node(child)
@@ -14687,9 +14649,7 @@ def _open_uses(root: ET.Element) -> bool:
                 if c_tag == "use":
                     continue
                 c_is_container = c_tag in ("g", "a", "switch", "svg")
-                c_in_clip = parent_in_clip or c_tag == "clipPath"
-                c_clip_eo = (_ascii_lower(_trim_svg_ws(child.attrib.get("clip-rule", ""))) == "evenodd") if c_tag == "clipPath" else parent_clip_eo
-                wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), c_in_clip, c_clip_eo, None])
+                wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), parent_in_clip, None])
                 break
             elif tag == "textPath":
                 bring_path(child)
@@ -14698,8 +14658,7 @@ def _open_uses(root: ET.Element) -> bool:
             else:
                 c_is_container = tag in ("g", "a", "switch", "svg")
                 c_in_clip = parent_in_clip or tag == "clipPath"
-                c_clip_eo = (_ascii_lower(_trim_svg_ws(child.attrib.get("clip-rule", ""))) == "evenodd") if tag == "clipPath" else parent_clip_eo
-                wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), c_in_clip, c_clip_eo, None])
+                wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), c_in_clip, None])
                 break
 
     return opened_any[0]

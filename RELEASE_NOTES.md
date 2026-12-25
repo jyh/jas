@@ -36,9 +36,9 @@ here.*
 
 ## 2026-12-25 — `<use>` inside `<clipPath>` clips by shape geometry alone (every app)
 
-- **What changed:** Any `<use>` inside a `<clipPath>` is expanded before clip normalization rather than left as a live reference, so the target's `stroke`, `opacity`, `fill-opacity`, and `fill="none"` no longer leak through the saved clip mask, and `clip-rule` applies to the clipped shape. In Rust, `normalize_clip_element` also gives unresolved `<use>` elements inside `<clipPath>` the same white opaque fill and `stroke: None` as Python and Swift.
+- **What changed:** A `<use>` inside a `<clipPath>` that names an element of the file is always opened as the shape it names, never left as a live copy, so the target's `stroke`, `opacity`, `fill-opacity`, and `fill="none"` no longer leak through the saved clip mask, and `clip-rule` applies to the clipped shape. In Rust, `normalize_clip_element` also gives unresolved `<use>` elements inside `<clipPath>` the same white opaque fill and `stroke: None` as Python and Swift.
 - **What it replaced:** Previously, a `<use>` inside `<clipPath>` targeting a shape with explicit fill and stroke stayed a live reference, letting the target's stroke width and opacity show through the clip mask (and in Rust, leaving unresolved `<use>` elements in `<clipPath>` with no fill).
-- **Pinned by:** `r868_clip_use_shapes` in `test_fixtures/svg_css/spellings.json` (`test_svg_spellings_corpus` / `svg_spellings_corpus` / `svgSpellingsCorpus`) and `clip_empty_use_is_white_fill_only` / `clip_missing_use_is_white_fill_only` in `test_fixtures/svg_clips/clip_paths.json` (`test_svg_clip_paths_corpus` / `svg_clip_paths_corpus` / `svgClipPathsCorpus`).
+- **Pinned by:** `r868_clip_use_shapes` in `test_fixtures/svg_css/spellings.json` (`test_svg_spellings_corpus` / `svg_spellings_corpus` / `svgSpellingsCorpus`) `clip_empty_use_is_white_fill_only` / `clip_missing_use_is_white_fill_only` in `test_fixtures/svg_clips/clip_paths.json` (`test_svg_clip_paths_corpus` / `svg_clip_paths_corpus` / `svgClipPathsCorpus`), and two pairs of `test_fixtures/svg_symbols/live_uses.json` whose names end in `_and_the_use_is_opened`.
 
 ## 2026-12-25 — `direction="rtl"` edge spaces and placed blank `<tspan>` followed by unplaced letters in imported `<text>` (every app)
 
