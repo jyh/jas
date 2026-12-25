@@ -10044,7 +10044,8 @@ private func expandCssFontShorthand(_ raw: String) -> [(String, String)]? {
     var seenVariant = false
     var seenWeight = false
     var seenStretch = false
-    var normals = 0
+    // Before the size: a style, a variant, a weight and a width, or `normal` for one.
+    var words = 0
     var i = 0
     var sizeTok = ""
     while true {
@@ -10057,9 +10058,6 @@ private func expandCssFontShorthand(_ raw: String) -> [(String, String)]? {
             break
         }
         if cssSame(low, "normal") {
-            let used = normals + (seenStyle ? 1 : 0) + (seenVariant ? 1 : 0) + (seenWeight ? 1 : 0) + (seenStretch ? 1 : 0)
-            if used >= 4 { return nil }
-            normals += 1
             i = nextI
         } else if cssSame(low, "italic") {
             if seenStyle { return nil }
@@ -10103,7 +10101,9 @@ private func expandCssFontShorthand(_ raw: String) -> [(String, String)]? {
             i = nextI
             break
         }
+        words += 1
     }
+    if words > 4 { return nil }
     let sizeLow = cssAsciiLower(sizeTok)
     let sizeNorm: String
     switch sizeLow {

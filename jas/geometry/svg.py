@@ -12074,7 +12074,7 @@ def _expand_css_font_shorthand(raw: str) -> list[tuple[str, str]] | None:
     seen_variant = False
     seen_weight = False
     seen_stretch = False
-    normals = 0
+    words = 0  # before the size: a style, a variant, a weight and a width, or `normal` for one
     n = len(s)
     i = 0
     while True:
@@ -12087,9 +12087,6 @@ def _expand_css_font_shorthand(raw: str) -> list[tuple[str, str]] | None:
             i = next_i
             break
         if low == "normal":
-            if normals + int(seen_style) + int(seen_variant) + int(seen_weight) + int(seen_stretch) >= 4:
-                return None
-            normals += 1
             i = next_i
         elif low == "italic":
             if seen_style:
@@ -12136,6 +12133,9 @@ def _expand_css_font_shorthand(raw: str) -> list[tuple[str, str]] | None:
             size_tok = tok
             i = next_i
             break
+        words += 1
+    if words > 4:
+        return None
     size_low = _ascii_lower(size_tok)
     if size_low in _CSS_FONT_SIZE_WORDS:
         size_norm = size_low

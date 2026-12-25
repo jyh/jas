@@ -11593,7 +11593,8 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
     let mut seen_variant = false;
     let mut seen_weight = false;
     let mut seen_stretch = false;
-    let mut normals = 0usize;
+    // Before the size: a style, a variant, a weight and a width, or `normal` for one.
+    let mut words = 0usize;
     let b = s.as_bytes();
     let n = b.len();
     let mut i = 0usize;
@@ -11606,12 +11607,7 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
             break tok;
         }
         match low.as_str() {
-            "normal" => {
-                let used = normals + seen_style as usize + seen_variant as usize + seen_weight as usize + seen_stretch as usize;
-                if used >= 4 { return None; }
-                normals += 1;
-                i = next_i;
-            }
+            "normal" => i = next_i,
             "italic" => {
                 if seen_style { return None; }
                 seen_style = true;
@@ -11667,7 +11663,9 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
                 break tok;
             }
         }
+        words += 1;
     };
+    if words > 4 { return None; }
     let size_low = size_tok.to_ascii_lowercase();
     let size_norm = if matches!(
         size_low.as_str(),
