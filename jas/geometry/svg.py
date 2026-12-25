@@ -17427,15 +17427,15 @@ def _mend_svg_namespaces(svg: str, added: list[str] | None = None) -> str:
     n = len(svg)
     i = start
     root_insert_pos: int | None = None
-    root_declared: set[str] = set()
     scope_stack: list[set[str]] = []
+    # How many open elements declare each prefix.
+    in_scope: dict[str, int] = {}
     missing: list[str] = []
     missing_set: set[str] = set()
 
-    def _is_declared(prefix: str) -> bool:
-        if prefix in root_declared:
-            return True
-        return any(prefix in frame for frame in scope_stack)
+    def _close() -> None:
+        for prefix in scope_stack.pop():
+            in_scope[prefix] -= 1
 
     while i < n:
         lt = svg.find("<", i)
@@ -17465,7 +17465,7 @@ def _mend_svg_namespaces(svg: str, added: list[str] | None = None) -> str:
             if end < 0:
                 return svg
             if scope_stack:
-                scope_stack.pop()
+                _close()
             i = end + 1
             continue
         if svg.startswith("<!", i):
@@ -17536,20 +17536,20 @@ def _mend_svg_namespaces(svg: str, added: list[str] | None = None) -> str:
                 decl_pfx = attr_name[6:]
                 if decl_pfx not in ("xml", "xmlns") and _is_xml_ncname(decl_pfx):
                     elem_declared.add(decl_pfx)
-                    if is_root:
-                        root_declared.add(decl_pfx)
             elif attr_name != "xmlns":
                 apfx = _qname_prefix(attr_name)
                 if apfx is not None:
                     elem_used.append(apfx)
 
         scope_stack.append(elem_declared)
+        for pfx in elem_declared:
+            in_scope[pfx] = in_scope.get(pfx, 0) + 1
         for pfx in elem_used:
-            if not _is_declared(pfx) and pfx not in missing_set:
+            if not in_scope.get(pfx) and pfx not in missing_set:
                 missing_set.add(pfx)
                 missing.append(pfx)
         if self_closing:
-            scope_stack.pop()
+            _close()
         i = j
 
     if not missing or root_insert_pos is None:
