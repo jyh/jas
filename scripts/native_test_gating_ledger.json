@@ -89,17 +89,9 @@
       "kind": "frontend",
       "reason": "Reads and writes the browser clipboard through web_sys."
     },
-    "jas_dioxus/src/workspace/mod.rs::color_panel_view": {
-      "kind": "frontend",
-      "reason": "A Dioxus view."
-    },
     "jas_dioxus/src/workspace/mod.rs::dock_panel": {
       "kind": "frontend",
       "reason": "A Dioxus view; measured as a blocker of assert_action_panel_state."
-    },
-    "jas_dioxus/src/workspace/mod.rs::fill_stroke_widget": {
-      "kind": "frontend",
-      "reason": "A Dioxus view."
     },
     "jas_dioxus/src/workspace/mod.rs::keyboard": {
       "kind": "frontend",

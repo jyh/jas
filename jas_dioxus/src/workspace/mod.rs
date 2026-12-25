@@ -40,13 +40,11 @@ pub(crate) mod app_state;
 // Reads and writes the browser clipboard through web_sys.
 #[cfg(feature = "web")]
 pub(crate) mod clipboard;
-#[cfg(feature = "web")]
+// Pure ColorMode enum (the Color panel view itself is YAML-driven). NOT gated.
 pub mod color_panel_view;
 // color_picker.rs and color_picker_dialog.rs removed — uses YAML dialog system
 #[cfg(feature = "web")]
 pub(crate) mod dock_panel;
-#[cfg(feature = "web")]
-pub mod fill_stroke_widget;
 // Keyboard event plumbing bound to web_sys KeyboardEvent.
 #[cfg(feature = "web")]
 pub(crate) mod keyboard;
@@ -89,10 +87,10 @@ pub(crate) mod session;
 #[allow(dead_code)]
 pub mod test_json;
 // Gated, and this one was decided rather than assumed: `theme` carries no tests
-// at all, and every one of its eight consumers is itself a web-gated view
-// (app, app_state, dock_panel, menu_bar, color_panel_view, fill_stroke_widget,
-// dialog_view, panel_menu_view). It emits CSS strings and baked SVG. Leaving it
-// native bought 24 dead-code warnings and not one measurable line.
+// at all, and every one of its consumers is itself a web-gated view
+// (app, app_state, dock_panel, menu_bar, dialog_view, panel_menu_view). It
+// emits CSS strings and baked SVG. Leaving it native bought 24 dead-code
+// warnings and not one measurable line.
 #[cfg(feature = "web")]
 pub mod theme;
 // Workspace layout types expose a wide JSON-shape API; many fields

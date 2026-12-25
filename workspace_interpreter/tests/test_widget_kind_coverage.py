@@ -101,3 +101,29 @@ def test_every_dialog_widget_kind_is_canonical():
         + "\nFix the YAML to use a canonical kind, or add the kind to "
           "CANONICAL_WIDGET_KINDS + every app's renderer if it is genuinely new."
     )
+
+
+def test_every_canonical_widget_kind_is_used_by_the_shipped_workspace():
+    """Every canonical widget kind has a user in the shipped workspace
+    (`panels`, `dialogs`, `templates`, `layout`); an orphaned kind fails by
+    name (row 808)."""
+    workspace = json.loads(_WORKSPACE_JSON.read_text(encoding="utf-8"))
+    seen: set[str] = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            kind = node.get("type")
+            if isinstance(kind, str) and kind in CANONICAL_WIDGET_KINDS:
+                seen.add(kind)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    for section in ("panels", "dialogs", "templates", "layout"):
+        walk(workspace.get(section))
+
+    unused = sorted(CANONICAL_WIDGET_KINDS - seen)
+    assert not unused, (
+        f"CANONICAL_WIDGET_KINDS declares widget kinds no shipped workspace uses: {unused}")

@@ -29,7 +29,7 @@ public enum PanelLayout {
         "slider", "placeholder", "separator",
         "combo_box", "icon_select", "spacer",
         // composite / data-driven widgets: placed as a fixed box (fill width)
-        "color_bar", "fill_stroke_widget", "gradient_slider", "gradient_tile",
+        "color_bar", "gradient_slider", "gradient_tile",
         "dropdown", "tree_view",
     ]
 
@@ -399,7 +399,6 @@ public enum PanelLayout {
         case "toggle": return 20
         // composite box heights (provisional)
         case "color_bar": return 24
-        case "fill_stroke_widget": return 44
         case "gradient_slider": return 24
         case "gradient_tile": return 24
         case "dropdown": return 20
@@ -420,7 +419,6 @@ public enum PanelLayout {
         case "combo_box": return 80
         case "icon_select": return 80
         case "spacer": return 0
-        case "fill_stroke_widget": return 50
         case "gradient_tile": return 32
         case "dropdown": return 80
         default: return 0
