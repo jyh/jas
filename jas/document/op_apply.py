@@ -1489,7 +1489,8 @@ def apply_paste(model: Model, svg: str, offset: float, preserve_layers: bool) ->
 #: What a program may write before the root: an instruction, a comment, or a
 #: DOCTYPE, whose internal subset and quoted values may hold any ``>``.
 _BEFORE_THE_ROOT = re.compile(
-    r"""\s*(?:<\?.*?\?>|<!--.*?-->|<!(?!--)(?:"[^"]*"|'[^']*'|\[(?:"[^"]*"|'[^']*'|<!--.*?-->|[^\]"'])*\]|[^>\["'])*>)""",
+    r"""[ \t\r\n]*(?:<\?.*?\?>|<!--.*?-->|<!(?!--)(?:"[^"]*"|'[^']*'|<!--(?:(?!-->).)*-->"""
+    r"""|\[(?:"[^"]*"|'[^']*'|<!--(?:(?!-->).)*-->|[^\]"'<]|<(?!!--))*\]|[^>\["'<]|<(?!!--))*>)""",
     re.DOTALL)
 
 
@@ -1499,10 +1500,15 @@ def clipboard_text_is_svg(text: str) -> bool:
     Mirrors Rust ``clipboard_text_is_svg``."""
     if text.strip().startswith("<?xml"):
         return True
-    rest = text.lstrip("\ufeff")
+    rest = text.removeprefix("\ufeff")
     while before := _BEFORE_THE_ROOT.match(rest):
         rest = rest[before.end():]
-    return re.match(r"\s*<(?:[^\s:/>]+:)?svg(?=[\s/>])", rest) is not None
+    tag = re.match(r"[ \t\r\n]*<([^ \t\r\n/>]+)[ \t\r\n/>]", rest)
+    if tag is None or tag[1].split(":", 1)[-1] != "svg":
+        return False
+    from geometry.svg import _is_xml_name_char, _is_xml_name_start
+    return (_is_xml_name_start(ord(tag[1][0]))
+            and all(_is_xml_name_char(ord(c)) for c in tag[1]))
 
 
 def _paste_text_element_into(doc, text: str, offset: float):

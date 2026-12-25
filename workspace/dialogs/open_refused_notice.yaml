@@ -1,5 +1,5 @@
 open_refused_notice:
-  summary: "The File Was Not Opened"
+  summary: "The Drawing Could Not Be Read"
   description: >
     Notice shown when an SVG drawing is not well-formed XML: either on
     File > Open (a drawing that was cut short while it was copied, damaged
@@ -14,7 +14,8 @@ open_refused_notice:
     written to. A refused paste leaves the active document unchanged and
     records no undo step.
 
-    All visible words live here; File > Open passes only the file's name,
+    The title says what is true of both, a file and the clipboard. All
+    visible words live here; File > Open passes only the file's name,
     and Paste passes `from_clipboard: true`.
     Not shown on Revert: there a saved version that does not open changes
     nothing.

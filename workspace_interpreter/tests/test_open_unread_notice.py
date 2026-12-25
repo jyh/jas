@@ -292,3 +292,5 @@ def test_a_refused_pasted_svg_says_so():
 
     for silent in (None, "", "hello from another app", "<b>not svg</b>", "   "):
         assert op_mod.paste_refused_notice_params(silent) is None, repr(silent)
+    for key, svg in (("begins_as_svg", True), ("begins_as_text", False)):
+        assert [t for t in want[key] if op_mod.clipboard_text_is_svg(t) != svg] == [], key

@@ -22,6 +22,28 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — A marquee and a lasso pass over a hidden or locked shape inside a transformed wrapper (web, Mac and Windows)
+
+**Affects:** drawings with a shape or a group whose scale is kept beside it, as a file of ours may hold, and groups inside groups.
+
+**Before:** a marquee over a hidden or locked shape inside such a wrapper selected the wrapper. A marquee over the empty gap between the members of a group inside a group selected the outer group.
+
+**Now:** one rule at every depth: a group or a wrapper is selected when a free, visible shape inside it is touched, and it is selected alone.
+
+**Not changed:** a click on such a wrapper still selects it.
+
+**Pinned by** `test_fixtures/operations/marquee_transformed_hidden_locked.json`.
+
+## 2026-12-25 — Pasting a damaged SVG drawing says so (web and Mac)
+
+**Affects:** Paste, Paste in Place and Paste, Preserving Layers when the clipboard holds a text that begins as an SVG drawing and is not well-formed (cut short, for example).
+
+**Before:** nothing was pasted and nothing was said.
+
+**Now:** a notice says that the clipboard is not a complete SVG drawing and that nothing was pasted. The title of this notice and of the one that File > Open shows is now "The Drawing Could Not Be Read"; it was "The File Was Not Opened". A text that only looks like a drawing, one cut at `<svg` for example, is pasted as a text in every app.
+
+**Pinned by** `paste_refused_notice` in `test_fixtures/svg_open_notice/broken_xml.json`.
+
 ## 2026-12-25 — Font-relative root `<svg>` `width`/`height` (`em`, `rem`, `ex`, `ch`, `calc()`) scale the `viewBox` and page sheet (every app)
 
 **Affects:** imported SVG drawings whose root `<svg>` declares `width` and/or `height` in font-relative units (`em`, `rem`, `ex`, `ch`, `rex`, `rch`, `ic`, `ric`) or `calc()` expressions combining them, with or without an explicit root `font-size` (by presentation attribute, inline `style`, `<style>` rule, or `font` shorthand) and with or without a `viewBox`.

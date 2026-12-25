@@ -34919,8 +34919,8 @@
       }
     },
     "open_refused_notice": {
-      "summary": "The File Was Not Opened",
-      "description": "Notice shown when an SVG drawing is not well-formed XML: either on File > Open (a drawing that was cut short while it was copied, damaged or badly edited by hand, or not an SVG file at all; row 825), or on Paste when the clipboard holds text beginning as an SVG that is not well-formed XML (row 862).\nA refused file opens no canvas. An empty canvas under the file's own name would look like the drawing, and saving it where File > Save writes to the file would put an empty drawing in its place. The documents that were open stay as they are, and the file is not written to. A refused paste leaves the active document unchanged and records no undo step.\nAll visible words live here; File > Open passes only the file's name, and Paste passes `from_clipboard: true`. Not shown on Revert: there a saved version that does not open changes nothing.\n",
+      "summary": "The Drawing Could Not Be Read",
+      "description": "Notice shown when an SVG drawing is not well-formed XML: either on File > Open (a drawing that was cut short while it was copied, damaged or badly edited by hand, or not an SVG file at all; row 825), or on Paste when the clipboard holds text beginning as an SVG that is not well-formed XML (row 862).\nA refused file opens no canvas. An empty canvas under the file's own name would look like the drawing, and saving it where File > Save writes to the file would put an empty drawing in its place. The documents that were open stay as they are, and the file is not written to. A refused paste leaves the active document unchanged and records no undo step.\nThe title says what is true of both, a file and the clipboard. All visible words live here; File > Open passes only the file's name, and Paste passes `from_clipboard: true`. Not shown on Revert: there a saved version that does not open changes nothing.\n",
       "modal": true,
       "width": 420,
       "params": {

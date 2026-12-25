@@ -643,11 +643,13 @@ private func skipPrologLenient(_ text: String) -> Substring? {
 /// before it. A web page is not one, whatever it holds. Mirrors Rust.
 func beginsAnSvg(_ text: String) -> Bool {
     guard let rest = skipPrologLenient(text), rest.utf8.first == 0x3C else { return false }
-    let tagBytes = rest.utf8.dropFirst().prefix { b in
-        b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D && b != 0x2F && b != 0x3E
-    }
-    let local = tagBytes.split(separator: 0x3A, omittingEmptySubsequences: false).last
-    return local?.elementsEqual("svg".utf8) == true
+    // The name must end (a white space, `/` or `>`): a text cut at `<svg` is a text.
+    guard let end = rest.utf8.firstIndex(where: { b in
+        b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x2F || b == 0x3E
+    }) else { return false }
+    let tag = rest[rest.utf8.index(after: rest.utf8.startIndex)..<end]
+    let local = tag.utf8.split(separator: 0x3A, maxSplits: 1, omittingEmptySubsequences: false).last
+    return local?.elementsEqual("svg".utf8) == true && isValidXmlName(tag)
 }
 
 /// XML 1.0 §2.3 whitespace (`#x20 | #x9 | #xD | #xA`).

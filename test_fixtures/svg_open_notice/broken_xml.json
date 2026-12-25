@@ -386,7 +386,7 @@
   ],
   "refused_notice": {
     "filename": "my drawing.svg",
-    "summary": "The File Was Not Opened",
+    "summary": "The Drawing Could Not Be Read",
     "lines": [
       "my drawing.svg is not a complete SVG drawing. It may be damaged or cut short.",
       "The file itself was not changed."
@@ -403,10 +403,20 @@
     ]
   },
   "paste_refused_notice": {
-    "summary": "The File Was Not Opened",
+    "summary": "The Drawing Could Not Be Read",
     "lines": [
       "The clipboard is not a complete SVG drawing. It may be damaged or cut short.",
       "Nothing was pasted."
+    ],
+    "begins_as_svg": [
+      "<svg>", "<svg/>", "<svg x", "<svg\n", " \t\n<svg ", "<s:svg>", "<é:svg>", "\ufeff<svg>",
+      "<?xml version=\"1.0\"?><html>", "<?pi it's?><svg>", "<!-- it's --><svg>", "<!-- a -- b --><svg>",
+      "<!bang><svg>", "<!DOCTYPE svg [<!ENTITY a \"]>\">]><svg>", "<!DOCTYPE svg [<!-- ' ]> --> ]>\n<svg>"
+    ],
+    "begins_as_text": [
+      "<svg", " <svg", "<svgx>", "<SVG>", "< svg>", "</svg>", "<a:b:svg>", "<1:svg>", "<svg:g>", "<<s:svg>",
+      "<svg\u00a0>", "<svg\f>", "\f<svg>", "\u00a0<svg>", "\ufeff\ufeff<svg>", "x<svg>", "<html><svg>",
+      "<!-- <svg>", "<? <svg>", "<!DOCTYPE svg [ <svg>", "<!DOCTYPE svg \"><svg>"
     ]
   }
 }

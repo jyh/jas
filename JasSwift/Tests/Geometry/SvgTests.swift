@@ -2650,6 +2650,11 @@ private func everyFieldTspan() -> Tspan {
             #expect(pasteRefusedNoticeParams(svg) == nil, "\(name): well-formed SVG must not show paste refused notice")
         }
     }
+    for (key, svg) in [("begins_as_svg", true), ("begins_as_text", false)] {
+        for text in try #require(pasteNotice[key] as? [String]) {
+            #expect(clipboardTextIsSvg(text) == svg, "\(key): \(text.debugDescription)")
+        }
+    }
     for silent in [nil, "", "hello", "<b>not svg</b>", "   "] as [String?] {
         #expect(pasteRefusedNoticeParams(silent) == nil, "silent payload \(String(describing: silent))")
     }

@@ -19065,6 +19065,13 @@ mod damaged_path_data_tests {
                 }
             }
         }
+        for (key, svg) in [("begins_as_svg", true), ("begins_as_text", false)] {
+            for text in paste_notice[key].as_array().expect(key) {
+                if crate::document::op_apply::clipboard_text_is_svg(text.as_str().unwrap()) != svg {
+                    failed.push(format!("{key}: {text}"));
+                }
+            }
+        }
         for silent in [None, Some(""), Some("hello"), Some("<b>not svg</b>"), Some("   ")] {
             if crate::document::op_apply::paste_refused_notice_params(silent).is_some() {
                 failed.push(format!("silent payload {silent:?} triggered paste refused notice"));
