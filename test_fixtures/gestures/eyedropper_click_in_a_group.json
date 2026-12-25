@@ -1,0 +1,56 @@
+[
+ {
+  "_doc": [
+   "A click on a shape inside a group takes that shape's look, never the group's (EYEDROPPER_TOOL.md, Gestures; row 895).",
+   "Red before 2026-12-25 in every app: the click named the group, which has no look of its own, so nothing was taken.",
+   "Alt+click with a look taken before writes to every shape of the group (EYE-034), as it did."
+  ],
+  "name": "eyedropper_click_in_a_group_takes_the_shape_under_it",
+  "setup_test_json": "shapes_in_groups_and_alone.json",
+  "tool": "eyedropper",
+  "selection": [[0, 0]],
+  "events": [
+   {"kind": "press", "x": 44, "y": 13},
+   {"kind": "release", "x": 44, "y": 13}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "eyedropper_click_in_a_group_takes_the_shape_under_it_expected.json"
+ },
+ {
+  "name": "eyedropper_click_in_a_group_takes_the_innermost_shape",
+  "setup_test_json": "shapes_in_groups_and_alone.json",
+  "tool": "eyedropper",
+  "selection": [[0, 0]],
+  "events": [
+   {"kind": "press", "x": 88, "y": 13},
+   {"kind": "release", "x": 88, "y": 13}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "eyedropper_click_in_a_group_takes_the_innermost_shape_expected.json"
+ },
+ {
+  "name": "eyedropper_click_in_a_group_with_alt_and_an_empty_cache_takes_too",
+  "setup_test_json": "shapes_in_groups_and_alone.json",
+  "tool": "eyedropper",
+  "selection": [[0, 0]],
+  "events": [
+   {"kind": "press", "x": 13, "y": 13, "alt": true},
+   {"kind": "release", "x": 13, "y": 13, "alt": true}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "eyedropper_click_in_a_group_with_alt_and_an_empty_cache_takes_too_expected.json"
+ },
+ {
+  "name": "eyedropper_click_in_a_group_with_alt_writes_to_the_whole_group",
+  "setup_test_json": "shapes_in_groups_and_alone.json",
+  "tool": "eyedropper",
+  "events": [
+   {"kind": "press", "x": 13, "y": 88},
+   {"kind": "release", "x": 13, "y": 88},
+   {"kind": "press", "x": 13, "y": 13, "alt": true},
+   {"kind": "release", "x": 13, "y": 13, "alt": true}
+  ],
+  "expected_can_undo": true,
+  "expected_json": "eyedropper_click_in_a_group_with_alt_writes_to_the_whole_group_expected.json"
+ }
+]

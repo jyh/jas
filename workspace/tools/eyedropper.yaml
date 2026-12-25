@@ -58,20 +58,23 @@ handlers:
 
   on_mousedown:
     - "doc.snapshot": {}
+    # A click takes the look of the innermost shape under it (`leaf`): a
+    # group has no look of its own. A look is written to what the click
+    # names (`hit`), so to every shape of a group.
     - let:
         hit: "hit_test(event.doc_x, event.doc_y)"
+        leaf: "hit_test_deep(event.doc_x, event.doc_y)"
       in:
         - if: "hit == null"
           then:
             # Click on empty document space — no-op.
             - {}
           else:
-            - if: "event.modifiers.alt"
+            - if: "event.modifiers.alt and state.eyedropper_cache != null"
               then:
-                # Alt+click → apply cached appearance. When the
-                # cache is null, the effect falls through to a
-                # plain sample (so an empty-cache Alt+click still
-                # does something useful).
+                # Alt+click → apply cached appearance. With an empty
+                # cache it is a plain click, so that it still does
+                # something useful.
                 - "doc.eyedropper.apply_loaded":
                     target: "hit"
               else:
@@ -79,7 +82,7 @@ handlers:
                 # attrs to every eligible target in the current
                 # selection when the selection is non-empty.
                 - "doc.eyedropper.sample":
-                    source: "hit"
+                    source: "leaf"
 
   on_keydown:
     - if: "event.key == 'Escape'"

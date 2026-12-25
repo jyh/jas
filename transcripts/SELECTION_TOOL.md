@@ -15,8 +15,9 @@ what granularity of selection a marquee produces.
 ## Hit test: painted geometry
 
 A click hits what is painted, not a bounding box. This is the rule
-for `hit_test` (Selection, Magic Wand, Eyedropper) and `hit_test_deep`
-(Interior Selection). In the owner's words: *"the hit is on painted
+for `hit_test` (Selection, Gradient, and the target of an Eyedropper's
+Alt+click) and `hit_test_deep` (Interior Selection, Magic Wand, and the
+source of an Eyedropper's click). In the owner's words: *"the hit is on painted
 geometry, not bounding box. In normal mode, this includes fills, but
 for example, clicking in the middle of an unfilled rectangle will not
 select it. In outline display mode, there are no displayed fills, only
