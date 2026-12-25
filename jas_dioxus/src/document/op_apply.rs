@@ -573,6 +573,146 @@ fn element_id(el: &crate::geometry::element::Element) -> Option<String> {
     el.common().id.clone()
 }
 
+fn remap_path_after_delete(path: &[usize], del_path: &[usize]) -> Option<ElementPath> {
+    if path.starts_with(del_path) {
+        return None;
+    }
+    let (&d, parent) = del_path.split_last()?;
+    let k = parent.len();
+    if path.len() > k && path[..k] == *parent && path[k] > d {
+        let mut out = path.to_vec();
+        out[k] -= 1;
+        return Some(out);
+    }
+    Some(path.to_vec())
+}
+
+fn remap_path_after_insert(path: &[usize], parent: &[usize], index: usize) -> ElementPath {
+    let k = parent.len();
+    if path.len() > k && path[..k] == *parent && path[k] >= index {
+        let mut out = path.to_vec();
+        out[k] += 1;
+        return out;
+    }
+    path.to_vec()
+}
+
+/// Map from old document paths to new document paths after a structural edit.
+#[derive(Clone, Debug)]
+pub enum PathRemap {
+    Delete {
+        del_path: ElementPath,
+    },
+    Insert {
+        parent: ElementPath,
+        index: usize,
+    },
+    UnpackGroup {
+        path: ElementPath,
+        child_count: usize,
+    },
+    WrapInGroup {
+        removed: Vec<ElementPath>,
+        insert_parent: ElementPath,
+        insert_index: usize,
+    },
+    WrapInLayer {
+        removed: Vec<ElementPath>,
+        new_layer_index: usize,
+    },
+}
+
+impl PathRemap {
+    /// Map an old document path to its new path, or `None` if deleted.
+    pub fn map_path(&self, path: &[usize]) -> Option<ElementPath> {
+        match self {
+            PathRemap::Delete { del_path } => remap_path_after_delete(path, del_path),
+            PathRemap::Insert { parent, index } => Some(remap_path_after_insert(path, parent, *index)),
+            PathRemap::UnpackGroup { path: gpath, child_count } => {
+                let Some((&g, parent)) = gpath.split_last() else {
+                    return Some(path.to_vec());
+                };
+                if path == gpath.as_slice() {
+                    return None;
+                }
+                let k = parent.len();
+                if path.len() > gpath.len() && path.starts_with(gpath) {
+                    let mut out = parent.to_vec();
+                    out.push(g + path[k + 1]);
+                    out.extend_from_slice(&path[k + 2..]);
+                    return Some(out);
+                }
+                if path.len() > k && path[..k] == *parent && path[k] > g {
+                    let mut out = path.to_vec();
+                    out[k] = out[k] - 1 + *child_count;
+                    return Some(out);
+                }
+                Some(path.to_vec())
+            }
+            PathRemap::WrapInGroup { removed, insert_parent, insert_index } => {
+                let mut group_path = insert_parent.clone();
+                group_path.push(*insert_index);
+                for (j, r) in removed.iter().enumerate() {
+                    if path.starts_with(r) {
+                        let mut out = group_path;
+                        out.push(j);
+                        out.extend_from_slice(&path[r.len()..]);
+                        return Some(out);
+                    }
+                }
+                let mut q = path.to_vec();
+                for r in removed.iter().rev() {
+                    q = remap_path_after_delete(&q, r)?;
+                }
+                Some(remap_path_after_insert(&q, insert_parent, *insert_index))
+            }
+            PathRemap::WrapInLayer { removed, new_layer_index } => {
+                for (j, r) in removed.iter().enumerate() {
+                    if path.starts_with(r) {
+                        let mut out = vec![*new_layer_index, j];
+                        out.extend_from_slice(&path[r.len()..]);
+                        return Some(out);
+                    }
+                }
+                let mut q = path.to_vec();
+                for r in removed.iter().rev() {
+                    q = remap_path_after_delete(&q, r)?;
+                }
+                Some(q)
+            }
+        }
+    }
+}
+
+/// Carry `old_doc.selection` and `old_doc.selected_layer` onto `new_doc` via
+/// `remap`: surviving selected elements keep their new paths, deleted ones
+/// leave the selection, and `selected_layer` tracks its top-level layer
+/// (clamped if that layer was deleted). Returns `(updated_doc, remap)`.
+pub fn remap_selection_and_layer(
+    old_doc: &crate::document::document::Document,
+    mut new_doc: crate::document::document::Document,
+    remap: PathRemap,
+) -> (crate::document::document::Document, PathRemap) {
+    use crate::document::document::ElementSelection;
+    new_doc.selection = old_doc
+        .selection
+        .iter()
+        .filter_map(|es| {
+            remap.map_path(&es.path).map(|path| ElementSelection { path, kind: es.kind.clone() })
+        })
+        .collect();
+    new_doc.selected_layer = if new_doc.layers.is_empty() {
+        0
+    } else {
+        let max_layer = new_doc.layers.len() - 1;
+        match remap.map_path(&[old_doc.selected_layer]) {
+            Some(mapped) if !mapped.is_empty() => mapped[0].min(max_layer),
+            _ => old_doc.selected_layer.min(max_layer),
+        }
+    };
+    (new_doc, remap)
+}
+
 /// Delete the element at `path`. Returns `true` iff an element was present and
 /// removed (an absent path is a no-op that journals nothing). Self-bracketing
 /// through `edit_document` (joins an open transaction; opens its own otherwise),
@@ -587,7 +727,12 @@ pub fn apply_delete_element_at(
         return (false, Vec::new());
     };
     let targets: Vec<String> = element_id(existing).into_iter().collect();
-    let new_doc = doc.delete_element(path);
+    let actual_del = doc.deletion_target(path);
+    let (new_doc, _) = remap_selection_and_layer(
+        &doc,
+        doc.delete_element(path),
+        PathRemap::Delete { del_path: actual_del },
+    );
     model.edit_document(new_doc);
     (true, targets)
 }
@@ -620,7 +765,17 @@ pub fn apply_insert_element_after(
     element: crate::geometry::element::Element,
 ) -> Vec<String> {
     let targets: Vec<String> = element_id(&element).into_iter().collect();
-    let new_doc = model.document().clone().insert_element_after(path, element);
+    let doc = model.document().clone();
+    let mut new_doc = doc.insert_element_after(path, element);
+    if let Some((&last, parent)) = path.split_last() {
+        let ins_idx = last + 1;
+        let (remapped, _) = remap_selection_and_layer(
+            &doc,
+            new_doc,
+            PathRemap::Insert { parent: parent.to_vec(), index: ins_idx },
+        );
+        new_doc = remapped;
+    }
     model.edit_document(new_doc);
     targets
 }
@@ -636,14 +791,31 @@ pub fn apply_insert_element_at(
     element: crate::geometry::element::Element,
 ) -> Vec<String> {
     let targets: Vec<String> = element_id(&element).into_iter().collect();
-    let mut new_doc = model.document().clone();
+    let doc = model.document().clone();
+    let mut new_doc = doc.clone();
     if parent_path.is_empty() {
         let idx = index.min(new_doc.layers.len());
         new_doc.layers.insert(idx, element);
+        let (remapped, _) = remap_selection_and_layer(
+            &doc,
+            new_doc,
+            PathRemap::Insert { parent: Vec::new(), index: idx },
+        );
+        new_doc = remapped;
     } else {
+        let parent_len = doc.get_element(parent_path).and_then(|e| e.children()).map(|c| c.len());
         let mut insert_path = parent_path.clone();
         insert_path.push(index);
         new_doc = new_doc.insert_element_at(&insert_path, element);
+        if let Some(len) = parent_len {
+            let actual_idx = index.min(len);
+            let (remapped, _) = remap_selection_and_layer(
+                &doc,
+                new_doc,
+                PathRemap::Insert { parent: parent_path.clone(), index: actual_idx },
+            );
+            new_doc = remapped;
+        }
     }
     model.edit_document(new_doc);
     targets
@@ -732,15 +904,17 @@ fn collect_children_for_wrap(
     sorted.sort();
     let mut children: Vec<Rc<crate::geometry::element::Element>> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
-    for p in &sorted {
-        if let Some(elem) = doc.get_element(p) {
+    let mut resolved: Vec<ElementPath> = Vec::new();
+    for p in sorted {
+        if let Some(elem) = doc.get_element(&p) {
             if let Some(id) = element_id(elem) {
                 ids.push(id);
             }
             children.push(Rc::new(elem.clone()));
+            resolved.push(p);
         }
     }
-    (children, ids, sorted)
+    (children, ids, resolved)
 }
 
 /// Wrap the elements at `paths` in a new Group (OP_LOG.md §9 Phase P5). Collects
@@ -773,7 +947,7 @@ pub fn apply_wrap_in_group(
     let insert_parent: ElementPath = first[..first.len() - 1].to_vec();
     let insert_index = first[first.len() - 1];
     // Reverse-delete the sources (descending paths keep indices valid).
-    let mut new_doc = doc;
+    let mut new_doc = doc.clone();
     for p in sorted.iter().rev() {
         new_doc = new_doc.delete_element(p);
     }
@@ -793,14 +967,29 @@ pub fn apply_wrap_in_group(
         knockout_group: false,
     });
     // Insert at the topmost index (empty parent ⇒ top-level layers array).
-    if insert_parent.is_empty() {
+    let actual_idx = if insert_parent.is_empty() {
         let idx = insert_index.min(new_doc.layers.len());
         new_doc.layers.insert(idx, group);
+        idx
     } else {
-        let mut insert_path = insert_parent;
+        let idx = new_doc
+            .get_element(&insert_parent)
+            .and_then(|e| e.children())
+            .map_or(insert_index, |c| insert_index.min(c.len()));
+        let mut insert_path = insert_parent.clone();
         insert_path.push(insert_index);
         new_doc = new_doc.insert_element_at(&insert_path, group);
-    }
+        idx
+    };
+    let (new_doc, _) = remap_selection_and_layer(
+        &doc,
+        new_doc,
+        PathRemap::WrapInGroup {
+            removed: sorted,
+            insert_parent,
+            insert_index: actual_idx,
+        },
+    );
     model.edit_document(new_doc);
     (true, targets)
 }
@@ -824,7 +1013,7 @@ pub fn apply_wrap_in_layer(
     if children.is_empty() {
         return (false, Vec::new());
     }
-    let mut new_doc = doc;
+    let mut new_doc = doc.clone();
     for p in sorted.iter().rev() {
         new_doc = new_doc.delete_element(p);
     }
@@ -844,7 +1033,13 @@ pub fn apply_wrap_in_layer(
         knockout_group: false,
         color: None,
     });
+    let new_layer_idx = new_doc.layers.len();
     new_doc.layers.push(new_layer);
+    let (new_doc, _) = remap_selection_and_layer(
+        &doc,
+        new_doc,
+        PathRemap::WrapInLayer { removed: sorted, new_layer_index: new_layer_idx },
+    );
     model.edit_document(new_doc);
     (true, targets)
 }
@@ -1576,6 +1771,7 @@ pub fn apply_unpack_group_at(
         _ => return (false, Vec::new()),
     };
     let targets: Vec<String> = children.iter().filter_map(element_id).collect();
+    let n = children.len();
     let mut new_doc = doc.delete_element(path);
     // Insert children at the vacated position, ascending the final index so they
     // land in their original document order at the group's former slot.
@@ -1584,6 +1780,14 @@ pub fn apply_unpack_group_at(
         new_doc = new_doc.insert_element_at(&insert_path, child);
         let last = insert_path.len() - 1;
         insert_path[last] += 1;
+    }
+    if !path.is_empty() {
+        let (remapped, _) = remap_selection_and_layer(
+            &doc,
+            new_doc,
+            PathRemap::UnpackGroup { path: path.clone(), child_count: n },
+        );
+        new_doc = remapped;
     }
     model.edit_document(new_doc);
     (true, targets)

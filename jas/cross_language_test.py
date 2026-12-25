@@ -1183,6 +1183,11 @@ class CrossLanguageTest(absltest.TestCase):
         # group in place.
         self._run_operation_fixture("bystander_containers.json")
 
+    def test_operation_selection_after_structural_edits(self):
+        # Structural edits keep selected elements at their new paths, drop
+        # deleted elements, and track/clamp selected_layer; undo restores both.
+        self._run_operation_fixture("selection_after_structural_edits.json")
+
     def test_operation_move_transform_aware(self):
         # A move converts the document delta into the element's local space
         # when the element carries a transform (rotated, translated).

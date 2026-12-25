@@ -1822,6 +1822,7 @@ private func preservationPinReport(
 // ports because the ratification condition rules that the law is not enforced
 // until the CORPUS can see it: a per-port unit test alone does not discharge it.
 @Test func operationBystanderContainers() throws { try runOperationFixture("bystander_containers.json") }
+@Test func operationSelectionAfterStructuralEdits() throws { try runOperationFixture("selection_after_structural_edits.json") }
 
 // P5 — group / layer wrapping (multi-step → one op).
 @Test func operationWrapInGroup() throws { try runOperationFixture("wrap_in_group.json") }

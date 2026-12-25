@@ -643,13 +643,128 @@ private func serdeChildrenToTestJson(_ v: Any?) -> [[String: Any]] {
 /// The element's common.id, or nil. For `targets` (Fork 4 merge metadata).
 private func elementId(_ el: Element) -> String? { el.id }
 
+private func remapPathAfterDelete(_ path: ElementPath, _ delPath: ElementPath) -> ElementPath? {
+    if path.starts(with: delPath) { return nil }
+    guard let d = delPath.last else { return path }
+    let parent = Array(delPath.dropLast())
+    let k = parent.count
+    if path.count > k && path.starts(with: parent) && path[k] > d {
+        var out = path
+        out[k] -= 1
+        return out
+    }
+    return path
+}
+
+private func remapPathAfterInsert(_ path: ElementPath, _ parent: ElementPath, _ index: Int) -> ElementPath {
+    let k = parent.count
+    if path.count > k && path.starts(with: parent) && path[k] >= index {
+        var out = path
+        out[k] += 1
+        return out
+    }
+    return path
+}
+
+/// Map from old document paths to new document paths after a structural edit.
+/// Mirrors Rust `op_apply::PathRemap`.
+public enum PathRemap: Sendable {
+    case delete(delPath: ElementPath)
+    case insert(parent: ElementPath, index: Int)
+    case unpackGroup(path: ElementPath, childCount: Int)
+    case wrapInGroup(removed: [ElementPath], insertParent: ElementPath, insertIndex: Int)
+    case wrapInLayer(removed: [ElementPath], newLayerIndex: Int)
+
+    /// Map an old document path to its new path, or `nil` if deleted.
+    public func mapPath(_ path: ElementPath) -> ElementPath? {
+        switch self {
+        case .delete(let delPath):
+            return remapPathAfterDelete(path, delPath)
+        case .insert(let parent, let index):
+            return remapPathAfterInsert(path, parent, index)
+        case .unpackGroup(let gpath, let childCount):
+            guard let g = gpath.last else { return path }
+            if path == gpath { return nil }
+            let parent = Array(gpath.dropLast())
+            let k = parent.count
+            if path.count > gpath.count && path.starts(with: gpath) {
+                return parent + [g + path[k + 1]] + path.dropFirst(k + 2)
+            }
+            if path.count > k && path.starts(with: parent) && path[k] > g {
+                var out = path
+                out[k] = out[k] - 1 + childCount
+                return out
+            }
+            return path
+        case .wrapInGroup(let removed, let insertParent, let insertIndex):
+            let groupPath = insertParent + [insertIndex]
+            for (j, r) in removed.enumerated() {
+                if path.starts(with: r) {
+                    return groupPath + [j] + path.dropFirst(r.count)
+                }
+            }
+            var q = path
+            for r in removed.reversed() {
+                guard let next = remapPathAfterDelete(q, r) else { return nil }
+                q = next
+            }
+            return remapPathAfterInsert(q, insertParent, insertIndex)
+        case .wrapInLayer(let removed, let newLayerIndex):
+            for (j, r) in removed.enumerated() {
+                if path.starts(with: r) {
+                    return [newLayerIndex, j] + path.dropFirst(r.count)
+                }
+            }
+            var q = path
+            for r in removed.reversed() {
+                guard let next = remapPathAfterDelete(q, r) else { return nil }
+                q = next
+            }
+            return q
+        }
+    }
+}
+
+/// Carry `oldDoc.selection` and `oldDoc.selectedLayer` onto `newDoc` via
+/// `remap`: surviving selected elements keep their new paths, deleted ones
+/// leave the selection, and `selectedLayer` tracks its top-level layer
+/// (clamped if that layer was deleted). Returns `(updatedDoc, remap)`.
+/// Mirrors Rust `remap_selection_and_layer`.
+func remapSelectionAndLayer(
+    _ oldDoc: Document,
+    _ newDoc: Document,
+    _ remap: PathRemap
+) -> (Document, PathRemap) {
+    let newSel = oldDoc.selection.compactMap { es -> ElementSelection? in
+        guard let mapped = remap.mapPath(es.path) else { return nil }
+        return ElementSelection(path: mapped, kind: es.kind)
+    }
+    let newLayer: Int
+    if newDoc.layers.isEmpty {
+        newLayer = 0
+    } else {
+        let maxLayer = newDoc.layers.count - 1
+        if let mapped = remap.mapPath([oldDoc.selectedLayer]), let top = mapped.first {
+            newLayer = min(top, maxLayer)
+        } else {
+            newLayer = min(oldDoc.selectedLayer, maxLayer)
+        }
+    }
+    return (newDoc.replacing(selectedLayer: newLayer, selection: newSel), remap)
+}
+
 /// Delete the element at `path`. Returns (changed, targets): `changed` is false
 /// (no-op) when the path resolves to nothing. Mirrors Rust
 /// `apply_delete_element_at`.
 func applyDeleteElementAt(_ model: Model, _ path: ElementPath) -> (Bool, [String]) {
-    guard let existing = model.document.tryGetElement(path) else { return (false, []) }
+    let doc = model.document
+    guard let existing = doc.tryGetElement(path) else { return (false, []) }
     let targets = elementId(existing).map { [$0] } ?? []
-    model.setDocument(model.document.deleteElement(path))
+    let actualDel = doc.deletionTarget(path)
+    let (newDoc, _) = remapSelectionAndLayer(
+        doc, doc.deleteElement(path), .delete(delPath: actualDel)
+    )
+    model.setDocument(newDoc)
     return (true, targets)
 }
 
@@ -668,7 +783,16 @@ func applyDeleteSelection(_ model: Model) -> (Bool, [String]) {
 /// `apply_insert_element_after`.
 func applyInsertElementAfter(_ model: Model, _ path: ElementPath, _ element: Element) -> [String] {
     let targets = elementId(element).map { [$0] } ?? []
-    model.setDocument(model.document.insertElementAfter(path, element: element))
+    let doc = model.document
+    var newDoc = doc.insertElementAfter(path, element: element)
+    if let last = path.last {
+        let parent = Array(path.dropLast())
+        let insIdx = last + 1
+        (newDoc, _) = remapSelectionAndLayer(
+            doc, newDoc, .insert(parent: parent, index: insIdx)
+        )
+    }
+    model.setDocument(newDoc)
     return targets
 }
 
@@ -678,18 +802,30 @@ func applyInsertElementAt(
     _ model: Model, _ parentPath: ElementPath, _ index: Int, _ element: Element
 ) -> [String] {
     let targets = elementId(element).map { [$0] } ?? []
+    let doc = model.document
     if parentPath.isEmpty {
         // Top-level layers insert. The element must be a Layer; if it is not,
         // this mirrors Rust's `layers.insert` over an Element vec — but Swift's
         // top level is [Layer], so a non-layer top-level insert is a no-op (the
         // fixtures always carry a Layer for an empty parent_path).
         guard case .layer(let l) = element else { return targets }
-        var layers = model.document.layers
-        let idx = min(index, layers.count)
+        var layers = doc.layers
+        let idx = min(max(0, index), layers.count)
         layers.insert(l, at: idx)
-        model.setDocument(withLayers(model.document, layers))
+        let (newDoc, _) = remapSelectionAndLayer(
+            doc, withLayers(doc, layers), .insert(parent: [], index: idx)
+        )
+        model.setDocument(newDoc)
     } else {
-        model.setDocument(insertElementAtPath(model.document, parentPath, index, element))
+        let parentLen = doc.tryGetElement(parentPath)?.pathChildren.count
+        var newDoc = insertElementAtPath(doc, parentPath, index, element)
+        if let len = parentLen {
+            let actualIdx = min(max(0, index), len)
+            (newDoc, _) = remapSelectionAndLayer(
+                doc, newDoc, .insert(parent: parentPath, index: actualIdx)
+            )
+        }
+        model.setDocument(newDoc)
     }
     return targets
 }
@@ -795,13 +931,15 @@ private func collectChildrenForWrap(
     let sorted = paths.sorted { $0.lexicographicallyPrecedes($1) }
     var children: [Element] = []
     var ids: [String] = []
+    var resolved: [ElementPath] = []
     for p in sorted {
         if let elem = doc.tryGetElement(p) {
             if let id = elementId(elem) { ids.append(id) }
             children.append(elem)
+            resolved.append(p)
         }
     }
-    return (children, ids, sorted)
+    return (children, ids, resolved)
 }
 
 /// Wrap the elements at `paths` in a new Group, inserting it at the TOPMOST
@@ -837,7 +975,13 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
         _ = layers
         return (false, [])
     } else {
+        let actualIdx = min(max(0, insertIndex), newDoc.tryGetElement(insertParent)?.pathChildren.count ?? insertIndex)
         newDoc = insertElementAtPath(newDoc, insertParent, insertIndex, group)
+        (newDoc, _) = remapSelectionAndLayer(
+            doc,
+            newDoc,
+            .wrapInGroup(removed: sorted, insertParent: insertParent, insertIndex: actualIdx)
+        )
     }
     model.setDocument(newDoc)
     return (true, targets)
@@ -876,8 +1020,14 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     var targets = childIds
     if let lid = id { targets.append(lid) }
     var layers = newDoc.layers
+    let newLayerIdx = layers.count
     layers.append(newLayer)
-    model.setDocument(withLayers(newDoc, layers))
+    let (remapped, _) = remapSelectionAndLayer(
+        doc,
+        withLayers(newDoc, layers),
+        .wrapInLayer(removed: sorted, newLayerIndex: newLayerIdx)
+    )
+    model.setDocument(remapped)
     return (true, targets)
 }
 
@@ -1433,11 +1583,17 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
     guard let elem = doc.tryGetElement(path), case .group(let g) = elem else { return (false, []) }
     let children = g.children
     let targets = children.compactMap { elementId($0) }
+    let n = children.count
     var newDoc = doc.deleteElement(path)
     var insertPath = path
     for child in children {
         newDoc = insertElementAtPath(newDoc, Array(insertPath.dropLast()), insertPath[insertPath.count - 1], child)
         insertPath[insertPath.count - 1] += 1
+    }
+    if !path.isEmpty {
+        (newDoc, _) = remapSelectionAndLayer(
+            doc, newDoc, .unpackGroup(path: path, childCount: n)
+        )
     }
     model.setDocument(newDoc)
     return (true, targets)

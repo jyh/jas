@@ -6952,6 +6952,11 @@ pub(crate) mod tests {
         run_operation_fixture("operations/bystander_containers.json");
     }
 
+    #[test]
+    fn operation_selection_after_structural_edits() {
+        run_operation_fixture("operations/selection_after_structural_edits.json");
+    }
+
     /// OP_LOG.md §9 Phase P4 — Fork-4 targets: an inserting verb whose carried
     /// element has a `common.id` records that id in `targets`. The byte-gate
     /// ignores targets, so this is the only place it is pinned.
