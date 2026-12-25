@@ -6838,9 +6838,15 @@ def _path_fill_and_subpaths(
     return fill_box, subpaths
 
 
-def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple[float, float, float, float] | None:
+def _node_ref_bbox(
+    root: ET.Element,
+    include_stroke: bool,
+    unit: float,
+    by_id: dict[str, ET.Element] | None = None,
+) -> tuple[float, float, float, float] | None:
     """Iterative user-unit bounding box of a settled XML node (for `transform-box: fill-box|stroke-box`).
-    A group's box is that of its children, each level's boxed in turn, as Chrome has it."""
+    A group's box is that of its children, each level's boxed in turn, as Chrome has it.
+    Follows live `<use>` targets via `by_id` (Row 866)."""
     # The outline of a stroke that draws nothing is at 0,0 and has no size.
     nothing = (0.0, 0.0, 0.0, 0.0)
 
@@ -6947,12 +6953,24 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
     def flat(b: tuple[float, float, float, float]) -> bool:
         return b[2] <= 0.0 or b[3] <= 0.0
 
-    # One frame a group: its children still to come, its transform, its box so far.
-    frames: list[list] = [[iter(root), None, None]]
+    # One frame a group or live `<use>`: its children still to come, its transform,
+    # its box so far, and the `<use>` target id entered (if any).
+    active_uses: list[str] = []
+    if root_tag == "use":
+        tid = _use_href_id(root)
+        target = by_id.get(tid) if (tid is not None and by_id is not None) else None
+        if target is None:
+            return None
+        active_uses.append(tid)
+        frames: list[list] = [[iter((target,)), None, None, tid]]
+    else:
+        frames = [[iter(root), None, None, None]]
     while True:
         nd = next(frames[-1][0], None)
         if nd is None:
-            _, tf, box = frames.pop()
+            _, tf, box, uid = frames.pop()
+            if uid is not None:
+                active_uses.pop()
             if not frames:
                 return box
         else:
@@ -6960,12 +6978,19 @@ def _node_ref_bbox(root: ET.Element, include_stroke: bool, unit: float) -> tuple
             if (
                 tag in _FLATTEN_NON_VISUAL_TAGS
                 or tag == "symbol"
-                or _trim_svg_ws(nd.attrib.get("display") or "").lower() == "none"
+                or _ascii_lower(_trim_svg_ws(nd.attrib.get("display") or "")) == "none"
             ):
                 continue
             tf = _parse_transform_str(nd.attrib["transform"], scale_lengths=False) if "transform" in nd.attrib else None
+            if tag == "use":
+                tid = _use_href_id(nd)
+                target = by_id.get(tid) if (tid is not None and by_id is not None) else None
+                if target is not None and tid not in active_uses and len(active_uses) < 16:
+                    active_uses.append(tid)
+                    frames.append([iter((target,)), tf, None, tid])
+                continue
             if tag not in _SETTLE_SHAPES:
-                frames.append([iter(nd), tf, None])
+                frames.append([iter(nd), tf, None, None])
                 continue
             box = leaf_box(nd)
             if box is not None and tag in ("rect", "circle", "ellipse") and flat(box):
@@ -7022,6 +7047,7 @@ def _settle_transform(
     parent_tf=None,
     root_vw: float = 300.0,
     root_vh: float = 150.0,
+    by_id: dict[str, ET.Element] | None = None,
 ) -> None:
     """Resolve CSS `translate`, `rotate`, `scale`, `transform`, `transform-origin`,
     and `transform-box` into a plain SVG `transform` attribute."""
@@ -7037,9 +7063,9 @@ def _settle_transform(
 
     tbox = _parse_css_transform_box(css_box) if css_box is not None else "view-box"
     if tbox == "fill-box":
-        rx, ry, rw, rh = _node_ref_bbox(node, False, unit) or (0.0, 0.0, 0.0, 0.0)
+        rx, ry, rw, rh = _node_ref_bbox(node, False, unit, by_id) or (0.0, 0.0, 0.0, 0.0)
     elif tbox == "stroke-box":
-        rx, ry, rw, rh = _node_ref_bbox(node, True, unit) or (0.0, 0.0, 0.0, 0.0)
+        rx, ry, rw, rh = _node_ref_bbox(node, True, unit, by_id) or (0.0, 0.0, 0.0, 0.0)
     else:
         rx, ry, rw, rh = (0.0, 0.0, ref_w, ref_h)
 
@@ -15116,14 +15142,15 @@ def _settle_node(
     tspan_tag = f"{ns_prefix}tspan"
     unit = _USER_UNIT_SCALE
 
-    # Stack items: (is_exit, node, is_node_root, in_text, above)
-    stack: list[tuple[bool, ET.Element, bool, bool, _SettleAbove]] = [
-        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font, init_parent_tf, root_vw, root_vh))
+    # Stack items: (is_exit, node, is_node_root, in_text, above, move_after)
+    stack: list[tuple[bool, ET.Element, bool, bool, _SettleAbove, bool]] = [
+        (False, root, is_root, False, _SettleAbove(init_named, root_w, root_h, init_font, init_keep_spaces, init_hidden, unit, root_font, init_parent_tf, root_vw, root_vh), False)
     ]
+    pending_bbox: list[tuple[ET.Element, _SettleAbove, bool]] = []
     while stack:
-        is_exit, node, is_node_root, in_text, above = stack.pop()
+        is_exit, node, is_node_root, in_text, above, move_after = stack.pop()
         if is_exit:
-            _settle_transform(node, above.wide, above.tall, above.font, above.unit, above.root_font, above.parent_tf, above.root_vw, above.root_vh)
+            pending_bbox.append((node, above, move_after))
             continue
         while True:
             here = above.clone()
@@ -15147,9 +15174,11 @@ def _settle_node(
                     )
                     if _soft_symbol_crosses_viewport(probe, here.wide, here.tall):
                         node[0].tag = svg_tag
-            if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not _node_needs_bbox_transform(node):
+            needs_bbox = not is_node_root and _node_needs_bbox_transform(node)
+            is_use_place = local == "use" or opened == ""
+            if not is_node_root and local not in _SETTLE_SHAPES and local != "text" and not needs_bbox:
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
-            if local == "use" or opened == "":
+            if is_use_place and not needs_bbox:
                 _move_to_place(node, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
             if opened is not None:
                 node.attrib[_USE_OPENED_ATTR] = "placed"
@@ -15235,14 +15264,75 @@ def _settle_node(
         if "data-jas-live" in node.attrib:
             here.named.clear()
 
-        if not is_node_root and _node_needs_bbox_transform(node):
-            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)))
+        if needs_bbox:
+            stack.append((True, node, False, in_text, _SettleAbove({}, outer_wide, outer_tall, here.font, False, False, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh), is_use_place))
 
         here.parent_tf = next_parent_tf
 
         child_in_text = in_text or local == "text"
         for child in reversed(list(node)):
-            stack.append((False, child, False, child_in_text, here))
+            stack.append((False, child, False, child_in_text, here, False))
+
+    if pending_bbox:
+        by_id: dict[str, ET.Element] = {}
+        id_stack: list[ET.Element] = [root]
+        while id_stack:
+            cur = id_stack.pop()
+            nid = cur.attrib.get("id")
+            if nid is not None and nid not in by_id:
+                by_id[nid] = cur
+            id_stack.extend(reversed(list(cur)))
+        pending_idx = {id(item[0]): idx for idx, item in enumerate(pending_bbox)}
+        state = [0] * len(pending_bbox)
+        for start in range(len(pending_bbox)):
+            if state[start] == 2:
+                continue
+            rstack: list[tuple[int, bool]] = [(start, False)]
+            while rstack:
+                idx, ready = rstack.pop()
+                if state[idx] == 2:
+                    continue
+                nd, ab, move_after = pending_bbox[idx]
+                if ready:
+                    _settle_transform(nd, ab.wide, ab.tall, ab.font, ab.unit, ab.root_font, ab.parent_tf, ab.root_vw, ab.root_vh, by_id)
+                    if move_after:
+                        _move_to_place(nd, ab.wide, ab.tall, ab.font, ab.root_font, ab.root_vw, ab.root_vh)
+                    state[idx] = 2
+                    continue
+                state[idx] = 1
+                rstack.append((idx, True))
+                seen: set[int] = {id(nd)}
+                scan: list[ET.Element] = []
+                if _strip_ns(nd.tag) == "use":
+                    tid = _use_href_id(nd)
+                    t = by_id.get(tid) if tid is not None else None
+                    if t is not None:
+                        scan.append(t)
+                else:
+                    scan.extend(reversed(list(nd)))
+                while scan:
+                    cur = scan.pop()
+                    cid = id(cur)
+                    if cid in seen:
+                        continue
+                    seen.add(cid)
+                    ctag = _strip_ns(cur.tag)
+                    if (
+                        ctag in _FLATTEN_NON_VISUAL_TAGS
+                        or ctag == "symbol"
+                        or _ascii_lower(_trim_svg_ws(cur.attrib.get("display") or "")) == "none"
+                    ):
+                        continue
+                    dep = pending_idx.get(cid)
+                    if dep is not None and state[dep] == 0:
+                        rstack.append((dep, False))
+                    if ctag == "use":
+                        tid = _use_href_id(cur)
+                        t = by_id.get(tid) if tid is not None else None
+                        if t is not None:
+                            scan.append(t)
+                    elif ctag not in _SETTLE_SHAPES:
+                        scan.extend(reversed(list(cur)))
 
 
 def _ellipse_perimeter(rx: float, ry: float) -> float:

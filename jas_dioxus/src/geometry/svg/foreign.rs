@@ -1449,13 +1449,25 @@ impl<'a> Opening<'a> {
 
 /// A use's `x` and `y` are one more step of its transform, the innermost.
 fn move_to_place(node: &mut XmlNode, here: &Above) {
+    move_to_place_in(node, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh);
+}
+
+fn move_to_place_in(
+    node: &mut XmlNode,
+    wide: f64,
+    tall: f64,
+    font: f64,
+    root_font: f64,
+    root_vw: f64,
+    root_vh: f64,
+) {
     let mut place = |p: &str, whole: f64| {
         node.attrs
             .remove(p)
-            .and_then(|v| length_vp(&v, whole, here.font, here.root_font, here.root_vw, here.root_vh, false))
+            .and_then(|v| length_vp(&v, whole, font, root_font, root_vw, root_vh, false))
             .unwrap_or(0.0)
     };
-    let (x, y) = (place("x", here.wide), place("y", here.tall));
+    let (x, y) = (place("x", wide), place("y", tall));
     if (x, y) != (0.0, 0.0) {
         let outer = node.attrs.get("transform").map(|t| format!("{t} ")).unwrap_or_default();
         node.attrs.insert("transform".into(), format!("{outer}translate({x},{y})"));
@@ -2771,18 +2783,82 @@ fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
 /// The outline of a stroke that draws nothing: at 0,0 and of no size.
 const NOTHING: Option<(f64, f64, f64, f64)> = Some((0.0, 0.0, 0.0, 0.0));
 
+fn use_href_id(node: &XmlNode) -> Option<String> {
+    let href = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
+    super::link_fragment_id(href)
+}
+
+fn node_at<'a>(mut node: &'a XmlNode, path: &[usize]) -> &'a XmlNode {
+    for &i in path { node = &node.children[i]; }
+    node
+}
+
+fn node_at_mut<'a>(mut node: &'a mut XmlNode, path: &[usize]) -> &'a mut XmlNode {
+    for &i in path { node = &mut node.children[i]; }
+    node
+}
+
+fn collect_id_paths(root: &XmlNode) -> HashMap<String, Vec<usize>> {
+    let mut out = HashMap::new();
+    let mut stack: Vec<(&XmlNode, Vec<usize>)> = vec![(root, Vec::new())];
+    while let Some((node, path)) = stack.pop() {
+        if let Some(id) = node.attrs.get("id") {
+            out.entry(id.clone()).or_insert_with(|| path.clone());
+        }
+        for (i, c) in node.children.iter().enumerate().rev() {
+            let mut cp = path.clone();
+            cp.push(i);
+            stack.push((c, cp));
+        }
+    }
+    out
+}
+
+enum BBoxIter<'a> {
+    Slice(std::slice::Iter<'a, XmlNode>),
+    One(std::option::IntoIter<&'a XmlNode>),
+}
+
+impl<'a> BBoxIter<'a> {
+    fn next(&mut self) -> Option<&'a XmlNode> {
+        match self {
+            BBoxIter::Slice(it) => it.next(),
+            BBoxIter::One(it) => it.next(),
+        }
+    }
+}
+
 /// The box of a node; a group's is that of its children, each level's boxed in turn, as Chrome has it.
-fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64, f64, f64, f64)> {
-    if SHAPES.contains(&strip_ns(&root.tag)) {
+/// Follows live `<use>` targets via `by_id` (Row 866).
+fn node_ref_bbox(
+    root_doc: &XmlNode,
+    root: &XmlNode,
+    include_stroke: bool,
+    unit: f64,
+    by_id: Option<&HashMap<String, Vec<usize>>>,
+) -> Option<(f64, f64, f64, f64)> {
+    let root_tag = strip_ns(&root.tag);
+    if SHAPES.contains(&root_tag) {
         return leaf_ref_bbox(root, include_stroke, unit);
     }
     let flat = |b: &(f64, f64, f64, f64)| b.2 <= 0.0 || b.3 <= 0.0;
-    // One frame a group: its children still to come, its transform, its box so far.
-    let mut frames = vec![(root.children.iter(), None::<Transform>, None)];
+    let mut active_uses: Vec<String> = Vec::new();
+    // One frame a group or live `<use>`: its children still to come, its transform,
+    // its box so far, and the `<use>` target id entered (if any).
+    let mut frames: Vec<(BBoxIter<'_>, Option<Transform>, Option<(f64, f64, f64, f64)>, Option<String>)> =
+        if root_tag == "use" {
+            let tid = use_href_id(root)?;
+            let target = node_at(root_doc, by_id?.get(&tid)?);
+            active_uses.push(tid.clone());
+            vec![(BBoxIter::One(Some(target).into_iter()), None, None, Some(tid))]
+        } else {
+            vec![(BBoxIter::Slice(root.children.iter()), None, None, None)]
+        };
     loop {
         let (tf, found) = match frames.last_mut()?.0.next() {
             None => {
-                let (_, tf, found) = frames.pop()?;
+                let (_, tf, found, uid) = frames.pop()?;
+                if uid.is_some() { active_uses.pop(); }
                 if frames.is_empty() { return found; }
                 (tf, found)
             }
@@ -2794,8 +2870,20 @@ fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
                     continue;
                 }
                 let tf = nd.attrs.get("transform").and_then(|v| parse_transform_str(v, false));
+                if tag == "use" {
+                    if let Some(map) = by_id
+                        && let Some(tid) = use_href_id(nd)
+                        && let Some(tpath) = map.get(&tid)
+                        && !active_uses.contains(&tid)
+                        && active_uses.len() < 16
+                    {
+                        active_uses.push(tid.clone());
+                        frames.push((BBoxIter::One(Some(node_at(root_doc, tpath)).into_iter()), tf, None, Some(tid)));
+                    }
+                    continue;
+                }
                 if !SHAPES.contains(&tag) {
-                    frames.push((nd.children.iter(), tf, None));
+                    frames.push((BBoxIter::Slice(nd.children.iter()), tf, None, None));
                     continue;
                 }
                 let area = matches!(tag, "rect" | "circle" | "ellipse");
@@ -2852,6 +2940,22 @@ fn settle_transform(
     root_vw: f64,
     root_vh: f64,
 ) {
+    settle_transform_with_bbox(node, None, ref_w, ref_h, font, root_font, unit, parent_tf, root_vw, root_vh);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settle_transform_with_bbox(
+    node: &mut XmlNode,
+    precomputed_bbox: Option<(f64, f64, f64, f64)>,
+    ref_w: f64,
+    ref_h: f64,
+    font: f64,
+    root_font: f64,
+    unit: f64,
+    parent_tf: Option<&InheritedTransform>,
+    root_vw: f64,
+    root_vh: f64,
+) {
     if !CSS_TRANSFORM_PENDING_ATTRS.iter().any(|k| node.attrs.contains_key(*k)) {
         return;
     }
@@ -2866,8 +2970,8 @@ fn settle_transform(
     let tbox = css_box.as_deref().and_then(parse_css_transform_box).unwrap_or(TransformBox::ViewBox);
     let (rx, ry, rw, rh) = match tbox {
         TransformBox::ViewBox => (0.0, 0.0, ref_w, ref_h),
-        TransformBox::FillBox => node_ref_bbox(node, false, unit).unwrap_or((0.0, 0.0, 0.0, 0.0)),
-        TransformBox::StrokeBox => node_ref_bbox(node, true, unit).unwrap_or((0.0, 0.0, 0.0, 0.0)),
+        TransformBox::FillBox => precomputed_bbox.unwrap_or_else(|| node_ref_bbox(node, node, false, unit, None).unwrap_or((0.0, 0.0, 0.0, 0.0))),
+        TransformBox::StrokeBox => precomputed_bbox.unwrap_or_else(|| node_ref_bbox(node, node, true, unit, None).unwrap_or((0.0, 0.0, 0.0, 0.0))),
     };
 
     let tf = if let Some(css) = css_tf {
@@ -2944,17 +3048,29 @@ fn settle_transform(
 }
 
 fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth: usize) {
+    type OuterRef = (f64, f64, f64, f64, f64, Option<InheritedTransform>, bool);
     struct SFrame {
         elem: Option<XmlNode>,
+        path: Vec<usize>,
         here: Above,
-        outer_ref: Option<(f64, f64, f64, f64, f64, Option<InheritedTransform>)>,
+        outer_ref: Option<OuterRef>,
         remaining: std::vec::IntoIter<XmlNode>,
         done: Vec<XmlNode>,
+    }
+    struct PendingBBox {
+        path: Vec<usize>,
+        ow: f64,
+        oh: f64,
+        of: f64,
+        orf: f64,
+        ou: f64,
+        opt: Option<InheritedTransform>,
+        move_after: bool,
     }
 
     // Settle a single node's own attributes/tag. Returns `Some((here, outer_ref))`
     // when its children should be settled iteratively, or `None` when settled as a leaf.
-    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<(f64, f64, f64, f64, f64, Option<InheritedTransform>)>)> {
+    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<OuterRef>)> {
         loop {
             let mut here = above.clone();
             open_font(node);
@@ -2981,10 +3097,12 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     }
                 }
             }
-            if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && tag != "image" && !node_needs_bbox_transform(node) {
+            let needs_bbox = !is_root && node_needs_bbox_transform(node);
+            let is_use_place = tag == "use" || opened.as_deref() == Some("");
+            if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && tag != "image" && !needs_bbox {
                 settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
             }
-            if tag == "use" || opened.as_deref() == Some("") { move_to_place(node, &here); }
+            if is_use_place && !needs_bbox { move_to_place(node, &here); }
             if opened.is_some() {
                 node.attrs.insert(OPENED.into(), "placed".into());
                 if fold_into_only_child(node, &here) {
@@ -3039,18 +3157,20 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             // A live shape's paint is its wrapper's and goes no further.
             if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
             here.parent_tf = next_parent_tf;
-            let outer_ref = (!is_root && node_needs_bbox_transform(node))
-                .then_some((outer_wide, outer_tall, here.font, here.root_font, here.unit, outer_parent_tf));
+            let outer_ref = needs_bbox
+                .then_some((outer_wide, outer_tall, here.font, here.root_font, here.unit, outer_parent_tf, is_use_place));
             return Some((here, outer_ref));
         }
     }
 
-    let Some((root_here, _)) = settle_one(root, root_above, is_root, soft_depth) else { return };
+    let Some((root_here, root_outer_ref)) = settle_one(root, root_above, is_root, soft_depth) else { return };
     let root_kids = std::mem::take(&mut root.children);
+    let mut pending_bbox: Vec<PendingBBox> = Vec::new();
     let mut stack = vec![SFrame {
         elem: None,
+        path: Vec::new(),
         here: root_here,
-        outer_ref: None,
+        outer_ref: root_outer_ref,
         remaining: root_kids.into_iter(),
         done: Vec::new(),
     }];
@@ -3058,15 +3178,18 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
         if let Some(mut child) = top.remaining.next() {
             let parent_here = top.here.clone();
             if let Some((child_here, outer_ref)) = settle_one(&mut child, &parent_here, false, soft_depth) {
+                let mut child_path = top.path.clone();
+                child_path.push(top.done.len());
                 if child.children.is_empty() {
-                    if let Some((ow, oh, of, orf, ou, opt)) = outer_ref {
-                        settle_transform(&mut child, ow, oh, of, orf, ou, opt.as_ref(), root_above.root_vw, root_above.root_vh);
+                    if let Some((ow, oh, of, orf, ou, opt, move_after)) = outer_ref {
+                        pending_bbox.push(PendingBBox { path: child_path, ow, oh, of, orf, ou, opt, move_after });
                     }
                     top.done.push(child);
                 } else {
                     let kids = std::mem::take(&mut child.children);
                     stack.push(SFrame {
                         elem: Some(child),
+                        path: child_path,
                         here: child_here,
                         outer_ref,
                         remaining: kids.into_iter(),
@@ -3081,13 +3204,111 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             if let Some(parent) = stack.last_mut() {
                 if let Some(mut el) = done.elem {
                     el.children = done.done;
-                    if let Some((ow, oh, of, orf, ou, opt)) = done.outer_ref {
-                        settle_transform(&mut el, ow, oh, of, orf, ou, opt.as_ref(), root_above.root_vw, root_above.root_vh);
+                    if let Some((ow, oh, of, orf, ou, opt, move_after)) = done.outer_ref {
+                        pending_bbox.push(PendingBBox { path: done.path, ow, oh, of, orf, ou, opt, move_after });
                     }
                     parent.done.push(el);
                 }
             } else {
                 root.children = done.done;
+                if let Some((ow, oh, of, orf, ou, opt, move_after)) = done.outer_ref {
+                    pending_bbox.push(PendingBBox { path: Vec::new(), ow, oh, of, orf, ou, opt, move_after });
+                }
+            }
+        }
+    }
+
+    if !pending_bbox.is_empty() {
+        let id_paths = collect_id_paths(root);
+        let pending_idx: HashMap<Vec<usize>, usize> = pending_bbox
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.path.clone(), i))
+            .collect();
+        let mut state = vec![0u8; pending_bbox.len()];
+        for start in 0..pending_bbox.len() {
+            if state[start] == 2 { continue; }
+            let mut rstack = vec![(start, false)];
+            while let Some((idx, ready)) = rstack.pop() {
+                if state[idx] == 2 { continue; }
+                if ready {
+                    let p = &pending_bbox[idx];
+                    let bbox = {
+                        let nd = node_at(root, &p.path);
+                        let tbox = nd.attrs.get(CSS_TRANSFORM_BOX_ATTR)
+                            .and_then(|s| parse_css_transform_box(s))
+                            .unwrap_or(TransformBox::ViewBox);
+                        match tbox {
+                            TransformBox::ViewBox => (0.0, 0.0, p.ow, p.oh),
+                            TransformBox::FillBox => node_ref_bbox(root, nd, false, p.ou, Some(&id_paths)).unwrap_or((0.0, 0.0, 0.0, 0.0)),
+                            TransformBox::StrokeBox => node_ref_bbox(root, nd, true, p.ou, Some(&id_paths)).unwrap_or((0.0, 0.0, 0.0, 0.0)),
+                        }
+                    };
+                    let nd_mut = node_at_mut(root, &p.path);
+                    settle_transform_with_bbox(
+                        nd_mut,
+                        Some(bbox),
+                        p.ow,
+                        p.oh,
+                        p.of,
+                        p.orf,
+                        p.ou,
+                        p.opt.as_ref(),
+                        root_above.root_vw,
+                        root_above.root_vh,
+                    );
+                    if p.move_after {
+                        move_to_place_in(nd_mut, p.ow, p.oh, p.of, p.orf, root_above.root_vw, root_above.root_vh);
+                    }
+                    state[idx] = 2;
+                    continue;
+                }
+                state[idx] = 1;
+                rstack.push((idx, true));
+                let root_path = &pending_bbox[idx].path;
+                let mut seen: HashSet<Vec<usize>> = HashSet::new();
+                seen.insert(root_path.clone());
+                let mut scan: Vec<Vec<usize>> = Vec::new();
+                let nd = node_at(root, root_path);
+                if strip_ns(&nd.tag) == "use" {
+                    if let Some(tid) = use_href_id(nd)
+                        && let Some(tp) = id_paths.get(&tid)
+                    {
+                        scan.push(tp.clone());
+                    }
+                } else {
+                    for i in (0..nd.children.len()).rev() {
+                        let mut cp = root_path.clone();
+                        cp.push(i);
+                        scan.push(cp);
+                    }
+                }
+                while let Some(cpath) = scan.pop() {
+                    if !seen.insert(cpath.clone()) { continue; }
+                    let cur = node_at(root, &cpath);
+                    let ctag = strip_ns(&cur.tag);
+                    if super::is_non_visual_tag(ctag) || ctag == "symbol"
+                        || cur.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none"))
+                    {
+                        continue;
+                    }
+                    if let Some(&dep) = pending_idx.get(&cpath) && state[dep] == 0 {
+                        rstack.push((dep, false));
+                    }
+                    if ctag == "use" {
+                        if let Some(tid) = use_href_id(cur)
+                            && let Some(tp) = id_paths.get(&tid)
+                        {
+                            scan.push(tp.clone());
+                        }
+                    } else if !SHAPES.contains(&ctag) {
+                        for i in (0..cur.children.len()).rev() {
+                            let mut cp = cpath.clone();
+                            cp.push(i);
+                            scan.push(cp);
+                        }
+                    }
+                }
             }
         }
     }

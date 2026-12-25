@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — `transform-box: fill-box` and `stroke-box` follow live `<use>` copies (web, Mac and Windows)
+
+**Affects:** imported SVG drawings with `transform-box: fill-box` or `stroke-box` (or `content-box` / `border-box`) on a `<use>` that stays live, or on a `<g>` that holds one.
+
+**Before:** reference bounding-box computation did not traverse into live `<use>` targets, returning an empty `(0, 0, 0, 0)` box so scales, rotations, and percentage translations resolved against the page origin; `<use x="…" y="…">` also applied its placement before resolving the CSS transform.
+
+**Now:** reference bounding-box computation follows live `<use>` targets (including nested `<use>` chains and forward references) and settles `<use>` placement after CSS transform resolution, matching Chrome.
+
+**Pinned by** `live_use_fill_box_scale`, `live_use_stroke_box_and_xy`, `group_holding_live_use_fill_box_and_stroke_box`, `group_holding_live_use_with_own_fill_box_and_xy`, and `live_use_forward_ref_and_nested_use_fill_box` in `test_fixtures/svg_css/css_transform.json`.
+
 ## 2026-12-24 — `currentColor` works inside CSS color functions (web, Mac and Windows)
 
 **Affects:** imported SVG drawings where `currentColor` appears inside `color-mix()`, relative colors (`rgb(from currentColor ...)`, `hsl(from ...)`, `color(from ...)`), or `light-dark()`, on fills, strokes, gradient stops, `url(...)` fallbacks, `<use>` targets, or `color` itself.

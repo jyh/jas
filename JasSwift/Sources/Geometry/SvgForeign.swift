@@ -2586,32 +2586,78 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
 /// The outline of a stroke that draws nothing: at 0,0 and of no size.
 private let nothingDrawn = (0.0, 0.0, 0.0, 0.0)
 
+private func useHrefIdBytes(_ node: XMLElement) -> [UInt8]? {
+    guard let raw = node.said("href") ?? node.said("xlink:href"),
+          let id = linkFragmentId(raw) else { return nil }
+    return Array(id.utf8)
+}
+
+private func collectIdElements(_ root: XMLElement) -> [[UInt8]: XMLElement] {
+    var out: [[UInt8]: XMLElement] = [:]
+    var stack: [XMLElement] = [root]
+    while let node = stack.popLast() {
+        if let id = node.said("id") {
+            let key = Array(id.utf8)
+            if out[key] == nil { out[key] = node }
+        }
+        for c in elements(node).reversed() { stack.append(c) }
+    }
+    return out
+}
+
 /// The box of a node; a group's is that of its children, each level's boxed in turn, as Chrome has it.
-private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) -> (Double, Double, Double, Double)? {
+/// Follows live `<use>` targets via `byId` (Row 866).
+private func nodeRefBBox(
+    _ root: XMLElement,
+    includeStroke: Bool,
+    unit: Double,
+    byId: [[UInt8]: XMLElement]? = nil
+) -> (Double, Double, Double, Double)? {
     if shapeTags.contains(root.tag) {
         return leafRefBBox(root, includeStroke: includeStroke, unit: unit)
     }
     func flat(_ b: (Double, Double, Double, Double)) -> Bool { b.2 <= 0.0 || b.3 <= 0.0 }
-    // One frame a group: its children still to come, last first, its transform, its box so far.
-    typealias Frame = (left: [XMLElement], tf: Transform?, box: (Double, Double, Double, Double)?)
-    var frames: [Frame] = [(elements(root).reversed(), nil, nil)]
+    // One frame a group or live `<use>`: its children still to come, last first, its transform,
+    // its box so far, and the `<use>` target id entered (if any).
+    typealias Frame = (left: [XMLElement], tf: Transform?, box: (Double, Double, Double, Double)?, uid: [UInt8]?)
+    var activeUses: [[UInt8]] = []
+    var frames: [Frame]
+    if cssSame(root.tag, "use") {
+        guard let tid = useHrefIdBytes(root), let target = byId?[tid] else { return nil }
+        activeUses.append(tid)
+        frames = [([target], nil, nil, tid)]
+    } else {
+        frames = [(elements(root).reversed(), nil, nil, nil)]
+    }
     while true {
         let tf: Transform?
         let found: (Double, Double, Double, Double)?
         if let nd = frames[frames.count - 1].left.popLast() {
-            if flattenNonVisualTags.contains(nd.tag) || nd.tag == "symbol" { continue }
-            if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
+            if flattenNonVisualTags.contains(nd.tag) || cssSame(nd.tag, "symbol") { continue }
+            if let disp = nd.said("display"), cssSame(cssAsciiLower(trimSvgWs(disp)), "none") { continue }
             tf = nd.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
-            if !shapeTags.contains(nd.tag) {
-                frames.append((elements(nd).reversed(), tf, nil))
+            if cssSame(nd.tag, "use") {
+                if let map = byId,
+                   let tid = useHrefIdBytes(nd),
+                   let target = map[tid],
+                   !activeUses.contains(tid),
+                   activeUses.count < 16 {
+                    activeUses.append(tid)
+                    frames.append(([target], tf, nil, tid))
+                }
                 continue
             }
-            let area = nd.tag == "rect" || nd.tag == "circle" || nd.tag == "ellipse"
+            if !shapeTags.contains(nd.tag) {
+                frames.append((elements(nd).reversed(), tf, nil, nil))
+                continue
+            }
+            let area = cssSame(nd.tag, "rect") || cssSame(nd.tag, "circle") || cssSame(nd.tag, "ellipse")
             let box = leafRefBBox(nd, includeStroke: includeStroke, unit: unit)
             if area, let box, flat(box) { continue }
             found = box
         } else {
             let done = frames.removeLast()
+            if done.uid != nil { activeUses.removeLast() }
             if frames.isEmpty { return done.box }
             tf = done.tf
             found = done.box
@@ -2650,7 +2696,7 @@ private func nodeInheritedTransformValue(
     return nil
 }
 
-private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ unit: Double, _ parentTf: InheritedTransform?, _ rootVw: Double, _ rootVh: Double) {
+private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ unit: Double, _ parentTf: InheritedTransform?, _ rootVw: Double, _ rootVh: Double, byId: [[UInt8]: XMLElement]? = nil) {
     guard cssTransformPendingAttrs.contains(where: { node.said($0) != nil }) else { return }
     let cssTf = node.said(cssTransformAttr); node.say(cssTransformAttr, nil)
     let cssOrigin = node.said(cssTransformOriginAttr); node.say(cssTransformOriginAttr, nil)
@@ -2664,8 +2710,8 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     let (rx, ry, rw, rh): (Double, Double, Double, Double)
     switch tbox {
     case .viewBox: (rx, ry, rw, rh) = (0.0, 0.0, refW, refH)
-    case .fillBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: false, unit: unit) ?? (0.0, 0.0, 0.0, 0.0)
-    case .strokeBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: true, unit: unit) ?? (0.0, 0.0, 0.0, 0.0)
+    case .fillBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: false, unit: unit, byId: byId) ?? (0.0, 0.0, 0.0, 0.0)
+    case .strokeBox: (rx, ry, rw, rh) = nodeRefBBox(node, includeStroke: true, unit: unit, byId: byId) ?? (0.0, 0.0, 0.0, 0.0)
     }
 
     let tfOpt: Transform?
@@ -2743,19 +2789,32 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
 private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
     enum Step {
         case enter(XMLElement, Above, Bool)
-        case exit(XMLElement, Double, Double, Double, Double, Double, InheritedTransform?)
+        case exit(XMLElement, Double, Double, Double, Double, Double, InheritedTransform?, Bool)
     }
+    struct PendingBBox {
+        let node: XMLElement
+        let ow: Double
+        let oh: Double
+        let of: Double
+        let orf: Double
+        let ou: Double
+        let opt: InheritedTransform?
+        let moveAfter: Bool
+    }
+    var pendingBBox: [PendingBBox] = []
     var stack: [Step] = [.enter(root, rootAbove, isRoot)]
     while let step = stack.popLast() {
         switch step {
-        case .exit(let node, let ow, let oh, let of, let orf, let ou, let opt):
-            settleTransform(node, ow, oh, of, orf, ou, opt, rootAbove.rootVw, rootAbove.rootVh)
+        case .exit(let node, let ow, let oh, let of, let orf, let ou, let opt, let moveAfter):
+            pendingBBox.append(PendingBBox(node: node, ow: ow, oh: oh, of: of, orf: orf, ou: ou, opt: opt, moveAfter: moveAfter))
             continue
         case .enter(let node, let above, let nodeIsRoot):
             var here = above
             var settledLeaf = false
             var outerWide = above.wide
             var outerTall = above.tall
+            var needsBBox = false
+            var isUsePlace = false
             while true {
                 here = above
                 openFont(node)
@@ -2781,10 +2840,12 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                         }
                     }
                 }
-                if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && tag != "image" && !nodeNeedsBBoxTransform(node) {
+                needsBBox = !nodeIsRoot && nodeNeedsBBoxTransform(node)
+                isUsePlace = cssSame(tag, "use") || opened == ""
+                if !nodeIsRoot && !shapeTags.contains(tag) && !cssSame(tag, "text") && !cssSame(tag, "image") && !needsBBox {
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
                 }
-                if tag == "use" || opened == "" { moveToPlace(node, here) }
+                if isUsePlace && !needsBBox { moveToPlace(node, here) }
                 if opened != nil {
                     node.say(openedMark, "placed")
                     if foldIntoOnlyChild(node, here) { continue }
@@ -2792,7 +2853,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 }
                 // A group's `visibility` is for what is in it: here, each shape is hidden
                 // or it is not.
-                if here.hidden, shapeTags.contains(tag) || tag == "use" { node.say("display", "none") }
+                if here.hidden, shapeTags.contains(tag) || cssSame(tag, "use") { node.say("display", "none") }
                 outerWide = here.wide
                 outerTall = here.tall
                 switch tag {
@@ -2832,14 +2893,87 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 break
             }
             if !settledLeaf {
-                if !nodeIsRoot && nodeNeedsBBoxTransform(node) {
-                    stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, above.parentTf))
+                if needsBBox {
+                    stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, above.parentTf, isUsePlace))
                 }
                 if let kids = node.children {
                     for child in kids.reversed() {
                         if let sub = child as? XMLElement {
                             stack.append(.enter(sub, here, false))
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    if !pendingBBox.isEmpty {
+        let byId = collectIdElements(root)
+        var pendingIdx: [ObjectIdentifier: Int] = [:]
+        pendingIdx.reserveCapacity(pendingBBox.count)
+        for (i, item) in pendingBBox.enumerated() {
+            pendingIdx[ObjectIdentifier(item.node)] = i
+        }
+        var state = Array(repeating: UInt8(0), count: pendingBBox.count)
+        for start in 0..<pendingBBox.count {
+            if state[start] == 2 { continue }
+            var rstack: [(Int, Bool)] = [(start, false)]
+            while let (idx, ready) = rstack.popLast() {
+                if state[idx] == 2 { continue }
+                let item = pendingBBox[idx]
+                if ready {
+                    settleTransform(
+                        item.node,
+                        item.ow,
+                        item.oh,
+                        item.of,
+                        item.orf,
+                        item.ou,
+                        item.opt,
+                        rootAbove.rootVw,
+                        rootAbove.rootVh,
+                        byId: byId
+                    )
+                    if item.moveAfter {
+                        let placeHere = Above(
+                            wide: item.ow,
+                            tall: item.oh,
+                            font: item.of,
+                            rootFont: item.orf,
+                            rootVw: rootAbove.rootVw,
+                            rootVh: rootAbove.rootVh,
+                            unit: item.ou
+                        )
+                        moveToPlace(item.node, placeHere)
+                    }
+                    state[idx] = 2
+                    continue
+                }
+                state[idx] = 1
+                rstack.append((idx, true))
+                var seen: Set<ObjectIdentifier> = [ObjectIdentifier(item.node)]
+                var scan: [XMLElement] = []
+                if cssSame(item.node.tag, "use") {
+                    if let tid = useHrefIdBytes(item.node), let t = byId[tid] {
+                        scan.append(t)
+                    }
+                } else {
+                    for c in elements(item.node).reversed() { scan.append(c) }
+                }
+                while let cur = scan.popLast() {
+                    let cid = ObjectIdentifier(cur)
+                    if !seen.insert(cid).inserted { continue }
+                    if flattenNonVisualTags.contains(cur.tag) || cssSame(cur.tag, "symbol") { continue }
+                    if let disp = cur.said("display"), cssSame(cssAsciiLower(trimSvgWs(disp)), "none") { continue }
+                    if let dep = pendingIdx[cid], state[dep] == 0 {
+                        rstack.append((dep, false))
+                    }
+                    if cssSame(cur.tag, "use") {
+                        if let tid = useHrefIdBytes(cur), let t = byId[tid] {
+                            scan.append(t)
+                        }
+                    } else if !shapeTags.contains(cur.tag) {
+                        for c in elements(cur).reversed() { scan.append(c) }
                     }
                 }
             }
