@@ -5424,6 +5424,15 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
     return outcome
 }
 
+/// Parse an SVG string and return a `Document`, or `nil` if the XML is
+/// ill-formed. Mirrors Rust `try_svg_to_document` and Python `try_svg_to_document`.
+public func trySvgToDocument(_ svg: String) -> Document? {
+    guard let root = svgRootElement(svg) else {
+        return nil
+    }
+    return parseSvgRootElement(root)
+}
+
 public func svgToDocument(_ svg: String) -> Document {
     guard let root = svgRootElement(svg) else {
         print("Warning: Failed to parse SVG XML")
@@ -5432,6 +5441,10 @@ public func svgToDocument(_ svg: String) -> Document {
         // seed a default on actual file open.
         return Document(layers: [Layer(name: "Layer", children: [])], artboards: [])
     }
+    return parseSvgRootElement(root)
+}
+
+private func parseSvgRootElement(_ root: XMLElement) -> Document {
 
     let useCssCtx = applyCssOnly(root, recordUseVars: true)
     let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0

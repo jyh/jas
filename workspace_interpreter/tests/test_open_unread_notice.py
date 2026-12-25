@@ -23,6 +23,7 @@ import geometry.svg as svg_mod
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_open_notice", "unread_parts.json")
 EMPTY_LAYER_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_open_notice", "empty_svg_layer.json")
+BROKEN_XML_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_open_notice", "broken_xml.json")
 
 
 def _open_dialog_state(ws: dict, dialog_id: str, params: dict) -> dict:
@@ -134,3 +135,27 @@ def test_empty_svg_layer_name_corpus():
         assert doc.layers[0].name == case["expected_layer_name"], (
             f"{name}: got layer name {doc.layers[0].name!r}, expected {case['expected_layer_name']!r}"
         )
+
+
+def test_broken_xml_corpus():
+    with open(BROKEN_XML_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) == 52
+    for case in cases:
+        name = case["name"]
+        svg = case["svg"]
+        well_formed = case["well_formed"]
+        got = svg_mod.try_svg_to_document(svg)
+        if not well_formed:
+            assert got is None, f"{name}: expected None from try_svg_to_document"
+            fallback = svg_mod.svg_to_document(svg)
+            assert len(fallback.layers) == 1, f"{name}: expected 1 layer"
+            assert len(fallback.layers[0].children) == 0, f"{name}: expected empty layer"
+            assert fallback.layers[0].name == "Layer", f"{name}: expected Layer fallback"
+        else:
+            assert got is not None, f"{name}: expected Document from try_svg_to_document"
+            count = sum(len(l.children) for l in got.layers)
+            assert count == case["expected_elements"], (
+                f"{name}: expected {case['expected_elements']} elements, got {count}"
+            )

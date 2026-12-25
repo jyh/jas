@@ -15945,6 +15945,18 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     return outcome
 
 
+def try_svg_to_document(svg: str) -> Document | None:
+    """Parse an SVG string and return a Document, or ``None`` if the XML is ill-formed.
+
+    Mirrors Rust ``try_svg_to_document`` and Swift ``trySvgToDocument``.
+    """
+    try:
+        root = ET.fromstring(svg)
+    except ET.ParseError:
+        return None
+    return _svg_root_to_document(root, svg)
+
+
 def svg_to_document(svg: str) -> Document:
     """Parse an SVG string and return a Document.
 
@@ -15956,6 +15968,10 @@ def svg_to_document(svg: str) -> Document:
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(name="Layer", children=()),))
+    return _svg_root_to_document(root, svg)
+
+
+def _svg_root_to_document(root: ET.Element, svg: str) -> Document:
     use_css_ctx = _apply_css_only(root, record_use_vars=True)
     _set_aside_undrawn(root)
     _defer_flatten = bool(use_css_ctx and use_css_ctx.get("has_ctx_rules"))

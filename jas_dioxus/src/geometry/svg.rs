@@ -2746,33 +2746,142 @@ impl Drop for XmlNode {
     }
 }
 
+/// XML 1.0 §2.3 whitespace (`S ::= (#x20 | #x9 | #xD | #xA)+`).
+const XML_WS: &[char] = &[' ', '\t', '\n', '\r'];
+
+/// XML 1.0 §2.2 `Char` production.
+fn is_xml_char(c: u32) -> bool {
+    matches!(c, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
+}
+
+/// XML 1.0 §2.3 `NameStartChar` production.
+fn is_xml_name_start(c: char) -> bool {
+    c == ':'
+        || c == '_'
+        || c.is_ascii_alphabetic()
+        || matches!(
+            c as u32,
+            0xC0..=0xD6
+                | 0xD8..=0xF6
+                | 0xF8..=0x2FF
+                | 0x370..=0x37D
+                | 0x37F..=0x1FFF
+                | 0x200C..=0x200D
+                | 0x2070..=0x218F
+                | 0x2C00..=0x2FEF
+                | 0x3001..=0xD7FF
+                | 0xF900..=0xFDCF
+                | 0xFDF0..=0xFFFD
+                | 0x10000..=0xEFFFF
+        )
+}
+
+/// XML 1.0 §2.3 `NameChar` production.
+fn is_xml_name_char(c: char) -> bool {
+    is_xml_name_start(c)
+        || c == '-'
+        || c == '.'
+        || c.is_ascii_digit()
+        || matches!(c as u32, 0xB7 | 0x0300..=0x036F | 0x203F..=0x2040)
+}
+
+/// Whether `s` is a valid non-empty XML 1.0 `Name`.
+fn is_valid_xml_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(is_xml_name_start) && chars.all(is_xml_name_char)
+}
+
+/// Whether what follows the root element is valid XML `Misc*` (whitespace,
+/// comments, and processing instructions other than `xml`).
+fn is_valid_epilog(mut rest: &str) -> bool {
+    loop {
+        rest = rest.trim_start_matches(XML_WS);
+        if rest.is_empty() {
+            return true;
+        }
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let Some(end) = after.find("-->") else { return false };
+            let body = &after[..end];
+            if body.contains("--") || body.ends_with('-') {
+                return false;
+            }
+            rest = &after[end + 3..];
+        } else if let Some(after) = rest.strip_prefix("<?") {
+            let Some(end) = after.find("?>") else { return false };
+            let body = &after[..end];
+            let target_end = body.find(XML_WS).unwrap_or(body.len());
+            let target = &body[..target_end];
+            if !is_valid_xml_name(target) || target.eq_ignore_ascii_case("xml") {
+                return false;
+            }
+            rest = &after[end + 2..];
+        } else {
+            return false;
+        }
+    }
+}
+
 /// Parse a minimal subset of XML sufficient for SVG import.
-/// Not a full XML parser — handles elements, attributes, text, self-closing tags,
-/// and what may stand before the root: comments, processing instructions and a
-/// DOCTYPE, whose own entities are put in place of their names.
+/// Enforces XML 1.0 well-formedness (unique attributes, matching end tags,
+/// quoted values, valid entity/character references, no truncated tags or
+/// trailing junk), plus comments, processing instructions and a DOCTYPE
+/// whose own entities are put in place of their names.
 fn parse_xml(input: &str) -> Option<XmlNode> {
+    if !input.chars().all(|c| is_xml_char(c as u32)) {
+        return None;
+    }
     // Every line end is one line feed (XML 1.0 §2.11).
     let one_line_end = input.contains('\r').then(|| input.replace("\r\n", "\n").replace('\r', "\n"));
     let mut entities: Vec<(String, String)> = Vec::new();
     let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
     if entities.is_empty() {
-        return Some(parse_xml_node(rest, false)?.0);
+        let (root, trailing) = parse_xml_node(rest, false)?;
+        return is_valid_epilog(trailing).then_some(root);
     }
     let body = expand_entities(rest, &entities)?;
-    Some(parse_xml_node(&body, false)?.0)
+    let (root, trailing) = parse_xml_node(&body, false)?;
+    is_valid_epilog(trailing).then_some(root)
 }
 
 /// What follows the comments, instructions and DOCTYPE before a root.
 fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
-    let mut rest = trim_svg_ws(input.trim_start_matches('\u{feff}'));
+    let mut rest = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let mut at_start = true;
+    let mut seen_doctype = false;
     loop {
-        rest = rest.trim_start_matches(SVG_WS);
+        let trimmed = rest.trim_start_matches(XML_WS);
+        if trimmed.len() != rest.len() {
+            at_start = false;
+            rest = trimmed;
+        }
         if let Some(after) = rest.strip_prefix("<!--") {
-            rest = &after[after.find("-->")? + 3..];
+            let end = after.find("-->")?;
+            let body = &after[..end];
+            if body.contains("--") || body.ends_with('-') {
+                return None;
+            }
+            rest = &after[end + 3..];
+            at_start = false;
         } else if let Some(after) = rest.strip_prefix("<?") {
-            rest = &after[after.find("?>")? + 2..];
-        } else if rest.starts_with("<!") {
+            let end = after.find("?>")?;
+            let body = &after[..end];
+            let target_end = body.find(XML_WS).unwrap_or(body.len());
+            let target = &body[..target_end];
+            if !is_valid_xml_name(target) {
+                return None;
+            }
+            if target.eq_ignore_ascii_case("xml") && (!at_start || target != "xml") {
+                return None;
+            }
+            rest = &after[end + 2..];
+            at_start = false;
+        } else if let Some(after_kw) = rest.strip_prefix("<!DOCTYPE") {
+            if seen_doctype || !after_kw.starts_with(XML_WS) {
+                return None;
+            }
+            seen_doctype = true;
             rest = parse_doctype(rest, entities)?;
+            at_start = false;
         } else {
             return Some(rest);
         }
@@ -2802,11 +2911,16 @@ fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Op
             b'>' if !inside => return Some(rest),
             b'<' => {
                 if let Some(after) = here.strip_prefix("<!--") {
-                    rest = &after[after.find("-->")? + 3..];
+                    let end = after.find("-->")?;
+                    let body = &after[..end];
+                    if body.contains("--") || body.ends_with('-') {
+                        return None;
+                    }
+                    rest = &after[end + 3..];
                 } else if let Some(after) = here.strip_prefix("<!ENTITY") {
-                    let after = after.trim_start_matches(SVG_WS);
+                    let after = after.trim_start_matches(XML_WS);
                     let end = after.find(|c: char| c.is_ascii_whitespace())?;
-                    let value = after[end..].trim_start_matches(SVG_WS);
+                    let value = after[end..].trim_start_matches(XML_WS);
                     // A parameter entity (`%`) and an external one (`SYSTEM`)
                     // put nothing in the document.
                     if let Some(q) = value.chars().next().filter(|c| matches!(c, '"' | '\'')) {
@@ -2873,14 +2987,6 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         }
     }
 
-    fn unwind(mut stack: Vec<Frame>) -> XmlNode {
-        while stack.len() > 1 {
-            let child = stack.pop().unwrap().node;
-            stack.last_mut().unwrap().node.children.push(child);
-        }
-        stack.pop().unwrap().node
-    }
-
     if !input.starts_with('<') {
         return None;
     }
@@ -2901,77 +3007,86 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         // here made a range-styled word lose the space before it. Inside a
         // text it is kept always: the space between two tspans, or all of one,
         // is the space between two words.
-        let trimmed = rest.trim_start_matches(SVG_WS);
+        let trimmed = rest.trim_start_matches(XML_WS);
         if trimmed.is_empty() || (trimmed.starts_with('<') && !in_text) {
             rest = trimmed;
         }
         if rest.is_empty() {
-            return Some((unwind(stack), rest));
+            return None;
         }
-        // Check for closing tag (handle namespace stripping)
-        if rest.starts_with("</") {
-            if let Some(pos) = rest.find('>') {
-                rest = &rest[pos + 1..];
-            } else {
-                return Some((unwind(stack), rest));
-            }
+        // Check for closing tag (XML 1.0 §3.1: `</Name S?>`, exact match)
+        if let Some(after_slash) = rest.strip_prefix("</") {
+            let pos = after_slash.find('>')?;
+            let close_name = after_slash[..pos].trim_end_matches(XML_WS);
             let finished = stack.pop().unwrap().node;
+            if close_name != finished.tag {
+                return None;
+            }
+            rest = &after_slash[pos + 1..];
             if let Some(parent) = stack.last_mut() {
                 parent.node.children.push(finished);
                 continue;
             }
             return Some((finished, rest));
         }
-        // Check for comment
-        if rest.starts_with("<!--") {
-            if let Some(pos) = rest.find("-->") {
-                rest = &rest[pos + 3..];
-                continue;
+        // Check for comment (XML 1.0 §2.5: no `--` or trailing `-` in body)
+        if let Some(after) = rest.strip_prefix("<!--") {
+            let pos = after.find("-->")?;
+            let body = &after[..pos];
+            if body.contains("--") || body.ends_with('-') {
+                return None;
             }
-            return Some((unwind(stack), rest));
+            rest = &after[pos + 3..];
+            continue;
         }
         // CDATA is character data, taken verbatim (no entity unescaping). A
         // `<style>` sheet commonly wraps itself in one; read as a child
         // element it failed to parse and ended the PARENT, so the rest of the
         // document imported as nothing at all.
         if let Some(after) = rest.strip_prefix("<![CDATA[") {
-            if let Some(pos) = after.find("]]>") {
-                let top = stack.last_mut().unwrap();
-                say(&mut top.node, top.in_text, &after[..pos]);
-                rest = &after[pos + 3..];
-                continue;
-            }
-            return Some((unwind(stack), rest));
+            let pos = after.find("]]>")?;
+            let top = stack.last_mut().unwrap();
+            say(&mut top.node, top.in_text, &after[..pos]);
+            rest = &after[pos + 3..];
+            continue;
         }
-        // A processing instruction says nothing to a drawing.
+        // A processing instruction says nothing to a drawing (XML 1.0 §2.6:
+        // target must be a valid Name and not case-insensitively `xml`).
         if let Some(after) = rest.strip_prefix("<?") {
-            if let Some(pos) = after.find("?>") {
-                rest = &after[pos + 2..];
-                continue;
+            let pos = after.find("?>")?;
+            let body = &after[..pos];
+            let target_end = body.find(XML_WS).unwrap_or(body.len());
+            let target = &body[..target_end];
+            if !is_valid_xml_name(target) || target.eq_ignore_ascii_case("xml") {
+                return None;
             }
-            return Some((unwind(stack), rest));
+            rest = &after[pos + 2..];
+            continue;
         }
-        // Try to parse child element
+        // Parse child element
         if rest.starts_with('<') {
-            if let Some((ctag, after_ctag)) = parse_tag_name(&rest[1..]) {
-                if let Some((cattrs, after_cattrs, c_self_closing)) = parse_attributes(after_ctag) {
-                    let child = XmlNode { tag: ctag, attrs: cattrs, children: Vec::new(), text: String::new() };
-                    rest = after_cattrs;
-                    if c_self_closing {
-                        stack.last_mut().unwrap().node.children.push(child);
-                    } else {
-                        let c_in_text = in_text || strip_ns(&child.tag) == "text";
-                        stack.push(Frame { node: child, in_text: c_in_text });
-                    }
-                    continue;
-                }
+            let (ctag, after_ctag) = parse_tag_name(&rest[1..])?;
+            let (cattrs, after_cattrs, c_self_closing) = parse_attributes(after_ctag)?;
+            let child = XmlNode { tag: ctag, attrs: cattrs, children: Vec::new(), text: String::new() };
+            rest = after_cattrs;
+            if c_self_closing {
+                stack.last_mut().unwrap().node.children.push(child);
+            } else {
+                let c_in_text = in_text || strip_ns(&child.tag) == "text";
+                stack.push(Frame { node: child, in_text: c_in_text });
             }
-            return Some((unwind(stack), rest));
+            continue;
         }
-        // Text content
+        // Text content (XML 1.0 §2.4: `]]>` forbidden in character data;
+        // every `&` must be a valid entity or character reference)
         let end = rest.find('<').unwrap_or(rest.len());
+        let raw_text = &rest[..end];
+        if raw_text.contains("]]>") {
+            return None;
+        }
+        let decoded = unescape_xml(raw_text)?;
         let top = stack.last_mut().unwrap();
-        say(&mut top.node, top.in_text, &unescape_xml(&rest[..end]));
+        say(&mut top.node, top.in_text, &decoded);
         rest = &rest[end..];
     }
 }
@@ -3703,74 +3818,103 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
 }
 
 fn parse_tag_name(input: &str) -> Option<(String, &str)> {
-    let end = input.find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')?;
-    let tag = input[..end].to_string();
-    Some((tag, &input[end..]))
+    let end = input.find(|c: char| XML_WS.contains(&c) || c == '/' || c == '>')?;
+    let tag = &input[..end];
+    if !is_valid_xml_name(tag) {
+        return None;
+    }
+    Some((tag.to_string(), &input[end..]))
 }
 
 fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, bool)> {
     let mut attrs = HashMap::new();
     loop {
-        input = input.trim_start_matches(SVG_WS);
+        let had_ws = input.starts_with(XML_WS);
+        input = input.trim_start_matches(XML_WS);
         if let Some(rest) = input.strip_prefix("/>") {
             return Some((attrs, rest, true));
         }
         if let Some(rest) = input.strip_prefix('>') {
             return Some((attrs, rest, false));
         }
-        // Parse attribute name
-        let eq_pos = input.find('=')?;
-        let name = trim_svg_ws(&input[..eq_pos]).to_string();
-        input = input[eq_pos + 1..].trim_start_matches(SVG_WS);
-        // Parse attribute value
-        let quote = input.as_bytes().first()?;
-        if *quote != b'"' && *quote != b'\'' {
+        // XML 1.0 §3.1: whitespace is required before every attribute.
+        if !had_ws {
             return None;
         }
-        let q = *quote as char;
+        // Parse attribute name (valid XML 1.0 Name)
+        let name_end = input.find(|c: char| !is_xml_name_char(c)).unwrap_or(input.len());
+        let name = &input[..name_end];
+        if !is_valid_xml_name(name) {
+            return None;
+        }
+        input = input[name_end..].trim_start_matches(XML_WS);
+        input = input.strip_prefix('=')?;
+        input = input.trim_start_matches(XML_WS);
+        // Parse quoted attribute value
+        let quote = *input.as_bytes().first()?;
+        if quote != b'"' && quote != b'\'' {
+            return None;
+        }
+        let q = quote as char;
         input = &input[1..];
         let end = input.find(q)?;
-        // A line end in a value is a space (XML 1.0 §3.3.3).
-        let value = unescape_xml(&input[..end].replace(['\n', '\t', '\r'], " "));
+        let raw_val = &input[..end];
+        // XML 1.0 §3.1 WFC: No `<` in Attribute Values.
+        if raw_val.contains('<') {
+            return None;
+        }
+        // A line end or tab in a value is a space (XML 1.0 §3.3.3).
+        let value = unescape_xml(&raw_val.replace(['\n', '\t', '\r'], " "))?;
         input = &input[end + 1..];
-        attrs.insert(name, value);
+        // XML 1.0 §3.1 WFC: Unique Att Spec — duplicate attribute name is ill-formed.
+        if attrs.insert(name.to_string(), value).is_some() {
+            return None;
+        }
     }
 }
 
 /// Each `&...;` once, left to right: a name XML defines, or a character by its
 /// number. What it puts in is never read again (`&amp;lt;` is `&lt;`, four
-/// letters a person typed).
-fn unescape_xml(s: &str) -> String {
+/// letters a person typed). Returns `None` on any bare `&`, unknown entity,
+/// malformed numeric reference, or disallowed XML 1.0 character (XML 1.0 §2.2, §4.1).
+fn unescape_xml(s: &str) -> Option<String> {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let known = rest.find(';').and_then(|end| {
-            let c = match &rest[1..end] {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                n => {
-                    let n = n.strip_prefix('#')?;
-                    let code = match n.strip_prefix(['x', 'X']) {
-                        Some(hex) => u32::from_str_radix(hex, 16),
+        let end = rest.find(';')?;
+        let body = &rest[1..end];
+        let c = match body {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            n => {
+                let n = n.strip_prefix('#')?;
+                let code = match n.strip_prefix('x') {
+                    Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                        u32::from_str_radix(hex, 16).ok()?
+                    }
+                    Some(_) => return None,
+                    None if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
                         // XML decimal character reference (`&#10;`), integer Unicode scalar value.
-                        None => n.parse::<u32>(),
-                    };
-                    char::from_u32(code.ok()?)?
+                        n.parse::<u32>().ok()?
+                    }
+                    None => return None,
+                };
+                if !is_xml_char(code) {
+                    return None;
                 }
-            };
-            Some((c, end + 1))
-        });
-        let (c, taken) = known.unwrap_or(('&', 1));
+                char::from_u32(code)?
+            }
+        };
         out.push(c);
-        rest = &rest[taken..];
+        rest = &rest[end + 1..];
     }
     out.push_str(rest);
-    out
+    Some(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -18347,6 +18491,49 @@ mod damaged_path_data_tests {
                 "{name}: layer name mismatch"
             );
         }
+    }
+
+    #[test]
+    fn svg_broken_xml_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert_eq!(cases.len(), 52);
+        let mut failed = Vec::new();
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let svg = c["svg"].as_str().unwrap();
+            let well_formed = c["well_formed"].as_bool().unwrap();
+            let got = try_svg_to_document(svg);
+            if !well_formed {
+                if got.is_some() {
+                    failed.push(format!("{name}: expected None from try_svg_to_document, got Some"));
+                    continue;
+                }
+                if try_open_svg_document(svg).is_some() {
+                    failed.push(format!("{name}: expected None from try_open_svg_document, got Some"));
+                    continue;
+                }
+                let fallback = svg_to_document(svg);
+                if fallback.layers.len() != 1
+                    || !fallback.layers[0].children().unwrap().is_empty()
+                    || fallback.layers[0].common().name.as_deref() != Some("Layer")
+                {
+                    failed.push(format!("{name}: expected single empty Layer fallback"));
+                }
+            } else {
+                let Some(doc) = got else {
+                    failed.push(format!("{name}: expected Some from try_svg_to_document, got None"));
+                    continue;
+                };
+                let count: usize = doc.layers.iter().map(|l| l.children().unwrap().len()).sum();
+                let want = c["expected_elements"].as_u64().unwrap() as usize;
+                if count != want {
+                    failed.push(format!("{name}: expected {want} elements, got {count}"));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "broken_xml.json mismatches ({}/{}):\n{}", failed.len(), cases.len(), failed.join("\n"));
     }
 
     #[test]

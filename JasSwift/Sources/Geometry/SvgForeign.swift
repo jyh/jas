@@ -71,21 +71,80 @@ func beginsAnSvg(_ text: String) -> Bool {
     return tag.split(separator: ":").last == "svg"
 }
 
+/// XML 1.0 §2.3 whitespace (`#x20 | #x9 | #xD | #xA`).
+private func isXmlWsScalar(_ s: Unicode.Scalar) -> Bool {
+    s.value == 0x20 || s.value == 0x09 || s.value == 0x0A || s.value == 0x0D
+}
+
+private func isXmlWsChar(_ c: Character) -> Bool {
+    c.unicodeScalars.count == 1 && isXmlWsScalar(c.unicodeScalars.first!)
+}
+
+/// Whether `s` is a valid non-empty XML 1.0 `Name` (by Unicode scalar values).
+private func isValidXmlName(_ s: Substring) -> Bool {
+    var it = s.unicodeScalars.makeIterator()
+    guard let first = it.next() else { return false }
+    func isStart(_ u: UInt32) -> Bool {
+        u == 0x3A || u == 0x5F
+            || (0x41...0x5A).contains(u) || (0x61...0x7A).contains(u)
+            || (0xC0...0xD6).contains(u) || (0xD8...0xF6).contains(u)
+            || (0xF8...0x2FF).contains(u) || (0x370...0x37D).contains(u)
+            || (0x37F...0x1FFF).contains(u) || (0x200C...0x200D).contains(u)
+            || (0x2070...0x218F).contains(u) || (0x2C00...0x2FEF).contains(u)
+            || (0x3001...0xD7FF).contains(u) || (0xF900...0xFDCF).contains(u)
+            || (0xFDF0...0xFFFD).contains(u) || (0x10000...0xEFFFF).contains(u)
+    }
+    func isChar(_ u: UInt32) -> Bool {
+        isStart(u) || u == 0x2D || u == 0x2E || (0x30...0x39).contains(u)
+            || u == 0xB7 || (0x0300...0x036F).contains(u) || (0x203F...0x2040).contains(u)
+    }
+    if !isStart(first.value) { return false }
+    while let sc = it.next() {
+        if !isChar(sc.value) { return false }
+    }
+    return true
+}
+
 /// What follows the comments, instructions and DOCTYPE before a root.
 private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) -> Substring? {
     var rest = Substring(svg)
-    if rest.hasPrefix("\u{FEFF}") { rest = rest.dropFirst() }
+    if rest.unicodeScalars.first?.value == 0xFEFF {
+        rest = rest[rest.unicodeScalars.index(after: rest.unicodeScalars.startIndex)...]
+    }
+    var atStart = true
+    var seenDoctype = false
     while true {
-        rest = rest.drop(while: isSvgWsChar)
+        let trimmed = rest.drop(while: isXmlWsChar)
+        if trimmed.startIndex != rest.startIndex {
+            atStart = false
+            rest = trimmed
+        }
         if rest.hasPrefix("<!--") {
-            guard let end = rest.range(of: "-->") else { return nil }
-            rest = rest[end.upperBound...]
+            let after = rest.dropFirst(4)
+            guard let end = after.range(of: "-->") else { return nil }
+            let body = after[..<end.lowerBound]
+            if body.contains("--") || body.unicodeScalars.last?.value == 0x2D { return nil }
+            rest = after[end.upperBound...]
+            atStart = false
         } else if rest.hasPrefix("<?") {
-            guard let end = rest.range(of: "?>") else { return nil }
-            rest = rest[end.upperBound...]
-        } else if rest.hasPrefix("<!") {
+            let after = rest.dropFirst(2)
+            guard let end = after.range(of: "?>") else { return nil }
+            let body = after[..<end.lowerBound]
+            let targetEnd = body.firstIndex(where: isXmlWsChar) ?? body.endIndex
+            let target = body[..<targetEnd]
+            if !isValidXmlName(target) { return nil }
+            let isXml = target.utf8.elementsEqual("xml".utf8)
+            let isXmlCI = target.utf8.count == 3 && target.lowercased().utf8.elementsEqual("xml".utf8)
+            if isXmlCI && (!atStart || !isXml) { return nil }
+            rest = after[end.upperBound...]
+            atStart = false
+        } else if rest.hasPrefix("<!DOCTYPE") {
+            let afterKw = rest.dropFirst(9)
+            guard !seenDoctype, let first = afterKw.first, isXmlWsChar(first) else { return nil }
+            seenDoctype = true
             guard let after = skipDoctype(rest, &entities) else { return nil }
             rest = after
+            atStart = false
         } else {
             return rest
         }
@@ -108,12 +167,15 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
         case "]": inside = false
         case ">" where !inside: return rest
         case "<" where here.hasPrefix("<!--"):
-            guard let end = here.range(of: "-->") else { return nil }
-            rest = here[end.upperBound...]
+            let after = here.dropFirst(4)
+            guard let end = after.range(of: "-->") else { return nil }
+            let body = after[..<end.lowerBound]
+            if body.contains("--") || body.unicodeScalars.last?.value == 0x2D { return nil }
+            rest = after[end.upperBound...]
         case "<" where here.hasPrefix("<!ENTITY"):
-            let after = here.dropFirst(8).drop(while: isSvgWsChar)
-            guard let end = after.firstIndex(where: isSvgWsChar) else { return nil }
-            let value = after[end...].drop(while: isSvgWsChar)
+            let after = here.dropFirst(8).drop(while: isXmlWsChar)
+            guard let end = after.firstIndex(where: isXmlWsChar) else { return nil }
+            let value = after[end...].drop(while: isXmlWsChar)
             // A parameter entity (`%`) and an external one (`SYSTEM`) put
             // nothing in the document.
             if let q = value.first, q == "\"" || q == "'" {
