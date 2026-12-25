@@ -2368,6 +2368,8 @@ const SODIPODI_LEGACY_NS: &str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0
 const JAS_NS: &str = "urn:jas:1";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
 pub(super) const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 pub(super) const XLINK_HREF_ATTR: &str = "{http://www.w3.org/1999/xlink}href";
 
@@ -2381,29 +2383,66 @@ pub(super) fn svg_href_in(attrs: &HashMap<String, String>) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// Canonicalize XLink `href` attributes (`<p>:href` where `<p>` is bound to
-/// `http://www.w3.org/1999/xlink` in scope, or undeclared `xlink:href` for
-/// row 860 compatibility) to Clark-notation `XLINK_HREF_ATTR` so every reader
-/// asks by namespace URI rather than literal `"xlink:href"` and survives tree
-/// cloning/flattening (rows 869, 882 MED-3).
-fn resolve_xlink_hrefs(root: &mut XmlNode) {
+/// Enforce XML Namespaces 1.0 §3 (namespace binding well-formedness) and §6.3
+/// (unique expanded attribute names per element, including undeclared-prefix
+/// bindings from row 860), and canonicalize any unique XLink `href` attribute
+/// (`<p>:href` whose namespace resolves to `http://www.w3.org/1999/xlink`) to
+/// Clark-notation `XLINK_HREF_ATTR` so every reader asks by namespace URI
+/// rather than literal `"xlink:href"` and survives tree cloning/flattening
+/// (rows 869, 882 MED-3, 892). Returns `false` if any element has an
+/// ill-formed namespace declaration or duplicate expanded attributes.
+fn validate_namespaces_and_resolve_xlink(root: &mut XmlNode) -> bool {
     let mut stack: Vec<(&mut XmlNode, XmlNsMap)> = vec![(root, XmlNsMap::default())];
     while let Some((node, above)) = stack.pop() {
+        for (k, v) in &node.attrs {
+            if k == "xmlns" {
+                if v == XML_NS || v == XMLNS_NS {
+                    return false;
+                }
+            } else if let Some(pfx) = k.strip_prefix("xmlns:") {
+                if v.is_empty()
+                    || pfx == "xmlns"
+                    || (pfx == "xml" && v != XML_NS)
+                    || (pfx != "xml" && (v == XML_NS || v == XMLNS_NS))
+                {
+                    return false;
+                }
+            }
+        }
         let ns_map = xml_ns_inside(node, &above);
+        let mut seen: Vec<(std::borrow::Cow<'_, str>, &str)> = Vec::new();
+        let mut seen_set: Option<std::collections::HashSet<(String, String)>> = None;
         let mut rename: Option<(String, String)> = None;
         for (k, v) in &node.attrs {
             if let Some((pfx, local)) = k.split_once(':')
-                && local == "href"
-                && pfx != "xml"
                 && pfx != "xmlns"
             {
-                let is_xlink = match ns_map.get(pfx) {
-                    Some(uri) => uri == XLINK_NS,
-                    None => pfx == "xlink",
+                let ns: std::borrow::Cow<'_, str> = if pfx == "xml" {
+                    std::borrow::Cow::Borrowed(XML_NS)
+                } else if let Some(uri) = ns_map.get(pfx) {
+                    std::borrow::Cow::Borrowed(uri.as_str())
+                } else {
+                    std::borrow::Cow::Owned(undeclared_prefix_uri(pfx))
                 };
-                if is_xlink {
+                if let Some(set) = seen_set.as_mut() {
+                    if !set.insert((ns.as_ref().to_string(), local.to_string())) {
+                        return false;
+                    }
+                } else {
+                    if seen.iter().any(|(u, l)| u.as_ref() == ns.as_ref() && *l == local) {
+                        return false;
+                    }
+                    if seen.len() >= 16 {
+                        let mut set: std::collections::HashSet<(String, String)> =
+                            seen.drain(..).map(|(u, l)| (u.into_owned(), l.to_string())).collect();
+                        set.insert((ns.as_ref().to_string(), local.to_string()));
+                        seen_set = Some(set);
+                    } else {
+                        seen.push((ns.clone(), local));
+                    }
+                }
+                if local == "href" && pfx != "xml" && ns.as_ref() == XLINK_NS {
                     rename = Some((k.clone(), v.clone()));
-                    break;
                 }
             }
         }
@@ -2415,6 +2454,7 @@ fn resolve_xlink_hrefs(root: &mut XmlNode) {
             stack.push((c, std::rc::Rc::clone(&ns_map)));
         }
     }
+    true
 }
 
 fn q_pt(v: f64) -> f64 {
@@ -2915,18 +2955,16 @@ fn parse_xml(input: &str) -> Option<XmlNode> {
     let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
     if entities.is_empty() {
         let (mut root, trailing) = parse_xml_node(rest, false)?;
-        if !is_valid_epilog(trailing) {
+        if !is_valid_epilog(trailing) || !validate_namespaces_and_resolve_xlink(&mut root) {
             return None;
         }
-        resolve_xlink_hrefs(&mut root);
         return Some(root);
     }
     let body = expand_entities(rest, &entities)?;
     let (mut root, trailing) = parse_xml_node(&body, false)?;
-    if !is_valid_epilog(trailing) {
+    if !is_valid_epilog(trailing) || !validate_namespaces_and_resolve_xlink(&mut root) {
         return None;
     }
-    resolve_xlink_hrefs(&mut root);
     Some(root)
 }
 
@@ -19098,7 +19136,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 76);
+        assert_eq!(cases.len(), 86);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();

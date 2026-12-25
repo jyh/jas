@@ -400,6 +400,59 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:日本=\"u\" xmlns:é=\"v\"><日本:g/><é:rect é:k=\"1\"/><rect width=\"10\" height=\"10\"/></svg>",
       "well_formed": true,
       "expected_elements": 1
+    },
+    {
+      "name": "duplicate_xlink_href_two_prefixes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:n=\"http://www.w3.org/1999/xlink\"><defs><rect id=\"a\" width=\"10\" height=\"10\"/><rect id=\"b\" width=\"20\" height=\"20\"/></defs><use xlink:href=\"#a\" n:href=\"#b\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "duplicate_xlink_href_undeclared_and_alias",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:n=\"http://www.w3.org/1999/xlink\"><defs><rect id=\"a\" width=\"10\" height=\"10\"/><rect id=\"b\" width=\"20\" height=\"20\"/></defs><use xlink:href=\"#a\" n:href=\"#b\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "empty_xmlns_xlink_prefix",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"\"><defs><rect id=\"a\" width=\"10\" height=\"10\"/></defs><use xlink:href=\"#a\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "duplicate_expanded_attr_two_prefixes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:p=\"http://example.com/ns\" xmlns:q=\"http://example.com/ns\"><rect p:k=\"1\" q:k=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "empty_xmlns_custom_prefix",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "reserved_xmlns_xml_wrong_uri",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xml=\"http://example.com/x\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "reserved_xmlns_prefix_declared",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xmlns=\"http://example.com/x\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "valid_rebound_xlink_and_alias_distinct_ns",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://example.com/other\" xmlns:n=\"http://www.w3.org/1999/xlink\"><defs><rect id=\"a\" width=\"10\" height=\"10\"/></defs><use xlink:href=\"#b\" n:href=\"#a\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "valid_distinct_undeclared_prefixes_same_local",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect p:k=\"1\" q:k=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "valid_default_xmlns_empty_unbind",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/><metadata xmlns=\"\"><a/></metadata></svg>",
+      "well_formed": true,
+      "expected_elements": 1
     }
   ],
   "refused_notice": {
