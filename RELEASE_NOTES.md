@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — `direction="rtl"` swaps `start` and `end` text anchoring in opened SVG files (every app)
+
+**Affects:** opening SVG files that set `direction="rtl"` (by presentation attribute, inline `style`, stylesheet rule, or inherited from an ancestor `<svg>`, `<g>`, `<a>`, `<use>`, `<textPath>`, or `<tspan>`).
+
+**Before:** `direction="rtl"` was dropped by all three SVG readers, so right-to-left text (plain, multiline, and along a `<textPath>`) stayed left-anchored at `x` / `startOffset` instead of anchoring its right edge there.
+
+**Now:** `direction` inherits and cascades like other CSS text properties (`ltr` initial, `rtl` valid; `initial`, `inherit`, `unset`, `revert` honoured; invalid spellings ignored). For each settled text chunk (each line of `<text>` and each `<textPath>`), the first non-empty run's `direction` and `text-anchor` determine its visual anchor, with `direction="rtl"` swapping `start` and `end` while keeping `middle` centered and unanchored trailing text after `</textPath>` left-anchored. Lines with differing visual anchors stay separate rather than merging into one multiline element.
+
+**Pinned by** five shared twin pairs in `test_fixtures/svg_css/spellings.json` (`direction_rtl_plain_text_anchors`, `direction_rtl_css_style_sheet_group_use_and_keywords`, `direction_rtl_multiline_and_tspan_overrides`, `direction_rtl_textpath_and_trailing_text`, `direction_rtl_root_link_empty_and_ours_children`).
+
 ## 2026-12-24 — An arrowhead leaves the other ends of a line their caps (web, Mac and Windows)
 
 **Affects:** the picture of a stroke with an arrowhead and round or projecting caps. The drawing itself, and what is saved, do not change.
