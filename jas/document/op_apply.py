@@ -899,6 +899,70 @@ def apply_wrap_in_layer(model: Model, paths: list[tuple[int, ...]], name: str, i
     return (True, targets)
 
 
+def move_refusal(doc, roots: list[tuple[int, ...]], parent: tuple[int, ...]) -> str | None:
+    """Why the elements at ``roots`` may not go under ``parent`` (``()`` is the
+    top level), or None when they may: the rules of layers.yaml, Drag-and-Drop,
+    in its order, the first that fails."""
+    from geometry.element import Group, Layer
+    if any(parent[:len(r)] == r for r in roots):
+        return "into_itself_or_descendant"
+    if doc.effective_locked(parent):
+        return "locked_parent"
+    holder = doc.get_element(parent) if parent else None
+    for r in roots:
+        layer = isinstance(doc.get_element(r), Layer)
+        if not (holder is None or isinstance(holder, Layer) if layer else isinstance(holder, Group)):
+            return "wrong_parent_kind"
+    return None
+
+
+def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tuple[int, ...],
+                        index: int) -> tuple[bool, list[str]]:
+    """Move the elements at ``paths`` under ``parent``, side by side in document
+    order: the Layers panel's drop. Every path names the document as it stands
+    before the move. ``index`` counts the children of ``parent`` that do not
+    move, 0 at the bottom. An element named beside its own container travels
+    inside it. The selection keeps its elements at their new paths. A refused
+    move changes nothing. Returns ``(changed, targets)``."""
+    import dataclasses
+    from document.document import Selection
+    doc = model.document
+    named = sorted(set(paths))
+    roots = [p for p in named if not any(p[:n] in named for n in range(1, len(p)))]
+    try:
+        elems = [doc.get_element(r) for r in roots]
+        kids = doc.get_element(parent).children if parent else doc.layers
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return (False, [])
+    if not roots or move_refusal(doc, roots, parent) is not None:
+        return (False, [])
+    if not 0 <= index <= len(kids) - sum(r[:-1] == parent for r in roots):
+        return (False, [])
+
+    def left(p):
+        """``p`` once the roots are gone."""
+        return tuple(i - sum(r[:-1] == p[:k] and r[k] < i for r in roots if len(r) == k + 1)
+                     for k, i in enumerate(p))
+    at = left(parent)
+    k = len(at)
+
+    def moved(p):
+        for j, r in enumerate(roots):
+            if p[:len(r)] == r:
+                return at + (index + j,) + p[len(r):]
+        q = left(p)
+        beyond = len(q) > k and q[:k] == at and q[k] >= index
+        return q[:k] + (q[k] + len(roots),) + q[k + 1:] if beyond else q
+    out = doc
+    for r in reversed(roots):
+        out = out.delete_element(r)
+    for j, e in enumerate(elems):
+        out = _document_insert_element_at(out, at + (index + j,), e)
+    selection = Selection(dataclasses.replace(es, path=moved(es.path)) for es in doc.selection)
+    model.document = dataclasses.replace(out, selection=selection)
+    return (True, [eid for e in elems if (eid := _element_id(e)) is not None])
+
+
 def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, list[str]]:
     """Unpack the Group at ``path``: extract its children, delete the group, and
     re-insert the children at the vacated position (children keep their ids — NO
@@ -2052,6 +2116,16 @@ def op_apply(model: Model, op: dict) -> None:
         if paths is None or not paths:
             return
         changed, t = apply_wrap_in_group(model, paths, str_field(op, "id"))
+        if not changed:
+            return
+        targets = t
+    elif name == "move_elements":
+        # The Layers panel's drop. A missing list, parent or index is skipped
+        # (the apps name what is missing; no op-error channel here).
+        paths, parent, index = parse_path_list(op.get("paths")), parse_path(op.get("parent")), op.get("index")
+        if not paths or parent is None or not isinstance(index, int) or isinstance(index, bool):
+            return
+        changed, t = apply_move_elements(model, paths, parent, index)
         if not changed:
             return
         targets = t

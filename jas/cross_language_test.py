@@ -1033,6 +1033,9 @@ class CrossLanguageTest(absltest.TestCase):
         # Row 856: marquee selection skips hidden/locked shapes and group members inside TransformedElem.
         self._run_operation_fixture("marquee_transformed_hidden_locked.json")
 
+    def test_operation_move_elements(self):
+        self._run_operation_fixture("move_elements.json")
+
     def test_operation_layers_row_ops(self):
         # STATUS-jas item 38 step 2: the Layers row's eye and rename ops.
         self._run_operation_fixture("layers_row_ops.json")
