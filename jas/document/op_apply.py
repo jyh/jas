@@ -1624,11 +1624,17 @@ def clipboard_text_is_svg(text: str) -> bool:
     while before := _BEFORE_THE_ROOT.match(rest):
         rest = rest[before.end():]
     tag = re.match(r"[ \t\r\n]*<([^ \t\r\n/>]+)[ \t\r\n/>]", rest)
-    if tag is None or tag[1].split(":", 1)[-1] != "svg":
+    if tag is None:
         return False
-    from geometry.svg import _is_xml_name_char, _is_xml_name_start
-    return (_is_xml_name_start(ord(tag[1][0]))
-            and all(_is_xml_name_char(ord(c)) for c in tag[1]))
+    name = tag[1]
+    if ":" in name:
+        prefix, local = name.split(":", 1)
+        if local != "svg" or not prefix or ":" in prefix:
+            return False
+        from geometry.svg import _is_xml_name_char, _is_xml_name_start
+        return (prefix[0] != ":" and _is_xml_name_start(ord(prefix[0]))
+                and all(c != ":" and _is_xml_name_char(ord(c)) for c in prefix))
+    return name == "svg"
 
 
 def normalize_text_line_breaks(text: str) -> str:

@@ -382,6 +382,66 @@
       "name": "cut_off_behind_a_relative_default_namespace",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><use xlink:href=\"#r\"/><metadata xmlns=\"notes\"><a",
       "well_formed": false
+    },
+    {
+      "name": "tag_double_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><a:b:c/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "tag_trailing_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><a:/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "tag_leading_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><:a/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "tag_digit_after_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><a:1/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "attr_double_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect a:b:c=\"1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "attr_trailing_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect a:=\"1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "attr_leading_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect :a=\"1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "attr_digit_after_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect a:1=\"1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "xmlns_trailing_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:=\"http://example.com/a\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "pi_colon_in_prolog",
+      "svg": "<?a:b x?><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "pi_colon_in_body",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><?a:b x?><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "pi_colon_in_epilog",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg><?a:b x?>",
+      "well_formed": false
     }
   ],
   "refused_notice": {
@@ -416,7 +476,7 @@
       "<!bang><svg>", "<!DOCTYPE svg [<!ENTITY a \"]>\">]><svg>", "<!DOCTYPE svg [<!-- ' ]> --> ]>\n<svg>"
     ],
     "begins_as_text": [
-      "<svg", " <svg", "<svgx>", "<SVG>", "< svg>", "</svg>", "<a:b:svg>", "<1:svg>", "<svg:g>", "<<s:svg>",
+      "<svg", " <svg", "<svgx>", "<SVG>", "< svg>", "</svg>", "<a:b:svg>", "<:svg>", "<svg:>", "<1:svg>", "<svg:g>", "<<s:svg>",
       "<svg\u00a0>", "<svg\f>", "\f<svg>", "\u00a0<svg>", "x<svg>", "<html><svg>",
       "<!-- <svg>", "<? <svg>", "<!DOCTYPE svg [ <svg>", "<!DOCTYPE svg \"><svg>"
     ]
