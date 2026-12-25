@@ -1996,7 +1996,7 @@ private func setupTwoRectSelection() -> Controller {
 @Test func marqueeAndLassoSkipHiddenAndLockedInTransformedWrapper() {
     func makeRect(x: Double, locked: Bool = false, vis: Visibility = .preview) -> Element {
         .rect(Rect(x: x, y: 5, width: 10, height: 10,
-                   fill: Fill(color: .rgb(1, 0, 0)),
+                   fill: Fill(color: Color(r: 1, g: 0, b: 0)),
                    locked: locked, visibility: vis))
     }
     let r = makeRect(x: 5)
