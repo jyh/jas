@@ -24708,7 +24708,8 @@
           },
           {
             "let": {
-              "hit": "hit_test(event.doc_x, event.doc_y)"
+              "hit": "hit_test(event.doc_x, event.doc_y)",
+              "leaf": "hit_test_deep(event.doc_x, event.doc_y)"
             },
             "in": [
               {
@@ -24718,7 +24719,7 @@
                 ],
                 "else": [
                   {
-                    "if": "event.modifiers.alt",
+                    "if": "event.modifiers.alt and state.eyedropper_cache != null",
                     "then": [
                       {
                         "doc.eyedropper.apply_loaded": {
@@ -24729,7 +24730,7 @@
                     "else": [
                       {
                         "doc.eyedropper.sample": {
-                          "source": "hit"
+                          "source": "leaf"
                         }
                       }
                     ]
@@ -25823,7 +25824,7 @@
         "on_mousedown": [
           {
             "let": {
-              "hit": "hit_test(event.doc_x, event.doc_y)"
+              "hit": "hit_test_deep(event.doc_x, event.doc_y)"
             },
             "in": [
               {

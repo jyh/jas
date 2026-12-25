@@ -222,3 +222,92 @@ def test_row887_live_children_singular_cycles_and_skewed_marquees():
         else:
             raise AssertionError(f"unknown kind {kind}")
         assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"
+
+
+def test_row885_magic_wand_click_in_group_seeds_clicked_leaf():
+    from algorithms.magic_wand import magic_wand_select
+    from document.document import ElementSelection
+    from workspace_interpreter.effects import _eval, run_effects
+    from workspace_interpreter.state_store import StateStore
+
+    data = _load_fixture()
+    doc = svg_to_document(data["wand_group_click_svg"])
+    ws_path = os.path.join(_ROOT, "workspace", "workspace.json")
+    with open(ws_path, encoding="utf-8") as f:
+        ws = json.load(f)
+    on_mousedown = ws["tools"]["magic_wand"]["handlers"]["on_mousedown"]
+
+    for c in data["wand_group_click_cases"]:
+        model = Model(doc)
+        if c["initial_selection"]:
+            Controller(model).set_selection(
+                [ElementSelection.all(tuple(p)) for p in c["initial_selection"]]
+            )
+        store = StateStore()
+        all_off = bool(c["all_criteria_off"])
+        store.set("magic_wand_fill_color", not all_off)
+        store.set("magic_wand_fill_tolerance", 32.0)
+        store.set("magic_wand_stroke_color", not all_off)
+        store.set("magic_wand_stroke_tolerance", 32.0)
+        store.set("magic_wand_stroke_weight", not all_off)
+        store.set("magic_wand_stroke_weight_tolerance", 5.0)
+        store.set("magic_wand_opacity", not all_off)
+        store.set("magic_wand_opacity_tolerance", 5.0)
+        store.set("magic_wand_blending_mode", False)
+
+        def _wand_apply(spec, ctx, st, _model=model):
+            seed = _eval(spec["seed"], st, ctx)
+            mode = _eval(spec["mode"], st, ctx)
+            cfg = MagicWandConfig(
+                fill_color=bool(st.get("magic_wand_fill_color")),
+                fill_tolerance=float(st.get("magic_wand_fill_tolerance")),
+                stroke_color=bool(st.get("magic_wand_stroke_color")),
+                stroke_tolerance=float(st.get("magic_wand_stroke_tolerance")),
+                stroke_weight=bool(st.get("magic_wand_stroke_weight")),
+                stroke_weight_tolerance=float(st.get("magic_wand_stroke_weight_tolerance")),
+                opacity=bool(st.get("magic_wand_opacity")),
+                opacity_tolerance=float(st.get("magic_wand_opacity_tolerance")),
+                blending_mode=bool(st.get("magic_wand_blending_mode")),
+            )
+            matches = magic_wand_select(_model.document, tuple(seed), cfg)
+            new_set = [ElementSelection.all(p) for p in matches]
+            if mode == "add":
+                existing = list(_model.document.selection)
+                have = {es.path for es in existing}
+                for es in new_set:
+                    if es.path not in have:
+                        existing.append(es)
+                        have.add(es.path)
+                Controller(_model).set_selection(existing)
+            elif mode == "subtract":
+                drop = {es.path for es in new_set}
+                kept = [es for es in _model.document.selection if es.path not in drop]
+                Controller(_model).set_selection(kept)
+            else:
+                Controller(_model).set_selection(new_set)
+
+        def _clear_sel(_spec, _ctx, _st, _model=model):
+            Controller(_model).set_selection([])
+
+        ctx = {
+            "event": {
+                "doc_x": float(c["x"]),
+                "doc_y": float(c["y"]),
+                "modifiers": {
+                    "shift": bool(c["shift"]),
+                    "alt": bool(c["alt"]),
+                },
+            }
+        }
+        with doc_primitives.with_doc(model.document):
+            run_effects(
+                on_mousedown,
+                ctx,
+                store,
+                platform_effects={
+                    "doc.magic_wand.apply": _wand_apply,
+                    "doc.clear_selection": _clear_sel,
+                },
+            )
+        got = sorted(list(es.path) for es in model.document.selection)
+        assert got == c["expect"], f"{c['name']}: got {got}, want {c['expect']}"

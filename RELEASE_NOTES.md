@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Non-ASCII XML element prefixes open cleanly on the Mac (Mac app)
+
+**Affects:** an opened or pasted SVG on the Mac that uses a non-ASCII XML namespace prefix on an element (such as `<é:rect/>`, `<日本:g/>`, or `<b🎨:c/>`).
+
+**Before:** Foundation's `XMLDocument` sliced element local names by the prefix's UTF-8 byte length instead of UTF-16 code units, which read `<é:rect/>` as `ect`, refused `<日本:g/>`, and stopped the app, with every open drawing, on `<b🎨:c/>`.
+
+**Now:** non-ASCII element prefixes are aliased to collision-free ASCII prefixes before Foundation parses the file so element names and namespace URIs match the web app and reference, and namespace mending runs in linear time on deep nesting.
+
+**Not changed:** ASCII-prefixed SVGs and drawings without non-ASCII element prefixes open identically.
+
+**Pinned by** `non_ascii_prefix_accent_rect_svg_ns`, `non_ascii_prefix_cjk_group_svg_ns`, and `non_ascii_prefix_foreign_cjk_and_accent` in `test_fixtures/svg_open_notice/broken_xml.json` and `svgNonAsciiElementPrefixesAndLinearMend` in `JasSwift/Tests/Geometry/SvgTests.swift`.
+
 ## 2026-12-25 — Attributes with undeclared XML prefixes no longer match unprefixed CSS selectors (web/Windows)
 
 In Rust's SVG CSS matcher, attributes carrying an undeclared prefix (such as `x-bind:class` or `v-bind:id` left in drawings copied from web templates) now stay in a distinct synthetic namespace rather than collapsing into the null namespace. They no longer trigger `.class`, `#id`, or `[class=...]` rules or overwrite a real `class` or `id` attribute.
@@ -146,7 +158,7 @@ A space behind a space that is kept (`xml:space="preserve"`) stays, where it was
 
 **Before:** the web and Windows opened these files, while the Mac and the reference refused undeclared prefixes and the Mac also refused non-URI namespace declarations. The Mac app stopped, with every open drawing, when such a fault stood before an element whose default namespace has no scheme (`<metadata xmlns="notes">`).
 
-**Now:** when Expat (reference) or Foundation `XMLDocument` (Mac) refuses an SVG, `_mend_svg_namespaces` (`jas/geometry/svg.py`) and `mendSvgNamespaces` (`JasSwift/Sources/Geometry/SvgForeign.swift`) declare missing namespace prefixes on the root element (binding `xlink`, `svg`, `jas`, `inkscape`, and `sodipodi` to their standard URIs and arbitrary prefixes to unique `urn:undeclared:*` URIs, without letting synthetic declarations trigger old-file miter-limit 10 detection) and on the Mac replace non-URI `xmlns` / `xmlns:<prefix>` values with deterministic valid URIs; sound SVGs (including DOCTYPE `ATTLIST` namespace declarations) bypass the mend completely, while ill-formed XML stays refused. On the Mac a default namespace with no scheme is written as an absolute one before the parser reads it, and the tree then gets the file's own word back, so a style sheet's `@namespace` still goes by it.
+**Now:** when Expat (reference) or Foundation `XMLDocument` (Mac) refuses an SVG, `_mend_svg_namespaces` (`jas/geometry/svg.py`) and `mendSvgNamespaces` (`JasSwift/Sources/Geometry/SvgForeign.swift`) declare missing namespace prefixes on the root element (binding `xlink`, `svg`, `jas`, `inkscape`, and `sodipodi` to their standard URIs and arbitrary prefixes to unique `urn:undeclared:*` URIs, without letting synthetic declarations trigger old-file miter-limit 10 detection) and on the Mac replace non-URI `xmlns` / `xmlns:<prefix>` values with deterministic valid URIs; a sound SVG is not mended, and ill-formed XML stays refused. A namespace that a DOCTYPE's `ATTLIST` gives is read by the reference alone: the Mac's parser is never shown a DOCTYPE. On the Mac a default namespace with no scheme is written as an absolute one before the parser reads it, and the tree then gets the file's own word back, so a style sheet's `@namespace` still goes by it.
 
 **Pinned by:** `undeclared_xlink_prefix`, `undeclared_tag_and_attr_prefix`, `undeclared_prefix_outside_child_scope`, `non_uri_prefixed_namespace`, `non_uri_default_namespace` and the three `*_relative_default_namespace` cases in `test_fixtures/svg_open_notice/broken_xml.json` (73 cases), `r878_a_sheet_goes_by_a_relative_namespace` in `test_fixtures/svg_css/css_cascade.json`, `undeclared_inkscape_layer_defaults_to_4` in `test_fixtures/svg_miter/miter_limit.json`, plus `test_undeclared_xlink_resolves_target_and_unread` / `test_undeclared_layer_and_attlist_not_mended` / `svg_undeclared_xlink_resolves_target_and_unread` / `svgUndeclaredXlinkResolvesTargetAndUnread`.
 

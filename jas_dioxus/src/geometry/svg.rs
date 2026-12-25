@@ -19098,7 +19098,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 73);
+        assert_eq!(cases.len(), 76);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
@@ -20868,5 +20868,15 @@ mod clip_path_and_mask_save_tests {
             crate::geometry::test_json::document_to_test_json(&reopened),
             crate::geometry::test_json::document_to_test_json(&doc)
         );
+    }
+
+    #[test]
+    fn svg_emoji_element_prefix_opens() {
+        let foreign = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:b🎨="u"><b🎨:c/><rect width="10" height="10"/></svg>"#;
+        let doc1 = try_svg_to_document(foreign).expect("emoji prefix on foreign element opens");
+        assert_eq!(doc1.layers.iter().map(|l| l.children().map_or(0, |c| c.len())).sum::<usize>(), 1);
+        let svg_ns = r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:b🎨="http://www.w3.org/2000/svg"><b🎨:rect width="10" height="10"/></svg>"#;
+        let doc2 = try_svg_to_document(svg_ns).expect("emoji prefix on SVG element opens");
+        assert_eq!(doc2.layers.iter().map(|l| l.children().map_or(0, |c| c.len())).sum::<usize>(), 1);
     }
 }

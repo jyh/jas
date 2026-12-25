@@ -32,8 +32,12 @@ handlers:
   on_mousedown:
     # No doc.snapshot: the wand only selects, and a selection is not an
     # undo step (OP_LOG.md section 4, as selection.yaml). Row 243.
+    # hit_test_deep recurses into plain Groups so clicking a shape in a
+    # group seeds with the clicked leaf rather than the enclosing group
+    # (MAGIC_WAND_TOOL.md §Gestures), while still stopping at atomic
+    # TransformedElem wrappers.
     - let:
-        hit: "hit_test(event.doc_x, event.doc_y)"
+        hit: "hit_test_deep(event.doc_x, event.doc_y)"
       in:
         - if: "hit == null"
           then:

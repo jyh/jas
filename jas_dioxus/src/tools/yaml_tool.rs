@@ -7227,6 +7227,63 @@ mod tests {
         );
     }
 
+    #[test]
+    fn magic_wand_row885_click_in_group_seeds_clicked_leaf() {
+        let fixture: serde_json::Value = serde_json::from_str(
+            include_str!(concat!("../../../test_fixtures/", "algorithms/selection_transformed_wrappers.json")),
+        )
+        .unwrap();
+        let doc = crate::geometry::svg::svg_to_document(
+            fixture["wand_group_click_svg"].as_str().unwrap(),
+        );
+        for c in fixture["wand_group_click_cases"].as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let mut tool = magic_wand_yaml_tool().expect("magic_wand tool missing from workspace.json");
+            let mut model = Model::new(doc.clone(), None);
+            let initial: Vec<crate::document::document::ElementSelection> = c["initial_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arr| {
+                    let p: Vec<usize> = arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                    crate::document::document::ElementSelection::all(p)
+                })
+                .collect();
+            if !initial.is_empty() {
+                Controller::set_selection(&mut model, initial);
+            }
+            let all_off = c["all_criteria_off"].as_bool().unwrap();
+            let mut m = serde_json::Map::new();
+            m.insert("magic_wand_fill_color".into(), serde_json::json!(!all_off));
+            m.insert("magic_wand_fill_tolerance".into(), serde_json::json!(32));
+            m.insert("magic_wand_stroke_color".into(), serde_json::json!(!all_off));
+            m.insert("magic_wand_stroke_tolerance".into(), serde_json::json!(32));
+            m.insert("magic_wand_stroke_weight".into(), serde_json::json!(!all_off));
+            m.insert("magic_wand_stroke_weight_tolerance".into(), serde_json::json!(5.0));
+            m.insert("magic_wand_opacity".into(), serde_json::json!(!all_off));
+            m.insert("magic_wand_opacity_tolerance".into(), serde_json::json!(5));
+            m.insert("magic_wand_blending_mode".into(), serde_json::json!(false));
+            tool.sync_global_state(&m);
+
+            let x = c["x"].as_f64().unwrap();
+            let y = c["y"].as_f64().unwrap();
+            let shift = c["shift"].as_bool().unwrap();
+            let alt = c["alt"].as_bool().unwrap();
+            tool.on_press(&mut model, x, y, shift, alt);
+            tool.on_release(&mut model, x, y, shift, alt);
+
+            let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+            got.sort();
+            let expect: Vec<Vec<usize>> = c["expect"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                .collect();
+            assert_eq!(got, expect, "row885 {name}: got {got:?}, want {expect:?}");
+        }
+    }
+
     // ── Eyedropper gesture seam ─────────────────────────────────────
     //
     // The Eyedropper is a single-click tool: on_mousedown hit-tests, and
