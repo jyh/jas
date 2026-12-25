@@ -2596,7 +2596,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 65)
+    #expect(cases.count == 70)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
     let lines = try #require(notice["lines"] as? [String])
@@ -2641,6 +2641,22 @@ private func everyFieldTspan() -> Tspan {
             if case .refused = openSvgOrRefuse(svg, filename: filename) { Issue.record("\(name): refused") }
         }
     }
+}
+
+/// Row 860: undeclared `xlink:href` resolves its target and feeds unread-parts.
+@Test func svgUndeclaredXlinkResolvesTargetAndUnread() throws {
+    let svg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10"/></defs><use xlink:href="#r"/></svg>"##
+    let doc = try #require(trySvgToDocument(svg))
+    #expect(doc.layers.count == 1)
+    #expect(doc.layers[0].children.count == 1)
+    if case .rect = doc.layers[0].children[0] {
+        // resolved <use> to Rect
+    } else {
+        Issue.record("expected resolved Rect, got \(doc.layers[0].children[0])")
+    }
+
+    let unreadSvg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>"##
+    #expect(svgUnreadParts(unreadSvg) == ["image"])
 }
 
 /// Row 552 (#1411 review): a 20,000-use chain must not overflow the stack,

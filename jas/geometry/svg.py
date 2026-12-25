@@ -3426,7 +3426,7 @@ def _is_old_jas_svg(svg: str) -> bool:
     # Inkscape's own; ours (`_SODIPODI_NS`) says 0.0.
     sod_clark = "{http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd}"
     try:
-        for event, item in ET.iterparse(io.StringIO(svg), events=("start-ns", "start")):
+        for event, item in ET.iterparse(io.StringIO(_svg_for_parser(svg)), events=("start-ns", "start")):
             if event == "start-ns":
                 _, uri = item
                 if uri == _JAS_NS:
@@ -16909,13 +16909,284 @@ def _flatten_deep_groups(root: ET.Element) -> dict[str, bool]:
     return outcome
 
 
+_XML_WS_CHARS = frozenset((" ", "\t", "\n", "\r"))
+
+
+def _is_xml_name_start(cp: int) -> bool:
+    return (
+        cp == 0x3A or cp == 0x5F
+        or (0x41 <= cp <= 0x5A) or (0x61 <= cp <= 0x7A)
+        or (0xC0 <= cp <= 0xD6) or (0xD8 <= cp <= 0xF6)
+        or (0xF8 <= cp <= 0x2FF) or (0x370 <= cp <= 0x37D)
+        or (0x37F <= cp <= 0x1FFF) or (0x200C <= cp <= 0x200D)
+        or (0x2070 <= cp <= 0x218F) or (0x2C00 <= cp <= 0x2FEF)
+        or (0x3001 <= cp <= 0xD7FF) or (0xF900 <= cp <= 0xFDCF)
+        or (0xFDF0 <= cp <= 0xFFFD) or (0x10000 <= cp <= 0xEFFFF)
+    )
+
+
+def _is_xml_name_char(cp: int) -> bool:
+    return (
+        _is_xml_name_start(cp)
+        or cp == 0x2D or cp == 0x2E or (0x30 <= cp <= 0x39)
+        or cp == 0xB7 or (0x0300 <= cp <= 0x036F) or (0x203F <= cp <= 0x2040)
+    )
+
+
+def _is_xml_ncname(name: str) -> bool:
+    if not name or ":" in name:
+        return False
+    first = ord(name[0])
+    if not _is_xml_name_start(first):
+        return False
+    for ch in name[1:]:
+        if not _is_xml_name_char(ord(ch)):
+            return False
+    return True
+
+
+def _qname_prefix(name: str) -> str | None:
+    colon = name.find(":")
+    if colon <= 0 or name.find(":", colon + 1) != -1:
+        return None
+    prefix = name[:colon]
+    local = name[colon + 1:]
+    if prefix in ("xml", "xmlns"):
+        return None
+    if not (_is_xml_ncname(prefix) and _is_xml_ncname(local)):
+        return None
+    return prefix
+
+
+def _percent_encode_uri_component(text: str) -> str:
+    out: list[str] = []
+    for b in text.encode("utf-8"):
+        if (0x41 <= b <= 0x5A) or (0x61 <= b <= 0x7A) or (0x30 <= b <= 0x39) or b in (0x2D, 0x2E, 0x5F, 0x7E):
+            out.append(chr(b))
+        else:
+            out.append(f"%{b:02X}")
+    return "".join(out)
+
+
+def _undeclared_prefix_uri(prefix: str) -> str:
+    well_known = {
+        "xlink": _XLINK_NS,
+        "svg": _SVG_NS,
+        "jas": _JAS_NS,
+        "inkscape": _INKSCAPE_NS,
+        "sodipodi": _SODIPODI_NS,
+    }
+    return well_known.get(prefix) or f"urn:undeclared:{_percent_encode_uri_component(prefix)}"
+
+
+def _skip_xml_prolog(svg: str) -> int | None:
+    n = len(svg)
+    i = 1 if svg.startswith("\ufeff") else 0
+    while True:
+        while i < n and svg[i] in _XML_WS_CHARS:
+            i += 1
+        if svg.startswith("<!--", i):
+            end = svg.find("-->", i + 4)
+            if end < 0:
+                return None
+            i = end + 3
+        elif svg.startswith("<?", i):
+            end = svg.find("?>", i + 2)
+            if end < 0:
+                return None
+            i = end + 2
+        elif svg.startswith("<!DOCTYPE", i):
+            j = i + 9
+            if j >= n or svg[j] not in _XML_WS_CHARS:
+                return None
+            inside = False
+            while j < n:
+                ch = svg[j]
+                if ch in ('"', "'"):
+                    close = svg.find(ch, j + 1)
+                    if close < 0:
+                        return None
+                    j = close + 1
+                elif ch == "[":
+                    inside = True
+                    j += 1
+                elif ch == "]":
+                    inside = False
+                    j += 1
+                elif ch == ">" and not inside:
+                    j += 1
+                    break
+                elif ch == "<" and svg.startswith("<!--", j):
+                    end = svg.find("-->", j + 4)
+                    if end < 0:
+                        return None
+                    j = end + 3
+                else:
+                    j += 1
+            else:
+                return None
+            i = j
+        else:
+            return i
+
+
+def _mend_svg_namespaces(svg: str) -> str:
+    """Declare any XML namespace prefixes used without an in-scope ``xmlns:<p>``
+    declaration on the root element so Expat opens drawings copied without
+    ``xmlns:xlink`` (row 860), matching Rust and Swift. Malformed markup is
+    returned untouched so the XML parser refuses it."""
+    if ":" not in svg:
+        return svg
+    start = _skip_xml_prolog(svg)
+    if start is None or start >= len(svg) or svg[start] != "<":
+        return svg
+    n = len(svg)
+    i = start
+    root_insert_pos: int | None = None
+    root_declared: set[str] = set()
+    scope_stack: list[set[str]] = []
+    missing: list[str] = []
+    missing_set: set[str] = set()
+
+    def _is_declared(prefix: str) -> bool:
+        if prefix in root_declared:
+            return True
+        return any(prefix in frame for frame in scope_stack)
+
+    while i < n:
+        lt = svg.find("<", i)
+        if lt < 0:
+            break
+        i = lt
+        if svg.startswith("<!--", i):
+            end = svg.find("-->", i + 4)
+            if end < 0:
+                return svg
+            i = end + 3
+            continue
+        if svg.startswith("<![CDATA[", i):
+            end = svg.find("]]>", i + 9)
+            if end < 0:
+                return svg
+            i = end + 3
+            continue
+        if svg.startswith("<?", i):
+            end = svg.find("?>", i + 2)
+            if end < 0:
+                return svg
+            i = end + 2
+            continue
+        if svg.startswith("</", i):
+            end = svg.find(">", i + 2)
+            if end < 0:
+                return svg
+            if scope_stack:
+                scope_stack.pop()
+            i = end + 1
+            continue
+        if svg.startswith("<!", i):
+            return svg
+
+        # Start tag
+        j = i + 1
+        tag_start = j
+        while j < n and svg[j] not in _XML_WS_CHARS and svg[j] not in ("/", ">"):
+            j += 1
+        tag_name = svg[tag_start:j]
+        if not tag_name:
+            return svg
+
+        elem_declared: set[str] = set()
+        elem_used: list[str] = []
+        tag_pfx = _qname_prefix(tag_name)
+        if tag_pfx is not None:
+            elem_used.append(tag_pfx)
+
+        is_root = root_insert_pos is None
+        self_closing = False
+        while True:
+            ws_start = j
+            while j < n and svg[j] in _XML_WS_CHARS:
+                j += 1
+            if j >= n:
+                return svg
+            if svg[j] == ">":
+                if is_root:
+                    root_insert_pos = j
+                j += 1
+                break
+            if svg.startswith("/>", j):
+                if is_root:
+                    root_insert_pos = j
+                self_closing = True
+                j += 2
+                break
+            if j == ws_start:
+                # Missing required whitespace before attribute.
+                return svg
+            attr_start = j
+            while j < n and svg[j] not in _XML_WS_CHARS and svg[j] not in ("=", "/", ">"):
+                j += 1
+            attr_name = svg[attr_start:j]
+            if not attr_name:
+                return svg
+            while j < n and svg[j] in _XML_WS_CHARS:
+                j += 1
+            if j >= n or svg[j] != "=":
+                return svg
+            j += 1
+            while j < n and svg[j] in _XML_WS_CHARS:
+                j += 1
+            if j >= n or svg[j] not in ('"', "'"):
+                return svg
+            quote = svg[j]
+            j += 1
+            val_end = svg.find(quote, j)
+            if val_end < 0:
+                return svg
+            if "<" in svg[j:val_end]:
+                return svg
+            j = val_end + 1
+
+            if attr_name.startswith("xmlns:"):
+                decl_pfx = attr_name[6:]
+                if decl_pfx not in ("xml", "xmlns") and _is_xml_ncname(decl_pfx):
+                    elem_declared.add(decl_pfx)
+                    if is_root:
+                        root_declared.add(decl_pfx)
+            elif attr_name != "xmlns":
+                apfx = _qname_prefix(attr_name)
+                if apfx is not None:
+                    elem_used.append(apfx)
+
+        scope_stack.append(elem_declared)
+        for pfx in elem_used:
+            if not _is_declared(pfx) and pfx not in missing_set:
+                missing_set.add(pfx)
+                missing.append(pfx)
+        if self_closing:
+            scope_stack.pop()
+        i = j
+
+    if not missing or root_insert_pos is None:
+        return svg
+    decl_str = "".join(f' xmlns:{p}="{_undeclared_prefix_uri(p)}"' for p in missing)
+    return svg[:root_insert_pos] + decl_str + svg[root_insert_pos:]
+
+
+def _svg_for_parser(svg: str) -> str:
+    """Clean raw SVG text before ElementTree parses it: strip characters XML
+    1.0 cannot hold and declare missing namespace prefixes (row 860)."""
+    return _mend_svg_namespaces(_NOT_XML.sub("", svg))
+
+
 def try_svg_to_document(svg: str) -> Document | None:
     """Parse an SVG string and return a Document, or ``None`` if the XML is ill-formed.
 
     Mirrors Rust ``try_svg_to_document`` and Swift ``trySvgToDocument``.
     """
     try:
-        root = ET.fromstring(_NOT_XML.sub("", svg))
+        root = ET.fromstring(_svg_for_parser(svg))
     except ET.ParseError:
         return None
     return _svg_root_to_document(root, svg)
@@ -16937,7 +17208,7 @@ def svg_to_document(svg: str) -> Document:
     """
     import logging
     try:
-        root = ET.fromstring(_NOT_XML.sub("", svg))
+        root = ET.fromstring(_svg_for_parser(svg))
     except ET.ParseError as e:
         logging.warning("Failed to parse SVG: %s", e)
         return Document(layers=(Layer(name="Layer", children=()),))
@@ -17102,7 +17373,7 @@ def _unread_parse_css_decls(text: str) -> dict[str, str]:
 
 def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     try:
-        root = ET.fromstring(svg)
+        root = ET.fromstring(_svg_for_parser(svg))
     except ET.ParseError:
         return ([], 0, 0)
 

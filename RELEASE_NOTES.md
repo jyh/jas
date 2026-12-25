@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — SVG files with undeclared namespace prefixes or non-URI `xmlns` declarations open across every app
+
+**Affects:** imported SVG drawings that use a namespace prefix without declaring it (such as `xlink:href` with no `xmlns:xlink`, common in SVGs copied out of a web page, or custom prefixes on tags/attributes) or that declare a namespace whose value is not a strict URI (such as `xmlns:a="h tp://x"`).
+
+**Before:** the web and Windows opened these files, while the Mac and the reference refused undeclared prefixes and the Mac also refused non-URI namespace declarations.
+
+**Now:** the reference (`_mend_svg_namespaces` in `jas/geometry/svg.py`) and the Mac (`mendSvgNamespaces` in `JasSwift/Sources/Geometry/SvgForeign.swift`) declare missing namespace prefixes on the root element before parsing (binding `xlink`, `svg`, `jas`, `inkscape`, and `sodipodi` to their standard URIs and arbitrary prefixes to unique `urn:undeclared:*` URIs), and the Mac replaces non-URI `xmlns` / `xmlns:<prefix>` values with deterministic valid URIs so all three apps open the same files while keeping ill-formed XML refused.
+
+**Pinned by:** `undeclared_xlink_prefix`, `undeclared_tag_and_attr_prefix`, `undeclared_prefix_outside_child_scope`, `non_uri_prefixed_namespace`, and `non_uri_default_namespace` in `test_fixtures/svg_open_notice/broken_xml.json` (70 cases), plus `test_undeclared_xlink_resolves_target_and_unread` / `svg_undeclared_xlink_resolves_target_and_unread` / `svgUndeclaredXlinkResolvesTargetAndUnread`.
+
 ## 2026-12-24 — CSS Values 4 math functions and `clamp(none, ...)` inside CSS color values (every app)
 
 **Affects:** imported SVG drawings whose color channels, hue angles, alpha values, relative-color channel expressions, or `color-mix()` percentage weights (in presentation attributes, inline `style`, or `<style>` rules) use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`) or `clamp()` with `none` bounds.

@@ -141,7 +141,7 @@ def test_broken_xml_corpus():
     with open(BROKEN_XML_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) == 65
+    assert len(cases) == 70
     notice = data["refused_notice"]
     for case in cases:
         name = case["name"]
@@ -183,3 +183,15 @@ def test_a_refused_file_says_so():
     assert len(want["names"]) == 8
     for name in want["names"]:
         assert said(name) == [line.replace(want["filename"], name) for line in want["lines"]], name
+
+
+def test_undeclared_xlink_resolves_target_and_unread():
+    """Row 860: undeclared ``xlink:href`` resolves its target and feeds unread-parts."""
+    svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10"/></defs><use xlink:href="#r"/></svg>'
+    doc = svg_mod.try_svg_to_document(svg)
+    assert doc is not None
+    assert len(doc.layers) == 1 and len(doc.layers[0].children) == 1
+    assert type(doc.layers[0].children[0]).__name__ == "Rect"
+
+    unread_svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>'
+    assert svg_mod.svg_unread_parts(unread_svg) == ["image"]

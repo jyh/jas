@@ -18594,7 +18594,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 65);
+        assert_eq!(cases.len(), 70);
         let notice = &data["refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
         // What the person is told, in the words of open_refused_notice.yaml.
@@ -18661,6 +18661,20 @@ mod damaged_path_data_tests {
             }
         }
         assert!(failed.is_empty(), "broken_xml.json mismatches ({}/{}):\n{}", failed.len(), cases.len(), failed.join("\n"));
+    }
+
+    #[test]
+    fn svg_undeclared_xlink_resolves_target_and_unread() {
+        // Row 860: undeclared `xlink:href` resolves its target and feeds unread-parts.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="10" height="10"/></defs><use xlink:href="#r"/></svg>"##;
+        let doc = try_svg_to_document(svg).expect("opens without xmlns:xlink");
+        assert_eq!(doc.layers.len(), 1);
+        let kids = doc.layers[0].children().unwrap();
+        assert_eq!(kids.len(), 1);
+        assert!(matches!(*kids[0], Element::Rect(_)), "expected resolved Rect, got {:?}", kids[0]);
+
+        let unread_svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>"##;
+        assert_eq!(svg_unread_parts(unread_svg), vec!["image"]);
     }
 
     #[test]
