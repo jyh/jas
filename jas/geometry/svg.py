@@ -1889,14 +1889,30 @@ def _parse_svg_number_list(raw: str) -> list[float] | None:
     return out
 
 
-def _parse_color_opt(s: str) -> Color | None:
+_BLACK_CSS = ("srgb", 0.0, 0.0, 0.0, 1.0)
+
+
+def _parse_color_raw(s: str, current_color=None):
+    """Parse color string into an uncut CSS Color 4/5 tuple."""
+    from .svg_color4 import parse_css_color4_raw
+    return parse_css_color4_raw(
+        s,
+        named_colors=_NAMED_COLORS,
+        num_strict=_parse_svg_number_strict,
+        allow_transparent=True,
+        current_color=current_color,
+    )
+
+
+def _parse_color_opt(s: str, current_color=None, allow_transparent: bool = False) -> Color | None:
     """Parse color string without logging: CSS Color 4/5 named/system/hex/functional."""
     from .svg_color4 import parse_css_color4
     rgba = parse_css_color4(
         s,
         named_colors=_NAMED_COLORS,
         num_strict=_parse_svg_number_strict,
-        allow_transparent=False,
+        allow_transparent=allow_transparent,
+        current_color=current_color,
     )
     if rgba is None:
         return None
@@ -1918,10 +1934,7 @@ def _parse_color(s: str) -> Color | None:
 
 def _is_valid_color_value(s: str) -> bool:
     """Whether ``s`` is a valid CSS ``color`` value (not an unknown name)."""
-    low = _trim_svg_ws(s).lower()
-    if low in ("transparent", "currentcolor"):
-        return True
-    return _parse_color_opt(s) is not None
+    return _parse_color_raw(s, current_color=_BLACK_CSS) is not None
 
 
 def _split_paint_url(v: str) -> tuple[str, str, str] | None:
@@ -1982,19 +1995,17 @@ def _split_paint_url(v: str) -> tuple[str, str, str] | None:
 def _is_valid_paint_value(s: str) -> bool:
     """Whether ``s`` is a valid SVG ``fill``/``stroke`` paint value."""
     t = _trim_svg_ws(s)
-    low = t.lower()
-    if low in ("none", "transparent", "currentcolor"):
+    if t.lower() == "none":
         return True
     if len(t) >= 4 and t[:4].isascii() and t[:4].lower() == "url(":
         sp = _split_paint_url(t)
         if sp is None:
             return False
         rest = sp[2]
-        if not rest:
+        if not rest or rest.lower() == "none":
             return True
-        rlow = rest.lower()
-        return rlow in ("none", "transparent", "currentcolor") or _parse_color_opt(rest) is not None
-    return _parse_color_opt(t) is not None
+        return _is_valid_color_value(rest)
+    return _is_valid_color_value(t)
 
 
 _PAINT_UNSET = object()
@@ -2020,7 +2031,11 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
             if low == "currentcolor":
                 return
             if _is_valid_color_value(v):
-                here["color"] = v
+                here["color"] = (
+                    _resolve_color_current_color(v, here.get("color", "rgb(0,0,0)"))
+                    if _color_uses_current_color(v)
+                    else v
+                )
         elif _is_valid_paint_value(v):
             here[prop] = v
 
@@ -2042,27 +2057,47 @@ def _resolve_node_paint(node: ET.Element, above: dict[str, str]) -> dict[str, st
     return here
 
 
-def _paint_current_color_url(val: str) -> str | None:
-    """The part of a paint before ``currentColor``: ``""`` for the word alone,
-    ``url(#id)`` where it is the fallback, ``None`` where it is not said."""
+def _color_uses_current_color(val: str) -> bool:
+    from .svg_color4 import color_uses_current_color
+    return color_uses_current_color(val)
+
+
+def _resolve_color_current_color(val: str, current: str) -> str:
     t = _trim_svg_ws(val)
     if t.isascii() and t.lower() == "currentcolor":
-        return ""
-    sp = _split_paint_url(t)
-    if sp is not None and sp[2].isascii() and sp[2].lower() == "currentcolor":
-        return sp[0]
-    return None
+        return current
+    if not _color_uses_current_color(t):
+        return val
+    from .svg_color4 import format_css_color4
+    cur_css = _parse_color_raw(current)
+    if cur_css is None:
+        cur_css = _BLACK_CSS
+    res = _parse_color_raw(t, current_color=cur_css)
+    if res is not None:
+        formatted = format_css_color4(res)
+        if formatted is not None:
+            return formatted
+    return val
 
 
 def _paint_uses_current_color(val: str) -> bool:
-    return _paint_current_color_url(val) is not None
+    t = _trim_svg_ws(val)
+    sp = _split_paint_url(t)
+    if sp is not None:
+        return _color_uses_current_color(sp[2])
+    return _color_uses_current_color(t)
 
 
 def _resolve_paint_current_color(val: str, current: str) -> str:
-    url = _paint_current_color_url(val)
-    if url is None:
+    t = _trim_svg_ws(val)
+    sp = _split_paint_url(t)
+    if sp is not None:
+        if _color_uses_current_color(sp[2]):
+            return f"{sp[0]} {_resolve_color_current_color(sp[2], current)}"
         return val
-    return f"{url} {current}" if url else current
+    if _color_uses_current_color(t):
+        return _resolve_color_current_color(t, current)
+    return val
 
 
 def _effective_paint(here: dict[str, str], prop: str, default: str | None) -> str | None:
@@ -2382,7 +2417,7 @@ def _inline_style_map(node: ET.Element) -> dict[str, str]:
     return out
 
 
-def _node_current_color_rgb(node: ET.Element, inherited: tuple[RgbColor, float] | None) -> tuple[RgbColor, float] | None:
+def _node_current_color_css(node: ET.Element, inherited):
     styles = _inline_style_map(node)
     raw = styles.get("color", node.get("color"))
     if raw is None:
@@ -2394,12 +2429,9 @@ def _node_current_color_rgb(node: ET.Element, inherited: tuple[RgbColor, float] 
     if low in ("inherit", "unset", "revert", "currentcolor"):
         return inherited
     if low == "transparent":
-        return (RgbColor(0.0, 0.0, 0.0), 0.0)
-    c = _parse_color_opt(t)
-    if c is None:
-        return inherited
-    r, g, b, a = c.to_rgba()
-    return (RgbColor(r, g, b), min(max(a, 0.0), 1.0))
+        return ("srgb", 0.0, 0.0, 0.0, 0.0)
+    c = _parse_color_raw(t, current_color=inherited if inherited is not None else _BLACK_CSS)
+    return c if c is not None else inherited
 
 
 def _resolve_stop_color(raw: str | None, current: tuple[RgbColor, float] | None) -> tuple[RgbColor, float]:
@@ -2442,10 +2474,10 @@ def _node_stop_opacity(node: ET.Element, parent_so: float) -> float:
 
 def _node_stop_color(
     node: ET.Element,
-    parent_sc: tuple[RgbColor, float] | None,
-) -> tuple[RgbColor, float] | None:
-    """The computed ``stop-color``; ``None`` is the word ``currentColor``, which goes down
-    to what inherits it as the word: the stop's own ``color`` answers it."""
+    parent_sc: tuple[RgbColor, float] | str,
+) -> tuple[RgbColor, float] | str:
+    """The computed ``stop-color``; a ``str`` holds an expression using ``currentColor``,
+    which goes down to what inherits it unresolved so the stop's own ``color`` answers it."""
     styles = _inline_style_map(node)
     for raw in (styles.get("stop-color"), node.get("stop-color")):
         if raw is None:
@@ -2458,8 +2490,8 @@ def _node_stop_color(
             return (RgbColor(0.0, 0.0, 0.0), 1.0)
         if low == "transparent":
             return (RgbColor(0.0, 0.0, 0.0), 0.0)
-        if low == "currentcolor":
-            return None
+        if _color_uses_current_color(t) and _is_valid_color_value(t):
+            return t
         c = _parse_color_opt(t)
         if c is not None:
             r, g, b, a = c.to_rgba()
@@ -2469,16 +2501,16 @@ def _node_stop_color(
 
 def _collect_std_gradients(
     root: ET.Element,
-    init_color: tuple[RgbColor, float] | None,
+    init_color,
     out: dict[str, dict],
 ) -> None:
     black_stop = (RgbColor(0.0, 0.0, 0.0), 1.0)
-    stack: list[tuple[ET.Element, tuple[RgbColor, float] | None, float, tuple[RgbColor, float] | None]] = [
+    stack: list[tuple[ET.Element, object, float, tuple[RgbColor, float] | str]] = [
         (root, init_color, 1.0, black_stop)
     ]
     while stack:
         node, inherited_color, parent_so, parent_sc = stack.pop()
-        here_color = _node_current_color_rgb(node, inherited_color)
+        here_color = _node_current_color_css(node, inherited_color)
         here_so = _node_stop_opacity(node, parent_so)
         here_sc = _node_stop_color(node, parent_sc)
         tag = _strip_ns(node.tag)
@@ -2494,8 +2526,21 @@ def _collect_std_gradients(
                     off = _parse_svg_number_or_pct(c.get("offset") or "0")
                     off = max(min(max(off if off is not None else 0.0, 0.0), 1.0), prev_off)
                     prev_off = off
-                    stop_cur = _node_current_color_rgb(c, here_color)
-                    col, col_alpha = _node_stop_color(c, here_sc) or stop_cur or black_stop
+                    stop_cur = _node_current_color_css(c, here_color)
+                    sc = _node_stop_color(c, here_sc)
+                    if isinstance(sc, str):
+                        parsed = _parse_color_opt(
+                            sc,
+                            current_color=stop_cur if stop_cur is not None else _BLACK_CSS,
+                            allow_transparent=True,
+                        )
+                        if parsed is not None:
+                            pr, pg, pb, pa = parsed.to_rgba()
+                            col, col_alpha = RgbColor(pr, pg, pb), min(max(pa, 0.0), 1.0)
+                        else:
+                            col, col_alpha = black_stop
+                    else:
+                        col, col_alpha = sc
                     so = _node_stop_opacity(c, here_so)
                     r, g, b, _ = col.to_rgba()
                     op = so * col_alpha
@@ -13030,6 +13075,12 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
         or ("transform" in node.attrib and _a_child_inherits_transform(only))
         or ("opacity" in node.attrib and "mix-blend-mode" in only.attrib)
         or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "display", "clip-path", "mask"))
+        or (
+            "color" in node.attrib
+            and "color" in only.attrib
+            and not (_trim_svg_ws(only.attrib["color"]).isascii() and _trim_svg_ws(only.attrib["color"]).lower() == "currentcolor")
+            and _color_uses_current_color(only.attrib["color"])
+        )
         or (has_a_place and ("clip-path" in node.attrib or "mask" in node.attrib))
     ):
         return False
@@ -13589,7 +13640,11 @@ def _paints_as_we_do(node: ET.Element) -> bool:
     gives it: no `currentColor`, no word of CSS, no unit. Mirrors Rust
     `foreign::paints_as_we_do`."""
     def _our_paint(v: str) -> bool:
-        return v == "none" or v.startswith("url(#") or (v.startswith("rgb") and " " not in v and "%" not in v)
+        return (
+            v == "none"
+            or (v.startswith("url(#") and not _paint_uses_current_color(v))
+            or (v.startswith("rgb") and " " not in v and "%" not in v)
+        )
 
     a = node.attrib
     dashes = a.get("stroke-dasharray", "none")
@@ -13952,7 +14007,11 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
                 here.named.pop(p, None)
         elif p == "color":
             if low != "currentcolor" and _is_valid_color_value(vs):
-                here.named["color"] = vs
+                here.named["color"] = (
+                    _resolve_color_current_color(vs, here.named.get("color", "rgb(0,0,0)"))
+                    if _color_uses_current_color(vs)
+                    else vs
+                )
         else:
             norm = _normalize_css_presentation_value(p, vs, allow_css_wide=False, is_css=False)
             if norm is None:

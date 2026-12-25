@@ -1389,6 +1389,10 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           !(node.said("transform") != nil && elements(only).contains(where: inheritsTransform)),
           node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
           ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
+          !(node.said("color") != nil && only.said("color").map { v in
+              let t = trimSvgWs(v)
+              return !(isAsciiOnly(t) && t.lowercased() == "currentcolor") && colorUsesCurrentColor(t)
+          } == true),
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     openFont(only)
@@ -2954,7 +2958,13 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
         case "initial": if p != lineName { here.named[p] = nil }
         default:
             if p == "color" {
-                if low != "currentcolor", isValidSvgColorValue(v) { here.named[p] = v }
+                if low != "currentcolor", isValidSvgColorValue(v) {
+                    if colorUsesCurrentColor(v) {
+                        here.named[p] = resolveColorCurrentColor(v, here.named["color"] ?? black)
+                    } else {
+                        here.named[p] = v
+                    }
+                }
             } else if let norm = normalizeCssPresentationValue(p, v, allowCssWide: false, isCss: false) {
                 here.named[p] = p == lineName ? addLines(here.named[p], norm) : norm
             }
@@ -3212,20 +3222,35 @@ private func bothCorners(_ node: XMLElement) {
     }
 }
 
+private func resolveColorCurrentColor(_ val: String, _ current: String) -> String {
+    let t = trimSvgWs(val)
+    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return current }
+    if !colorUsesCurrentColor(t) { return val }
+    let curCss = parseCssColor4Raw(current) ?? c4BlackCss
+    if let res = parseCssColor4Raw(t, currentColor: curCss), let formatted = formatCssColor4(res) {
+        return formatted
+    }
+    return val
+}
+
 private func paintUsesCurrentColor(_ val: String) -> Bool {
     let t = trimSvgWs(val)
-    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return true }
     if let sp = splitPaintUrl(t) {
-        return isAsciiOnly(sp.rest) && sp.rest.lowercased() == "currentcolor"
+        return colorUsesCurrentColor(sp.rest)
     }
-    return false
+    return colorUsesCurrentColor(t)
 }
 
 private func resolvePaintCurrentColor(_ val: String, _ current: String) -> String {
     let t = trimSvgWs(val)
-    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return current }
-    if let sp = splitPaintUrl(t), isAsciiOnly(sp.rest), sp.rest.lowercased() == "currentcolor" {
-        return "\(sp.head) \(current)"
+    if let sp = splitPaintUrl(t) {
+        if colorUsesCurrentColor(sp.rest) {
+            return "\(sp.head) \(resolveColorCurrentColor(sp.rest, current))"
+        }
+        return val
+    }
+    if colorUsesCurrentColor(t) {
+        return resolveColorCurrentColor(t, current)
     }
     return val
 }
@@ -3533,7 +3558,9 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
 /// it: no `currentColor`, no word of CSS, no unit.
 private func paintsAsWeDo(_ node: XMLElement) -> Bool {
     func ourPaint(_ v: String) -> Bool {
-        v == "none" || v.hasPrefix("url(#") || (v.hasPrefix("rgb") && !v.unicodeScalars.contains { $0 == " " || $0 == "%" })
+        v == "none"
+            || (v.hasPrefix("url(#") && !paintUsesCurrentColor(v))
+            || (v.hasPrefix("rgb") && !v.unicodeScalars.contains { $0 == " " || $0 == "%" })
     }
     func dashes(_ v: String) -> Bool {
         v == "none" || v.split(separator: ",", omittingEmptySubsequences: false).allSatisfy { parseSvgNumberStrict(String($0)) != nil }

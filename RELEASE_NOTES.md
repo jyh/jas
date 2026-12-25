@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — `currentColor` works inside CSS color functions (web, Mac and Windows)
+
+**Affects:** imported SVG drawings where `currentColor` appears inside `color-mix()`, relative colors (`rgb(from currentColor ...)`, `hsl(from ...)`, `color(from ...)`), or `light-dark()`, on fills, strokes, gradient stops, `url(...)` fallbacks, `<use>` targets, or `color` itself.
+
+**Before:** the SVG color parser only recognized `currentColor` as a standalone keyword, so any paint, `color`, or `stop-color` function containing `currentColor` was rejected and fell back to the inherited or default color.
+
+**Now:** `currentColor` resolves against the element's own `color` (or the inherited `color` when used inside `color` itself, keeping wide-gamut colors unclamped through mixing and relative-color math), `<use>` expands when a paint function depends on `currentColor`, and inherited `stop-color` functions resolve against each `<stop>`'s own `color`.
+
+**Pinned by** `currentcolor_in_color_mix_and_nested`, `currentcolor_in_relative_color_and_light_dark`, `currentcolor_in_color_property_inheritance_use_and_text`, and `currentcolor_in_gradient_stops_and_inherited_stop_color` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-24 — `direction="rtl"` swaps `start` and `end` text anchoring in opened SVG files (every app)
 
 **Affects:** opening SVG files that set `direction="rtl"` (by presentation attribute, inline `style`, stylesheet rule, or inherited from an ancestor `<svg>`, `<g>`, `<a>`, `<use>`, `<textPath>`, or `<tspan>`).
