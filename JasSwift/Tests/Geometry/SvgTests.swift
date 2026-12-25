@@ -2596,7 +2596,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 73)
+    #expect(cases.count == 76)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
@@ -4206,4 +4206,64 @@ private func visName(_ v: Visibility) -> String {
         Issue.record("expected Text after binary round-trip"); return
     }
     #expect(bt.tspans.map(\.stroke) == [nil, .noStroke, .paint(red)])
+}
+
+/// Row 876 / Row 882 MED-4: non-ASCII XML element prefixes (accented, CJK, emoji)
+/// are aliased to collision-free ASCII prefixes before Foundation's `XMLDocument`
+/// parses them, and `mendSvgNamespaces` runs in O(N) on 20,000-deep nesting.
+@Test @MainActor func svgNonAsciiElementPrefixesAndLinearMend() throws {
+    // Emoji prefix (Expat refuses emoji so it stays out of shared broken_xml.json):
+    // Foundation's `localName` stops the app on `<b🎨:c/>` without pre-parse aliasing.
+    let emojiForeign = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:b🎨="u"><b🎨:c/><rect width="10" height="10"/></svg>"#
+    let d1 = try #require(trySvgToDocument(emojiForeign))
+    #expect(d1.layers.reduce(0) { $0 + $1.children.count } == 1)
+
+    let emojiSvgNs = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:b🎨="http://www.w3.org/2000/svg"><b🎨:rect width="10" height="10"/></svg>"#
+    let d2 = try #require(trySvgToDocument(emojiSvgNs))
+    #expect(d2.layers.reduce(0) { $0 + $1.children.count } == 1)
+
+    // Collision avoidance when `j0_` is already used in the file.
+    let collide = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:j0_="urn:other" xmlns:é="http://www.w3.org/2000/svg"><é:rect j0_:k="1" width="10" height="10"/></svg>"#
+    let d3 = try #require(trySvgToDocument(collide))
+    #expect(d3.layers.reduce(0) { $0 + $1.children.count } == 1)
+
+    // Undeclared non-ASCII element prefix opens cleanly and gets `urn:undeclared:%C3%A9`.
+    let undecl = #"<svg xmlns="http://www.w3.org/2000/svg"><é:g/><rect width="10" height="10"/></svg>"#
+    let d4 = try #require(trySvgToDocument(undecl))
+    #expect(d4.layers.reduce(0) { $0 + $1.children.count } == 1)
+    let mUndecl = try #require(mendSvgNamespaces(undecl))
+    #expect(mUndecl.text.contains("urn:undeclared:%C3%A9"))
+
+    // Mismatched non-ASCII end tag stays refused.
+    let mismatch = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:é="u" xmlns:日本="v"><é:g></日本:g></svg>"#
+    #expect(trySvgToDocument(mismatch) == nil)
+
+    // CSS `@namespace` matches a non-ASCII-prefixed SVG element by URI.
+    let cssNs = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:é="http://www.w3.org/2000/svg"><style>@namespace p "http://www.w3.org/2000/svg"; p|rect { fill: #ff0000 }</style><é:rect width="10" height="10"/></svg>"#
+    let d5 = try #require(trySvgToDocument(cssNs))
+    guard case .rect(let r5) = try #require(d5.layers.first?.children.first) else {
+        Issue.record("expected Rect from CSS @namespace on <é:rect>"); return
+    }
+    #expect(r5.fill?.color == Color(r: 1, g: 0, b: 0))
+
+    // Scoped prefix ref-counting: nested re-declaration keeps prefix in scope after
+    // inner close, and leaves scope after outer close.
+    let nestedOk = #"<svg xmlns="http://www.w3.org/2000/svg"><g xmlns:a="urn:a"><g xmlns:a="urn:b"></g><g a:k="1"/></g></svg>"#
+    let mNested = try #require(mendSvgNamespaces(nestedOk))
+    #expect(mNested.added.isEmpty)
+    let siblingUndecl = #"<svg xmlns="http://www.w3.org/2000/svg"><g xmlns:a="urn:a"><g a:k="1"/></g><g a:k="2"/></svg>"#
+    let mSibling = try #require(mendSvgNamespaces(siblingUndecl))
+    #expect(mSibling.added.contains(Array("a".utf8)))
+
+    // 20,000-deep nesting must mend in linear time (< 2.0 s).
+    let depth = 20_000
+    let deepSvg = #"<svg xmlns="http://www.w3.org/2000/svg">"#
+        + String(repeating: #"<g a:k="1">"#, count: depth)
+        + String(repeating: "</g>", count: depth)
+        + "</svg>"
+    let t0 = Date()
+    let mDeep = try #require(mendSvgNamespaces(deepSvg))
+    let elapsed = Date().timeIntervalSince(t0)
+    #expect(mDeep.added.contains(Array("a".utf8)))
+    #expect(elapsed < 2.0, "mendSvgNamespaces took \(elapsed)s for depth \(depth)")
 }

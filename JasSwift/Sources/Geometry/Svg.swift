@@ -4828,10 +4828,10 @@ private func svgRootElementWithMended(_ svg: String) -> (XMLElement, Set<[UInt8]
         guard let data = svgMarkTextGaps(text).data(using: .utf8) else { return nil }
         return (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement()
     }
-    let mendFirst = holdsARelativeDefaultNamespace(body)
+    let mendFirst = holdsARelativeDefaultNamespace(body) || holdsNonAsciiElementPrefix(body)
     if !mendFirst, let root = tree(body) { return (root, []) }
     guard let mend = mendSvgNamespaces(body),
-          mendFirst || !mend.added.isEmpty || mend.rewrote,
+          mendFirst || !mend.added.isEmpty || mend.rewrote || mend.renamed,
           let root = tree(mend.text) else { return nil }
     if mend.rewrote { restoreSaidNamespaces(root) }
     return (root, mend.added)

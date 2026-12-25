@@ -75,15 +75,18 @@ func svgForParser(_ svg: String) -> String? {
 }
 
 /// Declares missing XML namespace prefixes (e.g. `xlink:href` without
-/// `xmlns:xlink`) on the root element and replaces non-URI `xmlns` /
-/// `xmlns:<p>` values (e.g. `xmlns:a="h tp://x"`), and a default namespace with
-/// no scheme (`xmlns="notes"`), with a deterministic valid URI, so Foundation's
-/// `XMLDocument` opens the same files as Rust and Python (row 860) and does not
-/// stop the app (`holdsARelativeDefaultNamespace`). `added` holds the UTF-8
-/// bytes of prefixes synthesized onto the root so `isOldJasSvg` does not mistake
-/// them for the file's own declarations; `rewrote` says that a URI was replaced,
-/// for `restoreSaidNamespaces`. `nil` for malformed markup, which is refused.
-func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, rewrote: Bool)? {
+/// `xmlns:xlink`) on the root element, replaces non-URI `xmlns` /
+/// `xmlns:<p>` values (e.g. `xmlns:a="h tp://x"`) and a default namespace with
+/// no scheme (`xmlns="notes"`) with a deterministic valid URI, and aliases any
+/// non-ASCII XML element prefix to a collision-free ASCII prefix so Foundation's
+/// `XMLDocument` opens the same files as Rust and Python (rows 860, 876) and
+/// does not truncate `localName` or stop the app (`holdsARelativeDefaultNamespace`,
+/// `holdsNonAsciiElementPrefix`). `added` holds the UTF-8 bytes of prefixes
+/// synthesized onto the root so `isOldJasSvg` does not mistake them for the
+/// file's own declarations; `rewrote` says that a URI was replaced, for
+/// `restoreSaidNamespaces`; `renamed` says that a non-ASCII prefix was aliased.
+/// `nil` for malformed markup, which is refused.
+func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, rewrote: Bool, renamed: Bool)? {
     let bytes = Array(body.utf8)
     let n = bytes.count
     guard n > 0, bytes[0] == 0x3C else { return nil } // '<'
@@ -318,17 +321,32 @@ func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, re
     let litXmlns: [UInt8] = Array("xmlns".utf8)
     let litXmlnsColon: [UInt8] = Array("xmlns:".utf8)
 
-    var rootInsertPos: Int? = nil
-    var rootDeclared: [[UInt8]] = []
-    var scopeStack: [[[UInt8]]] = []
-    var missing: [String] = []
-    var missingBytes: [[UInt8]] = []
-    var uriRewrites: [(Int, Int, String)] = []
-
-    func isDeclared(_ pfx: [UInt8]) -> Bool {
-        if rootDeclared.contains(where: { $0 == pfx }) { return true }
-        for frame in scopeStack where frame.contains(where: { $0 == pfx }) { return true }
+    func firstColon(_ a: Int, _ b: Int) -> Int? {
+        for k in a..<b where bytes[k] == 0x3A { return k }
+        return nil
+    }
+    func hasNonAscii(_ a: Int, _ b: Int) -> Bool {
+        for k in a..<b where bytes[k] >= 0x80 { return true }
         return false
+    }
+
+    var rootInsertPos: Int? = nil
+    var scopeStack: [[[UInt8]]] = []
+    var inScope: [[UInt8]: Int] = [:]
+    var missing: [String] = []
+    var missingBytes: Set<[UInt8]> = []
+    var uriRewrites: [(Int, Int, String)] = []
+    var asciiPrefixes: Set<[UInt8]> = []
+    var nonAsciiPrefixSpans: [(Int, Int, [UInt8])] = []
+    var hasNonAsciiElemPrefix = false
+
+    func closeScope() {
+        guard let frame = scopeStack.popLast() else { return }
+        for pfx in frame {
+            if let c = inScope[pfx] {
+                if c <= 1 { inScope.removeValue(forKey: pfx) } else { inScope[pfx] = c - 1 }
+            }
+        }
     }
 
     var i = 0
@@ -352,7 +370,16 @@ func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, re
         }
         if i + 1 < n && bytes[i + 1] == 0x2F { // '</'
             guard let end = bytes[(i + 2)..<n].firstIndex(of: 0x3E) else { return nil }
-            if !scopeStack.isEmpty { scopeStack.removeLast() }
+            var nameEnd = i + 2
+            while nameEnd < end && !isWs(bytes[nameEnd]) { nameEnd += 1 }
+            if let colon = firstColon(i + 2, nameEnd), hasNonAscii(i + 2, colon) {
+                guard qnamePrefix(i + 2, nameEnd) != nil else { return nil }
+                hasNonAsciiElemPrefix = true
+                nonAsciiPrefixSpans.append((i + 2, colon, Array(bytes[(i + 2)..<colon])))
+            } else if let ep = qnamePrefix(i + 2, nameEnd) {
+                asciiPrefixes.insert(Array(ep.utf8))
+            }
+            closeScope()
             i = end + 1
             continue
         }
@@ -365,10 +392,20 @@ func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, re
         let tagStart = j
         while j < n && !isWs(bytes[j]) && bytes[j] != 0x2F && bytes[j] != 0x3E { j += 1 }
         if j == tagStart { return nil }
+        let tagEnd = j
 
         var elemDeclared: [[UInt8]] = []
+        var elemDeclaredSet: Set<[UInt8]> = []
         var elemUsed: [String] = []
-        if let tp = qnamePrefix(tagStart, j) { elemUsed.append(tp) }
+        if let colon = firstColon(tagStart, tagEnd), hasNonAscii(tagStart, colon) {
+            guard let tp = qnamePrefix(tagStart, tagEnd) else { return nil }
+            hasNonAsciiElemPrefix = true
+            nonAsciiPrefixSpans.append((tagStart, colon, Array(bytes[tagStart..<colon])))
+            elemUsed.append(tp)
+        } else if let tp = qnamePrefix(tagStart, tagEnd) {
+            asciiPrefixes.insert(Array(tp.utf8))
+            elemUsed.append(tp)
+        }
 
         let isRoot = (rootInsertPos == nil)
         var selfClosing = false
@@ -414,8 +451,14 @@ func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, re
                     if isValidNcNameBytes(declStart, attrEnd) {
                         let declBytes = Array(bytes[declStart..<attrEnd])
                         if !declBytes.elementsEqual("xml".utf8) && !declBytes.elementsEqual("xmlns".utf8) {
-                            elemDeclared.append(declBytes)
-                            if isRoot { rootDeclared.append(declBytes) }
+                            if elemDeclaredSet.insert(declBytes).inserted {
+                                elemDeclared.append(declBytes)
+                            }
+                            if hasNonAscii(declStart, attrEnd) {
+                                nonAsciiPrefixSpans.append((declStart, attrEnd, declBytes))
+                            } else {
+                                asciiPrefixes.insert(declBytes)
+                            }
                             checkUri = true
                         }
                     }
@@ -429,35 +472,74 @@ func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, re
                 }
             } else if let ap = qnamePrefix(attrStart, attrEnd) {
                 elemUsed.append(ap)
+                if let colon = firstColon(attrStart, attrEnd) {
+                    let pb = Array(bytes[attrStart..<colon])
+                    if hasNonAscii(attrStart, colon) {
+                        nonAsciiPrefixSpans.append((attrStart, colon, pb))
+                    } else {
+                        asciiPrefixes.insert(pb)
+                    }
+                }
             }
         }
 
         scopeStack.append(elemDeclared)
+        for pfx in elemDeclared {
+            inScope[pfx, default: 0] += 1
+        }
         for pfx in elemUsed {
             let pb = Array(pfx.utf8)
-            if !isDeclared(pb) && !missingBytes.contains(where: { $0 == pb }) {
-                missingBytes.append(pb)
+            if inScope[pb, default: 0] == 0 && missingBytes.insert(pb).inserted {
                 missing.append(pfx)
             }
         }
-        if selfClosing { scopeStack.removeLast() }
+        if selfClosing { closeScope() }
         i = j
     }
 
-    if missing.isEmpty && uriRewrites.isEmpty { return (body, [], false) }
+    let doRename = hasNonAsciiElemPrefix && !nonAsciiPrefixSpans.isEmpty
+    if missing.isEmpty && uriRewrites.isEmpty && !doRename { return (body, [], false, false) }
+
+    var aliasOf: [[UInt8]: [UInt8]] = [:]
+    var nextAlias = 0
+    func asciiAlias(for orig: [UInt8]) -> [UInt8] {
+        if let existing = aliasOf[orig] { return existing }
+        while true {
+            let cand = Array("j\(nextAlias)_".utf8)
+            nextAlias += 1
+            if !asciiPrefixes.contains(cand) {
+                aliasOf[orig] = cand
+                return cand
+            }
+        }
+    }
 
     // Build sorted edit list: (startByte, endByte, replacementUtf8)
     var edits: [(Int, Int, [UInt8])] = []
-    edits.reserveCapacity(uriRewrites.count + (missing.isEmpty ? 0 : 1))
+    edits.reserveCapacity(uriRewrites.count + (doRename ? nonAsciiPrefixSpans.count : 0) + (missing.isEmpty ? 0 : 1))
     for (lo, hi, rep) in uriRewrites {
         edits.append((lo, hi, Array(rep.utf8)))
+    }
+    if doRename {
+        for (lo, hi, orig) in nonAsciiPrefixSpans {
+            edits.append((lo, hi, asciiAlias(for: orig)))
+        }
     }
     var addedSet: Set<[UInt8]> = []
     if !missing.isEmpty, let ins = rootInsertPos {
         var decl = ""
         for pfx in missing {
-            addedSet.insert(Array(pfx.utf8))
-            decl += " xmlns:\(pfx)=\"\(undeclaredPrefixUri(pfx))\""
+            let origBytes = Array(pfx.utf8)
+            addedSet.insert(origBytes)
+            let emitPfx: String
+            if doRename && origBytes.contains(where: { $0 >= 0x80 }) {
+                let alias = asciiAlias(for: origBytes)
+                addedSet.insert(alias)
+                emitPfx = String(decoding: alias, as: UTF8.self)
+            } else {
+                emitPfx = pfx
+            }
+            decl += " xmlns:\(emitPfx)=\"\(undeclaredPrefixUri(pfx))\""
         }
         edits.append((ins, ins, Array(decl.utf8)))
     }
@@ -472,7 +554,42 @@ func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, re
         cursor = hi
     }
     if cursor < n { out.append(contentsOf: bytes[cursor..<n]) }
-    return (String(decoding: out, as: UTF8.self), addedSet, !uriRewrites.isEmpty)
+    return (String(decoding: out, as: UTF8.self), addedSet, !uriRewrites.isEmpty, doRename)
+}
+
+/// Whether any start or end tag carries a non-ASCII namespace prefix
+/// (`<日本:g/>`, `<é:rect/>`, `<b🎨:c/>`). Foundation's `XMLDocument` slices
+/// `localName` by the prefix's UTF-8 byte length instead of UTF-16 units,
+/// which truncates `<é:rect/>` to `ect`, refuses `<日本:g/>`, and stops the
+/// app on `<b🎨:c/>` (row 876).
+func holdsNonAsciiElementPrefix(_ body: String) -> Bool {
+    let b = Array(body.utf8)
+    let n = b.count
+    var i = 0
+    while i < n {
+        guard let lt = b[i..<n].firstIndex(of: 0x3C) else { return false }
+        var k = lt + 1
+        if k < n && b[k] == 0x2F { k += 1 }
+        if k < n && (b[k] == 0x21 || b[k] == 0x3F) {
+            i = k + 1
+            continue
+        }
+        var hasNonAscii = false
+        while k < n {
+            let c = b[k]
+            if c == 0x3A {
+                if hasNonAscii { return true }
+                break
+            }
+            if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x2F || c == 0x3E {
+                break
+            }
+            if c >= 0x80 { hasNonAscii = true }
+            k += 1
+        }
+        i = k + 1
+    }
+    return false
 }
 
 /// Stands before a namespace that Foundation's parser is not shown as the file

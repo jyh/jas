@@ -382,6 +382,24 @@
       "name": "cut_off_behind_a_relative_default_namespace",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><use xlink:href=\"#r\"/><metadata xmlns=\"notes\"><a",
       "well_formed": false
+    },
+    {
+      "name": "non_ascii_prefix_accent_rect_svg_ns",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:é=\"http://www.w3.org/2000/svg\"><é:rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "non_ascii_prefix_cjk_group_svg_ns",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:日本=\"http://www.w3.org/2000/svg\"><日本:g><rect width=\"10\" height=\"10\"/></日本:g></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "non_ascii_prefix_foreign_cjk_and_accent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:日本=\"u\" xmlns:é=\"v\"><日本:g/><é:rect é:k=\"1\"/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
     }
   ],
   "refused_notice": {

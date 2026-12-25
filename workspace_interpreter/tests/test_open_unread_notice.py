@@ -158,7 +158,7 @@ def test_broken_xml_corpus():
     with open(BROKEN_XML_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) == 73
+    assert len(cases) == 76
     notice = data["refused_notice"]
     for case in cases:
         name = case["name"]
@@ -297,3 +297,24 @@ def test_a_refused_pasted_svg_says_so():
     marks = want["after_byte_order_marks"]
     assert [r for r in marks if op_mod.clipboard_text_is_svg("\ufeff" * r[0] + r[1]) != r[2]] == []
     assert len(marks) >= 3
+
+
+def test_mend_svg_namespaces_linear_depth():
+    """Row 876 / Row 882 MED-4: _mend_svg_namespaces tracks open prefix
+    declarations by count in O(N) instead of scanning the scope stack per use."""
+    import time
+
+    # Scoped declaration inside a nested pair must stay in scope after the inner
+    # element closes (count 2 -> 1), and leave scope after the outer closes (1 -> 0).
+    nested_ok = '<svg xmlns="http://www.w3.org/2000/svg"><g xmlns:a="urn:a"><g xmlns:a="urn:b"></g><g a:k="1"/></g></svg>'
+    assert svg_mod._mend_svg_namespaces(nested_ok) == nested_ok
+    sibling_undecl = '<svg xmlns="http://www.w3.org/2000/svg"><g xmlns:a="urn:a"><g a:k="1"/></g><g a:k="2"/></svg>'
+    assert 'xmlns:a="urn:undeclared:a"' in svg_mod._mend_svg_namespaces(sibling_undecl)
+
+    depth = 20_000
+    deep_svg = '<svg xmlns="http://www.w3.org/2000/svg">' + '<g a:k="1">' * depth + '</g>' * depth + '</svg>'
+    t0 = time.perf_counter()
+    mended = svg_mod._mend_svg_namespaces(deep_svg)
+    elapsed = time.perf_counter() - t0
+    assert 'xmlns:a="urn:undeclared:a"' in mended
+    assert elapsed < 2.0, f"_mend_svg_namespaces took {elapsed:.2f}s for depth {depth} (expected < 2.0s)"
