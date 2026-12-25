@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — CSS `@import` for `data:text/css` stylesheets, `@import ... layer(...)` ordering, and external-stylesheet notice (every app)
+
+**Affects:** imported SVG drawings whose `<style>` block begins with `@import` rules pointing to inline `data:text/css` stylesheets (quoted, unquoted `url(...)`, bare string, or `;base64`), `@import ... layer(...)` / `layer` cascade-layer declarations, `supports(...)` or media conditions on `@import`, or external stylesheet references.
+
+**Before:** all `@import` rules were silently skipped: `data:text/css` stylesheets never applied, `@import url(...) layer(a)` failed to register layer `a` ahead of later `@layer` blocks, and external `@import` URLs were omitted from the File > Open unread-parts notice.
+
+**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg.rs`), and Swift (`JasSwift/Sources/Geometry/Svg.swift`) parse top-level `@import` rules before `@namespace` and style/block rules, register named or anonymous `layer` entries when `supports(...)` and media conditions match, decode and apply inline `data:text/css` sheets (bounded in depth, count, and total decoded bytes) with isolated `@namespace` scope, and report non-`data:` `@import` rules as `external stylesheets` (`external_stylesheet` in `workspace/dialogs/open_unread_notice.yaml`) without ever fetching external URLs.
+
+**Pinned by:** `r779_import_*` in `test_fixtures/svg_css/css_cascade.json` and `external_css_import_*` / `data_css_import_*` in `test_fixtures/svg_open_notice/unread_parts.json`.
+
 ## 2026-12-24 — CSS Values 4 math functions and `clamp(none, ...)` inside CSS color values (every app)
 
 **Affects:** imported SVG drawings whose color channels, hue angles, alpha values, relative-color channel expressions, or `color-mix()` percentage weights (in presentation attributes, inline `style`, or `<style>` rules) use CSS Values 4 math functions (`abs()`, `sign()`, `round()`, `mod()`, `rem()`, `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2()`, `pow()`, `sqrt()`, `hypot()`, `log()`, `exp()`) or `clamp()` with `none` bounds.

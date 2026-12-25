@@ -11277,6 +11277,203 @@ def _scan_css_at_rule(s: str, start: int) -> tuple[str, int, str, int, int, bool
     return (at_name, n, s[prelude_start:], -1, -1, False)
 
 
+_CSS_IMPORT_MAX_DEPTH = 16
+_CSS_IMPORT_MAX_COUNT = 64
+_CSS_IMPORT_MAX_BYTES = 262144
+
+
+def _css_hex_nibble(b: int) -> int:
+    if 48 <= b <= 57:
+        return b - 48
+    if 65 <= b <= 70:
+        return b - 55
+    if 97 <= b <= 102:
+        return b - 87
+    return -1
+
+
+def _css_forgiving_base64_decode(data: bytes) -> bytes | None:
+    cleaned = bytearray(b for b in data if b not in (9, 10, 12, 13, 32))
+    n = len(cleaned)
+    if n % 4 == 0:
+        if n >= 1 and cleaned[-1] == 61:
+            cleaned.pop()
+            n -= 1
+            if n >= 1 and cleaned[-1] == 61:
+                cleaned.pop()
+                n -= 1
+    if n % 4 == 1:
+        return None
+    sextets: list[int] = []
+    for b in cleaned:
+        if 65 <= b <= 90:
+            sextets.append(b - 65)
+        elif 97 <= b <= 122:
+            sextets.append(b - 71)
+        elif 48 <= b <= 57:
+            sextets.append(b + 4)
+        elif b == 43:
+            sextets.append(62)
+        elif b == 47:
+            sextets.append(63)
+        else:
+            return None
+    out = bytearray()
+    i = 0
+    while i + 4 <= n:
+        v = (sextets[i] << 18) | (sextets[i + 1] << 12) | (sextets[i + 2] << 6) | sextets[i + 3]
+        out.append((v >> 16) & 0xFF)
+        out.append((v >> 8) & 0xFF)
+        out.append(v & 0xFF)
+        i += 4
+    rem = n - i
+    if rem == 2:
+        out.append(((sextets[i] << 2) | (sextets[i + 1] >> 4)) & 0xFF)
+    elif rem == 3:
+        out.append(((sextets[i] << 2) | (sextets[i + 1] >> 4)) & 0xFF)
+        out.append((((sextets[i + 1] & 0xF) << 4) | (sextets[i + 2] >> 2)) & 0xFF)
+    return bytes(out)
+
+
+def _decode_css_data_url(url: str) -> str | None:
+    """Decode a ``data:text/css[,;base64]`` URL for ``@import`` (row 779).
+    Strips any ``#fragment`` before decoding, requires MIME type ``text/css``,
+    percent-decodes bytes, and supports optional ``;base64``."""
+    u = _trim_svg_ws(url)
+    if _ascii_lower(u[:5]) != "data:":
+        return None
+    hash_idx = u.find("#")
+    if hash_idx >= 0:
+        u = u[:hash_idx]
+    comma = u.find(",", 5)
+    if comma < 0:
+        return None
+    meta = u[5:comma]
+    payload = u[comma + 1:]
+    parts = meta.split(";")
+    if _ascii_lower(_trim_svg_ws(parts[0])) != "text/css":
+        return None
+    is_base64 = len(parts) > 1 and _ascii_lower(_trim_svg_ws(parts[-1])) == "base64"
+    pb = payload.encode("utf-8")
+    raw = bytearray()
+    i = 0
+    pn = len(pb)
+    while i < pn:
+        if pb[i] == 37 and i + 2 < pn:
+            hi = _css_hex_nibble(pb[i + 1])
+            lo = _css_hex_nibble(pb[i + 2])
+            if hi >= 0 and lo >= 0:
+                raw.append((hi << 4) | lo)
+                i += 3
+                continue
+        raw.append(pb[i])
+        i += 1
+    if is_base64:
+        decoded = _css_forgiving_base64_decode(bytes(raw))
+        if decoded is None:
+            return None
+        return decoded.decode("utf-8", "replace")
+    return bytes(raw).decode("utf-8", "replace")
+
+
+def _parse_css_import_url(prelude: str, pos: int) -> tuple[str, int] | None:
+    n = len(prelude)
+    while pos < n and prelude[pos] in _CSS_TOK_SEP:
+        pos += 1
+    if pos >= n:
+        return None
+    if prelude[pos] in ("'", '"'):
+        return _css_parse_string_at(prelude, pos)
+    pi = _css_parse_ident_at(prelude, pos)
+    if pi is None or _ascii_lower(pi[0]) != "url" or pi[1] >= n or prelude[pi[1]] != "(":
+        return None
+    j = pi[1] + 1
+    while j < n and prelude[j] in _CSS_TOK_SEP:
+        j += 1
+    if j < n and prelude[j] in ("'", '"'):
+        ps = _css_parse_string_at(prelude, j)
+        if ps is None:
+            return None
+        url_str, k = ps
+        while k < n and prelude[k] in _CSS_TOK_SEP:
+            k += 1
+        if k >= n or prelude[k] != ")":
+            return None
+        return (url_str, k + 1)
+    k = j
+    while k < n:
+        c = prelude[k]
+        if c == "\\":
+            if k + 1 < n and prelude[k + 1] in ("\n", "\r", "\f"):
+                return None
+            k = _skip_css_escape(prelude, k)
+        elif c in ("'", '"', "("):
+            return None
+        elif c == ")" or c in _CSS_TOK_SEP:
+            break
+        else:
+            k += 1
+    raw_url = prelude[j:k]
+    while k < n and prelude[k] in _CSS_TOK_SEP:
+        k += 1
+    if k >= n or prelude[k] != ")":
+        return None
+    dec = _css_decode_escapes_in_text(raw_url)
+    return (dec, k + 1) if dec is not None else None
+
+
+def _parse_css_import_prelude(
+    prelude: str,
+    namespaces: dict[str, str],
+    root_vw: float,
+    root_vh: float,
+) -> tuple[str, tuple[str, list[str] | None] | None, bool] | None:
+    """Parse CSS Cascade 5 ``@import`` prelude:
+    ``<url|string> [ layer | layer(<layer-name>) ]? [ supports(<cond|decl>) ]? <media-query-list>?``.
+    Returns ``(url_str, layer_spec, active)`` or ``None`` if syntactically invalid."""
+    parsed_url = _parse_css_import_url(prelude, 0)
+    if parsed_url is None:
+        return None
+    url_str, pos = parsed_url
+    n = len(prelude)
+    while pos < n and prelude[pos] in _CSS_TOK_SEP:
+        pos += 1
+    layer_spec: tuple[str, list[str] | None] | None = None
+    if pos < n:
+        pi = _css_parse_ident_at(prelude, pos)
+        if pi is not None and _ascii_lower(pi[0]) == "layer":
+            if pi[1] < n and prelude[pi[1]] == "(":
+                close_p = _find_css_matching_paren(prelude, pi[1])
+                if close_p < 0:
+                    return None
+                inner = _trim_css_tok_sep(prelude[pi[1] + 1:close_p])
+                if not inner or "," in inner:
+                    return None
+                pn = _parse_css_layer_name(inner)
+                if pn is None:
+                    return None
+                layer_spec = ("named", pn)
+                pos = close_p + 1
+            else:
+                layer_spec = ("anon", None)
+                pos = pi[1]
+            while pos < n and prelude[pos] in _CSS_TOK_SEP:
+                pos += 1
+    supports_ok = True
+    if pos < n:
+        pi = _css_parse_ident_at(prelude, pos)
+        if pi is not None and _ascii_lower(pi[0]) == "supports" and pi[1] < n and prelude[pi[1]] == "(":
+            res = _css_supports_eval_in_parens(prelude, pi[1], namespaces, 0)
+            if res is None:
+                return None
+            supports_ok, pos = res
+            while pos < n and prelude[pos] in _CSS_TOK_SEP:
+                pos += 1
+    media_str = _trim_css_tok_sep(prelude[pos:])
+    media_ok = _eval_css_media_query_list(media_str, root_vw, root_vh) if media_str else True
+    return (url_str, layer_spec, supports_ok and media_ok)
+
+
 def _parse_css_block(
     s: str,
     rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]],
@@ -11295,12 +11492,14 @@ def _parse_css_block(
     scope_chain: tuple,
     depth: int,
     prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] | None = None,
+    import_state: list[int] | None = None,
 ) -> None:
     if depth > 32:
         return
     n = len(s)
     pos = 0
     saw_valid_rule = False
+    saw_namespace = False
     pending_decls: list[tuple[str, str, bool]] = []
     in_decl_block = allow_decls
 
@@ -11338,6 +11537,7 @@ def _parse_css_block(
                     ns_entry, tail = _parse_css_namespace_rule(s[pos:])
                     if ns_entry is not None and not saw_valid_rule:
                         namespaces[ns_entry[0]] = ns_entry[1]
+                        saw_namespace = True
                     pos = n - len(tail)
                     continue
                 at_name, next_pos, prelude, open_idx, close_idx, had_block = _scan_css_at_rule(s, pos)
@@ -11348,6 +11548,45 @@ def _parse_css_block(
                         if parsed_names and all(pn is not None for pn in parsed_names):
                             for pn in parsed_names:
                                 layers.ensure_path(layer_id, pn)
+                    elif at_name == "import" and is_top_level and not saw_valid_rule and not saw_namespace:
+                        imp = _parse_css_import_prelude(prelude, namespaces, root_vw, root_vh)
+                        if imp is not None:
+                            url_str, layer_spec, active = imp
+                            if active:
+                                if layer_spec is None:
+                                    imp_layer = layer_id
+                                elif layer_spec[0] == "anon":
+                                    imp_layer = layers.new_anon(layer_id)
+                                else:
+                                    imp_layer = layers.ensure_path(layer_id, layer_spec[1])
+                                u_trim = _trim_svg_ws(url_str)
+                                if _ascii_lower(u_trim[:5]) == "data:":
+                                    decoded = _decode_css_data_url(u_trim)
+                                    if decoded is not None:
+                                        st = import_state if import_state is not None else [0, 0, 0, 0]
+                                        d_bytes = len(decoded.encode("utf-8"))
+                                        if (
+                                            st[0] < _CSS_IMPORT_MAX_DEPTH
+                                            and st[1] < _CSS_IMPORT_MAX_COUNT
+                                            and st[2] + d_bytes <= _CSS_IMPORT_MAX_BYTES
+                                        ):
+                                            st[0] += 1
+                                            st[1] += 1
+                                            st[2] += d_bytes
+                                            inner_stripped = _css_close_open_eof(_strip_css_comments(decoded))
+                                            _parse_css_block(
+                                                inner_stripped, rules, order_ref, layers, {},
+                                                root_vw, root_vh, style_parent_nid,
+                                                is_top_level=True, parent_arms=None,
+                                                in_scope_ctx=False, allow_decls=False,
+                                                layer_id=imp_layer, scope_chain=(),
+                                                depth=depth + 1, prop_defs_raw=prop_defs_raw,
+                                                import_state=st,
+                                            )
+                                            st[0] -= 1
+                                elif u_trim:
+                                    if import_state is not None:
+                                        import_state[3] = 1
                     pos = next_pos
                     continue
                 flush_pending()
@@ -11587,16 +11826,18 @@ def _parse_css_stylesheet(
     root_vh: float = 0.0,
     style_parent_nid: int | None = None,
     prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] | None = None,
+    import_state: list[int] | None = None,
 ) -> tuple[list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]], int]:
     stripped = _css_close_open_eof(_strip_css_comments(text))
     rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]] = []
     order_ref = [order_start]
     layer_tree = layers if layers is not None else _CssLayerTree()
     namespaces: dict[str, str] = {}
+    st = import_state if import_state is not None else [0, 0, 0, 0]
     _parse_css_block(
         stripped, rules, order_ref, layer_tree, namespaces, root_vw, root_vh, style_parent_nid,
         is_top_level=True, parent_arms=None, in_scope_ctx=False, allow_decls=False,
-        layer_id=0, scope_chain=(), depth=0, prop_defs_raw=prop_defs_raw,
+        layer_id=0, scope_chain=(), depth=0, prop_defs_raw=prop_defs_raw, import_state=st,
     )
     return rules, order_ref[0]
 
@@ -12702,7 +12943,11 @@ def _prenormalize_css_rule_decl(prop: str, value: str) -> tuple[str, str, bool, 
     return (dest, norm, False, False, False) if norm is not None else None
 
 
-def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | None:
+def _apply_css_only(
+    root: ET.Element,
+    record_use_vars: bool = False,
+    external_import_out: list[bool] | None = None,
+) -> dict | None:
     """Apply `<style>` rules and inline `style` attributes iteratively,
     matching Rust `apply_css_only` and Swift `applyCssOnly` (Row 619).
     When `record_use_vars` is True and the document contains `<use>` elements
@@ -12712,6 +12957,7 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
     layers = _CssLayerTree()
     rules: list[tuple[list[dict], int, list[tuple[str, str, bool]], int, int, tuple]] = []
     prop_defs_raw: list[tuple[str, str, bool, str | None, int, int]] = []
+    import_state = [0, 0, 0, 0]
     order = 0
     for sheet, style_parent_nid in _collect_css_style_sheets(root, root_vp_ref[0], root_vp_ref[1]):
         if _trim_svg_ws(sheet):
@@ -12720,8 +12966,11 @@ def _apply_css_only(root: ET.Element, record_use_vars: bool = False) -> dict | N
                 root_vw=root_vp_ref[0], root_vh=root_vp_ref[1],
                 style_parent_nid=style_parent_nid,
                 prop_defs_raw=prop_defs_raw,
+                import_state=import_state,
             )
             rules.extend(sheet_rules)
+    if external_import_out is not None and import_state[3]:
+        external_import_out.append(True)
     layer_ranks = layers.compute_ranks()
     max_layer_rank = layer_ranks[0] if layer_ranks else 0
     prop_defs: dict[str, tuple[str, bool, str | None]] = {}
@@ -17053,6 +17302,7 @@ _UNREAD_ORDER = (
     "foreign_object",
     "animation",
     "deep_groups",
+    "external_stylesheet",
 )
 _UNREAD_NON_RENDERED_CONTAINERS = frozenset({
     "defs", "clipPath", "mask", "filter", "pattern", "marker",
@@ -17106,7 +17356,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     except ET.ParseError:
         return ([], 0, 0)
 
-    _apply_css_only(root)
+    external_imports: list[bool] = []
+    _apply_css_only(root, external_import_out=external_imports)
     flat = _flatten_deep_groups(root)
     pattern_ids: set[str] = set()
     by_id: dict[str, ET.Element] = {}
@@ -17120,6 +17371,8 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
                 pattern_ids.add(nid)
 
     found: set[str] = set()
+    if external_imports:
+        found.add("external_stylesheet")
     if flat["flattened"]:
         found.add("deep_groups")
     if flat["dropped_clip"]:

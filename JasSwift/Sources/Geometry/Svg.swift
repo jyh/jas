@@ -9307,6 +9307,212 @@ private func cssSubstituteVars(
     return out
 }
 
+private let cssImportMaxDepth = 16
+private let cssImportMaxCount = 64
+private let cssImportMaxBytes = 262_144
+
+private final class CssImportState {
+    var depth: Int = 0
+    var count: Int = 0
+    var bytes: Int = 0
+    var hasExternal: Bool = false
+}
+
+private enum CssImportLayer {
+    case none
+    case anon
+    case named([String])
+}
+
+private func cssHexNibble(_ b: UInt8) -> UInt8? {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    return nil
+}
+
+private func cssForgivingBase64Decode(_ data: [UInt8]) -> [UInt8]? {
+    var cleaned: [UInt8] = []
+    cleaned.reserveCapacity(data.count)
+    for b in data {
+        if b != 9 && b != 10 && b != 12 && b != 13 && b != 32 {
+            cleaned.append(b)
+        }
+    }
+    if cleaned.count % 4 == 0 {
+        if cleaned.last == 61 {
+            cleaned.removeLast()
+            if cleaned.last == 61 {
+                cleaned.removeLast()
+            }
+        }
+    }
+    let n = cleaned.count
+    if n % 4 == 1 { return nil }
+    var sextets: [UInt8] = []
+    sextets.reserveCapacity(n)
+    for b in cleaned {
+        if b >= 65 && b <= 90 { sextets.append(b - 65) }
+        else if b >= 97 && b <= 122 { sextets.append(b - 71) }
+        else if b >= 48 && b <= 57 { sextets.append(b + 4) }
+        else if b == 43 { sextets.append(62) }
+        else if b == 47 { sextets.append(63) }
+        else { return nil }
+    }
+    var out: [UInt8] = []
+    out.reserveCapacity((n * 3) / 4)
+    var i = 0
+    while i + 4 <= n {
+        let v = (UInt32(sextets[i]) << 18)
+            | (UInt32(sextets[i + 1]) << 12)
+            | (UInt32(sextets[i + 2]) << 6)
+            | UInt32(sextets[i + 3])
+        out.append(UInt8((v >> 16) & 0xFF))
+        out.append(UInt8((v >> 8) & 0xFF))
+        out.append(UInt8(v & 0xFF))
+        i += 4
+    }
+    let rem = n - i
+    if rem == 2 {
+        out.append((sextets[i] << 2) | (sextets[i + 1] >> 4))
+    } else if rem == 3 {
+        out.append((sextets[i] << 2) | (sextets[i + 1] >> 4))
+        out.append(((sextets[i + 1] & 0x0F) << 4) | (sextets[i + 2] >> 2))
+    }
+    return out
+}
+
+private func cssHasDataScheme(_ trimmed: String) -> Bool {
+    let bytes = Array(trimmed.utf8)
+    guard bytes.count >= 5 else { return false }
+    let d: [UInt8] = [100, 97, 116, 97, 58] // "data:"
+    for i in 0..<5 {
+        var b = bytes[i]
+        if b >= 65 && b <= 90 { b += 32 }
+        if b != d[i] { return false }
+    }
+    return true
+}
+
+private func decodeCssDataUrl(_ url: String) -> String? {
+    let trimmed = trimSvgWs(url)
+    guard cssHasDataScheme(trimmed) else { return nil }
+    var uBytes = Array(trimmed.utf8)
+    if let hashIdx = uBytes.firstIndex(of: 35) { // '#'
+        uBytes = Array(uBytes[..<hashIdx])
+    }
+    let restBytes = Array(uBytes[5...])
+    guard let commaIdx = restBytes.firstIndex(of: 44) else { return nil } // ','
+    let metaStr = String(decoding: restBytes[..<commaIdx], as: UTF8.self)
+    let payloadBytes = Array(restBytes[(commaIdx + 1)...])
+    let parts = metaStr.split(separator: ";", omittingEmptySubsequences: false).map { String($0) }
+    guard cssSame(cssAsciiLower(trimSvgWs(parts[0])), "text/css") else { return nil }
+    let isBase64 = parts.count > 1 && cssSame(cssAsciiLower(trimSvgWs(parts[parts.count - 1])), "base64")
+    var raw: [UInt8] = []
+    raw.reserveCapacity(payloadBytes.count)
+    var i = 0
+    while i < payloadBytes.count {
+        if payloadBytes[i] == 37, i + 2 < payloadBytes.count,
+           let hi = cssHexNibble(payloadBytes[i + 1]),
+           let lo = cssHexNibble(payloadBytes[i + 2]) {
+            raw.append((hi << 4) | lo)
+            i += 3
+            continue
+        }
+        raw.append(payloadBytes[i])
+        i += 1
+    }
+    if isBase64 {
+        guard let decoded = cssForgivingBase64Decode(raw) else { return nil }
+        return String(decoding: decoded, as: UTF8.self)
+    }
+    return String(decoding: raw, as: UTF8.self)
+}
+
+private func parseCssImportUrl(_ sc: [Unicode.Scalar], _ startPos: Int) -> (String, Int)? {
+    let n = sc.count
+    var pos = startPos
+    while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+    guard pos < n else { return nil }
+    if sc[pos] == "'" || sc[pos] == "\"" {
+        return cssParseStringAt(sc, pos)
+    }
+    guard let (ident, idEnd) = cssParseIdentAt(sc, pos),
+          cssSame(cssAsciiLower(ident), "url"),
+          idEnd < n, sc[idEnd] == "(" else {
+        return nil
+    }
+    var j = idEnd + 1
+    while j < n && isCssTokSepScalar(sc[j]) { j += 1 }
+    if j < n && (sc[j] == "'" || sc[j] == "\"") {
+        guard let (urlStr, afterStr) = cssParseStringAt(sc, j) else { return nil }
+        var k = afterStr
+        while k < n && isCssTokSepScalar(sc[k]) { k += 1 }
+        guard k < n && sc[k] == ")" else { return nil }
+        return (urlStr, k + 1)
+    }
+    var k = j
+    while k < n {
+        let c = sc[k]
+        if c == "\\" {
+            if k + 1 < n && (sc[k + 1] == "\n" || sc[k + 1] == "\r" || sc[k + 1] == "\u{0C}") {
+                return nil
+            }
+            k = skipCssEscapeScalars(sc, k)
+        } else if c == "'" || c == "\"" || c == "(" {
+            return nil
+        } else if c == ")" || isCssTokSepScalar(c) {
+            break
+        } else {
+            k += 1
+        }
+    }
+    let rawUrl = String(String.UnicodeScalarView(sc[j..<k]))
+    while k < n && isCssTokSepScalar(sc[k]) { k += 1 }
+    guard k < n && sc[k] == ")" else { return nil }
+    guard let dec = cssDecodeEscapesInText(rawUrl) else { return nil }
+    return (dec, k + 1)
+}
+
+private func parseCssImportPrelude(
+    _ prelude: String,
+    _ namespaces: [String: String],
+    _ rootVw: Double,
+    _ rootVh: Double
+) -> (String, CssImportLayer, Bool)? {
+    let sc = Array(prelude.unicodeScalars)
+    let n = sc.count
+    guard let (urlStr, afterUrl) = parseCssImportUrl(sc, 0) else { return nil }
+    var pos = afterUrl
+    while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+    var layerSpec: CssImportLayer = .none
+    if pos < n, let (ident, idEnd) = cssParseIdentAt(sc, pos), cssSame(cssAsciiLower(ident), "layer") {
+        if idEnd < n && sc[idEnd] == "(" {
+            guard let closeP = findCssMatchingParen(sc, idEnd) else { return nil }
+            let inner = trimCssTokSep(String(String.UnicodeScalarView(sc[(idEnd + 1)..<closeP])))
+            if inner.isEmpty || inner.unicodeScalars.contains(",") { return nil }
+            guard let pn = parseCssLayerName(inner) else { return nil }
+            layerSpec = .named(pn)
+            pos = closeP + 1
+        } else {
+            layerSpec = .anon
+            pos = idEnd
+        }
+        while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+    }
+    var supportsOk = true
+    if pos < n, let (ident, idEnd) = cssParseIdentAt(sc, pos),
+       cssSame(cssAsciiLower(ident), "supports"), idEnd < n, sc[idEnd] == "(" {
+        guard let (ok, nxt) = cssSupportsEvalInParens(sc, idEnd, namespaces, 0) else { return nil }
+        supportsOk = ok
+        pos = nxt
+        while pos < n && isCssTokSepScalar(sc[pos]) { pos += 1 }
+    }
+    let mediaStr = trimCssTokSep(String(String.UnicodeScalarView(sc[pos..<n])))
+    let mediaOk = mediaStr.isEmpty ? true : evalCssMediaQueryList(mediaStr, rootVw, rootVh)
+    return (urlStr, layerSpec, supportsOk && mediaOk)
+}
+
 private func parseCssBlock(
     _ scalars: [Unicode.Scalar],
     rules: inout [CssRule],
@@ -9324,12 +9530,14 @@ private func parseCssBlock(
     allowDecls: Bool,
     layerId: Int,
     scopeChain: CssScopeChainBox,
-    depth: Int
+    depth: Int,
+    importState: CssImportState
 ) {
     if depth > 32 { return }
     let n = scalars.count
     var pos = 0
     var sawValidRule = false
+    var sawNamespace = false
     var pendingDecls: [CssDecl] = []
     let inDeclBlock = allowDecls
 
@@ -9369,7 +9577,10 @@ private func parseCssBlock(
                 && cssAsciiLower(String(String.UnicodeScalarView(scalars[pos..<(pos + 10)]))) == "@namespace"
                 && (pos + 10 == n || isCssTokSepScalar(scalars[pos + 10]) || scalars[pos + 10] == "'" || scalars[pos + 10] == "\"") {
                 let (entry, nextPos) = parseNamespaceAtRule(scalars, pos)
-                if let (pfx, uri) = entry, !sawValidRule { namespaces[pfx] = uri }
+                if let (pfx, uri) = entry, !sawValidRule {
+                    namespaces[pfx] = uri
+                    sawNamespace = true
+                }
                 pos = nextPos
                 continue
             }
@@ -9385,6 +9596,43 @@ private func parseCssBlock(
                     }
                     if allOk {
                         for pn in parsed { _ = layers.ensurePath(layerId, pn) }
+                    }
+                } else if atName == "import" && isTopLevel && !sawValidRule && !sawNamespace {
+                    if let (urlStr, layerSpec, active) = parseCssImportPrelude(prelude, namespaces, rootVw, rootVh),
+                       active {
+                        let impLayer: Int
+                        switch layerSpec {
+                        case .none: impLayer = layerId
+                        case .anon: impLayer = layers.newAnon(layerId)
+                        case .named(let pn): impLayer = layers.ensurePath(layerId, pn)
+                        }
+                        let uTrim = trimSvgWs(urlStr)
+                        if cssHasDataScheme(uTrim) {
+                            if let decoded = decodeCssDataUrl(uTrim) {
+                                let dBytes = decoded.utf8.count
+                                if importState.depth < cssImportMaxDepth
+                                    && importState.count < cssImportMaxCount
+                                    && importState.bytes + dBytes <= cssImportMaxBytes {
+                                    importState.depth += 1
+                                    importState.count += 1
+                                    importState.bytes += dBytes
+                                    let innerStripped = cssCloseOpenEof(stripCssComments(decoded))
+                                    let innerScalars = Array(innerStripped.unicodeScalars)
+                                    var innerNs: [String: String] = [:]
+                                    parseCssBlock(
+                                        innerScalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
+                                        layers: layers, namespaces: &innerNs, propDefsRaw: &propDefsRaw,
+                                        rootVw: rootVw, rootVh: rootVh, styleParentNid: styleParentNid,
+                                        isTopLevel: true, parentArms: nil, inScopeCtx: false,
+                                        allowDecls: false, layerId: impLayer, scopeChain: CssScopeChainBox([]),
+                                        depth: depth + 1, importState: importState
+                                    )
+                                    importState.depth -= 1
+                                }
+                            }
+                        } else if !uTrim.isEmpty {
+                            importState.hasExternal = true
+                        }
                     }
                 }
                 pos = nextPos
@@ -9412,7 +9660,7 @@ private func parseCssBlock(
                         layers: layers, namespaces: &namespaces, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh,
                         styleParentNid: styleParentNid, isTopLevel: false,
                         parentArms: parentArms, inScopeCtx: inScopeCtx, allowDecls: parentArms != nil,
-                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1
+                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1, importState: importState
                     )
                 }
             case "supports":
@@ -9422,7 +9670,7 @@ private func parseCssBlock(
                         layers: layers, namespaces: &namespaces, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh,
                         styleParentNid: styleParentNid, isTopLevel: false,
                         parentArms: parentArms, inScopeCtx: inScopeCtx, allowDecls: parentArms != nil,
-                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1
+                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1, importState: importState
                     )
                 }
             case "layer":
@@ -9439,7 +9687,7 @@ private func parseCssBlock(
                         layers: layers, namespaces: &namespaces, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh,
                         styleParentNid: styleParentNid, isTopLevel: false,
                         parentArms: parentArms, inScopeCtx: inScopeCtx, allowDecls: parentArms != nil,
-                        layerId: sl, scopeChain: scopeChain, depth: depth + 1
+                        layerId: sl, scopeChain: scopeChain, depth: depth + 1, importState: importState
                     )
                 }
             case "scope":
@@ -9451,7 +9699,7 @@ private func parseCssBlock(
                         layers: layers, namespaces: &namespaces, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh,
                         styleParentNid: styleParentNid, isTopLevel: false,
                         parentArms: nil, inScopeCtx: true, allowDecls: true,
-                        layerId: layerId, scopeChain: CssScopeChainBox(scopeChain.scopes + [sc]), depth: depth + 1
+                        layerId: layerId, scopeChain: CssScopeChainBox(scopeChain.scopes + [sc]), depth: depth + 1, importState: importState
                     )
                 }
             default:
@@ -9519,7 +9767,7 @@ private func parseCssBlock(
                         layers: layers, namespaces: &namespaces, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh,
                         styleParentNid: styleParentNid, isTopLevel: false,
                         parentArms: nestedArms, inScopeCtx: false, allowDecls: true,
-                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1
+                        layerId: layerId, scopeChain: scopeChain, depth: depth + 1, importState: importState
                     )
                 }
                 pos = nextPos
@@ -9558,7 +9806,7 @@ private func parseCssBlock(
                 layers: layers, namespaces: &namespaces, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh,
                 styleParentNid: styleParentNid, isTopLevel: false,
                 parentArms: parsedArms, inScopeCtx: false, allowDecls: true,
-                layerId: layerId, scopeChain: scopeChain, depth: depth + 1
+                layerId: layerId, scopeChain: scopeChain, depth: depth + 1, importState: importState
             )
         } else {
             order += 1
@@ -9578,7 +9826,8 @@ private func parseStyleSheetInto(
     propDefsRaw: inout [(CssWord, CssPropertyDef, Int, Int)],
     rootVw: Double,
     rootVh: Double,
-    styleParentNid: Int?
+    styleParentNid: Int?,
+    importState: CssImportState
 ) {
     let stripped = cssCloseOpenEof(stripCssComments(text))
     let scalars = Array(stripped.unicodeScalars)
@@ -9588,7 +9837,8 @@ private func parseStyleSheetInto(
         scalars, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
         layers: layers, namespaces: &namespaces, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh,
         styleParentNid: styleParentNid, isTopLevel: true,
-        parentArms: nil, inScopeCtx: false, allowDecls: false, layerId: 0, scopeChain: emptyScopes, depth: 0
+        parentArms: nil, inScopeCtx: false, allowDecls: false, layerId: 0, scopeChain: emptyScopes, depth: 0,
+        importState: importState
     )
 }
 
@@ -11907,21 +12157,28 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
 /// Run the CSS cascade iteratively over the whole tree before flattening so
 /// `class` rules are materialized before any deep container is opened.
 @discardableResult
-private func applyCssOnly(_ root: XMLElement, recordUseVars: Bool = false) -> CssUseContext? {
+private func applyCssOnly(
+    _ root: XMLElement,
+    recordUseVars: Bool = false,
+    hasExternalImport: UnsafeMutablePointer<Bool>? = nil
+) -> CssUseContext? {
     let (rootVw, rootVh) = rootViewportSize(root, 16.0)
     var sheets: [(String, Int?)] = []
     collectStyleSheets(root, rootVw, rootVh, into: &sheets)
     let layers = CssLayerTree()
     var rules: [CssRule] = []
     var propDefsRaw: [(CssWord, CssPropertyDef, Int, Int)] = []
+    let importState = CssImportState()
     var order = 0
     var nextPseudoId = 0
     for (sheet, styleParentNid) in sheets where !trimSvgWs(sheet).isEmpty {
         parseStyleSheetInto(
             sheet, rules: &rules, order: &order, nextPseudoId: &nextPseudoId,
-            layers: layers, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh, styleParentNid: styleParentNid
+            layers: layers, propDefsRaw: &propDefsRaw, rootVw: rootVw, rootVh: rootVh,
+            styleParentNid: styleParentNid, importState: importState
         )
     }
+    hasExternalImport?.pointee = importState.hasExternal
     let layerRanks = layers.computeRanks()
     var propDefs: [CssWord: CssPropertyDef] = [:]
     if !propDefsRaw.isEmpty {
@@ -12395,6 +12652,7 @@ private let unreadFeatureOrder: [String] = [
     "foreign_object",
     "animation",
     "deep_groups",
+    "external_stylesheet",
 ]
 
 private let unreadNonRenderedContainers: Set<String> = [
@@ -12515,7 +12773,8 @@ private func unreadScanIterative(
 
 internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: Int, totalNodes: Int) {
     guard let root = svgRootElement(svg) else { return ([], 0, 0) }
-    applyCssOnly(root)
+    var hasExternalImport = false
+    applyCssOnly(root, hasExternalImport: &hasExternalImport)
     let flat = flattenDeepGroups(root)
 
     var patternIds: Set<String> = []
@@ -12523,6 +12782,7 @@ internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: 
     let totalNodes = unreadCollectDefs(root, patternIds: &patternIds, byId: &byId)
 
     var found: Set<String> = []
+    if hasExternalImport { found.insert("external_stylesheet") }
     if flat.flattened { found.insert("deep_groups") }
     if flat.droppedClip { found.insert("clip_path") }
     if flat.droppedMask { found.insert("mask") }

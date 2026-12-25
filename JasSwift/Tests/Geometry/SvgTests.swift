@@ -2519,7 +2519,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/unread_parts.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count >= 17)
+    #expect(cases.count >= 30)
 
     let ws = try #require(WorkspaceData.load())
     let dlgSpec = try #require(ws.dialog("open_unread_notice"))
@@ -3575,13 +3575,33 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/css_cascade.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 297)
+    #expect(cases.count >= 305)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name): parsed stylesheet differs from attribute-only twin")
     }
+}
+
+/// Row 779: wide and deeply nested `data:text/css` `@import` chains stay bounded.
+@Test func cssImportDataCostBounded() {
+    var wide = ""
+    for i in 1...80 {
+        let hex = String(format: "%02x", i)
+        wide += "@import url(\"data:text/css,rect{fill:%23\(hex)0000}\");"
+    }
+    let svgWide = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(wide)</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/></svg>"
+    let docWide = svgToDocument(svgWide)
+    #expect(docWide.layers[0].children.count == 1)
+    var inner = "rect{fill:#0000ff}"
+    for _ in 0..<20 {
+        let enc = inner.replacingOccurrences(of: "%", with: "%25").replacingOccurrences(of: "\"", with: "%22")
+        inner = "@import url(\"data:text/css,\(enc)\");"
+    }
+    let svgDeep = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>\(inner)rect{fill:#00aa00}</style><rect x=\"2\" y=\"2\" width=\"16\" height=\"16\"/></svg>"
+    let docDeep = svgToDocument(svgDeep)
+    #expect(docDeep.layers[0].children.count == 1)
 }
 
 /// Row 799: the 65,536-byte var() expansion budget counts UTF-8 bytes consistently across all three ports.

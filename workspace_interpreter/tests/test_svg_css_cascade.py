@@ -18,7 +18,40 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 297)
+    _each_twin(FIXTURE_PATH, 305)
+
+
+def test_css_import_data_cost_bounded():
+    """Row 779: deep nested and wide fanout data:text/css @import chains stay bounded."""
+    import base64
+    import time
+
+    t0 = time.monotonic()
+    # 20 levels deep (> CSS_IMPORT_MAX_DEPTH = 16); innermost must be clipped without hanging.
+    inner = "rect{fill:#0000ff}"
+    for _ in range(20):
+        b64 = base64.b64encode(inner.encode("utf-8")).decode("ascii")
+        inner = f'@import url("data:text/css;base64,{b64}");'
+    svg_deep = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40">'
+        f"<style>{inner}rect{{fill:#00aa00}}</style>"
+        '<rect x="2" y="2" width="16" height="16"/></svg>'
+    )
+    doc_deep = svg_to_document(svg_deep)
+    assert doc_deep.layers[0].children[0].fill.color.g > 0.5
+
+    # 80 sibling data: imports (> CSS_IMPORT_MAX_COUNT = 64); first 64 apply, extras clipped.
+    wide_css = "".join(
+        f'@import url("data:text/css,rect{{fill:%23{i:02x}0000}}");' for i in range(1, 81)
+    )
+    svg_wide = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40">'
+        f"<style>{wide_css}</style>"
+        '<rect x="2" y="2" width="16" height="16"/></svg>'
+    )
+    doc_wide = svg_to_document(svg_wide)
+    assert doc_wide.layers[0].children[0].fill is not None
+    assert time.monotonic() - t0 < 5.0
 
 
 def test_css_var_budget_counts_utf8_bytes():
