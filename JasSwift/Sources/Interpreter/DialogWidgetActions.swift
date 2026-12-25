@@ -65,10 +65,8 @@ enum DialogWidgetActions {
     /// after it. With no document open there is no store to act on, and the one
     /// act left is to close the dialog.
     static func press(_ actionName: String, params: [String: Any], _ shown: YamlDialogState?, model m: Model?) -> YamlDialogState? {
-        if actionName == "dismiss_dialog" { return dismiss(shown, model: m) }
-        guard let m else { return shown }
-        run(actionName, params: params, model: m)
-        return openNow(shown, model: m)
+        let closed = run(actionName, params: params, model: m)
+        return m == nil && closed ? nil : openNow(shown, model: m)
     }
 
     /// Close the topmost dialog, as Cancel does: a preview it drew is put back,
@@ -85,14 +83,16 @@ enum DialogWidgetActions {
     /// `close_dialog_in` does; until 2026-10-24 it was the store's bare
     /// `closeDialog()`, which left a live preview on the canvas. Any other
     /// action runs through ``LayersPanel/dispatchYamlAction``. Returns true
-    /// when no dialog is open afterwards.
+    /// when no dialog is open afterwards. With no document only a close acts.
     @discardableResult
-    static func run(_ actionName: String, params: [String: Any], model m: Model) -> Bool {
+    static func run(_ actionName: String, params: [String: Any], model m: Model?) -> Bool {
         if actionName == "dismiss_dialog" {
+            guard let m else { return true }
             runEffects([["close_dialog": NSNull()]], ctx: [:], store: m.stateStore,
                        platformEffects: buildYamlToolEffects(model: m), model: m)
             return m.stateStore.getDialogId() == nil
         }
+        guard let m else { return false }
         // The paragraph dialogs' OK (PARAGRAPH.md §Justification Dialog,
         // §Hyphenation Dialog) writes the fields to the selection's paragraph
         // wrappers HERE, before the action's YAML clears the preview snapshot
