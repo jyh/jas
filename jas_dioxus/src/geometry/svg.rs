@@ -5908,6 +5908,9 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
         let _obb_unit = obb.then(|| UserUnitScope::enter(1.0));
         let mut out = Vec::new();
         for child in &cp_node.children {
+            if child.attrs.contains_key(foreign::CLIP_SKIP) {
+                continue;
+            }
             if child.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
                 continue;
             }

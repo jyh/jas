@@ -17191,7 +17191,109 @@ mod scale_drag_corpus_tests {
             }
         }
 
-        // 8. map_element_geometry preserves locked on nested scale_strokes=true TransformedElem
+        // 8. Row 887: live children in scale_strokes=false wrappers, singular
+        // matrices, self-referencing wrappers, and skewed-frame marquees.
+        {
+            let r887_doc = svg_to_document(fixture["row887_live_wrappers_svg"].as_str().unwrap());
+            for c in fixture["row887_live_wrappers_cases"].as_array().unwrap() {
+                let name = c["name"].as_str().unwrap();
+                match c["kind"].as_str().unwrap() {
+                    "hit_test" => {
+                        let _g = register_document(r887_doc.clone());
+                        let x = c["x"].as_f64().unwrap();
+                        let y = c["y"].as_f64().unwrap();
+                        let got = if c["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) };
+                        let expect = parse_opt_path(&c["expect"]);
+                        assert_eq!(got, expect, "row887 {name}: got {got:?}, want {expect:?}");
+                    }
+                    "select_rect" => {
+                        let mut model = Model::new(r887_doc.clone(), None);
+                        Controller::select_rect(
+                            &mut model,
+                            c["x"].as_f64().unwrap(),
+                            c["y"].as_f64().unwrap(),
+                            c["width"].as_f64().unwrap(),
+                            c["height"].as_f64().unwrap(),
+                            false,
+                        );
+                        let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                        got.sort();
+                        let expect: Vec<Vec<usize>> = c["expect"].as_array().unwrap().iter()
+                            .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                            .collect();
+                        assert_eq!(got, expect, "row887 {name}: got {got:?}, want {expect:?}");
+                    }
+                    "select_polygon" => {
+                        let mut model = Model::new(r887_doc.clone(), None);
+                        let poly: Vec<(f64, f64)> = c["polygon"].as_array().unwrap().iter()
+                            .map(|pt| (pt[0].as_f64().unwrap(), pt[1].as_f64().unwrap()))
+                            .collect();
+                        Controller::select_polygon(&mut model, &poly, false);
+                        let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                        got.sort();
+                        let expect: Vec<Vec<usize>> = c["expect"].as_array().unwrap().iter()
+                            .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                            .collect();
+                        assert_eq!(got, expect, "row887 {name}: got {got:?}, want {expect:?}");
+                    }
+                    "interior_select_rect" => {
+                        let mut model = Model::new(r887_doc.clone(), None);
+                        Controller::partial_select_rect(
+                            &mut model,
+                            c["x"].as_f64().unwrap(),
+                            c["y"].as_f64().unwrap(),
+                            c["width"].as_f64().unwrap(),
+                            c["height"].as_f64().unwrap(),
+                            false,
+                        );
+                        let mut got: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+                        got.sort();
+                        let expect: Vec<Vec<usize>> = c["expect"].as_array().unwrap().iter()
+                            .map(|arr| arr.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect())
+                            .collect();
+                        assert_eq!(got, expect, "row887 {name}: got {got:?}, want {expect:?}");
+                    }
+                    "partial_select_rect" => {
+                        let mut model = Model::new(r887_doc.clone(), None);
+                        Controller::partial_select_rect(
+                            &mut model,
+                            c["x"].as_f64().unwrap(),
+                            c["y"].as_f64().unwrap(),
+                            c["width"].as_f64().unwrap(),
+                            c["height"].as_f64().unwrap(),
+                            false,
+                        );
+                        let mut got: Vec<(Vec<usize>, Vec<usize>)> = model
+                            .document()
+                            .selection
+                            .iter()
+                            .map(|es| {
+                                let cps = match &es.kind {
+                                    SelectionKind::Partial(s) => s.iter().collect(),
+                                    SelectionKind::All => vec![usize::MAX],
+                                };
+                                (es.path.clone(), cps)
+                            })
+                            .collect();
+                        got.sort_by(|a, b| a.0.cmp(&b.0));
+                        let expect: Vec<(Vec<usize>, Vec<usize>)> = c["expect"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|item| {
+                                let p: Vec<usize> = item["path"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                                let cps: Vec<usize> = item["cps"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                                (p, cps)
+                            })
+                            .collect();
+                        assert_eq!(got, expect, "row887 {name}: got {got:?}, want {expect:?}");
+                    }
+                    other => panic!("unknown kind {other}"),
+                }
+            }
+        }
+
+        // 9. map_element_geometry preserves locked on nested scale_strokes=true TransformedElem
         {
             use crate::geometry::element::Transform;
             use crate::geometry::live::{LiveVariant, TransformedElem};

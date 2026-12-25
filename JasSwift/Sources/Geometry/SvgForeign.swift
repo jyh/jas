@@ -1892,6 +1892,13 @@ private let liveDepth = 32
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
 let openedMark = "data-jas-opened"
+let clipSkipAttr = "data-jas-clip-skip"
+
+private func isClipShapeTag(_ t: String) -> Bool {
+    cssSame(t, "rect") || cssSame(t, "circle") || cssSame(t, "ellipse")
+        || cssSame(t, "line") || cssSame(t, "polyline") || cssSame(t, "polygon")
+        || cssSame(t, "path")
+}
 
 private func elements(_ e: XMLElement) -> [XMLElement] { (e.children ?? []).compactMap { $0 as? XMLElement } }
 
@@ -2274,6 +2281,10 @@ private final class Opening {
                             become(cur, nil)
                             break
                         }
+                        if parentInClip && !isClipShapeTag(target.tag) && !cssSame(target.tag, "text") {
+                            become(cur, nil)
+                            break
+                        }
                         // A use of a hidden element draws nothing; a live copy of one is drawn.
                         if target.said("display").map(trimmed) == "none", target.said(cssUseVarsAttr) != "d" {
                             cur.say("display", "none")
@@ -2298,13 +2309,13 @@ private final class Opening {
                         }
                         stack.append(.children(parent: copy, kids: elements(copy), idx: 0,
                                                groups: curGroups + (isContainerTag(copy.tag) ? 1 : 0),
-                                               inClip: parentInClip))
+                                               inClip: false))
                     case "textPath":
                         bringPath(cur)
                     default:
                         let sub = elements(cur)
                         if !sub.isEmpty {
-                            let cInClip = parentInClip || cssSame(cur.tag, "clipPath")
+                            let cInClip = cssSame(cur.tag, "clipPath")
                             stack.append(.children(parent: cur, kids: sub, idx: 0,
                                                    groups: curGroups + (isContainerTag(cur.tag) ? 1 : 0),
                                                    inClip: cInClip))
@@ -4129,6 +4140,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             var isUsePlace = false
             while true {
                 here = above
+                if node.said(clipSkipAttr) != nil { here.inClip = false }
                 openFont(node)
                 takeNamed(node, &here)
                 let tag = node.tag
@@ -4198,7 +4210,17 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 default: break
                 }
                 if !settledLeaf {
-                    if cssSame(tag, "clipPath") { here.inClip = true }
+                    if cssSame(tag, "clipPath") {
+                        here.inClip = true
+                        for ch in elements(node) {
+                            let ctag = ch.tag
+                            if isClipShapeTag(ctag) || cssSame(ctag, "text") || cssSame(ctag, "use") || (cssSame(ctag, "g") && ch.said(openedMark) != nil) {
+                                ch.say(clipSkipAttr, nil)
+                            } else {
+                                ch.say(clipSkipAttr, "")
+                            }
+                        }
+                    }
                     let placed = tag == "linearGradient" || tag == "radialGradient"
                         || (tag == "mask" && ["x", "y", "width", "height"].contains { node.said($0) != nil })
                     if placed { settlePlace(node, tag, here) }

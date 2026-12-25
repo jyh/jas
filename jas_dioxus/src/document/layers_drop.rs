@@ -14,6 +14,8 @@
 //! here; row 310 owns that rule.
 
 use super::document::{Document, ElementPath, ElementSelection};
+use crate::geometry::element::Element;
+use crate::geometry::live::LiveVariant;
 
 /// `p` after the element at `removed` is taken out: None when `p` is that
 /// element or inside it; one lower where `p` passes through a later sibling
@@ -98,11 +100,125 @@ pub fn dropped(doc: &Document, sources: &[ElementPath], insert_path: &ElementPat
     (out, new_paths)
 }
 
+/// What [`moved`] answers.
+#[derive(Debug, Clone)]
+pub enum Move {
+    /// The document after the move, and the moved elements' new paths, in order.
+    Moved(Document, Vec<ElementPath>),
+    /// The drawing's rules forbid it: nothing changes.
+    Refused(Refusal),
+    /// A path names nothing, or the index is past the last place.
+    NotThere,
+}
+
+/// Why elements may not go under a parent: the rules of layers.yaml,
+/// Drag-and-Drop, in its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    IntoItselfOrDescendant,
+    LockedParent,
+    WrongParentKind,
+}
+
+/// The row of the Layers panel that `path` names, or None when it names
+/// nothing. A transformed wrapper is one row, whatever it holds, so a path
+/// that goes into one names the wrapper.
+fn panel_row(doc: &Document, path: &ElementPath) -> Option<ElementPath> {
+    let row = (1..path.len()).map(|n| path[..n].to_vec())
+        .find(|p| matches!(doc.get_element(p), Some(Element::Live(LiveVariant::Transformed(_)))))
+        .unwrap_or_else(|| path.clone());
+    doc.get_element(&row).is_some().then_some(row)
+}
+
+/// Why the elements at `roots` may not go under `parent` (empty is the top
+/// level), or None when they may: the first rule that fails.
+pub fn move_refusal(doc: &Document, roots: &[ElementPath], parent: &ElementPath) -> Option<Refusal> {
+    if roots.iter().any(|r| parent.starts_with(r)) {
+        return Some(Refusal::IntoItselfOrDescendant);
+    }
+    if doc.effective_locked(parent) {
+        return Some(Refusal::LockedParent);
+    }
+    let holder = doc.get_element(parent);
+    let may_stand = |r: &ElementPath| if doc.get_element(r).is_some_and(|e| e.is_layer()) {
+        holder.is_none_or(|h| h.is_layer())
+    } else {
+        holder.is_some_and(|h| h.is_group_or_layer())
+    };
+    (!roots.iter().all(may_stand)).then_some(Refusal::WrongParentKind)
+}
+
+/// The elements at `paths` moved under `parent`, side by side in document
+/// order: the Layers panel's drop. Every path names a row of the panel in the
+/// document as it stands before the move. `index` counts the children of
+/// `parent` that do not move, 0 at the bottom. An element named beside its own
+/// container travels inside it. The selection keeps its elements at their new
+/// paths, and new shapes go into the layer they went into before, or into the
+/// top-level layer that holds it now. Twins: JasSwift `LayersPanel.moved`, the reference's
+/// `apply_move_elements`; the cases are `operations/move_elements.json`.
+pub fn moved(doc: &Document, paths: &[ElementPath], parent: &ElementPath, index: usize) -> Move {
+    let Some(mut named) = paths.iter().map(|p| panel_row(doc, p)).collect::<Option<Vec<_>>>() else {
+        return Move::NotThere;
+    };
+    named.sort();
+    named.dedup();
+    let parent = if parent.is_empty() { Some(Vec::new()) } else { panel_row(doc, parent) };
+    let Some(parent) = parent else { return Move::NotThere };
+    let roots: Vec<ElementPath> = named.iter()
+        .filter(|p| !(1..p.len()).any(|n| named.iter().any(|q| q[..] == p[..n])))
+        .cloned().collect();
+    if let Some(why) = move_refusal(doc, &roots, &parent) {
+        return Move::Refused(why);
+    }
+    let kids = match doc.get_element(&parent) {
+        Some(holder) => holder.children().map_or(0, |c| c.len()),
+        None => doc.layers.len(),
+    };
+    let leaving = roots.iter().filter(|r| r[..r.len() - 1] == parent[..]).count();
+    if index > kids - leaving {
+        return Move::NotThere;
+    }
+    // `p` once the roots are gone.
+    let left = |p: &[usize]| -> ElementPath {
+        p.iter().enumerate().map(|(k, &i)| {
+            i - roots.iter().filter(|r| r.len() == k + 1 && r[..k] == p[..k] && r[k] < i).count()
+        }).collect()
+    };
+    let at = left(&parent);
+    let k = at.len();
+    let landed: Vec<ElementPath> = (0..roots.len()).map(|j| {
+        at.iter().copied().chain([index + j]).collect()
+    }).collect();
+    let after = |p: &ElementPath| -> ElementPath {
+        if let Some(j) = roots.iter().position(|r| p.starts_with(r)) {
+            return landed[j].iter().chain(&p[roots[j].len()..]).copied().collect();
+        }
+        let mut q = left(p);
+        if q.len() > k && q[..k] == at[..] && q[k] >= index {
+            q[k] += roots.len();
+        }
+        q
+    };
+    let mut out = doc.clone();
+    for r in roots.iter().rev() {
+        out = out.delete_element(r);
+    }
+    for (r, to) in roots.iter().zip(&landed) {
+        if let Some(e) = doc.get_element(r) {
+            out = out.insert_element_at(to, e.clone());
+        }
+    }
+    out.selection = doc.selection.iter()
+        .map(|es| ElementSelection { path: after(&es.path), kind: es.kind.clone() }).collect();
+    out.selected_layer = after(&vec![doc.selected_layer])[0];
+    Move::Moved(out, landed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::document::SelectionKind;
     use crate::document::test_fixture::{group, rect};
-    use crate::geometry::element::Element;
 
     /// Block B of the M9 sitting's fixture (m9-street.svg), each leaf told
     /// apart by its x: [0,0] Block B = [Wall B (x 100), Windows B
@@ -161,6 +277,19 @@ mod tests {
         let (out, moved) = dropped(&doc, &[vec![0, 0, 1, 0], vec![0, 0, 1, 2]], &vec![0, 0, 0]);
         assert_eq!(moved, vec![vec![0, 0, 0], vec![0, 0, 1]]);
         assert_eq!(selected_xs(&out), vec![Some(1.0), Some(3.0)]);
+    }
+
+    /// No operation of the corpus selects single points, so this one is asked here.
+    #[test]
+    fn an_element_with_some_points_selected_keeps_them_through_a_move() {
+        let mut doc = block_b(&[]);
+        doc.selection = vec![ElementSelection::partial(vec![0, 0, 1, 1], [1usize, 2])];
+        let Move::Moved(out, landed) = moved(&doc, &[vec![0, 0, 1, 1]], &vec![0, 0], 0) else { panic!("it may move") };
+        assert_eq!(landed, vec![vec![0, 0, 0]]);
+        // An entry's own equality is its path alone, so the kind is asked by itself.
+        assert_eq!((out.selection.len(), &out.selection[0].path), (1, &landed[0]));
+        assert_eq!(out.selection[0].kind, doc.selection[0].kind);
+        assert_ne!(out.selection[0].kind, SelectionKind::All);
     }
 
     #[test]

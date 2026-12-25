@@ -1347,6 +1347,12 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("layer_in_a_layer.json")
 }
 
+/// The Layers panel's drop, one operation (row 310). Rust
+/// `operation_move_elements`.
+@Test func operationMoveElements() throws {
+    try runOperationFixture("move_elements.json")
+}
+
 /// Row 810: marquee selection over TransformedElem elements. Rust
 /// `operation_marquee_transformed`.
 @Test func operationMarqueeTransformed() throws {
@@ -2370,7 +2376,7 @@ private func jsonTypeName(_ v: Any) -> String {
 /// (OP_LOG.md Increment 3a: a transaction `label` stamps a version onto the
 /// committed txn so the label serializes into the journal artifact).
 @Test func journalTxnMetadata() throws {
-    for fixture in ["operations/txn_metadata.json", "operations/txn_labels.json"] {
+    for fixture in ["operations/txn_metadata.json", "operations/txn_labels.json", "operations/txn_move_elements.json"] {
         let json = readFixture(fixture)
         let tests = try JSONSerialization.jsonObject(with: json.data(using: .utf8)!) as! [[String: Any]]
         for tc in tests {

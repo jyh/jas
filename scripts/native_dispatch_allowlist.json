@@ -43,6 +43,13 @@
    "reason": "an op name inside the op applier, not an action"
   },
   {
+   "file": "JasSwift/Sources/Document/OpApply.swift",
+   "action": "unlock_all",
+   "sites": 1,
+   "class": "OUT",
+   "reason": "an op name inside the op applier, not an action"
+  },
+  {
    "file": "JasSwift/Sources/Interpreter/DialogWidgetActions.swift",
    "action": "dismiss_dialog",
    "sites": 1,

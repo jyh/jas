@@ -611,7 +611,7 @@ if (Test-Path $phPath) {
         for ($li = 0; $li -lt @($c.document.layers).Count; $li++) {
             $ch = @($c.document.layers[$li].children)
             for ($ci = 0; $ci -lt $ch.Count; $ci++) {
-                $may = Test-SbMayPaint $ch[$ci] ([double]$c.x) ([double]$c.y)
+                $may = Test-SbTopMayPaint $c.document.layers[$li] $ch[$ci] ([double]$c.x) ([double]$c.y)
                 if (-not $may) { $phNo++ }
                 if ($null -ne $c.expect -and [int]$c.expect[0] -eq $li -and [int]$c.expect[1] -eq $ci) {
                     $phChecked++

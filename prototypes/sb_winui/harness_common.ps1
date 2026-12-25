@@ -1815,6 +1815,15 @@ function Test-SbMayPaint($Node, [double]$X, [double]$Y) {
     return ($X -ge $b.MinX - $m -and $X -le $b.MaxX + $m -and $Y -ge $b.MinY - $m -and $Y -le $b.MaxY + $m)
 }
 
+# MAY `$Node`, a child of `$Layer`, paint at the DOCUMENT's (X, Y)? A child's
+# geometry is in its layer's frame: under a layer transform this mirror cannot
+# place it, so it may paint anywhere. The chooser and the shared corpus's arm of
+# `harness_selftest.ps1` both ask here, so the corpus judges the chooser's rule.
+function Test-SbTopMayPaint($Layer, $Node, [double]$X, [double]$Y) {
+    if (Test-SbTransformed $Layer) { return $true }
+    return (Test-SbMayPaint $Node $X $Y)
+}
+
 function Get-SbHitTargetFromDoc($Doc) {
     if ($null -eq $Doc) { return $null }
     $flat = New-Object System.Collections.Generic.List[object]
@@ -1891,10 +1900,7 @@ function Get-SbHitTargetFromDoc($Doc) {
         if ($moved -or (($ap -contains 'transform') -and ($null -ne $aim.Node.transform))) { continue }
         $covered = $false
         for ($i = $k + 1; $i -lt $tops.Count; $i++) {
-            # A later child's geometry is in ITS layer's frame: under a layer
-            # transform this mirror cannot place it, so it may paint anywhere.
-            if (Test-SbTransformed (@($Doc.layers)[$tops[$i].Li])) { $covered = $true; break }
-            if (Test-SbMayPaint $tops[$i].Node $aim.X $aim.Y) { $covered = $true; break }
+            if (Test-SbTopMayPaint (@($Doc.layers)[$tops[$i].Li]) $tops[$i].Node $aim.X $aim.Y) { $covered = $true; break }
         }
         if ($covered) { continue }
         $tn = $tops[$k].Node

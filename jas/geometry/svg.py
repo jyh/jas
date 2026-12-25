@@ -4073,7 +4073,7 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
             _USER_UNIT_SCALE = 1.0
         children: list[Element] = []
         for child in cp_node:
-            if _is_clip_child_hidden(child):
+            if _CLIP_SKIP_ATTR in child.attrib or _is_clip_child_hidden(child):
                 continue
             rule_node = child[0] if _strip_ns(child.tag) == "g" and len(child) == 1 else child
             c_styles = _inline_style_map(rule_node)
@@ -13664,6 +13664,7 @@ _SETTLE_INHERITED_PROPS = frozenset((*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, 
 _USE_DEEPEST = 100
 _USE_LIVE_LIMIT = 32
 _USE_OPENED_ATTR = "data-jas-opened"
+_CLIP_SKIP_ATTR = "data-jas-clip-skip"
 _SOFT_VP_CLIP_ATTR = "data-jas-soft-vp-clip"
 _FOREIGN_TEXT_STYLE_ATTR = "data-jas-foreign-text-style"
 _SETTLE_FONT_SIZE_KEYWORDS = {
@@ -14623,6 +14624,10 @@ def _open_uses(root: ET.Element) -> bool:
                 if _UNDRAWN_ATTR in t_node.attrib:
                     finish_node(None)
                     break
+                t_tag = _strip_ns(t_node.tag)
+                if parent_in_clip and t_tag not in _SETTLE_SHAPES and t_tag != "text":
+                    finish_node(None)
+                    break
                 if _trim_svg_ws(t_node.attrib.get("display", "")) == "none" and t_node.attrib.get(_CSS_USE_VARS_ATTR) != "d":
                     child.attrib["display"] = "none"
                 tp_res = target_painted(t_node, 0) if t_held else None
@@ -14651,7 +14656,7 @@ def _open_uses(root: ET.Element) -> bool:
                 if c_tag == "use":
                     continue
                 c_is_container = c_tag in ("g", "a", "switch", "svg")
-                wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), parent_in_clip, None])
+                wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), False, None])
                 break
             elif tag == "textPath":
                 bring_path(child)
@@ -14659,7 +14664,7 @@ def _open_uses(root: ET.Element) -> bool:
                 break
             else:
                 c_is_container = tag in ("g", "a", "switch", "svg")
-                c_in_clip = parent_in_clip or tag == "clipPath"
+                c_in_clip = tag == "clipPath"
                 wstack.append(["children", child, iter(list(child)), [], cur_groups + (1 if c_is_container else 0), c_in_clip, None])
                 break
 
@@ -16314,6 +16319,8 @@ def _settle_node(
             continue
         while True:
             here = above.clone()
+            if _CLIP_SKIP_ATTR in node.attrib:
+                here.in_clip = False
             _settle_open_font(node)
             _settle_take_named(node, here)
 
@@ -16427,6 +16434,12 @@ def _settle_node(
 
         if local == "clipPath":
             here.in_clip = True
+            for ch in node:
+                ctag = _strip_ns(ch.tag)
+                if ctag in _SETTLE_SHAPES or ctag in ("text", "use") or (ctag == "g" and _USE_OPENED_ATTR in ch.attrib):
+                    ch.attrib.pop(_CLIP_SKIP_ATTR, None)
+                else:
+                    ch.attrib[_CLIP_SKIP_ATTR] = ""
 
         if "data-jas-live" in node.attrib:
             here.named.clear()

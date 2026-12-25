@@ -39,8 +39,12 @@ pick() {
     ''|refs/heads/main) ;;
     *)
       _b=""
-      if git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1 \
-         && ! git merge-base refs/remotes/origin/main HEAD >/dev/null 2>&1; then
+      if ! git rev-parse --verify refs/remotes/origin/main >/dev/null 2>&1; then
+        echo "FAIL: refs/remotes/origin/main is not in this checkout, so nothing" >&2
+        echo "  bounds what this branch adds. Fetch it (fetch-depth: 0)." >&2
+        return 1
+      fi
+      if ! git merge-base refs/remotes/origin/main HEAD >/dev/null 2>&1; then
         echo "FAIL: this branch and origin/main have no commit in common, so nothing" >&2
         echo "  bounds what it adds. Refusing to guess." >&2
         return 1
@@ -287,6 +291,10 @@ drop_git_env
   git branch origin/main "$F2"
   arm "a local head named origin/main at the head (empty BEFORE)"          "$FEAT" ""    "$C1..HEAD" 2
   git branch -q -D origin/main
+  # Without refs/remotes/origin/main a branch's push would read its last commit alone, with rc 0 (row 853).
+  git update-ref -d refs/remotes/origin/main
+  arm "a branch where origin/main is not in the checkout is refused" "$FEAT" "$F1" "<FAIL>" 0
+  arm "the default branch needs no origin/main beside its BEFORE"    "$MAIN" "$F1" "$F1..HEAD" 1
 
   # The victim and the outer repository planted above must be untouched (see "the self-test's git environment").
   [ "$(victim_sum)" = "$VICTIM_BEFORE" ] \

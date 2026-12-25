@@ -88,8 +88,9 @@ func docHitTest(_ x: Double, _ y: Double) -> Value {
             let le = Element.layer(layer)
             guard let vis = hitLawBlocksHit(le, .preview),
                   let (lx, ly) = hitLawToLocal(le, x, y) else { continue }
+            let toDoc = le.transform
             for (ci, child) in layer.children.enumerated().reversed()
-            where hitLawPaintedHit(child, lx, ly, vis, resolver) {
+            where hitLawPaintedHit(child, lx, ly, vis, resolver, toDoc: toDoc) {
                 return .path([li, ci])
             }
         }
@@ -114,16 +115,19 @@ func docHitTest(_ x: Double, _ y: Double, root: [Int]) -> Value {
         guard let first = root.first, first >= 0, first < doc.layers.count else { return .null }
         var cur = Element.layer(doc.layers[first])
         guard var vis = hitLawBlocksHit(cur, .preview), var local = hitLawToLocal(cur, x, y) else { return .null }
+        var toDoc = cur.transform
         for idx in root.dropFirst() {
             guard let k = kids(cur), idx >= 0, idx < k.count else { return .null }
             cur = k[idx]
             guard let v = hitLawBlocksHit(cur, vis), let l = hitLawToLocal(cur, local.0, local.1) else { return .null }
             vis = v
             local = l
+            toDoc = hitLawComposeToDoc(toDoc, cur.transform)
         }
         guard let children = kids(cur) else { return .null }
         let resolver = DocResolver(doc)
-        for (ci, child) in children.enumerated().reversed() where hitLawPaintedHit(child, local.0, local.1, vis, resolver) {
+        for (ci, child) in children.enumerated().reversed()
+        where hitLawPaintedHit(child, local.0, local.1, vis, resolver, toDoc: toDoc) {
             return .path(root + [ci])
         }
         return .null

@@ -89,6 +89,7 @@ def hit_test(x: float, y: float, root=None):
         cur = layers[root[0]]
         vis = hit_law.blocks_hit(cur, _layer_cap())
         local = hit_law.to_local(cur, x, y) if vis is not None else None
+        to_doc = getattr(cur, "transform", None)
         for idx in root[1:]:
             if local is None:
                 return None
@@ -98,11 +99,12 @@ def hit_test(x: float, y: float, root=None):
             cur = kids[idx]
             vis = hit_law.blocks_hit(cur, vis)
             local = hit_law.to_local(cur, local[0], local[1]) if vis is not None else None
+            to_doc = hit_law._compose_to_doc(to_doc, getattr(cur, "transform", None))
         if local is None or not hit_law.is_container(cur):
             return None
         children = cur.children
         for ci in range(len(children) - 1, -1, -1):
-            if hit_law.painted_hit(children[ci], local[0], local[1], vis, resolver):
+            if hit_law.painted_hit(children[ci], local[0], local[1], vis, resolver, to_doc):
                 return list(root) + [ci]
         return None
     layers = _current.layers
@@ -114,9 +116,10 @@ def hit_test(x: float, y: float, root=None):
         local = hit_law.to_local(layer, x, y)
         if local is None:
             continue
+        to_doc = getattr(layer, "transform", None)
         children = getattr(layer, "children", ())
         for ci in range(len(children) - 1, -1, -1):
-            if hit_law.painted_hit(children[ci], local[0], local[1], vis, resolver):
+            if hit_law.painted_hit(children[ci], local[0], local[1], vis, resolver, to_doc):
                 return [li, ci]
     return None
 

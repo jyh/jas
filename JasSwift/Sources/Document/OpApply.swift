@@ -31,11 +31,12 @@ import Foundation
 /// Mirrors `jas_dioxus`'s `document/op_apply.rs`.
 
 /// Parse a JSON array of indices into an `ElementPath`. Returns nil if the field
-/// is absent or not an array of integers (a malformed production payload skips
+/// is absent or not an array of whole numbers from 0 up (a malformed one skips
 /// the op rather than crashing).
 private func parsePath(_ v: Any?) -> ElementPath? {
     guard let arr = v as? [Any] else { return nil }
-    return arr.map { jsonInt($0) ?? 0 }
+    let path = arr.compactMap { jsonInt($0) }.filter { $0 >= 0 }
+    return path.count == arr.count ? path : nil
 }
 
 /// Read a string field, or nil if absent / not a string.
@@ -781,17 +782,8 @@ func setChildrenOfPath(_ doc: Document, _ path: ElementPath, _ newChildren: [Ele
 /// Mirrors Rust `parse_path_list`.
 private func parsePathList(_ v: Any?) -> [ElementPath]? {
     guard let arr = v as? [Any] else { return nil }
-    var out: [ElementPath] = []
-    for item in arr {
-        guard let inner = item as? [Any] else { return nil }
-        var path: ElementPath = []
-        for n in inner {
-            guard let num = n as? NSNumber, !num.isBool, num.intValue >= 0 else { return nil }
-            path.append(num.intValue)
-        }
-        out.append(path)
-    }
-    return out
+    let out = arr.compactMap { parsePath($0) }
+    return out.count == arr.count ? out : nil
 }
 
 /// Collect (in sorted document order) clones of the elements at `paths`, plus
@@ -849,6 +841,22 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
     }
     model.setDocument(newDoc)
     return (true, targets)
+}
+
+/// The Layers panel's drop: the elements at `paths` under `parent`, by
+/// `LayersPanel.moved`. A move that the drawing's rules refuse changes nothing;
+/// nil when a path or a place does not exist. Returns (changed, targets): the
+/// moved elements' ids. Mirrors Rust `apply_move_elements`.
+func applyMoveElements(
+    _ model: Model, _ paths: [ElementPath], _ parent: ElementPath, _ index: Int
+) -> (Bool, [String])? {
+    switch LayersPanel.moved(model.document, paths, under: parent, at: index) {
+    case .notThere: return nil
+    case .refused: return (false, [])
+    case .moved(let doc, let landed):
+        model.setDocument(doc)
+        return (true, landed.compactMap { doc.tryGetElement($0).flatMap(elementId) })
+    }
 }
 
 /// Wrap the elements at `paths` in a new top-level Layer with the RESOLVED
@@ -2156,6 +2164,20 @@ public func opApply(
             // targets are missing.
             return .missingTarget(id: String(describing: paths))
         }
+        targets = t
+    // The Layers panel's drop (layers.yaml, Drag-and-Drop).
+    case "move_elements":
+        guard let paths = parsePathList(op["paths"]) else { return reqErr(op, "paths") }
+        guard let parent = parsePath(op["parent"]) else { return reqErr(op, "parent") }
+        guard let index = jsonInt(op["index"]), index >= 0 else { return reqErr(op, "index") }
+        if paths.isEmpty {
+            // Benign no-op (see wrap_in_group).
+            return nil
+        }
+        guard let (changed, t) = applyMoveElements(model, paths, parent, index) else {
+            return .missingTarget(id: "\(paths) to \(index) of \(parent)")
+        }
+        if !changed { return nil }
         targets = t
     case "wrap_in_layer":
         guard let paths = parsePathList(op["paths"]) else { return reqErr(op, "paths") }

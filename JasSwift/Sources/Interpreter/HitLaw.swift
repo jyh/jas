@@ -52,6 +52,129 @@ private func distToOutline(_ px: Double, _ py: Double, _ polylines: [HitPolyline
     return best
 }
 
+/// Compose an outer local-to-document transform with an optional inner one.
+func hitLawComposeToDoc(_ toDoc: Transform?, _ own: Transform?) -> Transform? {
+    guard let outer = toDoc else { return own }
+    guard let inner = own else { return outer }
+    return outer.multiply(inner)
+}
+
+/// Exact Euclidean distance from `(vx, vy)`, a point outside it, to the ellipse
+/// `M * disk(r)`, where `M = [[a, c], [b, d]]` has an inverse.
+private func distToEllipse(_ vx: Double, _ vy: Double,
+                           _ a: Double, _ b: Double, _ c: Double, _ d: Double,
+                           _ r: Double) -> Double {
+    let s11 = a * a + c * c
+    let s12 = a * b + c * d
+    let s22 = b * b + d * d
+    let tr = s11 + s22
+    let diff = s11 - s22
+    let h = hypot(diff, 2.0 * s12)
+    let l1 = 0.5 * (tr + h)
+    let l2 = max(0.0, 0.5 * (tr - h))
+    let e0 = r * sqrt(l1)
+    let e1 = r * sqrt(l2)
+    if e0 - e1 <= 1e-12 * e0 { return max(0.0, hypot(vx, vy) - e0) }
+    var qx: Double
+    var qy: Double
+    if s11 >= s22 {
+        qx = 0.5 * (h + diff); qy = s12
+    } else {
+        qx = s12; qy = 0.5 * (h - diff)
+    }
+    let qlen = hypot(qx, qy)
+    qx /= qlen; qy /= qlen
+    let y0 = abs(vx * qx + vy * qy)
+    let y1 = abs(-vx * qy + vy * qx)
+    if e1 <= 1e-12 * e0 { return hypot(max(0.0, y0 - e0), y1) }
+    let z0 = y0 / e0
+    let z1 = y1 / e1
+    let ratio = (e0 / e1) * (e0 / e1)
+    var lo = 0.0
+    var hi = hypot(ratio * z0, z1) - 1.0
+    for _ in 0..<54 {
+        let mid = 0.5 * (lo + hi)
+        let t0 = (ratio * z0) / (mid + ratio)
+        let t1 = z1 / (mid + 1.0)
+        if t0 * t0 + t1 * t1 > 1.0 {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    let s = 0.5 * (lo + hi)
+    let x0 = (ratio * y0) / (s + ratio)
+    let x1 = y1 / (s + 1.0)
+    return hypot(x0 - y0, x1 - y1)
+}
+
+/// Document-space distance from `(dx, dy) = t(lx, ly)` to `t(capsule([A, B], r))`.
+private func distToTransformedSegment(_ dx: Double, _ dy: Double,
+                                      _ lx: Double, _ ly: Double,
+                                      _ ax: Double, _ ay: Double,
+                                      _ bx: Double, _ by: Double,
+                                      _ t: Transform, _ r: Double) -> Double {
+    let (pax, pay) = t.applyPoint(ax, ay)
+    let (pbx, pby) = t.applyPoint(bx, by)
+    if distToSegment(lx, ly, ax, ay, bx, by) <= r { return 0.0 }
+    let ux = pbx - pax, uy = pby - pay
+    let segLen = hypot(ux, uy)
+    if segLen <= 1e-15 {
+        return distToEllipse(dx - pax, dy - pay, t.a, t.b, t.c, t.d, r)
+    }
+    let ex = ux / segLen, ey = uy / segLen
+    var nx = -ey, ny = ex
+    let vx = dx - pax, vy = dy - pay
+    if vx * nx + vy * ny < 0.0 {
+        nx = -nx; ny = -ny
+    }
+    let gx = t.a * nx + t.b * ny
+    let gy = t.c * nx + t.d * ny
+    let glen = hypot(gx, gy)
+    let wPerp = r * glen
+    let vN = vx * nx + vy * ny
+    if vN >= wPerp {
+        let uxLoc = r * gx / glen
+        let uyLoc = r * gy / glen
+        let delX = t.a * uxLoc + t.c * uyLoc
+        let delY = t.b * uxLoc + t.d * uyLoc
+        let sPar = (vx - delX) * ex + (vy - delY) * ey
+        if sPar >= 0.0 && sPar <= segLen {
+            return vN - wPerp
+        }
+    }
+    return min(
+        distToEllipse(dx - pax, dy - pay, t.a, t.b, t.c, t.d, r),
+        distToEllipse(dx - pbx, dy - pby, t.a, t.b, t.c, t.d, r)
+    )
+}
+
+/// Document-space distance from `(dx, dy)` to `t(polylines)` expanded in local
+/// coordinates by stroke reach `r`; infinite where it is more than
+/// `HIT_TOLERANCE` by the bare line and the widest that `t` makes the stroke
+/// (an ellipse is asked by bisection, too dear for every segment of a drawing).
+private func distToTransformedOutline(_ dx: Double, _ dy: Double,
+                                      _ lx: Double, _ ly: Double,
+                                      _ polylines: [HitPolyline],
+                                      _ t: Transform, _ r: Double) -> Double {
+    let widest = r * sqrt(t.a * t.a + t.b * t.b + t.c * t.c + t.d * t.d)
+    var best = Double.infinity
+    for (pts, closed) in polylines {
+        let n = pts.count
+        // A single point is a segment from it to itself.
+        let last = closed || n == 1 ? n : max(0, n - 1)
+        for i in 0..<last {
+            let (ax, ay) = pts[i]
+            let (bx, by) = pts[(i + 1) % n]
+            let (pax, pay) = t.applyPoint(ax, ay), (pbx, pby) = t.applyPoint(bx, by)
+            if distToSegment(dx, dy, pax, pay, pbx, pby) > widest + HIT_TOLERANCE { continue }
+            best = min(best, distToTransformedSegment(dx, dy, lx, ly, ax, ay, bx, by, t, r))
+            if best == 0.0 { return 0.0 }
+        }
+    }
+    return best
+}
+
 /// Winding number of `ring` (implicitly closed) around the point.
 private func winding(_ px: Double, _ py: Double, _ ring: [(Double, Double)]) -> Int {
     var w = 0
@@ -187,38 +310,54 @@ func hitLawToLocal(_ elem: Element, _ px: Double, _ py: Double) -> (Double, Doub
     return inv.applyPoint(px, py)
 }
 
-/// Whether a non-container element is hit at (px, py), given in its
-/// PARENT's coordinates.
-func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode: Bool, _ resolver: ElementResolver) -> Bool {
+/// Whether a non-container element is hit at (x, y), given in its
+/// PARENT's coordinates. `toDoc` maps parent coordinates to document
+/// coordinates (`nil` for identity).
+func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode: Bool,
+                          _ resolver: ElementResolver, toDoc: Transform? = nil) -> Bool {
+    let (docX, docY) = toDoc?.applyPoint(x, y) ?? (x, y)
     guard let (px, py) = hitLawToLocal(elem, x, y) else { return false }
+    let leafToDoc = hitLawComposeToDoc(toDoc, elem.transform)
     if case .live(.transformed(let t)) = elem {
         let vis: Visibility = outlineMode ? .outline : .preview
         if t.scaleStrokes {
             guard let inv = t.matrix.inverse() else { return false }
             let (lx, ly) = inv.applyPoint(px, py)
-            return hitLawPaintedHit(t.child, lx, ly, vis, resolver)
+            return hitLawPaintedHit(
+                t.child, lx, ly, vis, resolver,
+                toDoc: hitLawComposeToDoc(leafToDoc, t.matrix)
+            )
         }
         guard hitLawBlocksHit(t.child, vis) != nil,
               let (drawn, within) = drawnKept(t, precision: DEFAULT_PRECISION, resolver) else {
             return false
         }
-        return hitLawPaintedHit(drawn, px, py, vis, within)
+        return hitLawPaintedHit(drawn, px, py, vis, within, toDoc: leafToDoc)
     }
     if case .live(.reference(let r)) = elem {
         guard let original = r.drawn(resolver) else { return false }
-        return hitLawPaintedHit(original, px, py, outlineMode ? .outline : .preview, Within(outside: resolver, original: r.target))
+        return hitLawPaintedHit(
+            original, px, py, outlineMode ? .outline : .preview,
+            Within(outside: resolver, original: r.target), toDoc: leafToDoc
+        )
     }
     guard let outline = hitOutline(elem, resolver) else {
         let b = elem.bounds
         return b.x <= px && px <= b.x + b.width && b.y <= py && py <= b.y + b.height
     }
     if outlineMode {
+        if let t = leafToDoc {
+            return distToTransformedOutline(docX, docY, px, py, outline, t, 0.0) <= HIT_TOLERANCE
+        }
         return distToOutline(px, py, outline) <= HIT_TOLERANCE
     }
     let hasFill = elem.fill != nil || elem.fillGradient != nil
     if hasFill && insideFill(elem, outline, px, py) { return true }
     if let s = elem.stroke {
         let reach = s.on(closed: isClosedShape(elem)) == .center ? s.width / 2.0 : s.width
+        if let t = leafToDoc {
+            return distToTransformedOutline(docX, docY, px, py, outline, t, reach) <= HIT_TOLERANCE
+        }
         return distToOutline(px, py, outline) <= reach + HIT_TOLERANCE
     }
     return false
@@ -241,28 +380,32 @@ private func hitChildren(_ elem: Element) -> [Element]? {
 }
 
 /// Whether `elem` is hit at (px, py), given in its PARENT's coordinates,
-/// under the inherited visibility `cap`. A group is hit when any child is, and
-/// a live copy where what it draws is.
-func hitLawPaintedHit(_ elem: Element, _ px: Double, _ py: Double, _ cap: Visibility, _ resolver: ElementResolver) -> Bool {
+/// under the inherited visibility `cap`. `toDoc` maps parent coordinates to
+/// document coordinates (`nil` for identity). A group is hit when any child
+/// is, and a live copy where what it draws is.
+func hitLawPaintedHit(_ elem: Element, _ px: Double, _ py: Double, _ cap: Visibility,
+                      _ resolver: ElementResolver, toDoc: Transform? = nil) -> Bool {
     guard let vis = hitLawBlocksHit(elem, cap) else { return false }
     if let children = hitChildren(elem) {
         guard let (lx, ly) = hitLawToLocal(elem, px, py) else { return false }
-        return children.reversed().contains { hitLawPaintedHit($0, lx, ly, vis, resolver) }
+        let nextToDoc = hitLawComposeToDoc(toDoc, elem.transform)
+        return children.reversed().contains { hitLawPaintedHit($0, lx, ly, vis, resolver, toDoc: nextToDoc) }
     }
-    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline, resolver)
+    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline, resolver, toDoc: toDoc)
 }
 
 /// The deepest painted leaf under (px, py) inside `elem`, as a path.
 /// Coordinates are in `elem`'s PARENT's space.
 func hitLawDeepHit(_ elem: Element, _ path: [Int], _ px: Double, _ py: Double,
-                   _ cap: Visibility, _ resolver: ElementResolver) -> [Int]? {
+                   _ cap: Visibility, _ resolver: ElementResolver, toDoc: Transform? = nil) -> [Int]? {
     guard let vis = hitLawBlocksHit(elem, cap) else { return nil }
     if let children = hitChildren(elem) {
         guard let (lx, ly) = hitLawToLocal(elem, px, py) else { return nil }
+        let nextToDoc = hitLawComposeToDoc(toDoc, elem.transform)
         for (i, child) in children.enumerated().reversed() {
-            if let r = hitLawDeepHit(child, path + [i], lx, ly, vis, resolver) { return r }
+            if let r = hitLawDeepHit(child, path + [i], lx, ly, vis, resolver, toDoc: nextToDoc) { return r }
         }
         return nil
     }
-    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline, resolver) ? path : nil
+    return hitLawLeafPaintedHit(elem, px, py, outlineMode: vis == .outline, resolver, toDoc: toDoc) ? path : nil
 }

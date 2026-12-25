@@ -682,19 +682,31 @@ pub fn apply_insert_element_at(
 /// than panicking). An empty top-level array yields `Some(vec![])`, which the
 /// caller treats as a no-op (journals nothing).
 fn parse_path_list(v: Option<&serde_json::Value>) -> Option<Vec<ElementPath>> {
-    let arr = v?.as_array()?;
-    let mut out: Vec<ElementPath> = Vec::with_capacity(arr.len());
-    for item in arr {
-        // Each item must itself be an array of indices; a non-array entry makes
-        // the whole list malformed (hard skip — no partial wraps).
-        let inner = item.as_array()?;
-        let mut path: ElementPath = Vec::with_capacity(inner.len());
-        for n in inner {
-            path.push(n.as_u64()? as usize);
+    // One entry that is no path makes the whole list malformed (hard skip — no
+    // partial wraps).
+    v?.as_array()?.iter().map(|item| parse_path(Some(item))).collect()
+}
+
+/// The Layers panel's drop: the elements at `paths` under `parent`, by
+/// `layers_drop::moved`. A move that the drawing's rules refuse is Ok and
+/// changes nothing; a path or a place that does not exist is `MissingTarget`.
+/// Returns `(changed, targets)`: the moved elements' ids.
+pub fn apply_move_elements(
+    model: &mut Model,
+    paths: &[ElementPath],
+    parent: &ElementPath,
+    index: usize,
+) -> Result<(bool, Vec<String>), OpError> {
+    use super::layers_drop::{moved, Move};
+    match moved(model.document(), paths, parent, index) {
+        Move::NotThere => Err(OpError::MissingTarget { id: format!("{paths:?} to {index} of {parent:?}") }),
+        Move::Refused(_) => Ok((false, Vec::new())),
+        Move::Moved(doc, landed) => {
+            let ids = landed.iter().filter_map(|p| doc.get_element(p).and_then(element_id)).collect();
+            model.edit_document(doc);
+            Ok((true, ids))
         }
-        out.push(path);
     }
-    Some(out)
 }
 
 /// The `common.id` of an Element-like container's common props, helper for targets.
@@ -1965,8 +1977,11 @@ fn str_list_field(op: &serde_json::Value, key: &str) -> Vec<String> {
 /// field is absent or not an array of non-negative integers (a malformed
 /// production payload skips the op rather than panicking).
 fn parse_path(v: Option<&serde_json::Value>) -> Option<ElementPath> {
-    let arr = v?.as_array()?;
-    Some(arr.iter().map(|i| i.as_u64().unwrap_or(0) as usize).collect())
+    v?.as_array()?.iter().map(|i| {
+        // 1.0 is a whole number; `as_u64` knows only one written without a point.
+        let f = i.as_f64()?;
+        (f >= 0.0 && f.fract() == 0.0).then_some(f as usize)
+    }).collect()
 }
 
 /// Read a string field, or `None` if absent / not a string.
@@ -2716,6 +2731,27 @@ pub fn op_apply(model: &mut Model, op: &serde_json::Value) -> Result<(), OpError
                 // Non-empty paths but no source element resolved (or the
                 // topmost path is empty) — the addressed targets are missing.
                 return Err(OpError::MissingTarget { id: format!("{paths:?}") });
+            }
+            targets = t;
+        }
+        // The Layers panel's drop (layers.yaml, Drag-and-Drop).
+        "move_elements" => {
+            let Some(paths) = parse_path_list(op.get("paths")) else {
+                return Err(req_err(op, "paths"));
+            };
+            let Some(parent) = parse_path(op.get("parent")) else {
+                return Err(req_err(op, "parent"));
+            };
+            let Some(index) = op.get("index").and_then(|v| v.as_u64()) else {
+                return Err(req_err(op, "index"));
+            };
+            if paths.is_empty() {
+                // Benign no-op (see wrap_in_group).
+                return Ok(());
+            }
+            let (changed, t) = apply_move_elements(model, &paths, &parent, index as usize)?;
+            if !changed {
+                return Ok(());
             }
             targets = t;
         }

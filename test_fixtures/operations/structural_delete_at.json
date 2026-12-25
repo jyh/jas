@@ -37,5 +37,30 @@
       }
     ],
     "expected_json": "structural_delete_at_malformed_path_skips_expected.json"
+  },
+  {
+    "name": "delete_at_a_path_with_no_whole_number_is_refused",
+    "setup_svg": "two_rects.svg",
+    "txns": [
+      { "name": "delete_layer_selection", "ops": [ { "op": "delete_at", "path": [0, "a"], "expected_error": "BadParamType" } ] },
+      { "name": "delete_layer_selection", "ops": [ { "op": "delete_at", "path": [0, 0.5], "expected_error": "BadParamType" } ] },
+      { "name": "delete_layer_selection", "ops": [ { "op": "delete_at", "path": [0, -1], "expected_error": "BadParamType" } ] },
+      { "name": "delete_layer_selection", "ops": [ { "op": "delete_at", "path": [0, null], "expected_error": "BadParamType" } ] },
+      { "name": "delete_layer_selection", "ops": [ { "op": "delete_at", "path": [0, true], "expected_error": "BadParamType" } ] },
+      { "name": "wrap", "ops": [ { "op": "wrap_in_group", "paths": [[0, "a"], [0, 1]], "expected_error": "BadParamType" } ] },
+      { "name": "wrap", "ops": [ { "op": "wrap_in_group", "paths": [[0, 0.5], [0, 1]], "expected_error": "BadParamType" } ] },
+      { "name": "wrap", "ops": [ { "op": "wrap_in_group", "paths": [[0, -1], [0, 1]], "expected_error": "BadParamType" } ] },
+      { "name": "wrap", "ops": [ { "op": "wrap_in_group", "paths": [[0, null], [0, 1]], "expected_error": "BadParamType" } ] },
+      { "name": "wrap", "ops": [ { "op": "wrap_in_group", "paths": [[0, true], [0, 1]], "expected_error": "BadParamType" } ] }
+    ],
+    "expected_json": "delete_at_a_path_with_no_whole_number_is_refused_expected.json"
+  },
+  {
+    "name": "delete_at_a_whole_number_written_with_a_point",
+    "setup_svg": "two_rects.svg",
+    "txns": [
+      { "name": "delete_layer_selection", "ops": [ { "op": "delete_at", "path": [0, 1.0] } ] }
+    ],
+    "expected_json": "delete_at_a_whole_number_written_with_a_point_expected.json"
   }
 ]
