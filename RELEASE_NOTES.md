@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — A `<use>` inside an empty-id `<defs>` wrapper now draws when opened (every app)
+
+Opening an SVG whose `<defs>` holds a wrapper with an empty `id=""` around a referenced child previously dropped the wrapper and left the `<use>` blank. Every app now treats empty-id `<defs>` children as unnamed, expanding the referenced child so it renders as in Chrome, and ignores unnamed `<defs>` children consistently.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.

@@ -14623,7 +14623,7 @@ def _open_uses(root: ET.Element) -> bool:
         kept: list[ET.Element] = []
         gone: list[ET.Element] = []
         for m in masters:
-            if round_num < _USE_LIVE_LIMIT and "id" in m.attrib and target_painted(m, 0) is not None:
+            if round_num < _USE_LIVE_LIMIT and bool(m.attrib.get("id")) and target_painted(m, 0) is not None:
                 kept.append(m)
             else:
                 gone.append(m)
@@ -17867,8 +17867,10 @@ def _svg_root_to_document(
             # doc.symbols, never layers.
             if _strip_ns(child.tag) == "defs":
                 for def_child in child:
+                    # A master is named by its id. What another program keeps in
+                    # `<defs>` without one nothing can draw.
                     master = _parse_element(def_child, root_paint)
-                    if master is not None:
+                    if master is not None and master.id is not None:
                         symbols.append(master)
                 continue
             elem = _parse_element(child, root_paint)
