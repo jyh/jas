@@ -18,7 +18,24 @@ STROKE_BOX_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_css", "stroke_bo
 
 
 def test_svg_css_cascade_corpus():
-    _each_twin(FIXTURE_PATH, 276)
+    _each_twin(FIXTURE_PATH, 287)
+
+
+def test_r791_and_r816_pairs_fail_when_styles_dropped():
+    """Row 816: every r791_* and r816_* cascade pair must fail a reader that drops <style> and style=''."""
+    import re
+    with open(FIXTURE_PATH, encoding="utf-8") as f:
+        cases = json.load(f)["cases"]
+    vacuous = []
+    for c in cases:
+        name = c["name"]
+        if not (name.startswith("r791_") or name.startswith("r816_")):
+            continue
+        bare = re.sub(r"<style\b[^>]*>.*?</style>|<style\b[^>]*/>", "", c["svg"], flags=re.S)
+        bare = re.sub(r'\sstyle\s*=\s*("[^"]*"|\'[^\']*\')', "", bare)
+        if document_to_test_json(svg_to_document(bare)) == document_to_test_json(svg_to_document(c["twin"])):
+            vacuous.append(name)
+    assert not vacuous, f"{len(vacuous)} pairs still pass with every style dropped: {vacuous}"
 
 
 def test_css_nesting_and_layers_cost_bounded():

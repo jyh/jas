@@ -827,7 +827,7 @@ private enum SvgStdGradients {
 private func nodeCurrentColor(_ node: XMLElement, _ inherited: C4CssColor?) -> C4CssColor? {
     guard let raw = node.attribute(forName: "color")?.stringValue else { return inherited }
     let t = trimSvgWs(raw)
-    let low = t.lowercased()
+    let low = cssAsciiLower(t)
     if low == "initial" { return nil }
     if low == "inherit" || low == "unset" || low == "revert" || low == "currentcolor" { return inherited }
     if low == "transparent" { return C4CssColor(space: "srgb", c0: 0.0, c1: 0.0, c2: 0.0, alpha: 0.0) }
@@ -843,7 +843,7 @@ private func nodeStopOpacity(_ node: XMLElement, _ parentSo: Double) -> Double {
     guard let raw = node.attribute(forName: "stop-opacity")?.stringValue else { return 1.0 }
     let t = trimSvgWs(raw)
     if t.utf8.allSatisfy({ $0 < 128 }) {
-        let low = t.lowercased()
+        let low = cssAsciiLower(t)
         if low == "inherit" { return parentSo }
         if low == "initial" || low == "unset" || low == "revert" { return 1.0 }
     }
@@ -857,7 +857,7 @@ private func nodeStopColor(_ node: XMLElement, _ parentSc: StopColorVal) -> Stop
     guard let raw = node.attribute(forName: "stop-color")?.stringValue else { return .fixed(.black, 1) }
     let t = trimSvgWs(raw)
     if t.utf8.allSatisfy({ $0 < 128 }) {
-        let low = t.lowercased()
+        let low = cssAsciiLower(t)
         if low == "inherit" { return parentSc }
         if low == "initial" || low == "unset" || low == "revert" { return .fixed(.black, 1) }
         if low == "transparent" { return .fixed(.black, 0) }
@@ -1730,7 +1730,7 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
             out = withStroke(out, stroke: nil)
         case .fallback:
             let fb = paintFallback(raw)
-            let hasFb = !fb.isEmpty && fb.lowercased() != "none" && parseColor(fb) != nil
+            let hasFb = !fb.isEmpty && cssAsciiLower(fb) != "none" && parseColor(fb) != nil
             if !hasFb {
                 out = withStroke(out, stroke: nil)
             }
@@ -2600,7 +2600,7 @@ private let namedColors: [String: (Int, Int, Int)] = [
 /// resolves the same named colors an element fill does. Returns nil for an
 /// unknown name. The `namedColors` map above is the single source of truth.
 func svgNamedColor(_ name: String) -> Color? {
-    guard let (r, g, b) = namedColors[trimSvgWs(name).lowercased()]
+    guard let (r, g, b) = namedColors[cssAsciiLower(trimSvgWs(name))]
     else { return nil }
     return Color(r: Double(r) / 255.0, g: Double(g) / 255.0, b: Double(b) / 255.0)
 }
@@ -2696,14 +2696,14 @@ private func parseColorOpt(_ s: String) -> Color? {
 
 private func parseColor(_ s: String) -> Color? {
     let trimmed = trimSvgWs(s)
-    if trimmed.isEmpty || trimmed.lowercased() == "none" { return nil }
+    if trimmed.isEmpty || cssAsciiLower(trimmed) == "none" { return nil }
     if let c = parseColorOpt(trimmed) { return c }
     print("Warning: unrecognized SVG color value: \(trimmed)")
     return nil
 }
 
 private func isCssWideKeyword(_ s: String) -> Bool {
-    let low = trimSvgWs(s).lowercased()
+    let low = cssAsciiLower(trimSvgWs(s))
     return low == "inherit" || low == "initial" || low == "unset" || low == "revert"
 }
 
@@ -2715,7 +2715,7 @@ func isValidSvgColorValue(_ s: String) -> Bool {
 /// Whether `s` is a valid SVG `fill`/`stroke` paint value.
 func isValidSvgPaintValue(_ s: String) -> Bool {
     let t = trimSvgWs(s)
-    if t.lowercased() == "none" { return true }
+    if cssAsciiLower(t) == "none" { return true }
     let tb = Array(t.utf8)
     if tb.count >= 4,
        (tb[0] | 0x20) == UInt8(ascii: "u"),
@@ -2723,7 +2723,7 @@ func isValidSvgPaintValue(_ s: String) -> Bool {
        (tb[2] | 0x20) == UInt8(ascii: "l"),
        tb[3] == UInt8(ascii: "(") {
         guard let sp = splitPaintUrl(t) else { return false }
-        if sp.rest.isEmpty || sp.rest.lowercased() == "none" { return true }
+        if sp.rest.isEmpty || cssAsciiLower(sp.rest) == "none" { return true }
         return isValidSvgColorValue(sp.rest)
     }
     return isValidSvgColorValue(t)
@@ -2759,7 +2759,7 @@ private func emValue(_ raw: String) -> Double? {
 /// carrying the per-range character attributes `tspanSvg` writes.
 private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
     guard let val = node.attribute(forName: "fill")?.stringValue else { return nil }
-    if trimSvgWs(val).lowercased() == "none" {
+    if cssAsciiLower(trimSvgWs(val)) == "none" {
         return .noFill
     }
     if let fill = parseTextFill(node) {
@@ -2773,7 +2773,7 @@ private func parseTspanFill(_ node: XMLElement) -> TspanFill? {
 
 private func parseTextStroke(_ node: XMLElement) -> Stroke? {
     guard let val = node.attribute(forName: "stroke")?.stringValue,
-          trimSvgWs(val).lowercased() != "none" else { return nil }
+          cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
     var stopAlpha = 1.0
     let color: Color
     if let gid = paintUrlId(val) {
@@ -2786,12 +2786,12 @@ private func parseTextStroke(_ node: XMLElement) -> Stroke? {
                 return nil
             case .fallback, .gradient:
                 let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
-                guard !fb.isEmpty, fb.lowercased() != "none", let c = parseColor(fb) else { return nil }
+                guard !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) else { return nil }
                 color = c
             }
         } else {
             let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
-            guard !fb.isEmpty, fb.lowercased() != "none", let c = parseColor(fb) else { return nil }
+            guard !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) else { return nil }
             color = c
         }
     } else {
@@ -2822,7 +2822,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
     var stopAlpha = 1.0
     let color: Color
     if let val = node.attribute(forName: "stroke")?.stringValue {
-        if trimSvgWs(val).lowercased() == "none" {
+        if cssAsciiLower(trimSvgWs(val)) == "none" {
             return .noStroke
         }
         if let gid = paintUrlId(val) {
@@ -2835,7 +2835,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
                     return parentStroke != nil ? .noStroke : nil
                 case .fallback, .gradient:
                     let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
-                    if !fb.isEmpty, fb.lowercased() != "none", let c = parseColor(fb) {
+                    if !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) {
                         color = c
                     } else {
                         return parentStroke != nil ? .noStroke : nil
@@ -2843,7 +2843,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
                 }
             } else {
                 let fb = val.firstIndex(of: ")").map { trimSvgWs(String(val[val.index(after: $0)...])) } ?? ""
-                if !fb.isEmpty, fb.lowercased() != "none", let c = parseColor(fb) {
+                if !fb.isEmpty, cssAsciiLower(fb) != "none", let c = parseColor(fb) {
                     color = c
                 } else if isValidSvgPaintValue(val) {
                     return parentStroke != nil ? .noStroke : nil
@@ -2888,7 +2888,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
     let dashPattern: [Double]
     if let raw = node.attribute(forName: "stroke-dasharray")?.stringValue {
         var dashes: [Double] = []
-        if trimSvgWs(raw).lowercased() != "none", let toks = splitCommaWsp(raw) {
+        if cssAsciiLower(trimSvgWs(raw)) != "none", let toks = splitCommaWsp(raw) {
             for tok in toks {
                 guard let v = parseSvgNumberStrict(tok) else { dashes = []; break }
                 if dashes.count < 6 { dashes.append(toPt(v)) }
@@ -3205,7 +3205,7 @@ private func collectTspanChildren(_ elem: XMLElement, parentStroke: Stroke? = ni
 /// `parse_text_fill`.
 private func parseTextFill(_ node: XMLElement) -> Fill? {
     guard let val = node.attribute(forName: "fill")?.stringValue,
-          trimSvgWs(val).lowercased() != "none" else { return nil }
+          cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
     if let gid = paintUrlId(val), let def = SvgStdGradients.defs[gid] {
         switch resolveStdGradient(def, nil, emptyObb: false) {
         case .solid(let color, let stopAlpha), .firstStop(let color, let stopAlpha):
@@ -3222,7 +3222,7 @@ private func parseTextFill(_ node: XMLElement) -> Fill? {
 
 private func parseFill(_ node: XMLElement) -> Fill? {
     guard let val = node.attribute(forName: "fill")?.stringValue,
-          trimSvgWs(val).lowercased() != "none" else { return nil }
+          cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
     // `url(#g) <colour>`: the colour is the element's own fill; a bare
     // `url(#g)` has none (I1b-2, as Rust's `parse_fill`).
     guard let c = parseColor(paintUrlId(val) != nil ? paintFallback(val) : val) else { return nil }
@@ -3249,7 +3249,7 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     // mirrors the Rust ceiling, which is a fixed [f64; 6].
     var dashPattern: [Double] = []
     let dashRaw = (node.attribute(forName: "stroke-dasharray")?.stringValue ?? "")
-    if trimSvgWs(dashRaw).lowercased() != "none",
+    if cssAsciiLower(trimSvgWs(dashRaw)) != "none",
        let toks = splitCommaWsp(dashRaw) {
         for tok in toks {
             guard let v = parseSvgNumberStrict(tok) else { dashPattern = []; break }
@@ -3882,9 +3882,9 @@ private func collectMaskDefs(_ root: XMLElement, into state: MaskDefsState) {
 }
 
 private func isClipChildHidden(_ node: XMLElement) -> Bool {
-    let disp = trimSvgWs(node.attribute(forName: "display")?.stringValue ?? "").lowercased()
+    let disp = cssAsciiLower(trimSvgWs(node.attribute(forName: "display")?.stringValue ?? ""))
     if disp == "none" { return true }
-    let vis = trimSvgWs(node.attribute(forName: "visibility")?.stringValue ?? "").lowercased()
+    let vis = cssAsciiLower(trimSvgWs(node.attribute(forName: "visibility")?.stringValue ?? ""))
     return vis == "hidden" || vis == "collapse"
 }
 
@@ -3960,7 +3960,7 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
 
     let isObb = cpNode.attribute(forName: "clipPathUnits")?.stringValue == "objectBoundingBox"
     let outerRule: FillRule =
-        (cpNode.attribute(forName: "clip-rule")?.stringValue.map { trimSvgWs($0).lowercased() } == "evenodd")
+        (cpNode.attribute(forName: "clip-rule")?.stringValue.map { cssAsciiLower(trimSvgWs($0)) } == "evenodd")
         ? .evenodd : .nonzero
     // Parse `<clipPath transform="...">` in outer user units (Chrome-verified).
     let cpTransform = parseTransform(cpNode)
@@ -3970,7 +3970,7 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
         for case let child as XMLElement in cpNode.children ?? [] {
             if isClipChildHidden(child) { continue }
             let childRuleStr = child.attribute(forName: "clip-rule")?.stringValue.map {
-                trimSvgWs($0).lowercased()
+                cssAsciiLower(trimSvgWs($0))
             }
             let rule: FillRule
             if childRuleStr == "evenodd" { rule = .evenodd }
@@ -4087,7 +4087,7 @@ private func recolorAlphaMaskElement(_ elem: Element) -> Element {
 }
 
 private func maskHasAlphaType(_ node: XMLElement) -> Bool {
-    if node.attribute(forName: "mask-type")?.stringValue.map({ trimSvgWs($0).lowercased() }) == "alpha"
+    if node.attribute(forName: "mask-type")?.stringValue.map({ cssAsciiLower(trimSvgWs($0)) }) == "alpha"
     {
         return true
     }
@@ -4095,8 +4095,8 @@ private func maskHasAlphaType(_ node: XMLElement) -> Bool {
         for decl in splitCssDeclarations(style) {
             let parts = decl.split(separator: ":", maxSplits: 1)
             if parts.count == 2,
-               trimSvgWs(String(parts[0])).lowercased() == "mask-type",
-               trimSvgWs(String(parts[1])).lowercased() == "alpha"
+               cssAsciiLower(trimSvgWs(String(parts[0]))) == "mask-type",
+               cssAsciiLower(trimSvgWs(String(parts[1]))) == "alpha"
             {
                 return true
             }
@@ -4814,7 +4814,7 @@ func flattenParseStyleMap(_ style: String) -> [String: String] {
     var map: [String: String] = [:]
     for item in splitCssDeclarations(style) {
         guard let colon = item.firstIndex(of: ":") else { continue }
-        let k = trimSvgWs(String(item[..<colon])).lowercased()
+        let k = cssAsciiLower(trimSvgWs(String(item[..<colon])))
         let (v, _) = stripTopLevelImportant(trimSvgWs(String(item[item.index(after: colon)...])))
         if !k.isEmpty && !v.isEmpty {
             map[k] = v
@@ -4824,13 +4824,13 @@ func flattenParseStyleMap(_ style: String) -> [String: String] {
 }
 
 private func flattenStripStyleProp(_ style: String, _ prop: String) -> String {
-    let propLow = prop.lowercased()
+    let propLow = cssAsciiLower(prop)
     var kept: [String] = []
     for item in splitCssDeclarations(style) {
         let trimmed = trimSvgWs(item)
         if trimmed.isEmpty { continue }
         if let colon = trimmed.firstIndex(of: ":") {
-            let k = trimSvgWs(String(trimmed[..<colon])).lowercased()
+            let k = cssAsciiLower(trimSvgWs(String(trimmed[..<colon])))
             if k == propLow { continue }
         }
         kept.append(trimmed)
@@ -4879,14 +4879,14 @@ private func flattenAttrOrStyle(_ elem: XMLElement, _ styleMap: [String: String]
 
 private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]?, _ name: String) -> String? {
     guard let raw = flattenAttrOrStyle(elem, styleMap, name).map(trimSvgWs),
-          !raw.isEmpty, raw.lowercased() != "none" else { return nil }
+          !raw.isEmpty, cssAsciiLower(raw) != "none" else { return nil }
     return raw
 }
 
 /// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
 /// or `auto`, which a browser draws whole too.
 func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
-    let ov = flattenAttrOrStyle(elem, styleMap, "overflow").map { trimSvgWs($0).lowercased() }
+    let ov = flattenAttrOrStyle(elem, styleMap, "overflow").map { cssAsciiLower(trimSvgWs($0)) }
     return ov != "visible" && ov != "auto"
 }
 
@@ -4983,7 +4983,7 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             var pushedAttrs: [String] = []
             for attr in flattenInheritedAttrs {
                 if let raw = flattenAttrOrStyle(elem, styleMap, attr).map(trimSvgWs),
-                   !raw.isEmpty && raw.lowercased() != "inherit" {
+                   !raw.isEmpty && cssAsciiLower(raw) != "inherit" {
                     inherited[attr, default: []].append(carriedLength(attr, raw, node.font, rootFont, rootVw, rootVh))
                     pushedAttrs.append(attr)
                 }
@@ -4998,7 +4998,7 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
             var hadDisplayNone = false
             if let disp = flattenAttrOrStyle(elem, styleMap, "display"),
-               trimSvgWs(disp).lowercased() == "none" {
+               cssAsciiLower(trimSvgWs(disp)) == "none" {
                 displayNoneDepth += 1
                 hadDisplayNone = true
             }
@@ -5074,7 +5074,7 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             for (attr, stack) in inherited {
                 if let val = stack.last {
                     let cur = elem.said(attr).map(trimSvgWs) ?? ""
-                    if cur.isEmpty || cur.lowercased() == "inherit" {
+                    if cur.isEmpty || cssAsciiLower(cur) == "inherit" {
                         elem.say(attr, val)
                     }
                 }
@@ -5544,8 +5544,8 @@ private func cssGeometryApplies(_ tag: String, _ prop: String, outermost: Bool) 
 /// A path that is not whole is refused: the attribute keeps what stands before a fault, CSS none of it.
 private func parseCssPathD(_ raw: String) -> String? {
     let s = trimSvgWs(raw)
-    if s.lowercased() == "none" { return "" }
-    guard s.count >= 6, s.prefix(5).lowercased() == "path(", s.last == ")" else { return nil }
+    if cssAsciiLower(s) == "none" { return "" }
+    guard s.count >= 6, cssAsciiLower(String(s.prefix(5))) == "path(", s.last == ")" else { return nil }
     let inner = trimSvgWs(String(s.dropFirst(5).dropLast()))
     guard inner.count >= 2, let quote = inner.first, (quote == "'" || quote == "\""), inner.last == quote else {
         return nil
@@ -5631,7 +5631,7 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool, calcAllo
     let numStr = String(decoding: bytes[0..<i], as: UTF8.self)
     guard let v = parseSvgNumberStrict(numStr) else { return false }
     if nonNegative && v < 0.0 { return false }
-    let unit = String(decoding: bytes[i..<bytes.count], as: UTF8.self).lowercased()
+    let unit = cssAsciiLower(String(decoding: bytes[i..<bytes.count], as: UTF8.self))
     switch unit {
     case "", "px", "in", "cm", "mm", "q", "pt", "pc", "em", "rem", "ex", "ch", "%",
          "vw", "vh", "vi", "vb", "vmin", "vmax",
@@ -5648,7 +5648,7 @@ private func isValidCssGeometryLength(_ raw: String, nonNegative: Bool, calcAllo
 /// Mirrors Rust `resolve_css_geometry_value`.
 private func resolveCssGeometryValue(_ prop: String, _ raw: String, _ parentGeom: [String: String]) -> String? {
     let s = trimSvgWs(raw)
-    let low = s.lowercased()
+    let low = cssAsciiLower(s)
     if low == "inherit" {
         if let inherited = parentGeom[prop] { return inherited }
         return prop == "d" ? "" : ["x", "y", "cx", "cy", "r"].contains(prop) ? "0" : "auto"
@@ -6623,7 +6623,7 @@ private func stripTopLevelImportant(_ value: String) -> (String, Bool) {
     }
     if let bang = lastBang {
         let tail = String(String.UnicodeScalarView(scalars[(bang + 1)..<n]))
-        if trimSvgWs(tail).lowercased() == "important" {
+        if cssAsciiLower(trimSvgWs(tail)) == "important" {
             let head = String(String.UnicodeScalarView(scalars[0..<bang]))
             return (trimSvgWs(head), true)
         }
@@ -6764,12 +6764,12 @@ private func cssParseStringAt(_ scalars: [Unicode.Scalar], _ pos: Int) -> (Strin
 
 private func cssUnescapePropName(_ raw: String) -> String {
     let s = trimSvgWs(raw)
-    if !s.unicodeScalars.contains("\\") { return s.lowercased() }
+    if !s.unicodeScalars.contains("\\") { return cssAsciiLower(s) }
     let sc = Array(s.unicodeScalars)
     if let (ident, end) = cssParseIdentAt(sc, 0), end == sc.count {
-        return ident.lowercased()
+        return cssAsciiLower(ident)
     }
-    return s.lowercased()
+    return cssAsciiLower(s)
 }
 
 /// Validate an unquoted `url(...)` token starting at `lparen` (`'('`).
@@ -7473,7 +7473,7 @@ private func parseNamespaceAtRule(_ scalars: [Unicode.Scalar], _ start: Int) -> 
 private func cssUnquotedUrlEnd(_ scalars: [Unicode.Scalar], _ i: Int) -> Int? {
     let n = scalars.count
     guard i + 4 <= n,
-          String(String.UnicodeScalarView(scalars[i..<(i + 4)])).lowercased() == "url(" else {
+          cssAsciiLower(String(String.UnicodeScalarView(scalars[i..<(i + 4)]))) == "url(" else {
         return nil
     }
     if i > 0 && (isCssIdentScalar(scalars[i - 1]) || scalars[i - 1] == "\\" || scalars[i - 1] == "#" || scalars[i - 1] == "@") {
@@ -7643,7 +7643,7 @@ func cssHasUnit(_ s: String, _ units: Set<String>) -> Bool {
             let uStart = i
             while i < n && ((b[i] >= 65 && b[i] <= 90) || (b[i] >= 97 && b[i] <= 122)) { i += 1 }
             if i > uStart {
-                let u = String(decoding: b[uStart..<i], as: UTF8.self).lowercased()
+                let u = cssAsciiLower(String(decoding: b[uStart..<i], as: UTF8.self))
                 if units.contains(u) { return true }
             }
         } else {
@@ -8071,11 +8071,15 @@ private func cssFindSubstOpen(_ scalars: [Unicode.Scalar], _ start: Int, _ end: 
                 i += 4
                 continue
             }
-            if c == "\\" || cssIsIdentStartScalar(c) {
+            if (c == "\\" && i + 1 < n && scalars[i + 1] != "\n" && scalars[i + 1] != "\r" && scalars[i + 1] != "\u{0C}")
+                || (c != "\\" && cssIsIdentStartScalar(c)) {
                 var j = i
                 var hasEsc = false
                 while j < n {
                     if scalars[j] == "\\" {
+                        if j + 1 < n && (scalars[j + 1] == "\n" || scalars[j + 1] == "\r" || scalars[j + 1] == "\u{0C}") {
+                            break
+                        }
                         hasEsc = true
                         j = skipCssEscapeScalars(scalars, j)
                     } else if cssIsIdentContScalar(scalars[j]) {
@@ -8952,7 +8956,11 @@ private func cssValidateVarSyntax(_ s: String) -> Bool {
                     var j = i + 1
                     var hasEsc = false
                     while j < n {
-                        if scalars[j] == "\\" { hasEsc = true; j = skipCssEscapeScalars(scalars, j) }
+                        if scalars[j] == "\\" {
+                            if j + 1 < n && (scalars[j + 1] == "\n" || scalars[j + 1] == "\r" || scalars[j + 1] == "\u{0C}") { break }
+                            hasEsc = true
+                            j = skipCssEscapeScalars(scalars, j)
+                        }
                         else if cssIsIdentContScalar(scalars[j]) { j += 1 }
                         else { break }
                     }
@@ -9567,7 +9575,7 @@ func parseCssAlpha(_ raw: String) -> Double? {
 private func isValidCssDasharray(_ raw: String) -> Bool {
     let s = trimSvgWs(raw)
     if s.isEmpty { return false }
-    if s.lowercased() == "none" { return true }
+    if cssAsciiLower(s) == "none" { return true }
     guard let toks = splitCommaWsp(s), !toks.isEmpty else { return false }
     return toks.allSatisfy { isValidCssGeometryLength($0, nonNegative: true) }
 }
@@ -9575,7 +9583,7 @@ private func isValidCssDasharray(_ raw: String) -> Bool {
 private func isValidCssFontWeight(_ raw: String) -> Bool {
     let s = trimSvgWs(raw)
     if s.isEmpty { return false }
-    switch s.lowercased() {
+    switch cssAsciiLower(s) {
     case "normal", "bold", "bolder", "lighter": return true
     default:
         guard let v = parseSvgNumberStrict(s) else { return false }
@@ -9585,7 +9593,7 @@ private func isValidCssFontWeight(_ raw: String) -> Bool {
 
 private func isValidCssFontStyle(_ raw: String) -> Bool {
     let s = trimSvgWs(raw)
-    let low = s.lowercased()
+    let low = cssAsciiLower(s)
     if low == "normal" || low == "italic" || low == "oblique" { return true }
     let scalars = Array(s.unicodeScalars)
     if low.hasPrefix("oblique"), scalars.count > 7, isSvgWsScalar(scalars[7]) {
@@ -9630,11 +9638,11 @@ private let cssLengthUnits: Set<String> = [
 ]
 
 private func isValidCssDecorationThickness(_ tok: String, isCss: Bool) -> Bool {
-    let low = tok.lowercased()
+    let low = cssAsciiLower(tok)
     if low == "auto" || low == "from-font" { return true }
     guard let (v, unit) = splitCssNumberAndUnit(tok) else { return false }
     // A bare number is a length in an SVG attribute, and in CSS only zero is.
-    return cssLengthUnits.contains(unit.lowercased()) || (unit.isEmpty && (v == 0.0 || !isCss))
+    return cssLengthUnits.contains(cssAsciiLower(unit)) || (unit.isEmpty && (v == 0.0 || !isCss))
 }
 
 /// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
@@ -9650,7 +9658,7 @@ private func parseCssTextDecoration(_ raw: String, isCss: Bool) -> String? {
     var hasThickness = false
     var hasColor = false
     for tok in toks {
-        let low = tok.lowercased()
+        let low = cssAsciiLower(tok)
         switch low {
         case "none":
             if hasNone || !lines.isEmpty { return nil }
@@ -9682,12 +9690,12 @@ private func parseCssTextDecorationLine(_ raw: String) -> String? {
     if s.isEmpty { return nil }
     let toks = splitCssWsTokens(s)
     if toks.isEmpty { return nil }
-    if toks.count == 1 && toks[0].lowercased() == "none" {
+    if toks.count == 1 && cssAsciiLower(toks[0]) == "none" {
         return "none"
     }
     var lines: [String] = []
     for tok in toks {
-        let low = tok.lowercased()
+        let low = cssAsciiLower(tok)
         switch low {
         case "underline", "overline", "line-through", "blink":
             if lines.contains(low) { return nil }
@@ -9862,7 +9870,7 @@ private func isValidCssFontFamily(_ raw: String) -> Bool {
             let toks = splitSvgWs(t)
             if toks.isEmpty { return false }
             if toks.count == 1 {
-                switch toks[0].lowercased() {
+                switch cssAsciiLower(toks[0]) {
                 case "initial", "inherit", "unset", "revert", "revert-layer", "default":
                     return false
                 default: break
@@ -9882,7 +9890,7 @@ private func isValidCssFontFamily(_ raw: String) -> Bool {
 func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: Bool, isCss: Bool) -> String? {
     let s = trimSvgWs(raw)
     if s.isEmpty { return nil }
-    let low = s.lowercased()
+    let low = cssAsciiLower(s)
     if allowCssWide && isCssWideKeyword(s) { return low }
     switch prop {
     case "fill", "stroke": return isValidSvgPaintValue(s) ? s : nil
@@ -10902,7 +10910,7 @@ private func applyCssNode(
     let fsRaw = winners["font-size"]?.1 ?? node.said("font-size")
     let myFont: Double
     if let raw = fsRaw {
-        let low = trimSvgWs(raw).lowercased()
+        let low = cssAsciiLower(trimSvgWs(raw))
         if low == "inherit" || low == "unset" || low == "revert" {
             myFont = parentFont
         } else {
@@ -10969,7 +10977,7 @@ private func applyCssNode(
         : cssPushCustomEnv(parentCustom, ownResolved, nonInheriting)
 
     func handedDown(_ prop: String, _ value: String) -> String {
-        let low = value.lowercased()
+        let low = cssAsciiLower(value)
         guard !cssSame(prop, "d"), low != "auto", low.contains("em") || low.contains("ex") || low.contains("ch") else { return value }
         let nonNeg = ["width", "height", "r", "rx", "ry"].contains(prop)
         return lengthVp(value, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: nonNeg).map(fmtFull) ?? value
@@ -10991,7 +10999,7 @@ private func applyCssNode(
         (rootVw, rootVh) = rootViewportSize(node, rootFont)
     }
     for p in ["display", "visibility", "mix-blend-mode"] {
-        if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
+        if let v = node.said(p), v != cssAsciiLower(v) { node.say(p, cssAsciiLower(v)) }
     }
     if hasUse && (!customNames.isEmpty || !savedPending.isEmpty || !savedRlCustom.isEmpty || !savedRlStd.isEmpty) {
         let rid = useRecords.count
@@ -11736,7 +11744,7 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
 
                 let myFont: Double
                 if let raw = node.said("font-size") {
-                    let low = trimSvgWs(raw).lowercased()
+                    let low = cssAsciiLower(trimSvgWs(raw))
                     if low == "inherit" || low == "unset" || low == "revert" {
                         myFont = parentFont
                     } else {
@@ -11760,7 +11768,7 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
                 }
 
                 func handedDown(_ prop: String, _ value: String) -> String {
-                    let low = value.lowercased()
+                    let low = cssAsciiLower(value)
                     guard prop != "d", low != "auto", low.contains("em") || low.contains("ex") || low.contains("ch") else { return value }
                     let nonNeg = ["width", "height", "r", "rx", "ry"].contains(prop)
                     return lengthVp(value, .nan, myFont, ctx.rootFont, ctx.rootVw, ctx.rootVh, clampNonNeg: nonNeg).map(fmtFull) ?? value
@@ -11791,7 +11799,7 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
                 }
 
                 for p in ["display", "visibility", "mix-blend-mode"] {
-                    if let v = node.said(p), v != v.lowercased() { node.say(p, v.lowercased()) }
+                    if let v = node.said(p), v != cssAsciiLower(v) { node.say(p, cssAsciiLower(v)) }
                 }
 
                 let hasKids = node.children?.contains(where: { $0 is XMLElement }) ?? false
@@ -12292,8 +12300,8 @@ private let unreadAnimationTags: Set<String> = ["animate", "animateTransform", "
 
 private func unreadExtractUrlId(_ val: String) -> String? {
     let trimmed = trimSvgWs(val)
-    if trimmed.isEmpty || trimmed.lowercased() == "none" { return nil }
-    let lower = trimmed.lowercased()
+    if trimmed.isEmpty || cssAsciiLower(trimmed) == "none" { return nil }
+    let lower = cssAsciiLower(trimmed)
     guard let r = lower.range(of: "url(") else { return nil }
     let urlStart = trimmed.index(trimmed.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.lowerBound))
     if let sp = splitPaintUrl(String(trimmed[urlStart...])) {
@@ -12311,7 +12319,7 @@ private func unreadExtractUrlId(_ val: String) -> String? {
 
 private func unreadHasUrl(_ val: String?) -> Bool {
     guard let v = val else { return false }
-    let low = trimSvgWs(v).lowercased()
+    let low = cssAsciiLower(trimSvgWs(v))
     return !low.isEmpty && low != "none" && low.contains("url(")
 }
 

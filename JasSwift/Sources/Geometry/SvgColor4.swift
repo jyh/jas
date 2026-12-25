@@ -519,7 +519,7 @@ private func c4ExtractFnCall(_ s: String) -> (String, String)? {
             }
         }
     }
-    let name = String(decoding: b[0..<open], as: UTF8.self).lowercased()
+    let name = cssAsciiLower(String(decoding: b[0..<open], as: UTF8.self))
     if let cidx = closeIdx {
         guard cidx == b.count - 1 else { return nil }
         return (name, String(decoding: b[(open + 1)..<cidx], as: UTF8.self))
@@ -747,7 +747,7 @@ private func c4EvalColorCalc(
             var j = i + 1
             while j < n && (isAsciiAlnum(b[j]) || b[j] == 45 || b[j] == 95) { j += 1 }
             if j < n && b[j] == 40 { return nil }
-            let kw = String(decoding: b[i..<j], as: UTF8.self).lowercased()
+            let kw = cssAsciiLower(String(decoding: b[i..<j], as: UTF8.self))
             pos = j
             if let env = env, let ev = env[kw] { return (ev, .num) }
             switch kw {
@@ -783,7 +783,7 @@ private func c4EvalColorCalc(
         let uStart = k
         if k < n && b[k] == 37 { k += 1 }
         else { while k < n && isAsciiAlpha(b[k]) { k += 1 } }
-        let unit = String(decoding: b[uStart..<k], as: UTF8.self).lowercased()
+        let unit = cssAsciiLower(String(decoding: b[uStart..<k], as: UTF8.self))
         pos = k
         if unit.isEmpty { return (v, .num) }
         if unit == "%" {
@@ -860,7 +860,7 @@ private func c4EvalColorCalc(
 }
 
 private func c4ParseAngleTok(_ tok: String, allowNone: Bool, env: [String: Double]?, envNone: Set<String>?) -> Double?? {
-    let low = tok.lowercased()
+    let low = cssAsciiLower(tok)
     if low == "none" { return allowNone ? .some(nil) : nil }
     if let env = env, let v = env[low] {
         if let en = envNone, en.contains(low) { return .some(nil) }
@@ -881,7 +881,7 @@ private func c4ParseAngleTok(_ tok: String, allowNone: Bool, env: [String: Doubl
 }
 
 private func c4ParseChannelTok(_ tok: String, pctScale: Double, allowNone: Bool, env: [String: Double]?, envNone: Set<String>?) -> (Double?, Bool)? {
-    let low = tok.lowercased()
+    let low = cssAsciiLower(tok)
     if low == "none" { return allowNone ? (nil, false) : nil }
     if let env = env, let v = env[low] {
         if let en = envNone, en.contains(low) { return (nil, false) }
@@ -962,7 +962,7 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
     guard depth <= color4MaxDepth else { return nil }
     let s = trimSvgWs(raw)
     guard !s.isEmpty else { return nil }
-    let low = s.lowercased()
+    let low = cssAsciiLower(s)
     if low == "none" { return nil }
     func srgbOf(_ r: Double, _ g: Double, _ b: Double, _ a: Double) -> C4CssColor {
         C4CssColor(space: "srgb", c0: r, c1: g, c2: b, alpha: a)
@@ -1020,13 +1020,13 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
 
     if kind == "color-mix" {
         guard let parts = c4SplitTopCommas(body), parts.count == 3 else { return nil }
-        guard let hdr = c4SplitTopTokens(parts[0]), (hdr.count == 2 || hdr.count == 4), hdr[0].lowercased() == "in" else { return nil }
-        let space = hdr[1].lowercased()
+        guard let hdr = c4SplitTopTokens(parts[0]), (hdr.count == 2 || hdr.count == 4), cssAsciiLower(hdr[0]) == "in" else { return nil }
+        let space = cssAsciiLower(hdr[1])
         guard c4MixSpaces.contains(space), let spOut = c4NormSpace(space) else { return nil }
         var hueMethod = "shorter"
         if hdr.count == 4 {
-            guard c4PolarSpaces.contains(space), hdr[3].lowercased() == "hue" else { return nil }
-            let hm = hdr[2].lowercased()
+            guard c4PolarSpaces.contains(space), cssAsciiLower(hdr[3]) == "hue" else { return nil }
+            let hm = cssAsciiLower(hdr[2])
             guard hm == "shorter" || hm == "longer" || hm == "increasing" || hm == "decreasing" else { return nil }
             hueMethod = hm
         }
@@ -1171,7 +1171,7 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
 
     var origin: C4CssColor? = nil
     var idx = 0
-    if lhs[0].lowercased() == "from" {
+    if cssAsciiLower(lhs[0]) == "from" {
         guard lhs.count >= 5 else { return nil }
         guard let orig = c4ParseColorInner(lhs[1], allowTransparent: true, depth: depth + 1, currentColor: currentColor) else { return nil }
         origin = orig
@@ -1180,7 +1180,7 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
 
     if kind == "color" {
         guard lhs.count - idx == 4 else { return nil }
-        let space = lhs[idx].lowercased()
+        let space = cssAsciiLower(lhs[idx])
         guard c4ColorFnSpaces.contains(space), let spNorm = c4NormSpace(space) else { return nil }
         var envOpt: [String: Double]? = nil
         var noneOpt: Set<String>? = nil
@@ -1310,7 +1310,7 @@ func colorUsesCurrentColor(_ raw: String, depth: Int = 0) -> Bool {
     guard depth <= color4MaxDepth else { return false }
     let s = trimSvgWs(raw)
     guard !s.isEmpty else { return false }
-    if s.utf8.allSatisfy({ $0 < 128 }) && s.lowercased() == "currentcolor" { return true }
+    if s.utf8.allSatisfy({ $0 < 128 }) && cssAsciiLower(s) == "currentcolor" { return true }
     guard let (kind, inner) = c4ExtractFnCall(s) else { return false }
     let body = trimSvgWs(inner)
     guard !body.isEmpty else { return false }
@@ -1332,7 +1332,7 @@ func colorUsesCurrentColor(_ raw: String, depth: Int = 0) -> Bool {
         if !c4HasTopComma(body),
            let (lhsS, _) = c4SplitTopSlash(body),
            let lhs = c4SplitTopTokens(lhsS),
-           lhs.count >= 5, lhs[0].lowercased() == "from" {
+           lhs.count >= 5, cssAsciiLower(lhs[0]) == "from" {
             return colorUsesCurrentColor(lhs[1], depth: depth + 1)
         }
     }

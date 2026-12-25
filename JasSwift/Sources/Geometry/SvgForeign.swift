@@ -346,7 +346,7 @@ func evalCssCalc(
                 return out.isFinite ? (out, .len) : nil
             }
             let out: Double
-            switch unit.lowercased() {
+            switch cssAsciiLower(unit) {
             case "px": out = v
             case "in": out = v * 96.0
             case "cm": out = v * (96.0 / 2.54)
@@ -366,7 +366,7 @@ func evalCssCalc(
             return out.isFinite ? (out, .len) : nil
         case .angle:
             let out: Double
-            switch unit.lowercased() {
+            switch cssAsciiLower(unit) {
             case "deg": out = v
             case "grad": out = v * 0.9
             case "rad": out = v * (180.0 / Double.pi)
@@ -456,7 +456,7 @@ func evalCssCalc(
             var j = start + 1
             while j < n && isAsciiAlnumOrIdent(b[j]) { j += 1 }
             if j < n && b[j] == 40 { return nil }
-            let kw = String(decoding: b[start..<j], as: UTF8.self).lowercased()
+            let kw = cssAsciiLower(String(decoding: b[start..<j], as: UTF8.self))
             pos = j
             switch kw {
             case "pi": return (Double.pi, .num)
@@ -639,7 +639,7 @@ func lengthVp(_ s: String, _ whole: Double, _ font: Double, _ rootFont: Double, 
     }
     // Space before any unit (`2 px`, `50 %`) is invalid in CSS/SVG lengths (Row 702).
     if let first = rawUnit.unicodeScalars.first, isSvgWsScalar(first) { return nil }
-    let unit = rawUnit.lowercased()
+    let unit = cssAsciiLower(rawUnit)
     let out: Double
     switch unit {
     case "", "px": out = v
@@ -664,7 +664,7 @@ func lengthVp(_ s: String, _ whole: Double, _ font: Double, _ rootFont: Double, 
 /// A font size, in user units, inside a parent's.
 func fontSizeVp(_ s: String, _ parent: Double, _ rootFont: Double, _ rootVw: Double, _ rootVh: Double) -> Double? {
     let t = trimSvgWs(s)
-    switch t.lowercased() {
+    switch cssAsciiLower(t) {
     case "xx-small": return 9
     case "x-small": return 10
     case "small": return 13
@@ -1167,7 +1167,7 @@ private final class Opening {
     private func settlePathTransform(_ target: XMLElement) -> String? {
         if let disp = target.said("display") {
             let t = trimSvgWs(disp)
-            if isAsciiOnly(t) && t.lowercased() == "none" { return nil }
+            if isAsciiOnly(t) && cssAsciiLower(t) == "none" { return nil }
         }
         if target.said("transform") == nil && !cssTransformPendingAttrs.contains(where: { target.said($0) != nil }) {
             return nil
@@ -1365,7 +1365,7 @@ private func takesFromAbove(_ prop: String, _ raw: String) -> Bool {
 
 /// Whether `node` declares `transform: inherit`.
 private func inheritsTransform(_ node: XMLElement) -> Bool {
-    node.said(cssTransformAttr).map { trimmed($0).lowercased() } == "inherit"
+    node.said(cssTransformAttr).map { cssAsciiLower(trimmed($0)) } == "inherit"
 }
 
 /// A group round one element is that element, wearing what the group wore: a
@@ -1391,7 +1391,7 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
           !(node.said("color") != nil && only.said("color").map { v in
               let t = trimSvgWs(v)
-              return !(isAsciiOnly(t) && t.lowercased() == "currentcolor") && colorUsesCurrentColor(t)
+              return !(isAsciiOnly(t) && cssAsciiLower(t) == "currentcolor") && colorUsesCurrentColor(t)
           } == true),
           !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
@@ -1557,7 +1557,7 @@ private func parseCssLengthOrPct(_ raw: String, _ whole: Double, _ font: Double,
         return out.isFinite ? out : nil
     }
     let out: Double
-    switch unit.lowercased() {
+    switch cssAsciiLower(unit) {
     case "px": out = v
     case "in": out = v * 96.0
     case "cm": out = v * (96.0 / 2.54)
@@ -1596,7 +1596,7 @@ func parseCssAngleDeg(_ raw: String) -> Double? {
         return v == 0.0 ? 0.0 : nil
     }
     let out: Double
-    switch unit.lowercased() {
+    switch cssAsciiLower(unit) {
     case "deg": out = v
     case "grad": out = v * 0.9
     case "rad": out = v * (180.0 / Double.pi)
@@ -1726,7 +1726,7 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
     var rest = trimSvgWs(val)
     if rest.isEmpty { return nil }
     if isAsciiOnly(rest) {
-        let low = rest.lowercased()
+        let low = cssAsciiLower(rest)
         if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
@@ -1774,7 +1774,7 @@ private func parseCssTransformList(_ val: String, _ refW: Double, _ refH: Double
             nextRest = ""
         }
         guard let parts = splitTopLevelCommas(inner), !parts.isEmpty, !parts.contains(where: { $0.isEmpty }) else { return nil }
-        let name = nameRaw.lowercased()
+        let name = cssAsciiLower(nameRaw)
         let m: [Double]
         switch (name, parts.count) {
         case ("matrix", 6):
@@ -1893,7 +1893,7 @@ private enum CssTransformBox {
 private func parseCssTransformBox(_ val: String) -> CssTransformBox? {
     let s = trimSvgWs(val)
     guard isAsciiOnly(s) else { return nil }
-    switch s.lowercased() {
+    switch cssAsciiLower(s) {
     case "view-box", "initial", "unset", "revert": return .viewBox
     case "fill-box", "content-box": return .fillBox
     case "stroke-box", "border-box": return .strokeBox
@@ -1917,7 +1917,7 @@ private func parseCssTransformOrigin(
     if s.isEmpty { return nil }
     guard let tokens = splitTopLevelWs(s), !tokens.isEmpty, tokens.count <= 3 else { return nil }
     if tokens.count == 1 && isAsciiOnly(tokens[0]) {
-        let low = tokens[0].lowercased()
+        let low = cssAsciiLower(tokens[0])
         if low == "initial" || low == "unset" || low == "revert" {
             return (refX, refY)
         }
@@ -1925,7 +1925,7 @@ private func parseCssTransformOrigin(
     enum Kind { case h, v, c, l }
     func kindOf(_ tok: String) -> Kind {
         guard isAsciiOnly(tok) else { return .l }
-        switch tok.lowercased() {
+        switch cssAsciiLower(tok) {
         case "left", "right": return .h
         case "top", "bottom": return .v
         case "center": return .c
@@ -1934,7 +1934,7 @@ private func parseCssTransformOrigin(
     }
     func evalX(_ tok: String) -> Double? {
         if isAsciiOnly(tok) {
-            switch tok.lowercased() {
+            switch cssAsciiLower(tok) {
             case "left": return 0.0
             case "center": return 0.5 * refW
             case "right": return refW
@@ -1945,7 +1945,7 @@ private func parseCssTransformOrigin(
     }
     func evalY(_ tok: String) -> Double? {
         if isAsciiOnly(tok) {
-            switch tok.lowercased() {
+            switch cssAsciiLower(tok) {
             case "top": return 0.0
             case "center": return 0.5 * refH
             case "bottom": return refH
@@ -2003,7 +2003,7 @@ private func parseCssTranslateProp(_ val: String, _ refW: Double, _ refH: Double
     let s = trimSvgWs(val)
     if s.isEmpty { return nil }
     if isAsciiOnly(s) {
-        let low = s.lowercased()
+        let low = cssAsciiLower(s)
         if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
@@ -2037,7 +2037,7 @@ private func parseCssRotateProp(_ val: String) -> CssPropMatrix? {
     let s = trimSvgWs(val)
     if s.isEmpty { return nil }
     if isAsciiOnly(s) {
-        let low = s.lowercased()
+        let low = cssAsciiLower(s)
         if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
@@ -2050,7 +2050,7 @@ private func parseCssRotateProp(_ val: String) -> CssPropMatrix? {
     case 2:
         func axis(_ t: String) -> (Double, Double, Double)? {
             guard isAsciiOnly(t) else { return nil }
-            switch t.lowercased() {
+            switch cssAsciiLower(t) {
             case "x": return (1.0, 0.0, 0.0)
             case "y": return (0.0, 1.0, 0.0)
             case "z": return (0.0, 0.0, 1.0)
@@ -2087,7 +2087,7 @@ private func parseCssScaleProp(_ val: String) -> CssPropMatrix? {
     let s = trimSvgWs(val)
     if s.isEmpty { return nil }
     if isAsciiOnly(s) {
-        let low = s.lowercased()
+        let low = cssAsciiLower(s)
         if low == "none" || low == "initial" || low == "unset" || low == "revert" || low == "inherit" {
             return .clear
         }
@@ -2482,19 +2482,19 @@ private func leafRefBBox(_ node: XMLElement, includeStroke: Bool, unit: Double) 
     var activeStroke = false
     if includeStroke, let stRaw = node.said("stroke") {
         let st = trimSvgWs(stRaw)
-        if !st.isEmpty && st.lowercased() != "none" {
+        if !st.isEmpty && cssAsciiLower(st) != "none" {
             sw = node.said("stroke-width").flatMap(parseSvgNumberStrict) ?? 1.0
             if sw > 0.0 {
                 activeStroke = true
                 if let rawCap = node.said("stroke-linecap") {
-                    switch trimSvgWs(rawCap).lowercased() {
+                    switch cssAsciiLower(trimSvgWs(rawCap)) {
                     case "round": cap = .round
                     case "square": cap = .square
                     default: break
                     }
                 }
                 if let rawJoin = node.said("stroke-linejoin") {
-                    switch trimSvgWs(rawJoin).lowercased() {
+                    switch cssAsciiLower(trimSvgWs(rawJoin)) {
                     case "round": join = .round
                     case "bevel": join = .bevel
                     default: break
@@ -2600,7 +2600,7 @@ private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) 
         let found: (Double, Double, Double, Double)?
         if let nd = frames[frames.count - 1].left.popLast() {
             if flattenNonVisualTags.contains(nd.tag) || nd.tag == "symbol" { continue }
-            if let disp = nd.said("display"), trimSvgWs(disp).lowercased() == "none" { continue }
+            if let disp = nd.said("display"), cssAsciiLower(trimSvgWs(disp)) == "none" { continue }
             tf = nd.said("transform").flatMap { parseTransformString($0, scaleLengths: false) }
             if !shapeTags.contains(nd.tag) {
                 frames.append((elements(nd).reversed(), tf, nil))
@@ -2636,7 +2636,7 @@ private func nodeInheritedTransformValue(
     if let css = node.said(cssTransformAttr) {
         let s = trimSvgWs(css)
         if isAsciiOnly(s) {
-            let low = s.lowercased()
+            let low = cssAsciiLower(s)
             if low == "inherit" { return parentTf }
             if low == "none" || low == "initial" || low == "unset" || low == "revert" { return nil }
         }
@@ -2671,7 +2671,7 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     let tfOpt: Transform?
     if let css = cssTf {
         let trimmedCss = trimSvgWs(css)
-        if isAsciiOnly(trimmedCss) && trimmedCss.lowercased() == "inherit" {
+        if isAsciiOnly(trimmedCss) && cssAsciiLower(trimmedCss) == "inherit" {
             switch parentTf {
             case .none: tfOpt = nil
             case .some(.matrix(let m)): tfOpt = m
@@ -2884,7 +2884,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     default: break
     }
     if let vis = node.said("visibility") {
-        switch trimSvgWs(vis).lowercased() {
+        switch cssAsciiLower(trimSvgWs(vis)) {
         case "hidden", "collapse": here.hidden = true
         case "visible", "initial": here.hidden = false
         default: break
@@ -2898,7 +2898,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     for p in ["opacity", "fill-opacity", "stroke-opacity"] {
         if let rawOp = node.said(p) {
             let opS = trimSvgWs(rawOp)
-            if !["inherit", "unset", "revert", "initial"].contains(opS.lowercased()) {
+            if !["inherit", "unset", "revert", "initial"].contains(cssAsciiLower(opS)) {
                 if let v = parseCssAlpha(opS) {
                     let clamped = min(max(v, 0.0), 1.0)
                     if clamped != v || parseSvgNumberStrict(opS) == nil {
@@ -2915,7 +2915,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     remakeKeepPct(node, "stroke-dashoffset", font, rootFont, rootVw, rootVh, nonNegative: false)
     if let rawDa = node.said("stroke-dasharray") {
         let daS = trimSvgWs(rawDa)
-        let daLow = daS.lowercased()
+        let daLow = cssAsciiLower(daS)
         if !["inherit", "unset", "revert", "initial", "none"].contains(daLow) {
             if let words = splitCommaWsp(daS), !words.isEmpty {
                 var changed = false
@@ -2952,7 +2952,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     }
     for p in paintNames + fontNames + ["color"] {
         guard let v = node.said(p).map(trimSvgWs) else { continue }
-        let low = v.lowercased()
+        let low = cssAsciiLower(v)
         switch low {
         case "inherit", "unset", "revert": break
         case "initial": if p != lineName { here.named[p] = nil }
@@ -2972,7 +2972,7 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     }
     if let rawLs = node.said("letter-spacing") {
         let t = trimSvgWs(rawLs)
-        let low = t.lowercased()
+        let low = cssAsciiLower(t)
         switch low {
         case "inherit", "unset", "revert": break
         case "normal", "initial": here.ls = .normal
@@ -2999,7 +2999,7 @@ func ownSize(_ node: XMLElement, _ parent: Double, _ rootFont: Double, _ rootVw:
 private func remakeKeepPct(_ node: XMLElement, _ prop: String, _ font: Double, _ rootFont: Double, _ rootVw: Double, _ rootVh: Double, nonNegative: Bool) {
     if let raw = node.said(prop) {
         let s = trimSvgWs(raw)
-        if ["inherit", "unset", "revert", "initial"].contains(s.lowercased()) { return }
+        if ["inherit", "unset", "revert", "initial"].contains(cssAsciiLower(s)) { return }
         if s.hasSuffix("%") {
             let num = String(s.dropLast())
             if let v = parseSvgNumberStrict(num), !nonNegative || v >= 0 {
@@ -3186,7 +3186,7 @@ private func remakeNonNegative(_ node: XMLElement, _ p: String, _ read: (String)
 
 private func remakeChecked(_ node: XMLElement, _ p: String, nonNegative: Bool, _ read: (String) -> Double?) {
     guard let s = node.said(p).map(trimSvgWs),
-          !["inherit", "unset", "revert", "initial"].contains(s.lowercased()) else { return }
+          !["inherit", "unset", "revert", "initial"].contains(cssAsciiLower(s)) else { return }
     if let plain = parseSvgNumberStrict(s) {
         if nonNegative && plain < 0 { node.say(p, nil) }
         return
@@ -3224,7 +3224,7 @@ private func bothCorners(_ node: XMLElement) {
 
 private func resolveColorCurrentColor(_ val: String, _ current: String) -> String {
     let t = trimSvgWs(val)
-    if isAsciiOnly(t) && t.lowercased() == "currentcolor" { return current }
+    if isAsciiOnly(t) && cssAsciiLower(t) == "currentcolor" { return current }
     if !colorUsesCurrentColor(t) { return val }
     let curCss = parseCssColor4Raw(current) ?? c4BlackCss
     if let res = parseCssColor4Raw(t, currentColor: curCss), let formatted = formatCssColor4(res) {
@@ -3352,7 +3352,7 @@ private func settlePathLength(_ node: XMLElement, _ tag: String, _ unit: Double)
     guard let rawPl = node.said("pathLength") else { return }
     guard let rawDa = node.said("stroke-dasharray") else { return }
     let daTrim = trimSvgWs(rawDa)
-    if daTrim.isEmpty || (isAsciiOnly(daTrim) && daTrim.lowercased() == "none") { return }
+    if daTrim.isEmpty || (isAsciiOnly(daTrim) && cssAsciiLower(daTrim) == "none") { return }
     let pl = parseSvgNumberStrict(trimSvgWs(rawPl)) ?? 0.0
     if pl == 0.0 {
         node.say("stroke-dasharray", "none")
@@ -3388,7 +3388,7 @@ private func settlePathLength(_ node: XMLElement, _ tag: String, _ unit: Double)
 func systemLanguageOk(_ node: XMLElement) -> Bool {
     guard let raw = node.said("systemLanguage") else { return true }
     for part in raw.split(separator: ",", omittingEmptySubsequences: false) {
-        let tag = trimSvgWs(String(part)).lowercased()
+        let tag = cssAsciiLower(trimSvgWs(String(part)))
         if tag == "en" || tag.utf8.starts(with: "en-".utf8) {
             return true
         }
@@ -3595,7 +3595,7 @@ private func isNumber(_ node: XMLElement, _ p: String, _ unit: String) -> Bool {
 
 private func settleBsPx(_ raw: String?, _ here: Above) -> Double {
     guard let raw else { return 0.0 }
-    let s = trimSvgWs(raw).lowercased()
+    let s = cssAsciiLower(trimSvgWs(raw))
     switch s {
     case "", "baseline", "initial", "inherit", "unset", "revert": return 0.0
     case "super": return here.font / 3.0
@@ -3622,7 +3622,7 @@ private func isSvgTag(_ s: String, _ literal: String) -> Bool {
 private func isDisplayNone(_ node: XMLElement) -> Bool {
     guard let disp = node.said("display") else { return false }
     let t = trimSvgWs(disp)
-    return isAsciiOnly(t) && t.lowercased().utf8.elementsEqual("none".utf8)
+    return isAsciiOnly(t) && cssAsciiLower(t).utf8.elementsEqual("none".utf8)
 }
 
 /// Single O(N) iterative pass returning `ObjectIdentifier` for `node` and any
@@ -4308,7 +4308,7 @@ private let strokeInitialValues: [String: String] = [
 ]
 
 private func strokeKey(_ paint: [String: String]) -> [String?]? {
-    guard let st = paint["stroke"], trimSvgWs(st).lowercased() != "none" else { return nil }
+    guard let st = paint["stroke"], cssAsciiLower(trimSvgWs(st)) != "none" else { return nil }
     return strokePropNames.map { paint[$0] }
 }
 
@@ -4318,7 +4318,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
     var named = here.named
     var runs = runs
     if !ours {
-        let dispIsNone = node.said("display").map { isAsciiOnly($0) && trimSvgWs($0).lowercased() == "none" } ?? false
+        let dispIsNone = node.said("display").map { isAsciiOnly($0) && cssAsciiLower(trimSvgWs($0)) == "none" } ?? false
         if !dispIsNone {
             let hasNonEmpty = runs.contains { !$0.text.isEmpty }
             let allHidden = !hasNonEmpty ? here.hidden : runs.filter { !$0.text.isEmpty }.allSatisfy { $0.hidden }
@@ -4327,7 +4327,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             } else if runs.contains(where: { $0.hidden }) {
                 let td = named["text-decoration"]
                 let pushTd = td.map {
-                    let low = trimSvgWs($0).lowercased()
+                    let low = cssAsciiLower(trimSvgWs($0))
                     return !low.isEmpty && low != "none"
                 } ?? false
                 if pushTd {
@@ -4357,7 +4357,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             } else {
                 func fillKey(_ p: [String: String]) -> [String?] {
                     let f = p["fill"]
-                    let op = (f?.lowercased() == "none") ? nil : p["fill-opacity"]
+                    let op = (f.map(cssAsciiLower) == "none") ? nil : p["fill-opacity"]
                     return [f, op]
                 }
                 let fk0 = fillKey(first)
@@ -4390,7 +4390,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
                 if let f = rp["fill"] {
                     runs[i].attrs["fill"] = f
                 }
-                if let op = rp["fill-opacity"], (rp["fill"]?.lowercased() != "none") {
+                if let op = rp["fill-opacity"], (rp["fill"].map(cssAsciiLower) != "none") {
                     runs[i].attrs["fill-opacity"] = op
                 } else {
                     runs[i].attrs.removeValue(forKey: "fill-opacity")
@@ -4515,7 +4515,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
                            at: letters ? next : Place(), font: here.font, hidden: here.hidden))
             if letters { next = Place() }
         } else if let e = child as? XMLElement {
-            if let disp = e.said("display"), isAsciiOnly(disp) && trimSvgWs(disp).lowercased() == "none" {
+            if let disp = e.said("display"), isAsciiOnly(disp) && cssAsciiLower(trimSvgWs(disp)) == "none" {
                 // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
                 // (SvgLines.swift) when an external editor stripped `jas:lines="placed"`.
                 let txt = svgOwnText(e)          // its own letters: a run of white space alone has the gap mark before it
@@ -4582,7 +4582,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
 private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _ textFont: Double, _ aroundLs: LetterSpacing) {
     if let v = node.said("letter-spacing") {
         node.say("letter-spacing", nil)
-        let low = trimSvgWs(v).lowercased()
+        let low = cssAsciiLower(trimSvgWs(v))
         if low == "normal" || low == "initial" {
             if aroundLs != .normal {
                 node.say("letter-spacing", "0em")
