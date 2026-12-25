@@ -1714,7 +1714,7 @@ struct Opening<'a> {
 
 impl<'a> Opening<'a> {
     fn target(&self, node: &XmlNode) -> Option<(&'a XmlNode, bool)> {
-        let href = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
+        let href = super::svg_href_in(&node.attrs)?;
         let tid = super::link_fragment_id(href)?;
         self.named.get(tid.as_str()).map(|n| (n.node, n.held))
     }
@@ -1788,7 +1788,7 @@ impl<'a> Opening<'a> {
             let boxed = tag == "svg" || (tag == "symbol" && (copy.attrs.contains_key("viewBox") || sized && cuts()));
             if boxed || tag == "symbol" { copy.tag = if boxed { "svg" } else { "g" }.into(); }
             if soft_cut { copy.attrs.insert(SOFT_VP_CLIP.into(), String::new()); }
-            for p in ["href", "xlink:href"] { use_node.attrs.remove(p); }
+            for p in ["href", super::XLINK_HREF_ATTR] { use_node.attrs.remove(p); }
             for p in ["width", "height"] {
                 if let Some(v) = use_node.attrs.remove(p).filter(|_| boxed) { copy.attrs.insert(p.into(), v); }
             }
@@ -3666,7 +3666,7 @@ fn leaf_ref_bbox(node: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
 const NOTHING: Option<(f64, f64, f64, f64)> = Some((0.0, 0.0, 0.0, 0.0));
 
 fn use_href_id(node: &XmlNode) -> Option<String> {
-    let href = node.attrs.get("href").or_else(|| node.attrs.get("xlink:href"))?;
+    let href = super::svg_href_in(&node.attrs)?;
     super::link_fragment_id(href)
 }
 

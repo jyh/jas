@@ -240,6 +240,22 @@
       "expected_kinds": [],
       "expected_sentence": null,
       "expected_overwrite_visible": false
+    },
+    {
+      "name": "use_ns1_href_image",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:ns1=\"http://www.w3.org/1999/xlink\" viewBox=\"0 0 100 100\"><defs><image id=\"im\" width=\"10\" height=\"10\" ns1:href=\"a.png\"/></defs><use ns1:href=\"#im\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": ["image"],
+      "expected_sentence": "This file has things that were left out: images.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "use_wrong_xlink_uri_image_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://x\" viewBox=\"0 0 100 100\"><defs><image id=\"im\" width=\"10\" height=\"10\" href=\"a.png\"/></defs><use xlink:href=\"#im\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
     }
   ]
 }

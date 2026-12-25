@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — XLink `href` follows its XML namespace URI rather than a literal `xlink:` prefix
+
+SVG `<use>`, gradient, and `<textPath>` links declared under any prefix bound to `http://www.w3.org/1999/xlink` (such as `ns1:href` written by XML serializers) now resolve their targets in Rust and on the Mac, matching Chrome and the reference. Conversely, `xlink:href` bound to a different namespace URI no longer resolves a target in any port.
+
 ## 2026-12-25 — A `<clipPath>` cuts only with shapes, text, and `<use>` pointing straight at them (every app)
 
 **Affects:** an opened or pasted SVG whose `<clipPath>` holds a `<g>`, `<a>`, `<switch>`, `<svg>`, or a `<use>` pointing to another `<use>`, a `<g>`, or a `<symbol>`.
