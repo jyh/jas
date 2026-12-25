@@ -651,7 +651,8 @@ pub fn close_dialog_in(store: &mut StateStore, model: Option<&mut Model>) {
 /// the bytes the document was last opened from or saved as), the document
 /// becomes what OPENING those bytes gives (the root's sheet, the artboard
 /// invariant, nothing selected), as ONE undoable step, and reads clean.
-/// Otherwise nothing changes. Returns whether it ran.
+/// Otherwise nothing changes, nor when that version is not well-formed XML
+/// (reverting to an empty drawing would lose this one). Returns whether it ran.
 ///
 /// THE ORDER, the same in every port: a transaction still open when it runs
 /// holds an earlier edit, which is committed first as its own step (joined,
@@ -667,8 +668,8 @@ pub fn revert_document(model: &mut Model, saved_svg: Option<&str>) -> bool {
     if !model.is_modified() {
         return false;
     }
-    let Some(svg) = saved_svg else { return false };
-    model.edit_document(crate::geometry::svg::open_svg_document(svg));
+    let Some(saved) = saved_svg.and_then(crate::geometry::svg::try_open_svg_document) else { return false };
+    model.edit_document(saved);
     model.mark_saved();
     true
 }
@@ -16591,6 +16592,9 @@ mod revert_document_tests {
         let edited = document_to_test_json(m.document());
         assert!(m.is_modified(), "CONTROL: modified");
         assert!(!revert_document(&mut m, None), "no saved version");
+        assert_eq!(document_to_test_json(m.document()), edited);
+        // A saved version damaged since: an empty drawing in place of this one would lose it.
+        assert!(!revert_document(&mut m, Some(&svg[..svg.len() / 2])), "a saved version that does not open");
         assert_eq!(document_to_test_json(m.document()), edited);
         assert!(m.is_modified());
     }

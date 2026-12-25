@@ -43,7 +43,8 @@ enum MenuActions {
     /// ``HostDocument/savedText`` in the app), install the document Open gives
     /// (the root's sheet, the artboard invariant, nothing selected), not the
     /// bare codec read, as ONE undoable step, then mark the document clean.
-    /// Otherwise nothing changes. Returns whether it ran.
+    /// Otherwise nothing changes, nor when that version is not well-formed XML
+    /// (reverting to an empty drawing would lose this one). Returns whether it ran.
     ///
     /// THE ORDER, the same in every port (Rust `effects::revert_document`, the
     /// reference's `StateStore.revert_document`): a transaction still open
@@ -53,9 +54,9 @@ enum MenuActions {
     @discardableResult
     static func revertDocument(_ model: Model, saved: () -> String?) -> Bool {
         if model.isInTransaction { model.commitTxn() }
-        guard model.isModified, let svg = saved() else { return false }
+        guard model.isModified, let version = saved().flatMap(tryDocumentForOpen) else { return false }
         // editDocument self-brackets one undo step.
-        model.editDocument(documentForOpen(svg))
+        model.editDocument(version)
         model.markSaved()
         return true
     }

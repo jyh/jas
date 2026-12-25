@@ -250,10 +250,16 @@ def _svg_text_folds(s: str) -> bool:
     return s.startswith(" ") or s.endswith(" ") or "  " in s or "\t" in s
 
 
+# Every character XML 1.0 has no way to say (section 2.2), not even by its number.
+_NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
 def _escape_xml(s: str) -> str:
     """Escape XML special characters including double quotes, matching Rust
-    ``escape_xml``. Used for every string emitted into XML by this serializer."""
-    return _sax_escape(s, _QUOTE)
+    ``escape_xml``. Used for every string emitted into XML by this serializer.
+    A character no file can hold is left out: with it the saved drawing would
+    not open again."""
+    return _sax_escape(_NOT_XML.sub("", s), _QUOTE)
 
 
 def _stroke_profile_attrs(width_points, stroke_brush: str | None,
@@ -15955,6 +15961,15 @@ def try_svg_to_document(svg: str) -> Document | None:
     except ET.ParseError:
         return None
     return _svg_root_to_document(root, svg)
+
+
+def open_svg_or_refuse(svg: str, filename: str) -> tuple[Document | None, dict | None]:
+    """What File > Open does with a file's text: ``(document, None)``, or, for
+    text that is not well-formed XML, ``(None, params)`` for
+    ``workspace/dialogs/open_refused_notice.yaml``, and no canvas is opened.
+    Mirrors Rust and Swift."""
+    doc = try_svg_to_document(svg)
+    return (doc, None) if doc is not None else (None, {"filename": filename})
 
 
 def svg_to_document(svg: str) -> Document:

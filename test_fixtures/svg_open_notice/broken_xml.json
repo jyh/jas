@@ -1,5 +1,5 @@
 {
-  "_doc": "Shared broken-XML corpus (row 825): ill-formed XML files must be refused by try_svg_to_document / trySvgToDocument (returning None / nil) and yield a single empty layer named \"Layer\" from svg_to_document / svgToDocument (never opening partial artwork or overwriting a duplicate attribute) across Rust, Swift, and Python. Positive controls pin valid XML shapes that must still open.",
+  "_doc": "Shared broken-XML corpus (row 825): ill-formed XML files must be refused by try_svg_to_document / trySvgToDocument (returning None / nil) and yield a single empty layer named \"Layer\" from svg_to_document / svgToDocument (never opening partial artwork or overwriting a duplicate attribute) across Rust, Swift, and Python. Positive controls pin valid XML shapes that must still open. File > Open asks open_svg_or_refuse / openSvgOrRefuse instead: a refused file opens no canvas at all, and `refused_notice` is what the person is told (workspace/dialogs/open_refused_notice.yaml), the same for every ill-formed case. The cases named stray_amp_in_* stop Foundation's own parser with a segmentation fault (macOS 27.3), so the Mac must refuse them before it.",
   "cases": [
     {
       "name": "duplicate_attr_on_child",
@@ -233,7 +233,52 @@
     },
     {
       "name": "formfeed_in_markup",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect\u000cx=\"10\" width=\"10\" height=\"10\"/></svg>",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect\fx=\"10\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "stray_amp_in_default_namespace",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg?a&b\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "stray_amp_in_a_child_default_namespace",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><g xmlns=\"a&b\"><rect width=\"10\" height=\"10\"/></g></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "stray_amp_in_xml_space",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xml:space=\"&preserve\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "stray_amp_and_an_accent_in_default_namespace",
+      "svg": "<svg xmlns=\"a&\u0301b\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "zero_char_ref_in_default_namespace",
+      "svg": "<svg xmlns=\"&#0;\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "char_ref_past_unicode_in_default_namespace",
+      "svg": "<svg xmlns=\"&#99999999999;\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "signed_char_ref_in_default_namespace",
+      "svg": "<svg xmlns=\"&#+65;\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "letter_in_decimal_char_ref_in_xml_space",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xml:space=\"&#4A;\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "control_char_in_prolog_comment",
+      "svg": "<!-- a\u000bb --><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
       "well_formed": false
     },
     {
@@ -265,6 +310,26 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
       "well_formed": true,
       "expected_elements": 0
+    },
+    {
+      "name": "valid_amp_in_comment_cdata_and_instruction",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><!-- xmlns=\"a&b\" --><?x a&b?><style><![CDATA[ a&b ]]></style><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "valid_char_refs_in_default_namespace",
+      "svg": "<svg xmlns=\"http:&#47;&#x2F;www.w3.org&#x2f;2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
     }
-  ]
+  ],
+  "refused_notice": {
+    "filename": "my drawing.svg",
+    "summary": "The File Was Not Opened",
+    "lines": [
+      "my drawing.svg is not a complete SVG drawing. It may be damaged or cut short.",
+      "The file itself was not changed."
+    ]
+  }
 }

@@ -141,7 +141,8 @@ def test_broken_xml_corpus():
     with open(BROKEN_XML_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) == 52
+    assert len(cases) == 63
+    notice = data["refused_notice"]
     for case in cases:
         name = case["name"]
         svg = case["svg"]
@@ -153,9 +154,25 @@ def test_broken_xml_corpus():
             assert len(fallback.layers) == 1, f"{name}: expected 1 layer"
             assert len(fallback.layers[0].children) == 0, f"{name}: expected empty layer"
             assert fallback.layers[0].name == "Layer", f"{name}: expected Layer fallback"
+            assert svg_mod.open_svg_or_refuse(svg, notice["filename"]) == (None, {"filename": notice["filename"]}), name
         else:
             assert got is not None, f"{name}: expected Document from try_svg_to_document"
+            assert svg_mod.open_svg_or_refuse(svg, notice["filename"]) == (got, None), name
             count = sum(len(l.children) for l in got.layers)
             assert count == case["expected_elements"], (
                 f"{name}: expected {case['expected_elements']} elements, got {count}"
             )
+
+
+def test_a_refused_file_says_so():
+    """What a person is told of a file that is not well-formed: ``open_refused_notice.yaml``, in the corpus's words."""
+    with open(BROKEN_XML_PATH, encoding="utf-8") as f:
+        want = json.load(f)["refused_notice"]
+    ws = load_workspace(os.path.join(REPO_ROOT, "workspace"))
+    spec = ws["dialogs"]["open_refused_notice"]
+    assert spec["summary"] == want["summary"]
+    _, params = svg_mod.open_svg_or_refuse("<svg", want["filename"])
+    dlg = _open_dialog_state(ws, "open_refused_notice", params)
+    ctx = {"state": {}, "dialog": dlg["state"], "param": dlg["params"]}
+    lines = [evaluate_text(c["content"], ctx) for c in spec["content"]["children"] if c.get("type") == "text"]
+    assert lines == want["lines"]

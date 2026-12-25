@@ -58,8 +58,48 @@ func svgForParser(_ svg: String) -> String? {
     let svg = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     var entities: [(String, String)] = []
     guard let rest = afterProlog(svg, &entities),
-          let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities) else { return nil }
+          svg[..<rest.startIndex].unicodeScalars.allSatisfy({ isXmlChar($0.value) }),
+          let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities),
+          !holdsAStrayAmpersand(body) else { return nil }
     return markTextGaps(body)
+}
+
+/// Whether an `&` of the file begins no reference XML has (`xmlns="a&b"`,
+/// `xml:space="&#0;"`). Such a file is malformed, and Foundation's parser does
+/// not always refuse it: in some attributes it STOPS THE APP (a segmentation
+/// fault, macOS 27.3, measured 2026-12-24). A comment, an instruction and a
+/// CDATA section may say what they like.
+private func holdsAStrayAmpersand(_ body: String) -> Bool {
+    func found(_ text: String) -> Bool {
+        // By bytes: a `&` and an accent after it are one letter to a String.
+        text.utf8.split(separator: 0x26, omittingEmptySubsequences: false).dropFirst().contains { !beginsAReference($0) }
+    }
+    guard found(body) else { return false }
+    return found(body.replacingOccurrences(of: #"(?s)<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>"#, with: "",
+                                           options: .regularExpression))
+}
+
+/// Whether what follows an `&` is one of XML's five names, or a character XML
+/// has by its number, and its `;`.
+private func beginsAReference(_ after: Substring.UTF8View) -> Bool {
+    guard let end = after.firstIndex(of: 0x3B) else { return false }
+    let name = after[..<end]
+    if ["amp", "lt", "gt", "quot", "apos"].contains(where: { name.elementsEqual($0.utf8) }) { return true }
+    guard name.first == 0x23 else { return false }
+    let hex = name.dropFirst().first == 0x78
+    var code: UInt32 = 0
+    let digits = name.dropFirst(hex ? 2 : 1)
+    for d in digits {
+        guard let v = Character(Unicode.Scalar(d)).hexDigitValue, hex || v < 10, code <= 0x10FFFF else { return false }
+        code = code * (hex ? 16 : 10) + UInt32(v)
+    }
+    return !digits.isEmpty && isXmlChar(code)
+}
+
+/// XML 1.0 §2.2 `Char`: every character a file can hold.
+func isXmlChar(_ c: UInt32) -> Bool {
+    c == 0x9 || c == 0xA || c == 0xD || (0x20...0xD7FF).contains(c) || (0xE000...0xFFFD).contains(c)
+        || (0x10000...0x10FFFF).contains(c)
 }
 
 /// Whether the first element of `text` is an `<svg>`, whatever a program puts

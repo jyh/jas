@@ -109,3 +109,15 @@ private func artwork(_ doc: Document) -> String {
     #expect(!MenuActions.revertDocument(clean, saved: { read += 1; return saved }))
     #expect(read == 0, "an unmodified revert never reads the saved version (on the Mac, the disk)")
 }
+
+/// A file damaged since it was opened: an empty drawing in place of this one
+/// would lose it, so nothing changes (Rust `no_saved_version_or_no_edit_reverts_to_nothing`).
+@Test func aSavedVersionThatDoesNotOpenRevertsToNothing() {
+    let model = Model(document: documentForOpen(saved))
+    model.editDocument(Document(layers: [Layer(name: "edited", children: [])]))
+    let edited = documentToTestJson(model.document)
+    #expect(!MenuActions.revertDocument(model, saved: { String(saved.dropLast(8)) }))
+    #expect(documentToTestJson(model.document) == edited)
+    #expect(model.isModified)
+    #expect(MenuActions.revertDocument(model, saved: { saved }), "CONTROL: the whole file reverts")
+}

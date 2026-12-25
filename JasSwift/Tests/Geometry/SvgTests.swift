@@ -1872,6 +1872,28 @@ private func spelledMultiplier(_ v: Double) -> String {
     }
 }
 
+/// `svg_save/characters.json`: the one function that puts a string in the file,
+/// and a text saved and opened again.
+@Test func charactersAFileCanNotHold() throws {
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures").appendingPathComponent("svg_save/characters.json")
+    let data = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let cases = try #require(data["cases"] as? [[String: Any]])
+    #expect(cases.count == 9)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let said = try #require(c["in"] as? String)
+        let want = try #require(c["out"] as? String)
+        #expect(escapeXml(said).utf8.elementsEqual(want.utf8), "\(name)")
+        let text = Element.text(Text(x: 9, y: 20, tspans: [Tspan(id: 0, content: said)]))
+        let saved = documentToSvg(Document(layers: [Layer(children: [text])]))
+        #expect(saved.range(of: ">\(want)<", options: .literal) != nil, "\(name):\n\(saved)")
+        #expect(trySvgToDocument(saved) != nil, "\(name): the saved drawing does not open")
+    }
+}
+
 @Test func defaultAttrsIdempotenceCorpus() throws {
     let url = URL(fileURLWithPath: #file)
         .deletingLastPathComponent()
@@ -2567,14 +2589,26 @@ private func everyFieldTspan() -> Tspan {
 }
 
 /// Shared broken-XML corpus (`svg_open_notice/broken_xml.json`, row 825).
-@Test func svgBrokenXmlCorpus() throws {
+@Test @MainActor func svgBrokenXmlCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 52)
+    #expect(cases.count == 63)
+    let notice = try #require(fixture["refused_notice"] as? [String: Any])
+    let filename = try #require(notice["filename"] as? String)
+    let lines = try #require(notice["lines"] as? [String])
+    // What the person is told, in the words of open_refused_notice.yaml.
+    let spec = try #require(try #require(WorkspaceData.load()).dialog("open_refused_notice"))
+    #expect(spec["summary"] as? String == notice["summary"] as? String)
+    let children = try #require((spec["content"] as? [String: Any])?["children"] as? [[String: Any]])
+    let templates = children.filter { $0["type"] as? String == "text" }.compactMap { $0["content"] as? String }
+    func said(_ params: [String: Any]) -> [String] {
+        guard let ds = openYamlDialog(dialogId: "open_refused_notice", rawParams: params, liveState: [:]) else { return [] }
+        return templates.map { evaluateText($0, context: ["state": [:] as [String: Any], "dialog": ds.state, "param": ds.params]) }
+    }
     for c in cases {
         let name = try #require(c["name"] as? String)
         let svg = try #require(c["svg"] as? String)
@@ -2582,6 +2616,11 @@ private func everyFieldTspan() -> Tspan {
         let got = trySvgToDocument(svg)
         if !wellFormed {
             #expect(got == nil, "\(name): expected nil from trySvgToDocument")
+            if case .refused(let params) = openSvgOrRefuse(svg, filename: filename) {
+                #expect(said(params) == lines, "\(name)")
+            } else {
+                Issue.record("\(name): opened")
+            }
             let fallback = svgToDocument(svg)
             #expect(fallback.layers.count == 1, "\(name): expected 1 layer")
             #expect(fallback.layers[0].children.isEmpty, "\(name): expected empty layer")
@@ -2591,6 +2630,7 @@ private func everyFieldTspan() -> Tspan {
             let count = doc.layers.reduce(0) { $0 + $1.children.count }
             let want = try #require(c["expected_elements"] as? Int)
             #expect(count == want, "\(name): expected \(want) elements, got \(count)")
+            if case .refused = openSvgOrRefuse(svg, filename: filename) { Issue.record("\(name): refused") }
         }
     }
 }
@@ -3275,7 +3315,7 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 449)
+    #expect(cases.count >= 450)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))

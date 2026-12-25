@@ -700,10 +700,20 @@ fn link_to(target: &str) -> String {
 }
 
 fn escape_xml(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            // A character no file can hold is left out: with it the saved
+            // drawing would not open again.
+            c if is_xml_char(c as u32) => out.push(c),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// A standard `<linearGradient>` / `<radialGradient>` read from the file
@@ -13684,6 +13694,16 @@ pub fn try_open_svg_document(svg: &str) -> Option<Document> {
     Some(doc)
 }
 
+/// What File > Open does with a file's text: the document, with its pages, or,
+/// for text that is not well-formed XML, the parameters of
+/// `workspace/dialogs/open_refused_notice.yaml`. A refused file opens NO canvas:
+/// an empty one under the file's own name looks like the drawing, and saving it
+/// would put an empty drawing in its place.
+pub fn open_svg_or_refuse(svg: &str, filename: &str) -> Result<Document, serde_json::Map<String, serde_json::Value>> {
+    try_open_svg_document(svg)
+        .ok_or_else(|| serde_json::Map::from_iter([("filename".to_string(), filename.into())]))
+}
+
 /// The pages a person gets on open: the root's stated sheet when the file
 /// declares none, then the at-least-one-artboard invariant (ARTBOARDS.md).
 fn open_pages(doc: &mut Document, svg: &str) {
@@ -17747,6 +17767,25 @@ mod tests {
     }
 
     #[test]
+    fn characters_a_file_can_not_hold() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/characters.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid characters.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert_eq!(cases.len(), 9);
+        for case in cases {
+            let (name, said, want) = (&case["name"], case["in"].as_str().unwrap(), case["out"].as_str().unwrap());
+            assert_eq!(escape_xml(said), want, "{name}");
+            let text = TextElem::from_string(9.0, 20.0, said, "sans-serif", 16.0, "normal", "normal", "none", 0.0, 0.0,
+                None, None, CommonProps::default());
+            let mut doc = svg_to_document(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>"#);
+            doc.layers[0].children_mut().unwrap()[0] = std::rc::Rc::new(Element::Text(text));
+            let saved = document_to_svg(&doc);
+            assert!(saved.contains(&format!(">{want}<")), "{name}:\n{saved}");
+            assert!(try_svg_to_document(&saved).is_some(), "{name}: the saved drawing does not open");
+        }
+    }
+
+    #[test]
     fn default_attrs_idempotence_corpus() {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_save/default_attrs_idempotence.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid default_attrs_idempotence.json");
@@ -18498,7 +18537,20 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 52);
+        assert_eq!(cases.len(), 63);
+        let notice = &data["refused_notice"];
+        let filename = notice["filename"].as_str().unwrap();
+        // What the person is told, in the words of open_refused_notice.yaml.
+        let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
+        let spec = ws.dialog("open_refused_notice").expect("open_refused_notice dialog exists");
+        assert_eq!(spec["summary"], notice["summary"]);
+        let said = |params: &serde_json::Map<String, serde_json::Value>| -> Vec<serde_json::Value> {
+            let ds = crate::interpreter::dialog_state::build_dialog_state(
+                "open_refused_notice", params, &serde_json::Map::new(), &serde_json::Value::Null).expect("the dialog opens");
+            let ctx = serde_json::json!({ "state": {}, "dialog": ds.state, "param": ds.params });
+            spec["content"]["children"].as_array().unwrap().iter().filter(|c| c["type"] == "text")
+                .map(|c| crate::interpreter::expr::eval_text(c["content"].as_str().unwrap(), &ctx).into()).collect()
+        };
         let mut failed = Vec::new();
         for c in cases {
             let name = c["name"].as_str().unwrap();
@@ -18513,6 +18565,10 @@ mod damaged_path_data_tests {
                 if try_open_svg_document(svg).is_some() {
                     failed.push(format!("{name}: expected None from try_open_svg_document, got Some"));
                     continue;
+                }
+                match open_svg_or_refuse(svg, filename) {
+                    Err(params) if serde_json::json!(said(&params)) == notice["lines"] => {}
+                    other => failed.push(format!("{name}: opened, or said {:?}", other.map(|_| ()).map_err(|p| said(&p)))),
                 }
                 let fallback = svg_to_document(svg);
                 if fallback.layers.len() != 1
@@ -18530,6 +18586,9 @@ mod damaged_path_data_tests {
                 let want = c["expected_elements"].as_u64().unwrap() as usize;
                 if count != want {
                     failed.push(format!("{name}: expected {want} elements, got {count}"));
+                }
+                if open_svg_or_refuse(svg, filename).is_err() {
+                    failed.push(format!("{name}: refused"));
                 }
             }
         }
@@ -19331,7 +19390,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 449);
+        assert!(cases.len() >= 450);
         each_twin(cases);
     }
 
