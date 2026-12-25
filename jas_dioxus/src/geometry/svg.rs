@@ -2980,7 +2980,7 @@ const FLATTEN_INHERITED_ATTRS: &[&str] = &[
     "color",
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
-    "dominant-baseline",
+    "dominant-baseline", "direction",
     "visibility",
 ];
 
@@ -11204,6 +11204,7 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             else { is_valid_css_geometry_length(s, false, true).then(|| s.to_string()) }
         }
         "text-anchor" => matches!(low.as_str(), "start" | "middle" | "end").then_some(low),
+        "direction" => matches!(low.as_str(), "ltr" | "rtl").then_some(low),
         "text-decoration" => parse_css_text_decoration(s, is_css),
         "text-decoration-line" => parse_css_text_decoration_line(s),
         "font-variant" => matches!(
@@ -19135,7 +19136,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 436);
+        assert!(cases.len() >= 441);
         each_twin(cases);
     }
 

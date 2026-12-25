@@ -4791,7 +4791,7 @@ private let flattenInheritedAttrs: [String] = [
     "color",
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
-    "dominant-baseline",
+    "dominant-baseline", "direction",
     "visibility",
 ]
 let flattenNonVisualTags: Set<String> = [
@@ -9913,6 +9913,7 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         if low == "normal" { return "normal" }
         return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
     case "text-anchor": return (low == "start" || low == "middle" || low == "end") ? low : nil
+    case "direction": return (cssSame(low, "ltr") || cssSame(low, "rtl")) ? low : nil
     case "text-decoration": return parseCssTextDecoration(s, isCss: isCss)
     case "text-decoration-line": return parseCssTextDecorationLine(s)
     case "font-variant":
