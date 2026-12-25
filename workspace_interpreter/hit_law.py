@@ -362,27 +362,7 @@ def leaf_painted_hit(elem, px, py, outline_mode: bool, resolver, to_doc=None) ->
         return False
     px, py = local
     leaf_to_doc = _compose_to_doc(to_doc, getattr(elem, "transform", None))
-    from geometry.element import ReferenceElem, TransformedElem, Visibility, Within
-    if isinstance(elem, TransformedElem):
-        vis = Visibility.OUTLINE if outline_mode else Visibility.PREVIEW
-        if elem.scale_strokes:
-            inv = elem.matrix.inverse()
-            if inv is None:
-                return False
-            lx, ly = inv.apply_point(px, py)
-            return painted_hit(
-                elem.child, lx, ly, vis, resolver,
-                _compose_to_doc(leaf_to_doc, elem.matrix),
-            )
-        if blocks_hit(elem.child, vis) is None:
-            return False
-        from geometry.live import DEFAULT_PRECISION
-        from geometry.transformed import drawn_kept
-        dk = drawn_kept(elem, DEFAULT_PRECISION, resolver)
-        if dk is None:
-            return False
-        drawn, within = dk
-        return painted_hit(drawn, px, py, vis, within, leaf_to_doc)
+    from geometry.element import ReferenceElem, Visibility, Within
     if isinstance(elem, ReferenceElem):
         original = elem.drawn(resolver)
         return original is not None and painted_hit(
@@ -446,11 +426,11 @@ def painted_hit(elem, px, py, cap, resolver, to_doc=None) -> bool:
             local = to_local(cur, cx, cy)
             if local is None:
                 continue
+            inv = cur.matrix.inverse()
+            if inv is None:
+                continue
             after_own = _compose_to_doc(cur_to_doc, getattr(cur, "transform", None))
             if cur.scale_strokes:
-                inv = cur.matrix.inverse()
-                if inv is None:
-                    continue
                 lx, ly = inv.apply_point(local[0], local[1])
                 stack.append((
                     cur.child, lx, ly, vis, cur_res, ref_depth,

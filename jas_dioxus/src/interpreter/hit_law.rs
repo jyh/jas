@@ -400,10 +400,10 @@ fn leaf_painted_hit_in(
     let leaf_to_doc = compose_to_doc(to_doc, elem.transform());
     if let Element::Live(LiveVariant::Transformed(t)) = elem {
         let vis = if outline_mode { Visibility::Outline } else { Visibility::Preview };
+        let Some(inv) = t.matrix.inverse() else {
+            return false;
+        };
         if t.scale_strokes {
-            let Some(inv) = t.matrix.inverse() else {
-                return false;
-            };
             let (lx, ly) = inv.apply_point(px, py);
             let next_to_doc = compose_to_doc(leaf_to_doc.as_ref(), Some(&t.matrix));
             return painted_hit_in(&t.child, lx, ly, vis, resolver, next_to_doc.as_ref());
@@ -541,8 +541,8 @@ mod tests {
             .expect("painted_hit.json");
         let corpus: serde_json::Value = serde_json::from_str(&text).unwrap();
         let cases = corpus["cases"].as_array().unwrap();
-        // Anti-vacuity: the corpus is the reference's 83 rows (a floor).
-        assert!(cases.len() >= 83, "corpus has {} rows", cases.len());
+        // Anti-vacuity: the corpus is the reference's 99 rows (a floor).
+        assert!(cases.len() >= 99, "corpus has {} rows", cases.len());
         let mut failures = Vec::new();
         for case in cases {
             let doc = test_json_to_document(&case["document"].to_string());
