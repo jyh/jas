@@ -1105,6 +1105,98 @@ enum StdGradientPaint {
     Gradient(Gradient),
 }
 
+/// Leaf unstroked SVG 2 geometric bounding box (`None` for empty shapes or live refs).
+fn leaf_object_bbox(elem: &Element) -> Option<(f64, f64, f64, f64)> {
+    match elem {
+        Element::Rect(e) => Some((e.x, e.y, e.width, e.height)),
+        Element::Ellipse(e) => Some((e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0)),
+        Element::Line(e) => Some((e.x1.min(e.x2), e.y1.min(e.y2), (e.x2 - e.x1).abs(), (e.y2 - e.y1).abs())),
+        Element::Polyline(e) => {
+            if e.points.is_empty() { return None; }
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in &e.points { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
+            Some((x0, y0, x1 - x0, y1 - y0))
+        }
+        Element::Polygon(e) => {
+            if e.points.is_empty() { return None; }
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in &e.points { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
+            Some((x0, y0, x1 - x0, y1 - y0))
+        }
+        Element::Path(e) => (!e.d.is_empty()).then(|| crate::geometry::element::path_bounds(&e.d)),
+        Element::TextPath(e) => (!e.d.is_empty()).then(|| crate::geometry::element::path_bounds(&e.d)),
+        Element::Text(e) => Some(if e.is_area_text() {
+            (e.x, e.y, e.width, e.height)
+        } else {
+            crate::geometry::element::point_text_box(e)
+        }),
+        Element::Group(_) | Element::Layer(_) | Element::Live(_) => None,
+    }
+}
+
+/// Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
+/// coordinate space (ignoring stroke width, empty child groups, and
+/// `display="none"` children; iterative for deep groups).
+fn object_bounding_box(elem: &Element) -> (f64, f64, f64, f64) {
+    let top_children = match elem {
+        Element::Group(g) => &g.children,
+        Element::Layer(l) => &l.children,
+        _ => return leaf_object_bbox(elem).unwrap_or((0.0, 0.0, 0.0, 0.0)),
+    };
+    let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
+    let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut stack: Vec<(&Element, Option<Transform>)> = top_children.iter().rev().map(|c| (c.as_ref(), None)).collect();
+    while let Some((cur, parent_tf)) = stack.pop() {
+        if cur.visibility() == Visibility::Invisible {
+            continue;
+        }
+        let cur_tf = cur.common().transform;
+        let acc_tf = match (parent_tf, cur_tf) {
+            (Some(p), Some(c)) => Some(p.multiply(&c)),
+            (Some(p), None) => Some(p),
+            (None, Some(c)) => Some(c),
+            (None, None) => None,
+        };
+        match cur {
+            Element::Group(g) => {
+                for c in g.children.iter().rev() {
+                    stack.push((c.as_ref(), acc_tf));
+                }
+            }
+            Element::Layer(l) => {
+                for c in l.children.iter().rev() {
+                    stack.push((c.as_ref(), acc_tf));
+                }
+            }
+            _ => {
+                let Some((lx, ly, lw, lh)) = leaf_object_bbox(cur) else { continue };
+                let (x0, y0, x1, y1) = match acc_tf {
+                    None => (lx, ly, lx + lw, ly + lh),
+                    Some(t) => {
+                        let corners = [(lx, ly), (lx + lw, ly), (lx, ly + lh), (lx + lw, ly + lh)];
+                        let (mut cx0, mut cy0) = (f64::INFINITY, f64::INFINITY);
+                        let (mut cx1, mut cy1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+                        for (x, y) in corners {
+                            let wx = t.a * x + t.c * y + t.e;
+                            let wy = t.b * x + t.d * y + t.f;
+                            cx0 = cx0.min(wx); cy0 = cy0.min(wy);
+                            cx1 = cx1.max(wx); cy1 = cy1.max(wy);
+                        }
+                        (cx0, cy0, cx1, cy1)
+                    }
+                };
+                min_x = min_x.min(x0); min_y = min_y.min(y0);
+                max_x = max_x.max(x1); max_y = max_y.max(y1);
+            }
+        }
+    }
+    if min_x > max_x || min_y > max_y {
+        (0.0, 0.0, 0.0, 0.0)
+    } else {
+        (min_x, min_y, max_x - min_x, max_y - min_y)
+    }
+}
+
 /// Whether `elem`'s unstroked geometric `objectBoundingBox` has zero width or
 /// height (SVG 2 / Chrome 159: `objectBoundingBox` gradients cannot apply to
 /// flat shapes and fall back to the paint's fallback colour, row 740).
@@ -1192,6 +1284,7 @@ fn resolve_std_gradient(
     def: &StdGradientDef,
     bbox: Option<(f64, f64, f64, f64)>,
     empty_obb: bool,
+    obb_bbox: Option<(f64, f64, f64, f64)>,
 ) -> StdGradientPaint {
     if !def.user_space && empty_obb {
         return StdGradientPaint::Fallback;
@@ -1240,10 +1333,11 @@ fn resolve_std_gradient(
             return StdGradientPaint::FirstStop(first.color, first.opacity / 100.0);
         };
         let (bx, by, bw, bh) = bbox;
+        let (ox, oy, ow, oh) = obb_bbox.unwrap_or(bbox);
         let a = if def.user_space {
             own
         } else {
-            Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by }.multiply(&own)
+            Transform { a: ow, b: 0.0, c: 0.0, d: oh, e: ox, f: oy }.multiply(&own)
         };
         let q0 = a.apply_point(gx0, gy0);
         let q1 = a.apply_point(gx1, gy1);
@@ -1314,10 +1408,11 @@ fn resolve_std_gradient(
         let first = def.stops[0];
         return StdGradientPaint::FirstStop(first.color, first.opacity / 100.0);
     };
+    let (ox, oy, ow, oh) = obb_bbox.unwrap_or((bx, by, bw, bh));
     let m = if def.user_space {
         own
     } else {
-        Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by }.multiply(&own)
+        Transform { a: ow, b: 0.0, c: 0.0, d: oh, e: ox, f: oy }.multiply(&own)
     };
     let q_stops: Vec<GradientStop> = def.stops.iter().map(|s| {
         let (r, g, b, _) = s.color.to_rgba();
@@ -1832,11 +1927,12 @@ fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
         let id = paint_url_id(raw)?;
         let def = STD_GRADIENTS.with(|c| c.borrow().get(id.as_str()).cloned())?;
         if text_no_slot {
-            return Some((resolve_std_gradient(&def, None, false), raw.as_str()));
+            return Some((resolve_std_gradient(&def, None, false, None), raw.as_str()));
         }
         let bbox = crate::painter::element_render::gradient_bbox(elem);
+        let obb_bbox = object_bounding_box(elem);
         let empty_obb = has_empty_object_bbox(elem);
-        Some((resolve_std_gradient(&def, Some(bbox), empty_obb), raw.as_str()))
+        Some((resolve_std_gradient(&def, Some(bbox), empty_obb, Some(obb_bbox)), raw.as_str()))
     };
     let mut elem = elem;
     let is_text = matches!(elem, Element::Text(_) | Element::TextPath(_));
@@ -4473,7 +4569,7 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
     let mut stop_alpha = 1.0f64;
     let color = if let Some(gid) = paint_url_id(val) {
         if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
-            match resolve_std_gradient(&def, None, false) {
+            match resolve_std_gradient(&def, None, false, None) {
                 StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                     stop_alpha = sa;
                     c
@@ -4521,7 +4617,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
         }
         if let Some(gid) = paint_url_id(val) {
             if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
-                match resolve_std_gradient(&def, None, false) {
+                match resolve_std_gradient(&def, None, false, None) {
                     StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                         stop_alpha = sa;
                         c
@@ -5015,7 +5111,7 @@ fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
     if let Some(gid) = paint_url_id(val)
         && let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid.as_str()).cloned())
     {
-        match resolve_std_gradient(&def, None, false) {
+        match resolve_std_gradient(&def, None, false, None) {
             StdGradientPaint::Solid(color, stop_alpha) | StdGradientPaint::FirstStop(color, stop_alpha) => {
                 let opacity = get_f(node, "fill-opacity", 1.0) * stop_alpha;
                 return Some(Fill { color, opacity });
@@ -5925,7 +6021,7 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     let obb = cp_node.attrs.get("clipPathUnits").is_some_and(|v| v == "objectBoundingBox");
     let cp_tf = parse_transform(&cp_node);
     let group_tf = if obb {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = object_bounding_box(target);
         if !(bw > 0.0 && bh > 0.0) {
             return Some(Mask {
                 subtree: Box::new(Element::Group(GroupElem {
@@ -6141,7 +6237,7 @@ fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f6
     let (rx, ry, rw, rh) = if usu {
         (pt(x), pt(y), pt(w), pt(h))
     } else {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = object_bounding_box(target);
         (bx + x * bw, by + y * bh, w * bw, h * bh)
     };
     if rw >= 0.0 && rh >= 0.0 { Some((rx, ry, rw, rh)) } else { None }
@@ -6225,7 +6321,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
     // elements inside `<mask>` carry their own transforms.
     let obb = m_node.attrs.get("maskContentUnits").is_some_and(|v| v == "objectBoundingBox");
     let group_tf = if obb {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = object_bounding_box(target);
         if !(bw > 0.0 && bh > 0.0) {
             return Some(Mask {
                 subtree: Box::new(Element::Group(GroupElem {

@@ -2760,6 +2760,79 @@ def _gradient_bbox(elem: Element) -> tuple[float, float, float, float]:
     return elem.bounds()
 
 
+def _leaf_object_bbox(elem: Element) -> tuple[float, float, float, float] | None:
+    if isinstance(elem, Rect):
+        return (elem.x, elem.y, elem.width, elem.height)
+    if isinstance(elem, Circle):
+        return (elem.cx - elem.r, elem.cy - elem.r, elem.r * 2.0, elem.r * 2.0)
+    if isinstance(elem, Ellipse):
+        return (elem.cx - elem.rx, elem.cy - elem.ry, elem.rx * 2.0, elem.ry * 2.0)
+    if isinstance(elem, Line):
+        return (min(elem.x1, elem.x2), min(elem.y1, elem.y2), abs(elem.x2 - elem.x1), abs(elem.y2 - elem.y1))
+    if isinstance(elem, (Polyline, Polygon)):
+        if not elem.points:
+            return None
+        xs = [p[0] for p in elem.points]
+        ys = [p[1] for p in elem.points]
+        return (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+    if isinstance(elem, Path):
+        return _path_bounds(elem.d) if elem.d else None
+    if isinstance(elem, TextPath):
+        return _path_bounds(elem.d) if elem.d else None
+    if isinstance(elem, Text):
+        return elem.bounds()
+    return None
+
+
+def _object_bounding_box(elem: Element) -> tuple[float, float, float, float]:
+    """Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
+    coordinate space (ignoring stroke width, empty child groups, and
+    `display="none"` children; iterative for deep groups)."""
+    if not isinstance(elem, (Group, Layer)):
+        leaf = _leaf_object_bbox(elem)
+        return leaf if leaf is not None else (0.0, 0.0, 0.0, 0.0)
+    min_x = float("inf")
+    min_y = float("inf")
+    max_x = float("-inf")
+    max_y = float("-inf")
+    stack: list[tuple[Element, Transform | None]] = [(c, None) for c in reversed(elem.children)]
+    while stack:
+        cur, parent_tf = stack.pop()
+        if getattr(cur, "visibility", Visibility.PREVIEW) == Visibility.INVISIBLE:
+            continue
+        cur_tf = getattr(cur, "transform", None)
+        if parent_tf is not None and cur_tf is not None:
+            acc_tf: Transform | None = parent_tf.multiply(cur_tf)
+        else:
+            acc_tf = parent_tf or cur_tf
+        if isinstance(cur, (Group, Layer)):
+            for child in reversed(cur.children):
+                stack.append((child, acc_tf))
+            continue
+        leaf = _leaf_object_bbox(cur)
+        if leaf is None:
+            continue
+        lx, ly, lw, lh = leaf
+        if acc_tf is None:
+            x0, y0, x1, y1 = lx, ly, lx + lw, ly + lh
+        else:
+            corners = ((lx, ly), (lx + lw, ly), (lx, ly + lh), (lx + lw, ly + lh))
+            xs = [acc_tf.a * x + acc_tf.c * y + acc_tf.e for x, y in corners]
+            ys = [acc_tf.b * x + acc_tf.d * y + acc_tf.f for x, y in corners]
+            x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+        if x0 < min_x:
+            min_x = x0
+        if y0 < min_y:
+            min_y = y0
+        if x1 > max_x:
+            max_x = x1
+        if y1 > max_y:
+            max_y = y1
+    if min_x > max_x or min_y > max_y:
+        return (0.0, 0.0, 0.0, 0.0)
+    return (min_x, min_y, max_x - min_x, max_y - min_y)
+
+
 def _has_empty_object_bbox(elem: Element) -> bool:
     """Whether `elem`'s unstroked geometric objectBoundingBox has zero width or
     height (SVG 2 / Chrome 159: objectBoundingBox paint servers cannot apply
@@ -2835,6 +2908,7 @@ def _resolve_std_gradient(
     defn: dict,
     bbox: tuple[float, float, float, float] | None,
     empty_obb: bool = False,
+    obb_bbox: tuple[float, float, float, float] | None = None,
 ) -> tuple[str, object]:
     """Single reader for standard SVG gradients shared by shapes and text
     (Row 606, Row 677, Row 740). Returns `(kind, payload)` where `kind` is:
@@ -2893,7 +2967,8 @@ def _resolve_std_gradient(
             sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
             return ("first_stop", sol) if sol is not None else ("empty", None)
         bx, by, bw, bh = bbox
-        a = own if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+        ox, oy, ow, oh = obb_bbox if obb_bbox is not None else bbox
+        a = own if user_space else Transform(a=ow, b=0.0, c=0.0, d=oh, e=ox, f=oy).multiply(own)
         q0 = a.apply_point(gx0, gy0)
         q1 = a.apply_point(gx1, gy1)
         det = a.a * a.d - a.b * a.c
@@ -2947,7 +3022,8 @@ def _resolve_std_gradient(
         sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
         return ("first_stop", sol) if sol is not None else ("empty", None)
     bx, by, bw, bh = bbox
-    m = own if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+    ox, oy, ow, oh = obb_bbox if obb_bbox is not None else bbox
+    m = own if user_space else Transform(a=ow, b=0.0, c=0.0, d=oh, e=ox, f=oy).multiply(own)
 
     place: dict[str, float] = {}
     half = max(bw, bh) / 2.0
@@ -3019,10 +3095,11 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
     if not is_text and not hasattr(elem, "fill_gradient") and not hasattr(elem, "stroke_gradient"):
         return elem
     bbox: tuple[float, float, float, float] | None = None
+    obb_bbox: tuple[float, float, float, float] | None = None
     empty_obb: bool | None = None
 
     def _std(prop: str, text_no_slot: bool = False) -> tuple[str, object, str] | None:
-        nonlocal bbox, empty_obb
+        nonlocal bbox, obb_bbox, empty_obb
         if not _ACTIVE_STD_GRADIENTS:
             return None
         raw = here.get(prop)
@@ -3037,8 +3114,9 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
             return (kind, payload, raw)
         if bbox is None:
             bbox = _gradient_bbox(elem)
+            obb_bbox = _object_bounding_box(elem)
             empty_obb = _has_empty_object_bbox(elem)
-        kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], bbox, bool(empty_obb))
+        kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], bbox, bool(empty_obb), obb_bbox)
         return (kind, payload, raw)
 
     if hasattr(elem, "fill_gradient"):
@@ -4093,7 +4171,10 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
         _USER_UNIT_SCALE = prev_scale
 
         if is_obb:
-            bx, by, bw, bh = _gradient_bbox(target)
+            bx, by, bw, bh = _object_bounding_box(target)
+            if not (bw > 0.0 and bh > 0.0):
+                return Mask(subtree=Group(children=()), clip=True, invert=False,
+                            disabled=False, linked=True, unlink_transform=None)
             b_mat = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by)
             combined_tf = cp_transform.multiply(b_mat) if cp_transform is not None else b_mat
         else:
@@ -4167,7 +4248,7 @@ def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float,
     if usu:
         rx, ry, rw, rh = _pt(x), _pt(y), _pt(w), _pt(h)
     else:
-        bx, by, bw, bh = _gradient_bbox(target)
+        bx, by, bw, bh = _object_bounding_box(target)
         rx, ry, rw, rh = bx + x * bw, by + y * bh, w * bw, h * bh
     return (rx, ry, rw, rh) if (rw >= 0.0 and rh >= 0.0) else None
 
@@ -4221,7 +4302,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         # child elements inside `<mask>` carry their own transforms.
         is_obb = m_node.get("maskContentUnits") == "objectBoundingBox"
         if is_obb:
-            bx, by, bw, bh = _gradient_bbox(target)
+            bx, by, bw, bh = _object_bounding_box(target)
             if not (bw > 0.0 and bh > 0.0):
                 return Mask(subtree=Group(children=()), clip=True, invert=False,
                             disabled=False, linked=True, unlink_transform=None)

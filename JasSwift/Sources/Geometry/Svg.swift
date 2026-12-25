@@ -1126,6 +1126,86 @@ func gradientBBox(_ elem: Element) -> GradientBBox {
     }
 }
 
+private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
+    func pts(_ p: [(Double, Double)]) -> GradientBBox? {
+        guard let f = p.first else { return nil }
+        var (x0, y0, x1, y1) = (f.0, f.1, f.0, f.1)
+        for (x, y) in p { x0 = min(x0, x); y0 = min(y0, y); x1 = max(x1, x); y1 = max(y1, y) }
+        return (x0, y0, x1 - x0, y1 - y0)
+    }
+    switch elem {
+    case .rect(let v): return (v.x, v.y, v.width, v.height)
+    case .ellipse(let v): return (v.cx - v.rx, v.cy - v.ry, v.rx * 2, v.ry * 2)
+    case .line(let v): return (min(v.x1, v.x2), min(v.y1, v.y2), abs(v.x2 - v.x1), abs(v.y2 - v.y1))
+    case .polyline(let v): return pts(v.points)
+    case .polygon(let v): return pts(v.points)
+    case .path(let v):
+        guard !v.d.isEmpty else { return nil }
+        let b = pathBounds(v.d)
+        return (b.x, b.y, b.width, b.height)
+    case .textPath(let v):
+        guard !v.d.isEmpty else { return nil }
+        let b = pathBounds(v.d)
+        return (b.x, b.y, b.width, b.height)
+    case .text(let v):
+        let b = v.bounds
+        return (b.x, b.y, b.width, b.height)
+    case .group, .layer, .live:
+        return nil
+    }
+}
+
+/// Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
+/// coordinate space (ignoring stroke width, empty child groups, and
+/// `display="none"` children; iterative for deep groups).
+private func objectBoundingBox(_ elem: Element) -> GradientBBox {
+    let topChildren: [Element]
+    switch elem {
+    case .group(let g): topChildren = g.children
+    case .layer(let l): topChildren = l.children
+    default: return leafObjectBBox(elem) ?? (0, 0, 0, 0)
+    }
+    var minX = Double.infinity, minY = Double.infinity
+    var maxX = -Double.infinity, maxY = -Double.infinity
+    var stack: [(Element, Transform?)] = topChildren.reversed().map { ($0, nil) }
+    while let (cur, parentTf) = stack.popLast() {
+        if cur.visibility == .invisible { continue }
+        let accTf: Transform?
+        if let p = parentTf, let c = cur.transform {
+            accTf = p.multiply(c)
+        } else {
+            accTf = parentTf ?? cur.transform
+        }
+        switch cur {
+        case .group(let g):
+            for c in g.children.reversed() { stack.append((c, accTf)) }
+        case .layer(let l):
+            for c in l.children.reversed() { stack.append((c, accTf)) }
+        default:
+            guard let (lx, ly, lw, lh) = leafObjectBBox(cur) else { continue }
+            let x0: Double, y0: Double, x1: Double, y1: Double
+            if let t = accTf {
+                let corners = [(lx, ly), (lx + lw, ly), (lx, ly + lh), (lx + lw, ly + lh)]
+                var cx0 = Double.infinity, cy0 = Double.infinity
+                var cx1 = -Double.infinity, cy1 = -Double.infinity
+                for (x, y) in corners {
+                    let wx = t.a * x + t.c * y + t.e
+                    let wy = t.b * x + t.d * y + t.f
+                    cx0 = min(cx0, wx); cy0 = min(cy0, wy)
+                    cx1 = max(cx1, wx); cy1 = max(cy1, wy)
+                }
+                (x0, y0, x1, y1) = (cx0, cy0, cx1, cy1)
+            } else {
+                (x0, y0, x1, y1) = (lx, ly, lx + lw, ly + lh)
+            }
+            minX = min(minX, x0); minY = min(minY, y0)
+            maxX = max(maxX, x1); maxY = max(maxY, y1)
+        }
+    }
+    if minX > maxX || minY > maxY { return (0, 0, 0, 0) }
+    return (minX, minY, maxX - minX, maxY - minY)
+}
+
 private enum StdGradientPaint {
     case fallback
     case empty
@@ -1209,7 +1289,7 @@ private func stdGradientAverageSolid(_ stops: [GradientStop], _ rawColors: [Colo
 
 /// Single reader for standard SVG gradients shared by shapes and text
 /// (I1b-2, Row 606, Row 677, Row 740). Mirrors Rust `resolve_std_gradient`.
-private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, emptyObb: Bool) -> StdGradientPaint {
+private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, emptyObb: Bool, obbBBox: GradientBBox? = nil) -> StdGradientPaint {
     if !def.userSpace && emptyObb { return .fallback }
     let own = def.attrs["gradientTransform"].flatMap { parseTransformString($0, scaleLengths: def.userSpace) } ?? .identity
     if abs(own.a * own.d - own.b * own.c) <= 1e-12 { return .fallback }
@@ -1245,9 +1325,10 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
             return .empty
         }
         let (bx, by, bw, bh) = bbox
+        let (ox, oy, ow, oh) = obbBBox ?? bbox
         let a: Transform = def.userSpace
             ? own
-            : Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(own)
+            : Transform(a: ow, b: 0, c: 0, d: oh, e: ox, f: oy).multiply(own)
         let q0 = a.applyPoint(gx0, gy0)
         let q1 = a.applyPoint(gx1, gy1)
         let det = a.a * a.d - a.b * a.c
@@ -1307,9 +1388,10 @@ private func resolveStdGradient(_ def: StdGradientDef, _ bbox: GradientBBox?, em
         if let (col, a) = stdGradientStopSolid(def.stops[0], def.rawColors.first) { return .firstStop(col, a) }
         return .empty
     }
+    let (ox, oy, ow, oh) = obbBBox ?? (bx, by, bw, bh)
     let m: Transform = def.userSpace
         ? own
-        : Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by).multiply(own)
+        : Transform(a: ow, b: 0, c: 0, d: oh, e: ox, f: oy).multiply(own)
     // One length of a radial that goes on ends at its last stop.
     var stops = def.stops
     if spread != .pad, let last = stops.last, last.location < 100 {
@@ -1689,7 +1771,7 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
         if textNoSlot {
             return (resolveStdGradient(def, nil, emptyObb: false), raw)
         }
-        return (resolveStdGradient(def, gradientBBox(e), emptyObb: hasEmptyObjectBBox(e)), raw)
+        return (resolveStdGradient(def, gradientBBox(e), emptyObb: hasEmptyObjectBBox(e), obbBBox: objectBoundingBox(e)), raw)
     }
     var out = elem
     let isText: Bool
@@ -4031,7 +4113,11 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
 
     let combinedTransform: Transform?
     if isObb {
-        let (bx, by, bw, bh) = gradientBBox(target)
+        let (bx, by, bw, bh) = objectBoundingBox(target)
+        if !(bw > 0 && bh > 0) {
+            return Mask(subtreeElement: .group(Group(children: [])),
+                        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
+        }
         let bMat = Transform(a: bw, b: 0, c: 0, d: bh, e: bx, f: by)
         combinedTransform = cpTransform.map { $0.multiply(bMat) } ?? bMat
     } else {
@@ -4159,7 +4245,7 @@ private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Doubl
     if usu {
         (rx, ry, rw, rh) = (toPt(x), toPt(y), toPt(w), toPt(h))
     } else {
-        let (bx, by, bw, bh) = gradientBBox(target)
+        let (bx, by, bw, bh) = objectBoundingBox(target)
         (rx, ry, rw, rh) = (bx + x * bw, by + y * bh, w * bw, h * bh)
     }
     return (rw >= 0 && rh >= 0) ? (rx, ry, rw, rh) : nil
@@ -4213,7 +4299,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue == "objectBoundingBox"
     let combinedTransform: Transform?
     if isObb {
-        let (bx, by, bw, bh) = gradientBBox(target)
+        let (bx, by, bw, bh) = objectBoundingBox(target)
         if !(bw > 0 && bh > 0) {
             return Mask(subtreeElement: .group(Group(children: [])),
                         clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)

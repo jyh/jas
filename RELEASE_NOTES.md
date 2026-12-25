@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `objectBoundingBox` clips, masks, and gradients ignore stroke width on groups, paths, lines, and `<use>` (every app)
+
+**Affects:** an opened or pasted SVG using `clipPathUnits="objectBoundingBox"`, `maskContentUnits="objectBoundingBox"`, `maskUnits="objectBoundingBox"`, or `gradientUnits="objectBoundingBox"` on a stroked `<g>`, `<path>`, `<line>`, or `<use>`.
+
+**Before:** the bounding box used to map `objectBoundingBox` coordinates fell through to stroke-inflated bounds on groups, paths, lines, and `<use>` instances, shifting and expanding clips, masks, and gradients by half the stroke width (and letting empty or `display="none"` child elements expand a group's box).
+
+**Now:** `objectBoundingBox` clips, masks, mask crop regions, and linear/radial gradients use the unstroked geometric bounding box (ignoring empty child groups and `display="none"` children), matching Chrome across every port while preserving painter gradient layout.
+
+**Not changed:** `userSpaceOnUse` clips, masks, and gradients, and unstroked shapes open identically.
+
+**Pinned by** `clip_obb_stroked_group` through `clip_obb_stroked_group_transformed_child` in `test_fixtures/svg_clips/clip_paths.json`, `mask_obb_content_units_stroked_path` through `mask_explicit_crop_region_obb_stroked_group` in `test_fixtures/svg_masks/masks_open.json`, and `i191_linear_grad_obb_stroked_path_fill` through `i191_linear_grad_obb_use_inheriting_stroked_path` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.
