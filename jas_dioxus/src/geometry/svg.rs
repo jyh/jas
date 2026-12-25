@@ -1819,14 +1819,16 @@ fn gradient_attrs(elem: &Element) -> String {
     s
 }
 
+fn read_jas_gradient_attr(node: &XmlNode, key: &str) -> Option<Box<Gradient>> {
+    node.attrs.get(key)
+        .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
+        .and_then(|v| crate::geometry::test_json::parse_gradient(&v))
+}
+
 /// The inverse of [`gradient_attrs`]: an attribute that does not parse is
 /// ignored, as every other unreadable `jas:` attribute is.
 fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
-    let read = |key: &str| {
-        node.attrs.get(key)
-            .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
-            .and_then(|v| crate::geometry::test_json::parse_gradient(&v))
-    };
+    let read = |key: &str| read_jas_gradient_attr(node, key);
     let standard = |key: &str, elem: &Element, text_no_slot: bool| -> Option<(StdGradientPaint, &str)> {
         let raw = node.attrs.get(key)?;
         let id = paint_url_id(raw)?;
@@ -5048,10 +5050,18 @@ fn parse_stroke(node: &XmlNode) -> Option<Stroke> {
         return None;
     }
     // `url(#g) <colour>` strokes with a gradient whose WIDTH, caps and joins
-    // live on the Stroke, so a bare `url(#g)` still yields one: its colour is
-    // the fallback when given, else black (I1b-2).
+    // live on the Stroke, so a bare `url(#g)` keeps a black placeholder ONLY
+    // when `#g` is a known gradient or `jas:stroke-gradient` is present;
+    // otherwise a missing server with no colour fallback paints nothing (row 900).
     let color = match paint_url_id(val) {
-        Some(_) => parse_color(paint_fallback(val)).unwrap_or(Color::BLACK),
+        Some(gid) => match parse_color(paint_fallback(val)) {
+            Some(c) => c,
+            None => {
+                let has_grad = STD_GRADIENTS.with(|c| c.borrow().contains_key(gid.as_str()))
+                    || read_jas_gradient_attr(node, "jas:stroke-gradient").is_some();
+                if has_grad { Color::BLACK } else { return None; }
+            }
+        },
         None => parse_color(val)?,
     };
     let width = pt(get_f(node, "stroke-width", 1.0));
@@ -21319,5 +21329,38 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(sp_init.font_weight.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
+    }
+
+    #[test]
+    fn missing_stroke_gradient_url_paints_none_or_fallback() {
+        let first_rect = |body: &str| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="60" height="60">{body}</svg>"#);
+            let doc = svg_to_document(&svg);
+            let Element::Layer(l) = &doc.layers[0] else { panic!("layer") };
+            let Element::Rect(r) = &*l.children[0] else { panic!("rect") };
+            r.clone()
+        };
+        for stroke_val in ["url(#no)", "url(#no) none", "url(#no) transparent"] {
+            let r = first_rect(&format!(
+                r#"<rect x="5" y="5" width="40" height="40" fill="none" stroke="{stroke_val}" stroke-width="6"/>"#
+            ));
+            assert!(r.stroke.is_none(), "{stroke_val} must not paint a black stroke: {:?}", r.stroke);
+            assert!(r.stroke_gradient.is_none());
+        }
+        let r_fb = first_rect(r#"<rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#no) red" stroke-width="6"/>"#);
+        assert_eq!(r_fb.stroke.as_ref().map(|s| s.color.to_rgba()), Some((1.0, 0.0, 0.0, 1.0)));
+        assert!(r_fb.stroke_gradient.is_none());
+
+        let r_real = first_rect(
+            r#"<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#g)" stroke-width="6"/>"#,
+        );
+        assert_eq!(r_real.stroke.as_ref().map(|s| s.color.to_rgba()), Some((0.0, 0.0, 0.0, 1.0)));
+        assert!(r_real.stroke_gradient.is_some());
+
+        let jas_grad = r#"{&quot;angle&quot;:0.0,&quot;aspect_ratio&quot;:100.0,&quot;dither&quot;:false,&quot;method&quot;:&quot;classic&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0},{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}"#;
+        let r_jas = first_rect(&format!(
+            r#"<rect jas:stroke-gradient="{jas_grad}" x="5" y="5" width="40" height="40" fill="none" stroke="url(#no)" stroke-width="6"/>"#
+        ));
+        assert!(r_jas.stroke.is_some() && r_jas.stroke_gradient.is_some());
     }
 }
