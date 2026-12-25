@@ -1043,85 +1043,32 @@ impl Controller {
         Self::set_selection(model, Vec::new());
     }
 
-    /// Add `path` to `sel` while preserving §16.4 — a selection never holds an
-    /// element and its own descendant.
-    ///
-    /// Returns `None` when there is nothing to do, so both callers can bail
-    /// without writing a document. The two halves are derived from rulings
-    /// already taken, not invented here:
-    ///
-    ///   * ALREADY COVERED by a selected ancestor -> nothing to add. The
-    ///     Captain's semantics are that selecting a group selects its members
-    ///     "as if", so the member is already in play. Subtracting one member
-    ///     from a selected group is a different feature (partial group
-    ///     selection) which §16.3's "a group counts as ONE" does not permit.
-    ///   * COVERS existing entries -> those entries are SUBSUMED and the
-    ///     ancestor stands. "The outermost wins", the rule `move_selection`
-    ///     already applies.
-    ///
-    /// Shared by both seams so they cannot drift: `toggle_selection` is what
-    /// shift-click runs, and it was the reachable producer.
-    fn selection_with_path_added(
-        sel: &Selection,
-        path: &ElementPath,
-    ) -> Option<Selection> {
-        // Covered by an ancestor already in the selection (a strict ancestor,
-        // so an exact repeat is NOT caught here -- the callers own that).
-        if sel.iter().any(|es| {
-            es.path.len() < path.len() && path.starts_with(&es.path)
-        }) {
-            return None;
-        }
-        let mut out: Selection = sel
-            .iter()
-            .filter(|es| !(es.path.len() > path.len() && es.path.starts_with(path)))
-            .cloned()
-            .collect();
-        out.push(ElementSelection::all(path.clone()));
-        Some(out)
-    }
-
     /// Add a path to the selection as an All-kind entry. No-op if the
     /// path is already selected (matches the YAML `doc.add_to_selection`
-    /// effect's idempotent semantics), or if a selected ancestor already
-    /// covers it (§16.4 — see `selection_with_path_added`).
+    /// effect's idempotent semantics), or if a selected ancestor covers it
+    /// (§16.4, [`crate::document::document::outermost`], at the write).
     pub fn add_to_selection(model: &mut Model, path: &ElementPath) {
-        let doc = model.document().clone();
-        if doc.selection.iter().any(|es| es.path == *path) {
+        let mut sel = model.document().selection.clone();
+        if sel.iter().any(|es| es.path == *path) {
             return;
         }
-        let Some(sel) = Self::selection_with_path_added(&doc.selection, path) else {
-            return;
-        };
-        let mut new_doc = doc;
-        new_doc.selection = sel;
-        model.set_document_unbracketed(new_doc, NonUndoableIntent::Selection);
+        sel.push(ElementSelection::all(path.clone()));
+        Self::set_selection(model, sel);
     }
 
     /// Toggle a path in or out of the selection. If present, removes the
     /// matching entry; otherwise appends an All-kind entry. Matches the
     /// YAML `doc.toggle_selection` effect's semantics used by shift-click.
     ///
-    /// A path covered by a selected ANCESTOR toggles to nothing rather than
-    /// being added (§16.4). This is the seam that was reachable: shift-click a
-    /// group, then shift-click a member inside it.
+    /// A path covered by a selected ANCESTOR toggles to nothing (§16.4, at the
+    /// write): shift-click a group, then shift-click a member inside it.
     pub fn toggle_selection(model: &mut Model, path: &ElementPath) {
-        let doc = model.document().clone();
-        let sel = if let Some(pos) =
-            doc.selection.iter().position(|es| es.path == *path)
-        {
-            let mut s = doc.selection.clone();
-            s.remove(pos);
-            s
-        } else {
-            match Self::selection_with_path_added(&doc.selection, path) {
-                Some(s) => s,
-                None => return,
-            }
-        };
-        let mut new_doc = doc;
-        new_doc.selection = sel;
-        model.set_document_unbracketed(new_doc, NonUndoableIntent::Selection);
+        let mut sel = model.document().selection.clone();
+        match sel.iter().position(|es| es.path == *path) {
+            Some(at) => { sel.remove(at); }
+            None => sel.push(ElementSelection::all(path.clone())),
+        }
+        Self::set_selection(model, sel);
     }
 
     /// Select an element by path.
@@ -3063,8 +3010,8 @@ impl Controller {
                     *changed = true;
                     let inner = child.children().unwrap_or(&[]);
                     result.extend(flatten(inner, locked, changed));
-                } else if child.is_group() {
-                    // Locked group: recurse into children but keep the group
+                } else if child.is_group_or_layer() {
+                    // A locked group, or a layer in a layer: it stays, and its groups are asked
                     let inner = child.children().unwrap_or(&[]);
                     let new_children = flatten(inner, locked, changed);
                     let mut new_group = (**child).clone();
@@ -3633,7 +3580,8 @@ fn select_flat(
                 if child_vis == Visibility::Invisible {
                     continue;
                 }
-                if child.is_group() {
+                // A layer in a layer answers as a group does.
+                if child.is_group_or_layer() {
                     // A locked grandchild neither TRIGGERS the group selection
                     // nor JOINS it. Before §13 the predicate ran over every
                     // grandchild unguarded, so a rubber band that touched only
@@ -3731,7 +3679,7 @@ fn select_flat_in(
             if child_vis == Visibility::Invisible {
                 continue;
             }
-            if child.is_group() {
+            if child.is_group_or_layer() {
                 let group_frame = match (frame, child.transform()) {
                     (Some(f), Some(g)) => Some(f.multiply(g)),
                     (f, g) => f.or(g.copied()),
@@ -6087,15 +6035,16 @@ mod tests {
         assert_eq!(sel, vec![vec![0, 0], vec![0, 1], vec![0, 3], vec![0, 4]]);
     }
 
-    /// C4: a group and its own ancestor both selected: both dissolve, every
-    /// member lands at the outer group's index, and all of them are selected.
+    /// C4: a group and its own ancestor both named: the outer one stands for both
+    /// (§16.4), so it alone dissolves, one level as for any group, and the inner
+    /// group is among what is selected then.
     #[test]
-    fn ungroup_group_and_its_ancestor_dissolves_both() {
+    fn ungroup_group_and_its_ancestor_dissolves_the_outer() {
         let (shape, sel) = ungroup_case(
             vec![vec![r(0.0), make_group(vec![make_group(vec![r(1.0), r(2.0)]), r(3.0)]), r(4.0)]],
             vec![vec![0, 1], vec![0, 1, 0]]);
-        assert_eq!(shape, "L[r0 r1 r2 r3 r4]");
-        assert_eq!(sel, vec![vec![0, 1], vec![0, 2], vec![0, 3]]);
+        assert_eq!(shape, "L[r0 G[r1 r2] r3 r4]");
+        assert_eq!(sel, vec![vec![0, 1], vec![0, 2]]);
     }
 
     /// An EMPTY group before a selected sibling: the later sibling shifts back by one.

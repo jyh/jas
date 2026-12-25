@@ -5896,7 +5896,7 @@ fn erase_in_children(
             continue;
         }
         let replaced = match child.as_ref() {
-            Element::Group(_) => match child.children() {
+            Element::Group(_) | Element::Layer(_) => match child.children() {
                 Some(kids) => erase_in_children(doc, kids, &path, vis, rect, eraser_size, existing_ids)?
                     .map(|rebuilt| {
                         let mut group = child.as_ref().clone();

@@ -206,6 +206,19 @@ impl std::hash::Hash for ElementSelection {
 /// `select_all`, `set_selection`).
 pub type Selection = Vec<ElementSelection>;
 
+/// Takes out of `selection` every entry whose ancestor is in it too: to select a
+/// container is to select what is in it, so the outermost entry stands for both,
+/// and an operation that goes entry by entry reaches nothing twice
+/// (LAYER_STRUCTURE.md §16.4). What stays keeps its order.
+pub fn outermost(selection: &mut Selection) {
+    // No entry of one depth covers another: the usual selection, and nothing is built.
+    if selection.windows(2).all(|two| two[0].path.len() == two[1].path.len()) {
+        return;
+    }
+    let paths: HashSet<ElementPath> = selection.iter().map(|es| es.path.clone()).collect();
+    selection.retain(|es| !(1..es.path.len()).any(|n| paths.contains(&es.path[..n])));
+}
+
 /// The immutable document value (see [module-level docs](self) for the
 /// immutability contract).
 #[derive(Debug, Clone)]

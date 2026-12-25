@@ -2080,6 +2080,7 @@ pub(crate) mod tests {
         "path_eraser_cuts_radial_path.json",
         // Closed paths, paths of several pieces, and one move over two sides (row 832).
         "path_eraser_pieces.json",
+        "in_an_inner_layer.json",
         "hand_drag_pans.json",
         "zoom_click_zooms_in.json",
     ];
@@ -6775,6 +6776,15 @@ pub(crate) mod tests {
     #[test]
     fn operation_lock_toggle_no_materialization() {
         run_operation_fixture("operations/lock_toggle_no_materialization.json");
+    }
+
+    /// §16.4: a selection never holds an element and its own descendant, whoever
+    /// wrote it, and a duplicate of it is one copy; and a layer in a layer
+    /// answers as a group does.
+    #[test]
+    fn operation_outermost_selection() {
+        run_operation_fixture("operations/outermost_selection.json");
+        run_operation_fixture("operations/layer_in_a_layer.json");
     }
 
     /// STATUS-jas item 38 step 2: the Layers row's eye and rename ops, through

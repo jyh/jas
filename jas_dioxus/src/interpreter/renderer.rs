@@ -9815,60 +9815,16 @@ fn render_tree_view(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> El
                         let a = sel_app.clone();
                         let meta = evt.data().modifiers().meta();
                         spawn(async move {
-                            use crate::document::document::ElementSelection;
+                            use crate::document::{controller::Controller, document::ElementSelection};
 
-                            /// Collect all descendant paths of a container element.
-                            fn collect_descendants(
-                                elem: &crate::geometry::element::Element,
-                                path: &[usize],
-                                out: &mut Vec<Vec<usize>>,
-                            ) {
-                                if let Some(children) = elem.children() {
-                                    for (i, child) in children.iter().enumerate() {
-                                        let mut child_path = path.to_vec();
-                                        child_path.push(i);
-                                        out.push(child_path.clone());
-                                        collect_descendants(child, &child_path, out);
-                                    }
-                                }
-                            }
-
-                            let mut st = a.borrow_mut();
-                            if let Some(tab) = st.tab_mut() {
-                                let mut doc = tab.model.document().clone();
-                                // Build the list of paths to select: the element itself
-                                // plus all descendants if it's a container.
-                                let mut paths_to_select = vec![p.clone()];
-                                if let Some(elem) = doc.get_element(&p) {
-                                    if elem.is_group_or_layer() {
-                                        collect_descendants(elem, &p, &mut paths_to_select);
-                                    }
-                                }
+                            // The row's own element, and Cmd puts it in or takes it out. What a
+                            // container holds is selected with it and has no entry (§16.4).
+                            if let Some(tab) = a.borrow_mut().tab_mut() {
                                 if meta {
-                                    // Cmd-click: toggle all paths in/out of selection
-                                    let any_selected = paths_to_select.iter()
-                                        .any(|pp| doc.selection.iter().any(|es| &es.path == pp));
-                                    if any_selected {
-                                        let path_set: std::collections::HashSet<&Vec<usize>> =
-                                            paths_to_select.iter().collect();
-                                        doc.selection.retain(|es| !path_set.contains(&es.path));
-                                    } else {
-                                        for pp in paths_to_select {
-                                            if !doc.selection.iter().any(|es| es.path == pp) {
-                                                doc.selection.push(ElementSelection::all(pp));
-                                            }
-                                        }
-                                    }
+                                    Controller::toggle_selection(&mut tab.model, &p);
                                 } else {
-                                    // Click: select these elements, deselect all others
-                                    doc.selection = paths_to_select.into_iter()
-                                        .map(ElementSelection::all)
-                                        .collect();
+                                    Controller::set_selection(&mut tab.model, vec![ElementSelection::all(p)]);
                                 }
-                                tab.model.set_document_unbracketed(
-                                    doc,
-                                    crate::document::model::NonUndoableIntent::Selection,
-                                );
                             }
                             sel_rev += 1;
                         });

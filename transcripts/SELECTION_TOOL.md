@@ -84,10 +84,13 @@ translate.
   release. The test is made where the element is DRAWN: for an
   element under a transformed layer or group, the rectangle is
   mapped into the element's parent space and tested there (with
-  the element's own transform applied as usual). A group is
-  selected whole when any unlocked, visible member meets the band;
-  a hidden member does not answer for its group. An
-  element whose frame is singular is never selected.
+  the element's own transform applied as usual). A group, or a
+  layer in a layer, is selected whole when any unlocked, visible
+  member meets the band; a hidden member does not answer for its
+  group. With Shift, an element the band meets is taken out if it
+  was selected and added if it was not, and the rest of the
+  selection stays. An element whose frame is singular is never
+  selected.
 - **Drag on selected element** — translates the selection. The
   document is snapshotted once, at the first move, so the whole
   drag is a single undoable step, and the next drag is another.

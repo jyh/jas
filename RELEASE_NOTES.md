@@ -22,6 +22,26 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — A drawing with a layer in a layer keeps its shapes (web, Mac and Windows)
+
+**Affects:** a drawing that holds a layer inside another layer, as a file from another program may.
+
+**Before:** on the Mac, Unite or another boolean of two shapes in the inner layer took the two away and put nothing back; the anchor tools and the partial selection found nothing there. In every app the Path Eraser passed the inner layer by, a marquee took it when it met the empty space between its shapes, and Ungroup All left the groups in it as they were.
+
+**Now:** an inner layer is reached as a group is. A boolean puts its result where the shapes were, the tools find what is in it, and Ungroup All ungroups what it holds and leaves the layer.
+
+**Pinned by** `test_fixtures/operations/layer_in_a_layer.json` and the nine cases of `test_fixtures/gestures/in_an_inner_layer.json`. The rule is in `transcripts/LAYER_STRUCTURE.md`, section 16.4.
+
+## 2026-12-24 — A duplicate of a group no longer changes the group (web, Mac and Windows)
+
+**Affects:** Duplicate, and Alt with a drag, when a group and one of its own members were selected together.
+
+**Before:** one member selected alone, and then its group met by a marquee or a lasso with Shift, left both selected; so did a press on a group's square in the Layers panel of the web app. Duplicate then put a copy of the member into the group it came from, beside the copy of the whole group.
+
+**Now:** the group stands for its members in every selection, and its duplicate is one group beside it. The group that was there stays as it was.
+
+**Pinned by** the seven cases of `test_fixtures/operations/outermost_selection.json`. The rule is in `transcripts/LAYER_STRUCTURE.md`, section 16.4.
+
 ## 2026-12-24 — An arrowhead leaves the other ends of a line their caps (web, Mac and Windows)
 
 **Affects:** the picture of a stroke with an arrowhead and round or projecting caps. The drawing itself, and what is saved, do not change.

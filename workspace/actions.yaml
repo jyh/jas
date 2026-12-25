@@ -578,7 +578,8 @@ actions:
     description: >
       Recursively ungroup every unlocked Group in the document until no
       groups remain (except locked ones). Operates on the entire document,
-      not just the selection. "Locked" is INHERITED lock: a group survives
+      not just the selection. A layer inside a layer stays, and the groups
+      in it are ungrouped. "Locked" is INHERITED lock: a group survives
       when its own flag is set OR when any layer or group it sits inside is
       locked, at any depth — a locked layer's contents are left exactly as
       they are, structure included.
@@ -2546,10 +2547,12 @@ actions:
   layers_element_select:
     description: >
       Element-select via clicking the SELECT_SQUARE in the layers panel.
-      Click selects the element and deselects all others. Shift-click
-      extends the selection in visual row order; selecting a collapsed
-      group includes all its descendants. Command-click toggles the
-      element. Elements can be selected across layers. The SELECT_SQUARE
+      Click selects the row's own element and deselects all others. What
+      a group or a layer holds is selected with it and has no entry of its
+      own, so an element selected before gives way when its group is
+      selected. Shift-click extends the selection in visual row order.
+      Command-click toggles the element. Elements can be selected across
+      layers. The SELECT_SQUARE
       is filled with the color of the element's nearest ancestor layer
       when selected, otherwise empty.
     category: layers

@@ -433,24 +433,16 @@ def apply_destructive_boolean(
     new_doc = doc
     for p in reversed(paths):
         new_doc = new_doc.delete_element(p)
-    insert_path = paths[0]
-    layer_idx, child_idx = insert_path[0], insert_path[1]
-    layer = new_doc.layers[layer_idx]
-    new_children = (
-        layer.children[:child_idx] + tuple(new_elements) + layer.children[child_idx:]
-    )
-    new_doc = _replace_layer_children(new_doc, layer_idx, new_children)
+    # Into the operands' OWN parent, where the first of them stood, at any
+    # depth: a product made inside a group stays in the group (as in the apps).
+    at, i = paths[0][:-1], paths[0][-1]
+    parent = new_doc.get_element(at)
+    new_doc = new_doc.replace_element(at, dataclasses.replace(
+        parent, children=parent.children[:i] + tuple(new_elements) + parent.children[i:]))
+    model.edit_document(dataclasses.replace(new_doc, selection=frozenset(
+        ElementSelection.all(at + (i + n,)) for n in range(len(new_elements)))))
 
-    new_selection: set[ElementSelection] = set()
-    for i in range(len(new_elements)):
-        path = (layer_idx, child_idx + i)
-        try:
-            new_doc.get_element(path)
-            new_selection.add(ElementSelection.all(path))
-        except (IndexError, ValueError):
-            pass
-    new_doc = dataclasses.replace(new_doc, selection=frozenset(new_selection))
-    model.edit_document(new_doc)
+
 # ── Expand ──────────────────────────────────────────────────────
 
 def apply_expand_compound_shape(model) -> None:
