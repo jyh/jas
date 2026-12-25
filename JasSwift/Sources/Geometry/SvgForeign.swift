@@ -13,7 +13,7 @@ import Foundation
 
 /// The paint SVG hands down: what a shape does not name is its parent's.
 private let paintNames = ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
-                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset"]
+                          "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "paint-order"]
 /// The font and layout a text takes from above it. (A decoration is not
 /// inherited, it is drawn across everything inside: the same thing here.)
 private let fontNames = ["font-family", "font-size", "font-weight", "font-style", "font-variant", "text-transform",
@@ -974,18 +974,19 @@ private let fromAbove: [(name: String, unsaid: String)] = [
     ("stroke-miterlimit", "4"), ("stroke-dasharray", "none"), ("stroke-dashoffset", "0"),
     ("font-weight", "normal"), ("font-style", "normal"), ("font-variant", "normal"), ("text-transform", "none"),
     ("text-anchor", "start"), ("text-decoration", "none"), ("letter-spacing", "normal"), ("line-height", "normal"),
-    ("dominant-baseline", "auto"), ("direction", "ltr"),
+    ("dominant-baseline", "auto"), ("direction", "ltr"), ("paint-order", "normal"),
 ]
 private let takesFill: UInt32 = 1 << 4
 private let takesRule: UInt32 = 1 << 5
 private let takesStroke: UInt32 = 0x7f << 6
 private let takesLetters: UInt32 = 0x3ff << 13
-private let saysNoFill: UInt32 = 1 << 23
-private let saysNoStroke: UInt32 = 1 << 24
+private let takesPaintOrder: UInt32 = 1 << 23
+private let saysNoFill: UInt32 = 1 << 24
+private let saysNoStroke: UInt32 = 1 << 25
 /// Its spaces, the size of the letters round it, and the drawing it is in.
-private let takesSpaces: UInt32 = 1 << 25
-private let takesSize: UInt32 = 1 << 26
-private let takesBox: UInt32 = 1 << 27
+private let takesSpaces: UInt32 = 1 << 26
+private let takesSize: UInt32 = 1 << 27
+private let takesBox: UInt32 = 1 << 28
 /// The attributes that hold a length.
 private let lengthNames = [
     "x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "stroke-width",
@@ -1012,6 +1013,7 @@ private func leafTakes(_ tag: String, _ said: UInt32) -> UInt32 {
         if ["path", "polyline", "polygon"].contains(tag) { takes |= takesRule }
     }
     if said & saysNoStroke == 0 { takes |= takesStroke }
+    if !cssSame(tag, "line"), said & saysNoFill == 0, said & saysNoStroke == 0 { takes |= takesPaintOrder }
     if tag == "text" { takes |= takesLetters | takesSpaces }
     return takes & ~said
 }
@@ -1589,6 +1591,8 @@ private struct Above {
     var parentTf: ParentTransform = ParentTransform()
     /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
     var ls: LetterSpacing = .normal
+    /// Inside a `<clipPath>` subtree (geometry only; never split paint-order).
+    var inClip = false
 
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
@@ -3033,6 +3037,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 case "text":
                     settleText(node, here)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
+                    applyPaintOrderText(node, inClip: here.inClip)
                     settledLeaf = true
                 case "image":
                     plainLengths(node, here)
@@ -3046,10 +3051,12 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     writeNamed(node, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
                     settlePathLength(node, tag, here.unit)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
+                    applyPaintOrderShape(node, local: tag, inClip: here.inClip)
                     settledLeaf = true
                 default: break
                 }
                 if !settledLeaf {
+                    if cssSame(tag, "clipPath") { here.inClip = true }
                     let placed = tag == "linearGradient" || tag == "radialGradient"
                         || (tag == "mask" && ["x", "y", "width", "height"].contains { node.said($0) != nil })
                     if placed { settlePlace(node, tag, here) }
@@ -3754,7 +3761,8 @@ private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
           node.said("class") == nil,
           node.said("style").map(isOurTextStyle) ?? true,
           here.named["dominant-baseline"] == nil,
-          here.named["direction"] == nil else { return false }
+          here.named["direction"] == nil,
+          here.named["paint-order"].map({ !cssSame($0, "stroke") }) ?? true else { return false }
     var hasTp = false
     var stack = elements(node)
     while let c = stack.popLast() {
@@ -4410,6 +4418,102 @@ private func settleText(_ node: XMLElement, _ above: Above) {
 
 /// What a text says as an element, and not of its letters.
 private let groupsOwn: Set<String> = ["id", "transform", "opacity", "mix-blend-mode", "display", "inkscape:label", "jas:locked"]
+/// Wrapper attributes carried onto the `<g>` when splitting stroke-before-fill (row 812).
+private let splitGroupsOwn: Set<String> = ["id", "transform", "opacity", "mix-blend-mode", "display", "clip-path", "mask", "inkscape:label", "jas:locked"]
+
+private func hasActiveFillNode(_ node: XMLElement) -> Bool {
+    guard let f = node.said("fill") else { return false }
+    let low = cssAsciiLower(trimSvgWs(f))
+    return !low.isEmpty && !cssSame(low, "none")
+}
+
+private func hasActiveStrokeNode(_ node: XMLElement) -> Bool {
+    guard let st = node.said("stroke") else { return false }
+    let low = cssAsciiLower(trimSvgWs(st))
+    if low.isEmpty || cssSame(low, "none") { return false }
+    if let sw = node.said("stroke-width"), let v = parseSvgNumberStrict(trimSvgWs(sw)), v <= 0.0 {
+        return false
+    }
+    return true
+}
+
+private func applyPaintOrderShape(_ node: XMLElement, local: String, inClip: Bool) {
+    let po = node.said("paint-order")
+    node.say("paint-order", nil)
+    guard !inClip, let po, cssSame(po, "stroke"), !cssSame(local, "line") else { return }
+    guard hasActiveFillNode(node), hasActiveStrokeNode(node) else { return }
+    let origName = node.name ?? local
+    let each = (node.attributes ?? []).compactMap { a in a.name.map { ($0, a.stringValue ?? "") } }.filter { !splitGroupsOwn.contains($0.0) }
+    for (p, _) in each { node.removeAttribute(forName: p) }
+    let strokeEl = XMLElement(name: origName)
+    for (p, v) in each where !cssSame(p, "fill") && !cssSame(p, "fill-opacity") && !cssSame(p, "fill-rule") {
+        strokeEl.say(p, v)
+    }
+    strokeEl.say("fill", "none")
+    let fillEl = XMLElement(name: origName)
+    for (p, v) in each where !strokePropNames.contains(where: { cssSame($0, p) }) {
+        fillEl.say(p, v)
+    }
+    fillEl.say("stroke", "none")
+    node.name = "g"
+    node.setChildren([strokeEl, fillEl])
+}
+
+private func splitOnePaintOrderText(_ tNode: XMLElement, inClip: Bool) {
+    let po = tNode.said("paint-order")
+    tNode.say("paint-order", nil)
+    var hasFill = hasActiveFillNode(tNode)
+    var hasStroke = hasActiveStrokeNode(tNode)
+    var stack = elements(tNode)
+    while let d = stack.popLast() {
+        d.say("paint-order", nil)
+        if hasActiveFillNode(d) { hasFill = true }
+        if hasActiveStrokeNode(d) { hasStroke = true }
+        stack.append(contentsOf: elements(d))
+    }
+    guard !inClip, let po, cssSame(po, "stroke"), hasFill, hasStroke else { return }
+    let strokeT = cloneXmlElement(tNode, stripIds: false)
+    let fillT = cloneXmlElement(tNode, stripIds: false)
+    for p in splitGroupsOwn {
+        strokeT.removeAttribute(forName: p)
+        fillT.removeAttribute(forName: p)
+    }
+    strokeT.say("fill", "none")
+    strokeT.say("fill-opacity", nil)
+    strokeT.say("fill-rule", nil)
+    strokeT.say("text-decoration", nil)
+    var sStack = elements(strokeT)
+    while let d = sStack.popLast() {
+        d.say("fill", nil)
+        d.say("fill-opacity", nil)
+        d.say("fill-rule", nil)
+        d.say("text-decoration", nil)
+        sStack.append(contentsOf: elements(d))
+    }
+    for p in strokePropNames { fillT.say(p, nil) }
+    fillT.say("stroke", "none")
+    var fStack = elements(fillT)
+    while let d = fStack.popLast() {
+        for p in strokePropNames { d.say(p, nil) }
+        fStack.append(contentsOf: elements(d))
+    }
+    let keep = (tNode.attributes ?? []).compactMap { a in a.name.map { ($0, a.stringValue ?? "") } }.filter { splitGroupsOwn.contains($0.0) }
+    tNode.name = "g"
+    tNode.attributes = nil
+    for (p, v) in keep { tNode.say(p, v) }
+    tNode.setChildren([strokeT, fillT])
+}
+
+private func applyPaintOrderText(_ node: XMLElement, inClip: Bool) {
+    if cssSame(node.tag, "text") {
+        splitOnePaintOrderText(node, inClip: inClip)
+    } else {
+        node.say("paint-order", nil)
+        for ch in elements(node) where cssSame(ch.tag, "text") {
+            splitOnePaintOrderText(ch, inClip: inClip)
+        }
+    }
+}
 
 /// A length as this app writes a line height.
 private func points(_ v: Double, _ here: Above) -> String { svgFmt(v * here.unit) + "pt" }

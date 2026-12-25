@@ -6950,7 +6950,7 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
     "image-rendering", "kerning", "letter-spacing", "lighting-color",
     "marker", "marker-end", "marker-mid", "marker-start", "mask", "opacity",
-    "overflow", "pointer-events", "shape-rendering", "stop-color",
+    "overflow", "paint-order", "pointer-events", "shape-rendering", "stop-color",
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
@@ -10149,7 +10149,7 @@ fn is_css_supports_extra_property(prop: &str) -> bool {
             | "overflow" | "overflow-x" | "overflow-y" | "box-sizing" | "box-shadow" | "outline"
             | "animation" | "animation-name" | "animation-duration" | "transition"
             | "font" | "line-height" | "text-align" | "white-space" | "cursor" | "pointer-events" | "user-select"
-            | "paint-order" | "vector-effect" | "shape-rendering" | "text-rendering" | "image-rendering"
+            | "vector-effect" | "shape-rendering" | "text-rendering" | "image-rendering"
             | "color-interpolation" | "color-interpolation-filters"
             | "mask" | "clip-path" | "filter" | "backdrop-filter" | "isolation" | "will-change" | "contain"
             | "aspect-ratio" | "container" | "container-type" | "container-name" | "content"
@@ -11421,8 +11421,36 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
             low.as_str(),
             "horizontal-tb" | "vertical-rl" | "vertical-lr" | "lr" | "lr-tb" | "rl" | "rl-tb" | "tb" | "tb-rl"
         ).then_some(low),
+        "paint-order" => normalize_css_paint_order(s),
         _ => Some(s.to_string()),
     }
+}
+
+/// Validate SVG 2 `paint-order` (`normal | [ fill || stroke || markers ]`),
+/// normalizing to `"stroke"` when stroke precedes fill and `"normal"` otherwise.
+fn normalize_css_paint_order(raw: &str) -> Option<String> {
+    let low = raw.to_ascii_lowercase();
+    if low == "normal" {
+        return Some("normal".to_string());
+    }
+    let mut seen: Vec<&str> = Vec::with_capacity(3);
+    for tok in low.split(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C')).filter(|t| !t.is_empty()) {
+        if !matches!(tok, "fill" | "stroke" | "markers") || seen.contains(&tok) {
+            return None;
+        }
+        seen.push(tok);
+    }
+    if seen.is_empty() {
+        return None;
+    }
+    for k in ["fill", "stroke", "markers"] {
+        if !seen.contains(&k) {
+            seen.push(k);
+        }
+    }
+    let s_pos = seen.iter().position(|&k| k == "stroke").unwrap();
+    let f_pos = seen.iter().position(|&k| k == "fill").unwrap();
+    Some(if s_pos < f_pos { "stroke" } else { "normal" }.to_string())
 }
 
 type XmlNsMap = std::rc::Rc<HashMap<String, String>>;
@@ -19382,7 +19410,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_symbols/live_uses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid live_uses.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 109);
+        assert!(cases.len() >= 113);
         each_twin(cases);
         // Two sides that both lost their copy are alike: the name says where one lives.
         for c in cases {
@@ -19609,7 +19637,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_cascade.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_cascade.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 280);
+        assert!(cases.len() >= 286);
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(c["svg"].as_str().unwrap()));

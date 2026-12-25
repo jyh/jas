@@ -1400,6 +1400,36 @@
       "name": "r799_comment_before_combining_mark",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><style>rect.a{/*\u0301*/fill:#0a0}rect.b{fill:#00c;/*\u0301fill:#f00}</style><rect class=\"a\" x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#c00\"/><rect class=\"b\" x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#c00\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\"><rect class=\"a\" x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#0a0\"/><rect class=\"b\" x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#00c\"/></svg>"
+    },
+    {
+      "name": "r812_paint_order_shape_and_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\" viewBox=\"0 0 60 40\"><rect x=\"10\" y=\"8\" width=\"24\" height=\"24\" fill=\"#0000ff\" stroke=\"#ff0000\" stroke-width=\"10\" opacity=\"0.5\" paint-order=\"markers stroke\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\" viewBox=\"0 0 60 40\"><g opacity=\"0.5\"><rect x=\"10\" y=\"8\" width=\"24\" height=\"24\" fill=\"none\" stroke=\"#ff0000\" stroke-width=\"10\"/><rect x=\"10\" y=\"8\" width=\"24\" height=\"24\" fill=\"#0000ff\" stroke=\"none\"/></g></svg>"
+    },
+    {
+      "name": "r812_paint_order_css_var_invalid_and_normal",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\" viewBox=\"0 0 80 40\"><style>:root{--po:stroke fill}g{paint-order:var(--po)}.norm{paint-order:normal}.bad{paint-order:stroke stroke}</style><g><rect class=\"bad\" x=\"8\" y=\"8\" width=\"16\" height=\"16\" fill=\"#0000ff\" stroke=\"#00aa00\" stroke-width=\"8\"/><rect class=\"norm\" x=\"44\" y=\"8\" width=\"16\" height=\"16\" fill=\"#0000ff\" stroke=\"#00aa00\" stroke-width=\"8\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\" viewBox=\"0 0 80 40\"><g><g><rect x=\"8\" y=\"8\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"#00aa00\" stroke-width=\"8\"/><rect x=\"8\" y=\"8\" width=\"16\" height=\"16\" fill=\"#0000ff\" stroke=\"none\"/></g><rect x=\"44\" y=\"8\" width=\"16\" height=\"16\" fill=\"#0000ff\" stroke=\"#00aa00\" stroke-width=\"8\"/></g></svg>"
+    },
+    {
+      "name": "r812_paint_order_transform_and_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\" viewBox=\"0 0 60 40\"><defs><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"40\" fill=\"#808080\"/></mask></defs><rect x=\"10\" y=\"8\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"#ff0000\" stroke-width=\"8\" transform=\"translate(8,2)\" mask=\"url(#m)\" paint-order=\"stroke\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\" viewBox=\"0 0 60 40\"><defs><mask id=\"m\"><rect x=\"0\" y=\"0\" width=\"60\" height=\"40\" fill=\"#808080\"/></mask></defs><g transform=\"translate(8,2)\" mask=\"url(#m)\"><rect x=\"10\" y=\"8\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"#ff0000\" stroke-width=\"8\"/><rect x=\"10\" y=\"8\" width=\"20\" height=\"20\" fill=\"#0000ff\" stroke=\"none\"/></g></svg>"
+    },
+    {
+      "name": "r812_paint_order_text",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\" viewBox=\"0 0 80 40\"><text x=\"8\" y=\"30\" font-family=\"sans-serif\" font-size=\"24\" fill=\"#0000ff\" stroke=\"#00aa00\" stroke-width=\"4\" paint-order=\"stroke\">HI</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\" viewBox=\"0 0 80 40\"><g><text x=\"8\" y=\"30\" font-family=\"sans-serif\" font-size=\"24\" fill=\"none\" stroke=\"#00aa00\" stroke-width=\"4\">HI</text><text x=\"8\" y=\"30\" font-family=\"sans-serif\" font-size=\"24\" fill=\"#0000ff\" stroke=\"none\">HI</text></g></svg>"
+    },
+    {
+      "name": "r812_paint_order_supports_valid_and_invalid",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\" viewBox=\"0 0 60 40\"><style>@supports (paint-order: stroke) { .a { fill: #00aa00 } } @supports (paint-order: stroke stroke) { .b { fill: #ff0000 } }</style><rect class=\"a\" x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#0000ff\"/><rect class=\"b\" x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#0000ff\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"60\" height=\"40\" viewBox=\"0 0 60 40\"><rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" fill=\"#00aa00\"/><rect x=\"28\" y=\"4\" width=\"16\" height=\"16\" fill=\"#0000ff\"/></svg>"
+    },
+    {
+      "name": "r812_paint_order_clip_path_not_split",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\" viewBox=\"0 0 40 40\"><defs><clipPath id=\"cp\"><rect x=\"4\" y=\"4\" width=\"20\" height=\"20\" fill=\"#000000\" stroke=\"#ff0000\" stroke-width=\"4\" paint-order=\"stroke\"/></clipPath></defs><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"#0000ff\" clip-path=\"url(#cp)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\" viewBox=\"0 0 40 40\"><defs><clipPath id=\"cp\"><rect x=\"4\" y=\"4\" width=\"20\" height=\"20\"/></clipPath></defs><rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" fill=\"#0000ff\" clip-path=\"url(#cp)\"/></svg>"
     }
   ]
 }
