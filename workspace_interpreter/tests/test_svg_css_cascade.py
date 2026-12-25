@@ -220,7 +220,7 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 456)
+    _each_twin(SPELLINGS_PATH, 459)
 
 
 def test_text_range_translucent_color_folds_alpha_into_opacity():
