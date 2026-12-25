@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — Trailing space before a new `<tspan x=...>` stays under `middle` and `end` anchors (every app)
+
+**Affects:** opening SVG `<text>` elements whose line ends with a space before a `<tspan x=...>` under `text-anchor="middle"` or `text-anchor="end"` (and saving them back with `xml:space="preserve"`).
+
+**Before:** all three SVG readers stripped the trailing space at the end of every line before a `<tspan x=...>`, shifting `middle`- and `end`-anchored lines slightly to the right compared with Chrome.
+
+**Now:** a line followed by another line keeps its folded trailing space when its LTR chunk anchor is `middle` or `end`, while `start`-anchored lines, `direction="rtl"` lines, and the last line of `<text>` still trim trailing spaces.
+
+**Pinned by** `trailing_space_before_new_place_end_anchor` and `trailing_space_before_new_place_middle_anchor` in `test_fixtures/svg_css/spellings.json` (both 0 pixels apart from Chrome 159 across all 15 cells).
+
 ## 2026-12-24 — A file that is not whole is refused, and says so; no drawing saves what no file can hold (web, Mac and Windows)
 
 **Affects:** opening an SVG file that is not well-formed XML (cut short, a stray `&`, an attribute given twice), and any drawing whose text holds a control character, such as the soft return that a word processor puts on the clipboard.

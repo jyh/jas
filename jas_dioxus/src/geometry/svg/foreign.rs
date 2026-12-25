@@ -4527,7 +4527,9 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             }
                             own_y = own_now;
                         }
-                        let mut lines = lines_of_with_tail(seg_runs, cur_x, cur_y, keep_last_space);
+                        let mut lines = lines_of_with_tail(
+                            seg_runs, cur_x, cur_y, &here.named, keep_last_space, after_tp && !first_had_x,
+                        );
                         let mut seg_here = here.clone();
                         if let Some(pitch) = join_lines(&mut lines, seg_here.font, &seg_here.named) {
                             seg_here.named.insert("line-height", points(pitch, &seg_here));
@@ -4569,7 +4571,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
             return write_text(node, None, &here, runs, true, false);
         }
     }
-    let mut lines = lines_of(runs, x, y);
+    let mut lines = lines_of(runs, x, y, &here.named);
     if let Some(pitch) = join_lines(&mut lines, here.font, &here.named) {
         here.named.insert("line-height", points(pitch, &here));
     }
@@ -4635,15 +4637,32 @@ fn take_place(node: &mut XmlNode, here: &Above, before: Place, replace_deltas: b
     }
 }
 
+/// Whether a line followed by another line keeps its trailing space:
+/// true for LTR text anchored at `middle` or `end` (row 824).
+fn line_keeps_trailing_space(runs: &[Run], fallback: &HashMap<&'static str, String>) -> bool {
+    let src = runs.iter().find(|r| !r.text.is_empty()).map(|r| &r.named).unwrap_or(fallback);
+    if src.get("direction").map(String::as_str) == Some("rtl") {
+        return false;
+    }
+    matches!(src.get("text-anchor").map(String::as_str), Some("middle" | "end"))
+}
+
 /// Part the runs wherever the file names a new `x`. A step up or down with no
 /// new `x` raises or lowers the letters, as a superscript written that way. A
 /// step to the side inside a line is not read: the Windows painter refuses a
 /// page that holds one.
-fn lines_of(runs: Vec<Run>, x: f64, y: f64) -> Vec<Line> {
-    lines_of_with_tail(runs, x, y, false)
+fn lines_of(runs: Vec<Run>, x: f64, y: f64, fallback_named: &HashMap<&'static str, String>) -> Vec<Line> {
+    lines_of_with_tail(runs, x, y, fallback_named, false, false)
 }
 
-fn lines_of_with_tail(runs: Vec<Run>, x: f64, y: f64, keep_last_space: bool) -> Vec<Line> {
+fn lines_of_with_tail(
+    runs: Vec<Run>,
+    x: f64,
+    y: f64,
+    fallback_named: &HashMap<&'static str, String>,
+    keep_last_space: bool,
+    drop_first_anchor: bool,
+) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     let mut now = y;
     for mut r in runs {
@@ -4660,10 +4679,19 @@ fn lines_of_with_tail(runs: Vec<Run>, x: f64, y: f64, keep_last_space: bool) -> 
             _ => lines.push(Line { x: r.at.x.unwrap_or(x) + r.at.dx, y: now, runs: vec![r] }),
         }
     }
-    // The space between one line and the next is neither's (except the last line
-    // immediately before a `<textPath>`, whose trailing space anchors the chunk).
-    let limit = if keep_last_space && !lines.is_empty() { lines.len() - 1 } else { lines.len() };
-    for line in &mut lines[..limit] {
+    // The space between one line and the next is neither's — except the last
+    // line immediately before a `<textPath>`, and a line followed by another
+    // line whose LTR anchor is `middle` or `end` (row 824).
+    let last_idx = lines.len().saturating_sub(1);
+    for (i, line) in lines.iter_mut().enumerate() {
+        let keep = if i < last_idx {
+            !(drop_first_anchor && i == 0) && line_keeps_trailing_space(&line.runs, fallback_named)
+        } else {
+            keep_last_space
+        };
+        if keep {
+            continue;
+        }
         while let Some(last) = line.runs.last_mut().filter(|r| !r.keep_spaces) {
             last.text.truncate(last.text.trim_end_matches(' ').len());
             if !last.text.is_empty() || line.runs.len() == 1 { break; }
