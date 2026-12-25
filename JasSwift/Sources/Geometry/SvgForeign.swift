@@ -48,12 +48,10 @@ private func trimmed(_ s: String) -> String { trimSvgWs(s) }
 /// character (U+FFFB).
 let svgGapMark = "\u{FFFB}"
 
-/// The file as Foundation's parser must be given it: no DOCTYPE, its own
-/// entities put in place of their names, and the gaps of every text marked.
-/// `nil` when it is malformed before the root, or its entities would fill the
-/// memory. The parser is never shown a DOCTYPE, because it reads the files an
-/// external entity names. Mirrors Rust `parse_xml`.
-func svgForParser(_ svg: String) -> String? {
+/// The file body after stripping non-XML chars, normalizing line ends, dropping
+/// any DOCTYPE (after expanding internal entities), and checking stray `&`.
+/// `nil` when malformed before the root, or its entities would fill memory.
+func svgBodyForParser(_ svg: String) -> String? {
     // A character no XML file can hold is left out: this app saved such files
     // itself until 2026-12-24, and the drawing around it is whole.
     let svg = svg.unicodeScalars.allSatisfy { isXmlChar($0.value) } ? svg
@@ -64,18 +62,30 @@ func svgForParser(_ svg: String) -> String? {
     guard let rest = afterProlog(one, &entities),
           let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities),
           !holdsAStrayAmpersand(body) else { return nil }
-    return markTextGaps(mendSvgNamespaces(body))
+    return body
+}
+
+/// The file as Foundation's parser must be given it: no DOCTYPE, its own
+/// entities put in place of their names, and the gaps of every text marked.
+/// `nil` when it is malformed before the root, or its entities would fill the
+/// memory. The parser is never shown a DOCTYPE, because it reads the files an
+/// external entity names. Mirrors Rust `parse_xml`.
+func svgForParser(_ svg: String) -> String? {
+    svgBodyForParser(svg).map(markTextGaps)
 }
 
 /// Declares missing XML namespace prefixes (e.g. `xlink:href` without
 /// `xmlns:xlink`) on the root element and replaces non-URI `xmlns` /
 /// `xmlns:<p>` values (e.g. `xmlns:a="h tp://x"`) with a deterministic valid
 /// URI so Foundation's `XMLDocument` opens the same files as Rust and Python
-/// (row 860). Malformed markup is returned untouched for the parser to refuse.
-private func mendSvgNamespaces(_ body: String) -> String {
+/// (row 860). Returns `(mended, addedPrefixUtf8)` where `addedPrefixUtf8` holds
+/// the UTF-8 bytes of prefixes synthesized onto the root so `isOldJasSvg` does
+/// not mistake them for the file's own declarations. Malformed markup is
+/// returned untouched for the parser to refuse.
+func mendSvgNamespaces(_ body: String) -> (String, Set<[UInt8]>) {
     let bytes = Array(body.utf8)
     let n = bytes.count
-    guard n > 0, bytes[0] == 0x3C else { return body } // '<'
+    guard n > 0, bytes[0] == 0x3C else { return (body, []) } // '<'
 
     func isWs(_ b: UInt8) -> Bool {
         b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
@@ -318,35 +328,35 @@ private func mendSvgNamespaces(_ body: String) -> String {
         guard let lt = bytes[i..<n].firstIndex(of: 0x3C) else { break }
         i = lt
         if startsWith(i, litCommentOpen) {
-            guard let end = findSeq(i + 4, litCommentClose) else { return body }
+            guard let end = findSeq(i + 4, litCommentClose) else { return (body, []) }
             i = end + 3
             continue
         }
         if startsWith(i, litCdataOpen) {
-            guard let end = findSeq(i + 9, litCdataClose) else { return body }
+            guard let end = findSeq(i + 9, litCdataClose) else { return (body, []) }
             i = end + 3
             continue
         }
         if i + 1 < n && bytes[i + 1] == 0x3F { // '<?'
-            guard let end = findSeq(i + 2, litPiClose) else { return body }
+            guard let end = findSeq(i + 2, litPiClose) else { return (body, []) }
             i = end + 2
             continue
         }
         if i + 1 < n && bytes[i + 1] == 0x2F { // '</'
-            guard let end = bytes[(i + 2)..<n].firstIndex(of: 0x3E) else { return body }
+            guard let end = bytes[(i + 2)..<n].firstIndex(of: 0x3E) else { return (body, []) }
             if !scopeStack.isEmpty { scopeStack.removeLast() }
             i = end + 1
             continue
         }
         if i + 1 < n && bytes[i + 1] == 0x21 { // '<!'
-            return body
+            return (body, [])
         }
 
         // Start tag
         var j = i + 1
         let tagStart = j
         while j < n && !isWs(bytes[j]) && bytes[j] != 0x2F && bytes[j] != 0x3E { j += 1 }
-        if j == tagStart { return body }
+        if j == tagStart { return (body, []) }
 
         var elemDeclared: [[UInt8]] = []
         var elemUsed: [String] = []
@@ -357,7 +367,7 @@ private func mendSvgNamespaces(_ body: String) -> String {
         while true {
             let wsStart = j
             while j < n && isWs(bytes[j]) { j += 1 }
-            guard j < n else { return body }
+            guard j < n else { return (body, []) }
             if bytes[j] == 0x3E { // '>'
                 if isRoot { rootInsertPos = j }
                 j += 1
@@ -369,21 +379,21 @@ private func mendSvgNamespaces(_ body: String) -> String {
                 j += 2
                 break
             }
-            if j == wsStart { return body } // missing required space between attrs
+            if j == wsStart { return (body, []) } // missing required space between attrs
 
             let attrStart = j
             while j < n && !isWs(bytes[j]) && bytes[j] != 0x3D && bytes[j] != 0x2F && bytes[j] != 0x3E { j += 1 }
             let attrEnd = j
-            if attrEnd == attrStart { return body }
+            if attrEnd == attrStart { return (body, []) }
             while j < n && isWs(bytes[j]) { j += 1 }
-            guard j < n && bytes[j] == 0x3D else { return body } // '='
+            guard j < n && bytes[j] == 0x3D else { return (body, []) } // '='
             j += 1
             while j < n && isWs(bytes[j]) { j += 1 }
-            guard j < n && (bytes[j] == 0x22 || bytes[j] == 0x27) else { return body }
+            guard j < n && (bytes[j] == 0x22 || bytes[j] == 0x27) else { return (body, []) }
             let quote = bytes[j]
             let valStart = j + 1
-            guard let valEnd = bytes[valStart..<n].firstIndex(of: quote) else { return body }
-            if bytes[valStart..<valEnd].contains(0x3C) { return body }
+            guard let valEnd = bytes[valStart..<n].firstIndex(of: quote) else { return (body, []) }
+            if bytes[valStart..<valEnd].contains(0x3C) { return (body, []) }
             j = valEnd + 1
 
             let attrSlice = bytes[attrStart..<attrEnd]
@@ -426,7 +436,7 @@ private func mendSvgNamespaces(_ body: String) -> String {
         i = j
     }
 
-    if missing.isEmpty && uriRewrites.isEmpty { return body }
+    if missing.isEmpty && uriRewrites.isEmpty { return (body, []) }
 
     // Build sorted edit list: (startByte, endByte, replacementUtf8)
     var edits: [(Int, Int, [UInt8])] = []
@@ -434,9 +444,11 @@ private func mendSvgNamespaces(_ body: String) -> String {
     for (lo, hi, rep) in uriRewrites {
         edits.append((lo, hi, Array(rep.utf8)))
     }
+    var addedSet: Set<[UInt8]> = []
     if !missing.isEmpty, let ins = rootInsertPos {
         var decl = ""
         for pfx in missing {
+            addedSet.insert(Array(pfx.utf8))
             decl += " xmlns:\(pfx)=\"\(undeclaredPrefixUri(pfx))\""
         }
         edits.append((ins, ins, Array(decl.utf8)))
@@ -452,7 +464,14 @@ private func mendSvgNamespaces(_ body: String) -> String {
         cursor = hi
     }
     if cursor < n { out.append(contentsOf: bytes[cursor..<n]) }
-    return String(decoding: out, as: UTF8.self)
+    return (String(decoding: out, as: UTF8.self), addedSet)
+}
+
+/// Mark runs of spaces/tabs inside text nodes so Foundation's XMLDocument does
+/// not drop them. Internal wrapper so `Svg.swift` can call `markTextGaps` on
+/// both the un-mended fast path and the refused-parse fallback.
+func svgMarkTextGaps(_ body: String) -> String {
+    markTextGaps(body)
 }
 
 /// Whether an `&` of the file begins no reference XML has (`xmlns="a&b"`,

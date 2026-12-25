@@ -2657,6 +2657,17 @@ private func everyFieldTspan() -> Tspan {
 
     let unreadSvg = ##"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>"##
     #expect(svgUnreadParts(unreadSvg) == ["image"])
+
+    // Row 860 review (line 306): synthetic xmlns:inkscape must not flip isOldJasSvg to miter 10.
+    let undeclLayer = ##"<svg xmlns="http://www.w3.org/2000/svg"><g inkscape:groupmode="layer" inkscape:label="Bg"><path d="M0 0 L10 0 L10 10" fill="none" stroke="black"/></g></svg>"##
+    let layerDoc = try #require(trySvgToDocument(undeclLayer))
+    #expect(layerDoc.layers.count == 1)
+    #expect(layerDoc.layers[0].name == "Bg")
+    if case .path(let p) = layerDoc.layers[0].children.first {
+        #expect(p.stroke?.miterLimit == 4.0)
+    } else {
+        Issue.record("expected Path inside undeclared inkscape layer")
+    }
 }
 
 /// Row 552 (#1411 review): a 20,000-use chain must not overflow the stack,

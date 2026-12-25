@@ -2443,7 +2443,7 @@ private enum SvgImportMiter {
 ///   2. Uses Inkscape layer markup (`xmlns:inkscape` + `<g inkscape:groupmode="layer">`)
 ///      with NONE of Inkscape's own generator attributes (`inkscape:version`,
 ///      `sodipodi:docname`).
-private func isOldJasSvg(_ root: XMLElement) -> Bool {
+private func isOldJasSvg(_ root: XMLElement, syntheticPrefixes: Set<[UInt8]> = []) -> Bool {
     let jasNs = "urn:jas:1"
     let inkNs = "http://www.inkscape.org/namespaces/inkscape"
     let sodNs = "http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
@@ -2460,8 +2460,11 @@ private func isOldJasSvg(_ root: XMLElement) -> Bool {
         if let namespaces = el.namespaces, !namespaces.isEmpty {
             for ns in namespaces {
                 let uri = ns.stringValue ?? ""
-                if uri == jasNs { hasJas = true }
-                if uri == inkNs { hasInkNs = true }
+                let isSynthetic = (el === root) && (ns.name.map { syntheticPrefixes.contains(Array($0.utf8)) } ?? false)
+                if !isSynthetic {
+                    if uri == jasNs { hasJas = true }
+                    if uri == inkNs { hasInkNs = true }
+                }
                 nsMap[ns.name ?? ""] = uri
             }
         }
@@ -4790,13 +4793,30 @@ func normalizeLegacyJasAttributes(_ svg: String) -> String {
     return out
 }
 
+/// The root of a file's tree plus any namespace prefixes synthesized onto the
+/// root after Foundation's parser refused the raw text, or `nil` when it cannot
+/// be read. Sound files bypass `mendSvgNamespaces` completely (row 860 review).
+private func svgRootElementWithMended(_ svg: String) -> (XMLElement, Set<[UInt8]>)? {
+    guard let body = svgBodyForParser(normalizeLegacyJasAttributes(svg)) else { return nil }
+    if let data = svgMarkTextGaps(body).data(using: .utf8),
+       let root = (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement() {
+        return (root, [])
+    }
+    let (mended, added) = mendSvgNamespaces(body)
+    guard mended != body,
+          let data = svgMarkTextGaps(mended).data(using: .utf8),
+          let root = (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement() else {
+        return nil
+    }
+    return (root, added)
+}
+
 /// The root of a file's tree, or `nil` when it cannot be read. EVERY reader of
 /// SVG text goes through here: what Foundation's parser must not be shown, and
-/// what it would lose, is settled by `svgForParser`. It is told to load no
+/// what it would lose, is settled by `svgBodyForParser`. It is told to load no
 /// external entity as well, since it would read any file one names.
 func svgRootElement(_ svg: String) -> XMLElement? {
-    guard let data = svgForParser(normalizeLegacyJasAttributes(svg))?.data(using: .utf8) else { return nil }
-    return (try? XMLDocument(data: data, options: .nodeLoadExternalEntitiesNever))?.rootElement()
+    svgRootElementWithMended(svg)?.0
 }
 
 // MARK: - Deep nested group flattening (Row 615)
@@ -5436,27 +5456,27 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 /// Parse an SVG string and return a `Document`, or `nil` if the XML is
 /// ill-formed. Mirrors Rust `try_svg_to_document` and Python `try_svg_to_document`.
 public func trySvgToDocument(_ svg: String) -> Document? {
-    guard let root = svgRootElement(svg) else {
+    guard let (root, synthetic) = svgRootElementWithMended(svg) else {
         return nil
     }
-    return parseSvgRootElement(root)
+    return parseSvgRootElement(root, syntheticPrefixes: synthetic)
 }
 
 public func svgToDocument(_ svg: String) -> Document {
-    guard let root = svgRootElement(svg) else {
+    guard let (root, synthetic) = svgRootElementWithMended(svg) else {
         print("Warning: Failed to parse SVG XML")
         // SVG has no artboards concept — return with empty artboards
         // so the load-time invariant repair (at the app layer) can
         // seed a default on actual file open.
         return Document(layers: [Layer(name: "Layer", children: [])], artboards: [])
     }
-    return parseSvgRootElement(root)
+    return parseSvgRootElement(root, syntheticPrefixes: synthetic)
 }
 
-private func parseSvgRootElement(_ root: XMLElement) -> Document {
+private func parseSvgRootElement(_ root: XMLElement, syntheticPrefixes: Set<[UInt8]> = []) -> Document {
 
     let useCssCtx = applyCssOnly(root, recordUseVars: true)
-    let defaultMiter = isOldJasSvg(root) ? 10.0 : 4.0
+    let defaultMiter = isOldJasSvg(root, syntheticPrefixes: syntheticPrefixes) ? 10.0 : 4.0
     setAsideUndrawn(root)
     let deferFlatten = useCssCtx?.hasCtxRules ?? false
     if !deferFlatten {

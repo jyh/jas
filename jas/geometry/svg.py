@@ -3403,7 +3403,12 @@ _INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
 _DEFAULT_MITER_LIMIT = 4.0
 
 
-def _is_old_jas_svg(svg: str) -> bool:
+def _is_old_jas_svg(
+    svg: str,
+    *,
+    mended_svg: str | None = None,
+    added_prefixes: set[str] | None = None,
+) -> bool:
     """Whether `svg` was written by an older version of this app, where an
     omitted `stroke-miterlimit` meant 10 rather than SVG's 4 (row 589).
 
@@ -3425,10 +3430,19 @@ def _is_old_jas_svg(svg: str) -> bool:
     ink_clark = f"{{{_INKSCAPE_NS}}}"
     # Inkscape's own; ours (`_SODIPODI_NS`) says 0.0.
     sod_clark = "{http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd}"
+    if mended_svg is None:
+        added_list: list[str] = []
+        src = _svg_for_parser(svg, added_list)
+        skip_pfx = set(added_list)
+    else:
+        src = mended_svg
+        skip_pfx = added_prefixes or set()
     try:
-        for event, item in ET.iterparse(io.StringIO(_svg_for_parser(svg)), events=("start-ns", "start")):
+        for event, item in ET.iterparse(io.StringIO(src), events=("start-ns", "start")):
             if event == "start-ns":
-                _, uri = item
+                pfx, uri = item
+                if pfx in skip_pfx:
+                    continue  # synthetic declaration added by _mend_svg_namespaces, not the file's own
                 if uri == _JAS_NS:
                     has_jas = True
                 elif uri == _INKSCAPE_NS:
@@ -17030,7 +17044,7 @@ def _skip_xml_prolog(svg: str) -> int | None:
             return i
 
 
-def _mend_svg_namespaces(svg: str) -> str:
+def _mend_svg_namespaces(svg: str, added: list[str] | None = None) -> str:
     """Declare any XML namespace prefixes used without an in-scope ``xmlns:<p>``
     declaration on the root element so Expat opens drawings copied without
     ``xmlns:xlink`` (row 860), matching Rust and Swift. Malformed markup is
@@ -17170,14 +17184,40 @@ def _mend_svg_namespaces(svg: str) -> str:
 
     if not missing or root_insert_pos is None:
         return svg
+    if added is not None:
+        added.extend(missing)
     decl_str = "".join(f' xmlns:{p}="{_undeclared_prefix_uri(p)}"' for p in missing)
     return svg[:root_insert_pos] + decl_str + svg[root_insert_pos:]
 
 
-def _svg_for_parser(svg: str) -> str:
+def _svg_for_parser(svg: str, added: list[str] | None = None) -> str:
     """Clean raw SVG text before ElementTree parses it: strip characters XML
-    1.0 cannot hold and declare missing namespace prefixes (row 860)."""
-    return _mend_svg_namespaces(_NOT_XML.sub("", svg))
+    1.0 cannot hold, and only mend undeclared namespace prefixes when Expat
+    refuses the raw text (row 860, so sound files and DOCTYPE ATTLIST
+    declarations are never scanned or overwritten)."""
+    cleaned = _NOT_XML.sub("", svg)
+    try:
+        ET.fromstring(cleaned)
+        return cleaned
+    except ET.ParseError:
+        return _mend_svg_namespaces(cleaned, added)
+
+
+def _parse_svg_root(svg: str) -> tuple[ET.Element, str, set[str]] | None:
+    """Parse cleaned SVG text once; only run `_mend_svg_namespaces` if Expat
+    refuses the raw text. Returns `(root, parsed_svg, added_prefixes)`."""
+    cleaned = _NOT_XML.sub("", svg)
+    try:
+        return ET.fromstring(cleaned), cleaned, set()
+    except ET.ParseError:
+        added: list[str] = []
+        mended = _mend_svg_namespaces(cleaned, added)
+        if not added:
+            return None
+        try:
+            return ET.fromstring(mended), mended, set(added)
+        except ET.ParseError:
+            return None
 
 
 def try_svg_to_document(svg: str) -> Document | None:
@@ -17185,11 +17225,11 @@ def try_svg_to_document(svg: str) -> Document | None:
 
     Mirrors Rust ``try_svg_to_document`` and Swift ``trySvgToDocument``.
     """
-    try:
-        root = ET.fromstring(_svg_for_parser(svg))
-    except ET.ParseError:
+    parsed = _parse_svg_root(svg)
+    if parsed is None:
         return None
-    return _svg_root_to_document(root, svg)
+    root, src, added = parsed
+    return _svg_root_to_document(root, svg, mended_svg=src, added_prefixes=added)
 
 
 def open_svg_or_refuse(svg: str, filename: str) -> tuple[Document | None, dict | None]:
@@ -17207,15 +17247,21 @@ def svg_to_document(svg: str) -> Document:
     Returns an empty document if the SVG is malformed, logging a warning.
     """
     import logging
-    try:
-        root = ET.fromstring(_svg_for_parser(svg))
-    except ET.ParseError as e:
-        logging.warning("Failed to parse SVG: %s", e)
+    parsed = _parse_svg_root(svg)
+    if parsed is None:
+        logging.warning("Failed to parse SVG: malformed XML")
         return Document(layers=(Layer(name="Layer", children=()),))
-    return _svg_root_to_document(root, svg)
+    root, src, added = parsed
+    return _svg_root_to_document(root, svg, mended_svg=src, added_prefixes=added)
 
 
-def _svg_root_to_document(root: ET.Element, svg: str) -> Document:
+def _svg_root_to_document(
+    root: ET.Element,
+    svg: str,
+    *,
+    mended_svg: str | None = None,
+    added_prefixes: set[str] | None = None,
+) -> Document:
     use_css_ctx = _apply_css_only(root, record_use_vars=True)
     _set_aside_undrawn(root)
     _defer_flatten = bool(use_css_ctx and use_css_ctx.get("has_ctx_rules"))
@@ -17232,7 +17278,7 @@ def _svg_root_to_document(root: ET.Element, svg: str) -> Document:
     prev_vclips = _VISITING_CLIPS
     prev_vmasks = _VISITING_MASKS
     _USER_UNIT_SCALE = _root_user_unit_pt(root)
-    _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg) else 4.0
+    _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg, mended_svg=mended_svg, added_prefixes=added_prefixes) else 4.0
     try:
         _opened_uses = _open_uses(root)
         if use_css_ctx is not None:

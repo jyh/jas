@@ -195,3 +195,52 @@ def test_undeclared_xlink_resolves_target_and_unread():
 
     unread_svg = '<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>'
     assert svg_mod.svg_unread_parts(unread_svg) == ["image"]
+
+
+def test_undeclared_layer_and_attlist_not_mended():
+    """Row 860 review (line 306): synthetic xmlns added by the mend must not flip
+    _is_old_jas_svg to miter 10, and sound SVGs (including DOCTYPE ATTLIST
+    namespace declarations) must bypass the mend entirely."""
+    undecl_layer = (
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<g inkscape:groupmode="layer" inkscape:label="Bg">'
+        '<path d="M0 0 L10 0 L10 10" fill="none" stroke="black"/>'
+        '</g></svg>'
+    )
+    doc = svg_mod.try_svg_to_document(undecl_layer)
+    assert doc is not None
+    assert doc.layers[0].name == "Bg"
+    assert doc.layers[0].children[0].stroke.miter_limit == 4.0
+
+    attlist_ink = (
+        '<!DOCTYPE svg [<!ATTLIST svg xmlns:ink CDATA #FIXED '
+        '"http://www.inkscape.org/namespaces/inkscape">]>'
+        '<svg xmlns="http://www.w3.org/2000/svg">'
+        '<g ink:groupmode="layer" ink:label="Bg"><rect width="10" height="10"/></g></svg>'
+    )
+    doc_ink = svg_mod.try_svg_to_document(attlist_ink)
+    assert doc_ink is not None
+    assert doc_ink.layers[0].name == "Bg"
+
+    attlist_jas = (
+        '<!DOCTYPE svg [<!ATTLIST svg xmlns:jas CDATA #FIXED '
+        '"http://example.com/not-jas">]>'
+        '<svg xmlns="http://www.w3.org/2000/svg" jas:note="1">'
+        '<path d="M0 0 L10 0 L10 10" fill="none" stroke="black"/></svg>'
+    )
+    doc_jas = svg_mod.try_svg_to_document(attlist_jas)
+    assert doc_jas is not None
+    assert doc_jas.layers[0].children[0].stroke.miter_limit == 4.0
+
+    # Sound files must not invoke _mend_svg_namespaces at all.
+    calls = []
+    orig = svg_mod._mend_svg_namespaces
+    def spy(*a, **k):
+        calls.append(1)
+        return orig(*a, **k)
+    svg_mod._mend_svg_namespaces = spy
+    try:
+        assert svg_mod.try_svg_to_document('<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>') is not None
+    finally:
+        svg_mod._mend_svg_namespaces = orig
+    assert calls == []

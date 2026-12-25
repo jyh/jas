@@ -18675,6 +18675,22 @@ mod damaged_path_data_tests {
 
         let unread_svg = r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><image id="im" width="10" height="10" href="x.png"/></defs><use xlink:href="#im"/></svg>"##;
         assert_eq!(svg_unread_parts(unread_svg), vec!["image"]);
+
+        // Row 860 review (line 306): undeclared inkscape layer keeps its label and miter limit 4.
+        let undecl_layer = r##"<svg xmlns="http://www.w3.org/2000/svg"><g inkscape:groupmode="layer" inkscape:label="Bg"><path d="M0 0 L10 0 L10 10" fill="none" stroke="black"/></g></svg>"##;
+        let layer_doc = try_svg_to_document(undecl_layer).expect("opens without xmlns:inkscape");
+        assert_eq!(layer_doc.layers.len(), 1);
+        if let Element::Layer(l) = &layer_doc.layers[0] {
+            assert_eq!(l.name(), "Bg");
+        } else {
+            panic!("expected Layer, got {:?}", layer_doc.layers[0]);
+        }
+        let layer_kids = layer_doc.layers[0].children().unwrap();
+        if let Element::Path(p) = &*layer_kids[0] {
+            assert_eq!(p.stroke.as_ref().unwrap().miter_limit, 4.0);
+        } else {
+            panic!("expected Path inside undeclared inkscape layer, got {:?}", layer_kids[0]);
+        }
     }
 
     #[test]
