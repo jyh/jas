@@ -2931,7 +2931,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
         dashAlignAnchors: dashAlignAnchors,
         opacity: opacity
     )
-    if let p = parentStroke, resolved == p {
+    if let p = parentStroke, normalizeStroke(resolved) == normalizeStroke(p) {
         return nil
     }
     return .paint(resolved)

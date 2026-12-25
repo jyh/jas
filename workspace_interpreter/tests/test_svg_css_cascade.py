@@ -137,7 +137,42 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 449)
+    _each_twin(SPELLINGS_PATH, 450)
+
+
+def test_text_range_translucent_color_folds_alpha_into_opacity():
+    """Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity."""
+    from geometry.element import Text, TextPath
+    from geometry.svg import document_to_svg, svg_to_document
+
+    src = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100">'
+        '<text x="10" y="25" font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)">A'
+        '<tspan stroke-width="6" fill="rgba(9,9,9,.5)">B</tspan></text>'
+        '<text font-size="20" fill="rgba(0,0,200,.5)" stroke="rgba(0,0,200,.5)">'
+        '<textPath path="M10 75 L150 75">C<tspan stroke-width="4" fill="rgba(9,9,9,.5)" stroke="rgba(200,0,0,.5)">D</tspan></textPath></text>'
+        '</svg>'
+    )
+    doc = svg_to_document(src)
+    text_el = next(el for el in doc.layers[0].children if isinstance(el, Text))
+    assert text_el.fill is not None and text_el.fill.color.alpha == 1.0 and abs(text_el.fill.opacity - 0.5) < 1e-9
+    assert text_el.stroke is not None and text_el.stroke.color.alpha == 1.0 and abs(text_el.stroke.opacity - 0.5) < 1e-9
+    ts = text_el.tspans[1]
+    assert ts.fill is not None and ts.fill != "none"
+    assert ts.fill.color.alpha == 1.0 and abs(ts.fill.opacity - 0.5) < 1e-9
+    assert ts.stroke is not None and ts.stroke != "none"
+    assert ts.stroke.color.alpha == 1.0 and abs(ts.stroke.opacity - 0.5) < 1e-9
+
+    tp_el = next(el for el in doc.layers[0].children if isinstance(el, TextPath))
+    tp_ts = tp_el.tspans[1]
+    assert tp_ts.fill is not None and tp_ts.fill != "none"
+    assert tp_ts.fill.color.alpha == 1.0 and abs(tp_ts.fill.opacity - 0.5) < 1e-9
+    assert tp_ts.stroke is not None and tp_ts.stroke != "none"
+    assert tp_ts.stroke.color.alpha == 1.0 and abs(tp_ts.stroke.opacity - 0.5) < 1e-9
+
+    saved1 = document_to_svg(doc)
+    saved2 = document_to_svg(svg_to_document(saved1))
+    assert saved1 == saved2
 
 
 def test_textpath_empty_path_stays_empty_and_empty_href_unread():
