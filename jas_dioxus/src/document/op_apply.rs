@@ -662,6 +662,9 @@ pub enum PathRemap {
     },
     Sequence(Vec<PathRemap>),
     ClearAll,
+    ClearSubtree {
+        path: ElementPath,
+    },
 }
 
 impl PathRemap {
@@ -746,6 +749,7 @@ impl PathRemap {
                 PathRemap::Sequence(steps.iter().rev().map(|s| s.inverse()).collect())
             }
             PathRemap::ClearAll => PathRemap::ClearAll,
+            PathRemap::ClearSubtree { path } => PathRemap::ClearSubtree { path: path.clone() },
         }
     }
 
@@ -954,6 +958,13 @@ impl PathRemap {
                 Some(q)
             }
             PathRemap::ClearAll => None,
+            PathRemap::ClearSubtree { path: prefix } => {
+                if path.starts_with(prefix) {
+                    None
+                } else {
+                    Some(path.to_vec())
+                }
+            }
         }
     }
 }
@@ -1277,9 +1288,10 @@ pub fn apply_wrap_in_group(
     if children.is_empty() {
         return (false, Vec::new());
     }
-    // The insertion site is the topmost (smallest) source path: split into the
-    // shared parent + the final index. An empty topmost path is malformed.
-    let first = &sorted[0];
+    // The insertion site is the topmost (smallest) source path, lifted out of
+    // any TransformedElem wrapper (which deletion_target removes along with its
+    // child). An empty topmost path is malformed.
+    let first = doc.deletion_target(&sorted[0]);
     if first.is_empty() {
         return (false, Vec::new());
     }
@@ -2301,13 +2313,16 @@ pub fn compose_matrix_over_paths(
 /// - Each selection entry naming a wrapped path becomes `All` (a partial
 ///   entry's indices would otherwise name the wrapper's points).
 /// Twin: JasSwift `wrapScaleOverPaths`.
-pub fn wrap_scale_over_paths(
+/// Like [`wrap_scale_over_paths`], also returning the exact [`PathRemap`] for
+/// the paths actually newly wrapped (in execution order), so focus paths track
+/// them even when both an ancestor and a descendant are selected.
+pub fn wrap_scale_over_paths_with_remap(
     doc: &crate::document::document::Document,
     paths: &[ElementPath],
     matrix: &crate::geometry::element::Transform,
     scale_strokes: bool,
     corners: Option<(f64, f64)>,
-) -> crate::document::document::Document {
+) -> (crate::document::document::Document, Option<PathRemap>) {
     use crate::document::document::{ElementSelection, SelectionKind};
     use crate::geometry::element::Element;
     use crate::geometry::live::{LiveVariant, TransformedElem};
@@ -2321,6 +2336,7 @@ pub fn wrap_scale_over_paths(
         }
     }
     let mut new_doc = doc.clone();
+    let mut steps: Vec<PathRemap> = Vec::new();
     for path in &targets {
         let Some(elem) = new_doc.get_element(path).cloned() else { continue };
         let wrapped = match elem {
@@ -2339,6 +2355,10 @@ pub fn wrap_scale_over_paths(
                 if let Some((sx_abs, sy_abs)) = corners {
                     scale_elem_corners(&mut child, sx_abs, sy_abs);
                 }
+                steps.push(PathRemap::RewrapGroup {
+                    path: path.clone(),
+                    child_count: 1,
+                });
                 Element::Live(LiveVariant::Transformed(TransformedElem::new(
                     std::rc::Rc::new(child), *matrix, scale_strokes)))
             }
@@ -2352,7 +2372,22 @@ pub fn wrap_scale_over_paths(
             es.clone()
         }
     }).collect();
-    new_doc
+    let remap = if steps.is_empty() {
+        None
+    } else {
+        Some(PathRemap::Sequence(steps))
+    };
+    (new_doc, remap)
+}
+
+pub fn wrap_scale_over_paths(
+    doc: &crate::document::document::Document,
+    paths: &[ElementPath],
+    matrix: &crate::geometry::element::Transform,
+    scale_strokes: bool,
+    corners: Option<(f64, f64)>,
+) -> crate::document::document::Document {
+    wrap_scale_over_paths_with_remap(doc, paths, matrix, scale_strokes, corners).0
 }
 
 /// The factor the STORED stroke width is multiplied by, so the DRAWN width is
@@ -2441,47 +2476,6 @@ fn selection_paths(doc: &crate::document::document::Document) -> Vec<ElementPath
 /// production confirm path and the op_apply replay arm so the matrix compose is
 /// byte-identical (the checkpoint_equivalence gate). Does NOT handle `copy` — the
 /// caller journals `copy_selection` as a separate op first (TWO-op transaction).
-fn wrap_scale_remap(
-    doc: &crate::document::document::Document,
-    paths: &[ElementPath],
-    scale_strokes: bool,
-) -> Option<PathRemap> {
-    use crate::geometry::element::Element;
-    use crate::geometry::live::LiveVariant;
-    let mut targets: Vec<ElementPath> = Vec::new();
-    for path in paths {
-        if path.len() == 1 {
-            let n = doc.get_element(path).and_then(|l| l.children()).map_or(0, |c| c.len());
-            targets.extend((0..n).map(|i| vec![path[0], i]));
-        } else {
-            targets.push(path.clone());
-        }
-    }
-    let mut newly_wrapped: Vec<ElementPath> = Vec::new();
-    for path in &targets {
-        let Some(elem) = doc.get_element(path) else { continue };
-        let absorbs = matches!(
-            elem,
-            Element::Live(LiveVariant::Transformed(t))
-                if t.scale_strokes == scale_strokes
-                    && t.common.transform.is_none_or(|w| w.a == 1.0 && w.b == 0.0 && w.c == 0.0 && w.d == 1.0)
-        );
-        if !absorbs {
-            newly_wrapped.push(path.clone());
-        }
-    }
-    if newly_wrapped.is_empty() {
-        return None;
-    }
-    newly_wrapped.sort();
-    newly_wrapped.reverse();
-    let steps = newly_wrapped
-        .into_iter()
-        .map(|path| PathRemap::RewrapGroup { path, child_count: 1 })
-        .collect();
-    Some(PathRemap::Sequence(steps))
-}
-
 pub fn apply_scale(
     model: &mut Model,
     sx: f64,
@@ -2504,8 +2498,8 @@ pub fn apply_scale(
     // `wrap` (route 4 slice 5, opt-in on the op so recorded ops without it
     // replay as they always did): a wrapper, and no stroke compensation.
     if wrap {
-        let remap = wrap_scale_remap(model.document(), &paths, scale_strokes);
-        let new_doc = wrap_scale_over_paths(model.document(), &paths, &matrix, scale_strokes, corners);
+        let (new_doc, remap) =
+            wrap_scale_over_paths_with_remap(model.document(), &paths, &matrix, scale_strokes, corners);
         if let Some(rm) = remap {
             model.edit_document_with_remap(new_doc, rm);
         } else {

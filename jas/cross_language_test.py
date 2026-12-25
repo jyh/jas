@@ -1234,13 +1234,23 @@ class CrossLanguageTest(absltest.TestCase):
             m_child = Rect(x=0, y=0, width=5, height=5, id=f"m_{item['id']}")
             return Mask(subtree=Group(children=(m_child,)), clip=True, invert=False, disabled=False, linked=True)
 
+        def _build_mode(item):
+            from geometry.element import BlendMode
+            m = item.get("mode")
+            return BlendMode.MULTIPLY if m == "multiply" else BlendMode.NORMAL
+
         def _build_item(item):
+            from geometry.element import ReferenceElem
+            opacity = float(item.get("opacity", 1.0))
+            mode = _build_mode(item)
             if item["type"] == "rect":
-                return Rect(x=float(item["x"]), y=0.0, width=10.0, height=10.0, id=item["id"], mask=_build_mask(item))
+                return Rect(x=float(item["x"]), y=0.0, width=10.0, height=10.0, id=item["id"], mask=_build_mask(item), opacity=opacity, blend_mode=mode)
             if item["type"] == "text":
                 return Text(x=float(item["x"]), y=float(item["y"]), content=item["content"], font_size=12.0, id=item["id"])
             if item["type"] == "group":
-                return Group(children=tuple(_build_item(c) for c in item["children"]), id=item["id"], mask=_build_mask(item))
+                return Group(children=tuple(_build_item(c) for c in item["children"]), id=item["id"], mask=_build_mask(item), opacity=opacity, blend_mode=mode)
+            if item["type"] == "reference":
+                return ReferenceElem(target=item["target"], id=item["id"], mask=_build_mask(item), opacity=opacity, blend_mode=mode)
             if item["type"] == "transformed":
                 return TransformedElem(
                     child=_build_item(item["child"]),
@@ -1248,6 +1258,8 @@ class CrossLanguageTest(absltest.TestCase):
                     scale_strokes=bool(item.get("scale_strokes", True)),
                     id=item.get("id"),
                     mask=_build_mask(item),
+                    opacity=opacity,
+                    blend_mode=mode,
                 )
             raise ValueError(f"unknown item type: {item['type']}")
 

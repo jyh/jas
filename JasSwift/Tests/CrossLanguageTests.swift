@@ -1869,10 +1869,12 @@ private func preservationPinReport(
 
     func buildItem(_ item: [String: Any], _ name: String) -> Element? {
         let id = item["id"] as! String
+        let opacity = (item["opacity"] as? NSNumber)?.doubleValue ?? 1.0
+        let mode: BlendMode = (item["mode"] as? String) == "multiply" ? .multiply : .normal
         switch item["type"] as! String {
         case "rect":
             let x = (item["x"] as! NSNumber).doubleValue
-            return .rect(Rect(x: x, y: 0, width: 10, height: 10, mask: buildMask(item, id), id: id))
+            return .rect(Rect(x: x, y: 0, width: 10, height: 10, opacity: opacity, blendMode: mode, mask: buildMask(item, id), id: id))
         case "text":
             let x = (item["x"] as! NSNumber).doubleValue
             let y = (item["y"] as! NSNumber).doubleValue
@@ -1880,7 +1882,12 @@ private func preservationPinReport(
             return .text(Text(x: x, y: y, content: content, fontSize: 12, id: id))
         case "group":
             let sub = (item["children"] as! [[String: Any]]).compactMap { buildItem($0, name) }
-            return .group(Group(children: sub, mask: buildMask(item, id), id: id))
+            return .group(Group(children: sub, opacity: opacity, blendMode: mode, mask: buildMask(item, id), id: id))
+        case "reference":
+            let target = item["target"] as! String
+            return .live(.reference(ReferenceElem(
+                target: ElementRef(target), name: nil, id: id, opacity: opacity, blendMode: mode, mask: buildMask(item, id)
+            )))
         case "transformed":
             guard let childDict = item["child"] as? [String: Any],
                   let child = buildItem(childDict, name) else {
@@ -1893,6 +1900,8 @@ private func preservationPinReport(
                 matrix: Transform.scale(2.0, 2.0),
                 scaleStrokes: scaleStrokes,
                 id: id,
+                opacity: opacity,
+                blendMode: mode,
                 mask: buildMask(item, id)
             )))
         default:

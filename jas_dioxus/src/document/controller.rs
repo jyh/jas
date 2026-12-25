@@ -565,10 +565,14 @@ impl Controller {
             ),
         ));
         // Replace the element in place with the instance, then push the master
-        // into the off-canvas store.
+        // into the off-canvas store. The target subtree moved off-canvas, so
+        // any open focus on `path` or its descendants closes cleanly.
         let mut new_doc = doc.replace_element(path, reference);
         new_doc.symbols.push(master);
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(
+            new_doc,
+            crate::document::op_apply::PathRemap::ClearSubtree { path: path.clone() },
+        );
     }
 
     /// Place Instance: append a `ReferenceElem` targeting an existing master
@@ -1863,16 +1867,38 @@ impl Controller {
         // plain path list that stays rewritable as the document shifts.
         let mut copy_paths: Vec<ElementPath> = Vec::new();
         let mut inserted_paths: Vec<ElementPath> = Vec::new();
-        let mut sorted_sels: Vec<_> = source_selection.to_vec();
-        sorted_sels.sort_by(|a, b| b.path.cmp(&a.path));
-        for es in &sorted_sels {
-            if let Some(elem) = doc.get_element(&es.path) {
-                let mut copied = move_control_points(elem, &es.kind, dx, dy);
+        let mut seen_targets: std::collections::HashSet<ElementPath> = std::collections::HashSet::new();
+        let mut normalized: Vec<(ElementPath, SelectionKind)> = Vec::new();
+        for es in source_selection {
+            if doc.get_element(&es.path).is_none() {
+                continue;
+            }
+            let target_path = doc.deletion_target(&es.path);
+            if !seen_targets.insert(target_path.clone()) {
+                continue;
+            }
+            if target_path.len() > 1 {
+                let parent = target_path[..target_path.len() - 1].to_vec();
+                if doc.get_element(&parent).and_then(|e| e.children()).is_none() {
+                    continue;
+                }
+            }
+            let kind = if target_path != es.path {
+                SelectionKind::All
+            } else {
+                es.kind.clone()
+            };
+            normalized.push((target_path, kind));
+        }
+        normalized.sort_by(|a, b| b.0.cmp(&a.0));
+        for (target_path, kind) in &normalized {
+            if let Some(elem) = doc.get_element(target_path) {
+                let mut copied = move_control_points(elem, kind, dx, dy);
                 // A copy must not inherit the source's stable id (no two
                 // elements may share an identity); it is born id-less.
                 crate::geometry::element::clear_ids(&mut copied);
-                new_doc = new_doc.insert_element_after(&es.path, copied.clone());
-                let mut copy_path = es.path.clone();
+                new_doc = new_doc.insert_element_after(target_path, copied.clone());
+                let mut copy_path = target_path.clone();
                 *copy_path.last_mut().unwrap() += 1;
                 inserted_paths.push(copy_path.clone());
                 // This insertion moves every copy path already recorded that
@@ -1996,12 +2022,16 @@ impl Controller {
         // makes the general cross-parent case land where the artist was
         // looking.
         let front = roots.last().expect("roots is non-empty; len >= 2 checked above");
-        let mut insert_path = front.clone();
-        for k in 0..front.len() {
-            let shift = roots
+        let front_target = doc.deletion_target(front);
+        let mut deleted_targets: Vec<ElementPath> = roots.iter().map(|p| doc.deletion_target(p)).collect();
+        deleted_targets.sort();
+        deleted_targets.dedup();
+        let mut insert_path = front_target.clone();
+        for k in 0..front_target.len() {
+            let shift = deleted_targets
                 .iter()
                 .filter(|d| {
-                    *d != front && d.len() == k + 1 && d[..k] == front[..k] && d[k] < front[k]
+                    **d != front_target && d.len() == k + 1 && d[..k] == front_target[..k] && d[k] < front_target[k]
                 })
                 .count();
             insert_path[k] -= shift;
@@ -2359,35 +2389,51 @@ impl Controller {
             path: &ElementPath,
             baking: bool,
             out: &mut Vec<PathRemap>,
-        ) {
+        ) -> BlendMode {
             match elem {
                 Element::Live(LiveVariant::Transformed(t)) => {
                     if baking {
                         if t.scale_strokes {
                             let mut cp = path.clone();
                             cp.push(0);
-                            collect_release_steps(&t.child, &cp, true, out);
-                            if !wearing_wraps_in_group(&t.common, t.child.common().mode) {
-                                out.push(PathRemap::UnpackGroup {
-                                    path: path.clone(),
-                                    child_count: 1,
-                                });
+                            let child_mode = collect_release_steps(&t.child, &cp, true, out);
+                            if wearing_wraps_in_group(&t.common, child_mode) {
+                                return t.common.mode;
                             }
-                        }
-                    } else {
-                        if !t.scale_strokes && keeps_its_operation(&t.child) {
-                            return;
-                        }
-                        if !t.scale_strokes {
-                            let mut cp = path.clone();
-                            cp.push(0);
-                            collect_release_steps(&t.child, &cp, true, out);
-                        }
-                        if !wearing_wraps_in_group(&t.common, t.child.common().mode) {
                             out.push(PathRemap::UnpackGroup {
                                 path: path.clone(),
                                 child_count: 1,
                             });
+                            if child_mode != BlendMode::Normal {
+                                child_mode
+                            } else {
+                                t.common.mode
+                            }
+                        } else {
+                            t.common.mode
+                        }
+                    } else {
+                        if !t.scale_strokes && keeps_its_operation(&t.child) {
+                            return t.common.mode;
+                        }
+                        let child_mode = if t.scale_strokes {
+                            t.child.common().mode
+                        } else {
+                            let mut cp = path.clone();
+                            cp.push(0);
+                            collect_release_steps(&t.child, &cp, true, out)
+                        };
+                        if wearing_wraps_in_group(&t.common, child_mode) {
+                            return t.common.mode;
+                        }
+                        out.push(PathRemap::UnpackGroup {
+                            path: path.clone(),
+                            child_count: 1,
+                        });
+                        if child_mode != BlendMode::Normal {
+                            child_mode
+                        } else {
+                            t.common.mode
                         }
                     }
                 }
@@ -2397,6 +2443,7 @@ impl Controller {
                         cp.push(i);
                         collect_release_steps(&g.children[i], &cp, true, out);
                     }
+                    g.common.mode
                 }
                 Element::Layer(l) if baking => {
                     for i in (0..l.children.len()).rev() {
@@ -2404,8 +2451,18 @@ impl Controller {
                         cp.push(i);
                         collect_release_steps(&l.children[i], &cp, true, out);
                     }
+                    l.common.mode
                 }
-                _ => {}
+                _ if baking && keeps_its_operation(elem) => {
+                    // `map_element_geometry` wraps Reference/Recorded/Generated in a new TransformedElem.
+                    out.push(PathRemap::RewrapGroup {
+                        path: path.clone(),
+                        child_count: 1,
+                    });
+                    BlendMode::Normal
+                }
+                // CompoundShape operands are not path-addressable.
+                _ => elem.common().mode,
             }
         }
         let mut steps: Vec<PathRemap> = Vec::new();

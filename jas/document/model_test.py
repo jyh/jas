@@ -487,7 +487,9 @@ class EditingTargetTest(absltest.TestCase):
         with self.assertRaises(AssertionError):
             model.edit_document(wrapped)
 
-        # 5. Control: in-place property edit and pure end-append are allowed.
+        # 5. Control: in-place property edit, pure end-append, and paste with
+        # preserve_layers (appending to an existing layer AND creating a new
+        # layer) are allowed without tripping the guard.
         model.edit_document(doc.replace_element((0, 1), replace(r1, x=25.0)))
         appended = replace(
             model.document,
@@ -495,6 +497,20 @@ class EditingTargetTest(absltest.TestCase):
         )
         model.edit_document(appended)
         self.assertEqual(len(model.document.layers[0].children), 4)
+        pasted_new_layer = replace(
+            model.document,
+            layers=(
+                Layer(children=model.document.layers[0].children + (Rect(x=120, y=0, width=5, height=5),), name="L1"),
+                Layer(children=(Rect(x=10, y=10, width=5, height=5),), name="L2"),
+            ),
+        )
+        model.edit_document(pasted_new_layer)
+        self.assertEqual(len(model.document.layers), 2)
+        self.assertEqual(model.editing_target.mask_path, (0, 1))
+        # 6. ClearAll (e.g. revert) closes open focus cleanly.
+        from document.op_apply import PathRemap
+        model.edit_document_with_remap(doc, PathRemap.clear_all())
+        self.assertFalse(model.editing_target.is_mask)
 
 
 if __name__ == "__main__":

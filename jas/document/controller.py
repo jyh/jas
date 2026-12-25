@@ -878,10 +878,14 @@ class Controller:
         # The in-place instance targets the master id, with its own ref_id.
         reference = ReferenceElem(target=resolved_id, id=ref_id)
         # Replace the element in place with the instance, then push the master
-        # into the off-canvas store.
+        # into the off-canvas store. The target subtree moved off-canvas, so any
+        # open focus on path or its descendants closes cleanly.
+        from document.op_apply import PathRemap
         new_doc = doc.replace_element(path, reference)
-        self._model.edit_document(replace(
-            new_doc, symbols=new_doc.symbols + (master,)))
+        self._model.edit_document_with_remap(
+            replace(new_doc, symbols=new_doc.symbols + (master,)),
+            PathRemap.clear_subtree(tuple(path)),
+        )
 
     def place_instance(self, master_id: str, ref_id: str) -> None:
         """Place Instance: append a ``ReferenceElem`` targeting an existing
@@ -1742,27 +1746,42 @@ class Controller:
         """Duplicate ``source_selection``, offset by ``(dx, dy)``, committing a
         single remapped edit so focus paths track every shifted sibling."""
         from document.op_apply import PathRemap
+        from geometry.element import Group
         doc = self._model.document
         new_doc = doc
         # Copying always selects the new element as a whole, so the running
         # state is a plain path list that stays rewritable as the document
-        # shifts.
+        # shifts. A wrapped child takes its wrapper with it (matching
+        # deletion_target), since a TransformedElem cannot hold a second child.
         copy_paths: list[ElementPath] = []
         inserted_paths: list[ElementPath] = []
+        seen_targets: set[ElementPath] = set()
+        normalized: list[tuple[ElementPath, object]] = []
+        for es in source_selection:
+            if doc.get_element_opt(es.path) is None:
+                continue
+            target_path = doc.deletion_target(es.path)
+            if target_path in seen_targets:
+                continue
+            if len(target_path) > 1 and not isinstance(doc.get_element_opt(target_path[:-1]), Group):
+                continue
+            seen_targets.add(target_path)
+            kind = selection_all() if target_path != es.path else es.kind
+            normalized.append((target_path, kind))
         # Sort paths in reverse so insertions don't shift the SOURCE paths
         # still to be walked.
-        sorted_sels = sorted(source_selection, key=lambda es: es.path, reverse=True)
-        for es in sorted_sels:
-            elem = doc.get_element_opt(es.path)
+        normalized.sort(key=lambda item: item[0], reverse=True)
+        for target_path, kind in normalized:
+            elem = doc.get_element_opt(target_path)
             if elem is None:
                 continue
-            copied = move_control_points(elem, es.kind, dx, dy)
+            copied = move_control_points(elem, kind, dx, dy)
             # A copy must not inherit the source's stable id (no two elements
             # may share an identity); it is born id-less.
             copied = clear_ids(copied)
-            new_doc = new_doc.insert_element_after(es.path, copied)
+            new_doc = new_doc.insert_element_after(target_path, copied)
             # The copy is at path with last index incremented by 1
-            copy_path = es.path[:-1] + (es.path[-1] + 1,)
+            copy_path = target_path[:-1] + (target_path[-1] + 1,)
             inserted_paths.append(copy_path)
             # This insertion moves every copy path already recorded that sits
             # at or after it under the same parent (section 19); without the
@@ -1799,18 +1818,22 @@ class Controller:
         elements = [doc.get_element_opt(p) for p in roots]
         if any(e is None for e in elements):
             return
-        front = roots[-1]
-        insert_path = list(front)
-        for k in range(len(front)):
+        front_target = doc.deletion_target(roots[-1])
+        deleted_targets = sorted({doc.deletion_target(p) for p in roots})
+        insert_path = list(front_target)
+        for k in range(len(front_target)):
             insert_path[k] -= sum(
-                1 for d in roots
-                if d != front and len(d) == k + 1 and d[:k] == front[:k] and d[k] < front[k])
+                1 for d in deleted_targets
+                if d != front_target and len(d) == k + 1
+                and d[:k] == front_target[:k] and d[k] < front_target[k])
         insert_path = tuple(insert_path)
         new_doc = doc
+        deleted_rev: list[ElementPath] = []
         for p in reversed(roots):
+            deleted_rev.append(new_doc.deletion_target(p))
             new_doc = new_doc.delete_element(p)
         new_doc = _insert_element_at(new_doc, insert_path, Group(children=tuple(elements)))
-        remap = PathRemap.wrap_in_group(roots, insert_path[:-1], insert_path[-1])
+        remap = PathRemap.wrap_in_group(roots, insert_path[:-1], insert_path[-1], deleted_rev=deleted_rev)
         self._model.edit_document_with_remap(
             replace(new_doc, selection=frozenset({ElementSelection.all(insert_path)})),
             remap,
@@ -2449,23 +2472,37 @@ class Controller:
                 blends and (worn.opacity < 1.0 or worn.blend_mode != BlendMode.NORMAL)
             )
 
-        def _collect_release_steps(elem: Element, path: ElementPath, baking: bool, out: list[PathRemap]) -> None:
+        def _collect_release_steps(elem: Element, path: ElementPath, baking: bool, out: list[PathRemap]) -> BlendMode:
             if isinstance(elem, TransformedElem):
                 if baking:
                     if elem.scale_strokes:
-                        _collect_release_steps(elem.child, path + (0,), True, out)
-                        if not _wearing_wraps_in_group(elem, elem.child.blend_mode):
-                            out.append(PathRemap.unpack_group(path, 1))
-                else:
-                    if not elem.scale_strokes and keeps_its_operation(elem.child):
-                        return
-                    if not elem.scale_strokes:
-                        _collect_release_steps(elem.child, path + (0,), True, out)
-                    if not _wearing_wraps_in_group(elem, elem.child.blend_mode):
+                        child_mode = _collect_release_steps(elem.child, path + (0,), True, out)
+                        if _wearing_wraps_in_group(elem, child_mode):
+                            return elem.blend_mode
                         out.append(PathRemap.unpack_group(path, 1))
-            elif baking and isinstance(elem, Group):
-                for i in range(len(elem.children) - 1, -1, -1):
-                    _collect_release_steps(elem.children[i], path + (i,), True, out)
+                        return child_mode if child_mode != BlendMode.NORMAL else elem.blend_mode
+                    return elem.blend_mode
+                if not elem.scale_strokes and keeps_its_operation(elem.child):
+                    return elem.blend_mode
+                if elem.scale_strokes:
+                    child_mode = elem.child.blend_mode
+                else:
+                    child_mode = _collect_release_steps(elem.child, path + (0,), True, out)
+                if _wearing_wraps_in_group(elem, child_mode):
+                    return elem.blend_mode
+                out.append(PathRemap.unpack_group(path, 1))
+                return child_mode if child_mode != BlendMode.NORMAL else elem.blend_mode
+            if baking:
+                if isinstance(elem, Group):
+                    for i in range(len(elem.children) - 1, -1, -1):
+                        _collect_release_steps(elem.children[i], path + (i,), True, out)
+                    return elem.blend_mode
+                if keeps_its_operation(elem):
+                    # map_element_geometry wraps Reference/Recorded/Generated in a new TransformedElem.
+                    out.append(PathRemap.unpack_group(path, 1).inverse())
+                    return BlendMode.NORMAL
+                # CompoundShape operands are not path-addressable.
+            return elem.blend_mode
 
         steps: list[PathRemap] = []
         new_doc = doc

@@ -497,9 +497,13 @@ public class Controller {
         let reference = Element.live(.reference(ReferenceElem(
             target: ElementRef(resolvedId), name: nil, id: refId)))
         // Replace the element in place with the instance, then push the master
-        // into the off-canvas store.
+        // into the off-canvas store. The target subtree moved off-canvas, so
+        // any open focus on `path` or its descendants closes cleanly.
         let newDoc = doc.replaceElement(path, with: reference)
-        model.editDocument(newDoc.replacing(symbols: newDoc.symbols + [master]))
+        model.editDocument(
+            newDoc.replacing(symbols: newDoc.symbols + [master]),
+            remap: .clearSubtree(path: path)
+        )
     }
 
     /// Place Instance: append a `ReferenceElem` targeting an existing master
@@ -1777,11 +1781,14 @@ public class Controller {
         // subtree removes one entry from its parent, so every later sibling
         // (including an ANCESTOR of the frontmost element) slides back one.
         let front = roots[roots.count - 1]
-        var insertPath = front
-        for k in 0..<front.count {
-            let shift = roots.filter { d in
-                d != front && d.count == k + 1
-                    && Array(d.prefix(k)) == Array(front.prefix(k)) && d[k] < front[k]
+        let frontTarget = doc.deletionTarget(front)
+        let deletedTargets = Set(roots.map { doc.deletionTarget($0) })
+            .sorted { $0.lexicographicallyPrecedes($1) }
+        var insertPath = frontTarget
+        for k in 0..<frontTarget.count {
+            let shift = deletedTargets.filter { d in
+                d != frontTarget && d.count == k + 1
+                    && Array(d.prefix(k)) == Array(frontTarget.prefix(k)) && d[k] < frontTarget[k]
             }.count
             insertPath[k] -= shift
         }
@@ -2003,36 +2010,47 @@ public class Controller {
             let blends = childBlend != .normal
             return worn.mask != nil || (blends && (worn.opacity < 1 || worn.blendMode != .normal))
         }
+        @discardableResult
         func collectReleaseSteps(
             _ elem: Element, _ path: ElementPath, _ baking: Bool, _ out: inout [PathRemap]
-        ) {
+        ) -> BlendMode {
             switch elem {
             case .live(.transformed(let t)):
                 if baking {
                     if t.scaleStrokes {
-                        collectReleaseSteps(t.child, path + [0], true, &out)
-                        if !wearingWrapsInGroup(t, t.child.blendMode) {
-                            out.append(.unpackGroup(path: path, childCount: 1))
-                        }
-                    }
-                } else {
-                    if !t.scaleStrokes && keepsItsOperation(t.child) { return }
-                    if !t.scaleStrokes {
-                        collectReleaseSteps(t.child, path + [0], true, &out)
-                    }
-                    if !wearingWrapsInGroup(t, t.child.blendMode) {
+                        let childMode = collectReleaseSteps(t.child, path + [0], true, &out)
+                        if wearingWrapsInGroup(t, childMode) { return t.blendMode }
                         out.append(.unpackGroup(path: path, childCount: 1))
+                        return childMode != .normal ? childMode : t.blendMode
                     }
+                    return t.blendMode
+                } else {
+                    if !t.scaleStrokes && keepsItsOperation(t.child) { return t.blendMode }
+                    let childMode = t.scaleStrokes
+                        ? t.child.blendMode
+                        : collectReleaseSteps(t.child, path + [0], true, &out)
+                    if wearingWrapsInGroup(t, childMode) { return t.blendMode }
+                    out.append(.unpackGroup(path: path, childCount: 1))
+                    return childMode != .normal ? childMode : t.blendMode
                 }
             case .group(let g) where baking:
                 for i in stride(from: g.children.count - 1, through: 0, by: -1) {
                     collectReleaseSteps(g.children[i], path + [i], true, &out)
                 }
+                return g.blendMode
             case .layer(let l) where baking:
                 for i in stride(from: l.children.count - 1, through: 0, by: -1) {
                     collectReleaseSteps(l.children[i], path + [i], true, &out)
                 }
-            default: break
+                return l.blendMode
+            default:
+                if baking && keepsItsOperation(elem) {
+                    // `mapElementGeometry` wraps Reference/Recorded/Generated in a new TransformedElem.
+                    out.append(.rewrapGroup(path: path, childCount: 1))
+                    return .normal
+                }
+                // CompoundShape operands are not path-addressable.
+                return elem.blendMode
             }
         }
         let sortedPaths = Set(paths).sorted { $1.lexicographicallyPrecedes($0) }
@@ -3149,15 +3167,28 @@ public class Controller {
         // plain path list that stays rewritable as the document shifts.
         var copyPaths: [ElementPath] = []
         var insertedPaths: [ElementPath] = []
+        var seenTargets: Set<ElementPath> = []
+        var normalized: [(ElementPath, SelectionKind)] = []
+        for es in sourceSelection {
+            guard origDoc.tryGetElement(es.path) != nil else { continue }
+            let targetPath = origDoc.deletionTarget(es.path)
+            guard seenTargets.insert(targetPath).inserted else { continue }
+            if targetPath.count > 1 {
+                let parent = Array(targetPath.dropLast())
+                guard origDoc.tryGetElement(parent)?.members != nil else { continue }
+            }
+            let kind: SelectionKind = (targetPath != es.path) ? .all : es.kind
+            normalized.append((targetPath, kind))
+        }
         // Sort paths in reverse so insertions don't shift the sources not yet read.
-        let sortedSels = sourceSelection.sorted { $0.path.lexicographicallyPrecedes($1.path) }.reversed()
-        for es in sortedSels {
-            guard let elem = origDoc.tryGetElement(es.path) else { continue }
+        normalized.sort { $1.0.lexicographicallyPrecedes($0.0) }
+        for (targetPath, kind) in normalized {
+            guard let elem = origDoc.tryGetElement(targetPath) else { continue }
             // A copy must not inherit the source's stable id (no two
             // elements may share an identity); it is born id-less.
-            let copied = elem.moveControlPoints(es.kind, dx: dx, dy: dy).clearingIds()
-            doc = doc.insertElementAfter(es.path, element: copied)
-            var copyPath = es.path
+            let copied = elem.moveControlPoints(kind, dx: dx, dy: dy).clearingIds()
+            doc = doc.insertElementAfter(targetPath, element: copied)
+            var copyPath = targetPath
             copyPath[copyPath.count - 1] += 1
             insertedPaths.append(copyPath)
             // This insertion moves every copy path already recorded that sits

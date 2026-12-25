@@ -685,6 +685,7 @@ public enum PathRemap: Sendable {
     case uninsertMany(insertedPaths: [ElementPath])
     case sequence([PathRemap])
     case clearAll
+    case clearSubtree(path: ElementPath)
 
     /// Exact inverse map for undo.
     public func inverse() -> PathRemap {
@@ -722,6 +723,8 @@ public enum PathRemap: Sendable {
             return .sequence(steps.reversed().map { $0.inverse() })
         case .clearAll:
             return .clearAll
+        case .clearSubtree(let path):
+            return .clearSubtree(path: path)
         }
     }
 
@@ -889,6 +892,8 @@ public enum PathRemap: Sendable {
             return q
         case .clearAll:
             return nil
+        case .clearSubtree(let prefix):
+            return path.starts(with: prefix) ? nil : path
         }
     }
 }
@@ -1001,7 +1006,7 @@ func applyInsertElementAfter(_ model: Model, _ path: ElementPath, _ element: Ele
         let parent = Array(path.dropLast())
         let parentLen: Int? = parent.isEmpty
             ? doc.layers.count
-            : doc.tryGetElement(parent)?.pathChildren.count
+            : doc.tryGetElement(parent)?.members?.count
         if let len = parentLen {
             let insIdx = min(max(0, last + 1), len)
             let (remapped, remap) = remapSelectionAndLayer(
@@ -1172,7 +1177,7 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
     let doc = model.document
     let (children, childIds, sorted) = collectChildrenForWrap(doc, paths)
     if children.isEmpty { return (false, []) }
-    let first = sorted[0]
+    let first = doc.deletionTarget(sorted[0])
     if first.isEmpty { return (false, []) }
     let insertParent = Array(first.dropLast())
     let insertIndex = first[first.count - 1]
@@ -1203,7 +1208,7 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
         _ = layers
         return (false, [])
     } else {
-        let actualIdx = min(max(0, insertIndex), newDoc.tryGetElement(insertParent)?.pathChildren.count ?? insertIndex)
+        let actualIdx = min(max(0, insertIndex), newDoc.tryGetElement(insertParent)?.members?.count ?? insertIndex)
         newDoc = insertElementAtPath(newDoc, insertParent, insertIndex, group)
         let (remapped, remap) = remapSelectionAndLayer(
             doc,
@@ -1990,10 +1995,10 @@ func composeMatrixOverPaths(
 /// at most a translation ABSORBS the scale (matrix S·W·M, own transform
 /// cleared), any other wrapper is wrapped again; a layer path wraps its
 /// children; a wrapped path's selection entry becomes `.all`.
-func wrapScaleOverPaths(
+func wrapScaleOverPathsWithRemap(
     _ doc: Document, _ paths: [ElementPath], _ matrix: Transform,
     scaleStrokes: Bool, corners: (Double, Double)?
-) -> Document {
+) -> (Document, PathRemap?) {
     var targets: [ElementPath] = []
     for path in paths {
         if path.count == 1 {
@@ -2004,6 +2009,7 @@ func wrapScaleOverPaths(
         }
     }
     var newDoc = doc
+    var steps: [PathRemap] = []
     for path in targets {
         guard let elem = newDoc.tryGetElement(path) else { continue }
         let wrapped: Element
@@ -2017,6 +2023,7 @@ func wrapScaleOverPaths(
         } else {
             var child = elem
             if let (sxAbs, syAbs) = corners { child = scaleElemCorners(child, sxAbs, syAbs) }
+            steps.append(.rewrapGroup(path: path, childCount: 1))
             wrapped = .live(.transformed(TransformedElem(child: child, matrix: matrix, scaleStrokes: scaleStrokes)))
         }
         newDoc = newDoc.replaceElement(path, with: wrapped)
@@ -2024,7 +2031,15 @@ func wrapScaleOverPaths(
     let selection = newDoc.selection.map { es in
         targets.contains(es.path) ? ElementSelection.all(es.path) : es
     }
-    return newDoc.replacing(selection: selection)
+    let remap: PathRemap? = steps.isEmpty ? nil : .sequence(steps)
+    return (newDoc.replacing(selection: selection), remap)
+}
+
+func wrapScaleOverPaths(
+    _ doc: Document, _ paths: [ElementPath], _ matrix: Transform,
+    scaleStrokes: Bool, corners: (Double, Double)?
+) -> Document {
+    wrapScaleOverPathsWithRemap(doc, paths, matrix, scaleStrokes: scaleStrokes, corners: corners).0
 }
 
 func cornerCompensation(sx: Double, sy: Double, scaleCorners: Bool) -> (Double, Double)? {
@@ -2091,37 +2106,6 @@ private func selectionPaths(_ doc: Document) -> [ElementPath] {
     doc.selection.map { $0.path }
 }
 
-private func wrapScaleRemap(
-    _ doc: Document, _ paths: [ElementPath], scaleStrokes: Bool
-) -> PathRemap? {
-    var targets: [ElementPath] = []
-    for path in paths {
-        if path.count == 1 {
-            let n = path[0] < doc.layers.count ? doc.layers[path[0]].children.count : 0
-            targets += (0..<n).map { [path[0], $0] }
-        } else {
-            targets.append(path)
-        }
-    }
-    var newlyWrapped: [ElementPath] = []
-    for path in targets {
-        guard let elem = doc.tryGetElement(path) else { continue }
-        var absorbs = false
-        if case .live(.transformed(let t)) = elem, t.scaleStrokes == scaleStrokes {
-            let pureTrans = t.transform.map { $0.a == 1 && $0.b == 0 && $0.c == 0 && $0.d == 1 } ?? true
-            if pureTrans { absorbs = true }
-        }
-        if !absorbs {
-            newlyWrapped.append(path)
-        }
-    }
-    guard !newlyWrapped.isEmpty else { return nil }
-    newlyWrapped.sort { $1.lexicographicallyPrecedes($0) }
-    return .sequence(newlyWrapped.map { .rewrapGroup(path: $0, childCount: 1) })
-}
-
-/// Apply a scale around `(rx, ry)` with RESOLVED factors + flags. Returns
-/// (changed, targets); false (no-op) for an IDENTITY scale. Mirrors Rust `apply_scale`.
 func applyScale(
     _ model: Model, sx: Double, sy: Double, rx: Double, ry: Double,
     scaleStrokes: Bool, scaleCorners: Bool, wrap: Bool = false
@@ -2134,8 +2118,8 @@ func applyScale(
     let paths = selectionPaths(model.document)
     // `wrap` (route 4 slice 5, opt-in on the op): a wrapper, no stroke compensation.
     if wrap {
-        let remap = wrapScaleRemap(model.document, paths, scaleStrokes: scaleStrokes)
-        let newDoc = wrapScaleOverPaths(model.document, paths, matrix, scaleStrokes: scaleStrokes, corners: corners)
+        let (newDoc, remap) = wrapScaleOverPathsWithRemap(
+            model.document, paths, matrix, scaleStrokes: scaleStrokes, corners: corners)
         if let rm = remap {
             model.editDocument(newDoc, remap: rm)
         } else {

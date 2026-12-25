@@ -292,7 +292,32 @@ class Model:
                 if isinstance(el, Group):
                     return any(_walk(c) for c in el.children)
                 return False
-            return any(_walk(layer) for layer in doc.layers)
+            return any(_walk(layer) for layer in doc.layers) or any(_walk(sym) for sym in doc.symbols)
+
+        def _slot_unchanged_or_appended(old_el, new_el) -> bool:
+            if old_el == new_el:
+                return True
+            if type(old_el) is not type(new_el):
+                return False
+            if getattr(old_el, "id", None) != getattr(new_el, "id", None):
+                return False
+            if isinstance(old_el, Layer):
+                if old_el.name != new_el.name:
+                    return False
+                if len(new_el.children) < len(old_el.children):
+                    return False
+                return all(
+                    _slot_unchanged_or_appended(oc, nc)
+                    for oc, nc in zip(old_el.children, new_el.children)
+                )
+            if isinstance(old_el, Group):
+                if len(new_el.children) < len(old_el.children):
+                    return False
+                return all(
+                    _slot_unchanged_or_appended(oc, nc)
+                    for oc, nc in zip(old_el.children, new_el.children)
+                )
+            return False
 
         for p in open_paths:
             old_el = old_doc.get_element_opt(p)
@@ -310,8 +335,24 @@ class Model:
                     new_kids = _path_children(new_doc.get_element_opt(p[:d]))
                 if len(new_kids) < len(old_kids):
                     return True
-                if len(new_kids) > len(old_kids) and new_kids[:len(old_kids)] != old_kids:
-                    return True
+                if len(new_kids) > len(old_kids):
+                    idx = p[d]
+                    for i in range(idx):
+                        if not _slot_unchanged_or_appended(old_kids[i], new_kids[i]):
+                            return True
+                    if d < len(p) - 1:
+                        oi, ni = old_kids[idx], new_kids[idx]
+                        if (
+                            type(oi) is not type(ni)
+                            or getattr(oi, "id", None) != getattr(ni, "id", None)
+                            or (isinstance(oi, Layer) and oi.name != ni.name)
+                        ):
+                            return True
+                    else:
+                        if not _slot_unchanged_or_appended(old_kids[idx], new_kids[idx]):
+                            oid = getattr(old_kids[idx], "id", None)
+                            if oid is None or getattr(new_kids[idx], "id", None) != oid:
+                                return True
             for d in range(1, len(p) + 1):
                 q = p[:d]
                 oe = old_doc.get_element_opt(q)

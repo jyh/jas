@@ -403,25 +403,91 @@ public class Model: ObservableObject {
         }
         if openPaths.isEmpty { return false }
 
+        func sameElementKind(_ a: Element, _ b: Element) -> Bool {
+            switch (a, b) {
+            case (.rect, .rect), (.ellipse, .ellipse), (.line, .line), (.polyline, .polyline),
+                 (.polygon, .polygon), (.path, .path), (.text, .text), (.textPath, .textPath),
+                 (.group, .group), (.layer, .layer):
+                return true
+            case (.live(.compoundShape), .live(.compoundShape)),
+                 (.live(.reference), .live(.reference)),
+                 (.live(.recorded), .live(.recorded)),
+                 (.live(.generated), .live(.generated)),
+                 (.live(.transformed), .live(.transformed)):
+                return true
+            default:
+                return false
+            }
+        }
+
+        func slotUnchangedOrAppended(_ oldEl: Element, _ newEl: Element) -> Bool {
+            if oldEl == newEl { return true }
+            if !sameElementKind(oldEl, newEl) || oldEl.id != newEl.id { return false }
+            switch (oldEl, newEl) {
+            case (.layer(let ol), .layer(let nl)):
+                guard ol.name == nl.name, nl.children.count >= ol.children.count else { return false }
+                return zip(ol.children, nl.children).allSatisfy { slotUnchangedOrAppended($0, $1) }
+            case (.group(let og), .group(let ng)):
+                guard ng.children.count >= og.children.count else { return false }
+                return zip(og.children, ng.children).allSatisfy { slotUnchangedOrAppended($0, $1) }
+            default:
+                return false
+            }
+        }
+
         let oldDoc = document
         for p in openPaths {
             guard let oldEl = oldDoc.tryGetElement(p) else { continue }
             guard let newEl = newDoc.tryGetElement(p) else { return true }
             for d in 0..<p.count {
+                let idx = p[d]
                 if d == 0 {
                     if newDoc.layers.count < oldDoc.layers.count { return true }
-                    if newDoc.layers.count > oldDoc.layers.count
-                        && Array(newDoc.layers.prefix(oldDoc.layers.count)) != oldDoc.layers {
-                        return true
+                    if newDoc.layers.count > oldDoc.layers.count {
+                        for i in 0..<idx {
+                            if !slotUnchangedOrAppended(.layer(oldDoc.layers[i]), .layer(newDoc.layers[i])) {
+                                return true
+                            }
+                        }
+                        let oi = Element.layer(oldDoc.layers[idx])
+                        let ni = Element.layer(newDoc.layers[idx])
+                        if d + 1 < p.count {
+                            if oldDoc.layers[idx].id != newDoc.layers[idx].id
+                                || oldDoc.layers[idx].name != newDoc.layers[idx].name {
+                                return true
+                            }
+                        } else if !slotUnchangedOrAppended(oi, ni)
+                            && (oi.id == nil || oi.id != ni.id) {
+                            return true
+                        }
                     }
                 } else {
                     let prefix = Array(p.prefix(d))
                     let oldKids = oldDoc.tryGetElement(prefix)?.pathChildren ?? []
                     let newKids = newDoc.tryGetElement(prefix)?.pathChildren ?? []
                     if newKids.count < oldKids.count { return true }
-                    if newKids.count > oldKids.count
-                        && Array(newKids.prefix(oldKids.count)) != oldKids {
-                        return true
+                    if newKids.count > oldKids.count {
+                        for i in 0..<idx {
+                            if !slotUnchangedOrAppended(oldKids[i], newKids[i]) {
+                                return true
+                            }
+                        }
+                        let oi = oldKids[idx]
+                        let ni = newKids[idx]
+                        if d + 1 < p.count {
+                            let sameLayerName: Bool
+                            if case .layer(let ol) = oi, case .layer(let nl) = ni {
+                                sameLayerName = ol.name == nl.name
+                            } else {
+                                sameLayerName = true
+                            }
+                            if !sameElementKind(oi, ni) || oi.id != ni.id || !sameLayerName {
+                                return true
+                            }
+                        } else if !slotUnchangedOrAppended(oi, ni)
+                            && (oi.id == nil || oi.id != ni.id) {
+                            return true
+                        }
                     }
                 }
             }
@@ -445,7 +511,7 @@ public class Model: ObservableObject {
                 if oeGrp != neGrp && !oeRef { return true }
             }
             if let oldId = oldEl.id, newEl.id != oldId {
-                if rebuildIdIndex(newDoc)[oldId] != nil { return true }
+                if newDoc.elementIds.contains(oldId) { return true }
             }
         }
         return false

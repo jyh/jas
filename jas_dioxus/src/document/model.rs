@@ -958,6 +958,38 @@ impl Model {
             return false;
         }
 
+        fn slot_unchanged_or_appended(old_el: &Element, new_el: &Element) -> bool {
+            if old_el == new_el {
+                return true;
+            }
+            if std::mem::discriminant(old_el) != std::mem::discriminant(new_el) {
+                return false;
+            }
+            if old_el.common().id != new_el.common().id {
+                return false;
+            }
+            match (old_el, new_el) {
+                (Element::Layer(ol), Element::Layer(nl)) => {
+                    ol.common.name == nl.common.name
+                        && nl.children.len() >= ol.children.len()
+                        && ol
+                            .children
+                            .iter()
+                            .zip(nl.children.iter())
+                            .all(|(oc, nc)| slot_unchanged_or_appended(oc, nc))
+                }
+                (Element::Group(og), Element::Group(ng)) => {
+                    ng.children.len() >= og.children.len()
+                        && og
+                            .children
+                            .iter()
+                            .zip(ng.children.iter())
+                            .all(|(oc, nc)| slot_unchanged_or_appended(oc, nc))
+                }
+                _ => false,
+            }
+        }
+
         let old_doc = &self.document;
         for p in &open_paths {
             let Some(old_el) = old_doc.get_element(p) else {
@@ -967,14 +999,30 @@ impl Model {
                 return true;
             };
             for d in 0..p.len() {
+                let idx = p[d];
                 if d == 0 {
                     if new_doc.layers.len() < old_doc.layers.len() {
                         return true;
                     }
-                    if new_doc.layers.len() > old_doc.layers.len()
-                        && new_doc.layers[..old_doc.layers.len()] != old_doc.layers[..]
-                    {
-                        return true;
+                    if new_doc.layers.len() > old_doc.layers.len() {
+                        for i in 0..idx {
+                            if !slot_unchanged_or_appended(&old_doc.layers[i], &new_doc.layers[i]) {
+                                return true;
+                            }
+                        }
+                        let (oi, ni) = (&old_doc.layers[idx], &new_doc.layers[idx]);
+                        if d + 1 < p.len() {
+                            if std::mem::discriminant(oi) != std::mem::discriminant(ni)
+                                || oi.common().id != ni.common().id
+                                || oi.common().name != ni.common().name
+                            {
+                                return true;
+                            }
+                        } else if !slot_unchanged_or_appended(oi, ni)
+                            && (oi.common().id.is_none() || oi.common().id != ni.common().id)
+                        {
+                            return true;
+                        }
                     }
                 } else {
                     let prefix = p[..d].to_vec();
@@ -989,10 +1037,27 @@ impl Model {
                     if new_kids.len() < old_kids.len() {
                         return true;
                     }
-                    if new_kids.len() > old_kids.len()
-                        && new_kids[..old_kids.len()] != old_kids[..]
-                    {
-                        return true;
+                    if new_kids.len() > old_kids.len() {
+                        for i in 0..idx {
+                            if !slot_unchanged_or_appended(&old_kids[i], &new_kids[i]) {
+                                return true;
+                            }
+                        }
+                        let (oi, ni) = (&*old_kids[idx], &*new_kids[idx]);
+                        if d + 1 < p.len() {
+                            let same_layer_name = !matches!(oi, Element::Layer(_))
+                                || oi.common().name == ni.common().name;
+                            if std::mem::discriminant(oi) != std::mem::discriminant(ni)
+                                || oi.common().id != ni.common().id
+                                || !same_layer_name
+                            {
+                                return true;
+                            }
+                        } else if !slot_unchanged_or_appended(oi, ni)
+                            && (oi.common().id.is_none() || oi.common().id != ni.common().id)
+                        {
+                            return true;
+                        }
                     }
                 }
             }
@@ -3499,7 +3564,9 @@ mod tests {
         );
         assert!(m.plain_write_moved_open_focus(&wrapped));
 
-        // Controls: in-place edit and pure end-append are allowed.
+        // Controls: in-place edit, pure end-append, and paste with
+        // preserve_layers (appending to an existing layer AND creating a new
+        // layer) are allowed without tripping the guard.
         let mut moved = (*r1).clone();
         if let Element::Rect(ref mut re) = moved {
             re.x = 25.0;
@@ -3510,5 +3577,18 @@ mod tests {
         assert!(!m.plain_write_moved_open_focus(&appended));
         m.edit_document(appended);
         assert_eq!(m.document().layers[0].children().unwrap().len(), 3);
+        let mut pasted_new_layer = m.document().clone();
+        pasted_new_layer.layers[0].children_mut().unwrap().push(Rc::new(id_rect("pasted")));
+        pasted_new_layer.layers.push(Element::Layer(crate::geometry::element::LayerElem {
+            children: vec![Rc::new(id_rect("other"))],
+            common: CommonProps { name: Some("Ground".into()), ..Default::default() },
+            isolated_blending: false,
+            knockout_group: false,
+            color: None,
+        }));
+        assert!(!m.plain_write_moved_open_focus(&pasted_new_layer));
+        m.edit_document(pasted_new_layer);
+        assert_eq!(m.document().layers.len(), 2);
+        assert_eq!(m.editing_target, EditingTarget::Mask(vec![0, 1]));
     }
 }

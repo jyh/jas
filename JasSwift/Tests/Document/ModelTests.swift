@@ -598,11 +598,21 @@ private func appendToLayer0(_ doc: Document, _ elem: Element) -> Document {
     )
     #expect(model.plainWriteMovedOpenFocus(wrapped))
 
-    // Controls: in-place edit and pure end-append are allowed.
+    // Controls: in-place edit, pure end-append, and paste with
+    // preserve_layers (appending to an existing layer AND creating a new layer)
+    // are allowed without tripping the guard.
     let edited = doc.replaceElement([0, 1], with: maskedRect("b", 25))
     #expect(!model.plainWriteMovedOpenFocus(edited))
     let appended = appendToLayer0(doc, idRect("tail"))
     #expect(!model.plainWriteMovedOpenFocus(appended))
     model.editDocument(appended)
     #expect(model.document.layers[0].children.count == 3)
+    var l0 = model.document.layers[0]
+    l0.children.append(idRect("pasted"))
+    let l1 = Layer(name: "Ground", children: [idRect("other")])
+    let pastedNewLayer = model.document.replacing(layers: [l0, l1])
+    #expect(!model.plainWriteMovedOpenFocus(pastedNewLayer))
+    model.editDocument(pastedNewLayer)
+    #expect(model.document.layers.count == 2)
+    #expect(model.editingTarget == .mask([0, 1]))
 }

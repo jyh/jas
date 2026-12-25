@@ -7028,9 +7028,14 @@ pub(crate) mod tests {
         }
 
         fn build_item(item: &serde_json::Value) -> Rc<Element> {
-            use crate::geometry::element::{CommonProps, Element, GroupElem, RectElem, Transform};
-            use crate::geometry::live::{LiveVariant, TransformedElem};
+            use crate::geometry::element::{BlendMode, CommonProps, Element, GroupElem, RectElem, Transform};
+            use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem, TransformedElem};
             let id = item["id"].as_str().unwrap().to_string();
+            let opacity = item["opacity"].as_f64().unwrap_or(1.0);
+            let mode = match item["mode"].as_str() {
+                Some("multiply") => BlendMode::Multiply,
+                _ => BlendMode::Normal,
+            };
             match item["type"].as_str().unwrap() {
                 "rect" => {
                     let mask = build_mask(item, &id);
@@ -7045,7 +7050,7 @@ pub(crate) mod tests {
                         stroke: None,
                         fill_gradient: None,
                         stroke_gradient: None,
-                        common: CommonProps { id: Some(id), mask, ..Default::default() },
+                        common: CommonProps { id: Some(id), mask, opacity, mode, ..Default::default() },
                     }))
                 }
                 "text" => {
@@ -7067,10 +7072,18 @@ pub(crate) mod tests {
                         .collect();
                     Rc::new(Element::Group(GroupElem {
                         children: gchildren,
-                        common: CommonProps { id: Some(id), mask, ..Default::default() },
+                        common: CommonProps { id: Some(id), mask, opacity, mode, ..Default::default() },
                         isolated_blending: false,
                         knockout_group: false,
                     }))
+                }
+                "reference" => {
+                    let mask = build_mask(item, &id);
+                    let target = item["target"].as_str().unwrap().to_string();
+                    Rc::new(Element::Live(LiveVariant::Reference(ReferenceElem::new(
+                        ElementRef(target),
+                        CommonProps { id: Some(id), mask, opacity, mode, ..Default::default() },
+                    ))))
                 }
                 "transformed" => {
                     let mask = build_mask(item, &id);
@@ -7080,7 +7093,7 @@ pub(crate) mod tests {
                         child,
                         matrix: Transform::scale(2.0, 2.0),
                         scale_strokes,
-                        common: CommonProps { id: Some(id), mask, ..Default::default() },
+                        common: CommonProps { id: Some(id), mask, opacity, mode, ..Default::default() },
                     })))
                 }
                 other => panic!("unknown item type {other}"),

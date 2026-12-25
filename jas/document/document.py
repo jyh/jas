@@ -689,10 +689,26 @@ class Document:
         return dataclasses.replace(self, layers=tuple(new_layers))
 
 
+    def deletion_target(self, path: ElementPath) -> ElementPath:
+        """What deleting ``path`` removes: the path itself, except that a
+        Transformed wrapper never loses its child, so deleting a wrapped child
+        (``(..., w, 0)``) deletes the wrapper, at every depth of nesting.
+        Mirrors Rust ``Document::deletion_target`` and Swift ``deletionTarget``."""
+        from geometry.element import TransformedElem
+        p = tuple(path)
+        while len(p) > 2:
+            parent = p[:-1]
+            if isinstance(self.get_element_opt(parent), TransformedElem):
+                p = parent
+            else:
+                break
+        return p
+
     def delete_element(self, path: ElementPath) -> "Document":
         """Return a new Document with the element at path removed."""
         if not path:
             raise ValueError("Path must be non-empty")
+        path = self.deletion_target(path)
         new_layers = list(self.layers)
         if len(path) == 1:
             del new_layers[path[0]]
@@ -703,9 +719,10 @@ class Document:
     def delete_selection(self) -> "Document":
         """Return a new Document with all selected elements removed and selection cleared."""
         doc = self
-        # Keep only paths that resolve, sorted in reverse so deletions don't shift earlier paths.
+        # Keep only paths that resolve, mapped through deletion_target, sorted in reverse
+        # so deletions don't shift earlier paths.
         paths = sorted(
-            {es.path for es in self.selection if doc.get_element_opt(es.path) is not None},
+            {doc.deletion_target(es.path) for es in self.selection if doc.get_element_opt(es.path) is not None},
             reverse=True,
         )
         active_layer = self.selected_layer
@@ -726,23 +743,41 @@ def _expect_group(node: Element, context: str) -> Group:
 
 
 def _remove_from_group(node: _G, rest: ElementPath) -> _G:
-    """Remove the element at rest within a group."""
+    """Remove the element at rest within a container. A TransformedElem never
+    loses its direct child (no-op at len(rest) == 1), but deeper paths descend
+    through slot 0 into any Group it wraps. Mirrors Rust and Swift."""
+    from geometry.element import TransformedElem
+    if isinstance(node, TransformedElem):
+        if len(rest) == 1 or rest[0] != 0:
+            return node
+        return dataclasses.replace(node, child=_remove_from_group(node.child, rest[1:]))
     new_children = list(node.children)
     if len(rest) == 1:
         del new_children[rest[0]]
     else:
-        child = _expect_group(node.children[rest[0]], "in path")
+        child = node.children[rest[0]]
+        if not isinstance(child, (Group, TransformedElem)):
+            _expect_group(child, "in path")
         new_children[rest[0]] = _remove_from_group(child, rest[1:])
     return dataclasses.replace(node, children=tuple(new_children))
 
 
 def _insert_after_in_group(node: _G, rest: ElementPath, new_elem: Element) -> _G:
-    """Insert new_elem after the position indicated by rest within a group."""
+    """Insert new_elem after the position indicated by rest within a container.
+    A TransformedElem never gains a second direct child (no-op at len(rest) == 1),
+    but deeper paths descend through slot 0 into any Group it wraps."""
+    from geometry.element import TransformedElem
+    if isinstance(node, TransformedElem):
+        if len(rest) == 1 or rest[0] != 0:
+            return node
+        return dataclasses.replace(node, child=_insert_after_in_group(node.child, rest[1:], new_elem))
     new_children = list(node.children)
     if len(rest) == 1:
         new_children.insert(rest[0] + 1, new_elem)
     else:
-        child = _expect_group(node.children[rest[0]], "in path")
+        child = node.children[rest[0]]
+        if not isinstance(child, (Group, TransformedElem)):
+            _expect_group(child, "in path")
         new_children[rest[0]] = _insert_after_in_group(child, rest[1:], new_elem)
     return dataclasses.replace(node, children=tuple(new_children))
 
