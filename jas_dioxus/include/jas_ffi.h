@@ -1528,13 +1528,11 @@ int32_t jas_paint_scene(void *surface,
  * draws a real illustration" was one export over a function already in the
  * crate.
  *
- * ⚠️ WHAT IT DOES **NOT** CATCH, MEASURED NOT ASSUMED: **truncation.**
- * `parse_xml` is lenient — `"<svg><rect"`, with an unclosed tag, parses as far
- * as it got and loads as a partial document. So this refuses NON-XML and
- * NON-UTF-8 only. Detecting truncation belongs in the shared parser, not in a
- * heuristic at an ABI (which is how a good file gets refused); the limit is
- * pinned by an arm, so a future tightening reds that arm rather than silently
- * outdating this comment.
+ * A file that is not well-formed XML is refused whole, a truncated one
+ * (`"<svg><rect"`) included. The judge is the shared `parse_xml`, not a rule
+ * of this boundary; `test_fixtures/svg_open_notice/broken_xml.json` asks it.
+ * Until 2026-12-24 that parser was lenient, and a truncated file loaded as a
+ * partial drawing.
  *
  * ⛔ BYTES, NOT A STRING (BL5). The default P/Invoke `CharSet` is `Ansi` —
  * cp1252 on the box this ships to — and an SVG is UTF-8 that would be mangled
