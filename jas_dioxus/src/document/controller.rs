@@ -932,7 +932,31 @@ impl Controller {
     ) {
         let index = hit_index(model);
         let resolver = IndexResolver(&index);
-        select_recursive(model, |path, elem, parent| {
+        let corners = [(x, y), (x + width, y), (x + width, y + height), (x, y + height)];
+        let body_pred = |e: &Element, p: Option<crate::geometry::element::Transform>| -> bool {
+            match p {
+                None => element_intersects_rect_with(e, x, y, width, height, &resolver),
+                Some(p) => polygon_in_parent_space(&corners, p)
+                    .is_some_and(|poly| element_intersects_polygon_with(e, &poly, &resolver)),
+            }
+        };
+        select_recursive(model, |path, elem, vis, parent| {
+            // A non-isolated TransformedElem wrapper follows the same
+            // selectable_unit_hits rule as select_flat (row 879): if no free,
+            // visible leaf inside intersects the marquee, neither its body nor
+            // its raw bounding-box corners may be selected.
+            let is_wrapper = matches!(
+                elem,
+                Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
+            );
+            let body_hit = if is_wrapper {
+                selectable_unit_hits(elem, vis, parent, &body_pred)
+            } else {
+                body_pred(elem, parent)
+            };
+            if is_wrapper && !body_hit {
+                return None;
+            }
             // The marquee is in DOCUMENT space and is compared where the
             // element is DRAWN (transform-correct path verbs S3): each control
             // point through the full frame (`parent` · own), and the body by
@@ -960,21 +984,6 @@ impl Controller {
                 .filter(|(_, (px, py))| point_in_rect(*px, *py, x, y, width, height))
                 .map(|(i, _)| i)
                 .collect();
-            let body_hit = match parent {
-                None => element_intersects_rect_with(elem, x, y, width, height, &resolver),
-                Some(p) => match p.inverse() {
-                    Some(inv) => {
-                        let poly = [
-                            inv.apply_point(x, y),
-                            inv.apply_point(x + width, y),
-                            inv.apply_point(x + width, y + height),
-                            inv.apply_point(x, y + height),
-                        ];
-                        crate::algorithms::hit_test::element_intersects_polygon_with(elem, &poly, &resolver)
-                    }
-                    None => false,
-                },
-            };
             if !hit_cps.is_empty() {
                 Some(ElementSelection {
                     path: path.clone(),
@@ -3707,11 +3716,17 @@ fn hit_index(model: &Model) -> crate::document::id_index::IdIndex {
 /// `cp_recursive` rule).
 fn select_recursive(
     model: &mut Model,
-    leaf_handler: impl Fn(&ElementPath, &Element, Option<crate::geometry::element::Transform>) -> Option<ElementSelection>,
+    leaf_handler: impl Fn(
+        &ElementPath,
+        &Element,
+        crate::geometry::element::Visibility,
+        Option<crate::geometry::element::Transform>,
+    ) -> Option<ElementSelection>,
     extend: bool,
 ) {
     use crate::geometry::element::{Transform, Visibility};
-    type Handler<'a> = &'a dyn Fn(&ElementPath, &Element, Option<Transform>) -> Option<ElementSelection>;
+    type Handler<'a> =
+        &'a dyn Fn(&ElementPath, &Element, Visibility, Option<Transform>) -> Option<ElementSelection>;
 
     fn compose(outer: Option<Transform>, inner: Option<Transform>) -> Option<Transform> {
         match (outer, inner) {
@@ -3757,7 +3772,7 @@ fn select_recursive(
             }
             return;
         }
-        if let Some(es) = leaf_handler(path, elem, frame) {
+        if let Some(es) = leaf_handler(path, elem, effective, frame) {
             entries.push(es);
         }
     }

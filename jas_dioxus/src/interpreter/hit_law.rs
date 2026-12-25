@@ -231,6 +231,14 @@ pub fn leaf_painted_hit(elem: &Element, px: f64, py: f64, outline_mode: bool, re
     let Some((px, py)) = to_local(elem, px, py) else {
         return false;
     };
+    if let Element::Live(LiveVariant::Transformed(t)) = elem {
+        let Some(inv) = t.matrix.inverse() else {
+            return false;
+        };
+        let (lx, ly) = inv.apply_point(px, py);
+        let vis = if outline_mode { Visibility::Outline } else { Visibility::Preview };
+        return painted_hit(&t.child, lx, ly, vis, resolver);
+    }
     if let Element::Live(LiveVariant::Reference(r)) = elem {
         let vis = if outline_mode { Visibility::Outline } else { Visibility::Preview };
         return r.drawn(resolver).is_some_and(|original| {

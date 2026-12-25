@@ -3285,8 +3285,43 @@ def control_point_count(elem: Element) -> int:
     return 4  # bounding box corners
 
 
-def control_points(elem: Element) -> list[tuple[float, float]]:
+def _resolved_live_bounds(elem: Element, resolver: ElementResolver | None) -> tuple[float, float, float, float] | None:
+    """Bounds of a LiveElement resolved through *resolver*, or None when a
+    reference/recorded/generated element evaluates to nothing (mirrors Rust
+    ``resolved_bounds_with``)."""
+    if resolver is None or not isinstance(elem, LiveElement):
+        return elem.bounds()
+    if isinstance(elem, ReferenceElem):
+        original = elem.drawn(resolver)
+        if original is None:
+            return None
+        inner = _resolved_live_bounds(original, Within(resolver, elem.target))
+        if inner is None:
+            return None
+        t = getattr(original, "transform", None)
+        return aabb_through(inner, t) if t is not None else inner
+    if isinstance(elem, TransformedElem):
+        inner = _resolved_live_bounds(elem.child, resolver)
+        if inner is None:
+            return None
+        return aabb_through(inner, elem.child_to_wrapper())
+    if isinstance(elem, (CompoundShape, RecordedElem, GeneratedElem)):
+        from geometry.live import DEFAULT_PRECISION, bounds_of_polygon_set
+        rings = elem.evaluate_with(DEFAULT_PRECISION, resolver, set())
+        if not rings:
+            return None
+        return bounds_of_polygon_set(rings)
+    return elem.bounds()
+
+
+def control_points(elem: Element, resolver: ElementResolver | None = None) -> list[tuple[float, float]]:
     """Return the (x, y) positions of each control point for an element."""
+    if isinstance(elem, LiveElement) and resolver is not None:
+        b = _resolved_live_bounds(elem, resolver)
+        if b is None:
+            return []
+        bx, by, bw, bh = b
+        return [(bx, by), (bx + bw, by), (bx + bw, by + bh), (bx, by + bh)]
     match elem:
         case Line(x1=x1, y1=y1, x2=x2, y2=y2):
             return [(x1, y1), (x2, y2)]

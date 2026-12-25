@@ -191,6 +191,11 @@ func hitLawToLocal(_ elem: Element, _ px: Double, _ py: Double) -> (Double, Doub
 /// PARENT's coordinates.
 func hitLawLeafPaintedHit(_ elem: Element, _ x: Double, _ y: Double, outlineMode: Bool, _ resolver: ElementResolver) -> Bool {
     guard let (px, py) = hitLawToLocal(elem, x, y) else { return false }
+    if case .live(.transformed(let t)) = elem {
+        guard let inv = t.matrix.inverse() else { return false }
+        let (lx, ly) = inv.applyPoint(px, py)
+        return hitLawPaintedHit(t.child, lx, ly, outlineMode ? .outline : .preview, resolver)
+    }
     if case .live(.reference(let r)) = elem {
         guard let original = r.drawn(resolver) else { return false }
         return hitLawPaintedHit(original, px, py, outlineMode ? .outline : .preview, Within(outside: resolver, original: r.target))
