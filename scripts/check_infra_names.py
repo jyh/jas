@@ -111,10 +111,11 @@ def _git(args: list, cwd=None, raw: bool = False):
     """EVERY git call the gate makes for a verdict goes through here, and a nonzero exit RAISES GitReadError
     (rc 3 at the CLI, via run_arm). git's stdout alone cannot tell "nothing" from "could not look": an
     unresolvable revision prints nothing, exactly like an empty diff. `raw` returns bytes (for `-z` lists)."""
+    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
     if raw:
-        r = subprocess.run(["git"] + args, cwd=cwd, capture_output=True)
+        r = subprocess.run(["git"] + args, cwd=cwd, env=env, capture_output=True)
     else:
-        r = subprocess.run(["git"] + args, cwd=cwd, capture_output=True, text=True,
+        r = subprocess.run(["git"] + args, cwd=cwd, env=env, capture_output=True, text=True,
                            encoding="utf-8", errors="replace")
     if r.returncode != 0:
         raise GitReadError(f"`git {args[0]}` exited {r.returncode}")
@@ -915,39 +916,57 @@ def _self_test_git(failures, tmp, p_bad, d_bad, p_ren, d_ren, leaks, contextlib,
 
 
 def _self_test_hidden_lines(failures, tmp) -> None:
-    """AN ADDED LINE THAT git, OR THE READER OF ITS DIFF, HIDES IS STILL AN ADDED LINE (gemini and math-gemini, 2026-12-24;
-    check_private_paths.py has the same arm). One commit adds a name to each file below, every one in a shape that added_rows
-    read as nothing; each must be charged to its own file, whatever the configuration of the reader's git says."""
+    """Hidden added lines (incl. copy.md, utf16.md, submodules, color/renames) and non-UTF-8 commit encoding (%e)."""
+    import contextlib, io
     repo = tmp / "hidden"
     repo.mkdir()
-    bad = "a line with " + FORBIDDEN[0]
+    bad, long = "a line with " + FORBIDDEN[0], "".join(f"clean line {i} of a file long enough to match\n" for i in range(30))
     shapes = {"plain.md": bad, "attr.md": bad, "binary.md": bad, "driver.md": bad, "conv.md": bad, "nulbyte.md": "\0\n" + bad, "a blank.md": bad,
-              "\u0142.md": bad, "cr.md": "fine\r" + bad, "ff.md": "fine\f" + bad, "ls.md": "fine\u2028" + bad, "plus.md": "++ " + bad, "plusb.md": "++ b/x " + bad}
+              "\u0142.md": bad, "cr.md": "fine\r" + bad, "ff.md": "fine\f" + bad, "ls.md": "fine\u2028" + bad, "plus.md": "++ " + bad,
+              "plusb.md": "++ b/x " + bad, "copy.md": long + bad, "utf16.md": "fine\n" + bad}
     attributes = "attr.md -diff\nbinary.md binary\ndriver.md diff=hide\nconv.md diff=conv\n"
     settings = [("diff.hide.command", "true"), ("diff.conv.textconv", "true"), ("diff.external", "true"), ("diff.dstPrefix", "x/"),
-                ("diff.noprefix", "true"), ("core.quotePath", "true"), ("diff.relative", "true")]      # they add up, and noprefix beats dstPrefix: so it comes after
-
-    def git(*args) -> str:
-        return _fixture_git(repo, tmp / "no-hooks-hidden", *args)
-
-    git("init", "-q")
-    (repo / "clean.md").write_bytes(b"no name\n")
-    git("add", "-A"), git("commit", "-q", "--no-verify", "-m", "base")
-    base = git("rev-parse", "HEAD")
-    (repo / ".gitattributes").write_bytes(attributes.encode("utf-8"))
-    for name, text in shapes.items():
-        (repo / name).write_bytes((text + "\n").encode("utf-8"))
-    git("add", "-A"), git("commit", "-q", "--no-verify", "-m", "hidden")
-    tip = git("rev-parse", "HEAD")
-    for key, value in [("", "")] + settings:
-        if key:
-            git("config", key, value)
-        at = repo / "below" if key == "diff.relative" else repo           # git then shows the folder that it stands in, alone
-        at.mkdir(exist_ok=True)
-        seen = {f for f, _, _ in scan(added_rows(base, tip, cwd=str(at)))}
-        if seen != set(shapes):
-            failures.append(f"added_rows must charge each hidden line to its own file (after {key or 'no setting'}): "
-                            f"missed {sorted(set(shapes) - seen)}, charged {sorted(seen - set(shapes))} for nothing")
+                ("diff.noprefix", "true"), ("core.quotePath", "true"), ("color.diff", "always"), ("diff.renames", "copies"), ("diff.renames", "false"),
+                ("diff.ignoreSubmodules", "all"), ("diff.relative", "true")]
+    git = lambda *a: _fixture_git(repo, tmp / "no-hooks-hidden", *a)
+    put = lambda n, t: (repo / n).write_bytes((t + "\n").encode("utf-16" if n == "utf16.md" else "utf-8"))
+    git("init", "-q"); put("old.md", long + bad); put("mv.md", long.replace("clean", "moved") + bad)
+    git("add", "-A"); git("commit", "-q", "--no-verify", "-m", "base"); base = git("rev-parse", "HEAD")
+    put(".gitattributes", attributes); put(".gitmodules", '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = all')
+    put("old.md", long + bad + "\none clean line more"); (repo / "mv.md").rename(repo / "moved.md")
+    for n, t in [*shapes.items(), ("blank.md", "")]: put(n, t)
+    git("add", "-A"); git("update-index", "--add", "--cacheinfo", f"160000,{base},sub")
+    git("commit", "-q", "--no-verify", "-m", "hidden"); tip = git("rev-parse", "HEAD")
+    new = set(shapes) | {".gitattributes", ".gitmodules", "moved.md", "sub", "blank.md"}
+    for key, val in [("", "")] + settings:
+        if key: git("config", key, val)
+        at = repo / "below" if key == "diff.relative" else repo; at.mkdir(exist_ok=True)
+        if {f for f, _, _ in scan(added_rows(base, tip, cwd=str(at)))} != set(shapes):
+            failures.append(f"added_rows missed hidden shape after {key or 'default'}")
+        if set(added_paths(base, tip, cwd=str(at))) != new:
+            failures.append(f"added_paths missed new path after {key or 'default'}")
+    enc_repo = tmp / "hidden-enc"
+    enc_repo.mkdir()
+    egit = lambda *a: _fixture_git(enc_repo, tmp / "no-hooks-hidden", *a)
+    egit("init", "-q")
+    (enc_repo / "clean.txt").write_text("clean\n", encoding="utf-8")
+    egit("add", "-A"); egit("commit", "-q", "--no-verify", "-m", "base"); ebase = egit("rev-parse", "HEAD")
+    egit("-c", "i18n.commitEncoding=IBM037", "commit", "-q", "--allow-empty", "--no-verify", "-m", "enc")
+    egit("config", "i18n.logOutputEncoding", "UTF-16")
+    ehi = egit("rev-parse", "HEAD")
+    ebase_tsv = tmp / "hidden-enc-base.tsv"
+    ebase_tsv.write_text("# empty\n", encoding="utf-8")
+    buf_r, buf_h = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(buf_r):
+        rc_r = range_mode(f"{ebase}..{ehi}", cwd=str(enc_repo), baseline=str(ebase_tsv))
+    with contextlib.redirect_stdout(buf_h):
+        rc_h = history_mode(False, cwd=str(enc_repo), baseline=str(ebase_tsv))
+    if rc_r != 1 or rc_h != 1:
+        failures.append(f"IBM037 commit encoding must be refused by range_mode ({rc_r}) and history_mode ({rc_h})")
+    if "IBM037" in buf_r.getvalue() or "IBM037" in buf_h.getvalue():
+        failures.append("encoding finding must withhold the encoding header name (free text)")
+    egit("config", "--unset", "i18n.logOutputEncoding")
+    egit("reset", "-q", "--soft", "HEAD~1")
 
 
 def _self_test_write_merge(failures, tmp, contextlib, io) -> None:
@@ -1434,7 +1453,7 @@ def hist_verdict(per, path_per, base_set) -> tuple:
 
 
 # The words of every diff that a verdict reads: check_private_paths.py says beside its own ADDED_DIFF what each of them is for.
-ADDED_DIFF = ["-c", "core.quotePath=false", "diff", "--text", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-relative"]
+ADDED_DIFF = ["-c", "core.quotePath=false", "diff", "--text", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-relative", "-M"]
 
 
 def added_rows(base: str, sha: str, cwd=None, keep=None) -> list:
@@ -1450,11 +1469,11 @@ def added_rows(base: str, sha: str, cwd=None, keep=None) -> list:
     argv = [*ADDED_DIFF, base, sha, "--"]
     rows, path = [], "?"
     with tempfile.TemporaryFile() as err:
-        p = subprocess.Popen(["git"] + argv, cwd=cwd, stdout=subprocess.PIPE, stderr=err)
+        p = subprocess.Popen(["git"] + argv, cwd=cwd, env={**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}, stdout=subprocess.PIPE, stderr=err)
         with io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline="\n") as out:
             hunk = False
             for physical in out:
-                line = physical.rstrip("\n")
+                line = physical.rstrip("\n").replace("\0", "")
                 if line.startswith(("diff --git ", "@@")):
                     hunk = line.startswith("@@")
                 elif not hunk and line.startswith("+++ "):
@@ -1479,7 +1498,7 @@ def _is_hit(row) -> bool:
 def added_paths(base: str, sha: str, cwd=None) -> list:
     """The paths this range or commit ADDS, COPIES TO or RENAMES TO -- the path arm's population. The same base as
     added_rows. A deletion, a modification and the OLD side of a rename are never findings: leaving is a repair."""
-    out = _git(["diff", "--name-status", "-z", "-M", "--diff-filter=ACR", "--no-color", base, sha, "--"], cwd)
+    out = _git(["diff", "--name-status", "-z", "-M", "--diff-filter=ACR", "--no-color", "--no-relative", "--ignore-submodules=none", base, sha, "--"], cwd)
     toks, paths, i = out.split("\0"), [], 0
     while i < len(toks):
         st = toks[i]
@@ -1570,7 +1589,12 @@ def history_mode(write: bool, cwd=None, baseline=None) -> int:
               f"name that {os.path.basename(baseline)} does not accept by digest ({len(shas)} commits scanned):")
         for sha, p in new_paths[:20]:
             print(f"  {sha}  {path_digest(p)}  ({PATH_LABEL})")
-    if new or new_paths:
+    bad_enc = non_utf8_encodings(EMPTY_TREE, "HEAD", cwd)
+    if bad_enc:
+        print(f"FAIL: {len(bad_enc)} commit(s) in history declare a non-UTF-8 encoding header:")
+        for sha, _ in bad_enc[:20]:
+            print(f"  {sha[:12]}  (its encoding header is not UTF-8)")
+    if new or new_paths or bad_enc:
         return 1
     print(f"check_infra_names --history: OK ({len(shas)} commits scanned; "
           f"{len(base_set) - n_path_rows} accepted historical (commit, file) pair(s), 0 new)"
@@ -1594,7 +1618,7 @@ def range_messages(lo: str, hi: str, cwd=None) -> list:
     # `-z`: records end in NUL, which no commit message can hold (kent's LOW 1, 2026-12-04: a reader that split on 0x1e
     #   never scanned the text after a 0x1e byte a message carried). The sha and the message split at the FIRST 0x1f, after
     #   the 40 hex, so a 0x1f inside a message stays in the message.
-    out = _git(["log", "-z", "--reverse", "--format=%H%x1f%B", "--end-of-options"] + revs + ["--"], cwd, raw=True)
+    out = _git(["log", "-z", "--reverse", "--no-show-signature", "--encoding=UTF-8", "--format=%H%x1f%B", "--end-of-options"] + revs + ["--"], cwd, raw=True)
     rows = []
     for rec in out.decode("utf-8", "replace").split("\x00"):
         rec = rec.lstrip("\n")
@@ -1602,6 +1626,21 @@ def range_messages(lo: str, hi: str, cwd=None) -> list:
             sha, _, msg = rec.partition("\x1f")
             rows.append((sha, msg))
     return rows
+
+
+def non_utf8_encodings(lo: str, hi: str, cwd=None) -> list:
+    """(sha, encoding) for commits in lo..hi declaring a non-UTF-8 encoding header."""
+    revs = [hi] if lo == EMPTY_TREE else [f"{lo}..{hi}"]
+    out = _git(["log", "-z", "--reverse", "--no-show-signature", "--encoding=UTF-8", "--format=%H%x1f%e", "--end-of-options"] + revs + ["--"], cwd, raw=True)
+    bad = []
+    for rec in out.decode("utf-8", "replace").split("\x00"):
+        rec = rec.lstrip("\n")
+        if rec:
+            sha, _, enc = rec.partition("\x1f")
+            enc = enc.strip()
+            if enc and enc.lower() not in ("utf-8", "utf8"):
+                bad.append((sha, enc))
+    return bad
 
 
 def message_hits(messages) -> list:
@@ -1629,6 +1668,7 @@ def range_mode(rev_range: str, cwd=None, baseline=None) -> int:
     rows = added_rows(lo, hi, cwd)
     paths = added_paths(lo, hi, cwd)
     messages = range_messages(lo, hi, cwd)
+    bad_enc = non_utf8_encodings(lo, hi, cwd)
     msg_found = message_hits(messages)
     found = scan_with_lines(rows)
     # the ratchet's one allowance at the delta: an added line byte-identical to a baselined line of the SAME
@@ -1653,7 +1693,11 @@ def range_mode(rev_range: str, cwd=None, baseline=None) -> int:
         print(f"FAIL: {len({s for s, _ in msg_found})} commit MESSAGE(s) in {rev_range} carry an infrastructure name "
               f"(named by commit above). Reword each before it is pushed (amend, or rebase and reword): a pushed "
               f"message is history.")
-    if found or path_found or msg_found:
+    if bad_enc:
+        for sha, _ in bad_enc:
+            print(f"  commit {sha[:12]}: an encoding header that is not UTF-8")
+        print(f"FAIL: {len(bad_enc)} commit(s) in {rev_range} declare a non-UTF-8 encoding header.")
+    if found or path_found or msg_found or bad_enc:
         return 1
     print(f"check_infra_names --range {rev_range}: OK ({len(rows)} added lines, 0 new occurrences;"
           f" PATH ARM: {len(paths)} added or renamed path(s), 0 new;"
