@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — What is typed in Document Setup, Print and the toolbar's colour picker is kept (Mac)
+
+**Affects:** the Mac app with a drawing open: File > Document Setup, File > Print, and the colour picker that a double click on the toolbar's fill or stroke square opens.
+
+**Before:** a typed value went back when the box was left (a 7 in Bleed Top became 0 again, a 3 in Copies became 1, and the Range menu beside it went empty), and OK changed nothing.
+
+**Now:** the value stays, and OK, Done in Print, writes it into the drawing.
+
+**Not changed:** saved drawings. With no drawing open, OK now closes the dialog; there is nothing for it to write to.
+
+**Pinned by** `documentSetupOpenedFromHostKeepsTypedBleedTopAndCommitsOnOk`, `printDialogOpenedFromHostKeepsTypedCopiesAndRangeMenu` and `toolbarColorPickerOpensInStoreKeepsTypedHexAndAppliesOnOk` (Swift).
+
 ## 2026-12-25 — A `clip-rule` that stands above a `<clipPath>` is read (every app)
 
 **Affects:** an opened or pasted SVG that says `clip-rule` on its root, or on a `<g>` or `<defs>` around the `<clipPath>`, as an attribute, in a `style` or by a stylesheet.
