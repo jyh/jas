@@ -2258,16 +2258,10 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         // A child that inherits takes the group's own transform; one further down, its
         // parent's, which a fold leaves alone.
         || (node.attrs.contains_key("transform") && only.children.iter().any(inherits_transform))
-        || (!here.in_clip && node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode"))
-        || if here.in_clip {
-            ["display", "clip-path", "mask"]
-                .iter()
-                .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
-        } else {
-            ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
-                .iter()
-                .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
-        }
+        || node.attrs.contains_key("opacity") && only.attrs.contains_key("mix-blend-mode")
+        || ["opacity", "mix-blend-mode", "display", "clip-path", "mask"]
+            .iter()
+            .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
         || (node.attrs.contains_key("color")
             && only.attrs.get("color").is_some_and(|v| {
                 let t = trim_svg_ws(v);
@@ -4017,12 +4011,9 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     settle_place(node, &tag, &here);
                 }
                 "text" => {
-                    let (rw, rh, rf, rrf, ru, rpt, rvw, rvh, in_clip, cr_eo) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh, here.in_clip, here.clip_rule_evenodd);
+                    let (rw, rh, rf, rrf, ru, rpt, rvw, rvh, in_clip) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh, here.in_clip);
                     settle_text(node, here);
                     settle_transform(node, rw, rh, rf, rrf, ru, &rpt, rvw, rvh);
-                    if in_clip {
-                        node.attrs.insert("clip-rule".into(), if cr_eo { "evenodd" } else { "nonzero" }.into());
-                    }
                     apply_paint_order_text(node, in_clip);
                     return None;
                 }
@@ -4048,10 +4039,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                 }
                 _ => {}
             }
-            if tag == "clipPath" {
-                here.in_clip = true;
-                node.attrs.insert("clip-rule".into(), if here.clip_rule_evenodd { "evenodd" } else { "nonzero" }.into());
-            }
+            if tag == "clipPath" { here.in_clip = true; }
             // A live shape's paint is its wrapper's and goes no further.
             if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
             here.parent_tf = next_parent_tf;

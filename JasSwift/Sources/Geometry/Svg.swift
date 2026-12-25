@@ -4857,7 +4857,7 @@ private let flattenInheritedAttrs: [String] = [
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline", "direction",
-    "visibility", "clip-rule",
+    "visibility",
 ]
 let flattenNonVisualTags: Set<String> = [
     "defs", "style", "title", "desc", "metadata", "script", "namedview",

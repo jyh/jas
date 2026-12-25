@@ -2576,11 +2576,8 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           // A child that inherits takes the group's own transform; one further down, its
           // parent's, which a fold leaves alone.
           !(node.said("transform") != nil && elements(only).contains(where: inheritsTransform)),
-          (here.inClip || node.said("opacity") == nil || only.said("mix-blend-mode") == nil),
-          (here.inClip
-              ? ["display", "clip-path", "mask"]
-              : ["opacity", "mix-blend-mode", "display", "clip-path", "mask"])
-              .allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
+          node.said("opacity") == nil || only.said("mix-blend-mode") == nil,
+          ["opacity", "mix-blend-mode", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
           !(node.said("color") != nil && only.said("color").map { v in
               let t = trimSvgWs(v)
               return !(isAsciiOnly(t) && cssAsciiLower(t) == "currentcolor") && colorUsesCurrentColor(t)
@@ -4181,7 +4178,6 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 case "text":
                     settleText(node, here)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
-                    if here.inClip { node.say("clip-rule", here.clipRuleEvenOdd ? "evenodd" : "nonzero") }
                     applyPaintOrderText(node, inClip: here.inClip)
                     settledLeaf = true
                 case "image":
@@ -4202,10 +4198,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 default: break
                 }
                 if !settledLeaf {
-                    if cssSame(tag, "clipPath") {
-                        here.inClip = true
-                        node.say("clip-rule", here.clipRuleEvenOdd ? "evenodd" : "nonzero")
-                    }
+                    if cssSame(tag, "clipPath") { here.inClip = true }
                     let placed = tag == "linearGradient" || tag == "radialGradient"
                         || (tag == "mask" && ["x", "y", "width", "height"].contains { node.said($0) != nil })
                     if placed { settlePlace(node, tag, here) }

@@ -3188,7 +3188,7 @@ const FLATTEN_INHERITED_ATTRS: &[&str] = &[
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline", "direction",
-    "visibility", "clip-rule",
+    "visibility",
 ];
 
 fn is_non_visual_tag(tag: &str) -> bool {
@@ -19631,6 +19631,7 @@ mod clip_path_and_mask_save_tests {
             Element::Rect(_) => "rect",
             Element::Ellipse(_) => "ellipse",
             Element::Path(_) => "path",
+            Element::Text(_) => "text",
             Element::Group(_) => "group",
             Element::Layer(_) => "layer",
             Element::Live(crate::geometry::live::LiveVariant::Reference(_)) => "reference",
@@ -19722,7 +19723,11 @@ mod clip_path_and_mask_save_tests {
                 }
             }
             if let Some(fr) = c.get("expect_fill_rule").and_then(|v| v.as_str()) {
-                let Element::Path(p) = sub else { panic!("{name}: expected Path for fill_rule") };
+                let target_leaf = match sub {
+                    Element::Group(g) if g.children.len() == 1 => g.children[0].as_ref(),
+                    other => other,
+                };
+                let Element::Path(p) = target_leaf else { panic!("{name}: expected Path for fill_rule") };
                 let want = if fr == "evenodd" { FillRule::EvenOdd } else { FillRule::NonZero };
                 assert_eq!(p.fill_rule, want, "{name}: fill_rule");
             }

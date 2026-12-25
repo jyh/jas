@@ -5129,7 +5129,7 @@ _FLATTEN_INHERITED_ATTRS = (
     "font-family", "font-size", "font-weight", "font-style", "font-variant",
     "text-transform", "text-anchor", "text-decoration", "letter-spacing", "line-height",
     "dominant-baseline", "direction",
-    "visibility", "clip-rule",
+    "visibility",
 )
 _FLATTEN_NON_VISUAL_TAGS = frozenset({
     "defs", "style", "title", "desc", "metadata", "script", "namedview",
@@ -14120,7 +14120,7 @@ def _takes_from_above(prop: str, raw: str) -> bool:
     return _normalize_css_presentation_value(prop, s, allow_css_wide=False, is_css=False) is None
 
 
-def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_vw: float, root_vh: float, in_clip: bool = False) -> bool:
+def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_vw: float, root_vh: float) -> bool:
     """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
     (mirroring Rust `foreign::fold_into_only_child`). Mutates `node` in place."""
     if _strip_ns(node.tag) != "g" or len(node) != 1:
@@ -14135,14 +14135,13 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
             and ("x" in only.attrib or "y" in only.attrib)
         )
     )
-    pair_block = ("display", "clip-path", "mask") if in_clip else ("opacity", "mix-blend-mode", "display", "clip-path", "mask")
     if (
         only_tag not in _SETTLE_READABLE
         or "data-jas-live" in only.attrib
         or any(k in node.attrib or k in only.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS)
         or ("transform" in node.attrib and _a_child_inherits_transform(only))
-        or (not in_clip and "opacity" in node.attrib and "mix-blend-mode" in only.attrib)
-        or any(p in node.attrib and p in only.attrib for p in pair_block)
+        or ("opacity" in node.attrib and "mix-blend-mode" in only.attrib)
+        or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "display", "clip-path", "mask"))
         or (
             "color" in node.attrib
             and "color" in only.attrib
@@ -16351,7 +16350,7 @@ def _settle_node(
                 _move_to_place(node, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh)
             if opened is not None:
                 node.attrib[_USE_OPENED_ATTR] = "placed"
-                if _fold_into_only_child(node, here.font, here.root_font, here.root_vw, here.root_vh, here.in_clip):
+                if _fold_into_only_child(node, here.font, here.root_font, here.root_vw, here.root_vh):
                     continue
                 node.attrib.pop(_USE_OPENED_ATTR, None)
             break
@@ -16396,8 +16395,6 @@ def _settle_node(
             elif local == "text":
                 _settle_text(node, here, g_tag, text_tag, tspan_tag)
                 _settle_transform(node, here.wide, here.tall, here.font, here.unit, here.root_font, here.parent_tf, here.root_vw, here.root_vh)
-                if here.in_clip:
-                    node.attrib["clip-rule"] = "evenodd" if here.clip_rule_evenodd else "nonzero"
                 _settle_apply_paint_order_text(node, g_tag, here.in_clip)
                 continue
             elif local in _SETTLE_SHAPES:
@@ -16438,7 +16435,6 @@ def _settle_node(
 
         if local == "clipPath":
             here.in_clip = True
-            node.attrib["clip-rule"] = "evenodd" if here.clip_rule_evenodd else "nonzero"
 
         if "data-jas-live" in node.attrib:
             here.named.clear()
