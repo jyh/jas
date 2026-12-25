@@ -20,7 +20,6 @@ use super::app_state::{Act, AppState};
 use super::keyboard::{make_keydown_handler, make_keyup_handler, APP_ROOT_ID};
 use super::theme::*;
 // ColorPickerDialogView removed — color picker now uses YAML dialog system
-use super::fill_stroke_widget::FillStrokeWidgetView;
 use super::menu_bar::MenuBarView;
 // SaveAsDialogView removed — workspace save-as now uses YAML dialog system
 use super::dock_panel::{DragState, DockGroupsView, FloatingDocksView};

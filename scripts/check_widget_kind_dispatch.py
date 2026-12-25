@@ -73,7 +73,7 @@ LEDGER = REPO / "scripts" / "widget_dispatch_exemptions.json"
 
 # Anti-vacuity floor: if the canonical set or a port's arm count collapses, the
 # comparison reports no gaps, which is indistinguishable from full coverage.
-MIN_KINDS = 38
+MIN_KINDS = 37
 #
 # EXACT, NOT SLACK. This was a hand-set floor with room to spare until
 # 2026-07-29, when the jas/windows seat proved the hole by mutation: it set a

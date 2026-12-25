@@ -201,7 +201,6 @@ fn render_el_settled(
         "color_swatch" => render_color_swatch(el, ctx, rctx),
         "gradient_tile" => render_gradient_tile(el, ctx, rctx),
         "gradient_slider" => render_gradient_slider(el, ctx, rctx),
-        "fill_stroke_widget" => render_fill_stroke_widget(el, ctx, rctx),
         "color_bar" => render_color_bar(el, ctx, rctx),
         "color_gradient" => render_color_gradient(el, ctx, rctx),
         "color_hue_bar" => render_color_hue_bar(el, ctx, rctx),
@@ -8647,54 +8646,6 @@ fn render_disclosure(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
             }
             for child in children {
                 {child}
-            }
-        }
-    }
-}
-
-fn render_fill_stroke_widget(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Element {
-    use crate::document::controller::{
-        FillSummary, StrokeSummary,
-        selection_stroke_summary,
-    };
-    use crate::geometry::element::Stroke;
-    use crate::geometry::element::Color;
-
-    let app = rctx.app.clone();
-
-    let (fill_summary, stroke_summary, default_fill, default_stroke, fill_on_top) = {
-        let st = app.borrow();
-        let fill_on_top = st.fill_on_top;
-        if let Some(tab) = st.tab() {
-            let doc = tab.model.document();
-            (
-                st.active_fill_summary(),
-                selection_stroke_summary(doc),
-                tab.model.default_fill,
-                tab.model.default_stroke,
-                fill_on_top,
-            )
-        } else {
-            (
-                FillSummary::NoSelection,
-                StrokeSummary::NoSelection,
-                None,
-                Some(Stroke::new(Color::BLACK, 1.0)),
-                fill_on_top,
-            )
-        }
-    };
-
-    let wrapper_style = build_style(el, ctx);
-    rsx! {
-        div {
-            style: "{wrapper_style}",
-            crate::workspace::fill_stroke_widget::FillStrokeWidgetView {
-                fill_summary,
-                stroke_summary,
-                default_fill,
-                default_stroke,
-                fill_on_top,
             }
         }
     }
