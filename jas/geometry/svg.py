@@ -14934,6 +14934,7 @@ def _settle_gather_runs(
     replace_deltas: bool = False,
     initial_outer: dict[str, str] | None = None,
     text_font_override: float | None = None,
+    before_out: "_SettleRun | None" = None,
 ) -> None:
     """Iterative mirror of Rust `foreign::gather` (zero Python recursion)."""
     def _stream(el: ET.Element) -> list[tuple[str, object]]:
@@ -14947,7 +14948,7 @@ def _settle_gather_runs(
         return items
 
     text_font = here.font if text_font_override is None else text_font_override
-    prev_run = next((r for r in reversed(out) if r.text), None)
+    prev_run = next((r for r in reversed(out) if r.text), None) or before_out
     if prev_run is None:
         after_space = True
     elif prev_run.keep_spaces:
@@ -14968,8 +14969,10 @@ def _settle_gather_runs(
                 letters = (_trim_svg_ws(text) != "") or (top_here.keep_spaces and "\n" not in text)
                 if not ours and not top_here.keep_spaces and not letters and after_space:
                     # A collapsible blank after a space (or at start) vanishes:
-                    # it takes no place and emits no empty tspan (row 867).
-                    top[6] = False
+                    # it takes no place and emits no empty tspan at any enclosing
+                    # span frame (row 867).
+                    for fr in stack:
+                        fr[6] = False
                     continue
                 if text:
                     if top_here.keep_spaces:
@@ -15150,12 +15153,17 @@ def _settle_lines_of(
     ]
     last_idx = len(lines) - 1
     for i, line in enumerate(lines):
+        is_rtl_line = _visual_rtl(line.runs, fallback_named)
+        while len(line.runs) > 1 and line.runs[-1].text == "" and not (line.runs[-1].keep_spaces and not is_rtl_line):
+            line.runs.pop()
+        while len(line.runs) > 1 and line.runs[0].text == "" and is_rtl_line:
+            line.runs.pop(0)
         # A trailing blank run with its own `y` started a separate chunk whose
-        # only content was collapsible space; drop it so it never sticks to the
-        # preceding chunk (row 824 / row 867).
+        # only content was collapsible space (or a trailing preserved blank line);
+        # drop it so it never sticks to the preceding chunk (row 824 / row 867).
         while (
             line.runs
-            and not line.runs[-1].keep_spaces
+            and (not line.runs[-1].keep_spaces or len(line.runs) > 1)
             and line.runs[-1].at.y is not None
             and _trim_svg_ws(line.runs[-1].text) == ""
         ):
@@ -15221,6 +15229,10 @@ def _settle_lines_of(
             if lead_spaces and line.runs:
                 line.runs[-1].text = line.runs[-1].text + lead_spaces
     return lines
+
+
+def _visual_rtl(runs: list[_SettleRun], fallback: dict[str, str]) -> bool:
+    return next((r.named for r in runs if r.text != ""), fallback).get("direction") == "rtl"
 
 
 def _visual_text_anchor(runs: list[_SettleRun], fallback: dict[str, str]) -> str:
@@ -15771,7 +15783,14 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     else:
                         tp_x = raw_start_x
                         tp_place = _SettlePlace(None, None, raw_start_dx, raw_start_dy)
-                    _settle_gather_runs(child, tp_here, False, tp_place, tp_runs, tp_kept, replace_deltas=True)
+                    prev_seg_run = next(
+                        (r for g in reversed(segments) for r in reversed(g[1] if g[0] == "text" else g[3]) if r.text),
+                        None,
+                    )
+                    _settle_gather_runs(
+                        child, tp_here, False, tp_place, tp_runs, tp_kept,
+                        replace_deltas=True, before_out=prev_seg_run,
+                    )
                     end_pt = _textpath_end_user_units(child, here.unit)
                     if any(_run_has_letters(r) for r in tp_runs):  # drawn or not
                         seen_letters = True
@@ -15799,9 +15818,14 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     tmp = ET.Element(text_tag)
                     child.tail = None
                     tmp.append(child)
+                    prev_seg_run = next(
+                        (r for g in reversed(segments) for r in reversed(g[1] if g[0] == "text" else g[3]) if r.text),
+                        None,
+                    )
                     _settle_gather_runs(
                         tmp, top[1], False, nxt, cur_runs, [],
                         initial_outer=top[0], text_font_override=text_font,
+                        before_out=prev_seg_run,
                     )
                     if not seen_letters and any(_run_has_letters(r) for r in cur_runs[prev_len:]):
                         seen_letters = True
@@ -15883,6 +15907,10 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     seg_runs = s[1]
                     keep_last_space = si + 1 < len(segments)
                     first_idx = next(i for i, r in enumerate(seg_runs) if r.text != "")
+                    if after_tp:
+                        lettered = next((i for i, r in enumerate(seg_runs) if _run_has_letters(r)), first_idx)
+                        if seg_runs[lettered].at.x is not None:
+                            first_idx = lettered
                     if after_tp and seg_runs[first_idx].at.x is not None:
                         seg_runs = seg_runs[first_idx:]
                         first_idx = 0

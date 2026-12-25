@@ -4835,7 +4835,16 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     var tpRuns: [Run] = []
                     let tpX: Double? = seenLetters ? nil : rawStartX
                     var tpPlace = seenLetters ? Place() : Place(x: nil, y: nil, dx: rawStartDx, dy: rawStartDy)
-                    gather(e, nil, tpHere, false, &tpPlace, &tpRuns, replaceDeltas: true)
+                    let prevSegRun: Run? = {
+                        var found: Run? = nil
+                        for g in segments.reversed() {
+                            let rs: [Run]
+                            switch g { case .text(let r), .textPath(_, _, let r, _, _, _): rs = r }
+                            if let last = rs.last(where: { !$0.text.isEmpty }) { found = last; break }
+                        }
+                        return found
+                    }()
+                    gatherWithFont(e, nil, tpHere, tpHere.font, false, &tpPlace, &tpRuns, replaceDeltas: true, beforeOut: prevSegRun)
                     let endPt = textPathEndUserUnits(e, here.unit)
                     if tpRuns.contains(where: runHasLetters) {  // drawn or not
                         seenLetters = true
@@ -4865,7 +4874,16 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     let prevLen = curRuns.count
                     let tmp = XMLElement(name: "text")
                     tmp.addChild(e)
-                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns, replaceDeltas: false)
+                    let prevSegRun: Run? = {
+                        var found: Run? = nil
+                        for g in segments.reversed() {
+                            let rs: [Run]
+                            switch g { case .text(let r), .textPath(_, _, let r, _, _, _): rs = r }
+                            if let last = rs.last(where: { !$0.text.isEmpty }) { found = last; break }
+                        }
+                        return found
+                    }()
+                    gatherWithFont(tmp, outer, topHere, textFont, false, &nxt, &curRuns, replaceDeltas: false, beforeOut: prevSegRun)
                     if !seenLetters && curRuns[prevLen...].contains(where: runHasLetters) {
                         seenLetters = true
                     }
@@ -4979,9 +4997,14 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                 case .text(var segRuns):
                     let keepLastSpace = si + 1 < segCount
                     var firstIdx = segRuns.firstIndex { !$0.text.isEmpty }
-                    if afterTp, let fi = firstIdx, fi > 0, segRuns[fi].at.x != nil {
-                        segRuns.removeFirst(fi)
-                        firstIdx = 0
+                    if afterTp {
+                        if let li = segRuns.firstIndex(where: runHasLetters), segRuns[li].at.x != nil {
+                            firstIdx = li
+                        }
+                        if let fi = firstIdx, fi > 0, segRuns[fi].at.x != nil {
+                            segRuns.removeFirst(fi)
+                            firstIdx = 0
+                        }
                     }
                     let firstHadX = firstIdx.map { segRuns[$0].at.x != nil } ?? false
                     if !afterTp {
@@ -5256,7 +5279,17 @@ private func linesOf(
     // sides once `direction="rtl"` is settled to LTR (row 867).
     let lastIdx = lines.count - 1
     for i in lines.indices {
-        while let last = lines[i].runs.last, !last.keepSpaces, last.at.y != nil, trimmed(last.text).isEmpty {
+        let lineSrc = lines[i].runs.first(where: { !$0.text.isEmpty })?.named ?? fallbackNamed
+        let isRtlLine = lineSrc["direction"].map { cssSame($0, "rtl") } ?? false
+        while lines[i].runs.count > 1,
+              let last = lines[i].runs.last, last.text.isEmpty, !(last.keepSpaces && !isRtlLine) {
+            lines[i].runs.removeLast()
+        }
+        while lines[i].runs.count > 1, isRtlLine, let first = lines[i].runs.first, first.text.isEmpty {
+            lines[i].runs.removeFirst()
+        }
+        while let last = lines[i].runs.last,
+              (!last.keepSpaces || lines[i].runs.count > 1), last.at.y != nil, trimmed(last.text).isEmpty {
             if lines[i].runs.count == 1 {
                 lines[i].runs[0].text = ""
                 break
@@ -5535,7 +5568,7 @@ private func gather(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHe
     gatherWithFont(root, rootOuter, rootHere, rootHere.font, ours, &next, &out, replaceDeltas: replaceDeltas)
 }
 
-private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false) {
+private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, _ rootHere: Above, _ textFont: Double, _ ours: Bool, _ next: inout Place, _ out: inout [Run], replaceDeltas: Bool = false, beforeOut: Run? = nil) {
     struct GFrame {
         let pieces: [XMLNode]
         var idx: Int
@@ -5565,7 +5598,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
         return pieces
     }
     var afterSpace: Bool = {
-        guard let prev = out.last(where: { !$0.text.isEmpty }), let b = prev.text.utf8.last else { return true }
+        guard let prev = out.last(where: { !$0.text.isEmpty }) ?? beforeOut, let b = prev.text.utf8.last else { return true }
         return prev.keepSpaces ? (b == 0x20) : (b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D)
     }()
     var stack = [GFrame(
@@ -5596,8 +5629,9 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             let letters = !trimmed(text).isEmpty || (here.keepSpaces && !text.contains("\n"))
             if !ours && !here.keepSpaces && !letters && afterSpace {
                 // A collapsible blank after a space (or at start) vanishes:
-                // it takes no place and emits no empty tspan (row 867).
-                stack[topIdx].emitEmpty = false
+                // it takes no place and emits no empty tspan at any enclosing
+                // span frame (row 867).
+                for idx in stack.indices { stack[idx].emitEmpty = false }
                 continue
             }
             if let lastB = text.utf8.last {

@@ -28,9 +28,9 @@ here.*
 
 **Before:** settling dropped `direction="rtl"` and stripped trailing spaces on RTL lines while leaving leading spaces on the left (wrong side under RTL base direction), and wiped the space inside a placed blank `<tspan>` so following unplaced letters shifted one space too far left (or jumped to the blank span's coordinates even after the space collapsed away).
 
-**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg/foreign.rs`), and Swift (`JasSwift/Sources/Geometry/SvgForeign.swift`) swap edge spaces on settled RTL lines so logical trailing spaces stand on the left and logical leading spaces stand on the right under the mapped visual anchor, and let a placed blank run consume its own `x`/`y` chunk (dropping all-blank lines and collapsed spaces, while preserving the leading space when unplaced letters follow), matching Chrome 159 across both surfaces.
+**Now:** Python (`jas/geometry/svg.py`), Rust (`jas_dioxus/src/geometry/svg/foreign.rs`), and Swift (`JasSwift/Sources/Geometry/SvgForeign.swift`) swap edge spaces on settled RTL lines (ignoring empty edge spans) so logical trailing spaces stand on the left and logical leading spaces stand on the right under the mapped visual anchor, let a placed blank run consume its own `x`/`y` chunk (including behind or inside `<textPath>`, dropping all-blank lines, nested vanished spans, and trailing `y`-placed blank runs while preserving the leading space when unplaced letters follow), and preserve `text-anchor` on a placed line following `<textPath>` past intervening whitespace, matching Chrome 159 across these surfaces.
 
-**Pinned by:** `r867_rtl_spaces_between_places` and `r867_blank_span_with_place_then_letters` in `test_fixtures/svg_css/spellings.json` (458 cases).
+**Pinned by:** `r867_rtl_spaces_between_places`, `r867_blank_span_with_place_then_letters`, and `r867_textpath_and_edge_blanks` in `test_fixtures/svg_css/spellings.json` (459 cases).
 
 ## 2026-12-24 — CSS Values 4 math functions and `clamp(none, ...)` inside CSS color values (every app)
 

@@ -5394,7 +5394,10 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         } else {
                             (raw_start_x, Place { x: None, y: None, dx: raw_start_dx, dy: raw_start_dy })
                         };
-                        gather(&mut child, None, &tp_here, false, &mut tp_place, &mut tp_runs, true);
+                        let prev_seg_run = segments.iter().rev().flat_map(|g| match g {
+                            TextSeg::Text(rs) | TextSeg::TextPath { runs: rs, .. } => rs.iter().rev(),
+                        }).find(|r| !r.text.is_empty());
+                        gather_with_font(&mut child, None, &tp_here, tp_here.font, false, &mut tp_place, &mut tp_runs, true, prev_seg_run);
                         let end_pt = textpath_end_user_units(&child, here.unit);
                         if tp_runs.iter().any(&run_has_letters) { // drawn or not
                             seen_letters = true;
@@ -5449,7 +5452,10 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                                 children: vec![child],
                                 text: String::new(),
                             };
-                            gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false);
+                            let prev_seg_run = segments.iter().rev().flat_map(|g| match g {
+                                TextSeg::Text(rs) | TextSeg::TextPath { runs: rs, .. } => rs.iter().rev(),
+                            }).find(|r| !r.text.is_empty());
+                            gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false, prev_seg_run);
                             if !seen_letters && cur_runs[prev_len..].iter().any(&run_has_letters) {
                                 seen_letters = true;
                             }
@@ -5463,7 +5469,10 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             children: vec![child],
                             text: String::new(),
                         };
-                        gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false);
+                        let prev_seg_run = segments.iter().rev().flat_map(|g| match g {
+                            TextSeg::Text(rs) | TextSeg::TextPath { runs: rs, .. } => rs.iter().rev(),
+                        }).find(|r| !r.text.is_empty());
+                        gather_with_font(&mut tmp, top.outer.as_ref(), &top.here, text_font, false, &mut nxt, &mut cur_runs, false, prev_seg_run);
                         if !seen_letters && cur_runs[prev_len..].iter().any(&run_has_letters) {
                             seen_letters = true;
                         }
@@ -5574,6 +5583,11 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                         let keep_last_space = si + 1 < seg_count;
                         let mut first_idx = seg_runs.iter().position(|r| !r.text.is_empty());
                         if after_tp {
+                            if let Some(li) = seg_runs.iter().position(&run_has_letters) {
+                                if seg_runs[li].at.x.is_some() {
+                                    first_idx = Some(li);
+                                }
+                            }
                             if let Some(fi) = first_idx {
                                 if fi > 0 && seg_runs[fi].at.x.is_some() {
                                     seg_runs.drain(0..fi);
@@ -5867,7 +5881,26 @@ fn lines_of_with_tail(
     // sides once `direction="rtl"` is settled to LTR (row 867).
     let last_idx = lines.len().saturating_sub(1);
     for (i, line) in lines.iter_mut().enumerate() {
-        while line.runs.last().is_some_and(|r| !r.keep_spaces && r.at.y.is_some() && trim_svg_ws(&r.text).is_empty()) {
+        let is_rtl_line = line
+            .runs
+            .iter()
+            .find(|r| !r.text.is_empty())
+            .map(|r| &r.named)
+            .unwrap_or(fallback_named)
+            .get("direction")
+            .map(String::as_str)
+            == Some("rtl");
+        while line.runs.len() > 1
+            && line.runs.last().is_some_and(|r| r.text.is_empty() && !(r.keep_spaces && !is_rtl_line))
+        {
+            line.runs.pop();
+        }
+        while line.runs.len() > 1 && is_rtl_line && line.runs.first().is_some_and(|r| r.text.is_empty()) {
+            line.runs.remove(0);
+        }
+        while line.runs.last().is_some_and(|r| {
+            (!r.keep_spaces || line.runs.len() > 1) && r.at.y.is_some() && trim_svg_ws(&r.text).is_empty()
+        }) {
             if line.runs.len() == 1 {
                 line.runs[0].text.clear();
                 break;
@@ -6235,10 +6268,10 @@ fn paint_of(
 /// are in says; `None` for the text itself. `next` is the place waiting for the
 /// next letters.
 fn gather(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool) {
-    gather_with_font(node, outer, here, here.font, ours, next, out, replace_deltas);
+    gather_with_font(node, outer, here, here.font, ours, next, out, replace_deltas, None);
 }
 
-fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, text_font: f64, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool) {
+fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>, here: &Above, text_font: f64, ours: bool, next: &mut Place, out: &mut Vec<Run>, replace_deltas: bool, before_out: Option<&Run>) {
     struct GFrame {
         outer: Option<HashMap<String, String>>,
         here: Above,
@@ -6256,6 +6289,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
         .iter()
         .rev()
         .find(|r| !r.text.is_empty())
+        .or(before_out)
         .map_or(true, |r| {
             let b = *r.text.as_bytes().last().unwrap();
             if r.keep_spaces { b == b' ' } else { matches!(b, b' ' | b'\t' | b'\n' | b'\r') }
@@ -6294,8 +6328,11 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                     let letters = !trim_svg_ws(&text).is_empty() || (top.here.keep_spaces && !text.contains('\n'));
                     if !ours && !top.here.keep_spaces && !letters && after_space {
                         // A collapsible blank after a space (or at start) vanishes:
-                        // it takes no place and emits no empty tspan (row 867).
-                        top.emit_empty_if_unchanged = false;
+                        // it takes no place and emits no empty tspan at any enclosing
+                        // span frame (row 867).
+                        for fr in &mut stack {
+                            fr.emit_empty_if_unchanged = false;
+                        }
                         continue;
                     }
                     if let Some(last_b) = text.as_bytes().last().copied() {
