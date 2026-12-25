@@ -1453,7 +1453,12 @@ struct YamlElementView: View {
     }
 
     private func handleClickBehavior() {
-        guard let model = model else { return }
+        guard let model = model else {
+            if DialogWidgetActions.clickBehaviorClosesDialog(element) {
+                onStoreDialogClosed?()
+            }
+            return
+        }
         // A CLICK KIND (`button`, `icon_button`) runs the contract's click
         // through the app's widget route (``PanelWidgetEvents/click``), the
         // same route the level-1 input scripts drive, so what a script pins
