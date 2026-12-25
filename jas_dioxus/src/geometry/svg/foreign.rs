@@ -776,7 +776,7 @@ fn open_uses(root: &mut XmlNode) {
         keep_spaces: false,
         hidden: false,
         unit: 0.75,
-        parent_tf: None,
+        parent_tf: ParentTransform::default(),
         ls: LetterSpacing::Normal,
     };
     open_uses_in(root, &default_above);
@@ -937,8 +937,11 @@ fn stand(node: &XmlNode, here: &mut Above, is_root: bool, sized: bool) {
     let mut node = XmlNode { tag: node.tag.clone(), attrs: node.attrs.clone(), children: Vec::new(), text: String::new() };
     open_font(&mut node);
     take_named(&mut node, here);
-    if is_root { return; }
-    let parent_tf = node_inherited_transform_value(&node, here.font, &here.parent_tf);
+    let parent_tf = node_inherited_transform_value(&node, here.font, &here.parent_tf, is_root);
+    if is_root {
+        here.parent_tf = parent_tf;
+        return;
+    }
     match strip_ns(&node.tag) {
         _ if !sized => (here.wide, here.tall) = (f64::NAN, f64::NAN),
         "svg" => {
@@ -1264,7 +1267,7 @@ impl<'a> Opening<'a> {
         write_named(&mut p_clone, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
         settle_transform(
             &mut p_clone, here.wide, here.tall, here.font, here.root_font,
-            here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh,
+            here.unit, &here.parent_tf, here.root_vw, here.root_vh,
         );
         p_clone.attrs.remove("transform")
     }
@@ -1342,7 +1345,15 @@ impl<'a> Opening<'a> {
             }
             let tag = strip_ns(&node.tag);
             let lengths = || LENGTHS.iter().chain(CSS_TRANSFORM_PENDING_ATTRS).filter_map(|p| node.attrs.get(*p));
-            if lengths().any(|v| v.contains('%'))
+            let origin_takes_box = [CSS_TRANSFORM_ORIGIN_ATTR, "transform-origin"]
+                .iter()
+                .filter_map(|p| node.attrs.get(*p))
+                .any(|v| {
+                    let s = trim_svg_ws(v);
+                    s.is_ascii() && matches!(s.to_ascii_lowercase().as_str(), "initial" | "unset")
+                });
+            if origin_takes_box
+                || lengths().any(|v| v.contains('%'))
                 || (tag == "svg" && !(node.attrs.contains_key("width") && node.attrs.contains_key("height")))
             {
                 taken |= TAKES_BOX;
@@ -1481,9 +1492,11 @@ fn takes_from_above(prop: &str, raw: &str) -> bool {
             || super::normalize_css_presentation_value(prop, s, false, false).is_none())
 }
 
-/// Whether `node` declares `transform: inherit`.
+/// Whether `node` declares `inherit` on any CSS transform property.
 fn inherits_transform(node: &XmlNode) -> bool {
-    node.attrs.get(CSS_TRANSFORM_ATTR).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit"))
+    CSS_TRANSFORM_PENDING_ATTRS.iter().any(|k| {
+        node.attrs.get(*k).is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("inherit"))
+    })
 }
 
 /// A group round one element is that element, wearing what the group wore: a
@@ -1549,6 +1562,38 @@ enum InheritedTransform {
     Css { val: String, font: f64 },
 }
 
+/// Parent element's computed `transform-origin` handed down for `transform-origin: inherit`.
+#[derive(Clone)]
+enum InheritedOrigin {
+    Zero,
+    Initial,
+    Css { val: String, font: f64, allow_unitless: bool },
+}
+
+/// Parent element's computed transform properties handed down for `inherit` (row 806).
+#[derive(Clone)]
+struct ParentTransform {
+    transform: Option<InheritedTransform>,
+    origin: InheritedOrigin,
+    tbox: TransformBox,
+    translate: Option<(String, f64)>,
+    rotate: Option<String>,
+    scale: Option<String>,
+}
+
+impl Default for ParentTransform {
+    fn default() -> Self {
+        Self {
+            transform: None,
+            origin: InheritedOrigin::Initial,
+            tbox: TransformBox::ViewBox,
+            translate: None,
+            rotate: None,
+            scale: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum LetterSpacing {
     Normal,
@@ -1586,8 +1631,8 @@ struct Above {
     hidden: bool,
     /// Points in a user unit.
     unit: f64,
-    /// Parent element's un-origined transform value (for CSS `transform: inherit`).
-    parent_tf: Option<InheritedTransform>,
+    /// Parent element's computed transform properties (for CSS `inherit`).
+    parent_tf: ParentTransform,
     /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
     ls: LetterSpacing,
 }
@@ -1621,7 +1666,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         keep_spaces: false,
         hidden: false,
         unit,
-        parent_tf: None,
+        parent_tf: ParentTransform::default(),
         ls: LetterSpacing::Normal,
     };
     open_uses_in(root, &root_above);
@@ -2075,10 +2120,12 @@ fn parse_css_transform_origin(
     if s.is_empty() { return None; }
     let tokens = split_top_level_ws(s)?;
     if tokens.is_empty() || tokens.len() > 3 { return None; }
-    if tokens.len() == 1 && tokens[0].is_ascii()
-        && matches!(tokens[0].to_ascii_lowercase().as_str(), "initial" | "unset" | "revert")
-    {
-        return Some((ref_x, ref_y));
+    if tokens.len() == 1 && tokens[0].is_ascii() {
+        match tokens[0].to_ascii_lowercase().as_str() {
+            "initial" | "unset" => return Some((ref_x + 0.5 * ref_w, ref_y + 0.5 * ref_h)),
+            "revert" => return Some((ref_x, ref_y)),
+            _ => {}
+        }
     }
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2270,11 +2317,96 @@ pub(super) fn is_valid_css_scale(val: &str) -> bool {
     parse_css_scale_prop(val).is_some()
 }
 
-fn node_needs_bbox_transform(node: &XmlNode) -> bool {
-    node.attrs
-        .get(CSS_TRANSFORM_BOX_ATTR)
-        .and_then(|v| parse_css_transform_box(v))
-        .is_some_and(|b| matches!(b, TransformBox::FillBox | TransformBox::StrokeBox))
+fn resolve_transform_box_val(raw_box: Option<&str>, parent_tbox: TransformBox) -> TransformBox {
+    let Some(raw) = raw_box else { return TransformBox::ViewBox; };
+    let s = trim_svg_ws(raw);
+    if s.eq_ignore_ascii_case("inherit") {
+        return parent_tbox;
+    }
+    parse_css_transform_box(s).unwrap_or(TransformBox::ViewBox)
+}
+
+fn resolve_origin_token(
+    raw: &str,
+    font: f64,
+    allow_unitless: bool,
+    parent_origin: &InheritedOrigin,
+    is_root: bool,
+) -> Option<InheritedOrigin> {
+    let s = trim_svg_ws(raw);
+    if s.is_empty() { return None; }
+    if s.is_ascii() {
+        match s.to_ascii_lowercase().as_str() {
+            "initial" | "unset" => return Some(InheritedOrigin::Initial),
+            "revert" => return Some(if is_root { InheritedOrigin::Initial } else { InheritedOrigin::Zero }),
+            "inherit" => return Some(parent_origin.clone()),
+            _ => {}
+        }
+    }
+    parse_css_transform_origin(s, 0.0, 0.0, 100.0, 100.0, 16.0, 16.0, 100.0, 100.0, allow_unitless)
+        .map(|_| InheritedOrigin::Css { val: s.to_string(), font, allow_unitless })
+}
+
+fn resolve_node_origin(
+    css_origin: Option<&str>,
+    attr_origin: Option<&str>,
+    font: f64,
+    parent_origin: &InheritedOrigin,
+    is_root: bool,
+) -> InheritedOrigin {
+    let default_origin = if is_root { InheritedOrigin::Initial } else { InheritedOrigin::Zero };
+    if let Some(co) = css_origin {
+        if let Some(got) = resolve_origin_token(co, font, false, parent_origin, is_root) {
+            return got;
+        }
+    }
+    if let Some(ao) = attr_origin {
+        if let Some(got) = resolve_origin_token(ao, font, true, parent_origin, is_root) {
+            return got;
+        }
+    }
+    default_origin
+}
+
+fn resolve_translate_val(
+    css_tr: Option<&str>,
+    font: f64,
+    parent_tr: &Option<(String, f64)>,
+) -> Option<(String, f64)> {
+    let s = trim_svg_ws(css_tr?);
+    if s.is_ascii() {
+        let low = s.to_ascii_lowercase();
+        if low == "inherit" { return parent_tr.clone(); }
+        if matches!(low.as_str(), "none" | "initial" | "unset" | "revert") { return None; }
+    }
+    is_valid_css_translate(s).then(|| (s.to_string(), font))
+}
+
+fn resolve_rotate_val(css_rot: Option<&str>, parent_rot: &Option<String>) -> Option<String> {
+    let s = trim_svg_ws(css_rot?);
+    if s.is_ascii() {
+        let low = s.to_ascii_lowercase();
+        if low == "inherit" { return parent_rot.clone(); }
+        if matches!(low.as_str(), "none" | "initial" | "unset" | "revert") { return None; }
+    }
+    is_valid_css_rotate(s).then(|| s.to_string())
+}
+
+fn resolve_scale_val(css_sc: Option<&str>, parent_sc: &Option<String>) -> Option<String> {
+    let s = trim_svg_ws(css_sc?);
+    if s.is_ascii() {
+        let low = s.to_ascii_lowercase();
+        if low == "inherit" { return parent_sc.clone(); }
+        if matches!(low.as_str(), "none" | "initial" | "unset" | "revert") { return None; }
+    }
+    is_valid_css_scale(s).then(|| s.to_string())
+}
+
+fn node_needs_bbox_transform(node: &XmlNode, parent_tf: &ParentTransform) -> bool {
+    matches!(
+        resolve_transform_box_val(node.attrs.get(CSS_TRANSFORM_BOX_ATTR).map(String::as_str), parent_tf.tbox),
+        TransformBox::FillBox | TransformBox::StrokeBox
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -2818,27 +2950,35 @@ fn node_ref_bbox(root: &XmlNode, include_stroke: bool, unit: f64) -> Option<(f64
 fn node_inherited_transform_value(
     node: &XmlNode,
     font: f64,
-    parent_tf: &Option<InheritedTransform>,
-) -> Option<InheritedTransform> {
-    if let Some(css) = node.attrs.get(CSS_TRANSFORM_ATTR) {
+    parent_tf: &ParentTransform,
+    is_root: bool,
+) -> ParentTransform {
+    let transform = if let Some(css) = node.attrs.get(CSS_TRANSFORM_ATTR) {
         let s = trim_svg_ws(css);
-        if s.is_ascii() {
-            let low = s.to_ascii_lowercase();
-            if low == "inherit" {
-                return parent_tf.clone();
-            }
-            if matches!(low.as_str(), "none" | "initial" | "unset" | "revert") {
-                return None;
-            }
+        if s.is_ascii() && s.eq_ignore_ascii_case("inherit") {
+            parent_tf.transform.clone()
+        } else if s.is_ascii() && matches!(s.to_ascii_lowercase().as_str(), "none" | "initial" | "unset" | "revert") {
+            None
+        } else if is_valid_css_transform(css) {
+            Some(InheritedTransform::Css { val: css.clone(), font })
+        } else {
+            node.attrs.get("transform").and_then(|v| parse_transform_str(v, false)).map(InheritedTransform::Matrix)
         }
-        if is_valid_css_transform(css) {
-            return Some(InheritedTransform::Css { val: css.clone(), font });
-        }
-    }
-    node.attrs
-        .get("transform")
-        .and_then(|v| parse_transform_str(v, false))
-        .map(InheritedTransform::Matrix)
+    } else {
+        node.attrs.get("transform").and_then(|v| parse_transform_str(v, false)).map(InheritedTransform::Matrix)
+    };
+    let origin = resolve_node_origin(
+        node.attrs.get(CSS_TRANSFORM_ORIGIN_ATTR).map(String::as_str),
+        node.attrs.get("transform-origin").map(String::as_str),
+        font,
+        &parent_tf.origin,
+        is_root,
+    );
+    let tbox = resolve_transform_box_val(node.attrs.get(CSS_TRANSFORM_BOX_ATTR).map(String::as_str), parent_tf.tbox);
+    let translate = resolve_translate_val(node.attrs.get(CSS_TRANSLATE_ATTR).map(String::as_str), font, &parent_tf.translate);
+    let rotate = resolve_rotate_val(node.attrs.get(CSS_ROTATE_ATTR).map(String::as_str), &parent_tf.rotate);
+    let scale = resolve_scale_val(node.attrs.get(CSS_SCALE_ATTR).map(String::as_str), &parent_tf.scale);
+    ParentTransform { transform, origin, tbox, translate, rotate, scale }
 }
 
 fn settle_transform(
@@ -2848,7 +2988,7 @@ fn settle_transform(
     font: f64,
     root_font: f64,
     unit: f64,
-    parent_tf: Option<&InheritedTransform>,
+    parent_tf: &ParentTransform,
     root_vw: f64,
     root_vh: f64,
 ) {
@@ -2863,7 +3003,7 @@ fn settle_transform(
     let css_sc = node.attrs.remove(CSS_SCALE_ATTR);
     let attr_origin = node.attrs.remove("transform-origin");
 
-    let tbox = css_box.as_deref().and_then(parse_css_transform_box).unwrap_or(TransformBox::ViewBox);
+    let tbox = resolve_transform_box_val(css_box.as_deref(), parent_tf.tbox);
     let (rx, ry, rw, rh) = match tbox {
         TransformBox::ViewBox => (0.0, 0.0, ref_w, ref_h),
         TransformBox::FillBox => node_ref_bbox(node, false, unit).unwrap_or((0.0, 0.0, 0.0, 0.0)),
@@ -2872,7 +3012,7 @@ fn settle_transform(
 
     let tf = if let Some(css) = css_tf {
         if trim_svg_ws(&css).eq_ignore_ascii_case("inherit") {
-            match parent_tf {
+            match &parent_tf.transform {
                 None => None,
                 Some(InheritedTransform::Matrix(m)) => Some(*m),
                 Some(InheritedTransform::Css { val, font: pfont }) => {
@@ -2897,18 +3037,18 @@ fn settle_transform(
             Some(prev) => m4_mul(&prev, &m),
         });
     };
-    if let Some(ref s) = css_tr {
-        if let Some(Some(m)) = parse_css_translate_prop(s, rw, rh, font, root_font, root_vw, root_vh) {
+    if let Some((s, tfont)) = resolve_translate_val(css_tr.as_deref(), font, &parent_tf.translate) {
+        if let Some(Some(m)) = parse_css_translate_prop(&s, rw, rh, tfont, root_font, root_vw, root_vh) {
             mul_into(m);
         }
     }
-    if let Some(ref s) = css_rot {
-        if let Some(Some(m)) = parse_css_rotate_prop(s) {
+    if let Some(s) = resolve_rotate_val(css_rot.as_deref(), &parent_tf.rotate) {
+        if let Some(Some(m)) = parse_css_rotate_prop(&s) {
             mul_into(m);
         }
     }
-    if let Some(ref s) = css_sc {
-        if let Some(Some(m)) = parse_css_scale_prop(s) {
+    if let Some(s) = resolve_scale_val(css_sc.as_deref(), &parent_tf.scale) {
+        if let Some(Some(m)) = parse_css_scale_prop(&s) {
             mul_into(m);
         }
     }
@@ -2926,12 +3066,12 @@ fn settle_transform(
         return;
     }
 
-    let (ox, oy) = if let Some(co) = css_origin {
-        parse_css_transform_origin(&co, rx, ry, rw, rh, font, root_font, root_vw, root_vh, false).unwrap_or((rx, ry))
-    } else if let Some(ao) = attr_origin {
-        parse_css_transform_origin(&ao, rx, ry, rw, rh, font, root_font, root_vw, root_vh, true).unwrap_or((rx, ry))
-    } else {
-        (rx, ry)
+    let (ox, oy) = match resolve_node_origin(css_origin.as_deref(), attr_origin.as_deref(), font, &parent_tf.origin, false) {
+        InheritedOrigin::Zero => (rx, ry),
+        InheritedOrigin::Initial => (rx + 0.5 * rw, ry + 0.5 * rh),
+        InheritedOrigin::Css { val, font: ofont, allow_unitless } => {
+            parse_css_transform_origin(&val, rx, ry, rw, rh, ofont, root_font, root_vw, root_vh, allow_unitless).unwrap_or((rx, ry))
+        }
     };
 
     if ox != 0.0 || oy != 0.0 {
@@ -2947,14 +3087,14 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
     struct SFrame {
         elem: Option<XmlNode>,
         here: Above,
-        outer_ref: Option<(f64, f64, f64, f64, f64, Option<InheritedTransform>)>,
+        outer_ref: Option<(f64, f64, f64, f64, f64, ParentTransform)>,
         remaining: std::vec::IntoIter<XmlNode>,
         done: Vec<XmlNode>,
     }
 
     // Settle a single node's own attributes/tag. Returns `Some((here, outer_ref))`
     // when its children should be settled iteratively, or `None` when settled as a leaf.
-    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<(f64, f64, f64, f64, f64, Option<InheritedTransform>)>)> {
+    fn settle_one(node: &mut XmlNode, above: &Above, is_root: bool, soft_depth: usize) -> Option<(Above, Option<(f64, f64, f64, f64, f64, ParentTransform)>)> {
         loop {
             let mut here = above.clone();
             open_font(node);
@@ -2963,11 +3103,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             // Here it is known what a use's place is a part of, and what the shapes it
             // opened into take.
             let opened = node.attrs.remove(OPENED);
-            let next_parent_tf = if is_root {
-                None
-            } else {
-                node_inherited_transform_value(node, here.font, &here.parent_tf)
-            };
+            let next_parent_tf = node_inherited_transform_value(node, here.font, &here.parent_tf, is_root);
             if opened.as_deref() == Some("")
                 && node.children.len() == 1
                 && node.children[0].attrs.remove(SOFT_VP_CLIP).is_some()
@@ -2981,8 +3117,8 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     }
                 }
             }
-            if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && tag != "image" && !node_needs_bbox_transform(node) {
-                settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
+            if !is_root && !SHAPES.contains(&tag.as_str()) && tag != "text" && tag != "image" && !node_needs_bbox_transform(node, &here.parent_tf) {
+                settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, &here.parent_tf, here.root_vw, here.root_vh);
             }
             if tag == "use" || opened.as_deref() == Some("") { move_to_place(node, &here); }
             if opened.is_some() {
@@ -3015,12 +3151,12 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                 "text" => {
                     let (rw, rh, rf, rrf, ru, rpt, rvw, rvh) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh);
                     settle_text(node, here);
-                    settle_transform(node, rw, rh, rf, rrf, ru, rpt.as_ref(), rvw, rvh);
+                    settle_transform(node, rw, rh, rf, rrf, ru, &rpt, rvw, rvh);
                     return None;
                 }
                 "image" => {
                     plain_lengths(node, &here);
-                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
+                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, &here.parent_tf, here.root_vw, here.root_vh);
                     return None;
                 }
                 t if SHAPES.contains(&t) => {
@@ -3031,7 +3167,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
                     write_named(node, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
                     settle_path_length(node, t, here.unit);
-                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.as_ref(), here.root_vw, here.root_vh);
+                    settle_transform(node, here.wide, here.tall, here.font, here.root_font, here.unit, &here.parent_tf, here.root_vw, here.root_vh);
                     return None;
                 }
                 _ => {}
@@ -3039,7 +3175,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             // A live shape's paint is its wrapper's and goes no further.
             if node.attrs.contains_key("data-jas-live") { here.named.clear(); }
             here.parent_tf = next_parent_tf;
-            let outer_ref = (!is_root && node_needs_bbox_transform(node))
+            let outer_ref = (!is_root && node_needs_bbox_transform(node, &outer_parent_tf))
                 .then_some((outer_wide, outer_tall, here.font, here.root_font, here.unit, outer_parent_tf));
             return Some((here, outer_ref));
         }
@@ -3060,7 +3196,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             if let Some((child_here, outer_ref)) = settle_one(&mut child, &parent_here, false, soft_depth) {
                 if child.children.is_empty() {
                     if let Some((ow, oh, of, orf, ou, opt)) = outer_ref {
-                        settle_transform(&mut child, ow, oh, of, orf, ou, opt.as_ref(), root_above.root_vw, root_above.root_vh);
+                        settle_transform(&mut child, ow, oh, of, orf, ou, &opt, root_above.root_vw, root_above.root_vh);
                     }
                     top.done.push(child);
                 } else {
@@ -3082,7 +3218,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                 if let Some(mut el) = done.elem {
                     el.children = done.done;
                     if let Some((ow, oh, of, orf, ou, opt)) = done.outer_ref {
-                        settle_transform(&mut el, ow, oh, of, orf, ou, opt.as_ref(), root_above.root_vw, root_above.root_vh);
+                        settle_transform(&mut el, ow, oh, of, orf, ou, &opt, root_above.root_vw, root_above.root_vh);
                     }
                     parent.done.push(el);
                 }

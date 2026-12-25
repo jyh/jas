@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — CSS-wide keywords on `transform-origin`, `transform-box`, `rotate`, `scale`, and `translate` match Chrome (every app)
+
+**Affects:** opening SVG files that use `initial`, `unset`, `inherit`, or `revert` (directly or through `var()`, including invalid `var()` fallback to `unset`) on `transform-origin`, `transform-box`, `rotate`, `scale`, or `translate`.
+
+**Before:** `transform-origin: initial` and `transform-origin: unset` resolved to `(0, 0)` of the reference box instead of its center (`50% 50%`); `transform-origin: inherit`, `transform-box: inherit`, `rotate: inherit`, `scale: inherit`, and `translate: inherit` ignored the parent's computed value; and `<use>` targets with `inherit` on those properties stayed live instead of inheriting from `<use>`.
+
+**Now:** `transform-origin: initial` and `unset` (and invalid `var()` fallback) resolve to `50% 50%` of the element's reference box while `revert` restores the SVG UA default (`0 0` on non-root elements, `50% 50%` on root `<svg>`). `inherit` on `transform-origin`, `transform-box`, `rotate`, `scale`, and `translate` hands down the parent's computed value (using the parent's font for `em` lengths, resolving `%` against the child's own box, and opening `<use>` targets that inherit any transform property).
+
+**Pinned by** five shared twin pairs in `test_fixtures/svg_css/css_transform.json` (`transform_origin_initial_and_unset_are_box_center`, `transform_origin_inherit_from_root_group_and_use`, `transform_origin_via_var_wide_and_iacvt`, `transform_box_inherit_from_group_and_nested_group`, `individual_rotate_scale_translate_inherit`; all 25 cells 0 pixels apart from Chrome 159) and all 22 transform questions of `ask791.py` at 0 pixels apart from Chrome 159.
+
 ## 2026-12-24 — Trailing space before a new `<tspan x=...>` stays under `middle` and `end` anchors (every app)
 
 **Affects:** opening SVG `<text>` elements whose line ends with a space before a `<tspan x=...>` under `text-anchor="middle"` or `text-anchor="end"` (and saving them back with `xml:space="preserve"`).

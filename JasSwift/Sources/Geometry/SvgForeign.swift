@@ -1023,8 +1023,11 @@ private func stand(_ node: XMLElement, _ here: inout Above, root: Bool = false, 
     let node = shallowCloneXmlElement(node)
     openFont(node)
     takeNamed(node, &here)
-    if root { return }
-    let parentTf = nodeInheritedTransformValue(node, here.font, here.parentTf)
+    let parentTf = nodeInheritedTransformValue(node, here.font, here.parentTf, isRoot: root)
+    if root {
+        here.parentTf = parentTf
+        return
+    }
     if !sized {
         (here.wide, here.tall) = (.nan, .nan)
     } else if node.tag == "svg" {
@@ -1364,7 +1367,13 @@ private final class Opening {
             }
             let tag = node.tag
             let lengths = lengthNames.compactMap { node.said($0) }
-            if lengths.contains(where: holdsPercent) || (tag == "svg" && (node.said("width") == nil || node.said("height") == nil)) {
+            let originTakesBox = [cssTransformOriginAttr, "transform-origin"].compactMap { node.said($0) }.contains { raw in
+                let s = trimSvgWs(raw)
+                if !isAsciiOnly(s) { return false }
+                let low = cssAsciiLower(s)
+                return cssSame(low, "initial") || cssSame(low, "unset")
+            }
+            if originTakesBox || lengths.contains(where: holdsPercent) || (tag == "svg" && (node.said("width") == nil || node.said("height") == nil)) {
                 taken |= takesBox
             }
             if said & 0b1000 == 0, lengths.contains(where: goesByLetters) { taken |= takesSize }
@@ -1468,9 +1477,13 @@ private func takesFromAbove(_ prop: String, _ raw: String) -> Bool {
         || normalizeCssPresentationValue(prop, s, allowCssWide: false, isCss: false) == nil
 }
 
-/// Whether `node` declares `transform: inherit`.
+/// Whether `node` declares `inherit` on any CSS transform property.
 private func inheritsTransform(_ node: XMLElement) -> Bool {
-    node.said(cssTransformAttr).map { trimmed($0).lowercased() } == "inherit"
+    cssTransformPendingAttrs.contains { k in
+        guard let v = node.said(k) else { return false }
+        let s = trimSvgWs(v)
+        return isAsciiOnly(s) && cssSame(cssAsciiLower(s), "inherit")
+    }
 }
 
 /// A group round one element is that element, wearing what the group wore: a
@@ -1524,6 +1537,21 @@ private enum InheritedTransform {
     case css(String, Double)
 }
 
+private enum InheritedOrigin {
+    case zero
+    case initial
+    case css(String, Double, Bool)
+}
+
+private struct ParentTransform {
+    var transform: InheritedTransform? = nil
+    var origin: InheritedOrigin = .initial
+    var tbox: CssTransformBox = .viewBox
+    var translate: (String, Double)? = nil
+    var rotate: String? = nil
+    var scale: String? = nil
+}
+
 private enum LetterSpacing: Equatable {
     case normal
     case px(Double)
@@ -1557,8 +1585,8 @@ private struct Above {
     var hidden = false
     /// Points in a user unit.
     var unit: Double
-    /// Parent element's un-origined transform value (for CSS `transform: inherit`).
-    var parentTf: InheritedTransform? = nil
+    /// Parent element's computed transform properties (for CSS `inherit`).
+    var parentTf: ParentTransform = ParentTransform()
     /// Computed CSS `letter-spacing` handed down by ancestors (px for lengths, % for percentages).
     var ls: LetterSpacing = .normal
 
@@ -2022,8 +2050,11 @@ private func parseCssTransformOrigin(
     if s.isEmpty { return nil }
     guard let tokens = splitTopLevelWs(s), !tokens.isEmpty, tokens.count <= 3 else { return nil }
     if tokens.count == 1 && isAsciiOnly(tokens[0]) {
-        let low = tokens[0].lowercased()
-        if low == "initial" || low == "unset" || low == "revert" {
+        let low = cssAsciiLower(tokens[0])
+        if cssSame(low, "initial") || cssSame(low, "unset") {
+            return (refX + 0.5 * refW, refY + 0.5 * refH)
+        }
+        if cssSame(low, "revert") {
             return (refX, refY)
         }
     }
@@ -2229,8 +2260,86 @@ func isValidCssScale(_ val: String) -> Bool {
     parseCssScaleProp(val) != nil
 }
 
-private func nodeNeedsBBoxTransform(_ node: XMLElement) -> Bool {
-    guard let raw = node.said(cssTransformBoxAttr), let tb = parseCssTransformBox(raw) else { return false }
+private func resolveTransformBoxVal(_ rawBox: String?, _ parentTbox: CssTransformBox) -> CssTransformBox {
+    guard let raw = rawBox else { return .viewBox }
+    let s = trimSvgWs(raw)
+    if isAsciiOnly(s) && cssSame(cssAsciiLower(s), "inherit") { return parentTbox }
+    return parseCssTransformBox(s) ?? .viewBox
+}
+
+private func resolveOriginToken(
+    _ raw: String,
+    _ font: Double,
+    allowUnitless: Bool,
+    _ parentOrigin: InheritedOrigin,
+    isRoot: Bool
+) -> InheritedOrigin? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    if isAsciiOnly(s) {
+        let low = cssAsciiLower(s)
+        if cssSame(low, "initial") || cssSame(low, "unset") { return .initial }
+        if cssSame(low, "revert") { return isRoot ? .initial : .zero }
+        if cssSame(low, "inherit") { return parentOrigin }
+    }
+    if parseCssTransformOrigin(s, 0.0, 0.0, 100.0, 100.0, 16.0, 16.0, 100.0, 100.0, allowUnitless: allowUnitless) != nil {
+        return .css(s, font, allowUnitless)
+    }
+    return nil
+}
+
+private func resolveNodeOrigin(
+    _ cssOrigin: String?,
+    _ attrOrigin: String?,
+    _ font: Double,
+    _ parentOrigin: InheritedOrigin,
+    isRoot: Bool
+) -> InheritedOrigin {
+    let defaultOrigin: InheritedOrigin = isRoot ? .initial : .zero
+    if let co = cssOrigin, let got = resolveOriginToken(co, font, allowUnitless: false, parentOrigin, isRoot: isRoot) {
+        return got
+    }
+    if let ao = attrOrigin, let got = resolveOriginToken(ao, font, allowUnitless: true, parentOrigin, isRoot: isRoot) {
+        return got
+    }
+    return defaultOrigin
+}
+
+private func resolveTranslateVal(_ cssTr: String?, _ font: Double, _ parentTr: (String, Double)?) -> (String, Double)? {
+    guard let raw = cssTr else { return nil }
+    let s = trimSvgWs(raw)
+    if isAsciiOnly(s) {
+        let low = cssAsciiLower(s)
+        if cssSame(low, "inherit") { return parentTr }
+        if cssSame(low, "none") || cssSame(low, "initial") || cssSame(low, "unset") || cssSame(low, "revert") { return nil }
+    }
+    return isValidCssTranslate(s) ? (s, font) : nil
+}
+
+private func resolveRotateVal(_ cssRot: String?, _ parentRot: String?) -> String? {
+    guard let raw = cssRot else { return nil }
+    let s = trimSvgWs(raw)
+    if isAsciiOnly(s) {
+        let low = cssAsciiLower(s)
+        if cssSame(low, "inherit") { return parentRot }
+        if cssSame(low, "none") || cssSame(low, "initial") || cssSame(low, "unset") || cssSame(low, "revert") { return nil }
+    }
+    return isValidCssRotate(s) ? s : nil
+}
+
+private func resolveScaleVal(_ cssSc: String?, _ parentSc: String?) -> String? {
+    guard let raw = cssSc else { return nil }
+    let s = trimSvgWs(raw)
+    if isAsciiOnly(s) {
+        let low = cssAsciiLower(s)
+        if cssSame(low, "inherit") { return parentSc }
+        if cssSame(low, "none") || cssSame(low, "initial") || cssSame(low, "unset") || cssSame(low, "revert") { return nil }
+    }
+    return isValidCssScale(s) ? s : nil
+}
+
+private func nodeNeedsBBoxTransform(_ node: XMLElement, _ parentTf: ParentTransform) -> Bool {
+    let tb = resolveTransformBoxVal(node.said(cssTransformBoxAttr), parentTf.tbox)
     return tb == .fillBox || tb == .strokeBox
 }
 
@@ -2736,26 +2845,38 @@ private func nodeRefBBox(_ root: XMLElement, includeStroke: Bool, unit: Double) 
 private func nodeInheritedTransformValue(
     _ node: XMLElement,
     _ font: Double,
-    _ parentTf: InheritedTransform?
-) -> InheritedTransform? {
+    _ parentTf: ParentTransform,
+    isRoot: Bool = false
+) -> ParentTransform {
+    let transform: InheritedTransform?
     if let css = node.said(cssTransformAttr) {
         let s = trimSvgWs(css)
-        if isAsciiOnly(s) {
-            let low = s.lowercased()
-            if low == "inherit" { return parentTf }
-            if low == "none" || low == "initial" || low == "unset" || low == "revert" { return nil }
+        let low = isAsciiOnly(s) ? cssAsciiLower(s) : ""
+        if cssSame(low, "inherit") {
+            transform = parentTf.transform
+        } else if cssSame(low, "none") || cssSame(low, "initial") || cssSame(low, "unset") || cssSame(low, "revert") {
+            transform = nil
+        } else if isValidCssTransform(css) {
+            transform = .css(css, font)
+        } else if let raw = node.said("transform"), let m = parseTransformString(raw, scaleLengths: false) {
+            transform = .matrix(m)
+        } else {
+            transform = nil
         }
-        if isValidCssTransform(css) {
-            return .css(css, font)
-        }
+    } else if let raw = node.said("transform"), let m = parseTransformString(raw, scaleLengths: false) {
+        transform = .matrix(m)
+    } else {
+        transform = nil
     }
-    if let raw = node.said("transform"), let m = parseTransformString(raw, scaleLengths: false) {
-        return .matrix(m)
-    }
-    return nil
+    let origin = resolveNodeOrigin(node.said(cssTransformOriginAttr), node.said("transform-origin"), font, parentTf.origin, isRoot: isRoot)
+    let tbox = resolveTransformBoxVal(node.said(cssTransformBoxAttr), parentTf.tbox)
+    let translate = resolveTranslateVal(node.said(cssTranslateAttr), font, parentTf.translate)
+    let rotate = resolveRotateVal(node.said(cssRotateAttr), parentTf.rotate)
+    let scale = resolveScaleVal(node.said(cssScaleAttr), parentTf.scale)
+    return ParentTransform(transform: transform, origin: origin, tbox: tbox, translate: translate, rotate: rotate, scale: scale)
 }
 
-private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ unit: Double, _ parentTf: InheritedTransform?, _ rootVw: Double, _ rootVh: Double) {
+private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double, _ font: Double, _ rootFont: Double, _ unit: Double, _ parentTf: ParentTransform, _ rootVw: Double, _ rootVh: Double) {
     guard cssTransformPendingAttrs.contains(where: { node.said($0) != nil }) else { return }
     let cssTf = node.said(cssTransformAttr); node.say(cssTransformAttr, nil)
     let cssOrigin = node.said(cssTransformOriginAttr); node.say(cssTransformOriginAttr, nil)
@@ -2765,7 +2886,7 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     let cssSc = node.said(cssScaleAttr); node.say(cssScaleAttr, nil)
     let attrOrigin = node.said("transform-origin"); node.say("transform-origin", nil)
 
-    let tbox = cssBox.flatMap(parseCssTransformBox) ?? .viewBox
+    let tbox = resolveTransformBoxVal(cssBox, parentTf.tbox)
     let (rx, ry, rw, rh): (Double, Double, Double, Double)
     switch tbox {
     case .viewBox: (rx, ry, rw, rh) = (0.0, 0.0, refW, refH)
@@ -2776,8 +2897,8 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     let tfOpt: Transform?
     if let css = cssTf {
         let trimmedCss = trimSvgWs(css)
-        if isAsciiOnly(trimmedCss) && trimmedCss.lowercased() == "inherit" {
-            switch parentTf {
+        if isAsciiOnly(trimmedCss) && cssSame(cssAsciiLower(trimmedCss), "inherit") {
+            switch parentTf.transform {
             case .none: tfOpt = nil
             case .some(.matrix(let m)): tfOpt = m
             case .some(.css(let val, let pfont)):
@@ -2807,13 +2928,16 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
             acc = m
         }
     }
-    if let s = cssTr, case .some(.matrix(let m)) = parseCssTranslateProp(s, rw, rh, font, rootFont, rootVw, rootVh) {
+    if let (s, tfont) = resolveTranslateVal(cssTr, font, parentTf.translate),
+       case .some(.matrix(let m)) = parseCssTranslateProp(s, rw, rh, tfont, rootFont, rootVw, rootVh) {
         mulInto(m)
     }
-    if let s = cssRot, case .some(.matrix(let m)) = parseCssRotateProp(s) {
+    if let s = resolveRotateVal(cssRot, parentTf.rotate),
+       case .some(.matrix(let m)) = parseCssRotateProp(s) {
         mulInto(m)
     }
-    if let s = cssSc, case .some(.matrix(let m)) = parseCssScaleProp(s) {
+    if let s = resolveScaleVal(cssSc, parentTf.scale),
+       case .some(.matrix(let m)) = parseCssScaleProp(s) {
         mulInto(m)
     }
     if let t = tfOpt {
@@ -2831,12 +2955,11 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
     }
 
     let (ox, oy): (Double, Double)
-    if let co = cssOrigin {
-        (ox, oy) = parseCssTransformOrigin(co, rx, ry, rw, rh, font, rootFont, rootVw, rootVh, allowUnitless: false) ?? (rx, ry)
-    } else if let ao = attrOrigin {
-        (ox, oy) = parseCssTransformOrigin(ao, rx, ry, rw, rh, font, rootFont, rootVw, rootVh, allowUnitless: true) ?? (rx, ry)
-    } else {
-        (ox, oy) = (rx, ry)
+    switch resolveNodeOrigin(cssOrigin, attrOrigin, font, parentTf.origin, isRoot: false) {
+    case .zero: (ox, oy) = (rx, ry)
+    case .initial: (ox, oy) = (rx + 0.5 * rw, ry + 0.5 * rh)
+    case .css(let val, let ofont, let allowUnitless):
+        (ox, oy) = parseCssTransformOrigin(val, rx, ry, rw, rh, ofont, rootFont, rootVw, rootVh, allowUnitless: allowUnitless) ?? (rx, ry)
     }
 
     if ox != 0.0 || oy != 0.0 {
@@ -2848,7 +2971,7 @@ private func settleTransform(_ node: XMLElement, _ refW: Double, _ refH: Double,
 private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Bool, softDepth: Int = 0) {
     enum Step {
         case enter(XMLElement, Above, Bool)
-        case exit(XMLElement, Double, Double, Double, Double, Double, InheritedTransform?)
+        case exit(XMLElement, Double, Double, Double, Double, Double, ParentTransform)
     }
     var stack: [Step] = [.enter(root, rootAbove, isRoot)]
     while let step = stack.popLast() {
@@ -2869,7 +2992,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 // Here it is known what a use's place is a part of, and what the shapes it
                 // opened into take.
                 let opened = node.said(openedMark)
-                let nextParentTf = nodeIsRoot ? nil : nodeInheritedTransformValue(node, here.font, here.parentTf)
+                let nextParentTf = nodeInheritedTransformValue(node, here.font, here.parentTf, isRoot: nodeIsRoot)
                 if opened == "" {
                     let kids = elements(node)
                     if kids.count == 1, kids[0].said(svgSoftVpClipAttr) != nil {
@@ -2886,7 +3009,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                         }
                     }
                 }
-                if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && tag != "image" && !nodeNeedsBBoxTransform(node) {
+                if !nodeIsRoot && !shapeTags.contains(tag) && tag != "text" && tag != "image" && !nodeNeedsBBoxTransform(node, here.parentTf) {
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
                 }
                 if tag == "use" || opened == "" { moveToPlace(node, here) }
@@ -2937,7 +3060,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 break
             }
             if !settledLeaf {
-                if !nodeIsRoot && nodeNeedsBBoxTransform(node) {
+                if !nodeIsRoot && nodeNeedsBBoxTransform(node, above.parentTf) {
                     stack.append(.exit(node, outerWide, outerTall, here.font, here.rootFont, here.unit, above.parentTf))
                 }
                 if let kids = node.children {
