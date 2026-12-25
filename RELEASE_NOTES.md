@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-24 — `stroke="initial"` resets stroke to `none` instead of inheriting (reference reader)
+
+**Affects:** opening SVG files that set `stroke="initial"` (by presentation attribute, inline `style`, or stylesheet rule) on a shape, `<line>`, `<text>`, `<tspan>`, `<textPath>`, or `<use>` inside a stroked ancestor `<g>`.
+
+**Before:** the Python reference settled `stroke="initial"` by removing the `stroke` attribute from the leaf element without writing `stroke="none"`, allowing the element parser to re-inherit the ancestor `<g>`'s stroke.
+
+**Now:** foreign SVG settling explicitly defaults an unset `stroke` to `none` on shapes and text elements across all three readers, matching `fill`'s explicit default and Chrome 159 (while `unset`, `revert`, and `inherit` continue to inherit).
+
+**Pinned by** two shared twin pairs in `test_fixtures/svg_css/spellings.json` (`stroke_initial_on_shapes_text_and_use` and `stroke_and_fill_properties_initial_keywords`).
+
 ## 2026-12-24 — An arrowhead leaves the other ends of a line their caps (web, Mac and Windows)
 
 **Affects:** the picture of a stroke with an arrowhead and round or projecting caps. The drawing itself, and what is saved, do not change.

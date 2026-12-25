@@ -2810,6 +2810,7 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     plainLengths(node, here)
                     if tag == "rect" || tag == "ellipse" { bothCorners(node) }
                     if tag != "line", here.named["fill"] == nil { here.named["fill"] = black }
+                    if here.named["stroke"] == nil { here.named["stroke"] = "none" }
                     writeNamed(node, here.named, paintNames, here.diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
                     settlePathLength(node, tag, here.unit)
                     settleTransform(node, here.wide, here.tall, here.font, here.rootFont, here.unit, here.parentTf, here.rootVw, here.rootVh)
@@ -4323,7 +4324,6 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
                 if paints.dropFirst().allSatisfy({ strokeKey($0) == sk0 }) {
                     if sk0 == nil {
                         for p in strokePropNames { named.removeValue(forKey: p) }
-                        if here.named["stroke"] != nil { named["stroke"] = "none" }
                     } else {
                         for p in strokePropNames { named[p] = first[p] }
                     }
@@ -4332,6 +4332,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
         }
     }
     if named["fill"] == nil { named["fill"] = black }
+    if named["stroke"] == nil { named["stroke"] = "none" }
     if !ours {
         let textPaint = paintOf(named, diagonal, here.font, here.rootFont, here.rootVw, here.rootVh)
         let textSk = strokeKey(textPaint)

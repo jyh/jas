@@ -3022,6 +3022,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     plain_lengths(node, &here);
                     if matches!(t, "rect" | "ellipse") { both_corners(node); }
                     if t != "line" { here.named.entry("fill").or_insert_with(|| BLACK.into()); }
+                    here.named.entry("stroke").or_insert_with(|| "none".into());
                     let diagonal = ((here.wide * here.wide + here.tall * here.tall) / 2.0).sqrt();
                     write_named(node, &here.named, PAINT, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
                     settle_path_length(node, t, here.unit);
@@ -4784,9 +4785,6 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                         for p in STROKE_PROPS {
                             named.remove(*p);
                         }
-                        if here.named.contains_key("stroke") {
-                            named.insert("stroke", "none".into());
-                        }
                     } else {
                         for p in STROKE_PROPS {
                             match first.get(*p) { Some(v) => named.insert(*p, v.clone()), None => named.remove(*p) };
@@ -4797,6 +4795,7 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
         }
     }
     named.entry("fill").or_insert_with(|| BLACK.into());
+    named.entry("stroke").or_insert_with(|| "none".into());
     if !ours {
         let text_paint = paint_of(&named, diagonal, here.font, here.root_font, here.root_vw, here.root_vh);
         let text_sk = stroke_key(&text_paint);
