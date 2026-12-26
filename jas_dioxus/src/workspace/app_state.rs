@@ -5174,6 +5174,96 @@ mod character_panel_apply_tests {
         }
     }
 
+    /// A piece of `panel_presses.json` as a tspan, and back.
+    fn piece_from(v: &serde_json::Value) -> crate::geometry::tspan::Tspan {
+        let word = |k: &str| v[k].as_str().map(String::from);
+        crate::geometry::tspan::Tspan {
+            content: word("content").unwrap(),
+            font_family: word("font_family"), font_size: v["font_size"].as_f64(),
+            font_weight: word("font_weight"), font_style: word("font_style"),
+            text_decoration: v["text_decoration"].as_array()
+                .map(|a| a.iter().map(|t| t.as_str().unwrap().into()).collect()),
+            text_transform: word("text_transform"), font_variant: word("font_variant"),
+            baseline_shift: v["baseline_shift"].as_f64(), line_height: v["line_height"].as_f64(),
+            letter_spacing: v["letter_spacing"].as_f64(), rotate: v["rotate"].as_f64(),
+            xml_lang: word("xml_lang"), jas_aa_mode: word("jas_aa_mode"),
+            ..crate::geometry::tspan::Tspan::default_tspan()
+        }
+    }
+
+    fn piece_to(t: &crate::geometry::tspan::Tspan) -> serde_json::Value {
+        let all = serde_json::json!({
+            "content": t.content, "font_family": t.font_family, "font_size": t.font_size,
+            "font_weight": t.font_weight, "font_style": t.font_style,
+            "text_decoration": t.text_decoration, "text_transform": t.text_transform,
+            "font_variant": t.font_variant, "baseline_shift": t.baseline_shift,
+            "line_height": t.line_height, "letter_spacing": t.letter_spacing,
+            "rotate": t.rotate, "xml_lang": t.xml_lang, "jas_aa_mode": t.jas_aa_mode,
+        });
+        all.as_object().unwrap().iter().filter(|(_, v)| !v.is_null())
+            .map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into()
+    }
+
+    /// The shared presses on a part of a text (rows 909, 910): the panel's
+    /// store at its defaults, each field committed as a widget commits it, in
+    /// a real typing session. Every case is asked before the first is told.
+    #[test]
+    fn presses_on_a_part_of_a_text_follow_the_shared_cases() {
+        use crate::tools::tool::{KeyMods, ToolKind};
+        let raw = include_str!(concat!("../../../test_fixtures/", "character_apply/panel_presses.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let cases = data["cases"].as_array().unwrap();
+        assert!(cases.len() >= 17);
+        let mut wrong = vec![];
+        for c in cases {
+            let mut t = text_hello_at_100();
+            t.font_family = "Helvetica".into();
+            t.font_weight = "normal".into();
+            t.font_style = "normal".into();
+            for (k, v) in c["text"].as_object().unwrap() {
+                let v = v.as_str().unwrap().to_string();
+                match k.as_str() {
+                    "font_family" => t.font_family = v,
+                    "font_weight" => t.font_weight = v,
+                    "text_decoration" => t.text_decoration = v,
+                    "baseline_shift" => t.baseline_shift = v,
+                    "rotate" => t.rotate = v,
+                    "xml_lang" => t.xml_lang = v,
+                    other => panic!("a text setting this runner does not read: {other}"),
+                }
+            }
+            t.tspans = c["pieces"].as_array().unwrap().iter().enumerate()
+                .map(|(i, p)| crate::geometry::tspan::Tspan { id: i as u32, ..piece_from(p) }).collect();
+            let at = |v: &serde_json::Value| v.as_u64().unwrap() as usize;
+            let (lo, hi) = match c["range"].as_array() {
+                Some(r) => (at(&r[0]), at(&r[1])),
+                None => (at(&c["caret"]), at(&c["caret"])),
+            };
+            let mut st = state_with_text_range(t, lo, hi);
+            for press in c["presses"].as_array().unwrap() {
+                let (field, value) = (press[0].as_str().unwrap(), &press[1]);
+                if value.is_null() {
+                    // The cleared Leading field, as the input clears it.
+                    st.character_panel.leading = st.character_auto_leading();
+                    st.apply_character_panel_to_selection(field);
+                } else {
+                    crate::interpreter::renderer::commit_panel_field(
+                        &mut st, Some(crate::workspace::workspace::PanelKind::Character), field, value);
+                }
+            }
+            if let Some(letters) = c["type"].as_str() {
+                let tab = &mut st.tabs[0];
+                tab.tools.get_mut(&ToolKind::Type).unwrap()
+                    .on_key_event(&mut tab.model, letters, KeyMods::default());
+            }
+            let got: serde_json::Value = get_text(&st).tspans.iter().map(piece_to).collect();
+            if got != c["expected"] {
+                wrong.push(format!("{}\n   got  {got}\n   want {}", c["name"], c["expected"]));
+            }
+        }
+        assert!(wrong.is_empty(), "{} of {} cases:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+    }
+
     #[test]
     fn a_ui_only_field_pushes_no_undo_step() {
         // The clause the reference and Swift both gate and Rust did not: a

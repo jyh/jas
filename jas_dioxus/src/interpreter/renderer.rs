@@ -5538,7 +5538,7 @@ use super::widget_commit::{clamp_to_declared, number_input_commit};
 /// `number_input` keeps its Color and Align arms before calling this.
 /// `text_input` and `toggle` keep their own blocks: their Stroke arms write
 /// the struct without applying it.
-fn commit_panel_field(
+pub(crate) fn commit_panel_field(
     st: &mut crate::workspace::app_state::AppState,
     panel_kind: Option<PanelKind>,
     f: &str,

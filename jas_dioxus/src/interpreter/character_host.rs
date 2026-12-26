@@ -518,6 +518,84 @@ pub fn cp_with_element_siblings(
     }
     out
 }
+// ── the law on a part of a text: a range, and the letter typed next ──
+//
+// The reference states it (`character_law.py`, the same names): a piece is
+// asked by the law of a whole text, with its own settings laid over the
+// text's for the base. So each piece supplies its own siblings.
+
+/// The settings a piece is drawn with: its own, and the text's where it has
+/// none.
+pub fn attrs_over(base: &CharacterAttrs, t: &crate::geometry::tspan::Tspan) -> CharacterAttrs {
+    let mut a = base.clone();
+    let unit = |n: f64, u: &str| match fmt_num(n).as_str() {
+        "0" => String::new(),
+        word => format!("{word}{u}"),
+    };
+    if let Some(v) = &t.font_family { a.font_family = v.clone(); }
+    if let Some(v) = t.font_size { a.font_size = v; }
+    if let Some(v) = &t.font_weight { a.font_weight = v.clone(); }
+    if let Some(v) = &t.font_style { a.font_style = v.clone(); }
+    if let Some(v) = &t.text_decoration { a.text_decoration = v.join(" "); }
+    if let Some(v) = &t.text_transform { a.text_transform = v.clone(); }
+    if let Some(v) = &t.font_variant { a.font_variant = v.clone(); }
+    if let Some(v) = t.baseline_shift { a.baseline_shift = unit(v, "pt"); }
+    if let Some(v) = t.line_height { a.line_height = format!("{}pt", fmt_num(v)); }
+    if let Some(v) = t.letter_spacing { a.letter_spacing = unit(v, "em"); }
+    if let Some(v) = t.rotate { a.rotate = unit(v, ""); }
+    if let Some(v) = &t.xml_lang { a.xml_lang = v.clone(); }
+    if let Some(v) = &t.jas_aa_mode { a.aa_mode = v.clone(); }
+    a
+}
+
+/// Write on `t` what a press of `group` gives a piece drawn with `drawn`.
+/// Nothing of another group is touched, and a setting equal to the text's is
+/// written too: `identity_omit_tspan` takes it out where the text is known.
+///
+/// Super / sub writes nothing, for a piece holds its shift as a number
+/// (CHARACTER.md, follow-up 4); nor does a shift the panel can not read.
+pub fn press_on_piece(
+    t: &mut crate::geometry::tspan::Tspan, drawn: CharacterAttrs,
+    cp: &CharacterPanelState, group: CharacterEditGroup,
+) {
+    use crate::geometry::tspan::{parse_em_as_thousandths, parse_pt};
+    use CharacterEditGroup as G;
+    let a = character_with_group(drawn, cp, group);
+    match group {
+        G::FontFamily => t.font_family = Some(a.font_family),
+        G::Style => { t.font_weight = Some(a.font_weight); t.font_style = Some(a.font_style); }
+        G::FontSize => t.font_size = Some(a.font_size),
+        G::Leading => t.line_height = Some(parse_pt(&a.line_height).unwrap_or(a.font_size * 1.2)),
+        G::Tracking => t.letter_spacing =
+            Some(parse_em_as_thousandths(&a.letter_spacing).unwrap_or(0.0) / 1000.0),
+        G::BaselineShift(_) => match a.baseline_shift.as_str() {
+            "" => t.baseline_shift = Some(0.0),
+            word => if let Some(n) = parse_pt(word) { t.baseline_shift = Some(n) },
+        },
+        G::Rotation => t.rotate = Some(a.rotate.parse().unwrap_or(0.0)),
+        G::Case(_) => { t.text_transform = Some(a.text_transform); t.font_variant = Some(a.font_variant); }
+        G::Decoration(_) => t.text_decoration = Some(a.text_decoration.split_whitespace()
+            .filter(|w| *w != "none").map(String::from).collect()),
+        G::Language => t.xml_lang = Some(a.xml_lang),
+        G::AaMode => t.jas_aa_mode = Some(a.aa_mode),
+        G::Kerning | G::VerticalScale | G::HorizontalScale => {}
+    }
+}
+
+/// The piece a letter typed at `at` becomes part of, as
+/// `tspan::reconcile_content` decides it: between two, the one before the caret.
+pub fn piece_a_letter_joins(
+    pieces: &[crate::geometry::tspan::Tspan], mut at: usize,
+) -> Option<&crate::geometry::tspan::Tspan> {
+    for t in pieces {
+        let n = t.content.chars().count();
+        if n == 0 && crate::geometry::tspan::is_paragraph_marker(t) { continue; }
+        if at <= n { return Some(t); }
+        at -= n;
+    }
+    None
+}
+
 /// `(all_caps, small_caps)` implied by an element's `text-transform` /
 /// `font-variant`. The element side of the CASE group's sibling rule; also
 /// what the panel display mirror reads. Mirrors the reference `case_flags`.
