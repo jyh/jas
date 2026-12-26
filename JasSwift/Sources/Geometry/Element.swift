@@ -1671,6 +1671,7 @@ public enum Element: Equatable {
         case .line: return 2
         case .rect, .ellipse: return 4
         case .polygon(let v): return v.points.count
+        case .polyline(let v): return v.points.count
         case .path(let v): return pathAnchorPoints(v.d).count
         case .textPath(let v): return pathAnchorPoints(v.d).count
         default: return 4
@@ -1688,6 +1689,8 @@ public enum Element: Equatable {
             return [(v.cx, v.cy - v.ry), (v.cx + v.rx, v.cy),
                     (v.cx, v.cy + v.ry), (v.cx - v.rx, v.cy)]
         case .polygon(let v):
+            return v.points
+        case .polyline(let v):
             return v.points
         case .path(let v):
             return pathAnchorPoints(v.d)
@@ -1731,6 +1734,9 @@ public enum Element: Equatable {
         // any visible movement.
         if case .partial(let cps) = kind, cps.isEmpty {
             return self
+        }
+        if kind.isAll(total: controlPointCount) {
+            return ownPointsTranslated(dx: dx, dy: dy)
         }
         switch self {
         // PRESERVATION (EDIT_SEMANTICS_FREEZE.md §3.1): a control-point drag
@@ -2414,7 +2420,30 @@ public enum Element: Equatable {
     /// their parent's offset, so a turned one goes the same way as a flat one.
     /// A live element with no coordinates moves on its `transform`.
     /// Mirrors Rust `translate_own_points`.
+    /// A linked mask is in the element's own space (OPACITY.md), so where the
+    /// element's points move by `(dx, dy)` its artwork moves too. An unlinked
+    /// mask stays fixed on the page; an element that moves by its transform
+    /// already carries its linked mask along.
+    private func maskGoesAlong(_ moved: Element, dx: Double, dy: Double) -> Element {
+        guard !movesByItsTransform, let mask = moved.mask, mask.linked else {
+            return moved
+        }
+        let updatedMask = Mask(
+            subtreeElement: mask.subtreeElement.translated(dx: dx, dy: dy),
+            clip: mask.clip,
+            invert: mask.invert,
+            disabled: mask.disabled,
+            linked: mask.linked,
+            unlinkTransform: mask.unlinkTransform
+        )
+        return withMask(moved, mask: updatedMask)
+    }
+
     func ownPointsTranslated(dx: Double, dy: Double) -> Element {
+        maskGoesAlong(ownPointsTranslatedInner(dx: dx, dy: dy), dx: dx, dy: dy)
+    }
+
+    private func ownPointsTranslatedInner(dx: Double, dy: Double) -> Element {
         // PRESERVATION (EDIT_SEMANTICS_FREEZE.md §3.1): a translation speaks
         // to POSITION only, so every arm is clone-then-mutate — the Swift
         // counterpart of Rust `translate_element`'s `..e.clone()`. These arms
