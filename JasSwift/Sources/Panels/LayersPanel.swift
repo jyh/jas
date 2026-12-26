@@ -227,7 +227,8 @@ public enum LayersPanel {
             _ = opApply(model, Controller(model: model), [
                 "op": "move_elements", "paths": paths, "parent": landing.parent, "index": landing.index])
         }
-        return landed
+        let remapped = layersPanelSelection(model: model)
+        return remapped.isEmpty ? landed : remapped
     }
 
     public static func dispatch(_ cmd: String, addr: PanelAddr, layout: inout WorkspaceLayout, model: Model? = nil) {

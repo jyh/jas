@@ -333,13 +333,30 @@ public class Model: ObservableObject {
             // tree (collapsed ancestors open). Here, at the chokepoint, so a
             // canvas click, an undo and a script step all reach it, and the
             // tree's draw never writes the store.
+            // Row 891: when structural remaps ran, a selection whose paths are
+            // all the remapped image of the previous selection did not change
+            // by identity (the same selected shape merely shifted under a drop,
+            // delete, or undo), so keep collapsed ancestors shut.
             let nonEmptyRemaps = appliedRemaps.flatMap { $0.isEmpty ? nil : $0 }
-            if oldValue.selection != document.selection {
+            let selectionChangedByIdentity: Bool = {
+                if oldValue.selection == document.selection { return false }
+                guard let rms = nonEmptyRemaps else { return true }
+                let oldMapped: Set<ElementPath> = Set(oldValue.selection.compactMap { es in
+                    var cur: ElementPath? = es.path
+                    for rm in rms {
+                        guard let c = cur else { return nil }
+                        cur = rm.mapPath(c)
+                    }
+                    return cur
+                })
+                return !document.selection.allSatisfy { oldMapped.contains($0.path) }
+            }()
+            if selectionChangedByIdentity {
                 revealLayersSelection(model: self)
+            }
+            if oldValue.selection != document.selection || nonEmptyRemaps != nil {
                 // ALIGN.md §Panel state: a selection change that leaves the
                 // Align key out clears it, on every route (row 466).
-                syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue, remaps: nonEmptyRemaps)
-            } else if nonEmptyRemaps != nil {
                 syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue, remaps: nonEmptyRemaps)
             }
             notify()
@@ -1449,8 +1466,10 @@ public class Model: ObservableObject {
         currentEditSession = nil
     }
 
-    /// Remap (or close when deleted, never clamp) `editingTarget` and
-    /// `maskIsolationPath` across `remaps`. Mirrors Rust `apply_focus_remaps_and_watch`.
+    /// Remap (or close when deleted, never clamp) `editingTarget`,
+    /// `maskIsolationPath`, and the four Layers-panel path-keyed states
+    /// (collapsed rows, inline rename target, isolation stack, and panel
+    /// selection) across `remaps`. Mirrors Rust `apply_focus_remaps_and_watch`.
     private func applyFocusRemaps(_ old: Document, _ remaps: [PathRemap]) {
         _ = old
         func chain(_ path: ElementPath) -> ElementPath? {
@@ -1473,6 +1492,44 @@ public class Model: ObservableObject {
                 maskIsolationPath = np
             } else {
                 maskIsolationPath = nil
+            }
+        }
+        if !remaps.isEmpty {
+            let collapsed = layersCollapsedPaths(model: self)
+            if !collapsed.isEmpty {
+                let nextCollapsed = Set(collapsed.compactMap(chain))
+                if nextCollapsed != collapsed {
+                    setLayersCollapsedPaths(model: self, nextCollapsed)
+                }
+            }
+            if let renaming = layersRenamingPath(model: self) {
+                let nextRenaming = chain(renaming)
+                if nextRenaming != renaming {
+                    setLayersRenamingPath(model: self, nextRenaming)
+                }
+            }
+            if !layersIsolationStack.isEmpty {
+                var nextIso: [ElementPath] = []
+                nextIso.reserveCapacity(layersIsolationStack.count)
+                for p in layersIsolationStack {
+                    guard let np = chain(p) else { break }
+                    nextIso.append(np)
+                }
+                if nextIso != layersIsolationStack {
+                    layersIsolationStack = nextIso
+                }
+            }
+            let panelSel = layersPanelSelection(model: self)
+            if !panelSel.isEmpty {
+                var nextSel: [ElementPath] = []
+                for p in panelSel {
+                    if let np = chain(p), !nextSel.contains(np) {
+                        nextSel.append(np)
+                    }
+                }
+                if nextSel != panelSel {
+                    setLayersPanelSelection(model: self, Set(nextSel))
+                }
             }
         }
     }

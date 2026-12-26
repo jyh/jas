@@ -493,6 +493,25 @@ pub struct Model {
     /// user entered. It belongs to the DOCUMENT, so each tab has its own
     /// (route 4 slice 3b, fork 1). Twin: JasSwift `Model.isolationStack`.
     pub isolation_stack: Vec<Vec<usize>>,
+    /// Collapsed container paths in the Layers panel (`panel.collapsed_paths`).
+    /// Held on `Model` beside `isolation_stack` so `apply_focus_remaps_and_watch`
+    /// carries them through every structural edit, undo, and redo (row 891).
+    pub layers_collapsed: std::collections::HashSet<Vec<usize>>,
+    /// Element path currently being renamed inline in the Layers panel
+    /// (`panel.renaming_element`), or `None` (row 891).
+    pub layers_renaming: Option<Vec<usize>>,
+    /// What the inline Layers-rename input holds since the user last typed
+    /// (`oninput`), or `None` when nothing was typed; lives beside
+    /// `layers_renaming` so a remap that closes rename mode clears any stale
+    /// draft in the same seam (row 891).
+    pub layers_rename_draft: Option<String>,
+    /// The Layers panel's selected rows (`panel.layers_panel_selection`),
+    /// independent of canvas selection (row 891).
+    pub layers_panel_selection: Vec<Vec<usize>>,
+    /// The canvas selection the Layers reveal last ran for (row 78). Carried
+    /// alongside `layers_collapsed` so a structural shift of the same selected
+    /// element does not reopen its collapsed ancestor (row 891).
+    pub layers_reveal_seen: Option<Vec<Vec<usize>>>,
     /// Out-of-band document snapshot used by dialog Preview flows
     /// (Scale Options, Rotate Options, Shear Options) — captured at
     /// dialog open, restored on Cancel, cleared on OK. Distinct from
@@ -556,6 +575,11 @@ impl Default for Model {
             editing_target: EditingTarget::Content,
             mask_isolation_path: None,
             isolation_stack: Vec::new(),
+            layers_collapsed: std::collections::HashSet::new(),
+            layers_renaming: None,
+            layers_rename_draft: None,
+            layers_panel_selection: Vec::new(),
+            layers_reveal_seen: None,
             preview_doc_snapshot: None,
             live_baseline: None,
             pending_proposal: None,
@@ -621,6 +645,11 @@ impl Model {
             editing_target: EditingTarget::Content,
             mask_isolation_path: None,
             isolation_stack: Vec::new(),
+            layers_collapsed: std::collections::HashSet::new(),
+            layers_renaming: None,
+            layers_rename_draft: None,
+            layers_panel_selection: Vec::new(),
+            layers_reveal_seen: None,
             preview_doc_snapshot: None,
             live_baseline: None,
             pending_proposal: None,
@@ -831,6 +860,49 @@ impl Model {
             self.mask_isolation_path = chain(p).filter(|np| {
                 self.document.get_element(np).and_then(|e| e.common().mask.as_ref()).is_some()
             });
+        }
+
+        if !remaps.is_empty() {
+            if !self.layers_collapsed.is_empty() {
+                self.layers_collapsed = self
+                    .layers_collapsed
+                    .iter()
+                    .filter_map(|p| chain(p))
+                    .collect();
+            }
+            if let Some(ref p) = self.layers_renaming {
+                self.layers_renaming = chain(p);
+                if self.layers_renaming.is_none() {
+                    self.layers_rename_draft = None;
+                }
+            }
+            if !self.isolation_stack.is_empty() {
+                let mut next_iso = Vec::with_capacity(self.isolation_stack.len());
+                for p in &self.isolation_stack {
+                    match chain(p) {
+                        Some(np) => next_iso.push(np),
+                        None => break,
+                    }
+                }
+                self.isolation_stack = next_iso;
+            }
+            if !self.layers_panel_selection.is_empty() {
+                let mut next_sel = Vec::with_capacity(self.layers_panel_selection.len());
+                for p in &self.layers_panel_selection {
+                    if let Some(np) = chain(p) && !next_sel.contains(&np) {
+                        next_sel.push(np);
+                    }
+                }
+                self.layers_panel_selection = next_sel;
+            }
+            if let Some(ref seen) = self.layers_reveal_seen {
+                let mut next_seen: Vec<Vec<usize>> = seen
+                    .iter()
+                    .filter_map(|p| chain(p))
+                    .collect();
+                next_seen.sort();
+                self.layers_reveal_seen = Some(next_seen);
+            }
         }
 
         let rms = if remaps.is_empty() { None } else { Some(remaps) };

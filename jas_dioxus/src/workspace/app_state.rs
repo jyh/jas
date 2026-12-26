@@ -108,9 +108,6 @@ pub(crate) use crate::document::model::EditingTarget;
 /// them (`document_to_svg`'s `inkscape:page id`), so two tabs can hold equal ids.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TabPanelSelections {
-    /// The Layers panel's selected rows. Independent of element selection
-    /// (the select square). Used for menu operations and drag.
-    pub(crate) layers: Vec<Vec<usize>>,
     /// The Artboards panel's selected artboard ids, tracked by stable id so
     /// the selection survives a reorder (ARTBOARDS.md §Selection semantics).
     pub(crate) artboards: Vec<String>,
@@ -136,21 +133,6 @@ pub(crate) struct TabPanelSelections {
 /// has one pointer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct TabPanelView {
-    /// Collapsed element paths in the layers panel. Elements not in this
-    /// set are expanded (open) by default.
-    pub(crate) layers_collapsed: std::collections::HashSet<Vec<usize>>,
-    /// The canvas selection the Layers reveal last ran for (row 78): the
-    /// reveal runs when the selection CHANGES, never on every render, so a
-    /// container holding the selection can be collapsed and stays collapsed.
-    /// `None` until the document's first render. Swift runs the same law from
-    /// its Model's document setter; moving this one out of the render too is
-    /// row 78 step 3.
-    pub(crate) layers_reveal_seen: Option<Vec<Vec<usize>>>,
-    /// Element path currently being renamed in the layers panel, or None.
-    pub(crate) layers_renaming: Option<Vec<usize>>,
-    /// What the rename input holds since the user last typed (its `oninput`),
-    /// or None when nothing was typed; `commit_layer_rename` takes it.
-    pub(crate) layers_rename_draft: Option<String>,
     /// Context menu state: (screen_x, screen_y, right-clicked element path).
     pub(crate) layers_context_menu: Option<(f64, f64, Vec<usize>)>,
     /// Id of the artboard currently being renamed inline, or None.
@@ -1047,13 +1029,19 @@ impl AppState {
     }
 
     /// The Layers panel's selection in the ACTIVE document (empty with no tab
-    /// open). It names rows of one document, so it lives on that tab
-    /// ([`TabPanelSelections`]).
+    /// open). Lives on `Model` beside `isolation_stack` so `PathRemap` carries
+    /// it through every structural edit, undo, and redo (row 891).
     pub(crate) fn layers_panel_selection(&self) -> &[Vec<usize>] {
         match self.tabs.get(self.active_tab) {
-            Some(tab) => &tab.panel_selections.layers,
+            Some(tab) => &tab.model.layers_panel_selection,
             None => &[],
         }
+    }
+
+    /// The ACTIVE document's Layers panel selection, to change (`None` with no
+    /// tab open).
+    pub(crate) fn layers_panel_selection_mut(&mut self) -> Option<&mut Vec<Vec<usize>>> {
+        self.tabs.get_mut(self.active_tab).map(|t| &mut t.model.layers_panel_selection)
     }
 
     /// The Artboards panel's selection in the ACTIVE document, by artboard id
@@ -1080,16 +1068,34 @@ impl AppState {
     /// (empty with no tab open).
     pub(crate) fn layers_collapsed_paths(&self) -> Vec<Vec<usize>> {
         let mut paths: Vec<Vec<usize>> = match self.tabs.get(self.active_tab) {
-            Some(tab) => tab.panel_view.layers_collapsed.iter().cloned().collect(),
+            Some(tab) => tab.model.layers_collapsed.iter().cloned().collect(),
             None => Vec::new(),
         };
         paths.sort();
         paths
     }
 
+    /// The ACTIVE document's Layers collapsed-container set, to change (`None`
+    /// with no tab open).
+    pub(crate) fn layers_collapsed_mut(&mut self) -> Option<&mut std::collections::HashSet<Vec<usize>>> {
+        self.tabs.get_mut(self.active_tab).map(|t| &mut t.model.layers_collapsed)
+    }
+
     /// The Layers row being renamed inline in the ACTIVE document, if any.
     pub(crate) fn layers_renaming(&self) -> Option<Vec<usize>> {
-        self.tabs.get(self.active_tab)?.panel_view.layers_renaming.clone()
+        self.tabs.get(self.active_tab)?.model.layers_renaming.clone()
+    }
+
+    /// The ACTIVE document's Layers inline-rename path, to change (`None` with
+    /// no tab open).
+    pub(crate) fn layers_renaming_mut(&mut self) -> Option<&mut Option<Vec<usize>>> {
+        self.tabs.get_mut(self.active_tab).map(|t| &mut t.model.layers_renaming)
+    }
+
+    /// The ACTIVE document's Layers inline-rename draft text, to change
+    /// (`None` with no tab open).
+    pub(crate) fn layers_rename_draft_mut(&mut self) -> Option<&mut Option<String>> {
+        self.tabs.get_mut(self.active_tab).map(|t| &mut t.model.layers_rename_draft)
     }
 
     /// The Layers row menu open in the ACTIVE document: (x, y, row path).

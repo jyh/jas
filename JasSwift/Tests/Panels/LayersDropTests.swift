@@ -127,3 +127,122 @@ private func outline(_ elements: [Element]) -> String {
         #expect(outline(model.document.layers.map { .layer($0) }) == c["after"] as? String ?? before, "\(name)")
     }
 }
+
+private func seedLayersPanelState(_ model: Model, _ state: [String: Any]) {
+    let collapsed = Set((state["collapsed"] as? [[Int]]) ?? [])
+    let iso = (state["isolation_stack"] as? [[Int]]) ?? []
+    let renaming = state["renaming"] as? [Int]
+    let sel = (state["panel_selection"] as? [[Int]]) ?? []
+    setLayersCollapsedPaths(model: model, collapsed)
+    model.layersIsolationStack = iso
+    setLayersRenamingPath(model: model, renaming)
+    setLayersPanelSelection(model: model, Set(sel))
+}
+
+private func checkLayersPanelState(_ model: Model, _ want: [String: Any], _ label: String) {
+    let wantCollapsed = Set((want["collapsed"] as? [[Int]]) ?? [])
+    let wantIso = (want["isolation_stack"] as? [[Int]]) ?? []
+    let wantRenaming = want["renaming"] as? [Int]
+    let wantSel = (want["panel_selection"] as? [[Int]]) ?? []
+    #expect(layersCollapsedPaths(model: model) == wantCollapsed, "\(label): collapsed")
+    #expect(model.layersIsolationStack == wantIso, "\(label): isolation_stack")
+    #expect(layersRenamingPath(model: model) == wantRenaming, "\(label): renaming")
+    #expect(Set(layersPanelSelection(model: model)) == Set(wantSel), "\(label): panel_selection")
+}
+
+/// Row 891 (v2): collapsed rows, isolation stack, row being renamed, and panel
+/// selection follow their rows through drop, delete, group, ungroup, undo, and
+/// redo via `Model.applyFocusRemaps` (`algorithms/layers_drop_panel_state.json`).
+@Test func everyLayersDropPanelStateCaseOfTheSharedCorpus() throws {
+    let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures")
+    let data = try Data(contentsOf: fixtures.appendingPathComponent("algorithms/layers_drop_panel_state.json"))
+    let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let setup = try #require(corpus["setup_svg"] as? String)
+    let svg = try String(contentsOf: fixtures.appendingPathComponent("svg/\(setup)"), encoding: .utf8)
+    let cases = try #require(corpus["cases"] as? [[String: Any]])
+    #expect(cases.count >= 5)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let model = Model(document: svgToDocument(svg))
+        let dragged = try #require(c["dragged"] as? [[Int]])
+        let row = try #require(c["row"] as? [Int])
+        let at = try #require(c["at"] as? Double)
+        let before = try #require(c["before"] as? [String: Any])
+        let after = try #require(c["after"] as? [String: Any])
+        seedLayersPanelState(model, before)
+        let to = try #require(LayersPanel.landing(model.document, Set(dragged), over: row, at: at, filtering: false))
+        let landed = try #require(LayersPanel.drop(Set(dragged), to: to, model: model), "\(name)")
+        checkLayersPanelState(model, after, name)
+        let wantSel = (after["panel_selection"] as? [[Int]]) ?? []
+        #expect(Set(landed) == Set(wantSel), "\(name): panel_selection return")
+    }
+    let opCases = try #require(corpus["op_cases"] as? [[String: Any]])
+    #expect(opCases.count >= 7)
+    for c in opCases {
+        let name = try #require(c["name"] as? String)
+        let model = Model(document: svgToDocument(svg))
+        let setupOps = (c["setup_ops"] as? [[String: Any]]) ?? []
+        for sop in setupOps {
+            model.withTxn { _ = opApply(model, Controller(model: model), sop) }
+        }
+        let before = try #require(c["before"] as? [String: Any])
+        let after = try #require(c["after"] as? [String: Any])
+        seedLayersPanelState(model, before)
+        if let op = c["op"] as? [String: Any] {
+            model.withTxn { _ = opApply(model, Controller(model: model), op) }
+        } else {
+            let dragged = try #require(c["dragged"] as? [[Int]])
+            let row = try #require(c["row"] as? [Int])
+            let at = try #require(c["at"] as? Double)
+            let to = try #require(LayersPanel.landing(model.document, Set(dragged), over: row, at: at, filtering: false))
+            let landed = try #require(LayersPanel.drop(Set(dragged), to: to, model: model), "\(name)")
+            let wantSel = (after["panel_selection"] as? [[Int]]) ?? []
+            #expect(Set(landed) == Set(wantSel), "\(name): panel_selection return")
+        }
+        checkLayersPanelState(model, after, "\(name) after")
+        if let afterUndo = c["after_undo"] as? [String: Any] {
+            model.undo()
+            checkLayersPanelState(model, afterUndo, "\(name) after_undo")
+        }
+        if let afterRedo = c["after_redo"] as? [String: Any] {
+            model.redo()
+            checkLayersPanelState(model, afterRedo, "\(name) after_redo")
+        }
+    }
+}
+
+/// Row 891 trap 1: when a structural edit (delete / undo) merely shifts a
+/// selected shape's path without changing which element is selected,
+/// `revealLayersSelection` must not reopen its collapsed ancestor.
+@Test func collapsedAncestorStaysShutWhenSelectionOnlyShiftsByRemap() throws {
+    let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("test_fixtures")
+    let svg = try String(contentsOf: fixtures.appendingPathComponent("svg/layers_drop.svg"), encoding: .utf8)
+    let model = Model(document: svgToDocument(svg))
+    if let ws = WorkspaceData.load(), let panels = ws.panels() {
+        for pid in panels.keys.sorted() {
+            model.stateStore.initPanel(pid, defaults: ws.panelStateDefaults(pid))
+        }
+    }
+    model.setDocumentUnbracketed(
+        model.document.replacing(selection: [.all([0, 1, 0])]),
+        intent: .selection
+    )
+    setLayersCollapsedPaths(model: model, [[0, 1]])
+    #expect(layersCollapsedPaths(model: model) == [[0, 1]])
+    model.withTxn {
+        _ = opApply(model, Controller(model: model), ["op": "delete_at", "path": [0, 0]])
+    }
+    #expect(model.document.selectedPaths == [[0, 0, 0]])
+    #expect(layersCollapsedPaths(model: model) == [[0, 0]], "shifted selection must keep collapsed group shut")
+    model.undo()
+    #expect(model.document.selectedPaths == [[0, 1, 0]])
+    #expect(layersCollapsedPaths(model: model) == [[0, 1]], "undo of shifted selection must keep collapsed group shut")
+    // Positive control: selecting a different shape still opens its collapsed ancestor.
+    model.setDocumentUnbracketed(
+        model.document.replacing(selection: [.all([0, 1, 1])]),
+        intent: .selection
+    )
+    #expect(layersCollapsedPaths(model: model) == [], "real selection change opens collapsed ancestor")
+}
