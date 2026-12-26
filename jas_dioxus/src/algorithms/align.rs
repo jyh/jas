@@ -1281,9 +1281,9 @@ mod resolvedalign {
             let pairs: Vec<(ElementPath, &Element)> =
                 rects.iter().enumerate().map(|(i, e)| (vec![i], e)).collect();
             let bounds_fn: BoundsFn = if v["use_preview_bounds"].as_bool().unwrap_or(false) {
-                preview_bounds
+                &preview_bounds
             } else {
-                geometric_bounds
+                &geometric_bounds
             };
             let ref_kind = v["reference"]["kind"].as_str().unwrap_or("selection");
             let reference = match ref_kind {
