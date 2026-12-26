@@ -11022,6 +11022,7 @@ private let cssFontLonghands: [String] = [
     "font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"
 ]
 private let cssFontVarPrefix = "\0font:"
+private let cssFvVarPrefix = "\0fv:"
 private let cssMaskVarPrefix = "\0mask:"
 private let cssTdStyleVarPrefix = "\0td-style:"
 private let cssTdThickVarPrefix = "\0td-thick:"
@@ -12003,7 +12004,15 @@ final class CssUseContext {
 private func cssValidateStdProp(_ prop: String, _ value: String, _ parentGeom: [String: String]) -> (String, String)? {
     if prop.hasPrefix("_u_") {
         let t = trimSvgWs(value)
-        return t.isEmpty ? nil : (prop, t)
+        if t.isEmpty { return nil }
+        if let lhIdx = unreadFvAttrIndex(prop) {
+            let low = cssAsciiLower(t)
+            if cssWideKeyword(low) != nil || low == "revert-layer" {
+                return (prop, low)
+            }
+            return unreadEvalFvLonghand(lhIdx, low) != nil ? (prop, low) : nil
+        }
+        return (prop, t)
     }
     if geometryProperties.contains(prop) {
         guard let norm = resolveCssGeometryValue(prop, value, parentGeom) else { return nil }
@@ -12109,6 +12118,26 @@ private func cssStdValue(_ prop: String, _ substituted: String?, _ parentGeom: [
     substituted.flatMap { cssValidateStdProp(prop, $0, parentGeom)?.1 } ?? cssIacvtValue(prop)
 }
 
+private func cssFontPartFromShorthand(_ prop: String, _ sub: String?) -> String? {
+    guard let expanded = sub.flatMap(expandCssFontShorthand) else { return nil }
+    for (lp, lv) in expanded where cssSame(lp, prop) {
+        return lv
+    }
+    if let lhIdx = unreadFvAttrIndex(prop) {
+        let fvVal = expanded.first(where: { cssSame($0.0, "font-variant") })?.1 ?? "normal"
+        if cssWideKeyword(fvVal) != nil { return fvVal }
+        return lhIdx == 0 ? fvVal : "normal"
+    }
+    return nil
+}
+
+private func cssFvPartFromShorthand(_ prop: String, _ sub: String?) -> String? {
+    guard let lhIdx = unreadFvAttrIndex(prop), let s = sub else { return nil }
+    if let wk = cssWideKeyword(s) { return wk }
+    guard let parts = unreadParseFvShorthand(s) else { return nil }
+    return parts[lhIdx]
+}
+
 /// Resolve a pending `var(...)` value for `prop`, including `font` shorthand
 /// pending-substitution values tagged with `cssFontVarPrefix`.
 private func cssResolveVarStd(_ prop: String, _ rawV: String, _ parentGeom: [String: String],
@@ -12117,12 +12146,13 @@ private func cssResolveVarStd(_ prop: String, _ rawV: String, _ parentGeom: [Str
         let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssFontVarPrefix.utf8.count), as: UTF8.self)
         var budget = cssVarMaxBytes
         let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
-        if let expanded = sub.flatMap(expandCssFontShorthand) {
-            for (lp, lv) in expanded where cssSame(lp, prop) {
-                return lv
-            }
-        }
-        return cssIacvtValue(prop)
+        return cssFontPartFromShorthand(prop, sub) ?? cssIacvtValue(prop)
+    }
+    if rawV.utf8.starts(with: cssFvVarPrefix.utf8) {
+        let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssFvVarPrefix.utf8.count), as: UTF8.self)
+        var budget = cssVarMaxBytes
+        let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+        return cssFvPartFromShorthand(prop, sub) ?? cssIacvtValue(prop)
     }
     if rawV.utf8.starts(with: cssMaskVarPrefix.utf8) {
         let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssMaskVarPrefix.utf8.count), as: UTF8.self)
@@ -12193,12 +12223,14 @@ private func cssPickDeclared(_ prop: String, _ cands: [CssCand], _ maxLayerRank:
                 var budget = cssVarMaxBytes
                 let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
                 if sub.flatMap(cssWideKeyword) != "revert-layer" {
-                    if let expanded = sub.flatMap(expandCssFontShorthand) {
-                        for (lp, lv) in expanded where cssSame(lp, prop) {
-                            return (key, lv)
-                        }
-                    }
-                    return (key, cssIacvtValue(prop))
+                    return (key, cssFontPartFromShorthand(prop, sub) ?? cssIacvtValue(prop))
+                }
+            } else if value.utf8.starts(with: cssFvVarPrefix.utf8) {
+                let shorthandRaw = String(decoding: value.utf8.dropFirst(cssFvVarPrefix.utf8.count), as: UTF8.self)
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+                if sub.flatMap(cssWideKeyword) != "revert-layer" {
+                    return (key, cssFvPartFromShorthand(prop, sub) ?? cssIacvtValue(prop))
                 }
             } else if value.utf8.starts(with: cssMaskVarPrefix.utf8) {
                 let shorthandRaw = String(decoding: value.utf8.dropFirst(cssMaskVarPrefix.utf8.count), as: UTF8.self)
@@ -12545,14 +12577,40 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
         if cssHasVar(value) {
             guard cssValidateVarSyntax(value) else { return [] }
             let tagged = cssFontVarPrefix + value
-            return cssFontLonghands.map { ($0, tagged, false, false, true) }
+            var out = cssFontLonghands.map { ($0, tagged, false, false, true) }
+            if includeUnreadCss {
+                for lp in unreadFvLonghandAttrs {
+                    out.append((lp, tagged, false, false, true))
+                }
+            }
+            return out
         }
         let trimmed = trimSvgWs(value)
         if cssSame(cssAsciiLower(trimmed), "revert-layer") {
-            return cssFontLonghands.map { ($0, "revert-layer", false, false, false) }
+            var out = cssFontLonghands.map { ($0, "revert-layer", false, false, false) }
+            if includeUnreadCss {
+                for lp in unreadFvLonghandAttrs {
+                    out.append((lp, "revert-layer", false, false, false))
+                }
+            }
+            return out
         }
         guard let expanded = expandCssFontShorthand(value) else { return [] }
-        return expanded.map { ($0.0, $0.1, false, false, false) }
+        var out = expanded.map { ($0.0, $0.1, false, false, false) }
+        if includeUnreadCss {
+            let fvVal = expanded.first(where: { $0.0 == "font-variant" })?.1 ?? "normal"
+            if cssWideKeyword(fvVal) != nil {
+                for lp in unreadFvLonghandAttrs {
+                    out.append((lp, fvVal, false, false, false))
+                }
+            } else {
+                out.append(("_u_font-variant-caps", fvVal, false, false, false))
+                for lp in unreadFvLonghandAttrs.dropFirst() {
+                    out.append((lp, "normal", false, false, false))
+                }
+            }
+        }
+        return out
     }
     if cssSame(prop, "mask") {
         if cssHasVar(value) {
@@ -12681,6 +12739,48 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
         guard let n = normalizeCssPresentationValue("writing-mode", value, allowCssWide: true, isCss: true) else { return [] }
         return [("writing-mode", n, false, false, false)]
     }
+    if includeUnreadCss && cssSame(prop, "font-variant") {
+        if cssHasVar(value) {
+            guard cssValidateVarSyntax(value) else { return [] }
+            let tagged = cssFvVarPrefix + value
+            var out: [(String, String, Bool, Bool, Bool)] = [("font-variant", value, false, false, true)]
+            for lp in unreadFvLonghandAttrs {
+                out.append((lp, tagged, false, false, true))
+            }
+            return out
+        }
+        let vlow = cssAsciiLower(trimSvgWs(value))
+        if vlow == "revert-layer" || cssWideKeyword(vlow) != nil {
+            var out: [(String, String, Bool, Bool, Bool)] = [("font-variant", vlow, false, false, false)]
+            for lp in unreadFvLonghandAttrs {
+                out.append((lp, vlow, false, false, false))
+            }
+            return out
+        }
+        guard let fvParts = unreadParseFvShorthand(value) else { return [] }
+        var out: [(String, String, Bool, Bool, Bool)] = []
+        if let n = normalizeCssPresentationValue("font-variant", value, allowCssWide: true, isCss: true) {
+            out.append(("font-variant", n, false, false, false))
+        }
+        for (lp, part) in zip(unreadFvLonghandAttrs, fvParts) {
+            out.append((lp, part, false, false, false))
+        }
+        return out
+    }
+    if includeUnreadCss, let lhIdx = unreadFvLonghandIndex(prop) {
+        let destU = "_u_" + prop
+        if cssHasVar(value) {
+            guard cssValidateVarSyntax(value) else { return [] }
+            return [(destU, value, false, false, true)]
+        }
+        let vlow = cssAsciiLower(trimSvgWs(value))
+        if vlow.isEmpty { return [] }
+        if vlow == "revert-layer" || cssWideKeyword(vlow) != nil {
+            return [(destU, vlow, false, false, false)]
+        }
+        guard unreadEvalFvLonghand(lhIdx, vlow) != nil else { return [] }
+        return [(destU, vlow, false, false, false)]
+    }
     if includeUnreadCss && unreadBrowserCssOnlyProps.contains(prop) {
         let destU = (cssSame(prop, "-webkit-mask") || cssSame(prop, "-webkit-mask-image"))
             ? "_u_-webkit-mask"
@@ -12745,9 +12845,6 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
         return [(prop, norm, false, false, false)]
     }
     guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return [] }
-    if includeUnreadCss && cssSame(prop, "font-variant") {
-        return [(dest, n, false, false, false), ("_u_font-variant-caps", "normal", false, false, false)]
-    }
     if includeUnreadCss && cssSame(prop, "mask-image") {
         return [(dest, n, false, false, false), ("_u_-webkit-mask", "none", false, false, false)]
     }
@@ -13070,6 +13167,18 @@ private func applyCssNode(
             let finalVal = cssResolveVarStd(dest, rawV, parentGeom, lookup: lookupMyCustom)
             winners[dest] = (key, finalVal)
         }
+    }
+
+    if includeUnreadCss, var rawFvAttr = node.said("font-variant") {
+        let cleanFv = stripCssComments(rawFvAttr)
+        if cssHasVar(cleanFv) {
+            let closedFv = cssCloseOpenEof(cleanFv)
+            if cssValidateVarSyntax(closedFv) {
+                var budget = cssVarMaxBytes
+                rawFvAttr = cssSubstituteVars(closedFv, lookup: lookupMyCustom, depth: 0, budget: &budget) ?? "unset"
+            }
+        }
+        node.say("_u_font-variant-attr", rawFvAttr)
     }
 
     if let attrs = node.attributes, !attrs.isEmpty {
@@ -14499,11 +14608,148 @@ private let unreadBrowserCssOnlyProps: Set<String> = [
     "-webkit-text-security", "-webkit-writing-mode",
 ]
 
+private let unreadFvLonghandAttrs: [String] = [
+    "_u_font-variant-caps",
+    "_u_font-variant-ligatures",
+    "_u_font-variant-numeric",
+    "_u_font-variant-east-asian",
+    "_u_font-variant-position",
+    "_u_font-variant-alternates",
+    "_u_font-variant-emoji",
+]
+private let unreadFvAllBits: UInt32 = 0x7F00
+
+private func unreadFvLonghandIndex(_ prop: String) -> Int? {
+    switch prop {
+    case "font-variant-ligatures": return 1
+    case "font-variant-numeric": return 2
+    case "font-variant-east-asian": return 3
+    case "font-variant-position": return 4
+    case "font-variant-alternates": return 5
+    case "font-variant-emoji": return 6
+    default: return nil
+    }
+}
+
+private func unreadFvAttrIndex(_ prop: String) -> Int? {
+    unreadFvLonghandAttrs.firstIndex(of: prop)
+}
+
+private func unreadIsCssCustomIdent(_ s: String) -> Bool {
+    let t = trimSvgWs(s)
+    if t.isEmpty { return false }
+    let low = cssAsciiLower(t)
+    switch low {
+    case "initial", "inherit", "unset", "revert", "revert-layer", "default": return false
+    default: break
+    }
+    let bytes = Array(t.utf8)
+    if bytes[0] >= 48 && bytes[0] <= 57 { return false }
+    if bytes[0] == 45 && (bytes.count < 2 || bytes[1] == 45 || (bytes[1] >= 48 && bytes[1] <= 57)) {
+        return false
+    }
+    for b in bytes {
+        let ok = b >= 0x80 || (b >= 97 && b <= 122) || (b >= 65 && b <= 90)
+            || (b >= 48 && b <= 57) || b == 45 || b == 95
+        if !ok { return false }
+    }
+    return true
+}
+
+private func unreadFvAltFnSlot(_ tok: String) -> Int? {
+    guard tok.hasSuffix(")"), let openIdx = tok.firstIndex(of: "(") else { return nil }
+    let name = String(tok[..<openIdx])
+    let argsStart = tok.index(after: openIdx)
+    let argsEnd = tok.index(before: tok.endIndex)
+    let args = String(tok[argsStart..<argsEnd])
+    if args.contains("(") || args.contains(")") { return nil }
+    let slot: Int
+    let multi: Bool
+    switch name {
+    case "stylistic": slot = 1; multi = false
+    case "styleset": slot = 2; multi = true
+    case "character-variant": slot = 3; multi = true
+    case "swash": slot = 4; multi = false
+    case "ornaments": slot = 5; multi = false
+    case "annotation": slot = 6; multi = false
+    default: return nil
+    }
+    if multi {
+        let parts = args.split(separator: ",", omittingEmptySubsequences: false)
+        return (!parts.isEmpty && parts.allSatisfy { unreadIsCssCustomIdent(String($0)) }) ? slot : nil
+    }
+    return unreadIsCssCustomIdent(args) ? slot : nil
+}
+
+private func unreadFvTokenInfo(_ tok: String) -> (Int, Int, Bool)? {
+    switch tok {
+    case "small-caps": return (0, 0, false)
+    case "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps":
+        return (0, 0, true)
+    case "common-ligatures": return (1, 0, false)
+    case "no-common-ligatures": return (1, 0, true)
+    case "discretionary-ligatures", "no-discretionary-ligatures": return (1, 1, true)
+    case "historical-ligatures", "no-historical-ligatures": return (1, 2, true)
+    case "contextual", "no-contextual": return (1, 3, true)
+    case "lining-nums", "oldstyle-nums": return (2, 0, true)
+    case "proportional-nums", "tabular-nums": return (2, 1, true)
+    case "diagonal-fractions", "stacked-fractions": return (2, 2, true)
+    case "ordinal": return (2, 3, true)
+    case "slashed-zero": return (2, 4, true)
+    case "jis78", "jis83", "jis90", "jis04", "simplified", "traditional": return (3, 0, true)
+    case "full-width", "proportional-width": return (3, 1, true)
+    case "ruby": return (3, 2, true)
+    case "sub", "super": return (4, 0, true)
+    case "historical-forms": return (5, 0, true)
+    case "text", "emoji", "unicode": return (6, 0, true)
+    default:
+        return unreadFvAltFnSlot(tok).map { (5, $0, true) }
+    }
+}
+
+private func unreadEvalFvLonghand(_ lhIdx: Int, _ raw: String) -> Bool? {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty { return nil }
+    if low == "normal" { return false }
+    if lhIdx == 1 && low == "none" { return true }
+    let toks = splitCssWsTokens(low)
+    if toks.isEmpty { return nil }
+    var seen = 0
+    var anyFires = false
+    for tok in toks {
+        guard let (tokLh, slot, fires) = unreadFvTokenInfo(tok), tokLh == lhIdx else { return nil }
+        let bit = 1 << slot
+        if (seen & bit) != 0 { return nil }
+        seen |= bit
+        if fires { anyFires = true }
+    }
+    return anyFires
+}
+
+private func unreadParseFvShorthand(_ raw: String) -> [String]? {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty { return nil }
+    if low == "normal" { return Array(repeating: "normal", count: 7) }
+    if low == "none" { return ["normal", "none", "normal", "normal", "normal", "normal", "normal"] }
+    let toks = splitCssWsTokens(low)
+    if toks.isEmpty { return nil }
+    var seen = Array(repeating: 0, count: 7)
+    var parts = Array(repeating: [String](), count: 7)
+    for tok in toks {
+        guard let (lh, slot, _) = unreadFvTokenInfo(tok) else { return nil }
+        let bit = 1 << slot
+        if (seen[lh] & bit) != 0 { return nil }
+        seen[lh] |= bit
+        parts[lh].append(tok)
+    }
+    return parts.map { $0.isEmpty ? "normal" : $0.joined(separator: " ") }
+}
+
 private enum UnreadTextFeatMode {
     case nonHarmless
     case onlyNone
-    case fv
-    case fvc
+    case fvShorthand
+    case fvLonghand(Int)
     case webkitSec
     case stretch
     case fontSynth
@@ -14517,14 +14763,14 @@ private let unreadTextFeatTable: [(String, UInt32, Set<String>, UnreadTextFeatMo
     ("_u_font-kerning", 4, ["auto", "normal"], .onlyNone),
     ("_u_font-feature-settings", 5, ["normal"], .nonHarmless),
     ("_u_font-variation-settings", 6, ["normal"], .nonHarmless),
-    ("font-variant", 7, ["normal", "small-caps"], .fv),
-    ("_u_font-variant-caps", 8, ["normal", "small-caps"], .fvc),
-    ("_u_font-variant-ligatures", 9, ["normal", "common-ligatures"], .nonHarmless),
-    ("_u_font-variant-numeric", 10, ["normal"], .nonHarmless),
-    ("_u_font-variant-east-asian", 11, ["normal"], .nonHarmless),
-    ("_u_font-variant-position", 12, ["normal"], .nonHarmless),
-    ("_u_font-variant-alternates", 13, ["normal"], .nonHarmless),
-    ("_u_font-variant-emoji", 14, ["normal"], .nonHarmless),
+    ("_u_font-variant-attr", 7, [], .fvShorthand),
+    ("_u_font-variant-caps", 8, [], .fvLonghand(0)),
+    ("_u_font-variant-ligatures", 9, [], .fvLonghand(1)),
+    ("_u_font-variant-numeric", 10, [], .fvLonghand(2)),
+    ("_u_font-variant-east-asian", 11, [], .fvLonghand(3)),
+    ("_u_font-variant-position", 12, [], .fvLonghand(4)),
+    ("_u_font-variant-alternates", 13, [], .fvLonghand(5)),
+    ("_u_font-variant-emoji", 14, [], .fvLonghand(6)),
     ("_u_font-synthesis", 15, [], .fontSynth),
     ("_u_font-synthesis-weight", 16, ["auto"], .onlyNone),
     ("_u_font-synthesis-style", 17, ["auto"], .onlyNone),
@@ -14579,39 +14825,45 @@ private func unreadLenIsPos(_ tok: String) -> Bool {
 }
 
 private func unreadUpdateTextFeatMask(_ node: XMLElement, _ startMask: UInt32) -> UInt32 {
+    let parentMask = startMask
     var mask = startMask
     for (attrName, bit, harmless, mode) in unreadTextFeatTable {
         guard let raw = node.attribute(forName: attrName)?.stringValue else { continue }
         let low = cssAsciiLower(trimSvgWs(raw))
-        if low.isEmpty || low == "inherit" { continue }
-        if low == "initial" || low == "unset" || low == "revert" || low == "revert-layer" {
-            mask &= ~(UInt32(1) << bit)
+        if low.isEmpty { continue }
+        let bits: UInt32
+        if case .fvShorthand = mode {
+            bits = unreadFvAllBits
+        } else {
+            bits = UInt32(1) << bit
+        }
+        if low == "inherit" || low == "unset" || low == "revert" || low == "revert-layer" {
+            mask = (mask & ~bits) | (parentMask & bits)
+            continue
+        }
+        if low == "initial" {
+            mask &= ~bits
             continue
         }
         let fires: Bool
         switch mode {
+        case .fvShorthand:
+            guard let parts = unreadParseFvShorthand(low) else { continue }
+            for (lhIdx, part) in parts.enumerated() {
+                if unreadEvalFvLonghand(lhIdx, part) == true {
+                    mask |= (UInt32(1) << UInt32(8 + lhIdx))
+                } else {
+                    mask &= ~(UInt32(1) << UInt32(8 + lhIdx))
+                }
+            }
+            continue
+        case .fvLonghand(let lhIdx):
+            guard let res = unreadEvalFvLonghand(lhIdx, low) else { continue }
+            fires = res
         case .nonHarmless:
             fires = !harmless.contains(low)
         case .onlyNone:
             fires = (low == "none")
-        case .fv:
-            if harmless.contains(low) {
-                fires = false
-            } else {
-                switch low {
-                case "none", "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps": fires = true
-                default: continue
-                }
-            }
-        case .fvc:
-            if harmless.contains(low) {
-                fires = false
-            } else {
-                switch low {
-                case "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps": fires = true
-                default: continue
-                }
-            }
         case .webkitSec:
             fires = (low == "disc" || low == "circle" || low == "square")
         case .stretch:

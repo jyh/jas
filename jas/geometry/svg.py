@@ -13018,6 +13018,7 @@ _CSS_FONT_LONGHANDS: tuple[str, ...] = (
     "font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family",
 )
 _CSS_FONT_VAR_PREFIX = "\x00font:"
+_CSS_FV_VAR_PREFIX = "\x00fv:"
 _CSS_MASK_VAR_PREFIX = "\x00mask:"
 _CSS_TD_STYLE_VAR_PREFIX = "\x00td-style:"
 _CSS_TD_THICK_VAR_PREFIX = "\x00td-thick:"
@@ -14080,6 +14081,16 @@ def _css_apply_node_style(
     for dest, cands in candidates.items():
         resolve_std_cands(dest, cands)
 
+    if include_unread_css and "font-variant" in node.attrib:
+        raw_fv_attr = node.attrib["font-variant"]
+        clean_fv_attr = _strip_css_comments(raw_fv_attr)
+        if _css_has_var(clean_fv_attr):
+            closed_fv_attr = _css_close_open_eof(clean_fv_attr)
+            if _css_validate_var_syntax(closed_fv_attr):
+                sub_fv = _css_substitute_vars(closed_fv_attr, my_custom_get)
+                raw_fv_attr = sub_fv if sub_fv is not None else "unset"
+        node.attrib["_u_font-variant-attr"] = raw_fv_attr
+
     # Resolve `var(...)` in SVG presentation / geometry attributes not overridden by CSS.
     # SVG `d="..."` attribute takes raw path data only, not CSS `var(...)` (Chrome 159).
     for attr_k in list(node.attrib.keys()):
@@ -14134,7 +14145,15 @@ _CSS_TRANSFORM_ATTRS: dict[str, str] = {
 def _css_validate_std_prop(prop: str, value: str, parent_geom: dict[str, str]) -> tuple[str, str] | None:
     if prop.startswith("_u_"):
         t = _trim_svg_ws(value)
-        return (prop, t) if t else None
+        if not t:
+            return None
+        lh_idx = _UNREAD_FV_LONGHAND_ATTR_INDEX.get(prop)
+        if lh_idx is not None:
+            low = _ascii_lower(t)
+            if low in _CSS_WIDE_KEYWORDS or low == "revert-layer":
+                return (prop, low)
+            return (prop, low) if _unread_eval_fv_longhand(lh_idx, low) is not None else None
+        return (prop, t)
     if prop in _CSS_GEOMETRY_PROPERTIES:
         norm = _resolve_css_geometry_value(prop, value, parent_geom)
         return (prop, norm) if norm is not None else None
@@ -14168,7 +14187,48 @@ def _css_td_part_from_shorthand(sub: str | None, part_idx: int, default: str) ->
     return parsed[part_idx] or default
 
 
+def _css_font_part_from_shorthand(prop: str, sub: str | None) -> str | None:
+    if sub is None:
+        return None
+    expanded = _expand_css_font_shorthand(sub)
+    if expanded is None:
+        return None
+    for lp, lv in expanded:
+        if lp == prop:
+            return lv
+    lh_idx = _UNREAD_FV_LONGHAND_ATTR_INDEX.get(prop)
+    if lh_idx is not None:
+        fv_val = next((lv for lp, lv in expanded if lp == "font-variant"), "normal")
+        if fv_val in _CSS_WIDE_KEYWORDS:
+            return fv_val
+        return fv_val if lh_idx == 0 else "normal"
+    return None
+
+
+def _css_fv_part_from_shorthand(prop: str, sub: str | None) -> str | None:
+    if sub is None:
+        return None
+    lh_idx = _UNREAD_FV_LONGHAND_ATTR_INDEX.get(prop)
+    if lh_idx is None:
+        return None
+    wk = _css_wide_keyword(sub)
+    if wk is not None:
+        return wk
+    parts = _unread_parse_fv_shorthand(sub)
+    if parts is None:
+        return None
+    return parts[lh_idx]
+
+
 def _css_resolve_var_std(prop: str, raw_v: str, get_custom, parent_geom: dict[str, str]) -> tuple[str, str]:
+    if raw_v.startswith(_CSS_FONT_VAR_PREFIX):
+        sub = _css_substitute_vars(raw_v[len(_CSS_FONT_VAR_PREFIX):], get_custom)
+        v = _css_font_part_from_shorthand(prop, sub)
+        return (prop, v if v is not None else _css_iacvt_value(prop))
+    if raw_v.startswith(_CSS_FV_VAR_PREFIX):
+        sub = _css_substitute_vars(raw_v[len(_CSS_FV_VAR_PREFIX):], get_custom)
+        v = _css_fv_part_from_shorthand(prop, sub)
+        return (prop, v if v is not None else _css_iacvt_value(prop))
     if raw_v.startswith(_CSS_MASK_VAR_PREFIX):
         sub = _css_substitute_vars(raw_v[len(_CSS_MASK_VAR_PREFIX):], get_custom)
         mm = _css_mask_mode_from_shorthand(sub)
@@ -14288,12 +14348,13 @@ def _css_pick_declared(prop: str, cands: list[tuple], max_layer_rank: int, get_c
             if value.startswith(_CSS_FONT_VAR_PREFIX):
                 sub = _css_substitute_vars(value[len(_CSS_FONT_VAR_PREFIX):], get_custom)
                 if sub is None or _css_wide_keyword(sub) != "revert-layer":
-                    expanded = _expand_css_font_shorthand(sub) if sub is not None else None
-                    if expanded is not None:
-                        for lp, lv in expanded:
-                            if lp == prop:
-                                return (key, prop, lv)
-                    return (key, prop, _css_iacvt_value(prop))
+                    v = _css_font_part_from_shorthand(prop, sub)
+                    return (key, prop, v if v is not None else _css_iacvt_value(prop))
+            elif value.startswith(_CSS_FV_VAR_PREFIX):
+                sub = _css_substitute_vars(value[len(_CSS_FV_VAR_PREFIX):], get_custom)
+                if sub is None or _css_wide_keyword(sub) != "revert-layer":
+                    v = _css_fv_part_from_shorthand(prop, sub)
+                    return (key, prop, v if v is not None else _css_iacvt_value(prop))
             elif value.startswith(_CSS_MASK_VAR_PREFIX):
                 sub = _css_substitute_vars(value[len(_CSS_MASK_VAR_PREFIX):], get_custom)
                 if sub is None or _css_wide_keyword(sub) != "revert-layer":
@@ -14648,14 +14709,29 @@ def _prenormalize_css_rule_decls(prop: str, value: str, include_unread_css: bool
         if _css_has_var(value):
             if not _css_validate_var_syntax(value):
                 return []
-            return [(p, _CSS_FONT_VAR_PREFIX + value, False, False, True) for p in _CSS_FONT_LONGHANDS]
+            out_f = [(p, _CSS_FONT_VAR_PREFIX + value, False, False, True) for p in _CSS_FONT_LONGHANDS]
+            if include_unread_css:
+                out_f.extend((lp, _CSS_FONT_VAR_PREFIX + value, False, False, True) for lp in _UNREAD_FV_LONGHAND_ATTRS)
+            return out_f
         vlow = _ascii_lower(_trim_svg_ws(value))
         if vlow == "revert-layer":
-            return [(p, "revert-layer", False, False, False) for p in _CSS_FONT_LONGHANDS]
+            out_f = [(p, "revert-layer", False, False, False) for p in _CSS_FONT_LONGHANDS]
+            if include_unread_css:
+                out_f.extend((lp, "revert-layer", False, False, False) for lp in _UNREAD_FV_LONGHAND_ATTRS)
+            return out_f
         expanded = _expand_css_font_shorthand(value)
         if expanded is None:
             return []
-        return [(p, v, False, False, False) for p, v in expanded]
+        out_f = [(p, v, False, False, False) for p, v in expanded]
+        if include_unread_css:
+            fv_val = next((v for p, v in expanded if p == "font-variant"), "normal")
+            if fv_val in _CSS_WIDE_KEYWORDS:
+                out_f.extend((lp, fv_val, False, False, False) for lp in _UNREAD_FV_LONGHAND_ATTRS)
+            else:
+                out_f.append(("_u_font-variant-caps", fv_val, False, False, False))
+                for lp in _UNREAD_FV_LONGHAND_ATTRS[1:]:
+                    out_f.append((lp, "normal", False, False, False))
+        return out_f
     if prop == "mask":
         if _css_has_var(value):
             if not _css_validate_var_syntax(value):
@@ -14767,6 +14843,43 @@ def _prenormalize_css_rule_decls(prop: str, value: str, include_unread_css: bool
             return [("writing-mode", "revert-layer", False, False, False)]
         norm = _normalize_css_presentation_value("writing-mode", value, allow_css_wide=True, is_css=True)
         return [("writing-mode", norm, False, False, False)] if norm is not None else []
+    if include_unread_css and prop == "font-variant":
+        if _css_has_var(value):
+            if not _css_validate_var_syntax(value):
+                return []
+            out_fv = [("font-variant", value, False, False, True)]
+            out_fv.extend((lp, _CSS_FV_VAR_PREFIX + value, False, False, True) for lp in _UNREAD_FV_LONGHAND_ATTRS)
+            return out_fv
+        vlow = _ascii_lower(_trim_svg_ws(value))
+        if vlow == "revert-layer" or vlow in _CSS_WIDE_KEYWORDS:
+            out_fv = [("font-variant", vlow, False, False, False)]
+            out_fv.extend((lp, vlow, False, False, False) for lp in _UNREAD_FV_LONGHAND_ATTRS)
+            return out_fv
+        fv_parts = _unread_parse_fv_shorthand(value)
+        if fv_parts is None:
+            return []
+        out_fv = []
+        norm_fv = _normalize_css_presentation_value("font-variant", value, allow_css_wide=True, is_css=True)
+        if norm_fv is not None:
+            out_fv.append(("font-variant", norm_fv, False, False, False))
+        for lp, part in zip(_UNREAD_FV_LONGHAND_ATTRS, fv_parts):
+            out_fv.append((lp, part, False, False, False))
+        return out_fv
+    if include_unread_css and prop in _UNREAD_FV_LONGHAND_INDEX:
+        lh_idx = _UNREAD_FV_LONGHAND_INDEX[prop]
+        dest_u = "_u_" + prop
+        if _css_has_var(value):
+            if not _css_validate_var_syntax(value):
+                return []
+            return [(dest_u, value, False, False, True)]
+        vlow = _ascii_lower(_trim_svg_ws(value))
+        if not vlow:
+            return []
+        if vlow == "revert-layer" or vlow in _CSS_WIDE_KEYWORDS:
+            return [(dest_u, vlow, False, False, False)]
+        if _unread_eval_fv_longhand(lh_idx, vlow) is None:
+            return []
+        return [(dest_u, vlow, False, False, False)]
     if include_unread_css and prop in _UNREAD_BROWSER_CSS_ONLY_PROPS:
         dest_u = "_u_-webkit-mask" if prop in ("-webkit-mask", "-webkit-mask-image") else ("_u_" + prop)
         if _css_has_var(value):
@@ -14817,8 +14930,6 @@ def _prenormalize_css_rule_decls(prop: str, value: str, include_unread_css: bool
     norm = _normalize_css_presentation_value(prop, value, allow_css_wide=True, is_css=True)
     if norm is None:
         return []
-    if include_unread_css and prop == "font-variant":
-        return [(dest, norm, False, False, False), ("_u_font-variant-caps", "normal", False, False, False)]
     if include_unread_css and prop == "mask-image":
         return [(dest, norm, False, False, False), ("_u_-webkit-mask", "none", False, False, False)]
     return [(dest, norm, False, False, False)]
@@ -20247,6 +20358,172 @@ _UNREAD_STRETCH_NON_NORMAL: frozenset[str] = frozenset({
 _UNREAD_FVC_UNSUPPORTED: frozenset[str] = frozenset({
     "all-small-caps", "petite-caps", "all-petite-caps", "unicase", "titling-caps",
 })
+_UNREAD_FV_LONGHAND_ATTRS: tuple[str, ...] = (
+    "_u_font-variant-caps",
+    "_u_font-variant-ligatures",
+    "_u_font-variant-numeric",
+    "_u_font-variant-east-asian",
+    "_u_font-variant-position",
+    "_u_font-variant-alternates",
+    "_u_font-variant-emoji",
+)
+_UNREAD_FV_LONGHAND_INDEX: dict[str, int] = {
+    "font-variant-ligatures": 1,
+    "font-variant-numeric": 2,
+    "font-variant-east-asian": 3,
+    "font-variant-position": 4,
+    "font-variant-alternates": 5,
+    "font-variant-emoji": 6,
+}
+_UNREAD_FV_LONGHAND_ATTR_INDEX: dict[str, int] = {
+    lp: idx for idx, lp in enumerate(_UNREAD_FV_LONGHAND_ATTRS)
+}
+_UNREAD_FV_ALL_BITS: int = sum(1 << (8 + i) for i in range(7))
+
+
+def _unread_is_css_custom_ident(s: str) -> bool:
+    t = _trim_svg_ws(s)
+    if not t:
+        return False
+    low = _ascii_lower(t)
+    if low in ("initial", "inherit", "unset", "revert", "revert-layer", "default"):
+        return False
+    if t[0].isdigit():
+        return False
+    if t[0] == "-" and (len(t) < 2 or t[1] == "-" or t[1].isdigit()):
+        return False
+    for ch in t:
+        o = ord(ch)
+        if not (o >= 0x80 or ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9") or ch in ("-", "_")):
+            return False
+    return True
+
+
+def _unread_fv_alt_fn_slot(tok: str) -> int | None:
+    if not tok.endswith(")") or "(" not in tok:
+        return None
+    open_i = tok.index("(")
+    name = tok[:open_i]
+    args = tok[open_i + 1:-1]
+    if "(" in args or ")" in args:
+        return None
+    fn_info = {
+        "stylistic": (1, False),
+        "styleset": (2, True),
+        "character-variant": (3, True),
+        "swash": (4, False),
+        "ornaments": (5, False),
+        "annotation": (6, False),
+    }.get(name)
+    if fn_info is None:
+        return None
+    slot, multi = fn_info
+    if multi:
+        parts = args.split(",")
+        return slot if parts and all(_unread_is_css_custom_ident(p) for p in parts) else None
+    return slot if _unread_is_css_custom_ident(args) else None
+
+
+def _unread_fv_token_info(tok: str) -> tuple[int, int, bool] | None:
+    """Return `(longhand_idx, sub_slot, fires)` for a CSS Fonts 4 `font-variant`
+    token, or `None` if not a valid non-singleton token."""
+    if tok == "small-caps":
+        return (0, 0, False)
+    if tok in _UNREAD_FVC_UNSUPPORTED:
+        return (0, 0, True)
+    if tok == "common-ligatures":
+        return (1, 0, False)
+    if tok == "no-common-ligatures":
+        return (1, 0, True)
+    if tok in ("discretionary-ligatures", "no-discretionary-ligatures"):
+        return (1, 1, True)
+    if tok in ("historical-ligatures", "no-historical-ligatures"):
+        return (1, 2, True)
+    if tok in ("contextual", "no-contextual"):
+        return (1, 3, True)
+    if tok in ("lining-nums", "oldstyle-nums"):
+        return (2, 0, True)
+    if tok in ("proportional-nums", "tabular-nums"):
+        return (2, 1, True)
+    if tok in ("diagonal-fractions", "stacked-fractions"):
+        return (2, 2, True)
+    if tok == "ordinal":
+        return (2, 3, True)
+    if tok == "slashed-zero":
+        return (2, 4, True)
+    if tok in ("jis78", "jis83", "jis90", "jis04", "simplified", "traditional"):
+        return (3, 0, True)
+    if tok in ("full-width", "proportional-width"):
+        return (3, 1, True)
+    if tok == "ruby":
+        return (3, 2, True)
+    if tok in ("sub", "super"):
+        return (4, 0, True)
+    if tok == "historical-forms":
+        return (5, 0, True)
+    alt_slot = _unread_fv_alt_fn_slot(tok)
+    if alt_slot is not None:
+        return (5, alt_slot, True)
+    if tok in ("text", "emoji", "unicode"):
+        return (6, 0, True)
+    return None
+
+
+def _unread_eval_fv_longhand(lh_idx: int, raw: str) -> bool | None:
+    """Validate one `font-variant-*` longhand value (`lh_idx` in `0..6`):
+    return `None` if invalid, `False` if valid and harmless, `True` if it fires."""
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if not low:
+        return None
+    if low == "normal":
+        return False
+    if lh_idx == 1 and low == "none":
+        return True
+    toks = _split_css_ws_tokens(low)
+    if not toks:
+        return None
+    seen = 0
+    any_fires = False
+    for tok in toks:
+        info = _unread_fv_token_info(tok)
+        if info is None or info[0] != lh_idx:
+            return None
+        bit = 1 << info[1]
+        if seen & bit:
+            return None
+        seen |= bit
+        if info[2]:
+            any_fires = True
+    return any_fires
+
+
+def _unread_parse_fv_shorthand(raw: str) -> tuple[str, ...] | None:
+    """Validate a CSS Fonts 4 `font-variant` shorthand value and expand it into
+    its 7 normalized longhand values `(caps, lig, num, ea, pos, alt, emoji)`,
+    or return `None` if invalid."""
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if not low:
+        return None
+    if low == "normal":
+        return ("normal",) * 7
+    if low == "none":
+        return ("normal", "none", "normal", "normal", "normal", "normal", "normal")
+    toks = _split_css_ws_tokens(low)
+    if not toks:
+        return None
+    seen = [0] * 7
+    parts: list[list[str]] = [[] for _ in range(7)]
+    for tok in toks:
+        info = _unread_fv_token_info(tok)
+        if info is None:
+            return None
+        lh, slot, _ = info
+        bit = 1 << slot
+        if seen[lh] & bit:
+            return None
+        seen[lh] |= bit
+        parts[lh].append(tok)
+    return tuple(" ".join(p) if p else "normal" for p in parts)
 _UNREAD_OFFSET_FUNCS: tuple[str, ...] = (
     "path(", "ray(", "circle(", "ellipse(", "inset(", "polygon(", "rect(", "xywh(", "shape(", "url(",
 )
@@ -20266,14 +20543,14 @@ _UNREAD_TEXT_FEAT_TABLE: tuple[tuple[str, int, tuple[str, ...], str], ...] = (
     ("_u_font-kerning", 4, ("auto", "normal"), "only_none"),
     ("_u_font-feature-settings", 5, ("normal",), "non_harmless"),
     ("_u_font-variation-settings", 6, ("normal",), "non_harmless"),
-    ("font-variant", 7, ("normal", "small-caps"), "fv"),
-    ("_u_font-variant-caps", 8, ("normal", "small-caps"), "fvc"),
-    ("_u_font-variant-ligatures", 9, ("normal", "common-ligatures"), "non_harmless"),
-    ("_u_font-variant-numeric", 10, ("normal",), "non_harmless"),
-    ("_u_font-variant-east-asian", 11, ("normal",), "non_harmless"),
-    ("_u_font-variant-position", 12, ("normal",), "non_harmless"),
-    ("_u_font-variant-alternates", 13, ("normal",), "non_harmless"),
-    ("_u_font-variant-emoji", 14, ("normal",), "non_harmless"),
+    ("_u_font-variant-attr", 7, (), "fv_shorthand"),
+    ("_u_font-variant-caps", 8, (), "fv_0"),
+    ("_u_font-variant-ligatures", 9, (), "fv_1"),
+    ("_u_font-variant-numeric", 10, (), "fv_2"),
+    ("_u_font-variant-east-asian", 11, (), "fv_3"),
+    ("_u_font-variant-position", 12, (), "fv_4"),
+    ("_u_font-variant-alternates", 13, (), "fv_5"),
+    ("_u_font-variant-emoji", 14, (), "fv_6"),
     ("_u_font-synthesis", 15, (), "font_synth"),
     ("_u_font-synthesis-weight", 16, ("auto",), "only_none"),
     ("_u_font-synthesis-style", 17, ("auto",), "only_none"),
@@ -20308,34 +20585,40 @@ def _unread_len_is_pos(tok: str) -> bool:
 
 def _unread_update_text_feat_mask(node: ET.Element, mask: int) -> int:
     """Update the inherited text-feature bitmask from `_UNREAD_TEXT_FEAT_TABLE`."""
+    parent_mask = mask
     for attr_name, bit, harmless, mode in _UNREAD_TEXT_FEAT_TABLE:
         raw = node.attrib.get(attr_name)
         if raw is None:
             continue
         low = _ascii_lower(_trim_svg_ws(raw))
-        if not low or low == "inherit":
+        if not low:
             continue
-        if low in ("initial", "unset", "revert", "revert-layer"):
-            mask &= ~(1 << bit)
+        bits = _UNREAD_FV_ALL_BITS if mode == "fv_shorthand" else (1 << bit)
+        if low in ("inherit", "unset", "revert", "revert-layer"):
+            mask = (mask & ~bits) | (parent_mask & bits)
             continue
-        if mode == "non_harmless":
+        if low == "initial":
+            mask &= ~bits
+            continue
+        if mode == "fv_shorthand":
+            parts = _unread_parse_fv_shorthand(low)
+            if parts is None:
+                continue
+            for lh_i, part in enumerate(parts):
+                if _unread_eval_fv_longhand(lh_i, part):
+                    mask |= (1 << (8 + lh_i))
+                else:
+                    mask &= ~(1 << (8 + lh_i))
+            continue
+        if mode.startswith("fv_"):
+            res = _unread_eval_fv_longhand(int(mode[3:]), low)
+            if res is None:
+                continue
+            fires = res
+        elif mode == "non_harmless":
             fires = low not in harmless
         elif mode == "only_none":
             fires = low == "none"
-        elif mode == "fv":
-            if low in harmless:
-                fires = False
-            elif low == "none" or low in _UNREAD_FVC_UNSUPPORTED:
-                fires = True
-            else:
-                continue
-        elif mode == "fvc":
-            if low in harmless:
-                fires = False
-            elif low in _UNREAD_FVC_UNSUPPORTED:
-                fires = True
-            else:
-                continue
         elif mode == "webkit_sec":
             fires = low in ("disc", "circle", "square")
         elif mode == "stretch":

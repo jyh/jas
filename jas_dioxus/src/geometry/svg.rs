@@ -13028,6 +13028,7 @@ const CSS_FONT_LONGHANDS: [&str; 6] = [
     "font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family",
 ];
 const CSS_FONT_VAR_PREFIX: &str = "\0font:";
+const CSS_FV_VAR_PREFIX: &str = "\0fv:";
 const CSS_MASK_VAR_PREFIX: &str = "\0mask:";
 const CSS_TD_STYLE_VAR_PREFIX: &str = "\0td-style:";
 const CSS_TD_THICK_VAR_PREFIX: &str = "\0td-thick:";
@@ -14121,7 +14122,17 @@ pub(super) struct CssUseContext {
 fn css_validate_std_prop(prop: &str, value: &str, parent_geom: &HashMap<String, String>) -> Option<(&'static str, String)> {
     if prop.starts_with("_u_") {
         let t = trim_svg_ws(value);
-        return (!t.is_empty()).then(|| ("_u_", t.to_string()));
+        if t.is_empty() {
+            return None;
+        }
+        if let Some(lh_idx) = unread_fv_attr_index(prop) {
+            let low = t.to_ascii_lowercase();
+            if is_css_wide_keyword(&low) || low == "revert-layer" {
+                return Some(("_u_", low));
+            }
+            return unread_eval_fv_longhand(lh_idx, &low).map(|_| ("_u_", low));
+        }
+        return Some(("_u_", t.to_string()));
     }
     if GEOMETRY_PROPERTIES.contains(&prop) {
         let norm = resolve_css_geometry_value(prop, value, parent_geom)?;
@@ -14235,6 +14246,41 @@ fn css_std_value(prop: &str, substituted: Option<String>, parent_geom: &HashMap<
         .unwrap_or_else(|| css_iacvt_value(prop))
 }
 
+fn css_font_part_from_shorthand(prop: &str, sub: Option<&str>) -> Option<String> {
+    let expanded = expand_css_font_shorthand(sub?)?;
+    for (lp, lv) in &expanded {
+        if *lp == prop {
+            return Some(lv.clone());
+        }
+    }
+    if let Some(lh_idx) = unread_fv_attr_index(prop) {
+        let fv_val = expanded
+            .iter()
+            .find(|(lp, _)| *lp == "font-variant")
+            .map(|(_, lv)| lv.as_str())
+            .unwrap_or("normal");
+        if is_css_wide_keyword(fv_val) {
+            return Some(fv_val.to_string());
+        }
+        return Some(if lh_idx == 0 {
+            fv_val.to_string()
+        } else {
+            "normal".to_string()
+        });
+    }
+    None
+}
+
+fn css_fv_part_from_shorthand(prop: &str, sub: Option<&str>) -> Option<String> {
+    let lh_idx = unread_fv_attr_index(prop)?;
+    let s = sub?;
+    if let Some(wk) = css_wide_keyword(s) {
+        return Some(wk.to_string());
+    }
+    let parts = unread_parse_fv_shorthand(s)?;
+    Some(parts[lh_idx].clone())
+}
+
 /// Resolve a pending `var(...)` value for `prop`, including `font` shorthand
 /// pending-substitution values tagged with `CSS_FONT_VAR_PREFIX`.
 fn css_resolve_var_std(
@@ -14246,14 +14292,12 @@ fn css_resolve_var_std(
     if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_FONT_VAR_PREFIX) {
         let mut budget = CSS_VAR_MAX_BYTES;
         let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
-        if let Some(expanded) = sub.as_deref().and_then(expand_css_font_shorthand) {
-            for (lp, lv) in expanded {
-                if lp == prop {
-                    return lv;
-                }
-            }
-        }
-        return css_iacvt_value(prop);
+        return css_font_part_from_shorthand(prop, sub.as_deref()).unwrap_or_else(|| css_iacvt_value(prop));
+    }
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_FV_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        return css_fv_part_from_shorthand(prop, sub.as_deref()).unwrap_or_else(|| css_iacvt_value(prop));
     }
     if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_MASK_VAR_PREFIX) {
         let mut budget = CSS_VAR_MAX_BYTES;
@@ -14338,14 +14382,17 @@ fn css_pick_declared(
                 let mut budget = CSS_VAR_MAX_BYTES;
                 let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
                 if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
-                    if let Some(expanded) = sub.as_deref().and_then(expand_css_font_shorthand) {
-                        for (lp, lv) in expanded {
-                            if lp == prop {
-                                return Some((*key, lv));
-                            }
-                        }
-                    }
-                    return Some((*key, css_iacvt_value(prop)));
+                    let v = css_font_part_from_shorthand(prop, sub.as_deref())
+                        .unwrap_or_else(|| css_iacvt_value(prop));
+                    return Some((*key, v));
+                }
+            } else if let Some(shorthand_raw) = value.strip_prefix(CSS_FV_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    let v = css_fv_part_from_shorthand(prop, sub.as_deref())
+                        .unwrap_or_else(|| css_iacvt_value(prop));
+                    return Some((*key, v));
                 }
             } else if let Some(shorthand_raw) = value.strip_prefix(CSS_MASK_VAR_PREFIX) {
                 let mut budget = CSS_VAR_MAX_BYTES;
@@ -14730,14 +14777,53 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
         if css_has_var(value) {
             if !css_validate_var_syntax(value) { return Vec::new(); }
             let tagged = format!("{CSS_FONT_VAR_PREFIX}{value}");
-            return CSS_FONT_LONGHANDS.iter().map(|&p| (p.to_string(), tagged.clone(), false, false, true)).collect();
+            let mut out: Vec<_> = CSS_FONT_LONGHANDS
+                .iter()
+                .map(|&p| (p.to_string(), tagged.clone(), false, false, true))
+                .collect();
+            if include_unread_css {
+                for &lp in UNREAD_FV_LONGHAND_ATTRS {
+                    out.push((lp.to_string(), tagged.clone(), false, false, true));
+                }
+            }
+            return out;
         }
         let trimmed = trim_svg_ws(value);
         if trimmed.eq_ignore_ascii_case("revert-layer") {
-            return CSS_FONT_LONGHANDS.iter().map(|&p| (p.to_string(), "revert-layer".to_string(), false, false, false)).collect();
+            let mut out: Vec<_> = CSS_FONT_LONGHANDS
+                .iter()
+                .map(|&p| (p.to_string(), "revert-layer".to_string(), false, false, false))
+                .collect();
+            if include_unread_css {
+                for &lp in UNREAD_FV_LONGHAND_ATTRS {
+                    out.push((lp.to_string(), "revert-layer".to_string(), false, false, false));
+                }
+            }
+            return out;
         }
         let Some(expanded) = expand_css_font_shorthand(value) else { return Vec::new() };
-        return expanded.into_iter().map(|(p, v)| (p.to_string(), v, false, false, false)).collect();
+        let fv_val = expanded
+            .iter()
+            .find(|(p, _)| *p == "font-variant")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| "normal".to_string());
+        let mut out: Vec<_> = expanded
+            .into_iter()
+            .map(|(p, v)| (p.to_string(), v, false, false, false))
+            .collect();
+        if include_unread_css {
+            if is_css_wide_keyword(&fv_val) {
+                for &lp in UNREAD_FV_LONGHAND_ATTRS {
+                    out.push((lp.to_string(), fv_val.clone(), false, false, false));
+                }
+            } else {
+                out.push(("_u_font-variant-caps".to_string(), fv_val, false, false, false));
+                for &lp in &UNREAD_FV_LONGHAND_ATTRS[1..] {
+                    out.push((lp.to_string(), "normal".to_string(), false, false, false));
+                }
+            }
+        }
+        return out;
     }
     if prop == "mask" {
         if css_has_var(value) {
@@ -14873,6 +14959,52 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
         let Some(n) = normalize_css_presentation_value("writing-mode", value, true, true) else { return Vec::new() };
         return vec![("writing-mode".to_string(), n, false, false, false)];
     }
+    if include_unread_css && prop == "font-variant" {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            let tagged = format!("{CSS_FV_VAR_PREFIX}{value}");
+            let mut out = vec![("font-variant".to_string(), value.to_string(), false, false, true)];
+            for &lp in UNREAD_FV_LONGHAND_ATTRS {
+                out.push((lp.to_string(), tagged.clone(), false, false, true));
+            }
+            return out;
+        }
+        let vlow = trim_svg_ws(value).to_ascii_lowercase();
+        if vlow == "revert-layer" || is_css_wide_keyword(&vlow) {
+            let mut out = vec![("font-variant".to_string(), vlow.clone(), false, false, false)];
+            for &lp in UNREAD_FV_LONGHAND_ATTRS {
+                out.push((lp.to_string(), vlow.clone(), false, false, false));
+            }
+            return out;
+        }
+        let Some(fv_parts) = unread_parse_fv_shorthand(value) else { return Vec::new() };
+        let mut out = Vec::new();
+        if let Some(n) = normalize_css_presentation_value("font-variant", value, true, true) {
+            out.push(("font-variant".to_string(), n, false, false, false));
+        }
+        for (&lp, part) in UNREAD_FV_LONGHAND_ATTRS.iter().zip(fv_parts.into_iter()) {
+            out.push((lp.to_string(), part, false, false, false));
+        }
+        return out;
+    }
+    if include_unread_css
+        && let Some(lh_idx) = unread_fv_longhand_index(prop)
+    {
+        let dest_u = format!("_u_{prop}");
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            return vec![(dest_u, value.to_string(), false, false, true)];
+        }
+        let vlow = trim_svg_ws(value).to_ascii_lowercase();
+        if vlow.is_empty() { return Vec::new(); }
+        if vlow == "revert-layer" || is_css_wide_keyword(&vlow) {
+            return vec![(dest_u, vlow, false, false, false)];
+        }
+        if unread_eval_fv_longhand(lh_idx, &vlow).is_none() {
+            return Vec::new();
+        }
+        return vec![(dest_u, vlow, false, false, false)];
+    }
     if include_unread_css && is_unread_browser_css_only_prop(prop) {
         let dest_u = if matches!(prop, "-webkit-mask" | "-webkit-mask-image") {
             "_u_-webkit-mask".to_string()
@@ -14950,12 +15082,6 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
         return vec![(prop.to_string(), norm, false, false, false)];
     }
     let Some(n) = normalize_css_presentation_value(prop, value, true, true) else { return Vec::new() };
-    if include_unread_css && prop == "font-variant" {
-        return vec![
-            (dest.to_string(), n, false, false, false),
-            ("_u_font-variant-caps".to_string(), "normal".to_string(), false, false, false),
-        ];
-    }
     if include_unread_css && prop == "mask-image" {
         return vec![
             (dest.to_string(), n, false, false, false),
@@ -15240,6 +15366,26 @@ fn apply_css_node(
             let final_val = css_resolve_var_std(&dest, &raw_v, &|nm| lookup_my_custom(nm, &own_resolved), parent_geom);
             winners.insert(dest, (key, final_val));
         }
+    }
+
+    if include_unread_css
+        && let Some(mut raw_fv_attr) = node.attrs.get("font-variant").cloned()
+    {
+        let clean_fv = strip_css_comments(&raw_fv_attr);
+        if css_has_var(&clean_fv) {
+            let closed_fv = css_close_open_eof(&clean_fv);
+            if css_validate_var_syntax(&closed_fv) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                raw_fv_attr = css_substitute_vars(
+                    &closed_fv,
+                    &|nm| lookup_my_custom(nm, &own_resolved),
+                    0,
+                    &mut budget,
+                )
+                .unwrap_or_else(|| "unset".to_string());
+            }
+        }
+        node.attrs.insert("_u_font-variant-attr".to_string(), raw_fv_attr);
     }
 
     let attr_keys: Vec<String> = node.attrs.keys().cloned().collect();
@@ -16649,12 +16795,180 @@ fn is_unread_browser_css_only_prop(prop: &str) -> bool {
     )
 }
 
+const UNREAD_FV_LONGHAND_ATTRS: &[&str; 7] = &[
+    "_u_font-variant-caps",
+    "_u_font-variant-ligatures",
+    "_u_font-variant-numeric",
+    "_u_font-variant-east-asian",
+    "_u_font-variant-position",
+    "_u_font-variant-alternates",
+    "_u_font-variant-emoji",
+];
+const UNREAD_FV_ALL_BITS: u32 = 0x7F00;
+
+fn unread_fv_longhand_index(prop: &str) -> Option<usize> {
+    match prop {
+        "font-variant-ligatures" => Some(1),
+        "font-variant-numeric" => Some(2),
+        "font-variant-east-asian" => Some(3),
+        "font-variant-position" => Some(4),
+        "font-variant-alternates" => Some(5),
+        "font-variant-emoji" => Some(6),
+        _ => None,
+    }
+}
+
+fn unread_fv_attr_index(prop: &str) -> Option<usize> {
+    UNREAD_FV_LONGHAND_ATTRS.iter().position(|&p| p == prop)
+}
+
+fn unread_is_css_custom_ident(s: &str) -> bool {
+    let t = trim_svg_ws(s);
+    if t.is_empty() {
+        return false;
+    }
+    let low = t.to_ascii_lowercase();
+    if matches!(low.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer" | "default") {
+        return false;
+    }
+    let bytes = t.as_bytes();
+    if bytes[0].is_ascii_digit() {
+        return false;
+    }
+    if bytes[0] == b'-' && (bytes.len() < 2 || bytes[1] == b'-' || bytes[1].is_ascii_digit()) {
+        return false;
+    }
+    t.chars().all(|c| !c.is_ascii() || c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn unread_fv_alt_fn_slot(tok: &str) -> Option<u8> {
+    let inner = tok.strip_suffix(')')?;
+    let (name, args) = inner.split_once('(')?;
+    if args.contains('(') || args.contains(')') {
+        return None;
+    }
+    let (slot, multi) = match name {
+        "stylistic" => (1u8, false),
+        "styleset" => (2u8, true),
+        "character-variant" => (3u8, true),
+        "swash" => (4u8, false),
+        "ornaments" => (5u8, false),
+        "annotation" => (6u8, false),
+        _ => return None,
+    };
+    if multi {
+        let mut any = false;
+        for part in args.split(',') {
+            any = true;
+            if !unread_is_css_custom_ident(part) {
+                return None;
+            }
+        }
+        any.then_some(slot)
+    } else {
+        unread_is_css_custom_ident(args).then_some(slot)
+    }
+}
+
+fn unread_fv_token_info(tok: &str) -> Option<(usize, u8, bool)> {
+    match tok {
+        "small-caps" => Some((0, 0, false)),
+        "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps" => {
+            Some((0, 0, true))
+        }
+        "common-ligatures" => Some((1, 0, false)),
+        "no-common-ligatures" => Some((1, 0, true)),
+        "discretionary-ligatures" | "no-discretionary-ligatures" => Some((1, 1, true)),
+        "historical-ligatures" | "no-historical-ligatures" => Some((1, 2, true)),
+        "contextual" | "no-contextual" => Some((1, 3, true)),
+        "lining-nums" | "oldstyle-nums" => Some((2, 0, true)),
+        "proportional-nums" | "tabular-nums" => Some((2, 1, true)),
+        "diagonal-fractions" | "stacked-fractions" => Some((2, 2, true)),
+        "ordinal" => Some((2, 3, true)),
+        "slashed-zero" => Some((2, 4, true)),
+        "jis78" | "jis83" | "jis90" | "jis04" | "simplified" | "traditional" => Some((3, 0, true)),
+        "full-width" | "proportional-width" => Some((3, 1, true)),
+        "ruby" => Some((3, 2, true)),
+        "sub" | "super" => Some((4, 0, true)),
+        "historical-forms" => Some((5, 0, true)),
+        "text" | "emoji" | "unicode" => Some((6, 0, true)),
+        _ => unread_fv_alt_fn_slot(tok).map(|slot| (5, slot, true)),
+    }
+}
+
+fn unread_eval_fv_longhand(lh_idx: usize, raw: &str) -> Option<bool> {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    if low == "normal" {
+        return Some(false);
+    }
+    if lh_idx == 1 && low == "none" {
+        return Some(true);
+    }
+    let toks = split_css_ws_tokens(&low);
+    if toks.is_empty() {
+        return None;
+    }
+    let mut seen = 0u8;
+    let mut any_fires = false;
+    for tok in toks {
+        let (tok_lh, slot, fires) = unread_fv_token_info(tok)?;
+        if tok_lh != lh_idx {
+            return None;
+        }
+        let bit = 1u8 << slot;
+        if (seen & bit) != 0 {
+            return None;
+        }
+        seen |= bit;
+        if fires {
+            any_fires = true;
+        }
+    }
+    Some(any_fires)
+}
+
+fn unread_parse_fv_shorthand(raw: &str) -> Option<[String; 7]> {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low.is_empty() {
+        return None;
+    }
+    if low == "normal" {
+        return Some(std::array::from_fn(|_| "normal".to_string()));
+    }
+    if low == "none" {
+        return Some(std::array::from_fn(|i| {
+            if i == 1 { "none".to_string() } else { "normal".to_string() }
+        }));
+    }
+    let toks = split_css_ws_tokens(&low);
+    if toks.is_empty() {
+        return None;
+    }
+    let mut seen = [0u8; 7];
+    let mut parts: [Vec<&str>; 7] = Default::default();
+    for tok in toks {
+        let (lh, slot, _) = unread_fv_token_info(tok)?;
+        let bit = 1u8 << slot;
+        if (seen[lh] & bit) != 0 {
+            return None;
+        }
+        seen[lh] |= bit;
+        parts[lh].push(tok);
+    }
+    Some(std::array::from_fn(|i| {
+        if parts[i].is_empty() { "normal".to_string() } else { parts[i].join(" ") }
+    }))
+}
+
 #[derive(Copy, Clone)]
 enum UnreadTextFeatMode {
     NonHarmless,
     OnlyNone,
-    Fv,
-    Fvc,
+    FvShorthand,
+    FvLonghand(usize),
     WebkitSec,
     Stretch,
     FontSynth,
@@ -16668,14 +16982,14 @@ const UNREAD_TEXT_FEAT_TABLE: &[(&str, u32, &[&str], UnreadTextFeatMode)] = &[
     ("_u_font-kerning", 4, &["auto", "normal"], UnreadTextFeatMode::OnlyNone),
     ("_u_font-feature-settings", 5, &["normal"], UnreadTextFeatMode::NonHarmless),
     ("_u_font-variation-settings", 6, &["normal"], UnreadTextFeatMode::NonHarmless),
-    ("font-variant", 7, &["normal", "small-caps"], UnreadTextFeatMode::Fv),
-    ("_u_font-variant-caps", 8, &["normal", "small-caps"], UnreadTextFeatMode::Fvc),
-    ("_u_font-variant-ligatures", 9, &["normal", "common-ligatures"], UnreadTextFeatMode::NonHarmless),
-    ("_u_font-variant-numeric", 10, &["normal"], UnreadTextFeatMode::NonHarmless),
-    ("_u_font-variant-east-asian", 11, &["normal"], UnreadTextFeatMode::NonHarmless),
-    ("_u_font-variant-position", 12, &["normal"], UnreadTextFeatMode::NonHarmless),
-    ("_u_font-variant-alternates", 13, &["normal"], UnreadTextFeatMode::NonHarmless),
-    ("_u_font-variant-emoji", 14, &["normal"], UnreadTextFeatMode::NonHarmless),
+    ("_u_font-variant-attr", 7, &[], UnreadTextFeatMode::FvShorthand),
+    ("_u_font-variant-caps", 8, &[], UnreadTextFeatMode::FvLonghand(0)),
+    ("_u_font-variant-ligatures", 9, &[], UnreadTextFeatMode::FvLonghand(1)),
+    ("_u_font-variant-numeric", 10, &[], UnreadTextFeatMode::FvLonghand(2)),
+    ("_u_font-variant-east-asian", 11, &[], UnreadTextFeatMode::FvLonghand(3)),
+    ("_u_font-variant-position", 12, &[], UnreadTextFeatMode::FvLonghand(4)),
+    ("_u_font-variant-alternates", 13, &[], UnreadTextFeatMode::FvLonghand(5)),
+    ("_u_font-variant-emoji", 14, &[], UnreadTextFeatMode::FvLonghand(6)),
     ("_u_font-synthesis", 15, &[], UnreadTextFeatMode::FontSynth),
     ("_u_font-synthesis-weight", 16, &["auto"], UnreadTextFeatMode::OnlyNone),
     ("_u_font-synthesis-style", 17, &["auto"], UnreadTextFeatMode::OnlyNone),
@@ -16735,43 +17049,44 @@ fn unread_len_is_pos(tok: &str) -> bool {
 }
 
 fn unread_update_text_feat_mask(node: &XmlNode, mut mask: u32) -> u32 {
+    let parent_mask = mask;
     for &(attr_name, bit, harmless, mode) in UNREAD_TEXT_FEAT_TABLE {
         let Some(raw) = node.attrs.get(attr_name) else { continue };
         let low = trim_svg_ws(raw).to_ascii_lowercase();
-        if low.is_empty() || low == "inherit" {
+        if low.is_empty() {
             continue;
         }
-        if matches!(low.as_str(), "initial" | "unset" | "revert" | "revert-layer") {
-            mask &= !(1u32 << bit);
+        let bits = if matches!(mode, UnreadTextFeatMode::FvShorthand) {
+            UNREAD_FV_ALL_BITS
+        } else {
+            1u32 << bit
+        };
+        if matches!(low.as_str(), "inherit" | "unset" | "revert" | "revert-layer") {
+            mask = (mask & !bits) | (parent_mask & bits);
+            continue;
+        }
+        if low == "initial" {
+            mask &= !bits;
             continue;
         }
         let fires = match mode {
+            UnreadTextFeatMode::FvShorthand => {
+                let Some(parts) = unread_parse_fv_shorthand(&low) else { continue };
+                for (lh_i, part) in parts.iter().enumerate() {
+                    if unread_eval_fv_longhand(lh_i, part) == Some(true) {
+                        mask |= 1u32 << (8 + lh_i);
+                    } else {
+                        mask &= !(1u32 << (8 + lh_i));
+                    }
+                }
+                continue;
+            }
+            UnreadTextFeatMode::FvLonghand(lh_i) => {
+                let Some(res) = unread_eval_fv_longhand(lh_i, &low) else { continue };
+                res
+            }
             UnreadTextFeatMode::NonHarmless => !harmless.contains(&low.as_str()),
             UnreadTextFeatMode::OnlyNone => low == "none",
-            UnreadTextFeatMode::Fv => {
-                if harmless.contains(&low.as_str()) {
-                    false
-                } else if matches!(
-                    low.as_str(),
-                    "none" | "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps"
-                ) {
-                    true
-                } else {
-                    continue;
-                }
-            }
-            UnreadTextFeatMode::Fvc => {
-                if harmless.contains(&low.as_str()) {
-                    false
-                } else if matches!(
-                    low.as_str(),
-                    "all-small-caps" | "petite-caps" | "all-petite-caps" | "unicase" | "titling-caps"
-                ) {
-                    true
-                } else {
-                    continue;
-                }
-            }
             UnreadTextFeatMode::WebkitSec => matches!(low.as_str(), "disc" | "circle" | "square"),
             UnreadTextFeatMode::Stretch => {
                 if harmless.contains(&low.as_str()) {
