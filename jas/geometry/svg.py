@@ -7254,7 +7254,7 @@ _CSS_PRESENTATION_PROPERTIES: frozenset[str] = frozenset({
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
-    "text-decoration-line",
+    "text-decoration-line", "text-decoration-style", "text-decoration-thickness",
     "text-rendering", "unicode-bidi", "visibility", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
@@ -12937,6 +12937,8 @@ _CSS_FONT_LONGHANDS: tuple[str, ...] = (
 )
 _CSS_FONT_VAR_PREFIX = "\x00font:"
 _CSS_MASK_VAR_PREFIX = "\x00mask:"
+_CSS_TD_STYLE_VAR_PREFIX = "\x00td-style:"
+_CSS_TD_THICK_VAR_PREFIX = "\x00td-thick:"
 _CSS_TEXT_DECORATION_WORDS: frozenset[str] = frozenset({"underline", "overline", "line-through", "blink"})
 _CSS_TEXT_DECORATION_STYLE_WORDS: frozenset[str] = frozenset({"solid", "double", "dotted", "dashed", "wavy"})
 _CSS_FONT_VARIANT_WORDS: frozenset[str] = frozenset({
@@ -13271,9 +13273,9 @@ def _is_valid_css_decoration_thickness(tok: str, is_css: bool) -> bool:
     return _ascii_lower(unit) in _CSS_LENGTH_UNITS or (unit == "" and (v == 0.0 or not is_css))
 
 
-def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
+def _parse_css_text_decoration_parts(raw: str, is_css: bool) -> tuple[str, str | None, str | None] | None:
     """Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
-    returning canonical lowercase space-joined line words or `"none"`."""
+    returning `(lines_or_none, style_or_none, thickness_or_none)`."""
     s = _trim_svg_ws(raw)
     if not s:
         return None
@@ -13282,8 +13284,8 @@ def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
         return None
     has_none = False
     lines: list[str] = []
-    has_style = False
-    has_thickness = False
+    style: str | None = None
+    thickness: str | None = None
     has_color = False
     for tok in toks:
         low = _ascii_lower(tok)
@@ -13296,20 +13298,27 @@ def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
                 return None
             lines.append(low)
         elif low in _CSS_TEXT_DECORATION_STYLE_WORDS:
-            if has_style:
+            if style is not None:
                 return None
-            has_style = True
+            style = low
         elif _is_valid_css_decoration_thickness(tok, is_css):
-            if has_thickness:
+            if thickness is not None:
                 return None
-            has_thickness = True
+            thickness = low
         elif low == "currentcolor" or _is_valid_color_value(tok):
             if has_color:
                 return None
             has_color = True
         else:
             return None
-    return " ".join(lines) if lines else "none"
+    return (" ".join(lines) if lines else "none", style, thickness)
+
+
+def _parse_css_text_decoration(raw: str, is_css: bool) -> str | None:
+    """Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
+    returning canonical lowercase space-joined line words or `"none"`."""
+    parsed = _parse_css_text_decoration_parts(raw, is_css)
+    return parsed[0] if parsed is not None else None
 
 
 def _parse_css_text_decoration_line(raw: str) -> str | None:
@@ -13618,6 +13627,10 @@ def _normalize_css_presentation_value(
         return _parse_css_text_decoration(s, is_css)
     if prop == "text-decoration-line":
         return _parse_css_text_decoration_line(s)
+    if prop == "text-decoration-style":
+        return low if low in _CSS_TEXT_DECORATION_STYLE_WORDS else None
+    if prop == "text-decoration-thickness":
+        return low if _is_valid_css_decoration_thickness(s, is_css) else None
     if prop == "font-variant":
         return low if low in _CSS_FONT_VARIANT_WORDS else None
     if prop == "baseline-shift":
@@ -13851,6 +13864,13 @@ def _css_apply_node_style(
         attr_mm = _mask_shorthand_mode(node.attrib["mask"])
         if attr_mm is not None:
             node.attrib["mask-mode"] = attr_mm
+    if "text-decoration" in node.attrib:
+        td_parts = _parse_css_text_decoration_parts(node.attrib["text-decoration"], False)
+        if td_parts is not None:
+            if td_parts[1] is not None and "text-decoration-style" not in node.attrib:
+                node.attrib["text-decoration-style"] = td_parts[1]
+            if td_parts[2] is not None and "text-decoration-thickness" not in node.attrib:
+                node.attrib["text-decoration-thickness"] = td_parts[2]
     raw_style = node.attrib.get("style")
     winners: dict[str, tuple[tuple[int, int, int, int, int, int], str]] = {}
     candidates: dict[str, list[tuple[tuple[int, int, int, int, int, int], str, bool]]] = {}
@@ -14027,11 +14047,31 @@ def _css_mask_mode_from_shorthand(sub: str | None) -> str | None:
     return wk if wk is not None else (_mask_shorthand_mode(norm) or "match-source")
 
 
+def _css_td_part_from_shorthand(sub: str | None, part_idx: int, default: str) -> str | None:
+    if sub is None:
+        return None
+    wk = _css_wide_keyword(sub)
+    if wk is not None:
+        return wk
+    parsed = _parse_css_text_decoration_parts(sub, True)
+    if parsed is None:
+        return None
+    return parsed[part_idx] or default
+
+
 def _css_resolve_var_std(prop: str, raw_v: str, get_custom, parent_geom: dict[str, str]) -> tuple[str, str]:
     if raw_v.startswith(_CSS_MASK_VAR_PREFIX):
         sub = _css_substitute_vars(raw_v[len(_CSS_MASK_VAR_PREFIX):], get_custom)
         mm = _css_mask_mode_from_shorthand(sub)
         return (prop, mm if mm is not None else _css_iacvt_value(prop))
+    if raw_v.startswith(_CSS_TD_STYLE_VAR_PREFIX):
+        sub = _css_substitute_vars(raw_v[len(_CSS_TD_STYLE_VAR_PREFIX):], get_custom)
+        v = _css_td_part_from_shorthand(sub, 1, "solid")
+        return (prop, v if v is not None else _css_iacvt_value(prop))
+    if raw_v.startswith(_CSS_TD_THICK_VAR_PREFIX):
+        sub = _css_substitute_vars(raw_v[len(_CSS_TD_THICK_VAR_PREFIX):], get_custom)
+        v = _css_td_part_from_shorthand(sub, 2, "auto")
+        return (prop, v if v is not None else _css_iacvt_value(prop))
     sub = _css_substitute_vars(raw_v, get_custom)
     res = _css_validate_std_prop(prop, sub, parent_geom) if sub is not None else None
     return res if res is not None else (prop, _css_iacvt_value(prop))
@@ -14138,6 +14178,16 @@ def _css_pick_declared(prop: str, cands: list[tuple], max_layer_rank: int, get_c
                 if sub is None or _css_wide_keyword(sub) != "revert-layer":
                     mm = _css_mask_mode_from_shorthand(sub)
                     return (key, prop, mm if mm is not None else _css_iacvt_value(prop))
+            elif value.startswith(_CSS_TD_STYLE_VAR_PREFIX):
+                sub = _css_substitute_vars(value[len(_CSS_TD_STYLE_VAR_PREFIX):], get_custom)
+                if sub is None or _css_wide_keyword(sub) != "revert-layer":
+                    v = _css_td_part_from_shorthand(sub, 1, "solid")
+                    return (key, prop, v if v is not None else _css_iacvt_value(prop))
+            elif value.startswith(_CSS_TD_THICK_VAR_PREFIX):
+                sub = _css_substitute_vars(value[len(_CSS_TD_THICK_VAR_PREFIX):], get_custom)
+                if sub is None or _css_wide_keyword(sub) != "revert-layer":
+                    v = _css_td_part_from_shorthand(sub, 2, "auto")
+                    return (key, prop, v if v is not None else _css_iacvt_value(prop))
             else:
                 value = _css_substitute_vars(value, get_custom)
                 if value is None or _css_wide_keyword(value) != "revert-layer":
@@ -14489,6 +14539,36 @@ def _prenormalize_css_rule_decls(prop: str, value: str) -> list[tuple[str, str, 
             return []
         mm = norm if _ascii_lower(norm) in _CSS_WIDE_KEYWORDS else (_mask_shorthand_mode(norm) or "match-source")
         return [("mask", norm, False, False, False), ("mask-mode", mm, False, False, False)]
+    if prop == "text-decoration":
+        if _css_has_var(value):
+            if not _css_validate_var_syntax(value):
+                return []
+            return [
+                ("text-decoration", value, False, False, True),
+                ("text-decoration-style", _CSS_TD_STYLE_VAR_PREFIX + value, False, False, True),
+                ("text-decoration-thickness", _CSS_TD_THICK_VAR_PREFIX + value, False, False, True),
+            ]
+        vlow = _ascii_lower(_trim_svg_ws(value))
+        if vlow == "revert-layer":
+            return [
+                ("text-decoration", "revert-layer", False, False, False),
+                ("text-decoration-style", "revert-layer", False, False, False),
+                ("text-decoration-thickness", "revert-layer", False, False, False),
+            ]
+        if vlow in _CSS_WIDE_KEYWORDS:
+            return [
+                ("text-decoration", vlow, False, False, False),
+                ("text-decoration-style", vlow, False, False, False),
+                ("text-decoration-thickness", vlow, False, False, False),
+            ]
+        td_parts = _parse_css_text_decoration_parts(value, True)
+        if td_parts is None:
+            return []
+        return [
+            ("text-decoration", td_parts[0], False, False, False),
+            ("text-decoration-style", td_parts[1] or "solid", False, False, False),
+            ("text-decoration-thickness", td_parts[2] or "auto", False, False, False),
+        ]
     if prop.startswith("--"):
         return [(prop, value, False, True, False)]
     dest = "text-decoration" if prop == "text-decoration-line" else prop
@@ -16328,6 +16408,8 @@ def _strip_css_only_xml_attrs(root: ET.Element, keep_text_transform: bool = Fals
         node.attrib.pop("mix-blend-mode", None)
         node.attrib.pop("isolation", None)
         node.attrib.pop("mask-mode", None)
+        node.attrib.pop("text-decoration-style", None)
+        node.attrib.pop("text-decoration-thickness", None)
         if not keep_text_transform:
             node.attrib.pop("text-transform", None)
 
@@ -16757,12 +16839,42 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     raw_fw = node.attrib.get("font-weight")
     if raw_fw is not None:
         fw_s = _trim_svg_ws(raw_fw)
+        fw_low = _ascii_lower(fw_s)
         if _is_css_calc(fw_s):
             fw_num = _parse_css_font_weight_num(fw_s)
             if fw_num is None:
                 node.attrib.pop("font-weight", None)
             else:
                 node.attrib["font-weight"] = fw_num
+        elif fw_low in ("bolder", "lighter"):
+            parent_fw = _trim_svg_ws(here.named.get("font-weight", "normal"))
+            p_low = _ascii_lower(parent_fw)
+            if p_low == "bold":
+                pw = 700.0
+            elif p_low == "normal" or not p_low:
+                pw = 400.0
+            else:
+                parsed_pw = _parse_svg_number_strict(parent_fw)
+                pw = parsed_pw if (parsed_pw is not None and math.isfinite(parsed_pw)) else 400.0
+            if fw_low == "bolder":
+                if pw < 350.0:
+                    res_fw = "400"
+                elif pw < 550.0:
+                    res_fw = "700"
+                elif pw < 900.0:
+                    res_fw = "900"
+                else:
+                    res_fw = parent_fw
+            else:
+                if pw < 100.0:
+                    res_fw = parent_fw
+                elif pw < 550.0:
+                    res_fw = "100"
+                elif pw < 750.0:
+                    res_fw = "400"
+                else:
+                    res_fw = "700"
+            node.attrib["font-weight"] = res_fw
     for p in (*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, "color"):
         raw = node.attrib.get(p)
         if raw is None:
@@ -17396,6 +17508,13 @@ def _settle_write_text(
                                 named[p] = first[p]
                             else:
                                 named.pop(p, None)
+    if not ours:
+        non_blank_po = [r.named.get("paint-order", "normal") for r in runs if not r.hidden and _trim_svg_ws(r.text)]
+        if non_blank_po and all(po == non_blank_po[0] for po in non_blank_po):
+            if non_blank_po[0] == "stroke":
+                named["paint-order"] = "stroke"
+            elif named.get("paint-order") == "stroke":
+                named["paint-order"] = "normal"
     named.setdefault("fill", "rgb(0,0,0)")
     named.setdefault("stroke", "none")
     if not ours:
@@ -18353,10 +18472,10 @@ def _settle_apply_paint_order_text(node: ET.Element, g_tag: str, in_clip: bool) 
             if k in _SPLIT_GROUPS_OWN:
                 del fill_t.attrib[k]
         stroke_t.attrib["fill"] = "none"
-        for k in ("fill-opacity", "fill-rule", "text-decoration"):
+        for k in ("fill-opacity", "fill-rule"):
             stroke_t.attrib.pop(k, None)
         for d in list(stroke_t.iter())[1:]:
-            for k in ("fill", "fill-opacity", "fill-rule", "text-decoration"):
+            for k in ("fill", "fill-opacity", "fill-rule"):
                 d.attrib.pop(k, None)
         for k in _SETTLE_STROKE_PROPS:
             fill_t.attrib.pop(k, None)
@@ -19590,6 +19709,8 @@ _UNREAD_ORDER = (
     "vertical_text",
     "letter_order",
     "blending",
+    "paint_order",
+    "text_line_style",
 )
 _UNREAD_NON_RENDERED_CONTAINERS = frozenset({
     "defs", "clipPath", "mask", "filter", "pattern", "marker",
@@ -19990,6 +20111,74 @@ def _unread_has_decor(raw: str | None) -> bool:
     return any(t in ("underline", "overline", "line-through") for t in _split_svg_ws(_ascii_lower(raw)))
 
 
+def _unread_has_line_through(raw: str | None) -> bool:
+    if not raw:
+        return False
+    return any(t == "line-through" for t in _split_svg_ws(_ascii_lower(raw)))
+
+
+def _unread_paint_order_update(raw: str | None, inherited: bool) -> bool:
+    if raw is None:
+        return inherited
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if not low or low in ("inherit", "unset", "revert"):
+        return inherited
+    if low == "initial":
+        return False
+    norm = _normalize_css_paint_order(low)
+    return inherited if norm is None else (norm == "stroke")
+
+
+def _unread_tds_update(raw: str | None, parent_tds: str) -> str:
+    if raw is None:
+        return "solid"
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if low == "inherit":
+        return parent_tds
+    return low if low in _CSS_TEXT_DECORATION_STYLE_WORDS else "solid"
+
+
+def _unread_tdt_update(raw: str | None, parent_tdt: str) -> str:
+    if raw is None:
+        return "auto"
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if low == "inherit":
+        return parent_tdt
+    if low in ("", "auto", "initial", "unset", "revert"):
+        return "auto"
+    return low if _is_valid_css_decoration_thickness(low, True) else "auto"
+
+
+def _unread_fill_active_update(raw: str | None, inherited: bool) -> bool:
+    if raw is None:
+        return inherited
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if not low or low in ("inherit", "unset", "revert"):
+        return inherited
+    return low not in ("none", "transparent")
+
+
+def _unread_stroke_active_update(raw: str | None, inherited: bool) -> bool:
+    if raw is None:
+        return inherited
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if not low or low in ("inherit", "unset", "revert"):
+        return inherited
+    return low not in ("none", "initial", "transparent")
+
+
+def _unread_stroke_w_pos_update(raw: str | None, inherited: bool) -> bool:
+    if raw is None:
+        return inherited
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if not low or low in ("inherit", "unset", "revert"):
+        return inherited
+    if low == "initial":
+        return True
+    parsed = _unread_parse_len(low)
+    return (parsed[0] > 0.0) if parsed is not None else True
+
+
 def _unread_bidi_override_update(raw: str | None, effective_rtl: bool, inherited: str | None) -> str | None:
     if raw is None:
         return inherited
@@ -20022,14 +20211,27 @@ def _unread_scan_text(
     has_decor: bool,
     here_named: dict[str, str],
     found: set[str],
+    text_po: bool = False,
+    has_fill: bool = True,
+    has_stroke: bool = False,
+    sw_pos: bool = True,
+    has_strike: bool = False,
+    anc_styled_decor: bool = False,
+    cur_tds: str = "solid",
+    cur_tdt: str = "auto",
 ) -> None:
-    """Detect unread text layout features (Item 276): `text_places`, `text_length`,
-    `vertical_text`, and `letter_order`. Iterative walk (safe at 20,000+ deep)."""
+    """Detect unread text layout features (Item 276, Item 283): `text_places`, `text_length`,
+    `vertical_text`, `letter_order`, `paint_order`, and `text_line_style`.
+    Iterative walk (safe at 20,000+ deep)."""
     ours = _settle_text_is_ours(text_node, here_named, vis_hidden)
     nodes_meta: list[dict] = []
     raw_chars: list[tuple[str, int, bool, bool]] = []
 
-    stack: list[list] = [[text_node, -1, False, vis_hidden, False, vert_wm, dir_rtl, None, anchor, keep_ws, has_decor, False, -1, 0]]
+    stack: list[list] = [[
+        text_node, -1, False, vis_hidden, False, vert_wm, dir_rtl, None,
+        anchor, keep_ws, has_decor, False, -1, 0,
+        text_po, has_fill, has_stroke, sw_pos, has_strike, anc_styled_decor, cur_tds, cur_tdt,
+    ]]
     while stack:
         fr = stack[-1]
         if not fr[11]:
@@ -20052,6 +20254,14 @@ def _unread_scan_text(
             anc: str = fr[8]
             kws: bool = fr[9]
             hdec: bool = fr[10]
+            po: bool = fr[14]
+            hf: bool = fr[15]
+            hs: bool = fr[16]
+            sw: bool = fr[17]
+            hst: bool = fr[18]
+            sdec: bool = fr[19]
+            etds: str = fr[20]
+            etdt: str = fr[21]
             if el is not text_node:
                 vh = _unread_vis_update(el.attrib.get("visibility"), vh)
                 oz = oz or _unread_opacity_is_zero(el.attrib.get("opacity"))
@@ -20059,7 +20269,18 @@ def _unread_scan_text(
                 dr = _unread_dir_update(el.attrib.get("direction"), dr)
                 anc = _unread_anchor_update(el.attrib.get("text-anchor"), anc)
                 kws = _unread_keep_ws_update(el, kws)
-                hdec = hdec or _unread_has_decor(el.attrib.get("text-decoration"))
+                td_raw = el.attrib.get("text-decoration")
+                own_dec = _unread_has_decor(td_raw)
+                hdec = hdec or own_dec
+                hst = hst or _unread_has_line_through(td_raw)
+                etds = _unread_tds_update(el.attrib.get("text-decoration-style"), etds)
+                etdt = _unread_tdt_update(el.attrib.get("text-decoration-thickness"), etdt)
+                if own_dec and (etds != "solid" or etdt != "auto"):
+                    sdec = True
+                po = _unread_paint_order_update(el.attrib.get("paint-order"), po)
+                hf = _unread_fill_active_update(el.attrib.get("fill"), hf)
+                hs = _unread_stroke_active_update(el.attrib.get("stroke"), hs)
+                sw = _unread_stroke_w_pos_update(el.attrib.get("stroke-width"), sw)
             bov = _unread_bidi_override_update(el.attrib.get("unicode-bidi"), dr, bov)
             now_tp = in_tp or (tag == "textPath")
             nid = len(nodes_meta)
@@ -20072,12 +20293,16 @@ def _unread_scan_text(
             nodes_meta.append({
                 "parent": parent_nid, "tag": tag, "in_tp": now_tp,
                 "vert_wm": wm, "dir_rtl": dr, "bidi_ov": bov, "anchor": anc, "has_decor": hdec,
+                "po": po, "has_fill": hf, "has_stroke": hs and sw, "has_strike": hst, "styled_decor": sdec,
                 "pos": pos_lists, "tl": tl, "la": la,
                 "first_i": None, "last_i": None, "first_vis_i": None, "last_vis_non_ws_i": None,
                 "vis_count": 0, "vis_non_ws": 0,
             })
             fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], fr[10], fr[12] = (
                 now_tp, vh, oz, wm, dr, bov, anc, kws, hdec, nid
+            )
+            fr[14], fr[15], fr[16], fr[17], fr[18], fr[19], fr[20], fr[21] = (
+                po, hf, hs, sw, hst, sdec, etds, etdt
             )
             cur_vis = not vh and not oz
             if el.text:
@@ -20096,7 +20321,11 @@ def _unread_scan_text(
                         raw_chars.append((ch, nid, cur_vis, kws))
             if cidx < len(el):
                 fr[13] = cidx + 1
-                stack.append([el[cidx], nid, fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], fr[10], False, -1, 0])
+                stack.append([
+                    el[cidx], nid, fr[2], fr[3], fr[4], fr[5], fr[6], fr[7],
+                    fr[8], fr[9], fr[10], False, -1, 0,
+                    fr[14], fr[15], fr[16], fr[17], fr[18], fr[19], fr[20], fr[21],
+                ])
             else:
                 stack.pop()
 
@@ -20126,6 +20355,12 @@ def _unread_scan_text(
     ltr_ov_total = 0
     ltr_ov_vis_non_ws = 0
     ltr_ov_has_rtl_script = False
+    po_seen_stroke = False
+    po_seen_normal = False
+    po_diff_painted = False
+    any_vis_fill = False
+    any_vis_stroke = False
+    any_vis_strike = False
 
     for idx, (ch, lnid, vis, _kws) in enumerate(chars):
         non_ws = ch not in (" ", "\t", "\n", "\r")
@@ -20142,6 +20377,20 @@ def _unread_scan_text(
                 leaf["last_vis_non_ws_i"] = idx
                 if leaf["vert_wm"]:
                     found.add("vertical_text")
+                if leaf["styled_decor"]:
+                    found.add("text_line_style")
+                if leaf["po"]:
+                    po_seen_stroke = True
+                else:
+                    po_seen_normal = True
+                if leaf["has_fill"]:
+                    any_vis_fill = True
+                if leaf["has_stroke"]:
+                    any_vis_stroke = True
+                if leaf["has_strike"]:
+                    any_vis_strike = True
+                if leaf["po"] != text_po and leaf["has_fill"] and leaf["has_stroke"]:
+                    po_diff_painted = True
         bov = leaf["bidi_ov"]
         if bov == "rtl":
             rtl_ov_total += 1
@@ -20153,6 +20402,11 @@ def _unread_scan_text(
                 ltr_ov_vis_non_ws += 1
             if _unread_is_rtl_char(ch):
                 ltr_ov_has_rtl_script = True
+
+    if po_seen_stroke and po_seen_normal and po_diff_painted:
+        found.add("paint_order")
+    elif po_seen_stroke and not po_seen_normal and any_vis_fill and any_vis_stroke and any_vis_strike:
+        found.add("paint_order")
 
     if rtl_ov_total >= 2 and rtl_ov_vis_non_ws >= 1:
         found.add("letter_order")
@@ -20525,7 +20779,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     visited_refs: set[tuple] = set()
     visited_masks: set[str] = set()
     max_visits = max(total_nodes * 10, 64)
-    init_tctx = (False, False, False, False, False, "start", False, False, False, False, False, False)
+    init_tctx = (False, False, False, False, False, "start", False, False, False, False, False, False, True, False, True, False, False, "solid", "auto")
     worklist: list[tuple[ET.Element, bool, bool, bool, bool, tuple]] = [(root, False, False, False, False, init_tctx)]
     visits = 0
 
@@ -20540,7 +20794,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         ws_state = _unread_word_spacing_state(node.attrib.get("word-spacing"))
         eff_ws = inherited_ws if ws_state is None else ws_state
         now_in_text = in_text or tag in ("text", "tspan", "textPath")
-        dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, parent_iso = tctx
+        dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, parent_iso, hf, hs, sw, hst, sdec, pt_tds, pt_tdt = tctx
         dn = dn or (_ascii_lower(_trim_svg_ws(node.attrib.get("display") or "")) == "none")
         oz = oz or _unread_opacity_is_zero(node.attrib.get("opacity"))
         vh = _unread_vis_update(node.attrib.get("visibility"), vh)
@@ -20548,17 +20802,25 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         dr = _unread_dir_update(node.attrib.get("direction"), dr)
         anc = _unread_anchor_update(node.attrib.get("text-anchor"), anc)
         kws = _unread_keep_ws_update(node, kws)
-        hdec = hdec or _unread_has_decor(node.attrib.get("text-decoration"))
+        td_raw = node.attrib.get("text-decoration")
+        own_dec = _unread_has_decor(td_raw)
+        hdec = hdec or own_dec
+        hst = hst or _unread_has_line_through(td_raw)
+        etds = _unread_tds_update(node.attrib.get("text-decoration-style"), pt_tds)
+        etdt = _unread_tdt_update(node.attrib.get("text-decoration-thickness"), pt_tdt)
+        if own_dec and (etds != "solid" or etdt != "auto"):
+            sdec = True
         if "dominant-baseline" in node.attrib:
             dbl = True
         if "direction" in node.attrib:
             hdir = True
-        po = node.attrib.get("paint-order")
-        if po is not None:
-            pstr = _ascii_lower(_trim_svg_ws(po)) == "stroke"
+        pstr = _unread_paint_order_update(node.attrib.get("paint-order"), pstr)
+        hf = _unread_fill_active_update(node.attrib.get("fill"), hf)
+        hs = _unread_stroke_active_update(node.attrib.get("stroke"), hs)
+        sw = _unread_stroke_w_pos_update(node.attrib.get("stroke-width"), sw)
         iso_attr = _ascii_lower(_trim_svg_ws(node.attrib.get("isolation") or ""))
         eff_iso = parent_iso if iso_attr == "inherit" else (iso_attr == "isolate")
-        next_tctx = (dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, eff_iso)
+        next_tctx = (dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, eff_iso, hf, hs, sw, hst, sdec, etds, etdt)
         if not dn and not oz:
             mbm = _ascii_lower(_trim_svg_ws(node.attrib.get("mix-blend-mode") or ""))
             if mbm == "plus-lighter":
@@ -20598,7 +20860,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
                 here_named["direction"] = "1"
             if pstr:
                 here_named["paint-order"] = "stroke"
-            _unread_scan_text(node, vh, wm, dr, anc, kws, hdec, here_named, found)
+            _unread_scan_text(node, vh, wm, dr, anc, kws, hdec, here_named, found, pstr, hf, hs, sw, hst, sdec, etds, etdt)
 
         filt_val = node.attrib.get("filter")
         if _unread_url_matches(filt_val, filter_ids) or _unread_filter_has_func(filt_val):

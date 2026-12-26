@@ -8273,7 +8273,7 @@ const PRESENTATION_PROPERTIES: &[&str] = &[
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
-    "text-decoration-line",
+    "text-decoration-line", "text-decoration-style", "text-decoration-thickness",
     "text-rendering", "unicode-bidi", "visibility", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
@@ -12933,6 +12933,8 @@ const CSS_FONT_LONGHANDS: [&str; 6] = [
 ];
 const CSS_FONT_VAR_PREFIX: &str = "\0font:";
 const CSS_MASK_VAR_PREFIX: &str = "\0mask:";
+const CSS_TD_STYLE_VAR_PREFIX: &str = "\0td-style:";
+const CSS_TD_THICK_VAR_PREFIX: &str = "\0td-thick:";
 
 fn next_css_font_token(s: &str, mut i: usize) -> (&str, usize) {
     let b = s.as_bytes();
@@ -13146,16 +13148,16 @@ fn is_valid_css_decoration_thickness(tok: &str, is_css: bool) -> bool {
 }
 
 /// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
-/// returning canonical lowercase space-joined line words or `"none"`.
-fn parse_css_text_decoration(raw: &str, is_css: bool) -> Option<String> {
+/// returning `(lines_or_none, style_or_none, thickness_or_none)`.
+fn parse_css_text_decoration_parts(raw: &str, is_css: bool) -> Option<(String, Option<String>, Option<String>)> {
     let s = trim_svg_ws(raw);
     if s.is_empty() { return None; }
     let toks = split_css_ws_tokens(s);
     if toks.is_empty() { return None; }
     let mut has_none = false;
     let mut lines: Vec<&'static str> = Vec::new();
-    let mut has_style = false;
-    let mut has_thickness = false;
+    let mut style: Option<String> = None;
+    let mut thickness: Option<String> = None;
     let mut has_color = false;
     for tok in toks {
         let low = tok.to_ascii_lowercase();
@@ -13175,12 +13177,12 @@ fn parse_css_text_decoration(raw: &str, is_css: bool) -> Option<String> {
                 lines.push(canon);
             }
             "solid" | "double" | "dotted" | "dashed" | "wavy" => {
-                if has_style { return None; }
-                has_style = true;
+                if style.is_some() { return None; }
+                style = Some(low);
             }
             _ if is_valid_css_decoration_thickness(tok, is_css) => {
-                if has_thickness { return None; }
-                has_thickness = true;
+                if thickness.is_some() { return None; }
+                thickness = Some(low);
             }
             _ if low == "currentcolor" || is_valid_color_value(tok) => {
                 if has_color { return None; }
@@ -13189,7 +13191,13 @@ fn parse_css_text_decoration(raw: &str, is_css: bool) -> Option<String> {
             _ => return None,
         }
     }
-    Some(if lines.is_empty() { "none".to_string() } else { lines.join(" ") })
+    Some((if lines.is_empty() { "none".to_string() } else { lines.join(" ") }, style, thickness))
+}
+
+/// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
+/// returning canonical lowercase space-joined line words or `"none"`.
+fn parse_css_text_decoration(raw: &str, is_css: bool) -> Option<String> {
+    parse_css_text_decoration_parts(raw, is_css).map(|(lines, _, _)| lines)
 }
 
 /// Parse CSS `text-decoration-line` (`none | [ underline || overline || line-through || blink ]`).
@@ -13528,6 +13536,8 @@ fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool,
         "direction" => matches!(low.as_str(), "ltr" | "rtl").then_some(low),
         "text-decoration" => parse_css_text_decoration(s, is_css),
         "text-decoration-line" => parse_css_text_decoration_line(s),
+        "text-decoration-style" => matches!(low.as_str(), "solid" | "double" | "dotted" | "dashed" | "wavy").then_some(low),
+        "text-decoration-thickness" => is_valid_css_decoration_thickness(s, is_css).then_some(low),
         "font-variant" => matches!(
             low.as_str(),
             "normal" | "none" | "small-caps" | "all-small-caps"
@@ -14137,6 +14147,32 @@ fn css_resolve_var_std(
         }
         return css_iacvt_value(prop);
     }
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_TD_STYLE_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        if let Some(s) = sub.as_deref() {
+            if let Some(wk) = css_wide_keyword(s) {
+                return wk.to_string();
+            }
+            if let Some((_, style, _)) = parse_css_text_decoration_parts(s, true) {
+                return style.unwrap_or_else(|| "solid".to_string());
+            }
+        }
+        return css_iacvt_value(prop);
+    }
+    if let Some(shorthand_raw) = raw_v.strip_prefix(CSS_TD_THICK_VAR_PREFIX) {
+        let mut budget = CSS_VAR_MAX_BYTES;
+        let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+        if let Some(s) = sub.as_deref() {
+            if let Some(wk) = css_wide_keyword(s) {
+                return wk.to_string();
+            }
+            if let Some((_, _, thick)) = parse_css_text_decoration_parts(s, true) {
+                return thick.unwrap_or_else(|| "auto".to_string());
+            }
+        }
+        return css_iacvt_value(prop);
+    }
     let mut budget = CSS_VAR_MAX_BYTES;
     let sub = css_substitute_vars(raw_v, get_custom, 0, &mut budget);
     css_std_value(prop, sub, parent_geom)
@@ -14178,6 +14214,34 @@ fn css_pick_declared(
                             mask_shorthand_mode(&n).unwrap_or("match-source").to_string()
                         };
                         return Some((*key, mm));
+                    }
+                    return Some((*key, css_iacvt_value(prop)));
+                }
+            } else if let Some(shorthand_raw) = value.strip_prefix(CSS_TD_STYLE_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    if let Some(s) = sub.as_deref() {
+                        if let Some(wk) = css_wide_keyword(s) {
+                            return Some((*key, wk.to_string()));
+                        }
+                        if let Some((_, style, _)) = parse_css_text_decoration_parts(s, true) {
+                            return Some((*key, style.unwrap_or_else(|| "solid".to_string())));
+                        }
+                    }
+                    return Some((*key, css_iacvt_value(prop)));
+                }
+            } else if let Some(shorthand_raw) = value.strip_prefix(CSS_TD_THICK_VAR_PREFIX) {
+                let mut budget = CSS_VAR_MAX_BYTES;
+                let sub = css_substitute_vars(shorthand_raw, get_custom, 0, &mut budget);
+                if sub.as_deref().and_then(css_wide_keyword) != Some("revert-layer") {
+                    if let Some(s) = sub.as_deref() {
+                        if let Some(wk) = css_wide_keyword(s) {
+                            return Some((*key, wk.to_string()));
+                        }
+                        if let Some((_, _, thick)) = parse_css_text_decoration_parts(s, true) {
+                            return Some((*key, thick.unwrap_or_else(|| "auto".to_string())));
+                        }
                     }
                     return Some((*key, css_iacvt_value(prop)));
                 }
@@ -14527,6 +14591,37 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str) -> Vec<(String, String, 
             ("mask-mode".to_string(), mm, false, false, false),
         ];
     }
+    if prop == "text-decoration" {
+        if css_has_var(value) {
+            if !css_validate_var_syntax(value) { return Vec::new(); }
+            return vec![
+                ("text-decoration".to_string(), value.to_string(), false, false, true),
+                ("text-decoration-style".to_string(), format!("{CSS_TD_STYLE_VAR_PREFIX}{value}"), false, false, true),
+                ("text-decoration-thickness".to_string(), format!("{CSS_TD_THICK_VAR_PREFIX}{value}"), false, false, true),
+            ];
+        }
+        let trimmed = trim_svg_ws(value);
+        if trimmed.eq_ignore_ascii_case("revert-layer") {
+            return vec![
+                ("text-decoration".to_string(), "revert-layer".to_string(), false, false, false),
+                ("text-decoration-style".to_string(), "revert-layer".to_string(), false, false, false),
+                ("text-decoration-thickness".to_string(), "revert-layer".to_string(), false, false, false),
+            ];
+        }
+        if let Some(wk) = css_wide_keyword(trimmed) {
+            return vec![
+                ("text-decoration".to_string(), wk.to_string(), false, false, false),
+                ("text-decoration-style".to_string(), wk.to_string(), false, false, false),
+                ("text-decoration-thickness".to_string(), wk.to_string(), false, false, false),
+            ];
+        }
+        let Some((lines, style, thick)) = parse_css_text_decoration_parts(value, true) else { return Vec::new() };
+        return vec![
+            ("text-decoration".to_string(), lines, false, false, false),
+            ("text-decoration-style".to_string(), style.unwrap_or_else(|| "solid".to_string()), false, false, false),
+            ("text-decoration-thickness".to_string(), thick.unwrap_or_else(|| "auto".to_string()), false, false, false),
+        ];
+    }
     if prop.starts_with("--") {
         return vec![(prop.to_string(), value.to_string(), false, true, false)];
     }
@@ -14583,6 +14678,16 @@ fn apply_css_node(
     if !node.attrs.contains_key("mask-mode") {
         if let Some(mm) = node.attrs.get("mask").and_then(|v| mask_shorthand_mode(v)) {
             node.attrs.insert("mask-mode".to_string(), mm.to_string());
+        }
+    }
+    if let Some(td_raw) = node.attrs.get("text-decoration").cloned() {
+        if let Some((_, style, thick)) = parse_css_text_decoration_parts(&td_raw, false) {
+            if let Some(st) = style {
+                node.attrs.entry("text-decoration-style".to_string()).or_insert(st);
+            }
+            if let Some(th) = thick {
+                node.attrs.entry("text-decoration-thickness".to_string()).or_insert(th);
+            }
         }
     }
     let tag = match_tag_override.map_or_else(|| strip_ns(&node.tag).to_string(), str::to_string);
@@ -15917,6 +16022,8 @@ fn strip_css_only_xml_attrs(root: &mut XmlNode, keep_text_transform: bool) {
         node.attrs.remove("mix-blend-mode");
         node.attrs.remove("isolation");
         node.attrs.remove("mask-mode");
+        node.attrs.remove("text-decoration-style");
+        node.attrs.remove("text-decoration-thickness");
         if !keep_text_transform {
             node.attrs.remove("text-transform");
         }
@@ -16144,6 +16251,8 @@ const UNREAD_ORDER: &[&str] = &[
     "vertical_text",
     "letter_order",
     "blending",
+    "paint_order",
+    "text_line_style",
 ];
 
 fn unread_extract_url_id(val: &str) -> Option<String> {
@@ -16464,6 +16573,13 @@ struct UnreadTextCtx {
     has_dir: bool,
     paint_stroke: bool,
     isolated: bool,
+    has_fill: bool,
+    has_stroke: bool,
+    sw_pos: bool,
+    has_strike: bool,
+    styled_decor: bool,
+    tds_non_default: bool,
+    tdt_non_default: bool,
 }
 
 impl UnreadTextCtx {
@@ -16481,8 +16597,82 @@ impl UnreadTextCtx {
             has_dir: false,
             paint_stroke: false,
             isolated: false,
+            has_fill: true,
+            has_stroke: false,
+            sw_pos: true,
+            has_strike: false,
+            styled_decor: false,
+            tds_non_default: false,
+            tdt_non_default: false,
         }
     }
+}
+
+fn unread_has_line_through(raw: Option<&str>) -> bool {
+    raw.is_some_and(|s| s.split(is_svg_ws_char).any(|t| t.eq_ignore_ascii_case("line-through")))
+}
+
+fn unread_paint_order_update(raw: Option<&str>, inherited: bool) -> bool {
+    let Some(s) = raw else { return inherited };
+    let low = trim_svg_ws(s).to_ascii_lowercase();
+    if low.is_empty() || matches!(low.as_str(), "inherit" | "unset" | "revert") {
+        return inherited;
+    }
+    if low == "initial" {
+        return false;
+    }
+    normalize_css_paint_order(&low).map_or(inherited, |n| n == "stroke")
+}
+
+fn unread_tds_non_default(raw: Option<&str>, parent_non_default: bool) -> bool {
+    let Some(s) = raw else { return false };
+    let low = trim_svg_ws(s).to_ascii_lowercase();
+    if low == "inherit" {
+        return parent_non_default;
+    }
+    matches!(low.as_str(), "double" | "dotted" | "dashed" | "wavy")
+}
+
+fn unread_tdt_non_default(raw: Option<&str>, parent_non_default: bool) -> bool {
+    let Some(s) = raw else { return false };
+    let low = trim_svg_ws(s).to_ascii_lowercase();
+    if low == "inherit" {
+        return parent_non_default;
+    }
+    if low.is_empty() || matches!(low.as_str(), "auto" | "initial" | "unset" | "revert") {
+        return false;
+    }
+    is_valid_css_decoration_thickness(&low, true)
+}
+
+fn unread_fill_active_update(raw: Option<&str>, inherited: bool) -> bool {
+    let Some(s) = raw else { return inherited };
+    let low = trim_svg_ws(s).to_ascii_lowercase();
+    if low.is_empty() || matches!(low.as_str(), "inherit" | "unset" | "revert") {
+        return inherited;
+    }
+    !matches!(low.as_str(), "none" | "transparent")
+}
+
+fn unread_stroke_active_update(raw: Option<&str>, inherited: bool) -> bool {
+    let Some(s) = raw else { return inherited };
+    let low = trim_svg_ws(s).to_ascii_lowercase();
+    if low.is_empty() || matches!(low.as_str(), "inherit" | "unset" | "revert") {
+        return inherited;
+    }
+    !matches!(low.as_str(), "none" | "initial" | "transparent")
+}
+
+fn unread_stroke_w_pos_update(raw: Option<&str>, inherited: bool) -> bool {
+    let Some(s) = raw else { return inherited };
+    let low = trim_svg_ws(s).to_ascii_lowercase();
+    if low.is_empty() || matches!(low.as_str(), "inherit" | "unset" | "revert") {
+        return inherited;
+    }
+    if low == "initial" {
+        return true;
+    }
+    unread_parse_len(Some(&low)).map_or(true, |(v, _)| v > 0.0)
 }
 
 fn unread_parse_len(raw: Option<&str>) -> Option<(f64, String)> {
@@ -16710,6 +16900,11 @@ struct UnreadTextNodeMeta {
     bidi_ov: u8, // 0=none, 1=ltr, 2=rtl
     anchor: u8,
     has_decor: bool,
+    po: bool,
+    has_fill: bool,
+    has_stroke: bool,
+    has_strike: bool,
+    styled_decor: bool,
     pos_x: Vec<(f64, String)>,
     pos_y: Vec<(f64, String)>,
     pos_dx: Vec<(f64, String)>,
@@ -16747,6 +16942,14 @@ fn unread_scan_text(
         anc: u8,
         kws: bool,
         hdec: bool,
+        po: bool,
+        hf: bool,
+        hs: bool,
+        sw: bool,
+        hst: bool,
+        sdec: bool,
+        etds: bool,
+        etdt: bool,
         entered: bool,
         nid: usize,
         cidx: usize,
@@ -16765,6 +16968,14 @@ fn unread_scan_text(
         anc: ctx.anchor,
         kws: ctx.keep_ws,
         hdec: ctx.has_decor,
+        po: ctx.paint_stroke,
+        hf: ctx.has_fill,
+        hs: ctx.has_stroke,
+        sw: ctx.sw_pos,
+        hst: ctx.has_strike,
+        sdec: ctx.styled_decor,
+        etds: ctx.tds_non_default,
+        etdt: ctx.tdt_non_default,
         entered: false,
         nid: 0,
         cidx: 0,
@@ -16797,7 +17008,19 @@ fn unread_scan_text(
                 fr.dr = unread_dir_update(el.attrs.get("direction").map(String::as_str), fr.dr);
                 fr.anc = unread_anchor_update(el.attrs.get("text-anchor").map(String::as_str), fr.anc);
                 fr.kws = unread_keep_ws_update(el, fr.kws);
-                fr.hdec = fr.hdec || unread_has_decor(el.attrs.get("text-decoration").map(String::as_str));
+                let td_raw = el.attrs.get("text-decoration").map(String::as_str);
+                let own_dec = unread_has_decor(td_raw);
+                fr.hdec = fr.hdec || own_dec;
+                fr.hst = fr.hst || unread_has_line_through(td_raw);
+                fr.etds = unread_tds_non_default(el.attrs.get("text-decoration-style").map(String::as_str), fr.etds);
+                fr.etdt = unread_tdt_non_default(el.attrs.get("text-decoration-thickness").map(String::as_str), fr.etdt);
+                if own_dec && (fr.etds || fr.etdt) {
+                    fr.sdec = true;
+                }
+                fr.po = unread_paint_order_update(el.attrs.get("paint-order").map(String::as_str), fr.po);
+                fr.hf = unread_fill_active_update(el.attrs.get("fill").map(String::as_str), fr.hf);
+                fr.hs = unread_stroke_active_update(el.attrs.get("stroke").map(String::as_str), fr.hs);
+                fr.sw = unread_stroke_w_pos_update(el.attrs.get("stroke-width").map(String::as_str), fr.sw);
             }
             fr.bov = unread_bidi_override_update(el.attrs.get("unicode-bidi").map(String::as_str), fr.dr, fr.bov);
             fr.in_tp = fr.in_tp || tag == "textPath";
@@ -16830,6 +17053,11 @@ fn unread_scan_text(
                 bidi_ov: fr.bov,
                 anchor: fr.anc,
                 has_decor: fr.hdec,
+                po: fr.po,
+                has_fill: fr.hf,
+                has_stroke: fr.hs && fr.sw,
+                has_strike: fr.hst,
+                styled_decor: fr.sdec,
                 pos_x,
                 pos_y,
                 pos_dx,
@@ -16876,6 +17104,14 @@ fn unread_scan_text(
                     anc: stack[top_idx].anc,
                     kws: stack[top_idx].kws,
                     hdec: stack[top_idx].hdec,
+                    po: stack[top_idx].po,
+                    hf: stack[top_idx].hf,
+                    hs: stack[top_idx].hs,
+                    sw: stack[top_idx].sw,
+                    hst: stack[top_idx].hst,
+                    sdec: stack[top_idx].sdec,
+                    etds: stack[top_idx].etds,
+                    etdt: stack[top_idx].etdt,
                     entered: false,
                     nid: 0,
                     cidx: 0,
@@ -16927,6 +17163,12 @@ fn unread_scan_text(
     let mut ltr_ov_total = 0usize;
     let mut ltr_ov_vis_non_ws = 0usize;
     let mut ltr_ov_has_rtl_script = false;
+    let mut po_seen_stroke = false;
+    let mut po_seen_normal = false;
+    let mut po_diff_painted = false;
+    let mut any_vis_fill = false;
+    let mut any_vis_stroke = false;
+    let mut any_vis_strike = false;
 
     for (idx, &(ch, lnid, vis, _kws)) in chars.iter().enumerate() {
         let non_ws = !matches!(ch, ' ' | '\t' | '\n' | '\r');
@@ -16946,6 +17188,26 @@ fn unread_scan_text(
                 if leaf.vert_wm {
                     found.insert("vertical_text");
                 }
+                if leaf.styled_decor {
+                    found.insert("text_line_style");
+                }
+                if leaf.po {
+                    po_seen_stroke = true;
+                } else {
+                    po_seen_normal = true;
+                }
+                if leaf.has_fill {
+                    any_vis_fill = true;
+                }
+                if leaf.has_stroke {
+                    any_vis_stroke = true;
+                }
+                if leaf.has_strike {
+                    any_vis_strike = true;
+                }
+                if leaf.po != ctx.paint_stroke && leaf.has_fill && leaf.has_stroke {
+                    po_diff_painted = true;
+                }
             }
         }
         let bov = leaf.bidi_ov;
@@ -16963,6 +17225,11 @@ fn unread_scan_text(
                 ltr_ov_has_rtl_script = true;
             }
         }
+    }
+    if po_seen_stroke && po_seen_normal && po_diff_painted {
+        found.insert("paint_order");
+    } else if po_seen_stroke && !po_seen_normal && any_vis_fill && any_vis_stroke && any_vis_strike {
+        found.insert("paint_order");
     }
     if rtl_ov_total >= 2 && rtl_ov_vis_non_ws >= 1 {
         found.insert("letter_order");
@@ -17362,6 +17629,10 @@ fn unread_scan_iterative<'a>(
         } else {
             iso_attr.eq_ignore_ascii_case("isolate")
         };
+        let td_raw = node.attrs.get("text-decoration").map(String::as_str);
+        let own_dec = unread_has_decor(td_raw);
+        let etds = unread_tds_non_default(node.attrs.get("text-decoration-style").map(String::as_str), tctx.tds_non_default);
+        let etdt = unread_tdt_non_default(node.attrs.get("text-decoration-thickness").map(String::as_str), tctx.tdt_non_default);
         let next_tctx = UnreadTextCtx {
             disp_none: tctx.disp_none
                 || node.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")),
@@ -17371,14 +17642,18 @@ fn unread_scan_iterative<'a>(
             dir_rtl: unread_dir_update(node.attrs.get("direction").map(String::as_str), tctx.dir_rtl),
             anchor: unread_anchor_update(node.attrs.get("text-anchor").map(String::as_str), tctx.anchor),
             keep_ws: unread_keep_ws_update(node, tctx.keep_ws),
-            has_decor: tctx.has_decor || unread_has_decor(node.attrs.get("text-decoration").map(String::as_str)),
+            has_decor: tctx.has_decor || own_dec,
             has_dom_bl: tctx.has_dom_bl || node.attrs.contains_key("dominant-baseline"),
             has_dir: tctx.has_dir || node.attrs.contains_key("direction"),
-            paint_stroke: match node.attrs.get("paint-order") {
-                Some(po) => trim_svg_ws(po).eq_ignore_ascii_case("stroke"),
-                None => tctx.paint_stroke,
-            },
+            paint_stroke: unread_paint_order_update(node.attrs.get("paint-order").map(String::as_str), tctx.paint_stroke),
             isolated: eff_iso,
+            has_fill: unread_fill_active_update(node.attrs.get("fill").map(String::as_str), tctx.has_fill),
+            has_stroke: unread_stroke_active_update(node.attrs.get("stroke").map(String::as_str), tctx.has_stroke),
+            sw_pos: unread_stroke_w_pos_update(node.attrs.get("stroke-width").map(String::as_str), tctx.sw_pos),
+            has_strike: tctx.has_strike || unread_has_line_through(td_raw),
+            styled_decor: tctx.styled_decor || (own_dec && (etds || etdt)),
+            tds_non_default: etds,
+            tdt_non_default: etdt,
         };
         if !next_tctx.disp_none && !next_tctx.op_zero {
             let mbm = node.attrs.get("mix-blend-mode").map(|s| trim_svg_ws(s)).unwrap_or("");

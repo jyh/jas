@@ -4485,11 +4485,42 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
     }
     if let Some(raw_fw) = node.attrs.get("font-weight").cloned() {
         let fw_s = super::trim_svg_ws(&raw_fw);
+        let fw_low = fw_s.to_ascii_lowercase();
         if is_css_calc(fw_s) {
             match super::parse_css_font_weight_num(fw_s) {
                 Some(norm) => { node.attrs.insert("font-weight".into(), norm); }
                 None => { node.attrs.remove("font-weight"); }
             }
+        } else if fw_low == "bolder" || fw_low == "lighter" {
+            let parent_fw = here.named.get("font-weight").map(|s| super::trim_svg_ws(s)).unwrap_or("normal");
+            let p_low = parent_fw.to_ascii_lowercase();
+            let pw = if p_low == "bold" {
+                700.0
+            } else if p_low == "normal" || p_low.is_empty() {
+                400.0
+            } else {
+                super::parse_svg_number_strict(parent_fw).filter(|v| v.is_finite()).unwrap_or(400.0)
+            };
+            let res_fw = if fw_low == "bolder" {
+                if pw < 350.0 {
+                    "400".to_string()
+                } else if pw < 550.0 {
+                    "700".to_string()
+                } else if pw < 900.0 {
+                    "900".to_string()
+                } else {
+                    parent_fw.to_string()
+                }
+            } else if pw < 100.0 {
+                parent_fw.to_string()
+            } else if pw < 550.0 {
+                "100".to_string()
+            } else if pw < 750.0 {
+                "400".to_string()
+            } else {
+                "700".to_string()
+            };
+            node.attrs.insert("font-weight".into(), res_fw);
         }
     }
     for p in PAINT.iter().chain(FONT).copied().chain(["color"]) {
@@ -6228,13 +6259,11 @@ fn split_one_paint_order_text(t_node: &mut XmlNode, in_clip: bool) {
     stroke_t.attrs.insert("fill".into(), "none".into());
     stroke_t.attrs.remove("fill-opacity");
     stroke_t.attrs.remove("fill-rule");
-    stroke_t.attrs.remove("text-decoration");
     let mut s_stack: Vec<&mut XmlNode> = stroke_t.children.iter_mut().collect();
     while let Some(d) = s_stack.pop() {
         d.attrs.remove("fill");
         d.attrs.remove("fill-opacity");
         d.attrs.remove("fill-rule");
-        d.attrs.remove("text-decoration");
         s_stack.extend(d.children.iter_mut());
     }
     for p in STROKE_PROPS { fill_t.attrs.remove(*p); }
@@ -6591,6 +6620,22 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
                             match first.get(*p) { Some(v) => named.insert(*p, v.clone()), None => named.remove(*p) };
                         }
                     }
+                }
+            }
+        }
+    }
+    if !ours {
+        let non_blank_po: Vec<&str> = runs
+            .iter()
+            .filter(|r| !r.hidden && !trim_svg_ws(&r.text).is_empty())
+            .map(|r| r.named.get("paint-order").map(String::as_str).unwrap_or("normal"))
+            .collect();
+        if let Some(&first_po) = non_blank_po.first() {
+            if non_blank_po[1..].iter().all(|&po| po == first_po) {
+                if first_po == "stroke" {
+                    named.insert("paint-order", "stroke".into());
+                } else if named.get("paint-order").map(String::as_str) == Some("stroke") {
+                    named.insert("paint-order", "normal".into());
                 }
             }
         }

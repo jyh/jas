@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — Stroke-first text keeps its lines, `bolder` and `lighter` are settled, and two more losses are named (every app)
+
+**Affects:** an opened or pasted SVG whose `<text>` or `<tspan>` says `paint-order="stroke"` and has a text decoration, or says it in every `<tspan>` that is seen; one with a relative `font-weight`; one with a `text-decoration-style` or `text-decoration-thickness`.
+
+**Before:** the underline or overline of such a text lost its stroke, and a `paint-order` that only the spans say was not read where their fills differ. `bolder` and `lighter` were kept as words, though a span's parent is gone after opening. A wavy, double, dotted, dashed or thick text line, and a paint order that covers a part of a text, came in changed without a word.
+
+**Now:** the stroke of the line is drawn, and a paint order that all the seen letters share is the text's own. `bolder` and `lighter` become the number that they mean beside their parent's weight, as in Chrome. The notice after opening names "text paint order" and "text line styles" where these are not kept.
+
+**Not kept, and named:** a paint order on a part of a text, a `line-through` on a stroke-first text with fill and stroke, and every line style or thickness but the plain one.
+
+**Pinned by** the new cases of `text_decoration_hoist.json` and `unread_parts.json`.
+
 ## 2026-12-26 — A text's `dominant-baseline` holds on every line that names its own `y` (every app)
 
 **Affects:** an opened or pasted SVG whose `<text>` has a `dominant-baseline` that shifts the letters (`middle`, `hanging`, `central` and the like), and in it a later `<tspan>` with a `y` of its own, on a new line or on the same one.

@@ -87,14 +87,14 @@ def test_open_unread_notice_corpus():
         line2 = evaluate_text(text_nodes[1]["content"], ctx)
         assert line2 == "If you save over it, they will be gone."
 
-    # Verify all 16 unread kinds join cleanly in open_unread_notice.yaml.
+    # Verify all 18 unread kinds join cleanly in open_unread_notice.yaml.
     all_params = {
         k: True
         for k in (
             "image", "clip_path", "mask", "filter", "pattern", "marker",
             "foreign_object", "animation", "deep_groups", "external_stylesheet",
             "word_spacing", "text_places", "text_length", "vertical_text",
-            "letter_order", "blending",
+            "letter_order", "blending", "paint_order", "text_line_style",
         )
     }
     all_params["can_overwrite"] = True
@@ -104,7 +104,7 @@ def test_open_unread_notice_corpus():
         "This file has things that were left out: images, clipping paths, masks, "
         "filters, patterns, markers, embedded objects, animations, deeply nested groups, "
         "external stylesheets, word spacing, custom letter positions, fitted text lengths, "
-        "vertical text, reordered text and blending."
+        "vertical text, reordered text, blending, text paint order and text line styles."
     )
 
 

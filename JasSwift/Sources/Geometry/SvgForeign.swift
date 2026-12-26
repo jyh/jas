@@ -5095,8 +5095,43 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     }
     if let rawFw = node.said("font-weight") {
         let fwS = trimSvgWs(rawFw)
+        let fwLow = cssAsciiLower(fwS)
         if isCssCalc(fwS) {
             node.say("font-weight", parseCssFontWeightNum(fwS))
+        } else if fwLow == "bolder" || fwLow == "lighter" {
+            let parentFw = trimSvgWs(here.named["font-weight"] ?? "normal")
+            let pLow = cssAsciiLower(parentFw)
+            let pw: Double
+            if pLow == "bold" {
+                pw = 700.0
+            } else if pLow == "normal" || pLow.isEmpty {
+                pw = 400.0
+            } else if let v = parseSvgNumberStrict(parentFw), v.isFinite {
+                pw = v
+            } else {
+                pw = 400.0
+            }
+            let resFw: String
+            if fwLow == "bolder" {
+                if pw < 350.0 {
+                    resFw = "400"
+                } else if pw < 550.0 {
+                    resFw = "700"
+                } else if pw < 900.0 {
+                    resFw = "900"
+                } else {
+                    resFw = parentFw
+                }
+            } else if pw < 100.0 {
+                resFw = parentFw
+            } else if pw < 550.0 {
+                resFw = "100"
+            } else if pw < 750.0 {
+                resFw = "400"
+            } else {
+                resFw = "700"
+            }
+            node.say("font-weight", resFw)
         }
     }
     if let rawAb = node.said("alignment-baseline") {
@@ -6657,13 +6692,11 @@ private func splitOnePaintOrderText(_ tNode: XMLElement, inClip: Bool) {
     strokeT.say("fill", "none")
     strokeT.say("fill-opacity", nil)
     strokeT.say("fill-rule", nil)
-    strokeT.say("text-decoration", nil)
     var sStack = elements(strokeT)
     while let d = sStack.popLast() {
         d.say("fill", nil)
         d.say("fill-opacity", nil)
         d.say("fill-rule", nil)
-        d.say("text-decoration", nil)
         sStack.append(contentsOf: elements(d))
     }
     for p in strokePropNames { fillT.say(p, nil) }
@@ -6962,6 +6995,16 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
                         for p in strokePropNames { named[p] = first[p] }
                     }
                 }
+            }
+        }
+    }
+    if !ours {
+        let nonBlankPo = runs.filter { !$0.hidden && !trimmed($0.text).isEmpty }.map { $0.named["paint-order"] ?? "normal" }
+        if let firstPo = nonBlankPo.first, nonBlankPo.dropFirst().allSatisfy({ $0 == firstPo }) {
+            if firstPo == "stroke" {
+                named["paint-order"] = "stroke"
+            } else if named["paint-order"] == "stroke" {
+                named["paint-order"] = "normal"
             }
         }
     }
