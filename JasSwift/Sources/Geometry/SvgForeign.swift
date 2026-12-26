@@ -5119,7 +5119,8 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
             here.clipRuleEvenOdd = false
         }
     }
-    if allowCssWs, let style = node.said("style"), let at = style.range(of: "white-space") {
+    // The CSS step has said it as an attribute; a style is asked only where that step did not run.
+    if allowCssWs, node.said("white-space") == nil, let style = node.said("style"), let at = style.range(of: "white-space") {
         let v = cssAsciiLower(String(style[at.upperBound...].drop(while: { $0 == " " || $0 == ":" })))
         if v.hasPrefix("pre-wrap") || v.hasPrefix("break-spaces") {
             here.keepSpaces = true

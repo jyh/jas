@@ -205,6 +205,41 @@
       "name": "tspan_dash_list_8_repeating_period_4_kept",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\">A<tspan stroke=\"#000\" stroke-width=\"4\" stroke-dasharray=\"10 4 6 4 10 4 6 4\">B</tspan></text></svg>",
       "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\">A<tspan stroke=\"#000\" stroke-width=\"4\" stroke-dasharray=\"10 4 6 4\">B</tspan></text></svg>"
+    },
+    {
+      "name": "overflow_revert_on_group_inherited_by_nested_svg_is_visible",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g style=\"overflow:revert\"><svg x=\"40\" y=\"30\" width=\"60\" height=\"60\" overflow=\"inherit\"><rect x=\"0\" y=\"0\" width=\"120\" height=\"80\" fill=\"#06c\"/></svg></g></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g><svg x=\"40\" y=\"30\" width=\"60\" height=\"60\" overflow=\"visible\"><rect x=\"0\" y=\"0\" width=\"120\" height=\"80\" fill=\"#06c\"/></svg></g></svg>"
+    },
+    {
+      "name": "clip_path_unclosed_paren_attr_kept",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"80\"/></clipPath></defs><rect x=\"0\" y=\"0\" width=\"200\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c\"/></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"80\"/></clipPath></defs><rect x=\"0\" y=\"0\" width=\"200\" height=\"120\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>"
+    },
+    {
+      "name": "mask_unclosed_paren_attr_kept",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"80\" fill=\"#fff\"/></mask></defs><rect x=\"0\" y=\"0\" width=\"200\" height=\"120\" fill=\"#06c\" mask=\"url(#m\"/></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"80\" fill=\"#fff\"/></mask></defs><rect x=\"0\" y=\"0\" width=\"200\" height=\"120\" fill=\"#06c\" mask=\"url(#m)\"/></svg>"
+    },
+    {
+      "name": "overflow_x_hidden_clips_nested_svg",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><svg x=\"40\" y=\"30\" width=\"60\" height=\"60\" style=\"overflow-x:hidden\"><rect x=\"0\" y=\"0\" width=\"120\" height=\"80\" fill=\"#06c\"/></svg></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><svg x=\"40\" y=\"30\" width=\"60\" height=\"60\" overflow=\"hidden\"><rect x=\"0\" y=\"0\" width=\"120\" height=\"80\" fill=\"#06c\"/></svg></svg>"
+    },
+    {
+      "name": "overflow_inline_visible_uncrops_nested_svg",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><svg x=\"40\" y=\"30\" width=\"60\" height=\"60\" style=\"overflow-inline:visible\"><rect x=\"0\" y=\"0\" width=\"120\" height=\"80\" fill=\"#06c\"/></svg></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><svg x=\"40\" y=\"30\" width=\"60\" height=\"60\" overflow=\"visible\"><rect x=\"0\" y=\"0\" width=\"120\" height=\"80\" fill=\"#06c\"/></svg></svg>"
+    },
+    {
+      "name": "font_variant_caps_small_caps_css",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"90\" font-family=\"Arial\" font-size=\"32\" fill=\"#111\" style=\"font-variant-caps:small-caps\">Hello</text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"90\" font-family=\"Arial\" font-size=\"32\" fill=\"#111\" font-variant=\"small-caps\">Hello</text></svg>"
+    },
+    {
+      "name": "white_space_collapse_preserve_css",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" style=\"white-space-collapse:preserve\">a   b</text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" xml:space=\"preserve\">a   b</text></svg>"
     }
   ]
 }

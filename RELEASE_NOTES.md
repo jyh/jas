@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — The notice on opening names motion paths, extra text features and CSS box styles (every app)
+
+**Affects:** an opened SVG whose style uses what this app does not draw: `offset-path`; text features such as `font-feature-settings` or `text-shadow`; an `outline`, a `background` of the drawing, or `shape-rendering="crispEdges"`. Also one with `overflow-x`, `overflow-inline`, `overflow: revert`, `font-variant-caps: small-caps` or `white-space-collapse` in a style, or with a `clip-path` or `mask` whose bracket is not closed (`url(#c`).
+
+**Before:** nothing was said of the first ones, and the others were passed over.
+
+**Now:** the notice names the first ones, as "motion paths", "extra text features" and "CSS box styles". It also names a `clip-path` with a basic shape, a `-webkit-mask`, a CSS animation and `-webkit-writing-mode`, by the names that it had for their like. The others are read and drawn.
+
+**Not changed:** the drawing itself, where the notice alone is new. A value that changes nothing, like `border: 0`, a transparent `outline` or the initial words that Inkscape writes, is not named.
+
+**Pinned by** the cases from `overflow_revert_on_group_inherited_by_nested_svg_is_visible` to `white_space_collapse_preserve_css` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the cases from `clip_path_basic_shape_named` to `outline_on_ellipse_with_one_radius_named` of `test_fixtures/svg_open_notice/unread_parts.json`.
+
 ## 2026-12-26 — Blanks, turned letters and hidden pieces of an opened text, and dash lists that repeat (every app)
 
 **Affects:** an opened or pasted SVG where a `<text>` takes `white-space` from a style rule, or has `white-space: break-spaces`; where a list in `rotate` runs over several pieces of a text; where a piece of a text has `opacity="0"`, or a piece with a `dx` comes after an empty `<tspan>`; where a dash list has more than six numbers and repeats itself after six or fewer; and where a rule with `:has(+ …)` stands in a nested or an `@scope` rule.

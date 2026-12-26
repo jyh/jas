@@ -1629,6 +1629,309 @@
       ],
       "expected_sentence": "This file has things that were left out: reordered text.",
       "expected_overwrite_visible": true
+    },
+    {
+      "name": "clip_path_basic_shape_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" style=\"clip-path:circle(30px)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "clip_path"
+      ],
+      "expected_sentence": "This file has things that were left out: clipping paths.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "webkit_mask_image_gradient_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" style=\"-webkit-mask-image:linear-gradient(#000, transparent)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "mask"
+      ],
+      "expected_sentence": "This file has things that were left out: masks.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "motion_path_offset_path_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"40\" height=\"40\" fill=\"#06c\" style=\"offset-path:path('M 0 0 L 100 0')\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "motion_path"
+      ],
+      "expected_sentence": "This file has things that were left out: motion paths.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "motion_path_offset_none_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"40\" height=\"40\" fill=\"#06c\" style=\"offset-path:none\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_animation_used_keyframes_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><style>@keyframes slide{from{opacity:0}to{opacity:1}} rect{animation:slide 1s}</style><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "animation"
+      ],
+      "expected_sentence": "This file has things that were left out: animations.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "css_animation_unused_keyframes_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><style>@keyframes slide{from{opacity:0}to{opacity:1}}</style><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_animation_none_with_keyframes_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><style>@keyframes slide{from{opacity:0}to{opacity:1}} rect{animation:none}</style><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "webkit_writing_mode_vertical_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"80\" y=\"40\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"-webkit-writing-mode:vertical-rl\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "vertical_text"
+      ],
+      "expected_sentence": "This file has things that were left out: vertical text.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_features_text_shadow_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"text-shadow:2px 2px #000\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_features"
+      ],
+      "expected_sentence": "This file has things that were left out: extra text features.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_features_font_feature_settings_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"font-feature-settings:'smcp'\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_features"
+      ],
+      "expected_sentence": "This file has things that were left out: extra text features.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_features_font_variant_caps_all_small_caps_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"font-variant-caps:all-small-caps\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_features"
+      ],
+      "expected_sentence": "This file has things that were left out: extra text features.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_features_font_variant_caps_small_caps_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"font-variant-caps:small-caps\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_features_group_inherit_child_reset_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g style=\"text-shadow:2px 2px #000\"><text x=\"20\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"text-shadow:none\">Hi</text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_features_rect_only_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\" style=\"text-shadow:2px 2px #000;font-stretch:condensed\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_features_inkscape_initial_words_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"font-variant-ligatures:normal;font-variant-caps:normal;font-variant-numeric:normal;font-variant-east-asian:normal;font-stretch:normal;font-feature-settings:normal\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_outline_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\" style=\"outline:4px solid #c00\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: CSS box styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "css_box_root_background_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"background:#fde\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: CSS box styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "css_box_root_background_white_and_border_zero_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"background:#fff;border:0 solid #000;padding:0;box-shadow:none\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_shape_rendering_crisp_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\" shape-rendering=\"crispEdges\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: CSS box styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "css_box_shape_rendering_auto_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\" shape-rendering=\"auto\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "clip_path_unclosed_paren_url_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><clipPath id=\"c\"><rect width=\"20\" height=\"20\"/></clipPath></defs><rect width=\"40\" height=\"40\" fill=\"red\" clip-path=\"url(#c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "font_variant_invalid_attr_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g font-variant=\"small-caps\"><text x=\"10\" y=\"50\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" font-variant=\"bad\" style=\"font-variant:bad\">Hi</text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "webkit_mask_overridden_by_mask_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m\"><rect width=\"20\" height=\"20\" fill=\"white\"/></mask></defs><rect width=\"20\" height=\"20\" fill=\"red\" style=\"-webkit-mask:url(#m); mask:url(#m)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "mask_overridden_by_webkit_mask_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><mask id=\"m\"><rect width=\"20\" height=\"20\" fill=\"white\"/></mask></defs><rect width=\"20\" height=\"20\" fill=\"red\" style=\"mask:url(#m); -webkit-mask:url(#m)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "mask"
+      ],
+      "expected_sentence": "This file has things that were left out: masks.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "webkit_writing_mode_overridden_by_standard_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"50\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"-webkit-writing-mode:vertical-rl; writing-mode:horizontal-tb\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "writing_mode_overridden_by_webkit_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"50\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" style=\"writing-mode:horizontal-tb; -webkit-writing-mode:vertical-rl\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "vertical_text"
+      ],
+      "expected_sentence": "This file has things that were left out: vertical text.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "data_import_keyframes_and_outline_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><style>@import url(\"data:text/css,@keyframes f{from{opacity:0}to{opacity:1}} rect{animation:f 1s;outline:2px solid red}\");</style><rect width=\"20\" height=\"20\" fill=\"blue\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "animation",
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: animations and CSS box styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_features_unpainted_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"50\" font-family=\"Arial\" font-size=\"24\" fill=\"none\" style=\"text-shadow:2px 2px #000\">Hi</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "outline_transparent_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" fill=\"red\" style=\"outline:2px solid transparent\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "empty_group_and_zero_rect_css_box_motion_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g style=\"outline:2px solid red; offset-path:path('M0 0 L10 0')\"></g><rect width=\"0\" height=\"20\" fill=\"red\" style=\"outline:2px solid red; offset-path:path('M0 0 L10 0')\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "root_visibility_hidden_background_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\" style=\"visibility:hidden; background:red\"><rect width=\"20\" height=\"20\" fill=\"red\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "shape_rendering_unpainted_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" fill=\"none\" stroke=\"none\" shape-rendering=\"crispEdges\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "outline_color_transparent_after_outline_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"20\" height=\"20\" fill=\"red\" style=\"outline:2px solid red;outline-color:transparent\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "outline_on_ellipse_with_one_radius_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><ellipse cx=\"50\" cy=\"50\" rx=\"20\" fill=\"red\" style=\"outline:2px solid red\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: CSS box styles.",
+      "expected_overwrite_visible": true
     }
   ]
 }

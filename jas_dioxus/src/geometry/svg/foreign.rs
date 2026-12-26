@@ -4498,7 +4498,9 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
             here.clip_rule_evenodd = false;
         }
     }
+    // The CSS step has said it as an attribute; a style is asked only where that step did not run.
     if allow_css_ws
+        && !node.attrs.contains_key("white-space")
         && let Some(style) = node.attrs.get("style")
         && let Some(at) = style.find("white-space")
     {
