@@ -4858,3 +4858,35 @@ private func visName(_ v: Visibility) -> String {
     }
     #expect(sp.fillRule == .evenodd)
 }
+
+@Test func missingStrokeGradientUrlPaintsNoneOrFallback() throws {
+    func firstRect(_ body: String) throws -> Rect {
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="60" height="60">"# + body + "</svg>"
+        let doc = svgToDocument(svg)
+        guard case .rect(let r) = doc.layers.first?.children.first else {
+            throw NSError(domain: "SvgTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "expected rect"])
+        }
+        return r
+    }
+    for strokeVal in ["url(#no)", "url(#no) none", "url(#no) transparent"] {
+        let r = try firstRect(#"<rect x="5" y="5" width="40" height="40" fill="none" stroke="\#(strokeVal)" stroke-width="6"/>"#)
+        #expect(r.stroke == nil, "\(strokeVal) must not paint a black stroke")
+        #expect(r.strokeGradient == nil)
+    }
+    let rFb = try firstRect(#"<rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#no) red" stroke-width="6"/>"#)
+    let fbColor = try #require(rFb.stroke?.color)
+    let (cr, cg, cb, ca) = fbColor.toRgba()
+    #expect(abs(cr - 1.0) < 1e-6 && abs(cg) < 1e-6 && abs(cb) < 1e-6 && abs(ca - 1.0) < 1e-6)
+    #expect(rFb.strokeGradient == nil)
+
+    let rReal = try firstRect(
+        #"<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs><rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#g)" stroke-width="6"/>"#
+    )
+    let realCol = try #require(rReal.stroke?.color)
+    let (rr, rg, rb, ra) = realCol.toRgba()
+    #expect(abs(rr) < 1e-6 && abs(rg) < 1e-6 && abs(rb) < 1e-6 && abs(ra - 1.0) < 1e-6 && rReal.strokeGradient != nil)
+
+    let jasGrad = #"{&quot;angle&quot;:0.0,&quot;aspect_ratio&quot;:100.0,&quot;dither&quot;:false,&quot;method&quot;:&quot;classic&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0},{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}"#
+    let rJas = try firstRect(#"<rect jas:stroke-gradient="\#(jasGrad)" x="5" y="5" width="40" height="40" fill="none" stroke="url(#no)" stroke-width="6"/>"#)
+    #expect(rJas.stroke != nil && rJas.strokeGradient != nil)
+}

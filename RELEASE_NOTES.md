@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — A stroke whose gradient is missing no longer paints black (every app)
+
+**Affects:** an opened or pasted SVG where a shape's `stroke` names a missing gradient without a solid fallback colour (`stroke="url(#no)"`, `stroke="url(#no) none"`, or `stroke="url(#no) transparent"`).
+
+**Before:** all three apps painted a black stroke instead of nothing.
+
+**Now:** such a stroke paints nothing (matching Chrome), while an explicit fallback colour after the link (`stroke="url(#no) red"`) and a valid gradient stroke continue to paint as before.
+
+**Pinned by** `r900_missing_stroke_gradient_paints_none_or_fallback` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — `fill-rule="evenodd"` on polygons and polylines is kept when opening and saving SVG (every app)
 
 **Affects:** an opened or pasted SVG in which a `<polygon>` or `<polyline>` uses `fill-rule="evenodd"` directly, through CSS, inherited from an ancestor, or via `<use>`.

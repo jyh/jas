@@ -1700,15 +1700,17 @@ private func gradientAttrs(_ elem: Element) -> String {
     return s
 }
 
+private func readJasGradientAttr(_ node: XMLElement, _ key: String) -> Gradient? {
+    guard let raw = node.attribute(forName: key)?.stringValue,
+          let data = raw.data(using: .utf8),
+          let v = try? JSONSerialization.jsonObject(with: data) else { return nil }
+    return parseGradient(v)
+}
+
 /// The inverse of ``gradientAttrs(_:)``: an attribute that does not parse is
 /// ignored, as every other unreadable `jas:` attribute is.
 private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element {
-    func read(_ key: String) -> Gradient? {
-        guard let raw = node.attribute(forName: key)?.stringValue,
-              let data = raw.data(using: .utf8),
-              let v = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        return parseGradient(v)
-    }
+    func read(_ key: String) -> Gradient? { readJasGradientAttr(node, key) }
     func standard(_ key: String, _ e: Element, textNoSlot: Bool = false) -> (StdGradientPaint, String)? {
         guard let raw = node.attribute(forName: key)?.stringValue, let id = paintUrlId(raw),
               let def = SvgStdGradients.defs[id] else { return nil }
@@ -3304,13 +3306,25 @@ private func parseFill(_ node: XMLElement) -> Fill? {
 }
 
 private func parseStroke(_ node: XMLElement) -> Stroke? {
-    guard let val = node.attribute(forName: "stroke")?.stringValue else { return nil }
-    let low = cssAsciiLower(trimSvgWs(val))
-    guard low != "none" else { return nil }
-    // A `url(#g)` stroke keeps its Stroke, because the width lives there; its
-    // colour is the fallback when given, else black (I1b-2, as Rust).
-    let urlColor: Color? = paintUrlId(val) != nil ? (parseColor(paintFallback(val)) ?? .black) : nil
-    guard let c = urlColor ?? parseColor(val) else { return nil }
+    guard let val = node.attribute(forName: "stroke")?.stringValue,
+          cssAsciiLower(trimSvgWs(val)) != "none" else { return nil }
+    // A `url(#g)` stroke keeps a placeholder Stroke (for width, caps, joins)
+    // ONLY when `#g` is a known gradient or `jas:stroke-gradient` is present;
+    // otherwise a missing server with no colour fallback paints nothing (row 900).
+    let c: Color
+    if let gid = paintUrlId(val) {
+        if let fc = parseColorOpt(paintFallback(val)) {
+            c = fc
+        } else if SvgStdGradients.defs[gid] != nil || readJasGradientAttr(node, "jas:stroke-gradient") != nil {
+            c = .black
+        } else {
+            return nil
+        }
+    } else if let sc = parseColor(val) {
+        c = sc
+    } else {
+        return nil
+    }
     let width = toPt(attrF(node, "stroke-width", 1.0))
     let lcStr = node.attribute(forName: "stroke-linecap")?.stringValue ?? "butt"
     let ljStr = node.attribute(forName: "stroke-linejoin")?.stringValue ?? "miter"

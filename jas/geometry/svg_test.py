@@ -2691,6 +2691,61 @@ class SettleTextFullTest(absltest.TestCase):
         self.assertEqual(len(empty_wrap.layers[0].children), 1)
         self.assertIsInstance(empty_wrap.layers[0].children[0], Rect)
 
+    def test_missing_stroke_gradient_url_paints_none_or_fallback(self):
+        """Row 900: stroke='url(#no)' without a matching gradient paints none
+        (including 'none'/'transparent' fallbacks), keeps explicit fallback
+        colours, and keeps a placeholder Stroke for real or jas:stroke-gradient."""
+        for stroke_val in ("url(#no)", "url(#no) none", "url(#no) transparent"):
+            svg = (
+                '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">'
+                f'<rect x="5" y="5" width="40" height="40" fill="none" stroke="{stroke_val}" stroke-width="6"/>'
+                "</svg>"
+            )
+            r = svg_to_document(svg).layers[0].children[0]
+            self.assertIsNone(r.stroke, f"{stroke_val} must not paint a black stroke")
+            self.assertIsNone(r.stroke_gradient)
+
+        svg_fb = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">'
+            '<rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#no) red" stroke-width="6"/>'
+            "</svg>"
+        )
+        r_fb = svg_to_document(svg_fb).layers[0].children[0]
+        self.assertIsNotNone(r_fb.stroke)
+        self.assertEqual(r_fb.stroke.color.to_rgba(), (1.0, 0.0, 0.0, 1.0))
+        self.assertIsNone(r_fb.stroke_gradient)
+
+        # Control: real gradient keeps Stroke + stroke_gradient.
+        svg_real = (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60">'
+            '<defs><linearGradient id="g"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>'
+            '<rect x="5" y="5" width="40" height="40" fill="none" stroke="url(#g)" stroke-width="6"/>'
+            "</svg>"
+        )
+        r_real = svg_to_document(svg_real).layers[0].children[0]
+        self.assertIsNotNone(r_real.stroke)
+        self.assertEqual(r_real.stroke.color.to_rgba(), (0.0, 0.0, 0.0, 1.0))
+        self.assertIsNotNone(r_real.stroke_gradient)
+
+        # Control: jas:stroke-gradient with missing url(#no) still keeps Stroke + stroke_gradient.
+        jas_grad = (
+            '{&quot;angle&quot;:0.0,&quot;aspect_ratio&quot;:100.0,&quot;dither&quot;:false,'
+            '&quot;method&quot;:&quot;classic&quot;,&quot;nodes&quot;:[],&quot;stops&quot;:'
+            '[{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:0.0,&quot;g&quot;:0.0,&quot;r&quot;:1.0,&quot;space&quot;:&quot;rgb&quot;},'
+            '&quot;location&quot;:0.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0},'
+            '{&quot;color&quot;:{&quot;a&quot;:1.0,&quot;b&quot;:1.0,&quot;g&quot;:0.0,&quot;r&quot;:0.0,&quot;space&quot;:&quot;rgb&quot;},'
+            '&quot;location&quot;:100.0,&quot;midpoint_to_next&quot;:50.0,&quot;opacity&quot;:100.0}],'
+            '&quot;stroke_sub_mode&quot;:&quot;within&quot;,&quot;type&quot;:&quot;linear&quot;}'
+        )
+        svg_jas = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:jas="urn:jas:1" width="60" height="60">'
+            f'<rect jas:stroke-gradient="{jas_grad}" x="5" y="5" width="40" height="40" fill="none" stroke="url(#no)" stroke-width="6"/>'
+            "</svg>"
+        )
+        r_jas = svg_to_document(svg_jas).layers[0].children[0]
+        self.assertIsNotNone(r_jas.stroke)
+        self.assertIsNotNone(r_jas.stroke_gradient)
+
 
 if __name__ == "__main__":
     absltest.main()

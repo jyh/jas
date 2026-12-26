@@ -2245,9 +2245,14 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         val = node.get("stroke")
     if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
-    if _paint_url_id(val) is not None:
-        fb = _paint_fallback(val)
-        c = (_parse_color(fb) if fb and _ascii_lower(fb) != "none" else None) or RgbColor(0.0, 0.0, 0.0)
+    gid = _paint_url_id(val)
+    if gid is not None:
+        c = _parse_color_opt(_paint_fallback(val))
+        if c is None:
+            if gid in _ACTIVE_STD_GRADIENTS or _parse_jas_gradient_attr(node, "stroke-gradient") is not None:
+                c = RgbColor(0.0, 0.0, 0.0)
+            else:
+                return None
     else:
         c = _parse_color(val)
         if c is None:
