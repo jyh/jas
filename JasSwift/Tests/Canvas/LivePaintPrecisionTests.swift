@@ -14,7 +14,7 @@ import Testing
 
 private let size = 120
 
-private func renderBytes(_ elem: Element, precision: Double) -> [UInt8] {
+private func renderBytes(_ elem: Element, precision: Double? = nil) -> [UInt8] {
     let bytes = size * size * 4
     let buf = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes)
     defer { buf.deallocate() }
@@ -25,7 +25,11 @@ private func renderBytes(_ elem: Element, precision: Double) -> [UInt8] {
         space: CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
     )!
-    withCanvasPaintPrecision(precision) { drawElement(ctx, elem) }
+    if let precision {
+        withCanvasPaintPrecision(precision) { drawElement(ctx, elem) }
+    } else {
+        drawElement(ctx, elem)
+    }
     return Array(UnsafeBufferPointer(start: buf, count: bytes))
 }
 
@@ -50,4 +54,34 @@ private let union = Element.live(.compoundShape(CompoundShape(
     #expect(canvasPaintPrecision(store: store) == DEFAULT_PRECISION, "absent, the default")
     store.set("boolean_precision", 0.5)
     #expect(canvasPaintPrecision(store: store) == 0.5)
+}
+
+/// What one paint leaves out, and how finely it flattens, is nothing to a drawing
+/// made on another thread meanwhile. Both were one variable of the process, and a
+/// live copy was missing in one run of `paint/faded.json`.
+@Test func aPaintKeepsItsCullAndItsPrecisionToItself() {
+    let square = Element.rect(Rect(x: 20, y: 20, width: 40, height: 40, fill: Fill(color: .black)))
+    let alone = [renderBytes(square), renderBytes(union)]
+    var here: [[UInt8]] = [], there: [[UInt8]] = []
+    let far = CGRect(x: 5000, y: 5000, width: 10, height: 10)
+    withCanvasCull(dirtyDoc: far, docToDevice: .identity) {
+        withCanvasPaintPrecision(8) {
+            here = [renderBytes(square), renderBytes(union)]
+            let done = DispatchSemaphore(value: 0)
+            let other = Thread {
+                there = [renderBytes(square), renderBytes(union)]
+                done.signal()
+            }
+            other.start()
+            done.wait()
+        }
+    }
+    let after = [renderBytes(square), renderBytes(union)]
+    let left = !here[0].contains { $0 != 0 }, coarse = here[1] != alone[1]
+    #expect(left, "control: this paint leaves the square out")
+    #expect(coarse, "control: this paint is coarse")
+    let square2 = there[0] == alone[0], union2 = there[1] == alone[1], back = after == alone
+    #expect(square2, "the other thread's square was left out")
+    #expect(union2, "the other thread's union was coarse")
+    #expect(back, "both went back")
 }
