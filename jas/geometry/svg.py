@@ -14419,7 +14419,7 @@ def _hoist_legacy_transformed_ids(root: ET.Element) -> None:
                 src = ch
                 break
         container = src if src is not None else nd
-        kids = [c for c in container if _strip_ns(c.tag) != "title"]
+        kids = [c for c in container if _strip_ns(c.tag) not in ("title", "desc", "metadata")]
         if len(kids) == 1:
             cid = kids[0].attrib.get("id")
             if cid is not None:

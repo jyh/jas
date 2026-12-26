@@ -1322,8 +1322,6 @@ def _id_paths_in_document_order(doc) -> list[tuple[str, tuple[int, ...]]]:
         if children is not None:
             for i, child in enumerate(children):
                 walk(child, path + (i,))
-        elif getattr(elem, "child", None) is not None:
-            walk(elem.child, path + (0,))
 
     for li, layer in enumerate(doc.layers):
         children = getattr(layer, "children", None)

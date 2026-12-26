@@ -20,7 +20,7 @@ JAS_DIR = os.path.join(REPO_ROOT, "jas")
 if JAS_DIR not in sys.path:
     sys.path.insert(0, JAS_DIR)
 
-from document.controller import Controller
+from document.controller import Controller, _find_element_by_id
 from document.dependency_index import dependency_index, orphaned_references
 from document.model import Model
 from document.op_apply import op_apply
@@ -147,6 +147,13 @@ def _run_case(case: dict) -> list[str]:
     idx = dependency_index(doc)
     if "dangling" in checks and idx.dangling != checks["dangling"]:
         errs.append(f"{name}: dangling={idx.dangling!r} want {checks['dangling']!r}")
+    if "topo_order" in checks and idx.topo_order != checks["topo_order"]:
+        errs.append(f"{name}: topo_order={idx.topo_order!r} want {checks['topo_order']!r}")
+    if "cycles" in checks and idx.cycles != checks["cycles"]:
+        errs.append(f"{name}: cycles={idx.cycles!r} want {checks['cycles']!r}")
+    for fid in checks.get("find_by_id", []):
+        if _find_element_by_id(doc, fid) is None:
+            errs.append(f"{name}: _find_element_by_id({fid!r}) returned None")
     for target, want_refs in checks.get("rdeps", {}).items():
         got_refs = idx.rdeps.get(target, [])
         if got_refs != want_refs:

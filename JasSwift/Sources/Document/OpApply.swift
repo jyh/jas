@@ -114,8 +114,6 @@ private func idPathsInDocumentOrder(_ doc: Document) -> [(String, ElementPath)] 
             for (i, child) in g.children.enumerated() { walk(child, path + [i]) }
         case .layer(let l):
             for (i, child) in l.children.enumerated() { walk(child, path + [i]) }
-        case .live(.transformed(let t)):
-            walk(t.child, path + [0])
         default:
             break
         }

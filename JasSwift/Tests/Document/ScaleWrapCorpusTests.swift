@@ -346,6 +346,17 @@ struct ScaleWrapCorpusTests {
             if let wantDangling = checks["dangling"] as? [String], idx.dangling != wantDangling {
                 failures.append("\(name): dangling=\(idx.dangling) want \(wantDangling)")
             }
+            if let wantTopo = checks["topo_order"] as? [String], idx.topoOrder != wantTopo {
+                failures.append("\(name): topoOrder=\(idx.topoOrder) want \(wantTopo)")
+            }
+            if let wantCycles = checks["cycles"] as? [String], idx.cycles != wantCycles {
+                failures.append("\(name): cycles=\(idx.cycles) want \(wantCycles)")
+            }
+            if let findIds = checks["find_by_id"] as? [String] {
+                for fid in findIds where findElementById(doc, fid) == nil {
+                    failures.append("\(name): findElementById(\(fid)) returned nil")
+                }
+            }
             if let rdeps = checks["rdeps"] as? [String: [String]] {
                 for (target, wantRefs) in rdeps {
                     let gotRefs = idx.rdeps[target] ?? []

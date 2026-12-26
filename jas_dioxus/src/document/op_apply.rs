@@ -2064,13 +2064,6 @@ fn id_paths_in_document_order(
                 walk(child, path, out);
                 path.pop();
             }
-        } else if let crate::geometry::element::Element::Live(
-            crate::geometry::live::LiveVariant::Transformed(t),
-        ) = elem
-        {
-            path.push(0);
-            walk(&t.child, path, out);
-            path.pop();
         }
     }
     let mut out: Vec<(String, ElementPath)> = Vec::new();
@@ -4425,6 +4418,32 @@ mod scale_wrap_corpus_tests {
                     .collect();
                 if idx.dangling != want {
                     failures.push(format!("{name}: dangling={:?} want {want:?}", idx.dangling));
+                }
+            }
+            if let Some(want_topo) = checks.get("topo_order").and_then(|v| v.as_array()) {
+                let want: Vec<String> = want_topo
+                    .iter()
+                    .map(|s| s.as_str().expect("topo str").to_string())
+                    .collect();
+                if idx.topo_order != want {
+                    failures.push(format!("{name}: topo_order={:?} want {want:?}", idx.topo_order));
+                }
+            }
+            if let Some(want_cycles) = checks.get("cycles").and_then(|v| v.as_array()) {
+                let want: Vec<String> = want_cycles
+                    .iter()
+                    .map(|s| s.as_str().expect("cycle str").to_string())
+                    .collect();
+                if idx.cycles != want {
+                    failures.push(format!("{name}: cycles={:?} want {want:?}", idx.cycles));
+                }
+            }
+            if let Some(find_ids) = checks.get("find_by_id").and_then(|v| v.as_array()) {
+                for fid in find_ids {
+                    let id = fid.as_str().expect("find_by_id str");
+                    if crate::document::controller::find_element_by_id(doc, id).is_none() {
+                        failures.push(format!("{name}: find_element_by_id({id:?}) returned None"));
+                    }
                 }
             }
             if let Some(rdeps) = checks.get("rdeps").and_then(|v| v.as_object()) {

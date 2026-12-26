@@ -138,8 +138,10 @@ fn walk(
     out_edges: &mut BTreeMap<String, Vec<String>>,
     path: &mut Vec<usize>,
     prefix: &str,
+    inherited_id: Option<&str>,
 ) {
     let edges = || -> Vec<String> { element_dependencies(elem).into_iter().map(|r| r.0).collect() };
+    let mut next_inherited = inherited_id;
     if let Some(id) = &elem.common().id {
         // Insert the node into the targetable set (first occurrence wins).
         let is_first = targetable.insert(id.clone());
@@ -148,24 +150,30 @@ fn walk(
             if !edges.is_empty() {
                 out_edges.insert(id.clone(), edges);
             }
+            next_inherited = Some(id.as_str());
+        } else {
+            next_inherited = None;
         }
     } else {
-        // Row 325: an ID-LESS referrer records its edges under its path key,
-        // and is never targetable (nothing can name it).
+        // Row 325: an ID-LESS referrer records its edges under its enclosing
+        // TransformedElem's id (if wrapped) or its path key.
         let edges = edges();
         if !edges.is_empty() {
-            out_edges.insert(path_key(path, prefix), edges);
+            let key = inherited_id
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| path_key(path, prefix));
+            out_edges.entry(key).or_insert(edges);
         }
     }
     if let Some(children) = elem.children() {
         for (i, child) in children.iter().enumerate() {
             path.push(i);
-            walk(child, targetable, out_edges, path, prefix);
+            walk(child, targetable, out_edges, path, prefix, None);
             path.pop();
         }
     } else if let Element::Live(LiveVariant::Transformed(t)) = elem {
         path.push(0);
-        walk(&t.child, targetable, out_edges, path, prefix);
+        walk(&t.child, targetable, out_edges, path, prefix, next_inherited);
         path.pop();
     }
 }
@@ -200,7 +208,7 @@ pub fn dependency_index(doc: &Document) -> DependencyIndex {
     let mut targetable: BTreeSet<String> = BTreeSet::new();
     let mut out_edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (li, layer) in doc.layers.iter().enumerate() {
-        walk(layer, &mut targetable, &mut out_edges, &mut vec![li], "");
+        walk(layer, &mut targetable, &mut out_edges, &mut vec![li], "", None);
     }
     // A master's id-less referrers are keyed by its index in doc.symbols (its
     // stored order), not its place in this id-sorted walk.
@@ -210,7 +218,7 @@ pub fn dependency_index(doc: &Document) -> DependencyIndex {
             .cmp(b.common().id.as_deref().unwrap_or(""))
     });
     for (mi, master) in sorted_masters {
-        walk(master, &mut targetable, &mut out_edges, &mut vec![mi], "/symbols");
+        walk(master, &mut targetable, &mut out_edges, &mut vec![mi], "/symbols", None);
     }
 
     // Phase 2: build `deps` (sorted out-edges) and `rdeps` (reverse), and

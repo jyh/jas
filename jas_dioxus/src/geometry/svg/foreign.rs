@@ -1504,7 +1504,7 @@ fn hoist_legacy_transformed_ids(root: &mut XmlNode) {
                 .children
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| strip_ns(&c.tag) != "title")
+                .filter(|(_, c)| !matches!(strip_ns(&c.tag), "title" | "desc" | "metadata"))
                 .map(|(i, _)| i)
                 .collect();
             if non_title.len() == 1 {

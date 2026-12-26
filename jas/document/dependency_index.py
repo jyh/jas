@@ -129,18 +129,21 @@ def _walk(
     out_edges: dict[str, list[str]],
     path: tuple[int, ...] = (),
     prefix: str = "",
+    inherited_id: str | None = None,
 ) -> None:
     """Walk ``elem`` in canonical pre-order, recursing into **Group/Layer
     children only** (operands live under a separately-named ``operands`` field
     and are never entered -- the operands-opaque rule). Records, for every
     id-bearing element, its id in ``targetable`` and its out-edges in
     ``out_edges``. An ID-LESS element with out-edges records them under its
-    :func:`path_key` and is NOT targetable (nothing can name it).
+    enclosing ``TransformedElem``'s id (when wrapped) or its :func:`path_key`
+    and is NOT targetable (nothing can name it).
 
     First-occurrence-wins on a duplicate id (matches the resolver and the
     import-time uniqueness invariant; duplicates do not occur in a well-formed
     document)."""
     eid = getattr(elem, "id", None)
+    next_inherited = inherited_id
     if eid is not None:
         # Insert the node into the targetable set (first occurrence wins).
         if eid not in targetable:
@@ -148,18 +151,23 @@ def _walk(
             edges = _element_dependencies(elem)
             if edges:
                 out_edges[eid] = edges
+            next_inherited = eid
+        else:
+            next_inherited = None
     else:
         edges = _element_dependencies(elem)
         if edges:
-            out_edges[path_key(path, prefix)] = edges
+            key = inherited_id if inherited_id is not None else path_key(path, prefix)
+            if key not in out_edges:
+                out_edges[key] = edges
     # Group/Layer expose `children`; TransformedElem exposes `child`.
     # CompoundShape's operands live under `operands`, so they stay opaque.
     children = getattr(elem, "children", None)
     if children is not None:
         for i, child in enumerate(children):
-            _walk(child, targetable, out_edges, path + (i,), prefix)
+            _walk(child, targetable, out_edges, path + (i,), prefix, None)
     elif getattr(elem, "child", None) is not None:
-        _walk(elem.child, targetable, out_edges, path + (0,), prefix)
+        _walk(elem.child, targetable, out_edges, path + (0,), prefix, next_inherited)
 
 
 def dependency_index(doc: "Document") -> DependencyIndex:

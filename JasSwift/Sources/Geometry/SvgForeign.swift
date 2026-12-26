@@ -2849,7 +2849,12 @@ private func hoistLegacyTransformedIds(_ root: XMLElement) {
                 && $0.said("data-jas-transformed-source")?.utf8.elementsEqual("true".utf8) == true
         }
         let container = src ?? nd
-        let kids = elements(container).filter { !$0.tag.utf8.elementsEqual("title".utf8) }
+        let kids = elements(container).filter {
+            let t = $0.tag
+            return !t.utf8.elementsEqual("title".utf8)
+                && !t.utf8.elementsEqual("desc".utf8)
+                && !t.utf8.elementsEqual("metadata".utf8)
+        }
         if kids.count == 1, let cid = kids[0].said("id") {
             nd.say("id", cid)
             kids[0].say("id", nil)
