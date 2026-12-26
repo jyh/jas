@@ -2979,27 +2979,60 @@ fn parse_xml(input: &str) -> Option<XmlNode> {
     // Every line end is one line feed (XML 1.0 §2.11).
     let one_line_end = input.contains('\r').then(|| input.replace("\r\n", "\n").replace('\r', "\n"));
     let mut entities: Vec<(String, String)> = Vec::new();
-    let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
+    let (rest, skip_undef_entities) = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
     if entities.is_empty() {
-        let (mut root, trailing) = parse_xml_node(rest, false)?;
+        let (mut root, trailing) = parse_xml_node(rest, false, skip_undef_entities)?;
         if !is_valid_epilog(trailing) || !validate_namespaces_and_resolve_xlink(&mut root) {
             return None;
         }
         return Some(root);
     }
     let body = expand_entities(rest, &entities)?;
-    let (mut root, trailing) = parse_xml_node(&body, false)?;
+    let (mut root, trailing) = parse_xml_node(&body, false, skip_undef_entities)?;
     if !is_valid_epilog(trailing) || !validate_namespaces_and_resolve_xlink(&mut root) {
         return None;
     }
     Some(root)
 }
 
-/// What follows the comments, instructions and DOCTYPE before a root.
-fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
+/// Whether the pseudo-attributes of an `<?xml ...?>` declaration specify
+/// `standalone="yes"` (XML 1.0 §2.9).
+fn xml_decl_standalone_yes(mut rest: &str) -> bool {
+    loop {
+        let trimmed = rest.trim_start_matches(XML_WS);
+        if trimmed.len() == rest.len() || trimmed.is_empty() {
+            return false;
+        }
+        rest = trimmed;
+        let name_end = rest.find(|c: char| XML_WS.contains(&c) || c == '=').unwrap_or(rest.len());
+        if name_end == 0 {
+            return false;
+        }
+        let name = &rest[..name_end];
+        rest = rest[name_end..].trim_start_matches(XML_WS);
+        let Some(after_eq) = rest.strip_prefix('=') else { return false };
+        rest = after_eq.trim_start_matches(XML_WS);
+        let Some(q) = rest.chars().next().filter(|c| matches!(c, '"' | '\'')) else { return false };
+        let after_q = &rest[1..];
+        let Some(close) = after_q.find(q) else { return false };
+        let val = &after_q[..close];
+        if name == "standalone" {
+            return val == "yes";
+        }
+        rest = &after_q[close + 1..];
+    }
+}
+
+/// What follows the comments, instructions and DOCTYPE before a root, plus
+/// whether an external DTD subset (or internal-subset parameter entity
+/// reference) without `standalone="yes"` allows skipping undeclared entities
+/// (XML 1.0 §4.1, row 893).
+fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<(&'a str, bool)> {
     let mut rest = input.strip_prefix('\u{feff}').unwrap_or(input);
     let mut at_start = true;
     let mut seen_doctype = false;
+    let mut standalone_yes = false;
+    let mut has_external_dtd = false;
     loop {
         let trimmed = rest.trim_start_matches(XML_WS);
         if trimmed.len() != rest.len() {
@@ -3022,8 +3055,11 @@ fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Opt
             if !is_valid_xml_ncname(target) {
                 return None;
             }
-            if target.eq_ignore_ascii_case("xml") && (!at_start || target != "xml") {
-                return None;
+            if target.eq_ignore_ascii_case("xml") {
+                if !at_start || target != "xml" {
+                    return None;
+                }
+                standalone_yes = xml_decl_standalone_yes(&body[target_end..]);
             }
             rest = &after[end + 2..];
             at_start = false;
@@ -3032,10 +3068,12 @@ fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Opt
                 return None;
             }
             seen_doctype = true;
-            rest = parse_doctype(rest, entities)?;
+            let (after_dt, ext) = parse_doctype(rest, entities)?;
+            has_external_dtd = ext;
+            rest = after_dt;
             at_start = false;
         } else {
-            return Some(rest);
+            return Some((rest, has_external_dtd && !standalone_yes));
         }
     }
 }
@@ -3227,9 +3265,12 @@ fn parse_attlist_decl(s: &str) -> Option<&str> {
 }
 
 /// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
-/// internal subset and enforcing XML 1.0 / Namespaces 1.0 name rules matching
-/// Chrome (`Name` on DOCTYPE/ELEMENT/ATTLIST, `NCName` on ENTITY/NOTATION/PI).
-fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<&'a str> {
+/// internal subset, reporting whether the DOCTYPE declares an external DTD
+/// (`SYSTEM` / `PUBLIC`) or invokes a parameter entity (`%name;`) in its
+/// internal subset (XML 1.0 §4.1, row 893), and enforcing XML 1.0 / Namespaces
+/// 1.0 name rules matching Chrome (`Name` on DOCTYPE/ELEMENT/ATTLIST, `NCName`
+/// on ENTITY/NOTATION/PI, row 899).
+fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Option<(&'a str, bool)> {
     let after_kw = input.strip_prefix("<!DOCTYPE")?;
     let after_ws = after_kw.trim_start_matches(XML_WS);
     if after_ws.len() == after_kw.len() {
@@ -3240,10 +3281,15 @@ fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Op
         return None;
     }
     let mut rest = &after_ws[name_end..];
+    let after_name = rest.trim_start_matches(XML_WS);
+    let mut has_external_dtd = after_name
+        .strip_prefix("SYSTEM")
+        .or_else(|| after_name.strip_prefix("PUBLIC"))
+        .is_some_and(|s| s.starts_with(XML_WS));
     loop {
         rest = rest.trim_start_matches(XML_WS);
         if let Some(after_gt) = rest.strip_prefix('>') {
-            return Some(after_gt);
+            return Some((after_gt, has_external_dtd));
         }
         if let Some(after_lb) = rest.strip_prefix('[') {
             rest = after_lb;
@@ -3262,13 +3308,14 @@ fn parse_doctype<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Op
     loop {
         rest = rest.trim_start_matches(XML_WS);
         if let Some(after_rb) = rest.strip_prefix(']') {
-            return after_rb.trim_start_matches(XML_WS).strip_prefix('>');
+            return after_rb.trim_start_matches(XML_WS).strip_prefix('>').map(|s| (s, has_external_dtd));
         }
         if let Some(after_pct) = rest.strip_prefix('%') {
             let semi = after_pct.find(';')?;
             if !is_valid_xml_ncname(&after_pct[..semi]) {
                 return None;
             }
+            has_external_dtd = true;
             rest = &after_pct[semi + 1..];
         } else if let Some(after) = rest.strip_prefix("<!--") {
             let end = after.find("-->")?;
@@ -3374,7 +3421,7 @@ fn expand_entities(body: &str, entities: &[(String, String)]) -> Option<String> 
 ///
 /// Iterative (explicit heap stack) so arbitrarily deep SVG trees (e.g. 10,000
 /// nested `<g>` elements, row 615) parse without overflowing the call stack.
-fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)> {
+fn parse_xml_node(input: &str, initial_in_text: bool, skip_undef_entities: bool) -> Option<(XmlNode, &str)> {
     struct Frame {
         node: XmlNode,
         in_text: bool,
@@ -3400,7 +3447,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         return None;
     }
     let (tag, after_tag) = parse_tag_name(&input[1..])?;
-    let (attrs, mut rest, self_closing) = parse_attributes(after_tag)?;
+    let (attrs, mut rest, self_closing) = parse_attributes(after_tag, skip_undef_entities)?;
     let root = XmlNode { tag, attrs, children: Vec::new(), text: String::new() };
     if self_closing {
         return Some((root, rest));
@@ -3475,7 +3522,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         // Parse child element
         if rest.starts_with('<') {
             let (ctag, after_ctag) = parse_tag_name(&rest[1..])?;
-            let (cattrs, after_cattrs, c_self_closing) = parse_attributes(after_ctag)?;
+            let (cattrs, after_cattrs, c_self_closing) = parse_attributes(after_ctag, skip_undef_entities)?;
             let child = XmlNode { tag: ctag, attrs: cattrs, children: Vec::new(), text: String::new() };
             rest = after_cattrs;
             if c_self_closing {
@@ -3493,7 +3540,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
         if raw_text.contains("]]>") {
             return None;
         }
-        let decoded = unescape_xml(raw_text)?;
+        let decoded = unescape_xml(raw_text, skip_undef_entities)?;
         let top = stack.last_mut().unwrap();
         say(&mut top.node, top.in_text, &decoded);
         rest = &rest[end..];
@@ -4249,7 +4296,7 @@ fn parse_tag_name(input: &str) -> Option<(String, &str)> {
     Some((tag.to_string(), &input[end..]))
 }
 
-fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, bool)> {
+fn parse_attributes(mut input: &str, skip_undef_entities: bool) -> Option<(HashMap<String, String>, &str, bool)> {
     let mut attrs = HashMap::new();
     loop {
         let had_ws = input.starts_with(XML_WS);
@@ -4291,7 +4338,7 @@ fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, b
             return None;
         }
         // A line end or tab in a value is a space (XML 1.0 §3.3.3).
-        let value = unescape_xml(&raw_val.replace(['\n', '\t', '\r'], " "))?;
+        let value = unescape_xml(&raw_val.replace(['\n', '\t', '\r'], " "), skip_undef_entities)?;
         input = &input[end + 1..];
         // XML 1.0 §3.1 WFC: Unique Att Spec — duplicate attribute name is ill-formed.
         if attrs.insert(name.to_string(), value).is_some() {
@@ -4304,7 +4351,7 @@ fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, b
 /// number. What it puts in is never read again (`&amp;lt;` is `&lt;`, four
 /// letters a person typed). Returns `None` on any bare `&`, unknown entity,
 /// malformed numeric reference, or disallowed XML 1.0 character (XML 1.0 §2.2, §4.1).
-fn unescape_xml(s: &str) -> Option<String> {
+fn unescape_xml(s: &str, skip_undef_entities: bool) -> Option<String> {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(at) = rest.find('&') {
@@ -4319,22 +4366,28 @@ fn unescape_xml(s: &str) -> Option<String> {
             "quot" => '"',
             "apos" => '\'',
             n => {
-                let n = n.strip_prefix('#')?;
-                let code = match n.strip_prefix('x') {
-                    Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                        u32::from_str_radix(hex, 16).ok()?
+                if let Some(n) = n.strip_prefix('#') {
+                    let code = match n.strip_prefix('x') {
+                        Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                            u32::from_str_radix(hex, 16).ok()?
+                        }
+                        Some(_) => return None,
+                        None if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
+                            // XML decimal character reference (`&#10;`), integer Unicode scalar value.
+                            n.parse::<u32>().ok()?
+                        }
+                        None => return None,
+                    };
+                    if !is_xml_char(code) {
+                        return None;
                     }
-                    Some(_) => return None,
-                    None if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => {
-                        // XML decimal character reference (`&#10;`), integer Unicode scalar value.
-                        n.parse::<u32>().ok()?
-                    }
-                    None => return None,
-                };
-                if !is_xml_char(code) {
+                    char::from_u32(code)?
+                } else if skip_undef_entities && !n.contains(':') && is_valid_xml_name(n) {
+                    rest = &rest[end + 1..];
+                    continue;
+                } else {
                     return None;
                 }
-                char::from_u32(code)?
             }
         };
         out.push(c);
@@ -22233,7 +22286,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 129);
+        assert_eq!(cases.len(), 149);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
@@ -22279,8 +22332,10 @@ mod damaged_path_data_tests {
                     Err(params) if serde_json::json!(said(&params)) == notice["lines"] => {}
                     other => failed.push(format!("{name}: opened, or said {:?}", other.map(|_| ()).map_err(|p| said(&p)))),
                 }
+                let paste_as_svg = c.get("paste_as_svg").and_then(|v| v.as_bool()).unwrap_or(true);
                 match crate::document::op_apply::paste_refused_notice_params(Some(svg)) {
-                    Some(params) if serde_json::json!(said(&params)) == paste_notice["lines"] => {}
+                    Some(params) if paste_as_svg && serde_json::json!(said(&params)) == paste_notice["lines"] => {}
+                    None if !paste_as_svg => {}
                     other => failed.push(format!("{name}: paste refused notice {:?}", other.map(|p| said(&p)))),
                 }
                 let fallback = svg_to_document(svg);
@@ -22329,6 +22384,35 @@ mod damaged_path_data_tests {
             }
         }
         assert!(failed.is_empty(), "broken_xml.json mismatches ({}/{}):\n{}", failed.len(), cases.len(), failed.join("\n"));
+    }
+
+    #[test]
+    fn svg_external_dtd_skipped_entities_and_leading_bom() {
+        // Row 893: direct Document assertions for leading BOM vs BOM after DOCTYPE,
+        // and skipped undeclared entities under an external DTD.
+        let ok_bom = "\u{feff}<!DOCTYPE svg><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"b1\" width=\"10\" height=\"10\"/></svg>";
+        let doc_bom = try_svg_to_document(ok_bom).expect("leading BOM opens");
+        assert_eq!(doc_bom.layers[0].children().unwrap()[0].common().id.as_deref(), Some("b1"));
+        let bad_bom = "<!DOCTYPE svg>\u{feff}<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>";
+        assert!(try_svg_to_document(bad_bom).is_none());
+
+        let attr_svg = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd"><svg xmlns="&g;http://www.w3.org/2000/svg"><rect id="&g;r1" width="10" height="10"/></svg>"#;
+        let doc_attr = try_svg_to_document(attr_svg).expect("ext DTD attr opens");
+        assert_eq!(doc_attr.layers[0].children().unwrap()[0].common().id.as_deref(), Some("r1"));
+
+        let text_svg = r#"<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20">a&g;b&amp;g;</text></svg>"#;
+        let doc_text = try_svg_to_document(text_svg).expect("ext DTD text opens");
+        let Element::Text(t) = &*doc_text.layers[0].children().unwrap()[0] else { panic!("expected Text") };
+        assert_eq!(t.content(), "ab&g;");
+
+        let cdata_svg = r#"<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20"><![CDATA[a&g;b]]></text></svg>"#;
+        let doc_cdata = try_svg_to_document(cdata_svg).expect("ext DTD CDATA opens");
+        let Element::Text(tc) = &*doc_cdata.layers[0].children().unwrap()[0] else { panic!("expected Text") };
+        assert_eq!(tc.content(), "a&g;b");
+
+        let ref_svg = r#"<!DOCTYPE svg SYSTEM "x.dtd" [<!ENTITY a "X&b;Y">]><svg xmlns="http://www.w3.org/2000/svg"><rect id="&a;" width="10" height="10"/></svg>"#;
+        let doc_ref = try_svg_to_document(ref_svg).expect("ext DTD internal entity ref opens");
+        assert_eq!(doc_ref.layers[0].children().unwrap()[0].common().id.as_deref(), Some("XY"));
     }
 
     #[test]

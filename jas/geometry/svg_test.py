@@ -2746,6 +2746,29 @@ class SettleTextFullTest(absltest.TestCase):
         self.assertIsNotNone(r_jas.stroke)
         self.assertIsNotNone(r_jas.stroke_gradient)
 
+    def test_external_dtd_skipped_entity_in_text_and_unread(self):
+        from geometry.svg import try_svg_to_document, _svg_unread_parts_counted
+
+        svg = (
+            '<!DOCTYPE svg SYSTEM "x.dtd">'
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            '<defs><filter id="f"/><rect id="r" width="10" height="10"/></defs>'
+            '<use xlink:href="#r" filter="url(#f)"/>'
+            '<text id="t1" x="10" y="20">a&g;b</text>'
+            '</svg>'
+        )
+        doc = try_svg_to_document(svg)
+        self.assertIsNotNone(doc)
+        kids = doc.layers[0].children
+        self.assertEqual(len(kids), 2)
+        self.assertEqual(kids[1].id, "t1")
+        self.assertEqual(kids[1].content, "ab")
+        parts, _, _ = _svg_unread_parts_counted(svg)
+        self.assertIn("filter", parts)
+        # Without an external DTD, or with a truncated root after skipped entity, still refused.
+        self.assertIsNone(try_svg_to_document('<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg"><text>a&g;b</text></svg>'))
+        self.assertIsNone(try_svg_to_document('<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text>a&g;b</text>'))
+
 
 if __name__ == "__main__":
     absltest.main()

@@ -2654,7 +2654,7 @@ private func everyFieldTspan() -> Tspan {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_open_notice/broken_xml.json"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count == 129)
+    #expect(cases.count == 149)
     let notice = try #require(fixture["refused_notice"] as? [String: Any])
     let pasteNotice = try #require(fixture["paste_refused_notice"] as? [String: Any])
     let filename = try #require(notice["filename"] as? String)
@@ -2690,10 +2690,15 @@ private func everyFieldTspan() -> Tspan {
             } else {
                 Issue.record("\(name): opened")
             }
-            if let pasteParams = pasteRefusedNoticeParams(svg) {
-                #expect(said(pasteParams) == pasteLines, "\(name): paste refused notice")
+            let pasteAsSvg = (c["paste_as_svg"] as? Bool) ?? true
+            if pasteAsSvg {
+                if let pasteParams = pasteRefusedNoticeParams(svg) {
+                    #expect(said(pasteParams) == pasteLines, "\(name): paste refused notice")
+                } else {
+                    Issue.record("\(name): expected paste refused notice")
+                }
             } else {
-                Issue.record("\(name): expected paste refused notice")
+                #expect(pasteRefusedNoticeParams(svg) == nil, "\(name): expected no paste refused notice")
             }
             let fallback = svgToDocument(svg)
             #expect(fallback.layers.count == 1, "\(name): expected 1 layer")
@@ -2723,6 +2728,38 @@ private func everyFieldTspan() -> Tspan {
     for silent in [nil, "", "hello", "<b>not svg</b>", "   "] as [String?] {
         #expect(pasteRefusedNoticeParams(silent) == nil, "silent payload \(String(describing: silent))")
     }
+}
+
+/// Row 893: direct Document assertions for leading BOM vs BOM after DOCTYPE,
+/// and skipped undeclared entities under an external DTD.
+@Test func svgExternalDtdSkippedEntitiesAndLeadingBom() throws {
+    let okBom = "\u{FEFF}<!DOCTYPE svg><svg xmlns=\"http://www.w3.org/2000/svg\"><rect id=\"b1\" width=\"10\" height=\"10\"/></svg>"
+    let docBom = try #require(trySvgToDocument(okBom))
+    #expect(docBom.layers[0].children[0].id == "b1")
+    let badBom = "<!DOCTYPE svg>\u{FEFF}<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>"
+    #expect(trySvgToDocument(badBom) == nil)
+
+    let attrSvg = ##"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "x.dtd"><svg xmlns="&g;http://www.w3.org/2000/svg"><rect id="&g;r1" width="10" height="10"/></svg>"##
+    let docAttr = try #require(trySvgToDocument(attrSvg))
+    #expect(docAttr.layers[0].children[0].id == "r1")
+
+    let textSvg = ##"<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20">a&g;b&amp;g;</text></svg>"##
+    let docText = try #require(trySvgToDocument(textSvg))
+    guard case .text(let t) = docText.layers[0].children[0] else {
+        Issue.record("expected Text"); return
+    }
+    #expect(t.content == "ab&g;")
+
+    let cdataSvg = ##"<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20"><![CDATA[a&g;b]]></text></svg>"##
+    let docCdata = try #require(trySvgToDocument(cdataSvg))
+    guard case .text(let tc) = docCdata.layers[0].children[0] else {
+        Issue.record("expected Text"); return
+    }
+    #expect(tc.content == "a&g;b")
+
+    let refSvg = ##"<!DOCTYPE svg SYSTEM "x.dtd" [<!ENTITY a "X&b;Y">]><svg xmlns="http://www.w3.org/2000/svg"><rect id="&a;" width="10" height="10"/></svg>"##
+    let docRef = try #require(trySvgToDocument(refSvg))
+    #expect(docRef.layers[0].children[0].id == "XY")
 }
 
 /// Row 860: undeclared `xlink:href` resolves its target and feeds unread-parts.

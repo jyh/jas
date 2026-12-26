@@ -136,9 +136,11 @@ func svgBodyForParser(_ svg: String) -> String? {
     // Every line end is one line feed (XML 1.0 §2.11).
     let one = svg.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     var entities: [(String, String)] = []
-    guard let rest = afterProlog(one, &entities),
-          let body = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities),
-          !holdsAStrayAmpersand(body) else { return nil }
+    var skipUndefEntities = false
+    guard let rest = afterProlog(one, &entities, &skipUndefEntities),
+          let expanded = entities.isEmpty ? String(rest) : expandEntities(String(rest), entities) else { return nil }
+    let body = skipUndefEntities ? stripSkippedEntities(expanded) : expanded
+    guard !holdsAStrayAmpersand(body) else { return nil }
     return body
 }
 
@@ -878,14 +880,45 @@ private func isValidXmlQName(_ s: Substring) -> Bool {
     return isValidXmlNcName(s)
 }
 
-/// What follows the comments, instructions and DOCTYPE before a root.
-private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) -> Substring? {
+/// Whether the pseudo-attributes of an `<?xml ...?>` declaration specify
+/// `standalone="yes"` (XML 1.0 §2.9). Mirrors Rust `xml_decl_standalone_yes`.
+private func xmlDeclStandaloneYes(_ body: Substring) -> Bool {
+    var rest = body
+    while true {
+        let trimmed = rest.drop(while: isXmlWsChar)
+        if trimmed.startIndex == rest.startIndex || trimmed.isEmpty { return false }
+        rest = trimmed
+        let nameEnd = rest.firstIndex(where: { isXmlWsChar($0) || $0 == "=" }) ?? rest.endIndex
+        if nameEnd == rest.startIndex { return false }
+        let name = rest[..<nameEnd]
+        rest = rest[nameEnd...].drop(while: isXmlWsChar)
+        guard rest.utf8.first == 0x3D else { return false } // '='
+        rest = rest.dropFirst().drop(while: isXmlWsChar)
+        guard let q = rest.first, q == "\"" || q == "'" else { return false }
+        let afterQ = rest.dropFirst()
+        guard let close = afterQ.firstIndex(of: q) else { return false }
+        let val = afterQ[..<close]
+        if name.utf8.elementsEqual("standalone".utf8) {
+            return val.utf8.elementsEqual("yes".utf8)
+        }
+        rest = afterQ[afterQ.index(after: close)...]
+    }
+}
+
+/// What follows the comments, instructions and DOCTYPE before a root, plus
+/// whether an external DTD subset (or internal-subset parameter entity
+/// reference) without `standalone="yes"` allows skipping undeclared entities
+/// (XML 1.0 §4.1, row 893). Requires the root to begin with `<` so a `U+FEFF`
+/// after a prolog construct is refused instead of dropped by Foundation.
+private func afterProlog(_ svg: String, _ entities: inout [(String, String)], _ skipUndefEntities: inout Bool) -> Substring? {
     var rest = Substring(svg)
     if rest.unicodeScalars.first?.value == 0xFEFF {
         rest = rest[rest.unicodeScalars.index(after: rest.unicodeScalars.startIndex)...]
     }
     var atStart = true
     var seenDoctype = false
+    var standaloneYes = false
+    var hasExternalDtd = false
     while true {
         let trimmed = rest.drop(while: isXmlWsChar)
         if trimmed.startIndex != rest.startIndex {
@@ -908,17 +941,22 @@ private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) ->
             if !isValidXmlNcName(target) { return nil }
             let isXml = target.utf8.elementsEqual("xml".utf8)
             let isXmlCI = target.utf8.count == 3 && target.lowercased().utf8.elementsEqual("xml".utf8)
-            if isXmlCI && (!atStart || !isXml) { return nil }
+            if isXmlCI {
+                if !atStart || !isXml { return nil }
+                standaloneYes = xmlDeclStandaloneYes(body[targetEnd...])
+            }
             rest = after[end.upperBound...]
             atStart = false
         } else if rest.hasPrefix("<!DOCTYPE") {
             let afterKw = rest.dropFirst(9)
             guard !seenDoctype, let first = afterKw.first, isXmlWsChar(first) else { return nil }
             seenDoctype = true
-            guard let after = skipDoctype(rest, &entities) else { return nil }
+            guard let after = skipDoctype(rest, &entities, &hasExternalDtd) else { return nil }
             rest = after
             atStart = false
         } else {
+            guard rest.utf8.first == 0x3C else { return nil }
+            skipUndefEntities = hasExternalDtd && !standaloneYes
             return rest
         }
     }
@@ -1078,15 +1116,24 @@ private func parseAttlistDecl(_ s: Substring) -> Substring? {
 }
 
 /// Skip `<!DOCTYPE ... [ ... ]>`, keeping each `<!ENTITY name "value">` of its
-/// internal subset and enforcing XML 1.0 / Namespaces 1.0 name rules matching
-/// Chrome (`Name` on DOCTYPE/ELEMENT/ATTLIST, `NCName` on ENTITY/NOTATION/PI).
-private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)]) -> Substring? {
+/// internal subset, recording whether the DOCTYPE declares an external DTD
+/// (`SYSTEM` / `PUBLIC`) or invokes a parameter entity (`%name;`) in its
+/// internal subset (XML 1.0 §4.1, row 893), and enforcing XML 1.0 / Namespaces
+/// 1.0 name rules matching Chrome (`Name` on DOCTYPE/ELEMENT/ATTLIST, `NCName`
+/// on ENTITY/NOTATION/PI, row 899).
+private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)], _ hasExternalDtd: inout Bool) -> Substring? {
     guard let afterKw = stripUtf8Prefix(input, "<!DOCTYPE") else { return nil }
     let afterWs = dropXmlWsUtf8(afterKw)
     guard afterWs.startIndex != afterKw.startIndex,
           let nameEnd = afterWs.utf8.firstIndex(where: { isXmlWsByte($0) || $0 == 0x5B || $0 == 0x3E }),
           isValidXmlName(afterWs[..<nameEnd]) else { return nil }
     var rest = afterWs[nameEnd...]
+    let afterName = dropXmlWsUtf8(rest)
+    if let afterSys = stripUtf8Prefix(afterName, "SYSTEM"), let b = afterSys.utf8.first, isXmlWsByte(b) {
+        hasExternalDtd = true
+    } else if let afterPub = stripUtf8Prefix(afterName, "PUBLIC"), let b = afterPub.utf8.first, isXmlWsByte(b) {
+        hasExternalDtd = true
+    }
     while true {
         rest = dropXmlWsUtf8(rest)
         if let afterGt = stripUtf8Prefix(rest, ">") { return afterGt }
@@ -1115,6 +1162,7 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
         if let afterPct = stripUtf8Prefix(rest, "%") {
             guard let semi = afterPct.utf8.firstIndex(of: 0x3B),
                   isValidXmlNcname(afterPct[..<semi]) else { return nil }
+            hasExternalDtd = true
             rest = afterPct[afterPct.utf8.index(after: semi)...]
         } else if let after = stripUtf8Prefix(rest, "<!--") {
             guard let end = findUtf8Seq(after, commentClose) else { return nil }
@@ -1179,6 +1227,137 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
             return nil
         }
     }
+}
+
+/// Remove undeclared named entity references (`&name;` where `name` is a valid
+/// XML NCName and not one of the five predefined XML entities) ONLY inside
+/// element character data and quoted attribute values (never in tag markup,
+/// attribute names, comments, PIs, CDATA sections, or epilog) when an external
+/// DTD allows non-validating parsers to skip them (XML 1.0 §4.1, row 893).
+/// Malformed references (`&1a;`, `&a:b;`, `&;`, bare `&`) and references in
+/// tag markup or epilog are left intact so `holdsAStrayAmpersand` and
+/// Foundation refuse them.
+private func stripSkippedEntities(_ body: String) -> String {
+    guard body.utf8.contains(0x26) else { return body }
+    let bytes = Array(body.utf8)
+    let n = bytes.count
+    var out: [UInt8] = []
+    out.reserveCapacity(n)
+    func hasPrefix(_ pat: [UInt8], at pos: Int) -> Bool {
+        guard pos + pat.count <= n else { return false }
+        for k in 0..<pat.count { if bytes[pos + k] != pat[k] { return false } }
+        return true
+    }
+    func findSeq(_ pat: [UInt8], from pos: Int) -> Int? {
+        guard pos + pat.count <= n else { return nil }
+        var j = pos
+        let limit = n - pat.count
+        while j <= limit {
+            var ok = true
+            for k in 0..<pat.count {
+                if bytes[j + k] != pat[k] { ok = false; break }
+            }
+            if ok { return j }
+            j += 1
+        }
+        return nil
+    }
+    let commentStart: [UInt8] = Array("<!--".utf8)
+    let commentEnd: [UInt8] = Array("-->".utf8)
+    let cdataStart: [UInt8] = Array("<![CDATA[".utf8)
+    let cdataEnd: [UInt8] = Array("]]>".utf8)
+    let piStart: [UInt8] = Array("<?".utf8)
+    let piEnd: [UInt8] = Array("?>".utf8)
+    let builtins: [[UInt8]] = ["amp", "lt", "gt", "quot", "apos"].map { Array($0.utf8) }
+    func trySkipEntity(at pos: Int) -> Int? {
+        var j = pos + 1
+        while j < n && bytes[j] != 0x3B && bytes[j] != 0x26 && bytes[j] != 0x3C
+            && bytes[j] != 0x20 && bytes[j] != 0x09 && bytes[j] != 0x0A && bytes[j] != 0x0D {
+            j += 1
+        }
+        guard j < n && bytes[j] == 0x3B && j > pos + 1 && bytes[pos + 1] != 0x23 else { return nil }
+        let nameBytes = bytes[(pos + 1)..<j]
+        if builtins.contains(where: { $0.elementsEqual(nameBytes) }) || nameBytes.contains(0x3A) {
+            return nil
+        }
+        let nameStr = String(decoding: nameBytes, as: UTF8.self)
+        return isValidXmlName(Substring(nameStr)) ? (j + 1) : nil
+    }
+    var depth = 0
+    var seenRoot = false
+    var inTag = false
+    var inEndTag = false
+    var quote: UInt8 = 0
+    var sawEq = false
+    var i = 0
+    while i < n {
+        let b = bytes[i]
+        if !inTag {
+            if b == 0x3C { // '<'
+                if hasPrefix(commentStart, at: i), let end = findSeq(commentEnd, from: i + 4) {
+                    out.append(contentsOf: bytes[i..<(end + 3)])
+                    i = end + 3
+                    continue
+                }
+                if hasPrefix(cdataStart, at: i), let end = findSeq(cdataEnd, from: i + 9) {
+                    out.append(contentsOf: bytes[i..<(end + 3)])
+                    i = end + 3
+                    continue
+                }
+                if hasPrefix(piStart, at: i), let end = findSeq(piEnd, from: i + 2) {
+                    out.append(contentsOf: bytes[i..<(end + 2)])
+                    i = end + 2
+                    continue
+                }
+                if i + 1 < n && bytes[i + 1] == 0x2F { // '</'
+                    inTag = true
+                    inEndTag = true
+                    quote = 0
+                    sawEq = false
+                } else if !(seenRoot && depth == 0) {
+                    seenRoot = true
+                    depth += 1
+                    inTag = true
+                    inEndTag = false
+                    quote = 0
+                    sawEq = false
+                }
+            } else if b == 0x26 && depth > 0 { // '&' in element text
+                if let next = trySkipEntity(at: i) {
+                    i = next
+                    continue
+                }
+            }
+        } else if quote != 0 {
+            if b == quote {
+                quote = 0
+            } else if b == 0x26 { // '&' in quoted attribute value
+                if let next = trySkipEntity(at: i) {
+                    i = next
+                    continue
+                }
+            }
+        } else {
+            if !inEndTag && sawEq && (b == 0x22 || b == 0x27) {
+                quote = b
+                sawEq = false
+            } else if b == 0x3E { // '>'
+                if inEndTag || (i > 0 && bytes[i - 1] == 0x2F) {
+                    if depth > 0 { depth -= 1 }
+                }
+                inTag = false
+                inEndTag = false
+                sawEq = false
+            } else if b == 0x3D { // '='
+                sawEq = true
+            } else if b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D {
+                sawEq = false
+            }
+        }
+        out.append(b)
+        i += 1
+    }
+    return String(decoding: out, as: UTF8.self)
 }
 
 /// `&name;` as the DOCTYPE defines it. An entity may use one defined before it.
