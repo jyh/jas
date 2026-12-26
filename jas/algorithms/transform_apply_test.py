@@ -22,3 +22,48 @@ def test_shear_positive_angle_follows_shear_tool_spec():
     assert abs(hx - 10.0) < 1e-12 and abs(hy + 10.0) < 1e-12
     vx, vy = shear_matrix(45.0, "vertical", 0.0, 0.0, 0.0).apply_point(10.0, 0.0)
     assert abs(vx - 10.0) < 1e-12 and abs(vy + 10.0) < 1e-12
+
+
+def test_shared_transform_apply_corpus():
+    """Shared corpus ``test_fixtures/algorithms/transform_apply.json``."""
+    import json
+    import os
+    from algorithms.transform_apply import scale_matrix, stroke_width_factor
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "transform_apply.json")
+    with open(fixture, encoding="utf-8") as fh:
+        vectors = [v for v in json.load(fh)["vectors"] if not v.get("_skip", False)]
+
+    checked = 0
+    for tc in vectors:
+        fn = tc["function"]
+        want = tc["expected"]
+        if fn == "stroke_width_factor":
+            got = stroke_width_factor(tc.get("sx", 1.0), tc.get("sy", 1.0))
+            assert abs(got - want["factor"]) <= 1e-12, f"{tc['name']}: {got} != {want['factor']}"
+        else:
+            if fn == "scale_matrix":
+                t = scale_matrix(tc.get("sx", 1.0), tc.get("sy", 1.0), tc.get("rx", 0.0), tc.get("ry", 0.0))
+            elif fn == "rotate_matrix":
+                t = rotate_matrix(tc.get("theta_deg", 0.0), tc.get("rx", 0.0), tc.get("ry", 0.0))
+            elif fn == "shear_matrix":
+                t = shear_matrix(
+                    tc.get("angle_deg", 0.0),
+                    tc.get("axis", "horizontal"),
+                    tc.get("axis_angle_deg", 0.0),
+                    tc.get("rx", 0.0),
+                    tc.get("ry", 0.0),
+                )
+            else:
+                raise AssertionError(f"Unknown transform_apply function: {fn}")
+            got_m = [t.a, t.b, t.c, t.d, t.e, t.f]
+            assert len(got_m) == len(want["m"]), f"{tc['name']}: matrix length {len(got_m)} != {len(want['m'])}"
+            for g, w in zip(got_m, want["m"], strict=True):
+                assert abs(g - w) <= 1e-12, f"{tc['name']}: m {got_m} != {want['m']}"
+            ox, oy = t.apply_point(0.0, 0.0)
+            assert abs(ox - want["origin_image"][0]) <= 1e-12 and abs(oy - want["origin_image"][1]) <= 1e-12, tc["name"]
+            px, py = t.apply_point(100.0, 40.0)
+            assert abs(px - want["probe_image"][0]) <= 1e-12 and abs(py - want["probe_image"][1]) <= 1e-12, tc["name"]
+        checked += 1
+    assert checked >= 22, f"expected >= 22 vectors, checked {checked}"

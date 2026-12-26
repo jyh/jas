@@ -61,6 +61,29 @@ class MeasureTest(absltest.TestCase):
         with self.assertRaises(AttributeError):
             m.value = 20
 
+    def test_shared_measure_corpus(self):
+        """Shared corpus ``test_fixtures/algorithms/measure.json``."""
+        import json
+        import os
+
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        fixture = os.path.join(root, "test_fixtures", "algorithms", "measure.json")
+        with open(fixture, encoding="utf-8") as fh:
+            raw = json.load(fh)
+        vectors = raw if isinstance(raw, list) else raw["vectors"]
+        vectors = [v for v in vectors if not v.get("_skip", False)]
+
+        unit_map = {
+            "px": Unit.PX, "pt": Unit.PT, "pc": Unit.PC, "in": Unit.IN,
+            "cm": Unit.CM, "mm": Unit.MM, "em": Unit.EM, "rem": Unit.REM,
+        }
+        checked = 0
+        for tc in vectors:
+            got = Measure(tc["value"], unit_map[tc["unit"]]).to_px(tc.get("font_size", 16.0))
+            self.assertAlmostEqual(got, tc["expected"], delta=1e-4, msg=tc["name"])
+            checked += 1
+        self.assertGreaterEqual(checked, 9)
+
 
 if __name__ == "__main__":
     absltest.main()

@@ -2586,18 +2586,10 @@ class CanvasWidget(QWidget):
         # Pasteboard: medium gray. Artboard fills draw white over it
         # so the artboard reads as "paper on a layout table".
         painter.fillRect(self.rect(), QColor(120, 120, 120))
-        # Sync model viewport size with canvas widget bounds. First-
-        # time syncs re-center on the active artboard (the
-        # construction-time default 888x900 is replaced).
-        cw = float(self.width())
-        ch = float(self.height())
-        if cw > 0 and ch > 0:
-            was_default = (abs(self._model.viewport_w - 888.0) < 0.5
-                           and abs(self._model.viewport_h - 900.0) < 0.5)
-            self._model.viewport_w = cw
-            self._model.viewport_h = ch
-            if was_default:
-                self._model.center_view_on_current_artboard()
+        # Sync model viewport size with canvas widget bounds. The first
+        # positive report re-centers on the active artboard once (tracked
+        # by model.viewport_measured, not by comparing against 888x900).
+        self._model.sync_viewport_size(float(self.width()), float(self.height()))
         # Apply view transform: zoom + pan. Z-layers 2-9 draw in
         # document coordinates; QPainter translates them to screen
         # pixels. Tool overlay is drawn AFTER restoring identity

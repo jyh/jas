@@ -983,3 +983,142 @@ def test_add_grapheme_spacing_skips_joined_scripts():
         )
     base = [10.0, 10.0, 10.0, 10.0]
     assert add_grapheme_spacing("سلام", base, 0.0) == base
+
+
+def _fixed_measure(char_width: float, pairs: dict):
+    def _measure(s: str) -> float:
+        if not s:
+            return 0.0
+        total = len(s) * char_width
+        for i in range(len(s) - 1):
+            total += pairs.get(s[i:i + 2], 0.0)
+        return total
+    return _measure
+
+
+def test_shared_text_layout_corpus():
+    """Shared corpus ``test_fixtures/algorithms/text_layout.json``."""
+    import json
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "text_layout.json")
+    with open(fixture, encoding="utf-8") as fh:
+        vectors = [v for v in json.load(fh)["vectors"] if not v.get("_skip", False)]
+
+    checked = 0
+    for tc in vectors:
+        out = layout(
+            tc["content"],
+            tc["max_width"],
+            tc["font_size"],
+            _fixed_measure(tc["char_width"], tc.get("pairs") or {}),
+        )
+        want = tc["expected"]
+        assert len(out.lines) == want["line_count"], f"{tc['name']}: line_count mismatch"
+        assert out.char_count == want["char_count"], f"{tc['name']}: char_count mismatch"
+        assert len(out.glyphs) == len(want["glyphs"]), f"{tc['name']}: glyph count mismatch"
+        for g, w in zip(out.glyphs, want["glyphs"]):
+            assert g.idx == w["idx"] and g.line == w["line"], f"{tc['name']}: {g} != {w}"
+            assert abs(g.x - w["x"]) <= 1e-4 and abs(g.right - w["right"]) <= 1e-4, (
+                f"{tc['name']}: {g} != {w}"
+            )
+        checked += 1
+    assert checked >= 10, f"expected >= 10 vectors, checked {checked}"
+
+
+def test_shared_text_layout_paragraph_corpus():
+    """Shared corpus ``test_fixtures/algorithms/text_layout_paragraph.json``."""
+    import json
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "text_layout_paragraph.json")
+    with open(fixture, encoding="utf-8") as fh:
+        vectors = [v for v in json.load(fh)["vectors"] if not v.get("_skip", False)]
+
+    align_map = {
+        "left": TextAlign.LEFT,
+        "center": TextAlign.CENTER,
+        "right": TextAlign.RIGHT,
+        "justify": TextAlign.JUSTIFY,
+    }
+    checked = 0
+    for tc in vectors:
+        segs = []
+        for p in tc.get("paragraphs", []):
+            dflt = ParagraphSegment()
+            segs.append(ParagraphSegment(
+                char_start=p.get("char_start", 0),
+                char_end=p.get("char_end", 0),
+                left_indent=p.get("left_indent", dflt.left_indent),
+                right_indent=p.get("right_indent", dflt.right_indent),
+                first_line_indent=p.get("first_line_indent", dflt.first_line_indent),
+                space_before=p.get("space_before", dflt.space_before),
+                space_after=p.get("space_after", dflt.space_after),
+                text_align=align_map[p.get("text_align", "left")],
+                list_style=p.get("list_style"),
+                marker_gap=p.get("marker_gap", dflt.marker_gap),
+                hanging_punctuation=p.get("hanging_punctuation", False),
+                word_spacing_min=p.get("word_spacing_min", dflt.word_spacing_min),
+                word_spacing_desired=p.get("word_spacing_desired", dflt.word_spacing_desired),
+                word_spacing_max=p.get("word_spacing_max", dflt.word_spacing_max),
+                last_line_align=align_map[p.get("last_line_align", "left")],
+                hyphenate=p.get("hyphenate", False),
+                hyphenate_min_word=p.get("hyphenate_min_word", dflt.hyphenate_min_word),
+                hyphenate_min_before=p.get("hyphenate_min_before", dflt.hyphenate_min_before),
+                hyphenate_min_after=p.get("hyphenate_min_after", dflt.hyphenate_min_after),
+                hyphenate_bias=p.get("hyphenate_bias", dflt.hyphenate_bias),
+            ))
+        out = layout_with_paragraphs(
+            tc["content"],
+            tc["max_width"],
+            tc["font_size"],
+            segs,
+            _fixed_measure(tc["char_width"], tc.get("pairs") or {}),
+        )
+        want = tc["expected"]
+        assert len(out.lines) == want["line_count"], f"{tc['name']}: line_count mismatch"
+        assert out.char_count == want["char_count"], f"{tc['name']}: char_count mismatch"
+        assert len(out.glyphs) == len(want["glyphs"]), f"{tc['name']}: glyph count mismatch"
+        for g, w in zip(out.glyphs, want["glyphs"]):
+            assert g.idx == w["idx"] and g.line == w["line"], f"{tc['name']}: {g} != {w}"
+            assert abs(g.x - w["x"]) <= 1e-4 and abs(g.right - w["right"]) <= 1e-4, (
+                f"{tc['name']}: {g} != {w}"
+            )
+        checked += 1
+    assert checked >= 26, f"expected >= 26 vectors, checked {checked}"
+
+
+def test_shared_paragraph_markers_corpus():
+    """Shared corpus ``test_fixtures/algorithms/paragraph_markers.json``."""
+    import json
+    import os
+    from algorithms.text_layout import compute_counters, marker_text, to_alpha, to_roman
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "paragraph_markers.json")
+    with open(fixture, encoding="utf-8") as fh:
+        vectors = [v for v in json.load(fh)["vectors"] if not v.get("_skip", False)]
+
+    checked = 0
+    for tc in vectors:
+        fn = tc["function"]
+        want = tc["expected"]
+        if fn == "marker_text":
+            got = marker_text(tc.get("list_style", ""), tc.get("counter", 0))
+            assert got == want["text"], f"{tc['name']}: {got!r} != {want['text']!r}"
+        elif fn == "to_alpha":
+            got = to_alpha(tc.get("n", 0), tc.get("upper", False))
+            assert got == want["text"], f"{tc['name']}: {got!r} != {want['text']!r}"
+        elif fn == "to_roman":
+            got = to_roman(tc.get("n", 0), tc.get("upper", False))
+            assert got == want["text"], f"{tc['name']}: {got!r} != {want['text']!r}"
+        elif fn == "compute_counters":
+            segs = [ParagraphSegment(list_style=s) for s in tc["styles"]]
+            got = compute_counters(segs)
+            assert got == want["counters"], f"{tc['name']}: {got!r} != {want['counters']!r}"
+        else:
+            raise AssertionError(f"Unknown paragraph_markers function: {fn}")
+        checked += 1
+    assert checked >= 22, f"expected >= 22 vectors, checked {checked}"

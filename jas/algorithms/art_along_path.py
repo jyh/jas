@@ -125,6 +125,10 @@ def _flatten(commands):
             cx, cy = cmd.x, cmd.y
             started = True
         elif isinstance(cmd, ClosePath):
+            # S-4: a leading ClosePath before any point has been established is
+            # a no-op (mirrors art_along_path.rs::flatten and ArtAlongPath.swift).
+            if not out:
+                continue
             if cx != sx or cy != sy:
                 push(sx, sy)
             return out

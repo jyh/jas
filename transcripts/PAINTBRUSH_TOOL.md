@@ -189,10 +189,20 @@ new paths. To rebrush an existing path, use the Brushes panel.
 
 ### Edge cases
 
-- **Closed target path, drag crossing the seam.** Flat indices
-  wrap; replace the *shorter* of the two possible arcs. ⚠️ Not built
-  in any app: the arc that does not cross the seam is replaced,
-  however long it is.
+- **Closed target path, drag crossing the seam.** On a piece ending
+  with `Z`, flat indices wrap and the splice replaces the *shorter*
+  of the two arcs measured by length along the flattened piece
+  (including the closing line); the seam-crossing arc is taken only
+  when it is shorter by more than `1e-9` of the whole ring's
+  perimeter (`direct - seam > 1e-9 * (direct + seam)`), so ties
+  (including floating-point ties on curved rings) take the
+  non-crossing arc. When the seam arc is replaced, the piece begins
+  with a `MoveTo` where the kept arc begins, keeps the untouched
+  commands of the kept arc and its trailing `Z`, fits the drag in
+  the piece's forward direction from the kept arc's end, and leaves
+  every other piece of the path verbatim. An open piece whose ends
+  touch (no `Z`) does not wrap. Pinned by
+  `test_fixtures/gestures/paintbrush_edit_pieces.json`.
 - **Drag returning near the entry point** (`entry_idx ≈
   exit_idx`). Replacement range is a single point; fit-output
   degenerate. Abort and commit nothing.

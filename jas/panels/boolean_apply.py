@@ -113,21 +113,6 @@ def _insert_at(doc, path: tuple[int, ...], elements: tuple):
         parent, children=parent.children[:i] + tuple(elements) + parent.children[i:]))
 
 
-def _placed(paths: list[tuple[int, ...]], counts: list[int]) -> frozenset[ElementSelection]:
-    """Where the parts of each compound stand: each earlier compound shifted
-    what follows it IN ITS PARENT, a later compound or a group that holds one,
-    by (its part count - 1)."""
-    placed = []
-    for k, path in enumerate(paths):
-        at = list(path)
-        for (*parent, last), n in zip(paths[:k], counts):
-            d = len(parent)
-            if path[:d] == tuple(parent) and len(path) > d and path[d] > last:
-                at[d] += n - 1
-        placed += [ElementSelection.all((*at[:-1], at[-1] + j)) for j in range(counts[k])]
-    return frozenset(placed)
-
-
 # ── Make ────────────────────────────────────────────────────────
 
 _COMPOUND_OP_BY_NAME = {
@@ -202,12 +187,13 @@ def apply_compound_creation(model, op_name: str) -> None:
 
 # ── Release ─────────────────────────────────────────────────────
 
-def apply_release_compound_shape(model) -> None:
-    """For every selected compound shape, replace it with its
-    operand children. Each operand keeps its own paint; the
-    compound shape's paint is discarded. Released operands become
-    the new selection.
-    """
+def _replace_selected_compounds_in_apply(model, parts_of) -> None:
+    """Replace every selected compound shape with ``parts_of(cs)``, splicing
+    parts into ``deletion_target(cs_path)``'s parent and composing any removed
+    ``TransformedElem`` wrapper transform via ``keep_place``."""
+    from document.keep_place import ancestor_transforms, keep_place
+    from document.op_apply import PathRemap
+
     doc = model.document
     if not doc.selection:
         return
@@ -222,20 +208,59 @@ def apply_release_compound_shape(model) -> None:
     if not cs_paths:
         return
     cs_paths = sorted(set(cs_paths))
-    counts: list[int] = []
     new_doc = doc
-    from document.op_apply import PathRemap
     steps: list[PathRemap] = []
+    recorded: list[tuple[int, ...]] = []
+    moved: dict[tuple[int, ...], list] = {}
     for cs_path in reversed(cs_paths):
-        operands = new_doc.get_element(cs_path).operands
-        counts.append(len(operands))
-        new_doc = _insert_at(new_doc.delete_element(cs_path), cs_path, operands)
-        steps.append(PathRemap.delete(cs_path))
-        for j in range(len(operands)):
-            steps.append(PathRemap.insert(cs_path[:-1], cs_path[-1] + j))
+        cs = new_doc.get_element(cs_path)
+        parts = tuple(parts_of(cs))
+        old_anc = ancestor_transforms(new_doc, cs_path)
+        target = new_doc.deletion_target(cs_path)
+        if len(target) < 2:
+            return
+        parent, idx = target[:-1], target[-1]
+        n = len(parts)
+        new_doc = _insert_at(new_doc.delete_element(cs_path), target, parts)
+        steps.append(PathRemap.delete(target))
+        for j in range(n):
+            steps.append(PathRemap.insert(parent, idx + j))
+        new_moved: dict[tuple[int, ...], list] = {}
+        for p, anc in moved.items():
+            if len(p) > len(parent) and p[:len(parent)] == parent and p[len(parent)] > idx:
+                p = p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:]
+            new_moved[p] = anc
+        if target != cs_path:
+            for j in range(n):
+                new_moved[parent + (idx + j,)] = old_anc
+        moved = new_moved
+        recorded = [
+            (p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:])
+            if len(p) > len(parent) and p[:len(parent)] == parent and p[len(parent)] > idx
+            else p
+            for p in recorded
+        ]
+        for j in range(n):
+            recorded.append(parent + (idx + j,))
 
-    new_doc = dataclasses.replace(new_doc, selection=_placed(cs_paths, counts[::-1]))
+    if moved:
+        new_doc = keep_place(new_doc, moved)
+    selected = frozenset(
+        ElementSelection.all(p)
+        for p in sorted(set(recorded))
+        if new_doc.get_element_opt(p) is not None
+    )
+    new_doc = dataclasses.replace(new_doc, selection=selected)
     model.edit_document_with_remap(new_doc, PathRemap.sequence(steps))
+
+
+def apply_release_compound_shape(model) -> None:
+    """For every selected compound shape, replace it with its
+    operand children. Each operand keeps its own paint; the
+    compound shape's paint is discarded. Released operands become
+    the new selection.
+    """
+    _replace_selected_compounds_in_apply(model, lambda cs: cs.release())
 
 
 # ── Destructive boolean operations ──────────────────────────────
@@ -453,34 +478,7 @@ def apply_expand_compound_shape(model) -> None:
     expanded polygon carries the compound shape's own paint.
     Expanded polygons become the new selection.
     """
-    doc = model.document
-    if not doc.selection:
-        return
-    cs_paths: list[tuple[int, ...]] = []
-    for es in doc.selection:
-        try:
-            elem = doc.get_element(es.path)
-        except (IndexError, ValueError):
-            continue
-        if isinstance(elem, CompoundShape):
-            cs_paths.append(es.path)
-    if not cs_paths:
-        return
-    cs_paths = sorted(set(cs_paths))
-    from document.op_apply import PathRemap
-    steps: list[PathRemap] = []
-    expanded_counts: list[int] = []
-    new_doc = doc
-    for cs_path in reversed(cs_paths):
-        expanded = tuple(new_doc.get_element(cs_path).expand(DEFAULT_PRECISION))
-        expanded_counts.append(len(expanded))
-        new_doc = _insert_at(new_doc.delete_element(cs_path), cs_path, expanded)
-        steps.append(PathRemap.delete(cs_path))
-        for j in range(len(expanded)):
-            steps.append(PathRemap.insert(cs_path[:-1], cs_path[-1] + j))
-
-    new_doc = dataclasses.replace(new_doc, selection=_placed(cs_paths, expanded_counts[::-1]))
-    model.edit_document_with_remap(new_doc, PathRemap.sequence(steps))
+    _replace_selected_compounds_in_apply(model, lambda cs: cs.expand(DEFAULT_PRECISION))
 
 
 # ── Repeat + Reset ──────────────────────────────────────────────

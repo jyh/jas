@@ -75,6 +75,7 @@ def _sample_stroke_path(commands):
     cx = cy = 0.0
     sx = sy = 0.0
     started = False
+    has_current = False
 
     # Local imports to avoid an import cycle at module load.
     from geometry.element import (
@@ -87,20 +88,29 @@ def _sample_stroke_path(commands):
                 return out
             cx = cmd.x; cy = cmd.y
             sx = cx; sy = cy
+            has_current = True
         elif isinstance(cmd, LineTo):
             _sample_line(out, cx, cy, cmd.x, cmd.y)
             cx = cmd.x; cy = cmd.y
             started = True
+            has_current = True
         elif isinstance(cmd, CurveTo):
             _sample_cubic(out, cx, cy,
                           cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x, cmd.y)
             cx = cmd.x; cy = cmd.y
             started = True
+            has_current = True
         elif isinstance(cmd, QuadTo):
             _sample_quadratic(out, cx, cy, cmd.x1, cmd.y1, cmd.x, cmd.y)
             cx = cmd.x; cy = cmd.y
             started = True
+            has_current = True
         elif isinstance(cmd, ClosePath):
+            # S-4: a leading ClosePath before any current point has been
+            # established is a no-op (mirrors calligraphic_outline.rs and
+            # CalligraphicOutline.swift).
+            if not has_current:
+                continue
             if cx != sx or cy != sy:
                 _sample_line(out, cx, cy, sx, sy)
             return out

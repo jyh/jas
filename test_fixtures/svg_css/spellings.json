@@ -2930,6 +2930,91 @@
       "name": "r914_nested_use_dy_dx_ignored",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><text id=\"t\" x=\"20\" y=\"60\">MM</text><use id=\"u\" href=\"#t\" dy=\"9\"/></defs><use href=\"#u\" dx=\"15\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"20\" y=\"60\">MM</text></svg>"
+    },
+    {
+      "name": "o378_use_rx_ry_does_not_round_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><rect id=\"r\" x=\"10\" y=\"10\" width=\"80\" height=\"50\"/></defs><use href=\"#r\" fill=\"#c00\" rx=\"18\" ry=\"18\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect x=\"10\" y=\"10\" width=\"80\" height=\"50\" fill=\"#c00\"/></svg>"
+    },
+    {
+      "name": "o378_use_path_length_does_not_stretch_dashes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><path id=\"p\" d=\"M 10 40 L 110 40\" fill=\"none\" stroke-width=\"6\" stroke-dasharray=\"10 10\"/></defs><use href=\"#p\" stroke=\"#06c\" pathLength=\"20\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><path d=\"M 10 40 L 110 40\" fill=\"none\" stroke=\"#06c\" stroke-width=\"6\" stroke-dasharray=\"10 10\"/></svg>"
+    },
+    {
+      "name": "o378_use_geometry_attrs_ignored_on_shapes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><circle id=\"c\" r=\"15\"/><line id=\"l\" x1=\"10\" y1=\"10\"/><path id=\"p\"/><polygon id=\"pg\"/></defs><use href=\"#c\" fill=\"#090\" cx=\"60\" cy=\"60\"/><use href=\"#l\" stroke=\"#000\" stroke-width=\"4\" x2=\"90\" y2=\"90\"/><use href=\"#p\" fill=\"#c00\" d=\"M 0 0 L 40 0 L 40 40 Z\"/><use href=\"#pg\" fill=\"#06c\" points=\"0,0 40,0 40,40\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><circle r=\"15\" fill=\"#090\"/><line x1=\"10\" y1=\"10\" stroke=\"#000\" stroke-width=\"4\"/><path fill=\"#c00\"/><polygon fill=\"#06c\"/></svg>"
+    },
+    {
+      "name": "o378_use_viewbox_ignored_on_svg_and_symbol",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><svg id=\"s\" width=\"50\" height=\"50\"><rect width=\"20\" height=\"20\"/></svg><symbol id=\"sym\"><rect width=\"20\" height=\"20\"/></symbol></defs><use href=\"#s\" fill=\"#c00\" viewBox=\"0 0 20 20\"/><use href=\"#sym\" x=\"60\" width=\"50\" height=\"50\" fill=\"#06c\" viewBox=\"0 0 20 20\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><svg width=\"50\" height=\"50\" fill=\"#c00\"><rect width=\"20\" height=\"20\"/></svg><svg x=\"60\" width=\"50\" height=\"50\" fill=\"#06c\"><rect width=\"20\" height=\"20\"/></svg></svg>"
+    },
+    {
+      "name": "o378_use_rx_ignored_through_nested_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><g id=\"g\"><rect x=\"10\" y=\"10\" width=\"60\" height=\"40\"/></g></defs><use href=\"#g\" fill=\"#c00\" rx=\"15\" ry=\"15\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect x=\"10\" y=\"10\" width=\"60\" height=\"40\" fill=\"#c00\"/></svg>"
+    },
+    {
+      "name": "o378_use_white_space_and_stray_mask_mode_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><text id=\"t\" x=\"10\" y=\"30\">a   b</text><mask id=\"m\"><rect width=\"30\" height=\"30\" fill=\"#000\"/></mask><rect id=\"r\" y=\"40\" width=\"30\" height=\"30\" mask=\"url(#m)\"/></defs><use href=\"#t\" fill=\"#c00\" style=\"white-space:pre\"/><use href=\"#r\" fill=\"#06c\" style=\"mask-mode:alpha\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect width=\"30\" height=\"30\" fill=\"#000\"/></mask></defs><text x=\"10\" y=\"30\" fill=\"#c00\">a b</text><rect y=\"40\" width=\"30\" height=\"30\" fill=\"#06c\" mask=\"url(#m)\"/></svg>"
+    },
+    {
+      "name": "o378_use_keeps_mask_mode_with_mask_and_allowed_attrs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect width=\"30\" height=\"30\" fill=\"#000\"/></mask><rect id=\"r\" width=\"30\" height=\"30\" rx=\"6\"/><text id=\"t\" x=\"40\" y=\"30\">a   b</text></defs><use id=\"u1\" href=\"#r\" fill=\"#c00\" opacity=\"0.5\" rx=\"20\" ry=\"20\" style=\"mask: url(#m) alpha\"/><use id=\"u2\" href=\"#t\" fill=\"#06c\" xml:space=\"preserve\" xml:lang=\"fr\" pathLength=\"10\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect width=\"30\" height=\"30\" fill=\"#000\"/></mask></defs><rect id=\"u1\" width=\"30\" height=\"30\" rx=\"6\" fill=\"#c00\" opacity=\"0.5\" style=\"mask: url(#m) alpha\"/><text id=\"u2\" x=\"40\" y=\"30\" fill=\"#06c\" xml:space=\"preserve\" xml:lang=\"fr\">a   b</text></svg>"
+    },
+    {
+      "name": "o378_use_keeps_nested_group_fold_and_clip_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><g id=\"g\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"currentColor\"/></g><polygon id=\"star\" points=\"30,5 40,45 10,20 50,20 20,45\"/><clipPath id=\"c\"><use href=\"#star\" clip-rule=\"evenodd\" rx=\"15\"/></clipPath></defs><use href=\"#g\" color=\"#06c\" rx=\"15\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\"><polygon points=\"30,5 40,45 10,20 50,20 20,45\" clip-rule=\"evenodd\"/></clipPath></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>"
+    },
+    {
+      "name": "o390_use_mask_strips_child_stray_mask_mode",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect width=\"30\" height=\"30\" fill=\"#000\"/></mask><rect id=\"r\" width=\"30\" height=\"30\" style=\"mask-mode:alpha\"/></defs><use href=\"#r\" fill=\"#c00\" mask=\"url(#m)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect width=\"30\" height=\"30\" fill=\"#000\"/></mask></defs><rect width=\"30\" height=\"30\" fill=\"#c00\" mask=\"url(#m)\"/></svg>"
+    },
+    {
+      "name": "o390_use_keeps_lang_label_and_locked",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><text id=\"t\" x=\"10\" y=\"30\">hi</text></defs><use href=\"#t\" fill=\"#c00\" lang=\"de\" inkscape:label=\"Heading\" jas:locked=\"true\" rx=\"12\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"10\" y=\"30\" fill=\"#c00\" lang=\"de\" inkscape:label=\"Heading\" jas:locked=\"true\">hi</text></svg>"
+    },
+    {
+      "name": "o390_use_and_group_keep_jas_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect width=\"30\" height=\"30\" fill=\"#fff\"/></mask><rect id=\"r\" width=\"30\" height=\"30\"/><g id=\"g\" jas:mask=\"url(#m)\"><rect x=\"40\" width=\"30\" height=\"30\"/></g></defs><use href=\"#r\" fill=\"#c00\" jas:mask=\"url(#m)\"/><use href=\"#g\" fill=\"#06c\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect width=\"30\" height=\"30\" fill=\"#fff\"/></mask></defs><rect width=\"30\" height=\"30\" fill=\"#c00\" jas:mask=\"url(#m)\"/><rect x=\"40\" width=\"30\" height=\"30\" fill=\"#06c\" jas:mask=\"url(#m)\"/></svg>"
+    },
+    {
+      "name": "o390_use_jas_mask_guards_place_collision_and_blend",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m1\"><rect width=\"50\" height=\"50\" fill=\"#fff\"/></mask><mask id=\"m2\"><rect width=\"30\" height=\"30\" fill=\"#fff\"/></mask><rect id=\"rt\" width=\"30\" height=\"30\" transform=\"translate(20,0)\"/><rect id=\"rm\" x=\"40\" width=\"30\" height=\"30\" mask=\"url(#m2)\"/><rect id=\"rjm\" x=\"80\" width=\"30\" height=\"30\" jas:mask=\"url(#m2)\"/><rect id=\"rb\" y=\"40\" width=\"30\" height=\"30\" style=\"mix-blend-mode:multiply\"/></defs><g><use href=\"#rt\" fill=\"#c00\" jas:mask=\"url(#m1)\"/><use href=\"#rm\" fill=\"#06c\" jas:mask=\"url(#m1)\"/><use href=\"#rjm\" fill=\"#090\" mask=\"url(#m1)\"/><use href=\"#rb\" fill=\"#909\" jas:mask=\"url(#m1)\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m1\"><rect width=\"50\" height=\"50\" fill=\"#fff\"/></mask><mask id=\"m2\"><rect width=\"30\" height=\"30\" fill=\"#fff\"/></mask></defs><g><g jas:mask=\"url(#m1)\"><rect width=\"30\" height=\"30\" transform=\"translate(20,0)\" fill=\"#c00\"/></g><g jas:mask=\"url(#m1)\"><rect x=\"40\" width=\"30\" height=\"30\" mask=\"url(#m2)\" fill=\"#06c\"/></g><g mask=\"url(#m1)\"><rect x=\"80\" width=\"30\" height=\"30\" jas:mask=\"url(#m2)\" fill=\"#090\"/></g><g jas:mask=\"url(#m1)\"><rect y=\"40\" width=\"30\" height=\"30\" style=\"mix-blend-mode:multiply\" fill=\"#909\"/></g></g></svg>"
+    },
+    {
+      "name": "o390_use_and_group_keep_jas_visibility_outline",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><rect id=\"r\" width=\"30\" height=\"30\"/><g id=\"g\" jas:visibility=\"outline\"><rect x=\"40\" width=\"30\" height=\"30\"/></g></defs><use href=\"#r\" fill=\"#c00\" jas:visibility=\"outline\"/><use href=\"#g\" fill=\"#06c\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect width=\"30\" height=\"30\" fill=\"#c00\" jas:visibility=\"outline\"/><rect x=\"40\" width=\"30\" height=\"30\" fill=\"#06c\" jas:visibility=\"outline\"/></svg>"
+    },
+    {
+      "name": "o390_use_group_keeps_jas_blend_and_layer_attrs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><g id=\"g1\" jas:isolated-blending=\"true\" jas:knockout-group=\"true\"><g><rect width=\"20\" height=\"20\"/><circle cx=\"30\" cy=\"30\" r=\"10\"/></g></g><g id=\"g2\" jas:knockout-group=\"true\"><rect x=\"60\" width=\"20\" height=\"20\"/></g><g id=\"g3\" jas:isolated-blending=\"true\"><rect x=\"90\" width=\"20\" height=\"20\"/></g><g id=\"L1\" inkscape:groupmode=\"layer\" jas:layer-color=\"#ff0000\"><g><rect y=\"40\" width=\"20\" height=\"20\"/><circle cx=\"30\" cy=\"50\" r=\"10\"/></g></g><g id=\"L2\" inkscape:groupmode=\"layer\" jas:layer-color=\"#0000ff\"><rect x=\"60\" y=\"40\" width=\"20\" height=\"20\"/></g></defs><g><use href=\"#g1\" fill=\"#c00\"/><use href=\"#g2\" fill=\"#06c\"/><use href=\"#g3\" fill=\"#c60\"/><use href=\"#L1\" fill=\"#090\"/><use href=\"#L2\" fill=\"#909\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><g><g jas:isolated-blending=\"true\" jas:knockout-group=\"true\"><rect width=\"20\" height=\"20\" fill=\"#c00\"/><circle cx=\"30\" cy=\"30\" r=\"10\" fill=\"#c00\"/></g><g jas:knockout-group=\"true\"><rect x=\"60\" width=\"20\" height=\"20\" fill=\"#06c\"/></g><g jas:isolated-blending=\"true\"><rect x=\"90\" width=\"20\" height=\"20\" fill=\"#c60\"/></g><g inkscape:groupmode=\"layer\" jas:layer-color=\"#ff0000\"><rect y=\"40\" width=\"20\" height=\"20\" fill=\"#090\"/><circle cx=\"30\" cy=\"50\" r=\"10\" fill=\"#090\"/></g><g inkscape:groupmode=\"layer\" jas:layer-color=\"#0000ff\"><rect x=\"60\" y=\"40\" width=\"20\" height=\"20\" fill=\"#909\"/></g></g></svg>"
+    },
+    {
+      "name": "r922_xml_space_preserve_with_invalid_white_space_collapse_keeps_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"20\" y=\"60\" xml:space=\"preserve\" style=\"white-space-collapse: bogus\">a   b</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"20\" y=\"60\" xml:space=\"preserve\">a   b</text></svg>"
+    },
+    {
+      "name": "r922_xml_space_preserve_with_white_space_trim_keeps_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"20\" y=\"60\" xml:space=\"preserve\" style=\"white-space-trim: none\">a   b</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"20\" y=\"60\" xml:space=\"preserve\">a   b</text></svg>"
+    },
+    {
+      "name": "r922_xml_space_preserve_with_prefixed_white_space_keeps_spaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"20\" y=\"60\" xml:space=\"preserve\" style=\"x-white-space: normal\">a   b</text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"20\" y=\"60\" xml:space=\"preserve\">a   b</text></svg>"
     }
   ]
 }

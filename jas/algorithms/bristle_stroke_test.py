@@ -32,3 +32,59 @@ def test_count_and_alpha():
 
 def test_empty_for_degenerate():
     assert bristle_stroke([MoveTo(0.0, 0.0)], _brush()) == []
+
+
+def test_shared_bristle_stroke_corpus():
+    """Shared corpus ``test_fixtures/algorithms/bristle_stroke.json``."""
+    import json
+    import os
+    from geometry.element import ClosePath, CurveTo, QuadTo
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "bristle_stroke.json")
+    with open(fixture, encoding="utf-8") as fh:
+        vectors = [v for v in json.load(fh)["vectors"] if not v.get("_skip", False)]
+
+    kinds = {
+        "M": lambda c: MoveTo(c["x"], c["y"]),
+        "L": lambda c: LineTo(c["x"], c["y"]),
+        "C": lambda c: CurveTo(c["x1"], c["y1"], c["x2"], c["y2"], c["x"], c["y"]),
+        "Q": lambda c: QuadTo(c["x1"], c["y1"], c["x"], c["y"]),
+        "Z": lambda _c: ClosePath(),
+    }
+    checked = 0
+    for tc in vectors:
+        cmds = [kinds[c["cmd"]](c) for c in tc["element"].get("d", [])]
+        b = tc["brush"]
+        brush = BristleBrush(
+            size=b.get("size", 1.0),
+            density=b.get("density", 50.0),
+            thickness=b.get("thickness", 50.0),
+            opacity=b.get("opacity", 100.0),
+            stroke_weight=b.get("stroke_weight", 1.0),
+        )
+        want = tc["expected"]
+        assert brush.count() == want["count"], f"{tc['name']}: count mismatch"
+        assert abs(brush.line_width() - want["line_width"]) <= 1e-9, f"{tc['name']}: line_width mismatch"
+        assert abs(brush.alpha() - want["alpha"]) <= 1e-9, f"{tc['name']}: alpha mismatch"
+        got = bristle_stroke(cmds, brush)
+        want_bristles = want["bristles"]
+        assert len(got) == len(want_bristles), f"{tc['name']}: bristle count mismatch"
+        for g_line, w_line in zip(got, want_bristles):
+            assert len(g_line) == len(w_line), f"{tc['name']}: vertex count mismatch"
+            for (gx, gy), (wx, wy) in zip(g_line, w_line):
+                assert abs(gx - wx) <= 1e-9 and abs(gy - wy) <= 1e-9, (
+                    f"{tc['name']}: ({gx}, {gy}) != ({wx}, {wy})"
+                )
+        checked += 1
+    assert checked >= 6, f"expected >= 6 vectors, checked {checked}"
+
+
+def test_bristle_stroke_leading_close_draws_same_bristles():
+    """S-4: a leading ClosePath is a no-op, so bristle_stroke draws the same bristles."""
+    from geometry.element import ClosePath
+
+    with_z = bristle_stroke([ClosePath(), MoveTo(0.0, 0.0), LineTo(100.0, 0.0)], _brush())
+    without_z = bristle_stroke([MoveTo(0.0, 0.0), LineTo(100.0, 0.0)], _brush())
+    assert len(with_z) == 2
+    assert with_z == without_z

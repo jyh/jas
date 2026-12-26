@@ -1737,23 +1737,20 @@ impl AppState {
         let canvas: HtmlCanvasElement = canvas_el.unchecked_into();
         let cw = canvas.client_width() as f64;
         let ch = canvas.client_height() as f64;
-        if cw <= 0.0 || ch <= 0.0 { return; }
+        self.apply_viewport_dimensions(cw, ch);
+    }
+
+    /// Apply reported canvas pixel dimensions to the active tab's `Model`.
+    /// Pure helper behind `sync_viewport_dimensions` so native unit tests can
+    /// drive the first-report / pan / resize sequence directly (row 915).
+    pub(crate) fn apply_viewport_dimensions(&mut self, cw: f64, ch: f64) {
+        if !(cw > 0.0 && ch > 0.0) { return; }
         // Cloned before the &mut borrow of self.tabs. Centring resolves
         // `active_document.current_artboard`, so it needs the Artboards
         // panel's selection, which lives on the tab.
         let panel_selection = self.artboards_panel_selection().to_vec();
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            let was_default = (tab.model.viewport_w - 888.0).abs() < 0.5
-                && (tab.model.viewport_h - 900.0).abs() < 0.5;
-            tab.model.viewport_w = cw;
-            tab.model.viewport_h = ch;
-            // If we were using the construction-time default
-            // viewport, re-center the document on the real canvas
-            // size now that we know it. Per ZOOM_TOOL.md
-            // §Document-open behavior.
-            if was_default {
-                tab.model.center_view_on_current_artboard(&panel_selection);
-            }
+            tab.model.sync_viewport_size(cw, ch, &panel_selection);
         }
     }
 
@@ -6282,5 +6279,39 @@ mod paint_in_hand {
             assert!(st.app_default_fill.is_some() && st.app_default_stroke.is_some());
             assert_eq!((model.default_fill, model.default_stroke), (st.app_default_fill, st.app_default_stroke), "saved in front: {saved}");
         }
+    }
+
+    /// Row 915: a canvas whose first report is literally `888 × 900` must not
+    /// re-run the opening view on a subsequent resize after the user has panned.
+    #[test]
+    fn sync_viewport_first_report_888x900_keeps_pan_after_resize() {
+        let mut st = empty_app();
+        st.add_tab(TabState::new());
+        {
+            let m = &mut st.tabs[st.active_tab].model;
+            m.view_offset_x = 99.0;
+            m.view_offset_y = 77.0;
+        }
+        st.apply_viewport_dimensions(0.0, 0.0);
+        st.apply_viewport_dimensions(f64::NAN, 900.0);
+        {
+            let m = &st.tabs[st.active_tab].model;
+            assert!(!m.viewport_measured);
+            assert_eq!((m.view_offset_x, m.view_offset_y), (99.0, 77.0));
+        }
+        st.apply_viewport_dimensions(888.0, 900.0);
+        {
+            let m = &mut st.tabs[st.active_tab].model;
+            assert!(m.viewport_measured);
+            assert_eq!((m.viewport_w, m.viewport_h), (888.0, 900.0));
+            assert_eq!((m.zoom_level, m.view_offset_x, m.view_offset_y), (1.0, 138.0, 54.0));
+            m.zoom_level = 2.5;
+            m.view_offset_x = -140.0;
+            m.view_offset_y = -65.0;
+        }
+        st.apply_viewport_dimensions(1024.0, 768.0);
+        let m = &st.tabs[st.active_tab].model;
+        assert_eq!((m.viewport_w, m.viewport_h), (1024.0, 768.0));
+        assert_eq!((m.zoom_level, m.view_offset_x, m.view_offset_y), (2.5, -140.0, -65.0));
     }
 }

@@ -822,6 +822,12 @@ public class Model: ObservableObject {
     /// workspace/layout.yaml's canvas_pane default_position.
     @Published public var viewportW: Double = 888.0
     @Published public var viewportH: Double = 900.0
+    /// Whether the canvas widget has reported a positive viewport size at
+    /// least once. Replaces the old `888 × 900` sentinel check so a canvas
+    /// whose first measured size is literally `888 × 900` does not re-run the
+    /// opening view on the next resize (row 915). Not `@Published`: no view
+    /// observes this flag, avoiding a spurious SwiftUI publish on first draw.
+    public var viewportMeasured: Bool = false
     /// Live reference to the active in-place text-editing session, if
     /// any. TypeTool and TypeOnPathTool publish their session here
     /// while editing so the Character-panel write pipeline can route
@@ -984,6 +990,32 @@ public class Model: ObservableObject {
         // TabState: `WorkspaceState.addCanvas` + `Session` restore center with
         // the default viewport, and `CanvasSubwindow`'s first draw re-centers
         // with the real viewport (before it renders any layer, so no flash).
+    }
+
+    /// Record the canvas widget's reported point dimensions. On the first
+    /// positive report (`!viewportMeasured`), marks the viewport measured and
+    /// runs the opening view (`centerViewOnCurrentArtboard`); subsequent
+    /// reports update `viewportW` / `viewportH` without resetting the user's
+    /// zoom or pan — even when the first report happens to be the
+    /// construction-time default `888 × 900` (row 915).
+    ///
+    /// Deduplicates `@Published` writes so redraws at an unchanged size do not
+    /// trigger SwiftUI re-renders mid-gesture. Mirrors Rust
+    /// `Model::sync_viewport_size`.
+    public func syncViewportSize(
+        width cw: Double,
+        height ch: Double,
+        artboardsPanelSelection: [String]
+    ) {
+        guard cw > 0, ch > 0 else { return }
+        let first = !viewportMeasured
+        viewportMeasured = true
+        if viewportW != cw { viewportW = cw }
+        if viewportH != ch { viewportH = ch }
+        if first {
+            centerViewOnCurrentArtboard(
+                artboardsPanelSelection: artboardsPanelSelection)
+        }
     }
 
     /// Center the canvas view on the current artboard using the
