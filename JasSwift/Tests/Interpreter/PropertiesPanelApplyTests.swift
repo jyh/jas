@@ -109,23 +109,31 @@ private func rectE(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> Elemen
     let b = selectionEvaluatedBounds(m.document)
     #expect(abs(b.width - 10) < 1e-4)
     #expect(abs(b.height - 110) < 1e-4)
+    #expect(abs((m.document.getElement([0, 0]).transform?.b ?? 0) + 1) < 1e-6)
+    #expect(abs((m.document.getElement([0, 1]).transform?.b ?? 0) + 1) < 1e-6)
+    // Multi-selection delta from a non-zero starting rotation (30deg CCW -> 90deg CCW).
+    let r0 = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10, transform: Transform.rotate(-30)))
+    let m2 = applyModel([r0, rectE(100, 0, 10, 10)], selected: [[0, 0], [0, 1]])
+    applyPropertiesField(controller: Controller(model: m2), field: "rotation", value: 90.0)
+    #expect(abs((m2.document.getElement([0, 0]).transform?.b ?? 0) + 1) < 1e-6)
+    #expect(abs((m2.document.getElement([0, 1]).transform?.b ?? 0) + sin(60 * (Double.pi / 180))) < 1e-6)
 }
 
 // MARK: - SHEAR-FIELD (single + multi + rotation-keeps-shear)
 
 /// Decompose a 2x3 affine's shear angle back to degrees:
-/// atan((a*c + b*d) / (a*d - b*c)).
+/// -atan((a*c + b*d) / (a*d - b*c)) matching SHEAR_TOOL.md (c = -tan(angle)).
 private func decomposedShearDeg(_ t: Transform) -> Double {
     let det = t.a * t.d - t.b * t.c
-    return atan((t.a * t.c + t.b * t.d) / det) * (180 / Double.pi)
+    return -atan((t.a * t.c + t.b * t.d) / det) * (180 / Double.pi)
 }
 
 @Test func applyShearSetsAngle() {
-    // T2: rect 100x50 at origin, apply shear 30 -> the resulting element
-    // transform decomposes back to a shear of 30deg.
+    // T2: rect 100x50 at origin, apply shear 30 -> c = -tan(30deg), decomposed shear ~= +30.
     let m = applyModel([rectE(0, 0, 100, 50)], selected: [[0, 0]])
     applyPropertiesField(controller: Controller(model: m), field: "shear", value: 30.0)
     let t = m.document.getElement([0, 0]).transform ?? .identity
+    #expect(abs(t.c + tan(30 * (Double.pi / 180))) < 1e-6)
     #expect(abs(decomposedShearDeg(t) - 30) < 1e-4)
 }
 
@@ -139,7 +147,7 @@ private func decomposedShearDeg(_ t: Transform) -> Double {
     applyPropertiesField(controller: c, field: "rotation", value: 45.0)
     let t = m.document.getElement([0, 0]).transform ?? .identity
     #expect(abs(decomposedShearDeg(t) - 30) < 1e-4)
-    #expect(abs(atan2(t.b, t.a) * (180 / Double.pi) - 45) < 1e-4)
+    #expect(abs(-atan2(t.b, t.a) * (180 / Double.pi) - 45) < 1e-4)
 }
 
 @Test func applyShearMultiSelectionShearsGroup() {
@@ -153,6 +161,8 @@ private func decomposedShearDeg(_ t: Transform) -> Double {
     #expect(abs(b.width - 120) < 1e-4)
     #expect(abs(b.height - 10) < 1e-4)
     #expect(abs(b.x - (-5)) < 1e-4)
+    #expect(abs((m.document.getElement([0, 0]).transform?.c ?? 0) + 1) < 1e-6)
+    #expect(abs((m.document.getElement([0, 1]).transform?.c ?? 0) + 1) < 1e-6)
 }
 
 @Test func applyShearNoSelectionNoCrash() {

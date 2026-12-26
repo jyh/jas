@@ -36,17 +36,31 @@ pub(super) fn attrs(elem: &Element) -> String {
     }
 }
 
-/// `out`, its first tag blending as `elem` does. A blend mode has no
+/// `out`, its first tag blending/isolating as `elem` does. Both have no
 /// attribute in SVG, only a place in `style`, after what is there.
 pub(super) fn say_blend(elem: &Element, out: String, name_end: usize) -> String {
     let mode = elem.mode();
-    if mode == BlendMode::Normal { return out; }
-    let said = format!("mix-blend-mode: {}", test_json::blend_mode_str(mode).replace('_', "-"));
+    let iso = matches!(elem, Element::Group(g) if g.isolated_blending)
+        || matches!(elem, Element::Layer(l) if l.isolated_blending);
+    let mut parts: Vec<String> = Vec::new();
+    if mode != BlendMode::Normal {
+        parts.push(format!("mix-blend-mode: {}", test_json::blend_mode_str(mode).replace('_', "-")));
+    }
+    if iso {
+        parts.push("isolation: isolate".to_string());
+    }
+    if parts.is_empty() { return out; }
+    let said = parts.join("; ");
     let tag = &out[..out.find('>').unwrap_or(out.len())];
     const STYLE: &str = " style=\"";
-    let at = tag.find(STYLE).map(|i| i + STYLE.len()).and_then(|i| tag[i..].find('"').map(|n| i + n));
+    let start = tag.find(STYLE).map(|i| i + STYLE.len());
+    let at = start.and_then(|i| tag[i..].find('"').map(|n| (i, i + n)));
     match at {
-        Some(end) => format!("{} {}{}", &out[..end], said, &out[end..]),
+        Some((st, end)) => {
+            let existing = out[st..end].trim_end();
+            let sep = if existing.is_empty() || existing.ends_with(';') { " " } else { "; " };
+            format!("{}{}{}{}", &out[..end], sep, said, &out[end..])
+        }
         None => format!("{}{STYLE}{}\"{}", &out[..name_end], said, &out[name_end..]),
     }
 }
@@ -56,7 +70,18 @@ pub(super) fn say_blend(elem: &Element, out: String, name_end: usize) -> String 
 pub(super) fn is_our_text_style(style: &str) -> bool {
     style.split(';').all(|said| {
         let (p, v) = said.split_once(':').unwrap_or((said, ""));
-        matches!((super::trim_svg_ws(p), super::trim_svg_ws(v)), ("", _) | ("inline-size" | "mix-blend-mode", _) | ("white-space", "pre-wrap"))
+        matches!(
+            (super::trim_svg_ws(p), super::trim_svg_ws(v)),
+            ("", _) | ("inline-size" | "mix-blend-mode" | "text-transform", _) | ("white-space", "pre-wrap")
+        )
+    })
+}
+
+/// Whether a `<tspan>` `style` carries only properties this app writes (`text-transform`).
+pub(super) fn is_our_tspan_style(style: &str) -> bool {
+    style.split(';').all(|said| {
+        let p = said.split_once(':').map_or(said, |(k, _)| k);
+        matches!(super::trim_svg_ws(p), "" | "text-transform")
     })
 }
 

@@ -1939,12 +1939,14 @@ private func spelledMultiplier(_ v: Double) -> String {
     #expect(trySvgToDocument(saved) != nil, "saved SVG failed to reopen:\n\(saved)")
     for attr in [
         "jas:layer-color", "font-weight", "font-style", "text-decoration",
-        "text-transform", "font-variant", "baseline-shift", "line-height",
+        "font-variant", "baseline-shift", "line-height",
         "letter-spacing", "rotate", "horizontal-scale", "vertical-scale",
     ] {
         #expect(saved.range(of: "\(attr)=\"\(escaped)\"", options: .literal) != nil,
                 "missing escaped \(attr) in:\n\(saved)")
     }
+    #expect(saved.range(of: "text-transform: \(escaped);", options: .literal) != nil,
+            "missing escaped text-transform in style:\n\(saved)")
     #expect(saved.range(of: "<tspan text-decoration=\"\(escaped)\">", options: .literal) != nil,
             "missing escaped joinRanges tspan in:\n\(saved)")
 }
@@ -4084,6 +4086,102 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Item 273 / 197: `svg_masks/mask_type_alpha.json` — alpha mask gradients, blend mode, CSS cascade, mask-mode, and unread notices.
+@Test func maskTypeAlphaCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_masks/mask_type_alpha.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["mask_alpha_cases"] as? [[String: Any]])
+    #expect(cases.count >= 24)
+
+    func leafFill(_ e: Element) -> Fill? {
+        switch e {
+        case .rect(let v): return v.fill
+        case .ellipse(let v): return v.fill
+        case .path(let v): return v.fill
+        case .polygon(let v): return v.fill
+        case .polyline(let v): return v.fill
+        default: return nil
+        }
+    }
+
+    func allBlendNormal(_ e: Element) -> Bool {
+        if e.blendMode != .normal { return false }
+        switch e {
+        case .group(let g): return g.children.allSatisfy(allBlendNormal)
+        case .layer(let l): return l.children.allSatisfy(allBlendNormal)
+        default: return true
+        }
+    }
+
+    func findWithParent(_ nodes: [Element], _ id: String, parent: Element? = nil) -> (Element, Element?)? {
+        for n in nodes {
+            if n.id == id { return (n, parent) }
+            let kids: [Element]
+            switch n {
+            case .layer(let l): kids = l.children
+            case .group(let g): kids = g.children
+            default: kids = []
+            }
+            if let found = findWithParent(kids, id, parent: n) { return found }
+        }
+        return nil
+    }
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let wantUnread = try #require(c["expect_unread"] as? [String])
+        #expect(svgUnreadParts(svg) == wantUnread, "\(name): unread parts")
+        guard let targetId = c["target_id"] as? String else { continue }
+        let doc = svgToDocument(svg)
+        guard let (elem, _) = findWithParent(doc.layers.map { .layer($0) }, targetId) else {
+            Issue.record("\(name): target id=\(targetId) not found"); continue
+        }
+        let mask = try #require(elem.mask, "\(name): element mask missing")
+        let sub = mask.subtreeElement
+        if (c["expect_fill_gradient_white"] as? Bool) == true {
+            let fg = try #require(sub.fillGradient, "\(name): fillGradient missing")
+            #expect(fg.stops.count >= 2, "\(name): fillGradient stops")
+            for st in fg.stops {
+                #expect(st.color.lowercased() == "#ffffff", "\(name): non-white stop \(st.color)")
+            }
+            if let wantOps = c["expect_fill_stop_opacity_endpoints"] as? [Double], wantOps.count == 2 {
+                let g0 = fg.stops.first!.opacity
+                let g1 = fg.stops.last!.opacity
+                #expect(abs(g0 - wantOps[0]) < 1e-3 && abs(g1 - wantOps[1]) < 1e-3, "\(name): fill stop endpoint opacities=(\(g0), \(g1)), expected \(wantOps)")
+            }
+        }
+        if (c["expect_stroke_gradient_white"] as? Bool) == true {
+            let sg = try #require(sub.strokeGradient, "\(name): strokeGradient missing")
+            #expect(sg.stops.count >= 2, "\(name): strokeGradient stops")
+            for st in sg.stops {
+                #expect(st.color.lowercased() == "#ffffff", "\(name): non-white stop \(st.color)")
+            }
+            if let wantOps = c["expect_stroke_stop_opacity_endpoints"] as? [Double], wantOps.count == 2 {
+                let g0 = sg.stops.first!.opacity
+                let g1 = sg.stops.last!.opacity
+                #expect(abs(g0 - wantOps[0]) < 1e-3 && abs(g1 - wantOps[1]) < 1e-3, "\(name): stroke stop endpoint opacities=(\(g0), \(g1)), expected \(wantOps)")
+            }
+        }
+        if let wantRgb = c["expect_leaf_fill_rgb"] as? [Int] {
+            let f = try #require(leafFill(sub), "\(name): mask leaf missing fill")
+            let (r, g, b, _) = f.color.toRgba()
+            let got = [Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded())]
+            #expect(got == wantRgb, "\(name): leaf fill rgb=\(got), expected \(wantRgb)")
+        }
+        if let wantA = c["expect_leaf_alpha"] as? Double {
+            let f = try #require(leafFill(sub), "\(name): mask leaf missing fill")
+            #expect(abs(f.opacity * sub.opacity - wantA) < 1e-3, "\(name): leaf alpha")
+        }
+        if (c["expect_all_blend_normal"] as? Bool) == true {
+            #expect(allBlendNormal(sub), "\(name): non-normal blendMode inside alpha mask")
+        }
+    }
+}
+
 @Test func liveCopyWithInstanceTransformSavesAsDrawnGroup() throws {
     // Row 579: a live copy carrying `data-jas-instance-transform` (even with
     // no own fill/stroke) cannot be drawn accurately by foreign viewers as a
@@ -4495,4 +4593,54 @@ private func visName(_ v: Visibility) -> String {
     #expect(spInit.fontFamily == "sans-serif")
     #expect(abs((spInit.fontSize ?? 0) - 12.0) < 1e-6)
     #expect(spInit.fontWeight == "normal" && spInit.fontStyle == "normal" && spInit.fontVariant == "normal")
+}
+
+
+@Test func cssOnlyAttrsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_save/css_only_attrs.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 20)
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let doc = svgToDocument(svg)
+        let saved = documentToSvg(doc)
+        if let reqs = c["require_saved"] as? [String] {
+            for r in reqs {
+                #expect(saved.contains(r), "\(name): saved missing \(r):\n\(saved)")
+            }
+        }
+        if let forbs = c["forbid_saved"] as? [String] {
+            for f in forbs {
+                #expect(!saved.contains(f), "\(name): saved contains forbidden \(f):\n\(saved)")
+            }
+        }
+        if (c["check_idempotent"] as? Bool) == true {
+            let saved2 = documentToSvg(svgToDocument(saved))
+            #expect(saved == saved2, "\(name): round-trip not idempotent")
+        }
+        if let wantMode = c["expect_blend_mode"] as? String {
+            let first = try #require(doc.layers.first?.children.first, "\(name): missing first element")
+            #expect(first.blendMode.rawValue == wantMode, "\(name): blendMode mismatch")
+        }
+        if let wantRgb = c["expect_mask_leaf_rgb"] as? [Int], let tid = c["target_id"] as? String {
+            let elem = try #require(findElementById(doc, tid), "\(name): target \(tid) missing")
+            let mask = try #require(elem.mask, "\(name): mask missing")
+            let fill = try #require(mask.subtreeElement.fill, "\(name): mask leaf fill missing")
+            let (r, g, b, _) = fill.color.toRgba()
+            let got = [Int((r * 255.0).rounded()), Int((g * 255.0).rounded()), Int((b * 255.0).rounded())]
+            #expect(got == wantRgb, "\(name): mask leaf rgb mismatch")
+        }
+        if (c["expect_no_mask"] as? Bool) == true, let tid = c["target_id"] as? String {
+            let elem = try #require(findElementById(doc, tid), "\(name): target \(tid) missing")
+            #expect(elem.mask == nil, "\(name): expected no mask")
+        }
+    }
 }

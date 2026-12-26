@@ -127,11 +127,13 @@ def drag_to_shear_params(
 
     if shift:
         if abs(dx) >= abs(dy):
-            denom = max(abs(py - ry), 1e-9)
-            k = dx / denom
+            dy_ref = py - ry
+            denom = -max(-dy_ref, 1e-9) if dy_ref < 0.0 else max(dy_ref, 1e-9)
+            k = -dx / denom
             return (math.degrees(math.atan(k)), "horizontal", 0.0)
-        denom = max(abs(px - rx), 1e-9)
-        k = dy / denom
+        dx_ref = px - rx
+        denom = -max(-dx_ref, 1e-9) if dx_ref < 0.0 else max(dx_ref, 1e-9)
+        k = -dy / denom
         return (math.degrees(math.atan(k)), "vertical", 0.0)
 
     ax = px - rx
@@ -142,6 +144,6 @@ def drag_to_shear_params(
     perp_x = -axis_unit_y
     perp_y = axis_unit_x
     perp_dist = dx * perp_x + dy * perp_y
-    k = perp_dist / axis_len
-    axis_angle_deg = math.degrees(math.atan2(ay, ax))
+    k = -perp_dist / axis_len
+    axis_angle_deg = math.degrees(math.atan2(-ay, ax))
     return (math.degrees(math.atan(k)), "custom", axis_angle_deg)

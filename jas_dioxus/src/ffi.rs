@@ -1705,7 +1705,7 @@ fn colour_value_commit(
     spec: &serde_json::Value,
     ev: &crate::panel_behavior::UserEvent,
 ) -> JasBytes {
-    use crate::interpreter::widget_commit::{parse_commit, COMMIT_EVENTS, INPUT_KINDS};
+    use crate::interpreter::widget_commit::{parse_commit_with_ctx, COMMIT_EVENTS, INPUT_KINDS};
     let refuse = |class: &str, detail: &str| {
         set_panel_event_error(engine, class, detail);
         JasBytes::empty()
@@ -1727,7 +1727,8 @@ fn colour_value_commit(
         Some(serde_json::Value::String(t)) => t.clone(),
         Some(_) => return refuse("BadValue", &ev.widget),
     };
-    let Some(value) = node.and_then(|n| parse_commit(n, &text)) else {
+    let scope_ctx = panel_ctx(engine, ws, id);
+    let Some(value) = node.and_then(|n| parse_commit_with_ctx(n, &text, Some(&scope_ctx))) else {
         return refuse("BadValue", &ev.widget);
     };
     // The colour bar's `change` is its LIVE drag (fork B2b): the point's colour

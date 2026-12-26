@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — SVG import, text styling, blending isolation, and shear consistency (every app)
+
+Imported SVGs now preserve nested `<svg>` viewports and clipping, `isolation: isolate` and missing-target clip/mask groups, CSS `calc()` numbers and valid rules before invalid declarations, multi-line `dy` and mixed-size baseline layouts, `transparent` spans, CSS transforms on multi-line text, underline colour inheritance, and dash patterns at doubled endpoints or longer than a closed curve. Saved drawings now emit standard CSS `text-transform: uppercase` for All Caps so other SVG viewers match the canvas, and preserve imported overlines, lowercase text, and baseline shifts (with upward superscripts on Mac) when editing text styles. Shear operations and the Properties panel now agree on counter-clockwise positive angles, and the opening notice reports unsupported masks, word spacing, and per-glyph positions.
+
 ## 2026-12-25 — Saved masks on scaled shapes and live copies match the canvas picture (every app)
 
 **Affects:** a saved SVG containing a masked shape scaled with Scale Strokes on, or an inverted or Clip-off mask on a live copy, a group or layer holding a live copy, or a scaled shape.

@@ -2366,6 +2366,10 @@ class Cause12TspanCharacterAttrsTest(absltest.TestCase):
                 span_json = parsed["layers"][0]["children"][0]["tspans"][0]
                 self.assertEqual(span_json[json_key], val)
                 saved = document_to_svg(doc)
+                if svg_attr == "text-transform":
+                    # Item 281 saves text-transform in CSS style="..." (escaped), and Item 287 rejects invalid CSS keywords on reopen.
+                    self.assertIn(f"text-transform: {escaped}", saved)
+                    continue
                 reopened = svg_to_document(saved)
                 self.assertEqual(len(reopened.layers[0].children), 1)
                 self.assertEqual(document_to_test_json(reopened), canon)

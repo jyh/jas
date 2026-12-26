@@ -1579,11 +1579,11 @@ struct YamlElementView: View {
 
     @ViewBuilder
     private func renderSlider() -> some View {
-        let minVal = jsonNumber(element["min"]) ?? 0
-        let maxVal = jsonNumber(element["max"]) ?? 100
+        let minVal = WidgetEvent.resolvedBound(element, "min", context: context) ?? 0
+        let maxVal = WidgetEvent.resolvedBound(element, "max", context: context) ?? 100
         // step: snap stride; 0/absent = continuous. Web Safe RGB
         // sliders pass step: 51 so values snap to the web-safe palette.
-        let stepVal = jsonNumber(element["step"]) ?? 0
+        let stepVal = WidgetEvent.resolvedBound(element, "step", context: context) ?? 0
         let bind = element["bind"] as? [String: Any]
         let valueExpr: String? = (element["bind"] as? String)
             ?? bind?["value"] as? String
@@ -1666,7 +1666,7 @@ struct YamlElementView: View {
         // to the declared bounds is WidgetEvent's; an UNDECLARED bound does
         // not clamp.) Read as Double: YAML gives an integer literal as Int and
         // a fractional one as Double, and jas_dioxus reads both as f64.
-        let minClamp = jsonNumber(element["min"])
+        let minClamp = WidgetEvent.resolvedBound(element, "min", context: context)
         // Bind may be a bare string ("dialog.h") or an object form
         // ({value: "panel.x"}). Color picker fields use the bare-string
         // form via the radio_field_row template, and WidgetEvent writes

@@ -29337,7 +29337,9 @@
         {
           "name": "teeth",
           "type": "number",
-          "default": 12
+          "default": 12,
+          "min": 3,
+          "max": 1000
         },
         {
           "name": "outer",
@@ -29396,7 +29398,9 @@
         {
           "name": "sides",
           "type": "number",
-          "default": 6
+          "default": 6,
+          "min": 3,
+          "max": 1000
         },
         {
           "name": "radius",
@@ -29446,7 +29450,9 @@
         {
           "name": "steps",
           "type": "number",
-          "default": 64
+          "default": 64,
+          "min": 2,
+          "max": 10000
         },
         {
           "name": "angle_step",
@@ -29475,7 +29481,9 @@
         {
           "name": "points",
           "type": "number",
-          "default": 5
+          "default": 5,
+          "min": 3,
+          "max": 1000
         },
         {
           "name": "outer",
@@ -35041,6 +35049,30 @@
           "type": "bool",
           "default": false
         },
+        "word_spacing": {
+          "type": "bool",
+          "default": false
+        },
+        "text_places": {
+          "type": "bool",
+          "default": false
+        },
+        "text_length": {
+          "type": "bool",
+          "default": false
+        },
+        "vertical_text": {
+          "type": "bool",
+          "default": false
+        },
+        "letter_order": {
+          "type": "bool",
+          "default": false
+        },
+        "blending": {
+          "type": "bool",
+          "default": false
+        },
         "can_overwrite": {
           "type": "bool",
           "default": false
@@ -35062,8 +35094,8 @@
       },
       "init": {
         "can_overwrite": "param.can_overwrite == true",
-        "items": "filter([\n  if param.image == true then \"images\" else \"\",\n  if param.clip_path == true then \"clipping paths\" else \"\",\n  if param.mask == true then \"masks\" else \"\",\n  if param.filter == true then \"filters\" else \"\",\n  if param.pattern == true then \"patterns\" else \"\",\n  if param.marker == true then \"markers\" else \"\",\n  if param.foreign_object == true then \"embedded objects\" else \"\",\n  if param.animation == true then \"animations\" else \"\",\n  if param.deep_groups == true then \"deeply nested groups\" else \"\",\n  if param.external_stylesheet == true then \"external stylesheets\" else \"\"\n], fun x -> x != \"\")\n",
-        "parts": "(if dialog.items.length >= 1 then dialog.items[0] else \"\") + (if dialog.items.length >= 2 then (if dialog.items.length == 2 then \" and \" else \", \") + dialog.items[1] else \"\") + (if dialog.items.length >= 3 then (if dialog.items.length == 3 then \" and \" else \", \") + dialog.items[2] else \"\") + (if dialog.items.length >= 4 then (if dialog.items.length == 4 then \" and \" else \", \") + dialog.items[3] else \"\") + (if dialog.items.length >= 5 then (if dialog.items.length == 5 then \" and \" else \", \") + dialog.items[4] else \"\") + (if dialog.items.length >= 6 then (if dialog.items.length == 6 then \" and \" else \", \") + dialog.items[5] else \"\") + (if dialog.items.length >= 7 then (if dialog.items.length == 7 then \" and \" else \", \") + dialog.items[6] else \"\") + (if dialog.items.length >= 8 then (if dialog.items.length == 8 then \" and \" else \", \") + dialog.items[7] else \"\") + (if dialog.items.length >= 9 then (if dialog.items.length == 9 then \" and \" else \", \") + dialog.items[8] else \"\") + (if dialog.items.length >= 10 then \" and \" + dialog.items[9] else \"\")\n"
+        "items": "filter([\n  if param.image == true then \"images\" else \"\",\n  if param.clip_path == true then \"clipping paths\" else \"\",\n  if param.mask == true then \"masks\" else \"\",\n  if param.filter == true then \"filters\" else \"\",\n  if param.pattern == true then \"patterns\" else \"\",\n  if param.marker == true then \"markers\" else \"\",\n  if param.foreign_object == true then \"embedded objects\" else \"\",\n  if param.animation == true then \"animations\" else \"\",\n  if param.deep_groups == true then \"deeply nested groups\" else \"\",\n  if param.external_stylesheet == true then \"external stylesheets\" else \"\",\n  if param.word_spacing == true then \"word spacing\" else \"\",\n  if param.text_places == true then \"custom letter positions\" else \"\",\n  if param.text_length == true then \"fitted text lengths\" else \"\",\n  if param.vertical_text == true then \"vertical text\" else \"\",\n  if param.letter_order == true then \"reordered text\" else \"\",\n  if param.blending == true then \"blending\" else \"\"\n], fun x -> x != \"\")\n",
+        "parts": "(if dialog.items.length >= 1 then dialog.items[0] else \"\") + (if dialog.items.length >= 2 then (if dialog.items.length == 2 then \" and \" else \", \") + dialog.items[1] else \"\") + (if dialog.items.length >= 3 then (if dialog.items.length == 3 then \" and \" else \", \") + dialog.items[2] else \"\") + (if dialog.items.length >= 4 then (if dialog.items.length == 4 then \" and \" else \", \") + dialog.items[3] else \"\") + (if dialog.items.length >= 5 then (if dialog.items.length == 5 then \" and \" else \", \") + dialog.items[4] else \"\") + (if dialog.items.length >= 6 then (if dialog.items.length == 6 then \" and \" else \", \") + dialog.items[5] else \"\") + (if dialog.items.length >= 7 then (if dialog.items.length == 7 then \" and \" else \", \") + dialog.items[6] else \"\") + (if dialog.items.length >= 8 then (if dialog.items.length == 8 then \" and \" else \", \") + dialog.items[7] else \"\") + (if dialog.items.length >= 9 then (if dialog.items.length == 9 then \" and \" else \", \") + dialog.items[8] else \"\") + (if dialog.items.length >= 10 then (if dialog.items.length == 10 then \" and \" else \", \") + dialog.items[9] else \"\") + (if dialog.items.length >= 11 then (if dialog.items.length == 11 then \" and \" else \", \") + dialog.items[10] else \"\") + (if dialog.items.length >= 12 then (if dialog.items.length == 12 then \" and \" else \", \") + dialog.items[11] else \"\") + (if dialog.items.length >= 13 then (if dialog.items.length == 13 then \" and \" else \", \") + dialog.items[12] else \"\") + (if dialog.items.length >= 14 then (if dialog.items.length == 14 then \" and \" else \", \") + dialog.items[13] else \"\") + (if dialog.items.length >= 15 then (if dialog.items.length == 15 then \" and \" else \", \") + dialog.items[14] else \"\") + (if dialog.items.length == 16 then \" and \" + dialog.items[15] else \"\")\n"
       },
       "content": {
         "type": "container",

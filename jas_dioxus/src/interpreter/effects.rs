@@ -7544,15 +7544,17 @@ fn drag_to_shear_params(
 
     if shift {
         // Constrain to horizontal or vertical based on dominant
-        // motion. Horizontal shear: cursor moves predominantly
-        // along x; the shear factor is dx / |press_y − ref_y|.
+        // motion; preserve the sign of (press - ref) so the pressed
+        // point tracks the cursor on both sides of the reference.
         if dx.abs() >= dy.abs() {
-            let denom = (py - ry).abs().max(1e-9);
-            let k = dx / denom;
+            let dy_ref = py - ry;
+            let denom = if dy_ref < 0.0 { -(-dy_ref).max(1e-9) } else { dy_ref.max(1e-9) };
+            let k = -dx / denom;
             return (k.atan().to_degrees(), "horizontal".to_string(), 0.0);
         } else {
-            let denom = (px - rx).abs().max(1e-9);
-            let k = dy / denom;
+            let dx_ref = px - rx;
+            let denom = if dx_ref < 0.0 { -(-dx_ref).max(1e-9) } else { dx_ref.max(1e-9) };
+            let k = -dy / denom;
             return (k.atan().to_degrees(), "vertical".to_string(), 0.0);
         }
     }
@@ -7567,8 +7569,8 @@ fn drag_to_shear_params(
     let perp_x = -axis_unit_y;
     let perp_y = axis_unit_x;
     let perp_dist = (cx - px) * perp_x + (cy - py) * perp_y;
-    let k = perp_dist / axis_len;
-    let axis_angle_deg = ay.atan2(ax).to_degrees();
+    let k = -perp_dist / axis_len;
+    let axis_angle_deg = (-ay).atan2(ax).to_degrees();
     (k.atan().to_degrees(), "custom".to_string(), axis_angle_deg)
 }
 

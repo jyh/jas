@@ -1,0 +1,308 @@
+{
+  "_doc": "Shared SVG mask-type=alpha and mask-mode parity corpus (Item 273 / 197). Covers gradient recoloring with preserved stop opacities in alpha masks, mix-blend-mode clearing, CSS stylesheet / var() / !important / invalid-decl cascade for mask-type, mask-mode and mask shorthand (including var() and mode-before-url order), and exact unread-part notices (plus silent controls) for unholdable mask contents.",
+  "mask_alpha_cases": [
+    {
+      "name": "alpha_linear_gradient_fill_whitened",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0%\" stop-color=\"black\" stop-opacity=\"0\"/><stop offset=\"100%\" stop-color=\"#0000aa\" stop-opacity=\"1\"/></linearGradient><mask id=\"m\" mask-type=\"alpha\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"url(#g)\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_fill_gradient_white": true,
+      "expect_fill_stop_opacity_endpoints": [
+        0.0,
+        100.0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_linear_gradient_with_fill_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0%\" stop-color=\"black\" stop-opacity=\"0.2\"/><stop offset=\"100%\" stop-color=\"navy\" stop-opacity=\"1\"/></linearGradient><mask id=\"m\" mask-type=\"alpha\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"url(#g)\" fill-opacity=\"0.5\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_fill_gradient_white": true,
+      "expect_fill_stop_opacity_endpoints": [
+        20.0,
+        100.0
+      ],
+      "expect_leaf_alpha": 0.5,
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_radial_gradient_fill_whitened",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><radialGradient id=\"g\" cx=\"50%\" cy=\"50%\" r=\"50%\"><stop offset=\"0%\" stop-color=\"black\" stop-opacity=\"1\"/><stop offset=\"100%\" stop-color=\"black\" stop-opacity=\"0\"/></radialGradient><mask id=\"m\" mask-type=\"alpha\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"url(#g)\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_fill_gradient_white": true,
+      "expect_fill_stop_opacity_endpoints": [
+        100.0,
+        0.0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_stroke_gradient_whitened",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0%\" stop-color=\"black\" stop-opacity=\"0.2\"/><stop offset=\"100%\" stop-color=\"black\" stop-opacity=\"1\"/></linearGradient><mask id=\"m\" mask-type=\"alpha\"><rect x=\"30\" y=\"30\" width=\"180\" height=\"100\" fill=\"none\" stroke=\"url(#g)\" stroke-width=\"20\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_stroke_gradient_white": true,
+      "expect_stroke_stop_opacity_endpoints": [
+        20.0,
+        100.0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_line_stroke_gradient_whitened",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0%\" stop-color=\"black\" stop-opacity=\"1\"/><stop offset=\"100%\" stop-color=\"black\" stop-opacity=\"0.2\"/></linearGradient><mask id=\"m\" mask-type=\"alpha\"><line x1=\"20\" y1=\"20\" x2=\"220\" y2=\"140\" stroke=\"url(#g)\" stroke-width=\"30\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_stroke_gradient_white": true,
+      "expect_stroke_stop_opacity_endpoints": [
+        100.0,
+        20.0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_blend_mode_reset_to_normal",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" mask-type=\"alpha\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/><rect x=\"60\" y=\"30\" width=\"120\" height=\"100\" fill=\"blue\" style=\"mix-blend-mode: difference\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_all_blend_normal": true,
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_css_stylesheet_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>#m { mask-type: alpha; }</style><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        255,
+        255,
+        255
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_css_var_inline_and_important_override",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>:root { --mt: alpha; } #m { mask-type: var(--mt) !important; }</style><defs><mask id=\"m\" style=\"mask-type: luminance\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        255,
+        255,
+        255
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_inline_style_var_and_invalid_fallback",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>:root { --mt: alpha; }</style><defs><mask id=\"m\" style=\"mask-type: var(--mt); mask-type: bogus\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        255,
+        255,
+        255
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "alpha_attr_overridden_by_style_luminance",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" mask-type=\"alpha\" style=\"mask-type: luminance\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        0,
+        0,
+        0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_mode_alpha_on_target",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\" style=\"mask-mode: alpha\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        255,
+        255,
+        255
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_mode_luminance_overrides_alpha_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" mask-type=\"alpha\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m)\" style=\"mask-mode: luminance\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        0,
+        0,
+        0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_shorthand_alpha_after_url",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" style=\"mask: url(#m) alpha\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        255,
+        255,
+        255
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_shorthand_alpha_before_url",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" style=\"mask: alpha url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        255,
+        255,
+        255
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_shorthand_after_mask_mode_resets_to_match_source",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" style=\"mask-mode: alpha; mask: url(#m)\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        0,
+        0,
+        0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_shorthand_var_resets_prior_mask_mode",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>:root { --mk: url(#m); } #t { mask-mode: alpha; mask: var(--mk); }</style><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        0,
+        0,
+        0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_shorthand_var_switches_prior_mask_mode_to_alpha",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>:root { --mk: url(#m) alpha; } #t { mask-mode: luminance; mask: var(--mk); }</style><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        255,
+        255,
+        255
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_mode_initial_and_unset_reset_shorthand_alpha",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>#t { mask: url(#m) alpha; mask-mode: initial; }</style><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        0,
+        0,
+        0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_mode_revert_layer_resets_shorthand_alpha",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>#t { mask: url(#m) alpha; mask-mode: revert-layer; }</style><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        0,
+        0,
+        0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_mode_var_missing_resets_shorthand_alpha",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>#t { mask: url(#m) alpha; mask-mode: var(--no); }</style><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        0,
+        0,
+        0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_xml_attr_shorthand_alpha",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m) alpha\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        255,
+        255,
+        255
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "mask_xml_attr_shorthand_luminance_overrides_alpha",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" mask-type=\"alpha\"><rect x=\"20\" y=\"20\" width=\"200\" height=\"120\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#m) luminance\"/></svg>",
+      "target_id": "t",
+      "expect_leaf_fill_rgb": [
+        0,
+        0,
+        0
+      ],
+      "expect_unread": []
+    },
+    {
+      "name": "unholdable_css_mask_image_percent_encoded_id_noticed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"a b\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#00e\" style=\"mask-image: url(#a%20b)\"/></svg>",
+      "expect_unread": [
+        "mask"
+      ]
+    },
+    {
+      "name": "unholdable_alpha_text_gradient_noticed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"><stop offset=\"0%\" stop-color=\"black\" stop-opacity=\"1\"/><stop offset=\"100%\" stop-color=\"black\" stop-opacity=\"0.2\"/></linearGradient><mask id=\"m\" mask-type=\"alpha\"><text x=\"20\" y=\"110\" font-size=\"60\" fill=\"url(#g)\">AB</text></mask></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"240\" height=\"160\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "expect_unread": [
+        "mask"
+      ]
+    },
+    {
+      "name": "unholdable_alpha_mask_pattern_filter_image_noticed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><pattern id=\"p\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\"><rect width=\"5\" height=\"5\" fill=\"black\"/></pattern><filter id=\"f\"><feGaussianBlur stdDeviation=\"4\"/></filter><mask id=\"m\" mask-type=\"alpha\"><rect x=\"10\" y=\"10\" width=\"80\" height=\"80\" fill=\"url(#p)\" filter=\"url(#f)\"/><image x=\"100\" y=\"10\" width=\"80\" height=\"80\" href=\"x.png\"/></mask></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"240\" height=\"160\" fill=\"#e00\" mask=\"url(#m)\"/></svg>",
+      "expect_unread": [
+        "image",
+        "filter",
+        "pattern"
+      ]
+    },
+    {
+      "name": "unholdable_multi_layer_mask_noticed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m1\" mask-type=\"alpha\"><rect width=\"100\" height=\"100\" fill=\"black\"/></mask><mask id=\"m2\" mask-type=\"alpha\"><rect x=\"40\" width=\"100\" height=\"100\" fill=\"black\"/></mask></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"120\" height=\"100\" fill=\"#e00\" style=\"mask: url(#m1), url(#m2)\"/></svg>",
+      "expect_unread": [
+        "mask"
+      ]
+    },
+    {
+      "name": "unholdable_css_mask_image_gradient_noticed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect id=\"t\" x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#00e\" style=\"mask-image: linear-gradient(to right, black, transparent)\"/></svg>",
+      "expect_unread": [
+        "mask"
+      ]
+    },
+    {
+      "name": "unholdable_css_mask_image_local_ref_noticed",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\"><rect width=\"100\" height=\"100\" fill=\"white\"/></mask></defs><rect id=\"t\" x=\"0\" y=\"0\" width=\"100\" height=\"100\" fill=\"#00e\" style=\"mask-image: url(#m)\"/></svg>",
+      "expect_unread": [
+        "mask"
+      ]
+    },
+    {
+      "name": "control_unused_alpha_mask_with_image_and_dangling_mask_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"unused\" mask-type=\"alpha\"><image x=\"0\" y=\"0\" width=\"10\" height=\"10\" href=\"x.png\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#e00\" mask=\"url(#missing)\"/></svg>",
+      "expect_unread": []
+    },
+    {
+      "name": "control_invalid_mask_bogus_and_alpha_only_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"red\" mask=\"bogus\"/><rect x=\"60\" y=\"0\" width=\"50\" height=\"50\" fill=\"blue\" style=\"mask: alpha\"/></svg>",
+      "expect_unread": []
+    },
+    {
+      "name": "control_multi_layer_mask_none_none_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"red\" style=\"mask: none, none\"/></svg>",
+      "expect_unread": []
+    },
+    {
+      "name": "control_mask_image_missing_and_bogus_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\" fill=\"red\" style=\"mask-image: url(#missing)\"/><rect x=\"60\" y=\"0\" width=\"50\" height=\"50\" fill=\"blue\" style=\"mask-image: bogus\"/></svg>",
+      "expect_unread": []
+    }
+  ]
+}

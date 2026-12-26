@@ -177,6 +177,51 @@
       ]}
     },
     {
+      "name": "closed_cubic_dash_longer_than_curve_kept",
+      "derivation": "Item 275 (386 M1): a single closed cubic loop M(0,0) C(0,10 10,10 0,0) whose endpoint equals its start point, dashed with [100, 10] (dash > curve arc length ~18.6, align_anchors=false). subpath_between must NOT pop the CurveTo just because its endpoint matches the preceding MoveTo; the full cubic is emitted intact.",
+      "element": {"type": "path", "d": [
+        {"cmd": "M", "x": 0, "y": 0},
+        {"cmd": "C", "x1": 0, "y1": 10, "x2": 10, "y2": 10, "x": 0, "y": 0}
+      ]},
+      "dash_array": [100.0, 10.0], "align_anchors": false,
+      "expected": {"subpaths": [
+        [
+          {"cmd": "M", "x": 0.0, "y": 0.0},
+          {"cmd": "C", "x1": 0.0, "y1": 10.0, "x2": 10.0, "y2": 10.0, "x": 0.0, "y": 0.0}
+        ]
+      ]}
+    },
+    {
+      "name": "closed_cubic_align_anchors_dash_longer_than_curve_kept",
+      "derivation": "Item 275 (386 M1): the same closed cubic loop M(0,0) C(0,10 10,10 0,0) under align_anchors=true with [100, 10]. As a lone open segment shorter than the dash, expand_align emits one dash over [0, L], and subpath_between must keep the full CurveTo.",
+      "element": {"type": "path", "d": [
+        {"cmd": "M", "x": 0, "y": 0},
+        {"cmd": "C", "x1": 0, "y1": 10, "x2": 10, "y2": 10, "x": 0, "y": 0}
+      ]},
+      "dash_array": [100.0, 10.0], "align_anchors": true,
+      "expected": {"subpaths": [
+        [
+          {"cmd": "M", "x": 0.0, "y": 0.0},
+          {"cmd": "C", "x1": 0.0, "y1": 10.0, "x2": 10.0, "y2": 10.0, "x": 0.0, "y": 0.0}
+        ]
+      ]}
+    },
+    {
+      "name": "closed_quad_dash_longer_than_curve_kept",
+      "derivation": "Item 275 (386 M1): a closed quadratic loop M(0,0) Q(5,10 0,0) whose endpoint equals its start point, dashed with [100, 10] (align_anchors=false). subpath_between must keep the QuadTo because its control point (5,10) is not at (0,0).",
+      "element": {"type": "path", "d": [
+        {"cmd": "M", "x": 0, "y": 0},
+        {"cmd": "Q", "x1": 5, "y1": 10, "x": 0, "y": 0}
+      ]},
+      "dash_array": [100.0, 10.0], "align_anchors": false,
+      "expected": {"subpaths": [
+        [
+          {"cmd": "M", "x": 0.0, "y": 0.0},
+          {"cmd": "Q", "x1": 5.0, "y1": 10.0, "x": 0.0, "y": 0.0}
+        ]
+      ]}
+    },
+    {
       "name": "align_a_lone_segment_too_short_for_a_gap_is_all_ink",
       "derivation": "A LONE LEG SHORTER THAN A DASH, A GAP AND A DASH: 15 long, pattern [10,10]. m = round((15 - 10) / 20) = round(0.25) = 0, and 0 is allowed for a lone leg: scale 15 / 10 = 1.5, one dash over the whole of it. With m held to 1 it would be 5 of ink, 5 of nothing, 5 of ink.",
       "element": {"type": "path", "d": [{"cmd": "M", "x": 0, "y": 0}, {"cmd": "L", "x": 15, "y": 0}]},
@@ -193,6 +238,464 @@
         {"cmd": "C", "x1": 0, "y1": 60, "x2": 90, "y2": 60, "x": 90, "y": 0}
       ]},
       "dash_array": [12.0, 8.0], "align_anchors": false
+    },
+    {
+      "name": "align_doubled_anchor_at_open_start_keeps_full_end_dash",
+      "derivation": "An open line 30 long with a doubled start anchor (0,0)-(0,0)-(30,0), pattern [10,10], P=20, d0=10. After dropping the zero-length leading segment, one segment remains (EE): m = round((30-10)/20) = 1, scale = 30/30 = 1.0, ink 0-10 and 20-30. Counting the zero-length segment made it IE (scale 30/25 = 1.2, first dash 0-6, last 18-30).",
+      "element": {
+        "type": "path",
+        "d": [
+          {
+            "cmd": "M",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 30,
+            "y": 0
+          }
+        ]
+      },
+      "dash_array": [
+        10.0,
+        10.0
+      ],
+      "align_anchors": true,
+      "expected": {
+        "subpaths": [
+          [
+            {
+              "cmd": "M",
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 10.0,
+              "y": 0.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 20.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 30.0,
+              "y": 0.0
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "name": "align_doubled_anchor_at_open_end_keeps_full_end_dash",
+      "derivation": "Symmetric doubled end anchor (0,0)-(30,0)-(30,0), pattern [10,10]. Dropping the zero-length trailing segment leaves one EE segment: ink 0-10 and 20-30. Counting it made it EI (first dash 0-12, last 24-30).",
+      "element": {
+        "type": "path",
+        "d": [
+          {
+            "cmd": "M",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 30,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 30,
+            "y": 0
+          }
+        ]
+      },
+      "dash_array": [
+        10.0,
+        10.0
+      ],
+      "align_anchors": true,
+      "expected": {
+        "subpaths": [
+          [
+            {
+              "cmd": "M",
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 10.0,
+              "y": 0.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 20.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 30.0,
+              "y": 0.0
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "name": "align_doubled_anchors_at_both_open_ends_keep_ee",
+      "derivation": "Doubled anchors at both open ends (0,0)-(0,0)-(30,0)-(30,0), pattern [10,10]. Dropping both zero-length ends leaves one EE segment: ink 0-10 and 20-30. Counting them made the middle segment II (half-dashes at both ends: 0-7.5 and 22.5-30).",
+      "element": {
+        "type": "path",
+        "d": [
+          {
+            "cmd": "M",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 30,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 30,
+            "y": 0
+          }
+        ]
+      },
+      "dash_array": [
+        10.0,
+        10.0
+      ],
+      "align_anchors": true,
+      "expected": {
+        "subpaths": [
+          [
+            {
+              "cmd": "M",
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 10.0,
+              "y": 0.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 20.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 30.0,
+              "y": 0.0
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "name": "align_doubled_inner_corner_matches_clean_corner_control",
+      "derivation": "Control: two 25-long legs meeting at a doubled interior corner (0,0)-(25,0)-(25,0)-(25,25), pattern [10,10]. Leg 1 (EI): m = round((25-5)/20) = 1, scale = 1.0, ink 0-10 and 20-25. Leg 2 (IE): ink 0-5 and 15-25. Corner halves merge into one bent dash (20,0)-(25,0)-(25,5).",
+      "element": {
+        "type": "path",
+        "d": [
+          {
+            "cmd": "M",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 25,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 25,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 25,
+            "y": 25
+          }
+        ]
+      },
+      "dash_array": [
+        10.0,
+        10.0
+      ],
+      "align_anchors": true,
+      "expected": {
+        "subpaths": [
+          [
+            {
+              "cmd": "M",
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 10.0,
+              "y": 0.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 20.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 25.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 25.0,
+              "y": 5.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 25.0,
+              "y": 15.0
+            },
+            {
+              "cmd": "L",
+              "x": 25.0,
+              "y": 25.0
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "name": "align_closed_box_with_doubled_corner_matches_clean_box_control",
+      "derivation": "Control: closed 24x8 box with a doubled start corner (0,0)-(0,0)-(24,0)-(24,8)-(0,8)-Z, pattern [10,10]. Same four bent corner dashes as the clean closed box.",
+      "element": {
+        "type": "path",
+        "d": [
+          {
+            "cmd": "M",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 24,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 24,
+            "y": 8
+          },
+          {
+            "cmd": "L",
+            "x": 0,
+            "y": 8
+          },
+          {
+            "cmd": "Z"
+          }
+        ]
+      },
+      "dash_array": [
+        10.0,
+        10.0
+      ],
+      "align_anchors": true,
+      "expected": {
+        "subpaths": [
+          [
+            {
+              "cmd": "M",
+              "x": 0.0,
+              "y": 2.0
+            },
+            {
+              "cmd": "L",
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 6.0,
+              "y": 0.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 18.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 24.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 24.0,
+              "y": 2.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 24.0,
+              "y": 6.0
+            },
+            {
+              "cmd": "L",
+              "x": 24.0,
+              "y": 8.0
+            },
+            {
+              "cmd": "L",
+              "x": 18.0,
+              "y": 8.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 6.0,
+              "y": 8.0
+            },
+            {
+              "cmd": "L",
+              "x": 0.0,
+              "y": 8.0
+            },
+            {
+              "cmd": "L",
+              "x": 0.0,
+              "y": 6.0
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "name": "align_sub_epsilon_segment_at_open_start_keeps_full_end_dash",
+      "derivation": "Line 386 M1: a sub-epsilon leading segment (0,0)-(1e-12,0)-(30,0), pattern [10,10]. Because _segment_dash_ranges uses `t < seg_l - EPS`, filtering with `> EPS` drops the 1e-12 segment so the real 30-long leg stays EE (dashes 0-10 and 20-30 within 1e-9) instead of becoming IE (0-6, 18-30).",
+      "element": {
+        "type": "path",
+        "d": [
+          {
+            "cmd": "M",
+            "x": 0,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 1e-12,
+            "y": 0
+          },
+          {
+            "cmd": "L",
+            "x": 30,
+            "y": 0
+          }
+        ]
+      },
+      "dash_array": [
+        10.0,
+        10.0
+      ],
+      "align_anchors": true,
+      "expected": {
+        "subpaths": [
+          [
+            {
+              "cmd": "M",
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 10.0,
+              "y": 0.0
+            }
+          ],
+          [
+            {
+              "cmd": "M",
+              "x": 20.0,
+              "y": 0.0
+            },
+            {
+              "cmd": "L",
+              "x": 30.0,
+              "y": 0.0
+            }
+          ]
+        ]
+      }
+    },
+    {
+      "name": "align_only_doubled_points_emits_no_dashes_control",
+      "derivation": "Control: a path of doubled points alone has zero positive-length segments and emits no dashes.",
+      "element": {
+        "type": "path",
+        "d": [
+          {
+            "cmd": "M",
+            "x": 10,
+            "y": 10
+          },
+          {
+            "cmd": "L",
+            "x": 10,
+            "y": 10
+          },
+          {
+            "cmd": "L",
+            "x": 10,
+            "y": 10
+          }
+        ]
+      },
+      "dash_array": [
+        10.0,
+        10.0
+      ],
+      "align_anchors": true,
+      "expected": {
+        "subpaths": []
+      }
     }
   ]
 }

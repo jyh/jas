@@ -24,6 +24,12 @@ open_unread_notice:
     animation:           { type: bool, default: false }
     deep_groups:         { type: bool, default: false }
     external_stylesheet: { type: bool, default: false }
+    word_spacing:        { type: bool, default: false }
+    text_places:         { type: bool, default: false }
+    text_length:         { type: bool, default: false }
+    vertical_text:       { type: bool, default: false }
+    letter_order:        { type: bool, default: false }
+    blending:            { type: bool, default: false }
     can_overwrite:       { type: bool, default: false }
   state:
     can_overwrite:  { type: bool, default: false }
@@ -42,7 +48,13 @@ open_unread_notice:
         if param.foreign_object == true then "embedded objects" else "",
         if param.animation == true then "animations" else "",
         if param.deep_groups == true then "deeply nested groups" else "",
-        if param.external_stylesheet == true then "external stylesheets" else ""
+        if param.external_stylesheet == true then "external stylesheets" else "",
+        if param.word_spacing == true then "word spacing" else "",
+        if param.text_places == true then "custom letter positions" else "",
+        if param.text_length == true then "fitted text lengths" else "",
+        if param.vertical_text == true then "vertical text" else "",
+        if param.letter_order == true then "reordered text" else "",
+        if param.blending == true then "blending" else ""
       ], fun x -> x != "")
     parts: >
       (if dialog.items.length >= 1 then dialog.items[0] else "")
@@ -54,7 +66,13 @@ open_unread_notice:
       + (if dialog.items.length >= 7 then (if dialog.items.length == 7 then " and " else ", ") + dialog.items[6] else "")
       + (if dialog.items.length >= 8 then (if dialog.items.length == 8 then " and " else ", ") + dialog.items[7] else "")
       + (if dialog.items.length >= 9 then (if dialog.items.length == 9 then " and " else ", ") + dialog.items[8] else "")
-      + (if dialog.items.length >= 10 then " and " + dialog.items[9] else "")
+      + (if dialog.items.length >= 10 then (if dialog.items.length == 10 then " and " else ", ") + dialog.items[9] else "")
+      + (if dialog.items.length >= 11 then (if dialog.items.length == 11 then " and " else ", ") + dialog.items[10] else "")
+      + (if dialog.items.length >= 12 then (if dialog.items.length == 12 then " and " else ", ") + dialog.items[11] else "")
+      + (if dialog.items.length >= 13 then (if dialog.items.length == 13 then " and " else ", ") + dialog.items[12] else "")
+      + (if dialog.items.length >= 14 then (if dialog.items.length == 14 then " and " else ", ") + dialog.items[13] else "")
+      + (if dialog.items.length >= 15 then (if dialog.items.length == 15 then " and " else ", ") + dialog.items[14] else "")
+      + (if dialog.items.length == 16 then " and " + dialog.items[15] else "")
   content:
     type: container
     layout: column

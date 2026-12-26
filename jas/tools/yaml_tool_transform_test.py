@@ -234,10 +234,18 @@ class TestRotateParity:
         tool.on_move(ctx, 50.0, 120.0, False, False, True)
         tool.on_release(ctx, 50.0, 120.0, False, False)
 
-        # A 90deg rotation about the centre SWAPS the bbox dims.
+        # A 90deg CW drag from 3 o'clock (150, 20) to 6 o'clock (50, 120)
+        # about (50, 20) must swap bbox dims AND move (150, 20) to (50, 120)
+        # (not 12 o'clock (50, -80)).
         _, _, w, h = _selection_transformed_bbox(model, (0, 0))
         assert abs(w - 40.0) < 0.5 and abs(h - 100.0) < 0.5, (
             f"90deg rotation must swap bbox dims to ~40x100, got {w}x{h}"
+        )
+        t = model.document.get_element((0, 0)).transform
+        assert t is not None
+        px, py = t.apply_point(150.0, 20.0)
+        assert abs(px - 50.0) < 1e-6 and abs(py - 120.0) < 1e-6, (
+            f"CW drag 3->6 o'clock must move (150, 20) to (50, 120), got ({px}, {py})"
         )
         assert model.can_undo, "the journaled rotate commit must be undoable"
 

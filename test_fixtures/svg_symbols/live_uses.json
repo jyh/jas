@@ -63,8 +63,8 @@
     },
     {
       "name": "a_use_of_a_text_says_text_transform",
-      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><text id=\"c\" x=\"60\" y=\"50\" fill=\"#0000ff\" stroke=\"none\" font-family=\"Arial\" font-size=\"20\">ab cd</text></defs><use href=\"#c\" text-transform=\"uppercase\"/></svg>",
-      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><text id=\"c\" x=\"60\" y=\"50\" fill=\"#0000ff\" stroke=\"none\" font-family=\"Arial\" font-size=\"20\">ab cd</text></defs><text x=\"60\" y=\"50\" fill=\"#0000ff\" stroke=\"none\" font-family=\"Arial\" font-size=\"20\" text-transform=\"uppercase\">ab cd</text></svg>"
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><text id=\"c\" x=\"60\" y=\"50\" fill=\"#0000ff\" stroke=\"none\" font-family=\"Arial\" font-size=\"20\">ab cd</text></defs><use href=\"#c\" style=\"text-transform:uppercase\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"100\" viewBox=\"0 0 200 100\"><defs><text id=\"c\" x=\"60\" y=\"50\" fill=\"#0000ff\" stroke=\"none\" font-family=\"Arial\" font-size=\"20\">ab cd</text></defs><text x=\"60\" y=\"50\" fill=\"#0000ff\" stroke=\"none\" font-family=\"Arial\" font-size=\"20\" style=\"text-transform:uppercase\">ab cd</text></svg>"
     },
     {
       "name": "a_use_of_a_text_says_text_anchor",

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from workspace_interpreter.expr_types import Value, ValueType
+
+RANGE_CAP = 1_000_000
 from workspace_interpreter.expr_parser import (
     Literal, Path, FuncCall, IndexAccess, DotAccess,
     BinaryOp, UnaryOp, Ternary, LogicalOp,
@@ -834,25 +836,43 @@ def _eval_func(node: FuncCall, ctx: dict) -> Value:
 
     if name == "range":
         # range(start, end) or range(start, end, step); end-exclusive.
+        # Caps cardinality at RANGE_CAP (1,000,000) and guards float ULP stalls (Item 272).
         if len(node.args) not in (2, 3):
             return Value.null()
         vals = [eval_node(a, ctx) for a in node.args]
         if any(v.type != ValueType.NUMBER for v in vals):
             return Value.null()
-        start, end = vals[0].value, vals[1].value
-        step = vals[2].value if len(node.args) == 3 else 1
-        if step == 0:
+        start = float(vals[0].value)
+        end = float(vals[1].value)
+        step = float(vals[2].value) if len(node.args) == 3 else 1.0
+        import math
+        if not (math.isfinite(start) and math.isfinite(end) and math.isfinite(step)) or step == 0.0:
+            return Value.null()
+        if (step > 0.0 and start >= end) or (step < 0.0 and start <= end):
+            return Value.list_([])
+        span = (end - start) / step
+        if not math.isfinite(span) or span > RANGE_CAP:
             return Value.null()
         out = []
         n = start
-        if step > 0:
+        if step > 0.0:
             while n < end:
+                if len(out) >= RANGE_CAP:
+                    return Value.null()
                 out.append(n)
-                n += step
+                nxt = n + step
+                if nxt == n:
+                    return Value.null()
+                n = nxt
         else:
             while n > end:
+                if len(out) >= RANGE_CAP:
+                    return Value.null()
                 out.append(n)
-                n += step
+                nxt = n + step
+                if nxt == n:
+                    return Value.null()
+                n = nxt
         return Value.list_(out)
 
     if name == "fold":

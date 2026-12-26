@@ -55,15 +55,14 @@ pub fn shear_matrix(
 ) -> Transform {
     let k = angle_deg.to_radians().tan();
     let base = match axis {
-        "horizontal" => Transform::shear(k, 0.0),
-        "vertical" => Transform::shear(0.0, k),
+        "horizontal" => Transform::shear(-k, 0.0),
+        "vertical" => Transform::shear(0.0, -k),
         "custom" => {
-            // Custom-axis shear = R(-axis_angle) * shear(k, 0) * R(axis_angle).
-            // The selection is rotated so the custom axis becomes
-            // horizontal, sheared horizontally, then rotated back.
-            let r_back = Transform::rotate(axis_angle_deg);
-            let r_fwd = Transform::rotate(-axis_angle_deg);
-            let s = Transform::shear(k, 0.0);
+            // Custom-axis shear = R_ccw(axis_angle) * shear(-k, 0) * R_ccw(-axis_angle).
+            // On a y-down document Transform::rotate(-a) turns CCW by a.
+            let r_back = Transform::rotate(-axis_angle_deg);
+            let r_fwd = Transform::rotate(axis_angle_deg);
+            let s = Transform::shear(-k, 0.0);
             r_back.multiply(&s).multiply(&r_fwd)
         }
         _ => Transform::IDENTITY,
@@ -184,17 +183,18 @@ mod tests {
 
     #[test]
     fn shear_horizontal_at_45_around_origin() {
-        // tan(45°) = 1; horizontal shear: x' = x + y, y' = y.
+        // tan(45°) = 1; SHEAR_TOOL.md: points above ref slide right (x' = x - y).
         let m = shear_matrix(45.0, "horizontal", 0.0, 0.0, 0.0);
-        point_approx(m.apply_point(0.0, 10.0), (10.0, 10.0));
+        point_approx(m.apply_point(0.0, -10.0), (10.0, -10.0));
+        point_approx(m.apply_point(0.0, 10.0), (-10.0, 10.0));
         point_approx(m.apply_point(5.0, 0.0), (5.0, 0.0));
     }
 
     #[test]
     fn shear_vertical_at_45_around_origin() {
-        // tan(45°) = 1; vertical shear: x' = x, y' = y + x.
+        // tan(45°) = 1; SHEAR_TOOL.md: points right of ref slide up (y' = y - x).
         let m = shear_matrix(45.0, "vertical", 0.0, 0.0, 0.0);
-        point_approx(m.apply_point(10.0, 0.0), (10.0, 10.0));
+        point_approx(m.apply_point(10.0, 0.0), (10.0, -10.0));
         point_approx(m.apply_point(0.0, 5.0), (0.0, 5.0));
     }
 
@@ -205,7 +205,7 @@ mod tests {
         let m = shear_matrix(45.0, "horizontal", 0.0, 50.0, 50.0);
         point_approx(m.apply_point(50.0, 50.0), (50.0, 50.0));
         // A point one unit above the ref shears one unit right.
-        point_approx(m.apply_point(50.0, 49.0), (49.0, 49.0));
+        point_approx(m.apply_point(50.0, 49.0), (51.0, 49.0));
     }
 
     #[test]

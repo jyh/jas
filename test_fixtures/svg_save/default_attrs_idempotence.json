@@ -496,7 +496,7 @@
       "name": "a_link_inside_a_line_leaves_the_line_where_it_is",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 300 100\" width=\"300\" height=\"100\"><text x=\"10\" y=\"50\" font-family=\"sans-serif\" font-size=\"16\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline\"><a href=\"#q\">CD</a></tspan></text></svg>",
       "forbid": ["text-decoration=\"underline\"><tspan>"],
-      "require": ["<tspan text-decoration=\"none\">AB</tspan><tspan text-decoration=\"underline\">CD</tspan>"]
+      "require": ["<tspan>AB</tspan><tspan text-decoration=\"underline\">CD</tspan>"]
     },
     {
       "name": "letters_after_a_range_inside_a_line_are_kept",

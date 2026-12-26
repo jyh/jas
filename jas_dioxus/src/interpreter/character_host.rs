@@ -46,7 +46,8 @@ pub fn fmt_num(n: f64) -> String {
         format!("{}", n as i64)
     } else {
         let s = format!("{:.4}", n);
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+        let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+        if trimmed == "-0" { "0".to_string() } else { trimmed.to_string() }
     }
 }
 /// Parse a Character-panel Style name into the `(font_weight,
@@ -90,6 +91,29 @@ pub fn text_decoration_from_flags(underline: bool, strikethrough: bool) -> Strin
         (false, true) => "line-through".to_string(),
         (false, false) => String::new(),
     }
+}
+
+/// Update only `underline` and `line-through` in `existing`, keeping any
+/// foreign tokens (e.g. `overline`) in their original order.
+pub fn text_decoration_with_flags(existing: &str, underline: bool, strikethrough: bool) -> String {
+    let mut parts: Vec<&str> = existing
+        .split_whitespace()
+        .filter(|tok| !matches!(*tok, "none" | "underline" | "line-through"))
+        .collect();
+    if strikethrough {
+        parts.push("line-through");
+    }
+    if underline {
+        parts.push("underline");
+    }
+    parts.join(" ")
+}
+
+/// Whether `bs` is empty or a form the Character panel can read back
+/// (`baseline`, `super`, `sub`, or a pt/bare number).
+pub fn is_known_baseline_shift(bs: &str) -> bool {
+    let val = bs.trim();
+    matches!(val, "" | "baseline" | "super" | "sub") || parse_pt(val).is_some()
 }
 
 /// Character panel state fields — mirror the panel-local state
@@ -422,7 +446,10 @@ pub fn kerning_attr(raw: &str) -> String {
         "Optical" | "Metrics" => raw.trim().to_string(),
         other => match other.parse::<f64>() {
             Ok(n) if n == 0.0 => String::new(),
-            Ok(n) => format!("{}em", fmt_num(n / 1000.0)),
+            Ok(n) => {
+                let em = fmt_num(n / 1000.0);
+                if em == "0" { String::new() } else { format!("{em}em") }
+            }
             Err(_) => String::new(),
         },
     }
@@ -564,7 +591,8 @@ pub fn character_with_group(
             c.letter_spacing = if cp.tracking == 0.0 {
                 String::new()
             } else {
-                format!("{}em", fmt_num(cp.tracking / 1000.0))
+                let em = fmt_num(cp.tracking / 1000.0);
+                if em == "0" { String::new() } else { format!("{em}em") }
             };
         }
         G::VerticalScale => {
@@ -586,7 +614,9 @@ pub fn character_with_group(
             // come from the element, so a toggle turned OFF falls back to the
             // element's other keyword or its own numeric shift instead of
             // wiping the attribute with the panel's 0.
-            let (mut sup, mut sub, mut num) = baseline_shift_state(&c.baseline_shift);
+            let orig_bs = c.baseline_shift.clone();
+            let foreign_bs = !is_known_baseline_shift(&orig_bs);
+            let (mut sup, mut sub, mut num) = baseline_shift_state(&orig_bs);
             match field {
                 BaselineField::Superscript => {
                     sup = cp.superscript;
@@ -610,6 +640,8 @@ pub fn character_with_group(
                 "sub".to_string()
             } else if num != 0.0 {
                 format!("{}pt", fmt_num(num))
+            } else if foreign_bs {
+                orig_bs
             } else {
                 String::new()
             };
@@ -625,8 +657,9 @@ pub fn character_with_group(
             // The sibling toggle comes from the element, so turning one off
             // cannot clear the other's attribute; the committed toggle turned
             // ON still wins the exclusion.
-            let (mut all_caps, mut small_caps) =
-                case_flags(&c.text_transform, &c.font_variant);
+            let orig_tt = c.text_transform.clone();
+            let orig_fv = c.font_variant.clone();
+            let (mut all_caps, mut small_caps) = case_flags(&orig_tt, &orig_fv);
             match field {
                 CaseField::AllCaps => all_caps = cp.all_caps,
                 CaseField::SmallCaps => {
@@ -634,23 +667,28 @@ pub fn character_with_group(
                     if small_caps { all_caps = false; }
                 }
             }
-            c.text_transform = if all_caps { "uppercase".into() } else { String::new() };
-            c.font_variant = if small_caps && !all_caps {
-                "small-caps".into()
-            } else {
-                String::new()
-            };
+            if all_caps {
+                c.text_transform = "uppercase".into();
+            } else if orig_tt == "uppercase" {
+                c.text_transform = String::new();
+            }
+            if small_caps && !all_caps {
+                c.font_variant = "small-caps".into();
+            } else if orig_fv == "small-caps" {
+                c.font_variant = String::new();
+            }
         }
         G::Decoration(field) => {
             // One token list, two fields: the token the user did not commit
-            // is read off the element, so underlining never un-strikes.
+            // is read off the element, and foreign tokens (e.g. overline) stay in order.
+            let orig_td = c.text_decoration.clone();
             let (mut underline, mut strikethrough) =
-                text_decoration_flags(&c.text_decoration);
+                text_decoration_flags(&orig_td);
             match field {
                 DecorationField::Underline => underline = cp.underline,
                 DecorationField::Strikethrough => strikethrough = cp.strikethrough,
             }
-            c.text_decoration = text_decoration_from_flags(underline, strikethrough);
+            c.text_decoration = text_decoration_with_flags(&orig_td, underline, strikethrough);
         }
         G::Language => c.xml_lang = cp.language.clone(),
         G::AaMode => {

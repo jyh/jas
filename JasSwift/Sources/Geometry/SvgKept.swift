@@ -28,16 +28,26 @@ func keptAttrs(_ elem: Element) -> String {
     }
 }
 
-/// `out`, its first tag blending as `elem` does. A blend mode has no attribute
+/// `out`, its first tag blending/isolating as `elem` does. Both have no attribute
 /// in SVG, only a place in `style`, after what is there.
 func sayBlend(_ elem: Element, _ out: String, nameEnd: String.Index) -> String {
     let mode = elem.blendMode
-    if mode == .normal { return out }
-    let said = "mix-blend-mode: \(mode.rawValue.replacingOccurrences(of: "_", with: "-"))"
+    let iso = containerBlendFlags(elem).isolatedBlending
+    var parts: [String] = []
+    if mode != .normal {
+        parts.append("mix-blend-mode: \(mode.rawValue.replacingOccurrences(of: "_", with: "-"))")
+    }
+    if iso {
+        parts.append("isolation: isolate")
+    }
+    if parts.isEmpty { return out }
+    let said = parts.joined(separator: "; ")
     let tagEnd = out.firstIndex(of: ">") ?? out.endIndex
     if let style = out.range(of: " style=\"", range: out.startIndex..<tagEnd),
        let end = out[style.upperBound..<tagEnd].firstIndex(of: "\"") {
-        return out[..<end] + " " + said + out[end...]
+        let existing = trimSvgWs(String(out[style.upperBound..<end]))
+        let sep = (existing.isEmpty || existing.hasSuffix(";")) ? " " : "; "
+        return out[..<end] + sep + said + out[end...]
     }
     return out[..<nameEnd] + " style=\"" + said + "\"" + out[nameEnd...]
 }
@@ -48,10 +58,18 @@ func isOurTextStyle(_ style: String) -> Bool {
     style.split(separator: ";").allSatisfy { said in
         let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
         switch halves[0] {
-        case "", "inline-size", "mix-blend-mode": return true
+        case "", "inline-size", "mix-blend-mode", "text-transform": return true
         case "white-space": return halves.last == "pre-wrap"
         default: return false
         }
+    }
+}
+
+/// Whether a `<tspan>` `style` carries only properties this app writes (`text-transform`).
+func isOurTspanStyle(_ style: String) -> Bool {
+    style.split(separator: ";").allSatisfy { said in
+        let p = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first.map { trimSvgWs(String($0)) } ?? ""
+        return p.isEmpty || p == "text-transform"
     }
 }
 

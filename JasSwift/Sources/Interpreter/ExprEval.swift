@@ -8,6 +8,9 @@
 
 import Foundation
 
+/// Maximum item count returned by `range(...)` (Item 272).
+public let exprRangeCap: Int = 1_000_000
+
 // MARK: - Public API
 
 /// Cache of parsed ASTs keyed by source string. ``nil`` cached for
@@ -1603,6 +1606,7 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         return r.isFinite ? .number(r) : .null
 
     // range(start, end) or range(start, end, step); end-exclusive.
+    // Caps cardinality at exprRangeCap (1,000,000) and guards float ULP stalls (Item 272).
     case "range":
         guard args.count == 2 || args.count == 3 else { return .null }
         var nums: [Double] = []
@@ -1613,13 +1617,30 @@ private func evalFunc(_ name: String, _ args: [Expr], _ ctx: [String: Any]) -> V
         }
         let start = nums[0], end = nums[1]
         let step = nums.count == 3 ? nums[2] : 1.0
-        guard step != 0 else { return .null }
+        guard start.isFinite && end.isFinite && step.isFinite && step != 0 else { return .null }
+        if (step > 0 && start >= end) || (step < 0 && start <= end) {
+            return .list([])
+        }
+        let span = (end - start) / step
+        guard span.isFinite && span <= Double(exprRangeCap) else { return .null }
         var out: [AnyJSON] = []
         var n = start
         if step > 0 {
-            while n < end { out.append(AnyJSON(n)); n += step }
+            while n < end {
+                if out.count >= exprRangeCap { return .null }
+                out.append(AnyJSON(n))
+                let nxt = n + step
+                if nxt == n { return .null }
+                n = nxt
+            }
         } else {
-            while n > end { out.append(AnyJSON(n)); n += step }
+            while n > end {
+                if out.count >= exprRangeCap { return .null }
+                out.append(AnyJSON(n))
+                let nxt = n + step
+                if nxt == n { return .null }
+                n = nxt
+            }
         }
         return .list(out)
 

@@ -2139,7 +2139,8 @@ mod stroke_panel_override_tests {
         });
         select_element(&mut st, e);
         let m = build_live_panel_overrides(&st);
-        assert!((m.get("prop_rotation").and_then(|v| v.as_f64()).unwrap() - 90.0).abs() < 0.01);
+        // Transform::rotate(90.0) is CW in SVG y-down space, so CCW display is -90.0.
+        assert!((m.get("prop_rotation").and_then(|v| v.as_f64()).unwrap() + 90.0).abs() < 0.01);
         assert_eq!(m.get("prop_opacity").and_then(|v| v.as_f64()), Some(50.0));
         assert_eq!(m.get("prop_blend").and_then(|v| v.as_str()), Some("multiply"));
     }
@@ -2161,8 +2162,22 @@ mod stroke_panel_override_tests {
         });
         select_element(&mut st, e);
         let m = build_live_panel_overrides(&st);
-        assert!((m.get("prop_shear").and_then(|v| v.as_f64()).unwrap() - 45.0).abs() < 0.01,
+        assert!((m.get("prop_shear").and_then(|v| v.as_f64()).unwrap() + 45.0).abs() < 0.01,
             "prop_shear={:?}", m.get("prop_shear"));
+        // Shear Options horizontal +30deg (c = -tan(30deg)) must read back +30.0.
+        let e2 = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None,
+            common: CommonProps {
+                transform: Some(crate::algorithms::transform_apply::shear_matrix(30.0, "horizontal", 0.0, 5.0, 5.0)),
+                ..Default::default()
+            },
+            fill_gradient: None, stroke_gradient: None,
+        });
+        select_element(&mut st, e2);
+        let m2 = build_live_panel_overrides(&st);
+        assert!((m2.get("prop_shear").and_then(|v| v.as_f64()).unwrap() - 30.0).abs() < 0.01,
+            "prop_shear={:?}", m2.get("prop_shear"));
     }
 
     #[test]

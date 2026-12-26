@@ -11,7 +11,7 @@ description: >
   `VISION.md` §6.3 flagship example expressed entirely as data — it exercises both
   parity primitives (mod and floor) on top of the trig/range/map generators.
 params:
-  - { name: teeth, type: number, default: 12 }
+  - { name: teeth, type: number, default: 12, min: 3, max: 1000 }
   - { name: outer, type: number, default: 50 }
   - { name: root,  type: number, default: 38 }
 closed: true

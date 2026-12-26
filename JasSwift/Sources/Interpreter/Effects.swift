@@ -1890,7 +1890,7 @@ private let characterPanelKeys: Set<String> = [
 /// element values — clicking Regular with a bold range should clear
 /// the bold explicitly, which requires emitting `"normal"`, not
 /// "nothing changed".
-func buildPanelFullOverrides(_ panel: [String: Any]) -> Tspan {
+func buildPanelFullOverrides(_ panel: [String: Any], base: CharacterAttrs? = nil) -> Tspan {
     let fontFamily = (panel["font_family"] as? String) ?? "sans-serif"
     let fontSize = jsonNumber(panel["font_size"]) ?? 12.0
     var fw: String? = nil
@@ -1906,45 +1906,53 @@ func buildPanelFullOverrides(_ panel: [String: Any]) -> Tspan {
     }
     let underline = jsonBool(panel["underline"]) ?? false
     let strikethrough = jsonBool(panel["strikethrough"]) ?? false
-    let td: [String] = [
-        strikethrough ? "line-through" : nil,
-        underline ? "underline" : nil,
-    ].compactMap { $0 }
+    let td: [String] = textDecorationWithFlags(
+        existing: base?.textDecoration ?? "",
+        underline: underline,
+        strikethrough: strikethrough
+    )
+    .split(whereSeparator: { $0.isWhitespace })
+    .map(String.init)
+    .filter { $0 != "none" && !$0.isEmpty }
     let allCaps = jsonBool(panel["all_caps"]) ?? false
     let smallCaps = jsonBool(panel["small_caps"]) ?? false
-    let tt = allCaps ? "uppercase" : ""
-    let fv = (smallCaps && !allCaps) ? "small-caps" : ""
+    let tt: String = {
+        if allCaps { return "uppercase" }
+        guard let b = base else { return "" }
+        return b.textTransform == "uppercase" ? "" : b.textTransform
+    }()
+    let fv: String = {
+        if smallCaps && !allCaps { return "small-caps" }
+        guard let b = base else { return "" }
+        return b.fontVariant == "small-caps" ? "" : b.fontVariant
+    }()
     let lang = panel["language"] as? String ?? ""
     let rot = jsonNumber(panel["character_rotation"]) ?? 0.0
     // Leading → line_height (pt). Always emitted; identity-omission TBD.
     let leading = jsonNumber(panel["leading"]) ?? (fontSize * 1.2)
-    // Tracking → letter_spacing (em). Panel unit is 1/1000 em.
+    // Tracking → letter_spacing (em); sub-4dp rounds to +0.0 (Item 269/271).
     let tracking = jsonNumber(panel["tracking"]) ?? 0.0
-    let letterSpacing = tracking / 1000.0
+    let rawLs = tracking / 1000.0
+    let letterSpacing = abs(rawLs) < 0.00005 ? 0.0 : rawLs
     // Super/sub on a range can't ride as a "super"/"sub" keyword on
     // the tspan (Tspan.baselineShift is Double pt only), so encode the
     // same visual the canvas applies at element level: shrink fontSize
     // to 70%, shift baseline by ±35%/20% of the parent fontSize.
-    // Numeric baseline_shift wins when super/sub is off.
+    // Numeric baseline_shift wins when super/sub is off; unreadable
+    // element shifts (4px/30%) stay untouched when numeric shift is 0 (Item 271).
     let superOn = jsonBool(panel["superscript"]) ?? false
     let subOn = jsonBool(panel["subscript"]) ?? false
     let bsNum = jsonNumber(panel["baseline_shift"]) ?? 0.0
     let effFontSize: Double = (superOn || subOn) ? fontSize * 0.7 : fontSize
-    // CoreText draws our text with a flipped textMatrix, so positive
-    // baselineOffset visually moves DOWN — encode super as a negative
-    // shift (up) and sub as positive (down) so the panel buttons map
-    // to the right direction. Numeric baseline_shift uses the same
-    // convention (positive = up at the element level, mapped through
-    // the same path).
-    // Full overrides always carry a concrete baseline_shift when
-    // super/sub is off (mirrors Rust build_panel_full_overrides, which
-    // writes Some(cp.baseline_shift) unconditionally in that case);
-    // a 0.0 value is meaningful — it explicitly clears any prior shift
-    // on the range rather than leaving it untouched.
+    // + = up (CHARACTER.md:434, CanvasSubwindow.swift:434/1419/1610/2356,
+    // Rust build_panel_full_overrides, and Swift caret route — Item 288).
     let baselineShift: Double? = {
-        if superOn { return -fontSize * 0.35 }
-        if subOn { return fontSize * 0.20 }
-        return -bsNum
+        if superOn { return fontSize * 0.35 }
+        if subOn { return -fontSize * 0.20 }
+        if bsNum == 0.0, let b = base, !isKnownBaselineShift(b.baselineShift) {
+            return nil
+        }
+        return bsNum == 0.0 ? 0.0 : bsNum
     }()
     // Anti-aliasing → jas_aa_mode. "Sharp" / empty are the defaults.
     let aaRaw = (panel["anti_aliasing"] as? String) ?? "Sharp"
@@ -2177,29 +2185,34 @@ func buildPanelPendingTemplate(_ panel: [String: Any], _ elem: Element) -> Tspan
         if let fw = fw, fw != elemFW { fontWeight = fw; any = true }
         if let fst = fst, fst != elemFSt { fontStyle = fst; any = true }
     }
-    // text-decoration: parse both sides into sorted sets so "none"
-    // and "" (no decoration) collapse.
+    // text-decoration: preserve foreign element tokens (e.g. `overline`)
+    // via `textDecorationWithFlags`, splitting on whitespace (Item 271).
     let underline = jsonBool(panel["underline"]) ?? false
     let strikethrough = jsonBool(panel["strikethrough"]) ?? false
-    let panelTd: [String] = [
-        strikethrough ? "line-through" : nil,
-        underline ? "underline" : nil,
-    ].compactMap { $0 }.sorted()
+    let panelTdOrdered: [String] = textDecorationWithFlags(
+        existing: elemTD,
+        underline: underline,
+        strikethrough: strikethrough
+    )
+    .split(whereSeparator: { $0.isWhitespace })
+    .map(String.init)
+    .filter { $0 != "none" && !$0.isEmpty }
+    let panelTd = panelTdOrdered.sorted()
     let elemTdParsed: [String] = elemTD
-        .split(separator: " ")
+        .split(whereSeparator: { $0.isWhitespace })
         .map(String.init)
-        .filter { $0 != "none" }
+        .filter { $0 != "none" && !$0.isEmpty }
         .sorted()
     if panelTd != elemTdParsed {
-        textDecoration = panelTd; any = true
+        textDecoration = panelTdOrdered; any = true
     }
-    // text-transform: All Caps flag.
+    // text-transform: preserve foreign values (e.g. `lowercase`/`capitalize`).
     let allCaps = jsonBool(panel["all_caps"]) ?? false
-    let tt = allCaps ? "uppercase" : ""
+    let tt = allCaps ? "uppercase" : (elemTT == "uppercase" ? "" : elemTT)
     if tt != elemTT { textTransform = tt; any = true }
-    // font-variant: Small Caps flag (when All Caps is off).
+    // font-variant: preserve foreign values (e.g. `petite-caps`).
     let smallCaps = jsonBool(panel["small_caps"]) ?? false
-    let fv = (smallCaps && !allCaps) ? "small-caps" : ""
+    let fv = (smallCaps && !allCaps) ? "small-caps" : (elemFV == "small-caps" ? "" : elemFV)
     if fv != elemFV { fontVariant = fv; any = true }
     if let v = panel["language"] as? String, v != elemXL {
         xmlLang = v; any = true
@@ -2218,20 +2231,30 @@ func buildPanelPendingTemplate(_ panel: [String: Any], _ elem: Element) -> Tspan
     if let leading = leading, abs(leading - elemLhVal) > 1e-6 {
         lineHeight = leading; any = true
     }
-    // Tracking → letter_spacing (em). Panel unit is 1/1000 em.
+    // Tracking → letter_spacing (em). Leave untouched element letter-spacing
+    // alone (including sub-4dp values on unrelated presses); when changed,
+    // clamp sub-4dp values to +0.0 (Item 269/271).
     let tracking = jsonNumber(panel["tracking"]) ?? 0.0
     let elemTracking = (_parseEmValue(elemLS) ?? 0.0) * 1000.0
     if abs(tracking - elemTracking) > 1e-6 {
-        letterSpacing = tracking / 1000.0; any = true
+        let rawLs = tracking / 1000.0
+        let panelLs = abs(rawLs) < 0.00005 ? 0.0 : rawLs
+        let elemLsVal = elemTracking / 1000.0
+        if abs(panelLs - elemLsVal) > 1e-9 {
+            letterSpacing = panelLs; any = true
+        }
     }
-    // Baseline shift numeric: skipped when super / sub is on.
+    // Baseline shift numeric: preserve unreadable element shifts (4px/30%)
+    // when numeric shift is 0 and super/sub are off (Item 271).
     let superOn = jsonBool(panel["superscript"]) ?? false
     let subOn = jsonBool(panel["subscript"]) ?? false
     if !superOn && !subOn {
         let bs = jsonNumber(panel["baseline_shift"]) ?? 0.0
-        let elemBsVal = _parsePtValue(elemBS) ?? 0.0
-        if abs(bs - elemBsVal) > 1e-6 {
-            baselineShift = bs; any = true
+        if bs != 0.0 || isKnownBaselineShift(elemBS) {
+            let elemBsVal = _parsePtValue(elemBS) ?? 0.0
+            if abs(bs - elemBsVal) > 1e-6 {
+                baselineShift = bs; any = true
+            }
         }
     }
     // Anti-aliasing → jas_aa_mode.
@@ -2371,10 +2394,11 @@ private func applyCharacterPanelGroupToSelection(
             // it — the same clobber as the whole-element route. The edited
             // group's SIBLING fields come from the ELEMENT, never from panel
             // state (characterPanelWithElementSiblings).
-            if let base = CharacterAttrs(element: elem) {
+            let baseOpt = CharacterAttrs(element: elem)
+            if let base = baseOpt {
                 p = characterPanelWithElementSiblings(p, base: base, group: group)
             }
-            let overrides = restrictTspanOverrides(buildPanelFullOverrides(p),
+            let overrides = restrictTspanOverrides(buildPanelFullOverrides(p, base: baseOpt),
                                                    to: group)
             let newElem: Element?
             switch elem {

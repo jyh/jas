@@ -1662,3 +1662,15 @@ class TestTextEntry:
             {"event": "blur", "effects": [{"set": {"p": "node.path"}}]}]}
         we.text_entry(w, "blur", store, panel=None, text="x", scope={"node": {"path": [1, 0]}})
         assert store.get("p") == [1, 0]
+
+
+
+def test_bind_bounds_commit_corpus():
+    import json
+    from pathlib import Path
+    fx_path = Path(__file__).resolve().parents[2] / "test_fixtures" / "widget_events" / "bind_bounds_commit.json"
+    data = json.loads(fx_path.read_text(encoding="utf-8"))
+    assert len(data["cases"]) >= 10
+    for c in data["cases"]:
+        ok, val = we.parse_commit(c["widget"], c["text"], c["ctx"])
+        assert ok is True and val == c["expect"], f"{c['name']}: got {(ok, val)}, want {c['expect']}"

@@ -1137,7 +1137,7 @@ mod tests {
     #[test]
     fn the_widths_of_a_path_are_its_letters() {
         use crate::text_measure::kerning_measurer;
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><text font-family="Arial" font-size="20" letter-spacing="0.1em" text-transform="uppercase"><textPath path="M0,50 L400,50">av<tspan font-size="30">a v</tspan></textPath></text></svg>"#;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><text font-family="Arial" font-size="20" letter-spacing="0.1em" style="text-transform: uppercase;"><textPath path="M0,50 L400,50">av<tspan font-size="30">a v</tspan></textPath></text></svg>"#;
         let doc = crate::geometry::svg::svg_to_document(svg);
         let Some(crate::geometry::element::Element::TextPath(e)) = doc.get_element(&vec![0, 0]).cloned() else { panic!("a text on a path") };
         let drawn = along_path(&e, &|f| Some(kerning_measurer("", f.size))).unwrap();
