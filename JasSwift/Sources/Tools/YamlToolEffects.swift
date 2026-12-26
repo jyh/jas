@@ -1853,6 +1853,7 @@ private func anchorIndexNear(
         case .moveTo(let px, let py): pt = (px, py)
         case .lineTo(let px, let py): pt = (px, py)
         case .curveTo(_, _, _, _, let px, let py): pt = (px, py)
+        case .quadTo(_, _, let px, let py): pt = (px, py)
         default: continue
         }
         let a = drawnPoint(frame, pt)
@@ -2010,7 +2011,12 @@ private func pathDeleteAnchorNear(
         model.editDocument(doc)
     } else {
         // Path too small — remove the element entirely.
-        model.editDocument(model.document.deleteElement(path))
+        let doc = model.document
+        let actualDel = doc.deletionTarget(path)
+        let (remapped, remap) = remapSelectionAndLayer(
+            doc, doc.deleteElement(path), .delete(delPath: actualDel)
+        )
+        model.editDocument(remapped, remap: remap)
     }
 }
 
@@ -2051,9 +2057,10 @@ private func projectionDistance(
     _ d: [PathCommand], segIdx: Int, x: Double, y: Double
 ) -> Double {
     var cx: Double = 0, cy: Double = 0
+    var sx: Double = 0, sy: Double = 0
     for (i, cmd) in d.enumerated() {
         switch cmd {
-        case .moveTo(let mx, let my): cx = mx; cy = my
+        case .moveTo(let mx, let my): cx = mx; cy = my; sx = mx; sy = my
         case .lineTo(let lx, let ly):
             if i == segIdx {
                 let (dist, _) = closestOnLine(cx, cy, lx, ly, x, y)
@@ -2066,7 +2073,20 @@ private func projectionDistance(
                 return dist
             }
             cx = ex; cy = ey
-        default: break
+        case .quadTo(let x1, let y1, let ex, let ey):
+            if i == segIdx {
+                let (dist, _) = closestOnQuad(cx, cy, x1, y1, ex, ey, x, y)
+                return dist
+            }
+            cx = ex; cy = ey
+        case .closePath:
+            if i == segIdx && hypot(sx - cx, sy - cy) > 1e-12 {
+                let (dist, _) = closestOnLine(cx, cy, sx, sy, x, y)
+                return dist
+            }
+            cx = sx; cy = sy
+        default:
+            if let (ex, ey) = cmdEndpoint(cmd) { cx = ex; cy = ey }
         }
     }
     return .infinity
@@ -2176,14 +2196,19 @@ private func pathEraseAtRect(
         return out
     }
 
-    /// One child list at `prefix`: the rebuilt list when anything in it (at
-    /// any group depth) was erased, else nil.
-    func eraseInChildren(_ children: [Element], _ prefix: ElementPath, _ parentVis: Visibility) -> [Element]? {
+    var steps: [PathRemap] = []
+
+    /// One child list at `origPrefix` (original document path) / `livePrefix`
+    /// (path after earlier sibling edits): the rebuilt list when anything in
+    /// it (at any group depth) was erased, else nil.
+    func eraseInChildren(_ children: [Element], _ origPrefix: ElementPath, _ livePrefix: ElementPath, _ parentVis: Visibility) -> [Element]? {
         var out: [Element] = []
         var changed = false
         for (ci, child) in children.enumerated() {
             if aborted { return nil }
-            let path = prefix + [ci]
+            let origPath = origPrefix + [ci]
+            let outIdx = out.count
+            let livePath = livePrefix + [outIdx]
             // INVISIBLE (2026-10-17): a hidden element, or one under a hidden
             // ancestor or layer, is not erased; nor is a locked one.
             let vis = min(parentVis, child.visibility)
@@ -2194,19 +2219,25 @@ private func pathEraseAtRect(
             var replaced: [Element]? = nil
             switch child {
             case .group(let g):
-                if let rebuilt = eraseInChildren(g.children, path, vis) {
+                if let rebuilt = eraseInChildren(g.children, origPath, livePath, vis) {
                     replaced = [.group(g.withChildren(rebuilt))]
                 }
             case .layer(let l):
-                if let rebuilt = eraseInChildren(l.children, path, vis) {
+                if let rebuilt = eraseInChildren(l.children, origPath, livePath, vis) {
                     replaced = [.layer(l.withChildren(rebuilt))]
                 }
             case .path(let pe):
-                replaced = eraseOnePath(pe, path)
+                replaced = eraseOnePath(pe, origPath)
             default:
                 break
             }
             if let r = replaced {
+                if r.count != 1 {
+                    steps.append(.delete(delPath: livePath))
+                    for k in 0..<r.count {
+                        steps.append(.insert(parent: livePrefix, index: outIdx + k))
+                    }
+                }
                 out.append(contentsOf: r)
                 changed = true
             } else {
@@ -2220,7 +2251,7 @@ private func pathEraseAtRect(
     var changed = false
     for li in 0..<newLayers.count {
         let layer = newLayers[li]
-        let rebuilt = eraseInChildren(layer.children, [li], layer.visibility)
+        let rebuilt = eraseInChildren(layer.children, [li], [li], layer.visibility)
         if aborted { return }
         if let newChildren = rebuilt {
             // T4, THE BYSTANDER CLAUSE: the layer is a container this edit
@@ -2241,7 +2272,12 @@ private func pathEraseAtRect(
         // which clones the whole document and mutates it — so `replacing` (not a
         // five-of-eight hand list, which dropped `symbols`, `documentSetup` and
         // `printPreferences`) is what makes the two ports agree.
-        model.editDocument(doc.replacing(layers: newLayers, selection: []))
+        let updated = doc.replacing(layers: newLayers, selection: [])
+        if steps.isEmpty {
+            model.editDocument(updated)
+        } else {
+            model.editDocument(updated, remap: .sequence(steps))
+        }
     }
 }
 
@@ -3301,26 +3337,41 @@ private func blobBrushCommitPainting(
         )
     }
 
+    // 1 -> 1 replaces in place so no path shifts and selection/focus survive.
+    if matches.count == 1 {
+        let newDoc = doc.replaceElement(matches[0], with: .path(newElem))
+        model.editDocument(newDoc)
+        return
+    }
+
     // Build new document: remove matches in reverse (so earlier
     // indices stay valid), then insert the unified element.
     var newDoc = doc
-    for path in matches.sorted(by: { $0.lexicographicallyPrecedes($1) }).reversed() {
+    let deletedRev = Array(matches.sorted(by: { $0.lexicographicallyPrecedes($1) }).reversed())
+    for path in deletedRev {
         newDoc = newDoc.deleteElement(path)
     }
+    let remap: PathRemap
     if let idx = insertIdx {
         // Lowest matching (layer, child). The post-delete layer may
         // be shorter, but the lowest match's child index is still a
         // valid insertion point at (insertLayer, idx).
         newDoc = blobBrushInsertAt(newDoc, layerIdx: insertLayer,
                                    childIdx: idx, element: .path(newElem))
+        remap = .sequence([
+            .deleteMany(deletedPaths: deletedRev),
+            .insert(parent: [insertLayer], index: idx),
+        ])
     } else {
         // No matches — append as a top-level child of layer 0.
         let children = newDoc.layers[insertLayer].children
         newDoc = blobBrushInsertAt(
             newDoc, layerIdx: insertLayer,
             childIdx: children.count, element: .path(newElem))
+        remap = .insert(parent: [insertLayer], index: children.count)
     }
-    model.editDocument(newDoc)
+    let (remapped, _) = remapSelectionAndLayer(doc, newDoc, remap)
+    model.editDocument(remapped, remap: remap)
 }
 
 /// Implementation of doc.blob_brush.commit_erasing.
@@ -3339,6 +3390,7 @@ private func blobBrushCommitErasing(
 
     let doc = model.document
     var newDoc = doc
+    var deleted: [ElementPath] = []
     // Iterate in reverse so deletions don't invalidate earlier indices.
     for li in (0..<doc.layers.count).reversed() {
         let children = doc.layers[li].children
@@ -3352,6 +3404,7 @@ private func blobBrushCommitErasing(
             let newD = polygonSetToPath(remainder)
             if newD.isEmpty {
                 newDoc = newDoc.deleteElement(path)
+                deleted.append(path)
             } else {
                 // A surviving remainder is 1 -> 1, so everything but the
                 // geometry travels — routed through `pathWithCommands` rather
@@ -3371,7 +3424,13 @@ private func blobBrushCommitErasing(
             }
         }
     }
-    model.editDocument(newDoc)
+    if !deleted.isEmpty {
+        let remap = PathRemap.deleteMany(deletedPaths: deleted)
+        let (remapped, _) = remapSelectionAndLayer(doc, newDoc, remap)
+        model.editDocument(remapped, remap: remap)
+    } else {
+        model.editDocument(newDoc)
+    }
 }
 
 /// Insert `element` at `doc.layers[layerIdx].children[childIdx]`,

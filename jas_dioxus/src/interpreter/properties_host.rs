@@ -38,6 +38,22 @@ pub fn is_field_key(key: &str) -> bool {
     FIELD_KEYS.contains(&key)
 }
 
+/// Display rotation angle (degrees, rounded to 2 decimals) of `t` for the
+/// Properties panel. Canonicalises `-0.0` to `0.0` and any half turn rounding
+/// to `-180.0` to `+180.0`, so `rotate(180)`, two quarter turns, `180`, and
+/// `-180` all read `180`.
+fn prop_rotation_deg(t: &crate::geometry::element::Transform) -> f64 {
+    let raw = -t.b.atan2(t.a).to_degrees();
+    let r = (raw * 100.0).round() / 100.0;
+    if r == 0.0 {
+        0.0
+    } else if r == -180.0 {
+        180.0
+    } else {
+        r
+    }
+}
+
 /// The eight values the panel shows, from the selection (decision-5 Part B.1
 /// and B.3). The box is the selection's EVALUATED bounds, in document points;
 /// rotation, shear, opacity and blend are the FIRST selected element's.
@@ -57,17 +73,14 @@ pub fn live_values(doc: &Document) -> Map<String, Value> {
     let mut blend = Value::String("normal".into());
     if let Some(e) = doc.selection.first().and_then(|es| doc.get_element(&es.path)) {
         if let Some(t) = e.transform() {
-            rot = -t.b.atan2(t.a).to_degrees();
-            if rot == 0.0 {
-                rot = 0.0;
-            }
+            rot = prop_rotation_deg(t);
             shear = prop_shear_angle_deg(t);
         }
         op = e.opacity() * 100.0;
         // Blend serializes to its snake_case id via serde.
         blend = serde_json::to_value(e.mode()).unwrap_or_else(|_| Value::String("normal".into()));
     }
-    m.insert("prop_rotation".into(), json!(r2(rot)));
+    m.insert("prop_rotation".into(), json!(rot));
     m.insert("prop_shear".into(), json!(r2(shear)));
     m.insert("prop_opacity".into(), json!(r2(op)));
     m.insert("prop_blend".into(), blend);
@@ -325,7 +338,10 @@ pub fn apply_field(model: &mut Model, key: &str, val: &Value, constrain: bool) {
                         let cur = doc.selection.first()
                             .and_then(|es| doc.get_element(&es.path))
                             .and_then(|e| e.transform().copied())
-                            .map(|t| -t.b.atan2(t.a).to_degrees())
+                            .map(|t| {
+                                let d = -t.b.atan2(t.a).to_degrees();
+                                if d == -180.0 { 180.0 } else { d }
+                            })
                             .unwrap_or(0.0);
                         let cx = bbox.0 + bbox.2 / 2.0;
                         let cy = bbox.1 + bbox.3 / 2.0;
@@ -550,5 +566,74 @@ mod tests {
             assert_eq!(json_of(&model), before, "{k} = {v}");
             assert_eq!(model.generation(), generation, "{k} = {v} wrote the document");
         }
+    }
+
+    /// Row 906(a): every half turn (`rotate(180)` from SVG, `180` typed, two
+    /// quarter turns in either direction, `-180` typed, and near-half-turn
+    /// rounding to `-180.00`) reads `+180` in the Properties panel.
+    #[test]
+    fn half_turn_reads_positive_180() {
+        let with_transform = |t: Transform| -> Model {
+            let mut m = one_rect(10.0, 20.0, 30.0, 40.0);
+            let mut d = m.document().clone();
+            let mut e = d.get_element(&vec![0, 0]).unwrap().clone();
+            e.common_mut().transform = Some(t);
+            d = d.replace_element(&vec![0, 0], e);
+            m.set_document_for_test(d);
+            m
+        };
+
+        // 1. SVG rotate(180)
+        let mut svg_doc = crate::geometry::svg::svg_to_document(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="10" y="20" width="30" height="40" transform="rotate(180)"/></svg>"#,
+        );
+        svg_doc.selection = vec![ElementSelection::all(vec![0, 0])];
+        assert_eq!(live_values(&svg_doc)["prop_rotation"].as_f64(), Some(180.0));
+
+        // 2. 180 typed
+        let mut m_pos = one_rect(10.0, 20.0, 30.0, 40.0);
+        apply_field(&mut m_pos, "prop_rotation", &json!(180.0), false);
+        assert_eq!(live_values(m_pos.document())["prop_rotation"].as_f64(), Some(180.0));
+
+        // 3. Two quarter turns (CW and CCW)
+        let t_cw2 = Transform::rotate(90.0).multiply(&Transform::rotate(90.0));
+        let t_ccw2 = Transform::rotate(-90.0).multiply(&Transform::rotate(-90.0));
+        assert_eq!(live_values(with_transform(t_cw2).document())["prop_rotation"].as_f64(), Some(180.0));
+        assert_eq!(live_values(with_transform(t_ccw2).document())["prop_rotation"].as_f64(), Some(180.0));
+
+        // 4. -180 typed
+        let mut m_neg = one_rect(10.0, 20.0, 30.0, 40.0);
+        apply_field(&mut m_neg, "prop_rotation", &json!(-180.0), false);
+        assert_eq!(live_values(m_neg.document())["prop_rotation"].as_f64(), Some(180.0));
+
+        // 5. Near-half-turn rounding to -180.00
+        let t_near = Transform { a: -1.0, b: 1e-5, c: -1e-5, d: -1.0, e: 0.0, f: 0.0 };
+        assert_eq!(live_values(with_transform(t_near).document())["prop_rotation"].as_f64(), Some(180.0));
+
+        // Controls: 360 -> +0.0, other angles keep their sign.
+        let r360 = live_values(with_transform(Transform::rotate(360.0)).document())["prop_rotation"].as_f64().unwrap();
+        assert!(r360 == 0.0 && r360.is_sign_positive());
+        assert_eq!(live_values(with_transform(Transform::rotate(90.0)).document())["prop_rotation"].as_f64(), Some(-90.0));
+        assert_eq!(live_values(with_transform(Transform::rotate(-90.0)).document())["prop_rotation"].as_f64(), Some(90.0));
+        assert_eq!(live_values(with_transform(Transform::rotate(179.0)).document())["prop_rotation"].as_f64(), Some(-179.0));
+        assert_eq!(live_values(with_transform(Transform::rotate(-179.0)).document())["prop_rotation"].as_f64(), Some(179.0));
+
+        // 6. Multi-selection with two shapes at 180 deg: reads +180 and re-committing
+        // 180 computes a 0 deg delta (exact identity, not a 360 deg turn).
+        let mut multi_doc = crate::geometry::svg::svg_to_document(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect x="10" y="20" width="30" height="40" transform="rotate(180)"/><rect x="80" y="20" width="30" height="40" transform="rotate(180)"/></svg>"#,
+        );
+        multi_doc.selection = vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 1]),
+        ];
+        let mut m_multi = Model::new(multi_doc, None);
+        assert_eq!(live_values(m_multi.document())["prop_rotation"].as_f64(), Some(180.0));
+        let before_t0 = m_multi.document().get_element(&vec![0, 0]).unwrap().transform().copied();
+        let before_t1 = m_multi.document().get_element(&vec![0, 1]).unwrap().transform().copied();
+        apply_field(&mut m_multi, "prop_rotation", &json!(180.0), false);
+        assert_eq!(live_values(m_multi.document())["prop_rotation"].as_f64(), Some(180.0));
+        assert_eq!(m_multi.document().get_element(&vec![0, 0]).unwrap().transform().copied(), before_t0);
+        assert_eq!(m_multi.document().get_element(&vec![0, 1]).unwrap().transform().copied(), before_t1);
     }
 }

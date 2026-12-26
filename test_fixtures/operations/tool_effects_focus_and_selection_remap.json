@@ -1,0 +1,327 @@
+{
+  "description": "Row 902: Path Eraser, Blob Brush paint/erase, and Delete Anchor (when deleting a small path) build a PathRemap beside the tree edit, remap selection and layer (except Path Eraser which clears selection), go through edit_document_with_remap so open masks/focus track shifted siblings, and restore them on Undo.",
+  "cases": [
+    {
+      "name": "path_eraser_splits_path_remaps_later_sibling_mask_and_undo",
+      "items": [
+        {
+          "type": "path",
+          "id": "p0",
+          "d": [
+            {"cmd": "M", "x": 0.0, "y": 50.0},
+            {"cmd": "L", "x": 100.0, "y": 50.0}
+          ]
+        },
+        {
+          "type": "rect",
+          "id": "r1",
+          "x": 200.0,
+          "y": 0.0,
+          "masked": true
+        }
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "effect": {
+        "doc.path.erase_at_rect": {
+          "last_x": 50.0,
+          "last_y": 45.0,
+          "x": 50.0,
+          "y": 55.0,
+          "eraser_size": 4.0
+        }
+      },
+      "expect_after": {
+        "selection": [],
+        "editing_target_mask": [0, 2],
+        "mask_isolation": [0, 2],
+        "mask_target_id": "r1"
+      },
+      "expect_after_undo": {
+        "selection": [[0, 1]],
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "mask_target_id": "r1"
+      }
+    },
+    {
+      "name": "path_eraser_deletes_small_path_remaps_later_sibling_mask_and_undo",
+      "items": [
+        {
+          "type": "path",
+          "id": "p0",
+          "d": [
+            {"cmd": "M", "x": 10.0, "y": 10.0},
+            {"cmd": "L", "x": 12.0, "y": 10.0}
+          ]
+        },
+        {
+          "type": "rect",
+          "id": "r1",
+          "x": 200.0,
+          "y": 0.0,
+          "masked": true
+        }
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "effect": {
+        "doc.path.erase_at_rect": {
+          "last_x": 11.0,
+          "last_y": 10.0,
+          "x": 11.0,
+          "y": 10.0,
+          "eraser_size": 5.0
+        }
+      },
+      "expect_after": {
+        "selection": [],
+        "editing_target_mask": [0, 0],
+        "mask_isolation": [0, 0],
+        "mask_target_id": "r1"
+      },
+      "expect_after_undo": {
+        "selection": [[0, 1]],
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "mask_target_id": "r1"
+      }
+    },
+    {
+      "name": "blob_brush_paint_merges_two_remaps_later_sibling_selection_mask_and_undo",
+      "items": [
+        {
+          "type": "path",
+          "id": "b0",
+          "tool_origin": "blob_brush",
+          "fill": "#ff0000",
+          "d": [
+            {"cmd": "M", "x": 0.0, "y": 0.0},
+            {"cmd": "L", "x": 20.0, "y": 0.0},
+            {"cmd": "L", "x": 20.0, "y": 20.0},
+            {"cmd": "L", "x": 0.0, "y": 20.0},
+            {"cmd": "Z"}
+          ]
+        },
+        {
+          "type": "path",
+          "id": "b1",
+          "tool_origin": "blob_brush",
+          "fill": "#ff0000",
+          "d": [
+            {"cmd": "M", "x": 30.0, "y": 0.0},
+            {"cmd": "L", "x": 50.0, "y": 0.0},
+            {"cmd": "L", "x": 50.0, "y": 20.0},
+            {"cmd": "L", "x": 30.0, "y": 20.0},
+            {"cmd": "Z"}
+          ]
+        },
+        {
+          "type": "rect",
+          "id": "r2",
+          "x": 200.0,
+          "y": 0.0,
+          "masked": true
+        }
+      ],
+      "initial_selection": [[0, 2]],
+      "initial_focus": {"editing_target_mask": [0, 2], "mask_isolation": [0, 2]},
+      "buffer": {
+        "name": "blob_brush_remap_merge",
+        "points": [[10.0, 10.0], [20.0, 10.0], [30.0, 10.0], [40.0, 10.0]]
+      },
+      "effect": {
+        "doc.blob_brush.commit_painting": {
+          "buffer": "blob_brush_remap_merge",
+          "fidelity_epsilon": "5.0",
+          "merge_only_with_selection": "false",
+          "keep_selected": "false"
+        }
+      },
+      "expect_after": {
+        "selection": [[0, 1]],
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "mask_target_id": "r2"
+      },
+      "expect_after_undo": {
+        "selection": [[0, 2]],
+        "editing_target_mask": [0, 2],
+        "mask_isolation": [0, 2],
+        "mask_target_id": "r2"
+      }
+    },
+    {
+      "name": "blob_brush_erase_deletes_blob_remaps_later_sibling_selection_mask_and_undo",
+      "items": [
+        {
+          "type": "path",
+          "id": "b0",
+          "tool_origin": "blob_brush",
+          "fill": "#ff0000",
+          "d": [
+            {"cmd": "M", "x": 20.0, "y": -2.0},
+            {"cmd": "L", "x": 30.0, "y": -2.0},
+            {"cmd": "L", "x": 30.0, "y": 2.0},
+            {"cmd": "L", "x": 20.0, "y": 2.0},
+            {"cmd": "Z"}
+          ]
+        },
+        {
+          "type": "rect",
+          "id": "r1",
+          "x": 200.0,
+          "y": 0.0,
+          "masked": true
+        }
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "buffer": {
+        "name": "blob_brush_remap_erase",
+        "points": [[0.0, 0.0], [10.0, 0.0], [20.0, 0.0], [30.0, 0.0], [40.0, 0.0], [50.0, 0.0]]
+      },
+      "effect": {
+        "doc.blob_brush.commit_erasing": {
+          "buffer": "blob_brush_remap_erase",
+          "fidelity_epsilon": "5.0"
+        }
+      },
+      "expect_after": {
+        "selection": [[0, 0]],
+        "editing_target_mask": [0, 0],
+        "mask_isolation": [0, 0],
+        "mask_target_id": "r1"
+      },
+      "expect_after_undo": {
+        "selection": [[0, 1]],
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "mask_target_id": "r1"
+      }
+    },
+    {
+      "name": "delete_anchor_deletes_small_path_remaps_later_sibling_selection_mask_and_undo",
+      "items": [
+        {
+          "type": "path",
+          "id": "p0",
+          "d": [
+            {"cmd": "M", "x": 10.0, "y": 10.0},
+            {"cmd": "L", "x": 40.0, "y": 10.0}
+          ]
+        },
+        {
+          "type": "rect",
+          "id": "r1",
+          "x": 200.0,
+          "y": 0.0,
+          "masked": true
+        }
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "effect": {
+        "doc.path.delete_anchor_near": {
+          "x": 10.0,
+          "y": 10.0,
+          "hit_radius": 8.0
+        }
+      },
+      "expect_after": {
+        "selection": [[0, 0]],
+        "editing_target_mask": [0, 0],
+        "mask_isolation": [0, 0],
+        "mask_target_id": "r1"
+      },
+      "expect_after_undo": {
+        "selection": [[0, 1]],
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "mask_target_id": "r1"
+      }
+    },
+    {
+      "name": "delete_anchor_keeps_later_sibling_when_path_survives",
+      "items": [
+        {
+          "type": "path",
+          "id": "p0",
+          "d": [
+            {"cmd": "M", "x": 10.0, "y": 10.0},
+            {"cmd": "L", "x": 40.0, "y": 10.0},
+            {"cmd": "L", "x": 40.0, "y": 40.0}
+          ]
+        },
+        {
+          "type": "rect",
+          "id": "r1",
+          "x": 200.0,
+          "y": 0.0,
+          "masked": true
+        }
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "effect": {
+        "doc.path.delete_anchor_near": {
+          "x": 10.0,
+          "y": 10.0,
+          "hit_radius": 8.0
+        }
+      },
+      "expect_after": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "mask_target_id": "r1"
+      },
+      "expect_after_undo": {
+        "selection": [[0, 1]],
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "mask_target_id": "r1"
+      }
+    },
+    {
+      "name": "path_eraser_splits_focused_path_closes_mask_and_undo",
+      "items": [
+        {
+          "type": "path",
+          "id": "p0",
+          "masked": true,
+          "d": [
+            {"cmd": "M", "x": 0.0, "y": 50.0},
+            {"cmd": "L", "x": 100.0, "y": 50.0}
+          ]
+        },
+        {
+          "type": "rect",
+          "id": "r1",
+          "x": 200.0,
+          "y": 0.0
+        }
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0], "mask_isolation": [0, 0]},
+      "effect": {
+        "doc.path.erase_at_rect": {
+          "last_x": 50.0,
+          "last_y": 45.0,
+          "x": 50.0,
+          "y": 55.0,
+          "eraser_size": 4.0
+        }
+      },
+      "expect_after": {
+        "selection": [],
+        "editing_target_mask": null,
+        "mask_isolation": null
+      },
+      "expect_after_undo": {
+        "selection": [[0, 0]],
+        "editing_target_mask": null,
+        "mask_isolation": null
+      }
+    }
+  ]
+}

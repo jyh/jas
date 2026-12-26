@@ -616,6 +616,16 @@ pub enum PathRemap {
         path: ElementPath,
         child_count: usize,
     },
+    UnpackWrappedGroup {
+        path: ElementPath,
+        target: ElementPath,
+        child_count: usize,
+    },
+    RewrapWrappedGroup {
+        path: ElementPath,
+        target: ElementPath,
+        child_count: usize,
+    },
     WrapInGroup {
         removed: Vec<ElementPath>,
         deleted_rev: Vec<ElementPath>,
@@ -688,6 +698,20 @@ impl PathRemap {
             }
             PathRemap::RewrapGroup { path, child_count } => {
                 PathRemap::UnpackGroup { path: path.clone(), child_count: *child_count }
+            }
+            PathRemap::UnpackWrappedGroup { path, target, child_count } => {
+                PathRemap::RewrapWrappedGroup {
+                    path: path.clone(),
+                    target: target.clone(),
+                    child_count: *child_count,
+                }
+            }
+            PathRemap::RewrapWrappedGroup { path, target, child_count } => {
+                PathRemap::UnpackWrappedGroup {
+                    path: path.clone(),
+                    target: target.clone(),
+                    child_count: *child_count,
+                }
             }
             PathRemap::WrapInGroup { removed, deleted_rev, insert_parent, insert_index } => {
                 PathRemap::UnwrapGroup {
@@ -781,6 +805,47 @@ impl PathRemap {
             }
             PathRemap::RewrapGroup { path: gpath, child_count } => {
                 let Some((&g, parent)) = gpath.split_last() else {
+                    return Some(path.to_vec());
+                };
+                let k = parent.len();
+                if path.len() > k && path[..k] == *parent {
+                    if path[k] >= g && path[k] < g + *child_count {
+                        let mut out = gpath.clone();
+                        out.push(path[k] - g);
+                        out.extend_from_slice(&path[k + 1..]);
+                        return Some(out);
+                    }
+                    if path[k] >= g + *child_count {
+                        let mut out = path.to_vec();
+                        out[k] = out[k] + 1 - *child_count;
+                        return Some(out);
+                    }
+                }
+                Some(path.to_vec())
+            }
+            PathRemap::UnpackWrappedGroup { path: gpath, target, child_count } => {
+                let Some((&g, parent)) = target.split_last() else {
+                    return Some(path.to_vec());
+                };
+                if path.len() > gpath.len() && path.starts_with(gpath) {
+                    let mut out = parent.to_vec();
+                    out.push(g + path[gpath.len()]);
+                    out.extend_from_slice(&path[gpath.len() + 1..]);
+                    return Some(out);
+                }
+                if path.len() >= target.len() && path.starts_with(target) {
+                    return None;
+                }
+                let k = parent.len();
+                if path.len() > k && path[..k] == *parent && path[k] > g {
+                    let mut out = path.to_vec();
+                    out[k] = out[k] - 1 + *child_count;
+                    return Some(out);
+                }
+                Some(path.to_vec())
+            }
+            PathRemap::RewrapWrappedGroup { path: gpath, target, child_count } => {
+                let Some((&g, parent)) = target.split_last() else {
                     return Some(path.to_vec());
                 };
                 let k = parent.len();
@@ -1250,12 +1315,19 @@ fn collect_children_for_wrap(
     Vec<ElementPath>,
 ) {
     use std::rc::Rc;
-    let mut sorted = paths.to_vec();
+    let mut sorted: Vec<ElementPath> = paths
+        .iter()
+        .filter(|p| doc.get_element(p).is_some())
+        .map(|p| doc.deletion_target(p))
+        .collect();
     sorted.sort();
     let mut children: Vec<Rc<crate::geometry::element::Element>> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
     let mut resolved: Vec<ElementPath> = Vec::new();
     for p in sorted {
+        if resolved.iter().any(|r| p.starts_with(r.as_slice())) {
+            continue;
+        }
         if let Some(elem) = doc.get_element(&p) {
             if let Some(id) = element_id(elem) {
                 ids.push(id);
@@ -1693,13 +1765,13 @@ pub fn paste_fragment_into(
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────
 // SYMBOLS.md §7, Copy and paste. The family is operations/paste_live_copies.json.
 
-/// The ids the live copies in `elems` name, in order. A recording names its
-/// sources too, but no file holds its recipe, so none is ever pasted.
+/// The ids the live copies in `elems` name, in order (including inside masks).
+/// A recording names its sources too, but no file holds its recipe, so none is ever pasted.
 fn originals_named<'a>(elems: impl IntoIterator<Item = &'a crate::geometry::element::Element>) -> Vec<String> {
-    use crate::geometry::element::{for_each_part, Element};
+    use crate::geometry::element::{for_each_part_including_masks, Element};
     let mut out = Vec::new();
     for top in elems {
-        for_each_part(top, &mut |e| {
+        for_each_part_including_masks(top, &mut |e| {
             if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = e {
                 out.push(r.target.0.clone());
             }
@@ -1715,10 +1787,10 @@ fn originals_needed(
     doc: &crate::document::document::Document,
     elems: &[std::rc::Rc<crate::geometry::element::Element>],
 ) -> Vec<crate::geometry::element::Element> {
-    use crate::geometry::element::{for_each_part, Element};
+    use crate::geometry::element::{for_each_part_including_masks, Element};
     let ids = |e: &Element| {
         let mut out = std::collections::HashSet::new();
-        for_each_part(e, &mut |p| out.extend(p.common().id.clone()));
+        for_each_part_including_masks(e, &mut |p| out.extend(p.common().id.clone()));
         out
     };
     let mut held: std::collections::HashSet<String> = elems.iter().flat_map(|e| ids(e)).collect();
@@ -1757,19 +1829,39 @@ fn settle_names(
     doc: &crate::document::document::Document,
     drawing: crate::document::document::Document,
 ) -> (Vec<crate::geometry::element::Element>, Vec<crate::geometry::element::Element>) {
-    use crate::document::controller::find_element_by_id;
-    use crate::geometry::element::{for_each_part, for_each_part_mut, Element};
+    use crate::geometry::element::{
+        for_each_part_including_masks, for_each_part_including_masks_mut, Element,
+    };
     use std::collections::{HashMap, HashSet};
     let here = doc.element_ids();
     let ours = drawing.artboards.iter().any(|a| doc.artboards.iter().any(|b| a.id == b.id));
+    let find_with_masks = |d: &crate::document::document::Document, target: &str| -> Option<Element> {
+        let mut sorted_syms: Vec<&Element> = d.symbols.iter().collect();
+        sorted_syms.sort_by(|a, b| {
+            a.common().id.as_deref().unwrap_or("")
+                .cmp(b.common().id.as_deref().unwrap_or(""))
+        });
+        let mut found: Option<Element> = None;
+        for top in sorted_syms.into_iter().chain(d.layers.iter()) {
+            for_each_part_including_masks(top, &mut |e| {
+                if found.is_none() && e.common().id.as_deref() == Some(target) {
+                    found = Some(e.clone());
+                }
+            });
+            if found.is_some() {
+                break;
+            }
+        }
+        found
+    };
     let is_the_documents = |id: &str| {
         let (mut seen, mut waiting) = (HashSet::new(), vec![id.to_string()]);
         while let Some(id) = waiting.pop() {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let theirs = find_element_by_id(&drawing, &id);
-            if theirs != find_element_by_id(doc, &id) {
+            let theirs = find_with_masks(&drawing, &id);
+            if theirs != find_with_masks(doc, &id) {
                 return false;
             }
             waiting.extend(originals_named(&theirs));
@@ -1778,7 +1870,7 @@ fn settle_names(
     };
     let mut seen: HashSet<String> = HashSet::new();
     for layer in &drawing.layers {
-        for_each_part(layer, &mut |e| seen.extend(e.common().id.clone()));
+        for_each_part_including_masks(layer, &mut |e| seen.extend(e.common().id.clone()));
     }
     let mut brought = vec![false; drawing.symbols.len()];
     let mut waiting = originals_named(&drawing.layers);
@@ -1788,7 +1880,7 @@ fn settle_names(
         }
         for (original, brought) in drawing.symbols.iter().zip(&mut brought) {
             let mut holds = false;
-            for_each_part(original, &mut |e| holds |= e.common().id.as_ref() == Some(&id));
+            for_each_part_including_masks(original, &mut |e| holds |= e.common().id.as_ref() == Some(&id));
             if holds && !*brought {
                 *brought = true;
                 waiting.extend(originals_named([original]));
@@ -1804,7 +1896,7 @@ fn settle_names(
     let mut originals: Vec<Element> = drawing.symbols.into_iter().zip(brought)
         .filter_map(|(original, brought)| brought.then_some(original)).collect();
     for top in layers.iter().chain(&originals) {
-        for_each_part(top, &mut |e| {
+        for_each_part_including_masks(top, &mut |e| {
             let Some(old) = e.common().id.as_ref().filter(|id| here.contains(*id) && !names.contains_key(*id)) else { return };
             let (base, n) = match old.rsplit_once('-') {
                 Some((base, n)) if !base.is_empty() && (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) =>
@@ -1821,7 +1913,7 @@ fn settle_names(
     }
     if !names.is_empty() {
         for top in layers.iter_mut().chain(&mut originals) {
-            for_each_part_mut(top, &mut |e| {
+            for_each_part_including_masks_mut(top, &mut |e| {
                 if let Some(new) = e.common().id.as_ref().and_then(|id| names.get(id)) {
                     e.common_mut().id = Some(new.clone());
                 }
@@ -2162,10 +2254,11 @@ pub fn apply_unpack_group_at(
     };
     let targets: Vec<String> = children.iter().filter_map(element_id).collect();
     let n = children.len();
+    let del_target = doc.deletion_target(path);
     let mut new_doc = doc.delete_element(path);
     // Insert children at the vacated position, ascending the final index so they
     // land in their original document order at the group's former slot.
-    let mut insert_path = path.clone();
+    let mut insert_path = del_target.clone();
     let mut moves: Vec<(ElementPath, ElementPath)> = Vec::with_capacity(children.len());
     for (j, child) in children.into_iter().enumerate() {
         let mut old_p = path.clone();
@@ -2176,12 +2269,17 @@ pub fn apply_unpack_group_at(
         insert_path[last] += 1;
     }
     new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
-    if !path.is_empty() {
-        let (remapped, remap) = remap_selection_and_layer(
-            &doc,
-            new_doc,
-            PathRemap::UnpackGroup { path: path.clone(), child_count: n },
-        );
+    if !del_target.is_empty() {
+        let unpack_remap = if del_target == *path {
+            PathRemap::UnpackGroup { path: path.clone(), child_count: n }
+        } else {
+            PathRemap::UnpackWrappedGroup {
+                path: path.clone(),
+                target: del_target,
+                child_count: n,
+            }
+        };
+        let (remapped, remap) = remap_selection_and_layer(&doc, new_doc, unpack_remap);
         model.edit_document_with_remap(remapped, remap);
     } else {
         model.edit_document(new_doc);
@@ -5275,5 +5373,401 @@ mod scale_wrap_corpus_tests {
             cases.len(),
             failures.join("\n")
         );
+    }
+
+    #[test]
+    fn wrap_nested_paths_corpus() {
+        use crate::document::model::Model;
+        use crate::document::op_apply::op_apply;
+        use crate::geometry::element::for_each_part;
+        use crate::geometry::svg::svg_to_document;
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/wrap_nested_paths.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let svg = data["svg"].as_str().unwrap();
+        for tc in data["cases"].as_array().unwrap() {
+            let name = tc["name"].as_str().unwrap();
+            let mut model = Model::new(svg_to_document(svg), None);
+            model.begin_txn();
+            op_apply(&mut model, &tc["op"]).unwrap_or_else(|e| panic!("{name}: op_apply failed: {e:?}"));
+            model.commit_txn();
+            let doc = model.document();
+            let want_layers = tc["expect_layer_count"].as_u64().unwrap() as usize;
+            assert_eq!(doc.layers.len(), want_layers, "{name}: layer count");
+            let cpath: Vec<usize> = tc["expect_new_container_path"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap() as usize)
+                .collect();
+            let container = doc
+                .get_element(&cpath)
+                .unwrap_or_else(|| panic!("{name}: container at {cpath:?} missing"));
+            let got_ids: Vec<String> = container
+                .children()
+                .unwrap()
+                .iter()
+                .filter_map(|c| c.common().id.clone())
+                .collect();
+            let want_ids: Vec<String> = tc["expect_child_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(got_ids, want_ids, "{name}: container child ids");
+            let mut p_count = 0usize;
+            for layer in &doc.layers {
+                for_each_part(layer, &mut |e| {
+                    if e.common().id.as_deref() == Some("p") {
+                        p_count += 1;
+                    }
+                });
+            }
+            let want_p = tc["expect_total_p_count"].as_u64().unwrap() as usize;
+            assert_eq!(p_count, want_p, "{name}: total count of id='p'");
+        }
+    }
+
+    #[test]
+    fn wrapped_child_ops_corpus() {
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::Model;
+        use crate::document::op_apply::op_apply;
+        use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem, RectElem, Transform};
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use std::rc::Rc;
+
+        fn rect(x: f64, id: &str) -> Element {
+            Element::Rect(RectElem {
+                x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(id.to_string()), ..Default::default() },
+            })
+        }
+
+        fn leaves(doc: &Document) -> Vec<(Option<String>, f64, f64)> {
+            fn walk(e: &Element, mut m: Transform, out: &mut Vec<(Option<String>, f64, f64)>) {
+                if let Some(t) = e.transform() {
+                    m = m.multiply(t);
+                }
+                match e {
+                    Element::Live(LiveVariant::Transformed(t)) => {
+                        walk(&t.child, m.multiply(&t.matrix), out);
+                    }
+                    Element::Group(g) => {
+                        for c in &g.children { walk(c, m, out); }
+                    }
+                    Element::Layer(l) => {
+                        for c in &l.children { walk(c, m, out); }
+                    }
+                    Element::Rect(r) => {
+                        let px = ((m.a * r.x + m.c * r.y + m.e) * 1000.0).round() / 1000.0;
+                        let pw = ((m.a * r.width) * 1000.0).round() / 1000.0;
+                        out.push((r.common.id.clone(), px, pw));
+                    }
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for l in &doc.layers {
+                walk(l, Transform::IDENTITY, &mut out);
+            }
+            out
+        }
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/wrapped_child_ops.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        for tc in data["cases"].as_array().unwrap() {
+            let name = tc["name"].as_str().unwrap();
+            let child = if tc["subject"].as_str().unwrap() == "rect" {
+                rect(10.0, "in")
+            } else {
+                Element::Group(GroupElem {
+                    children: vec![Rc::new(rect(10.0, "a")), Rc::new(rect(30.0, "b"))],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })
+            };
+            let w = Element::Live(LiveVariant::Transformed(TransformedElem {
+                child: Rc::new(child),
+                matrix: Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 },
+                scale_strokes: true,
+                common: CommonProps::default(),
+            }));
+            let sel: Vec<ElementSelection> = tc["initial_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    ElementSelection::all(
+                        p.as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect(),
+                    )
+                })
+                .collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(rect(500.0, "before")), Rc::new(w), Rc::new(rect(900.0, "after"))],
+                    common: CommonProps { name: Some("L".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: sel,
+                ..Document::default()
+            };
+            let before_leaves = leaves(&doc);
+            let mut before_sel: Vec<Vec<usize>> = doc.selection.iter().map(|es| es.path.clone()).collect();
+            before_sel.sort();
+
+            let mut model = Model::new(doc, None);
+            model.begin_txn();
+            op_apply(&mut model, &tc["op"]).unwrap_or_else(|e| panic!("{name}: op_apply failed: {e:?}"));
+            model.commit_txn();
+
+            let got_leaves = leaves(model.document());
+            let want_leaves: Vec<(Option<String>, f64, f64)> = tc["expect_leaves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    let a = row.as_array().unwrap();
+                    (a[0].as_str().map(|s| s.to_string()), a[1].as_f64().unwrap(), a[2].as_f64().unwrap())
+                })
+                .collect();
+            assert_eq!(got_leaves, want_leaves, "{name}: leaves");
+
+            let mut got_sel: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+            got_sel.sort();
+            let mut want_sel: Vec<Vec<usize>> = tc["expect_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect())
+                .collect();
+            want_sel.sort();
+            assert_eq!(got_sel, want_sel, "{name}: selection");
+            for p in &got_sel {
+                assert!(model.document().get_element(p).is_some(), "{name}: dangling selection {p:?}");
+            }
+
+            if model.can_undo() {
+                model.undo();
+                assert_eq!(leaves(model.document()), before_leaves, "{name}: undo leaves");
+                let mut undone_sel: Vec<Vec<usize>> =
+                    model.document().selection.iter().map(|es| es.path.clone()).collect();
+                undone_sel.sort();
+                assert_eq!(undone_sel, before_sel, "{name}: undo selection");
+            }
+        }
+    }
+
+    #[test]
+    fn wrapped_group_unpack_focus_and_selection_remap() {
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::{EditingTarget, Model};
+        use crate::document::op_apply::op_apply;
+        use crate::geometry::element::{
+            CommonProps, Element, GroupElem, LayerElem, Mask, RectElem, Transform,
+        };
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use std::rc::Rc;
+
+        fn mk_mask(mid: &str) -> Box<Mask> {
+            let mc = Element::Rect(RectElem {
+                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(mid.to_string()), ..Default::default() },
+            });
+            Box::new(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: vec![Rc::new(mc)],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true,
+                invert: false,
+                disabled: false,
+                linked: true,
+                unlink_transform: None,
+            })
+        }
+
+        fn mk_rect(x: f64, id: &str, mask: Option<Box<Mask>>) -> Element {
+            Element::Rect(RectElem {
+                x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(id.to_string()), mask, ..Default::default() },
+            })
+        }
+
+        fn parse_path(v: &serde_json::Value) -> Vec<usize> {
+            v.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect()
+        }
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/wrapped_child_ops.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        for tc in data["focus_cases"].as_array().unwrap() {
+            let name = tc["name"].as_str().unwrap();
+            let a = mk_rect(10.0, "a", Some(mk_mask("ma")));
+            let b = mk_rect(30.0, "b", None);
+            let g = Element::Group(GroupElem {
+                children: vec![Rc::new(a), Rc::new(b)],
+                common: CommonProps { id: Some("g".into()), mask: Some(mk_mask("mg")), ..Default::default() },
+                isolated_blending: false,
+                knockout_group: false,
+            });
+            let w = Element::Live(LiveVariant::Transformed(TransformedElem {
+                child: Rc::new(g),
+                matrix: Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 },
+                scale_strokes: true,
+                common: CommonProps { id: Some("w".into()), ..Default::default() },
+            }));
+            let before = mk_rect(500.0, "before", None);
+            let after = mk_rect(900.0, "after", Some(mk_mask("maf")));
+            let sel: Vec<ElementSelection> = tc["initial_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| ElementSelection::all(parse_path(p)))
+                .collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(before), Rc::new(w), Rc::new(after)],
+                    common: CommonProps { name: Some("L".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: sel,
+                ..Document::default()
+            };
+            let mut model = Model::new(doc, None);
+            let init_focus = parse_path(&tc["initial_mask_focus"]);
+            model.editing_target = EditingTarget::Mask(init_focus.clone());
+            model.mask_isolation_path = Some(init_focus);
+
+            model.begin_txn();
+            op_apply(&mut model, &tc["op"]).unwrap_or_else(|e| panic!("{name}: op_apply failed: {e:?}"));
+            model.commit_txn();
+
+            let mut got_sel: Vec<Vec<usize>> =
+                model.document().selection.iter().map(|es| es.path.clone()).collect();
+            got_sel.sort();
+            let mut want_sel: Vec<Vec<usize>> = tc["expect_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(parse_path)
+                .collect();
+            want_sel.sort();
+            assert_eq!(got_sel, want_sel, "{name}: selection");
+
+            let want_focus = if tc["expect_mask_focus"].is_null() {
+                None
+            } else {
+                Some(parse_path(&tc["expect_mask_focus"]))
+            };
+            let want_et = match &want_focus {
+                Some(p) => EditingTarget::Mask(p.clone()),
+                None => EditingTarget::Content,
+            };
+            assert_eq!(model.editing_target, want_et, "{name}: editing_target");
+            assert_eq!(model.mask_isolation_path, want_focus, "{name}: mask_isolation_path");
+
+            assert!(model.can_undo(), "{name}: expected undoable");
+            model.undo();
+            let mut undo_sel: Vec<Vec<usize>> =
+                model.document().selection.iter().map(|es| es.path.clone()).collect();
+            undo_sel.sort();
+            let mut want_undo_sel: Vec<Vec<usize>> = tc["expect_undo_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(parse_path)
+                .collect();
+            want_undo_sel.sort();
+            assert_eq!(undo_sel, want_undo_sel, "{name}: undo selection");
+
+            let want_undo_focus = if tc["expect_undo_mask_focus"].is_null() {
+                None
+            } else {
+                Some(parse_path(&tc["expect_undo_mask_focus"]))
+            };
+            let want_undo_et = match &want_undo_focus {
+                Some(p) => EditingTarget::Mask(p.clone()),
+                None => EditingTarget::Content,
+            };
+            assert_eq!(model.editing_target, want_undo_et, "{name}: undo editing_target");
+            assert_eq!(model.mask_isolation_path, want_undo_focus, "{name}: undo mask_isolation_path");
+
+            if want_focus.is_some() {
+                model.redo();
+                assert_eq!(model.editing_target, want_et, "{name}: redo editing_target");
+                assert_eq!(model.mask_isolation_path, want_focus, "{name}: redo mask_isolation_path");
+            }
+        }
+    }
+
+    #[test]
+    fn settle_names_held_respects_mask_ids() {
+        use crate::document::document::Document;
+        use crate::document::op_apply::settle_names;
+        use crate::geometry::element::{CommonProps, Element, LayerElem, Mask, RectElem};
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
+        use std::rc::Rc;
+
+        let mask_rect = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+            common: CommonProps { id: Some("mheld".into()), ..Default::default() },
+        });
+        let holder = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 20.0, height: 20.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+            common: CommonProps {
+                id: Some("holder".into()),
+                mask: Some(Box::new(Mask {
+                    subtree: Box::new(mask_rect.clone()),
+                    clip: true, invert: false, disabled: false, linked: true,
+                    unlink_transform: None,
+                })),
+                ..Default::default()
+            },
+        });
+        let live_ref = Element::Live(LiveVariant::Reference(ReferenceElem {
+            target: ElementRef("mheld".into()),
+            transform: None,
+            fill: None,
+            stroke: None,
+            common: CommonProps { id: Some("u_held".into()), ..Default::default() },
+        }));
+        let drawing = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(holder), Rc::new(live_ref)],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+            })],
+            symbols: vec![mask_rect],
+            ..Document::default()
+        };
+        let empty = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+            })],
+            ..Document::default()
+        };
+        let (_, originals) = settle_names(&empty, drawing);
+        assert!(originals.is_empty(), "held mask id pulled symbol: {originals:?}");
     }
 }

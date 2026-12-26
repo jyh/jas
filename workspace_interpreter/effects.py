@@ -3056,6 +3056,21 @@ def selection_evaluated_bounds(doc):
     return (min_x, min_y, max_x - min_x, max_y - min_y)
 
 
+def _prop_rotation_deg(t) -> float:
+    """Display rotation angle (degrees, 2 decimals) of ``t`` for Properties.
+
+    Canonicalises ``-0.0`` to ``0.0`` and any half turn rounding to ``-180.0``
+    to ``+180.0``, so ``rotate(180)``, two quarter turns, ``180`` and ``-180``
+    all read ``180``."""
+    import math
+    r = nearest(float(-math.degrees(math.atan2(t.b, t.a))), 2)
+    if r == 0.0:
+        return 0.0
+    if r == -180.0:
+        return 180.0
+    return r
+
+
 def sync_properties_panel_from_selection(store: StateStore, model) -> None:
     """Mirror the selection's evaluated bounding box into the Properties
     panel's ``x`` / ``y`` / ``w`` / ``h`` fields (decision-5 Part B) — the
@@ -3082,9 +3097,7 @@ def sync_properties_panel_from_selection(store: StateStore, model) -> None:
         if elem is not None:
             t = getattr(elem, "transform", None)
             if t is not None:
-                rotation = -math.degrees(math.atan2(t.b, t.a))
-                if rotation == 0.0:
-                    rotation = 0.0
+                rotation = _prop_rotation_deg(t)
                 shear = _shear_angle_deg((t.a, t.b, t.c, t.d, t.e, t.f))
             opacity = float(getattr(elem, "opacity", 1.0)) * 100.0
             bm = getattr(elem, "blend_mode", None)
@@ -3105,7 +3118,7 @@ def sync_properties_panel_from_selection(store: StateStore, model) -> None:
         store.set_panel(pid, "prop_y", nearest(float(y), 2))
         store.set_panel(pid, "prop_w", nearest(float(w), 2))
         store.set_panel(pid, "prop_h", nearest(float(h), 2))
-        store.set_panel(pid, "prop_rotation", nearest(float(rotation), 2))
+        store.set_panel(pid, "prop_rotation", rotation)
         store.set_panel(pid, "prop_opacity", nearest(float(opacity), 2))
         store.set_panel(pid, "prop_blend", blend)
         store.set_panel(pid, "prop_shear", nearest(float(shear), 2))
@@ -3355,6 +3368,8 @@ def apply_properties_field(controller, field, value, constrain=False) -> None:
         first = next(iter(doc.selection))
         ft = getattr(doc.get_element(first.path), "transform", None)
         cur = -math.degrees(math.atan2(ft.b, ft.a)) if ft is not None else 0.0
+        if cur == -180.0:
+            cur = 180.0
         cx, cy = bbox[0] + bbox[2] / 2.0, bbox[1] + bbox[3] / 2.0
         group = _rotate_about_pivot(float(value) - cur, cx, cy)
     else:  # shear

@@ -1205,6 +1205,204 @@
       ],
       "expected_sentence": "This file has things that were left out: custom letter positions.",
       "expected_overwrite_visible": true
+    },
+    {
+      "name": "paint_order_tspan_stroke_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"8\">HM<tspan paint-order=\"stroke\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "paint_order"
+      ],
+      "expected_sentence": "This file has things that were left out: text paint order.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "paint_order_tspan_override_normal_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"8\" paint-order=\"stroke\">HM<tspan paint-order=\"normal\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "paint_order"
+      ],
+      "expected_sentence": "This file has things that were left out: text paint order.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "paint_order_tspan_own_stroke_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\">HM<tspan stroke=\"#e90\" stroke-width=\"8\" paint-order=\"stroke\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "paint_order"
+      ],
+      "expected_sentence": "This file has things that were left out: text paint order.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "paint_order_tspan_nostroke_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\">HM<tspan paint-order=\"stroke\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "paint_order_tspan_same_order_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"8\" paint-order=\"stroke\">HM<tspan paint-order=\"stroke\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "paint_order_tspan_covers_whole_text_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"8\"><tspan paint-order=\"stroke\">HM</tspan><tspan paint-order=\"stroke\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "paint_order_stroke_line_through_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"4\" paint-order=\"stroke\" text-decoration=\"line-through\">HMOH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "paint_order"
+      ],
+      "expected_sentence": "This file has things that were left out: text paint order.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "paint_order_stroke_underline_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"2\" paint-order=\"stroke\" text-decoration=\"underline\">HMOH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_line_style_shorthand_wavy_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" style=\"text-decoration:underline wavy\">HMOH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_line_style"
+      ],
+      "expected_sentence": "This file has things that were left out: text line styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_line_style_attr_thick_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" text-decoration=\"underline 8px\">HMOH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_line_style"
+      ],
+      "expected_sentence": "This file has things that were left out: text line styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_line_style_longhand_wavy_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" style=\"text-decoration:underline;text-decoration-style:wavy\">HgpH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_line_style"
+      ],
+      "expected_sentence": "This file has things that were left out: text line styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_line_style_longhand_from_font_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" style=\"text-decoration:underline;text-decoration-thickness:from-font\">HgpH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_line_style"
+      ],
+      "expected_sentence": "This file has things that were left out: text line styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_line_style_group_wavy_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g style=\"text-decoration:underline wavy\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\">HMOH</text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_line_style"
+      ],
+      "expected_sentence": "This file has things that were left out: text line styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_line_style_xml_attr_ignored_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" text-decoration=\"underline\" text-decoration-style=\"wavy\" text-decoration-thickness=\"8px\">HgpH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_line_style_without_line_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" style=\"text-decoration-style:wavy;text-decoration-thickness:8px\">HgpH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_line_style_solid_auto_color_offset_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" style=\"text-decoration:underline solid #c00 auto;text-underline-offset:10px;text-underline-position:under;text-decoration-skip-ink:none\">HgpH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_line_style_shorthand_resets_wavy_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" style=\"text-decoration-style:wavy;text-decoration:underline\">HMOH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_line_style_var_shorthand_wavy_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" style=\"text-decoration-style:solid;--td:underline wavy;text-decoration:var(--td)\">HMOH</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_line_style"
+      ],
+      "expected_sentence": "This file has things that were left out: text line styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "paint_order_transparent_stroke_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"32\" fill=\"#06c\" stroke=\"transparent\" stroke-width=\"8\"><tspan paint-order=\"stroke\">HM</tspan><tspan paint-order=\"normal\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "paint_order_transparent_fill_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"32\" fill=\"transparent\" stroke=\"#e90\" stroke-width=\"8\"><tspan paint-order=\"stroke\">HM</tspan><tspan paint-order=\"normal\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "paint_order_negative_stroke_width_inherits_default_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"-2\">HM<tspan paint-order=\"stroke\">OH</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "paint_order"
+      ],
+      "expected_sentence": "This file has things that were left out: text paint order.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "paint_order_negative_stroke_width_inherits_zero_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g stroke-width=\"0\"><text x=\"16\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\" stroke=\"#e90\" stroke-width=\"-2\">HM<tspan paint-order=\"stroke\">OH</tspan></text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
     }
   ]
 }

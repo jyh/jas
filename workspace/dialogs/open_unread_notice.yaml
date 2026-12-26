@@ -30,6 +30,8 @@ open_unread_notice:
     vertical_text:       { type: bool, default: false }
     letter_order:        { type: bool, default: false }
     blending:            { type: bool, default: false }
+    paint_order:         { type: bool, default: false }
+    text_line_style:     { type: bool, default: false }
     can_overwrite:       { type: bool, default: false }
   state:
     can_overwrite:  { type: bool, default: false }
@@ -54,7 +56,9 @@ open_unread_notice:
         if param.text_length == true then "fitted text lengths" else "",
         if param.vertical_text == true then "vertical text" else "",
         if param.letter_order == true then "reordered text" else "",
-        if param.blending == true then "blending" else ""
+        if param.blending == true then "blending" else "",
+        if param.paint_order == true then "text paint order" else "",
+        if param.text_line_style == true then "text line styles" else ""
       ], fun x -> x != "")
     parts: >
       (if dialog.items.length >= 1 then dialog.items[0] else "")
@@ -72,7 +76,9 @@ open_unread_notice:
       + (if dialog.items.length >= 13 then (if dialog.items.length == 13 then " and " else ", ") + dialog.items[12] else "")
       + (if dialog.items.length >= 14 then (if dialog.items.length == 14 then " and " else ", ") + dialog.items[13] else "")
       + (if dialog.items.length >= 15 then (if dialog.items.length == 15 then " and " else ", ") + dialog.items[14] else "")
-      + (if dialog.items.length == 16 then " and " + dialog.items[15] else "")
+      + (if dialog.items.length >= 16 then (if dialog.items.length == 16 then " and " else ", ") + dialog.items[15] else "")
+      + (if dialog.items.length >= 17 then (if dialog.items.length == 17 then " and " else ", ") + dialog.items[16] else "")
+      + (if dialog.items.length == 18 then " and " + dialog.items[17] else "")
   content:
     type: container
     layout: column

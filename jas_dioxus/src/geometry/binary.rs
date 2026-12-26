@@ -2374,11 +2374,16 @@ mod tests {
             common: CommonProps { id: Some(s("kid")), ..CommonProps::default() },
             fill_gradient: None, stroke_gradient: None,
         }));
+        let mask_kid = Element::Rect(RectElem {
+            x: 1.0, y: 2.0, width: 3.0, height: 4.0, rx: 0.0, ry: 0.0, fill: None, stroke: None,
+            common: CommonProps { id: Some(s("mask-kid")), ..CommonProps::default() },
+            fill_gradient: None, stroke_gradient: None,
+        });
         let common = CommonProps {
             opacity: 0.5, mode: BlendMode::Multiply, transform: Some(turn), locked: true,
             visibility: Visibility::Outline,
             mask: Some(Box::new(Mask {
-                subtree: Box::new((*kid).clone()), clip: false, invert: true, disabled: true,
+                subtree: Box::new(mask_kid), clip: false, invert: true, disabled: true,
                 linked: false, unlink_transform: Some(turn),
             })),
             tool_origin: Some(s("blob_brush")), name: Some(s("a name")), id: Some(s("an id")),

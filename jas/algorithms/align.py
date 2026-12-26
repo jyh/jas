@@ -294,6 +294,10 @@ def distribute_spacing_along_axis(
         lo, hi, _ = axis_extent(bounds_fn(e), axis)
         sorted_list.append((i, lo, hi))
     sorted_list.sort(key=lambda t: t[1])
+    if explicit_gap is None:
+        # The two that hold: the one that begins first, and of the others the one that ends last.
+        end = max(range(1, n), key=lambda k: (sorted_list[k][2], k))
+        sorted_list.append(sorted_list.pop(end))
 
     if explicit_gap is not None:
         key_path = reference.key_path

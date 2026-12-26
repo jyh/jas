@@ -595,3 +595,38 @@ def test_w_quarter_turn_arc_rotates_x_rotation_exactly():
         ArcTo(rx=2.0, ry=1.0, x_rotation=90.0, large_arc=False, sweep=True,
               x=0.0, y=4.0),
     ))
+
+
+def test_x_svg_off_wrapper_around_live_copy_emits_drawn_fallback():
+    """Item 310: a live copy wrapped in TransformedElem(scale_strokes=False)
+    must emit its mapped drawn stand-in before the hidden source group so
+    foreign SVG viewers paint it, while round-tripping the live copy intact
+    and without duplicating the original's id."""
+    orig = Rect(
+        x=15.0, y=15.0, width=45.0, height=30.0,
+        fill=Fill(color=Color.BLACK),
+        stroke=Stroke(color=Color.BLACK, width=2.0),
+        id="t",
+    )
+    copy = ReferenceElem(target="t", transform=Transform.translate(60.0, 45.0))
+    wrapped = _off(copy, Transform.scale(2.0, 1.5), id="w")
+    doc = Document(layers=(Layer(name="Layer 1", children=(orig, wrapped)),))
+    svg = document_to_svg(doc)
+
+    # Visible drawn stand-in appears inside the transformed wrapper BEFORE the
+    # hidden source group (so foreign viewers draw the scaled copy, not nothing).
+    wrapper_body = svg.split('data-jas-live="transformed"', 1)[1]
+    before_source, after_source = wrapper_body.split('data-jas-transformed-source="true"', 1)
+    assert "<rect " in before_source, svg
+    assert '<use href="#t"' in after_source, svg
+    # Original's id must NOT be duplicated in the drawn stand-in.
+    assert svg.count('id="t"') == 1, svg
+    # Re-opening restores the exact TransformedElem(ReferenceElem) live wrapper.
+    reopened = svg_to_document(svg)
+    assert reopened.layers[0].children[1] == wrapped
+
+    # Dangling live copy: emits no broken stand-in, keeps hidden source.
+    dangling = _off(ReferenceElem(target="missing"), Transform.scale(2.0, 1.5), id="wd")
+    svg_d = document_to_svg(Document(layers=(Layer(name="Layer 1", children=(dangling,)),)))
+    d_before = svg_d.split('data-jas-live="transformed"', 1)[1].split('data-jas-transformed-source="true"', 1)[0]
+    assert "<rect " not in d_before and "<use " not in d_before, svg_d

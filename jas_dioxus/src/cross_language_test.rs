@@ -7240,6 +7240,229 @@ pub(crate) mod tests {
         }
     }
 
+    /// Row 902: Path Eraser, Blob Brush paint/erase, and Delete Anchor on a
+    /// path that disappears build a `PathRemap`, remap selection and layer
+    /// (Path Eraser clears selection), go through `edit_document_with_remap`
+    /// so open masks/focus track shifted siblings, and restore them on Undo.
+    #[test]
+    fn operation_tool_effects_focus_and_selection_remap() {
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::{EditingTarget, Model};
+        use crate::geometry::element::{
+            Color, CommonProps, Element, Fill, FillRule, GroupElem, LayerElem, Mask,
+            PathCommand, PathElem, RectElem, Stroke,
+        };
+        use crate::interpreter::effects::run_effects;
+        use crate::interpreter::point_buffers;
+        use crate::interpreter::state_store::StateStore;
+        use std::rc::Rc;
+
+        fn build_mask(item: &serde_json::Value, id: &str) -> Option<Box<Mask>> {
+            if !item["masked"].as_bool().unwrap_or(false) {
+                return None;
+            }
+            let mc = Element::Rect(RectElem {
+                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(format!("m_{id}")), ..Default::default() },
+            });
+            Some(Box::new(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: vec![Rc::new(mc)],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
+            }))
+        }
+
+        fn build_item(item: &serde_json::Value) -> Rc<Element> {
+            let id = item["id"].as_str().unwrap().to_string();
+            let mask = build_mask(item, &id);
+            match item["type"].as_str().unwrap() {
+                "rect" => Rc::new(Element::Rect(RectElem {
+                    x: item["x"].as_f64().unwrap(),
+                    y: item.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                    width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                    fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                    common: CommonProps { id: Some(id), mask, ..Default::default() },
+                })),
+                "path" => {
+                    let cmds: Vec<PathCommand> = item["d"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| match c["cmd"].as_str().unwrap() {
+                            "M" => PathCommand::MoveTo {
+                                x: c["x"].as_f64().unwrap(),
+                                y: c["y"].as_f64().unwrap(),
+                            },
+                            "L" => PathCommand::LineTo {
+                                x: c["x"].as_f64().unwrap(),
+                                y: c["y"].as_f64().unwrap(),
+                            },
+                            "Z" => PathCommand::ClosePath,
+                            other => panic!("unexpected path cmd {other}"),
+                        })
+                        .collect();
+                    let fill = item
+                        .get("fill")
+                        .and_then(|v| v.as_str())
+                        .map(|hex| Fill::new(Color::from_hex(hex).unwrap()));
+                    let stroke = if fill.is_some() {
+                        None
+                    } else {
+                        Some(Stroke::new(Color::from_hex("#000000").unwrap(), 1.0))
+                    };
+                    let tool_origin = item
+                        .get("tool_origin")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
+                    Rc::new(Element::Path(PathElem {
+                        d: cmds,
+                        fill,
+                        stroke,
+                        width_points: Vec::new(),
+                        common: CommonProps {
+                            id: Some(id),
+                            mask,
+                            tool_origin,
+                            ..Default::default()
+                        },
+                        fill_gradient: None,
+                        stroke_gradient: None,
+                        stroke_brush: None,
+                        stroke_brush_overrides: None,
+                        fill_rule: FillRule::NonZero,
+                    }))
+                }
+                other => panic!("unknown item type {other}"),
+            }
+        }
+
+        fn check_expect(model: &Model, exp: &serde_json::Value, label: &str) {
+            if let Some(want_arr) = exp.get("selection").and_then(|v| v.as_array()) {
+                let mut got: Vec<Vec<usize>> = model
+                    .document()
+                    .selection
+                    .iter()
+                    .map(|es| es.path.clone())
+                    .collect();
+                got.sort();
+                let mut want: Vec<Vec<usize>> = want_arr
+                    .iter()
+                    .map(|p| {
+                        p.as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| v.as_u64().unwrap() as usize)
+                            .collect()
+                    })
+                    .collect();
+                want.sort();
+                assert_eq!(got, want, "{label}: selection");
+            }
+            if let Some(want_v) = exp.get("editing_target_mask") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| {
+                    a.iter().map(|v| v.as_u64().unwrap() as usize).collect()
+                });
+                let got = match &model.editing_target {
+                    EditingTarget::Mask(p) => Some(p.clone()),
+                    EditingTarget::Content => None,
+                };
+                assert_eq!(got, want, "{label}: editing_target_mask");
+            }
+            if let Some(want_v) = exp.get("mask_isolation") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| {
+                    a.iter().map(|v| v.as_u64().unwrap() as usize).collect()
+                });
+                assert_eq!(model.mask_isolation_path, want, "{label}: mask_isolation");
+            }
+            if let Some(want_id) = exp.get("mask_target_id").and_then(|v| v.as_str()) {
+                let mp = match &model.editing_target {
+                    EditingTarget::Mask(p) => p,
+                    EditingTarget::Content => panic!("{label}: expected open mask target"),
+                };
+                let el = model
+                    .document()
+                    .get_element(mp)
+                    .unwrap_or_else(|| panic!("{label}: mask path {mp:?} missing"));
+                assert_eq!(el.common().id.as_deref(), Some(want_id), "{label}: mask_target_id");
+            }
+        }
+
+        let raw = read_fixture("operations/tool_effects_focus_and_selection_remap.json");
+        let data: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let children: Vec<Rc<Element>> = case["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(build_item)
+                .collect();
+            let sel: Vec<ElementSelection> = case["initial_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    ElementSelection::all(
+                        p.as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| v.as_u64().unwrap() as usize)
+                            .collect(),
+                    )
+                })
+                .collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children,
+                    common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: sel,
+                ..Document::default()
+            };
+            let mut model = Model::new(doc, None);
+            let init = &case["initial_focus"];
+            if let Some(mp) = init.get("editing_target_mask").and_then(|v| v.as_array()) {
+                model.editing_target = EditingTarget::Mask(
+                    mp.iter().map(|v| v.as_u64().unwrap() as usize).collect(),
+                );
+            }
+            if let Some(ip) = init.get("mask_isolation").and_then(|v| v.as_array()) {
+                model.mask_isolation_path =
+                    Some(ip.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+            }
+
+            let mut store = StateStore::new();
+            store.set("fill_color", serde_json::json!("#ff0000"));
+            store.set("blob_brush_size", serde_json::json!(10.0));
+            store.set("blob_brush_angle", serde_json::json!(0.0));
+            store.set("blob_brush_roundness", serde_json::json!(100.0));
+            if let Some(buf) = case.get("buffer") {
+                let bname = buf["name"].as_str().unwrap();
+                point_buffers::clear(bname);
+                for pt in buf["points"].as_array().unwrap() {
+                    let arr = pt.as_array().unwrap();
+                    point_buffers::push(bname, arr[0].as_f64().unwrap(), arr[1].as_f64().unwrap());
+                }
+            }
+
+            let effects = vec![case["effect"].clone()];
+            run_effects(&effects, &serde_json::json!({}), &mut store, Some(&mut model), None, None, None);
+
+            check_expect(&model, &case["expect_after"], &format!("{name} [after]"));
+            model.undo();
+            check_expect(&model, &case["expect_after_undo"], &format!("{name} [after undo]"));
+        }
+    }
+
     /// OP_LOG.md §9 Phase P4 — Fork-4 targets: an inserting verb whose carried
     /// element has a `common.id` records that id in `targets`. The byte-gate
     /// ignores targets, so this is the only place it is pinned.

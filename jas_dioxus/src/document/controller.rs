@@ -1870,7 +1870,7 @@ impl Controller {
         let mut copy_paths: Vec<ElementPath> = Vec::new();
         let mut inserted_paths: Vec<ElementPath> = Vec::new();
         let mut seen_targets: std::collections::HashSet<ElementPath> = std::collections::HashSet::new();
-        let mut normalized: Vec<(ElementPath, SelectionKind)> = Vec::new();
+        let mut normalized: Vec<ElementPath> = Vec::new();
         for es in source_selection {
             if doc.get_element(&es.path).is_none() {
                 continue;
@@ -1885,18 +1885,17 @@ impl Controller {
                     continue;
                 }
             }
-            let kind = if target_path != es.path {
-                SelectionKind::All
-            } else {
-                es.kind.clone()
-            };
-            normalized.push((target_path, kind));
+            normalized.push(target_path);
         }
-        normalized.sort_by(|a, b| b.0.cmp(&a.0));
-        for (target_path, kind) in &normalized {
+        normalized.sort_by(|a, b| b.cmp(a));
+        // A copy goes as a whole, however its source was chosen (SELECTION.md
+        // Copy / Alt+drag): moving by `es.kind` bent the copy on the first
+        // frame while every later move translated all of it.
+        let whole = SelectionKind::All;
+        for target_path in &normalized {
             if let Some(elem) = doc.get_element(target_path) {
-                let (ldx, ldy) = Self::document_delta_to_local(&doc, target_path, dx, dy, elem, kind);
-                let mut copied = move_control_points(elem, kind, ldx, ldy);
+                let (ldx, ldy) = Self::document_delta_to_local(&doc, target_path, dx, dy, elem, &whole);
+                let mut copied = move_control_points(elem, &whole, ldx, ldy);
                 // A copy must not inherit the source's stable id (no two
                 // elements may share an identity); it is born id-less.
                 crate::geometry::element::clear_ids(&mut copied);
@@ -1982,7 +1981,14 @@ impl Controller {
         if doc.selection.is_empty() {
             return;
         }
-        let mut paths: Vec<ElementPath> = doc.selection.iter().map(|es| es.path.clone()).collect();
+        if !doc.selection.iter().all(|es| doc.get_element(&es.path).is_some()) {
+            return;
+        }
+        let mut paths: Vec<ElementPath> = doc
+            .selection
+            .iter()
+            .map(|es| doc.deletion_target(&es.path))
+            .collect();
         paths.sort();
         paths.dedup();
         // An ancestor carries its own children, so a selected path that sits
@@ -2126,18 +2132,31 @@ impl Controller {
                 child_anc.push(tf);
             }
             let n = children.len();
-            let (parent, idx) = (&gpath[..gpath.len() - 1], gpath[gpath.len() - 1]);
-            // Splice the members into the group's own parent at its index.
+            let target = new_doc.deletion_target(gpath);
+            if target.len() < 2 {
+                continue;
+            }
+            let (parent, idx) = (&target[..target.len() - 1], target[target.len() - 1]);
+            // Splice the members into the group's own parent (or its enclosing
+            // TransformedElem's parent when wrapped) at its index.
             new_doc = new_doc.delete_element(gpath);
             for (j, child) in children.into_iter().enumerate() {
                 let mut at = parent.to_vec();
                 at.push(idx + j);
                 new_doc = new_doc.insert_element_at(&at, (*child).clone());
             }
-            steps.push(crate::document::op_apply::PathRemap::UnpackGroup {
-                path: gpath.clone(),
-                child_count: n,
-            });
+            if target == *gpath {
+                steps.push(crate::document::op_apply::PathRemap::UnpackGroup {
+                    path: gpath.clone(),
+                    child_count: n,
+                });
+            } else {
+                steps.push(crate::document::op_apply::PathRemap::UnpackWrappedGroup {
+                    path: gpath.clone(),
+                    target: target.clone(),
+                    child_count: n,
+                });
+            }
             let mut next_moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
                 std::collections::HashMap::with_capacity(moved.len() + n);
             for (mut p, anc) in moved.drain() {
@@ -11469,5 +11488,75 @@ mod ungroup_all_preservation_tests {
         assert_eq!(run_both(grp(vec![wrap(lock.clone())]), (0.0, 0.0, 40.0, 40.0)), (vec![], vec![]));
         assert_eq!(run_both(grp(vec![hid, seen_far.clone()]), (0.0, 0.0, 18.0, 40.0)), (vec![], vec![]));
         assert_eq!(run_both(grp(vec![lock, seen_far]), (0.0, 0.0, 18.0, 40.0)), (vec![], vec![]));
+    }
+
+    #[test]
+    fn copy_selection_whole_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/copy_selection_whole.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid copy_selection_whole.json");
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let sel_path: ElementPath = case["select_path"]
+                .as_array().unwrap()
+                .iter().map(|v| v.as_u64().unwrap() as usize).collect();
+            let mut copy_path = sel_path.clone();
+            *copy_path.last_mut().unwrap() += 1;
+            let cps: Vec<usize> = case["partial_cps"]
+                .as_array().unwrap()
+                .iter().map(|v| v.as_u64().unwrap() as usize).collect();
+            let dx1 = case["dx1"].as_f64().unwrap();
+            let dy1 = case["dy1"].as_f64().unwrap();
+            let dx2 = case["dx2"].as_f64().unwrap();
+            let dy2 = case["dy2"].as_f64().unwrap();
+            let base_doc = crate::geometry::svg::svg_to_document(case["svg"].as_str().unwrap());
+            let orig_elem = base_doc.get_element(&sel_path).unwrap().clone();
+
+            let mut d_split = base_doc.clone();
+            d_split.selection = vec![ElementSelection {
+                path: sel_path.clone(),
+                kind: SelectionKind::Partial(SortedCps::from_iter(cps.clone())),
+            }];
+            let mut m_split = Model::new(d_split, None);
+            Controller::copy_selection(&mut m_split, dx1, dy1);
+            Controller::move_selection(&mut m_split, dx2, dy2);
+            assert_eq!(m_split.document().get_element(&sel_path).unwrap(), &orig_elem, "{name}: split moved original");
+            let copy_split = m_split.document().get_element(&copy_path).unwrap().clone();
+
+            let mut d_one = base_doc.clone();
+            d_one.selection = vec![ElementSelection {
+                path: sel_path.clone(),
+                kind: SelectionKind::Partial(SortedCps::from_iter(cps)),
+            }];
+            let mut m_one = Model::new(d_one, None);
+            Controller::copy_selection(&mut m_one, dx1 + dx2, dy1 + dy2);
+            assert_eq!(m_one.document().get_element(&sel_path).unwrap(), &orig_elem, "{name}: one moved original");
+            let copy_one = m_one.document().get_element(&copy_path).unwrap().clone();
+
+            let mut d_all = base_doc;
+            d_all.selection = vec![ElementSelection {
+                path: sel_path.clone(),
+                kind: SelectionKind::All,
+            }];
+            let mut m_all = Model::new(d_all, None);
+            Controller::copy_selection(&mut m_all, dx1 + dx2, dy1 + dy2);
+            assert_eq!(m_all.document().get_element(&sel_path).unwrap(), &orig_elem, "{name}: all moved original");
+            let copy_all = m_all.document().get_element(&copy_path).unwrap().clone();
+
+            assert_eq!(copy_one, copy_all, "{name}: partial copy(dx1+dx2) != whole copy");
+            assert_eq!(
+                std::mem::discriminant(&copy_split),
+                std::mem::discriminant(&copy_all),
+                "{name}: copy(dx1)+move(dx2) changed element variant"
+            );
+            let cps_split = control_points(&copy_split);
+            let cps_all = control_points(&copy_all);
+            assert_eq!(cps_split.len(), cps_all.len(), "{name}: cp count mismatch");
+            for (i, ((sx, sy), (ax, ay))) in cps_split.iter().zip(cps_all.iter()).enumerate() {
+                assert!(
+                    (sx - ax).abs() < 1e-9 && (sy - ay).abs() < 1e-9,
+                    "{name}: cp[{i}] ({sx}, {sy}) != ({ax}, {ay})"
+                );
+            }
+        }
     }
 }

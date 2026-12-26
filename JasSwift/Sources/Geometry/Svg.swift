@@ -5014,8 +5014,9 @@ private func applyClipAndMaskAttrs(
     } else {
         clipMask = vpClip ?? explicitClip
     }
-    let jasMaskVal = node.attribute(forName: "jas:mask")?.stringValue
-    let stdMaskVal = node.attribute(forName: "mask")?.stringValue
+    let inClip = !(SvgMaskDefs.state?.visitingClips.isEmpty ?? true)
+    let jasMaskVal = inClip ? nil : node.attribute(forName: "jas:mask")?.stringValue
+    let stdMaskVal = inClip ? nil : node.attribute(forName: "mask")?.stringValue
     let savedMask: Mask?
     if let jv = jasMaskVal, let id = paintUrlId(jv) {
         savedMask = resolveMaskNode(id, target: elem, forceDisabled: true, targetObb: targetObb)
@@ -6235,6 +6236,8 @@ private func stripCssOnlyXmlAttrs(_ root: XMLElement, keepTextTransform: Bool) {
         node.removeAttribute(forName: "mix-blend-mode")
         node.removeAttribute(forName: "isolation")
         node.removeAttribute(forName: "mask-mode")
+        node.removeAttribute(forName: "text-decoration-style")
+        node.removeAttribute(forName: "text-decoration-thickness")
         if !keepTextTransform {
             node.removeAttribute(forName: "text-transform")
         }
@@ -6327,7 +6330,7 @@ private let presentationProperties: Set<String> = [
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
-    "text-decoration-line",
+    "text-decoration-line", "text-decoration-style", "text-decoration-thickness",
     "text-rendering", "unicode-bidi", "visibility", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
@@ -10952,6 +10955,8 @@ private let cssFontLonghands: [String] = [
 ]
 private let cssFontVarPrefix = "\0font:"
 private let cssMaskVarPrefix = "\0mask:"
+private let cssTdStyleVarPrefix = "\0td-style:"
+private let cssTdThickVarPrefix = "\0td-thick:"
 
 private func isCssFontStretchWord(_ low: String) -> Bool {
     switch low {
@@ -11144,16 +11149,16 @@ private func isValidCssDecorationThickness(_ tok: String, isCss: Bool) -> Bool {
 }
 
 /// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
-/// returning canonical lowercase space-joined line words or `"none"`.
-private func parseCssTextDecoration(_ raw: String, isCss: Bool) -> String? {
+/// returning `(linesOrNone, styleOrNil, thicknessOrNil)`.
+private func parseCssTextDecorationParts(_ raw: String, isCss: Bool) -> (String, String?, String?)? {
     let s = trimSvgWs(raw)
     if s.isEmpty { return nil }
     let toks = splitCssWsTokens(s)
     if toks.isEmpty { return nil }
     var hasNone = false
     var lines: [String] = []
-    var hasStyle = false
-    var hasThickness = false
+    var style: String? = nil
+    var thickness: String? = nil
     var hasColor = false
     for tok in toks {
         let low = cssAsciiLower(tok)
@@ -11165,12 +11170,12 @@ private func parseCssTextDecoration(_ raw: String, isCss: Bool) -> String? {
             if hasNone || lines.contains(low) { return nil }
             lines.append(low)
         case "solid", "double", "dotted", "dashed", "wavy":
-            if hasStyle { return nil }
-            hasStyle = true
+            if style != nil { return nil }
+            style = low
         default:
             if isValidCssDecorationThickness(tok, isCss: isCss) {
-                if hasThickness { return nil }
-                hasThickness = true
+                if thickness != nil { return nil }
+                thickness = low
             } else if low == "currentcolor" || isValidSvgColorValue(tok) {
                 if hasColor { return nil }
                 hasColor = true
@@ -11179,7 +11184,13 @@ private func parseCssTextDecoration(_ raw: String, isCss: Bool) -> String? {
             }
         }
     }
-    return lines.isEmpty ? "none" : lines.joined(separator: " ")
+    return (lines.isEmpty ? "none" : lines.joined(separator: " "), style, thickness)
+}
+
+/// Parse CSS `text-decoration` shorthand (`<line> || <style> || <color> || <thickness>`),
+/// returning canonical lowercase space-joined line words or `"none"`.
+private func parseCssTextDecoration(_ raw: String, isCss: Bool) -> String? {
+    parseCssTextDecorationParts(raw, isCss: isCss)?.0
 }
 
 /// Parse CSS `text-decoration-line` (`none | [ underline || overline || line-through || blink ]`).
@@ -11495,6 +11506,13 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
     case "direction": return (cssSame(low, "ltr") || cssSame(low, "rtl")) ? low : nil
     case "text-decoration": return parseCssTextDecoration(s, isCss: isCss)
     case "text-decoration-line": return parseCssTextDecorationLine(s)
+    case "text-decoration-style":
+        switch low {
+        case "solid", "double", "dotted", "dashed", "wavy": return low
+        default: return nil
+        }
+    case "text-decoration-thickness":
+        return isValidCssDecorationThickness(s, isCss: isCss) ? low : nil
     case "font-variant":
         switch low {
         case "normal", "none", "small-caps", "all-small-caps",
@@ -12017,6 +12035,30 @@ private func cssResolveVarStd(_ prop: String, _ rawV: String, _ parentGeom: [Str
         }
         return cssIacvtValue(prop)
     }
+    if rawV.utf8.starts(with: cssTdStyleVarPrefix.utf8) {
+        let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssTdStyleVarPrefix.utf8.count), as: UTF8.self)
+        var budget = cssVarMaxBytes
+        let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+        if let s = sub {
+            if let wk = cssWideKeyword(s) { return wk }
+            if let parts = parseCssTextDecorationParts(s, isCss: true) {
+                return parts.1 ?? "solid"
+            }
+        }
+        return cssIacvtValue(prop)
+    }
+    if rawV.utf8.starts(with: cssTdThickVarPrefix.utf8) {
+        let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssTdThickVarPrefix.utf8.count), as: UTF8.self)
+        var budget = cssVarMaxBytes
+        let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+        if let s = sub {
+            if let wk = cssWideKeyword(s) { return wk }
+            if let parts = parseCssTextDecorationParts(s, isCss: true) {
+                return parts.2 ?? "auto"
+            }
+        }
+        return cssIacvtValue(prop)
+    }
     var budget = cssVarMaxBytes
     let sub = cssSubstituteVars(rawV, lookup: lookup, depth: 0, budget: &budget)
     return cssStdValue(prop, sub, parentGeom)
@@ -12049,6 +12091,32 @@ private func cssPickDeclared(_ prop: String, _ cands: [CssCand], _ maxLayerRank:
                     if let n = sub.flatMap({ normalizeCssPresentationValue("mask", $0, allowCssWide: true, isCss: true) }) {
                         let mm = cssWideKeyword(n) ?? (maskShorthandMode(n) ?? "match-source")
                         return (key, mm)
+                    }
+                    return (key, cssIacvtValue(prop))
+                }
+            } else if value.utf8.starts(with: cssTdStyleVarPrefix.utf8) {
+                let shorthandRaw = String(decoding: value.utf8.dropFirst(cssTdStyleVarPrefix.utf8.count), as: UTF8.self)
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+                if sub.flatMap(cssWideKeyword) != "revert-layer" {
+                    if let s = sub {
+                        if let wk = cssWideKeyword(s) { return (key, wk) }
+                        if let parts = parseCssTextDecorationParts(s, isCss: true) {
+                            return (key, parts.1 ?? "solid")
+                        }
+                    }
+                    return (key, cssIacvtValue(prop))
+                }
+            } else if value.utf8.starts(with: cssTdThickVarPrefix.utf8) {
+                let shorthandRaw = String(decoding: value.utf8.dropFirst(cssTdThickVarPrefix.utf8.count), as: UTF8.self)
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+                if sub.flatMap(cssWideKeyword) != "revert-layer" {
+                    if let s = sub {
+                        if let wk = cssWideKeyword(s) { return (key, wk) }
+                        if let parts = parseCssTextDecorationParts(s, isCss: true) {
+                            return (key, parts.2 ?? "auto")
+                        }
                     }
                     return (key, cssIacvtValue(prop))
                 }
@@ -12364,6 +12432,37 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String) -> [(String,
         let mm = cssWideKeyword(n) ?? (maskShorthandMode(n) ?? "match-source")
         return [("mask", n, false, false, false), ("mask-mode", mm, false, false, false)]
     }
+    if cssSame(prop, "text-decoration") {
+        if cssHasVar(value) {
+            guard cssValidateVarSyntax(value) else { return [] }
+            return [
+                ("text-decoration", value, false, false, true),
+                ("text-decoration-style", cssTdStyleVarPrefix + value, false, false, true),
+                ("text-decoration-thickness", cssTdThickVarPrefix + value, false, false, true),
+            ]
+        }
+        let trimmed = trimSvgWs(value)
+        if cssSame(cssAsciiLower(trimmed), "revert-layer") {
+            return [
+                ("text-decoration", "revert-layer", false, false, false),
+                ("text-decoration-style", "revert-layer", false, false, false),
+                ("text-decoration-thickness", "revert-layer", false, false, false),
+            ]
+        }
+        if let wk = cssWideKeyword(trimmed) {
+            return [
+                ("text-decoration", wk, false, false, false),
+                ("text-decoration-style", wk, false, false, false),
+                ("text-decoration-thickness", wk, false, false, false),
+            ]
+        }
+        guard let parts = parseCssTextDecorationParts(value, isCss: true) else { return [] }
+        return [
+            ("text-decoration", parts.0, false, false, false),
+            ("text-decoration-style", parts.1 ?? "solid", false, false, false),
+            ("text-decoration-thickness", parts.2 ?? "auto", false, false, false),
+        ]
+    }
     if prop.utf8.starts(with: "--".utf8) {
         return [(prop, value, false, true, false)]
     }
@@ -12494,6 +12593,16 @@ private func applyCssNode(
        let attrMm = maskShorthandMode(rawAttrMask)
     {
         node.say("mask-mode", attrMm)
+    }
+    if let rawAttrTd = node.said("text-decoration"),
+       let tdParts = parseCssTextDecorationParts(rawAttrTd, isCss: false)
+    {
+        if let st = tdParts.1, node.said("text-decoration-style") == nil {
+            node.say("text-decoration-style", st)
+        }
+        if let th = tdParts.2, node.said("text-decoration-thickness") == nil {
+            node.say("text-decoration-thickness", th)
+        }
     }
     let tag = matchTagOverride ?? (node.localName ?? node.name ?? "")
     let geomTag = geomTagOverride ?? (node.localName ?? node.name ?? "")
@@ -14087,6 +14196,8 @@ private let unreadFeatureOrder: [String] = [
     "vertical_text",
     "letter_order",
     "blending",
+    "paint_order",
+    "text_line_style",
 ]
 
 private let unreadNonRenderedContainers: Set<String> = [
@@ -14392,6 +14503,73 @@ private struct UnreadTextCtx: Hashable {
     var hasDir: Bool = false
     var paintStroke: Bool = false
     var isolated: Bool = false
+    var hasFill: Bool = true
+    var hasStroke: Bool = false
+    var swPos: Bool = true
+    var hasStrike: Bool = false
+    var styledDecor: Bool = false
+    var tdsNonDefault: Bool = false
+    var tdtNonDefault: Bool = false
+}
+
+private func unreadHasLineThrough(_ raw: String?) -> Bool {
+    guard let raw else { return false }
+    for tok in splitSvgWs(cssAsciiLower(raw)) {
+        if tok == "line-through" {
+            return true
+        }
+    }
+    return false
+}
+
+private func unreadPaintOrderUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" { return inherited }
+    if low == "initial" { return false }
+    guard let norm = normalizeCssPaintOrder(low) else { return inherited }
+    return norm == "stroke"
+}
+
+private func unreadTdsNonDefault(_ raw: String?, _ parentNonDefault: Bool) -> Bool {
+    guard let raw else { return false }
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low == "inherit" { return parentNonDefault }
+    return low == "double" || low == "dotted" || low == "dashed" || low == "wavy"
+}
+
+private func unreadTdtNonDefault(_ raw: String?, _ parentNonDefault: Bool) -> Bool {
+    guard let raw else { return false }
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low == "inherit" { return parentNonDefault }
+    if low.isEmpty || low == "auto" || low == "initial" || low == "unset" || low == "revert" { return false }
+    return isValidCssDecorationThickness(low, isCss: true)
+}
+
+private func unreadFillActiveUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" { return inherited }
+    return low != "none" && low != "transparent"
+}
+
+private func unreadStrokeActiveUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" { return inherited }
+    return low != "none" && low != "initial" && low != "transparent"
+}
+
+private func unreadStrokeWPosUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" { return inherited }
+    if low == "initial" { return true }
+    if let (v, _) = unreadParseLen(low) {
+        if v < 0.0 { return inherited }
+        return v > 0.0
+    }
+    return true
 }
 
 private struct UnreadRefKey: Hashable {
@@ -14593,6 +14771,11 @@ private struct UnreadTextNodeMeta {
     var bidiOv: UInt8 // 0=none, 1=ltr, 2=rtl
     var anchor: UInt8
     var hasDecor: Bool
+    var po: Bool
+    var hasFill: Bool
+    var hasStroke: Bool
+    var hasStrike: Bool
+    var styledDecor: Bool
     var posX: [(Double, String)]
     var posY: [(Double, String)]
     var posDx: [(Double, String)]
@@ -14629,6 +14812,14 @@ private func unreadScanText(
         var anc: UInt8
         var kws: Bool
         var hdec: Bool
+        var po: Bool
+        var hf: Bool
+        var hs: Bool
+        var sw: Bool
+        var hst: Bool
+        var sdec: Bool
+        var etds: Bool
+        var etdt: Bool
         var entered: Bool = false
         var nid: Int = 0
         var kids: [XMLNode] = []
@@ -14638,7 +14829,9 @@ private func unreadScanText(
     var stack: [WalkFrame] = [WalkFrame(
         el: textNode, parent: nil, isRoot: true, inTp: false,
         vh: ctx.visHidden, oz: false, wm: ctx.vertWm, dr: ctx.dirRtl,
-        bov: 0, anc: ctx.anchor, kws: ctx.keepWs, hdec: ctx.hasDecor
+        bov: 0, anc: ctx.anchor, kws: ctx.keepWs, hdec: ctx.hasDecor,
+        po: ctx.paintStroke, hf: ctx.hasFill, hs: ctx.hasStroke, sw: ctx.swPos,
+        hst: ctx.hasStrike, sdec: ctx.styledDecor, etds: ctx.tdsNonDefault, etdt: ctx.tdtNonDefault
     )]
 
     while !stack.isEmpty {
@@ -14662,7 +14855,19 @@ private func unreadScanText(
                 stack[topIdx].dr = unreadDirUpdate(el.attribute(forName: "direction")?.stringValue, stack[topIdx].dr)
                 stack[topIdx].anc = unreadAnchorUpdate(el.attribute(forName: "text-anchor")?.stringValue, stack[topIdx].anc)
                 stack[topIdx].kws = unreadKeepWsUpdate(el, stack[topIdx].kws)
-                stack[topIdx].hdec = stack[topIdx].hdec || unreadHasDecor(el.attribute(forName: "text-decoration")?.stringValue)
+                let tdRaw = el.attribute(forName: "text-decoration")?.stringValue
+                let ownDec = unreadHasDecor(tdRaw)
+                stack[topIdx].hdec = stack[topIdx].hdec || ownDec
+                stack[topIdx].hst = stack[topIdx].hst || unreadHasLineThrough(tdRaw)
+                stack[topIdx].etds = unreadTdsNonDefault(el.attribute(forName: "text-decoration-style")?.stringValue, stack[topIdx].etds)
+                stack[topIdx].etdt = unreadTdtNonDefault(el.attribute(forName: "text-decoration-thickness")?.stringValue, stack[topIdx].etdt)
+                if ownDec && (stack[topIdx].etds || stack[topIdx].etdt) {
+                    stack[topIdx].sdec = true
+                }
+                stack[topIdx].po = unreadPaintOrderUpdate(el.attribute(forName: "paint-order")?.stringValue, stack[topIdx].po)
+                stack[topIdx].hf = unreadFillActiveUpdate(el.attribute(forName: "fill")?.stringValue, stack[topIdx].hf)
+                stack[topIdx].hs = unreadStrokeActiveUpdate(el.attribute(forName: "stroke")?.stringValue, stack[topIdx].hs)
+                stack[topIdx].sw = unreadStrokeWPosUpdate(el.attribute(forName: "stroke-width")?.stringValue, stack[topIdx].sw)
             }
             stack[topIdx].bov = unreadBidiOverrideUpdate(el.attribute(forName: "unicode-bidi")?.stringValue, stack[topIdx].dr, stack[topIdx].bov)
             stack[topIdx].inTp = stack[topIdx].inTp || tag == "textPath"
@@ -14680,6 +14885,9 @@ private func unreadScanText(
                 parent: stack[topIdx].parent, tag: tag, inTp: stack[topIdx].inTp,
                 vertWm: stack[topIdx].wm, dirRtl: stack[topIdx].dr, bidiOv: stack[topIdx].bov,
                 anchor: stack[topIdx].anc, hasDecor: stack[topIdx].hdec,
+                po: stack[topIdx].po, hasFill: stack[topIdx].hf,
+                hasStroke: stack[topIdx].hs && stack[topIdx].sw,
+                hasStrike: stack[topIdx].hst, styledDecor: stack[topIdx].sdec,
                 posX: posX, posY: posY, posDx: posDx, posDy: posDy,
                 tl: tl, laGlyphs: laGlyphs
             ))
@@ -14700,7 +14908,9 @@ private func unreadScanText(
                 stack.append(WalkFrame(
                     el: sub, parent: f.nid, isRoot: false, inTp: f.inTp,
                     vh: f.vh, oz: f.oz, wm: f.wm, dr: f.dr,
-                    bov: f.bov, anc: f.anc, kws: f.kws, hdec: f.hdec
+                    bov: f.bov, anc: f.anc, kws: f.kws, hdec: f.hdec,
+                    po: f.po, hf: f.hf, hs: f.hs, sw: f.sw,
+                    hst: f.hst, sdec: f.sdec, etds: f.etds, etdt: f.etdt
                 ))
             }
         } else {
@@ -14745,6 +14955,12 @@ private func unreadScanText(
     var ltrOvTotal = 0
     var ltrOvVisNonWs = 0
     var ltrOvHasRtlScript = false
+    var poSeenStroke = false
+    var poSeenNormal = false
+    var poDiffPainted = false
+    var anyVisFill = false
+    var anyVisStroke = false
+    var anyVisStrike = false
 
     for (idx, (sc, lnid, vis, _)) in chars.enumerated() {
         let nonWs = !isAsciiWs(sc)
@@ -14757,6 +14973,14 @@ private func unreadScanText(
                 nodesMeta[lnid].visNonWs += 1
                 nodesMeta[lnid].lastVisNonWsI = idx
                 if nodesMeta[lnid].vertWm { found.insert("vertical_text") }
+                if nodesMeta[lnid].styledDecor { found.insert("text_line_style") }
+                if nodesMeta[lnid].po { poSeenStroke = true } else { poSeenNormal = true }
+                if nodesMeta[lnid].hasFill { anyVisFill = true }
+                if nodesMeta[lnid].hasStroke { anyVisStroke = true }
+                if nodesMeta[lnid].hasStrike { anyVisStrike = true }
+                if nodesMeta[lnid].po != ctx.paintStroke && nodesMeta[lnid].hasFill && nodesMeta[lnid].hasStroke {
+                    poDiffPainted = true
+                }
             }
         }
         let bov = nodesMeta[lnid].bidiOv
@@ -14768,6 +14992,11 @@ private func unreadScanText(
             if vis && nonWs { ltrOvVisNonWs += 1 }
             if unreadIsRtlScalar(sc) { ltrOvHasRtlScript = true }
         }
+    }
+    if poSeenStroke && poSeenNormal && poDiffPainted {
+        found.insert("paint_order")
+    } else if poSeenStroke && !poSeenNormal && anyVisFill && anyVisStroke && anyVisStrike {
+        found.insert("paint_order")
     }
     if rtlOvTotal >= 2 && rtlOvVisNonWs >= 1 { found.insert("letter_order") }
     if ltrOvTotal >= 2 && ltrOvVisNonWs >= 1 && ltrOvHasRtlScript { found.insert("letter_order") }
@@ -14820,15 +15049,19 @@ private func unreadScanText(
     }
 
     var chunkId = Array(repeating: 0, count: nChars)
+    var lineStartAt = Array(repeating: 0, count: nChars)
     var chunkFirstVnw: [Int?] = []
     var chunkLastVnw: [Int?] = []
+    var curLineStart = 0
     for (idx, (sc, _, vis, _)) in chars.enumerated() {
         if startsX[idx] {
+            curLineStart = idx
             chunkFirstVnw.append(nil)
             chunkLastVnw.append(nil)
         }
         let cid = chunkFirstVnw.count - 1
         chunkId[idx] = cid
+        lineStartAt[idx] = curLineStart
         if vis && !isAsciiWs(sc) {
             if chunkFirstVnw[cid] == nil { chunkFirstVnw[cid] = idx }
             chunkLastVnw[cid] = idx
@@ -14836,9 +15069,7 @@ private func unreadScanText(
     }
 
     func anchorResetsChunk(_ mNode: UnreadTextNodeMeta, _ sIdx: Int) -> Bool {
-        var lineStart = sIdx
-        while lineStart > 0 && !startsX[lineStart] { lineStart -= 1 }
-        let lsLeaf = nodesMeta[chars[lineStart].1]
+        let lsLeaf = nodesMeta[chars[lineStartAt[sIdx]].1]
         let curLeaf = nodesMeta[chars[sIdx].1]
         return mNode.anchor != 0 || mNode.dirRtl
             || lsLeaf.anchor != 0 || lsLeaf.dirRtl
@@ -14874,17 +15105,26 @@ private func unreadScanText(
         }
     }
 
-    func hasVisFrom(_ sIdx: Int, _ resetArr: [Bool]) -> Bool {
-        var j = sIdx
-        while j < nChars && (j == sIdx || !resetArr[j]) {
-            if chars[j].2 {
-                let leaf = nodesMeta[chars[j].1]
-                if !isAsciiWs(chars[j].0) || leaf.hasDecor { return true }
-                if chunkFirstVnw[chunkId[j]] != nil && anchorResetsChunk(leaf, j) { return true }
+    var hasVisX = Array(repeating: false, count: nChars)
+    var hasVisY = Array(repeating: false, count: nChars)
+    var nextVisX = false
+    var nextVisY = false
+    for j in stride(from: nChars - 1, through: 0, by: -1) {
+        var visJ = false
+        if chars[j].2 {
+            let leaf = nodesMeta[chars[j].1]
+            if !isAsciiWs(chars[j].0) || leaf.hasDecor
+                || (chunkFirstVnw[chunkId[j]] != nil && anchorResetsChunk(leaf, j))
+            {
+                visJ = true
             }
-            j += 1
         }
-        return false
+        let vx = visJ || nextVisX
+        let vy = visJ || nextVisY
+        hasVisX[j] = vx
+        hasVisY[j] = vy
+        nextVisX = startsX[j] ? false : vx
+        nextVisY = startsY[j] ? false : vy
     }
 
     func posOf(_ m: UnreadTextNodeMeta, _ pIdx: Int) -> [(Double, String)] {
@@ -14938,7 +15178,7 @@ private func unreadScanText(
                 }
             }
         }
-        let resetArr = (pIdx == 0 || pIdx == 2) ? startsX : startsY
+        let hasVisArr = (pIdx == 0 || pIdx == 2) ? hasVisX : hasVisY
         for (nid, m) in nodesMeta.enumerated() {
             guard (m.tag == "text" || m.tag == "tspan"), let fi = m.firstI else { continue }
             let vals = posOf(m, pIdx)
@@ -14947,7 +15187,7 @@ private func unreadScanText(
                 let idx = fi + k
                 if idx > m.lastI { break }
                 guard let ow = owner[idx], ow.0 == nid else { continue }
-                if !hasVisFrom(idx, resetArr) { continue }
+                if !hasVisArr[idx] { continue }
                 if pIdx == 0 {
                     found.insert("text_places")
                 } else if pIdx == 1 {
@@ -14955,7 +15195,7 @@ private func unreadScanText(
                     if !unreadSameLen(vals[k], vals[0])
                         || diffPrev
                         || prevYHasDy[idx]
-                        || (!m.inTp && hasVisFrom(idx, startsX) && anchorResetsChunk(m, idx))
+                        || (!m.inTp && hasVisX[idx] && anchorResetsChunk(m, idx))
                     {
                         found.insert("text_places")
                     }
@@ -14969,18 +15209,18 @@ private func unreadScanText(
     for m in nodesMeta {
         guard m.tag == "tspan", let s = m.firstI else { continue }
         if m.inTp && !m.posX.isEmpty && s > 0 && nodesMeta[chars[s - 1].1].inTp {
-            if hasVisFrom(s, startsX) { found.insert("text_places") }
+            if hasVisX[s] { found.insert("text_places") }
         }
         if m.posDx.isEmpty || abs(m.posDx[0].0) <= 1e-6 { continue }
         if startsX[s] { continue }
         if ours && !m.inTp && m.posDx.count == 1 && m.posDx[0].1 == "em" { continue }
-        if hasVisFrom(s, startsX) { found.insert("text_places") }
+        if hasVisX[s] { found.insert("text_places") }
     }
 
     for m in nodesMeta {
         guard m.tag == "tspan" && !m.inTp && !m.posY.isEmpty, let s = m.firstI else { continue }
         if startsX[s] { continue }
-        if !hasVisFrom(s, startsX) { continue }
+        if !hasVisX[s] { continue }
         if anchorResetsChunk(m, s) { found.insert("text_places") }
     }
 }
@@ -15067,12 +15307,21 @@ private func unreadScanIterative(
         nextTctx.dirRtl = unreadDirUpdate(node.attribute(forName: "direction")?.stringValue, tctx.dirRtl)
         nextTctx.anchor = unreadAnchorUpdate(node.attribute(forName: "text-anchor")?.stringValue, tctx.anchor)
         nextTctx.keepWs = unreadKeepWsUpdate(node, tctx.keepWs)
-        nextTctx.hasDecor = tctx.hasDecor || unreadHasDecor(node.attribute(forName: "text-decoration")?.stringValue)
+        let tdRaw = node.attribute(forName: "text-decoration")?.stringValue
+        let ownDec = unreadHasDecor(tdRaw)
+        let etds = unreadTdsNonDefault(node.attribute(forName: "text-decoration-style")?.stringValue, tctx.tdsNonDefault)
+        let etdt = unreadTdtNonDefault(node.attribute(forName: "text-decoration-thickness")?.stringValue, tctx.tdtNonDefault)
+        nextTctx.hasDecor = tctx.hasDecor || ownDec
+        nextTctx.hasStrike = tctx.hasStrike || unreadHasLineThrough(tdRaw)
+        nextTctx.styledDecor = tctx.styledDecor || (ownDec && (etds || etdt))
+        nextTctx.tdsNonDefault = etds
+        nextTctx.tdtNonDefault = etdt
         if node.attribute(forName: "dominant-baseline") != nil { nextTctx.hasDomBl = true }
         if node.attribute(forName: "direction") != nil { nextTctx.hasDir = true }
-        if let po = node.attribute(forName: "paint-order")?.stringValue {
-            nextTctx.paintStroke = cssAsciiLower(trimSvgWs(po)) == "stroke"
-        }
+        nextTctx.paintStroke = unreadPaintOrderUpdate(node.attribute(forName: "paint-order")?.stringValue, tctx.paintStroke)
+        nextTctx.hasFill = unreadFillActiveUpdate(node.attribute(forName: "fill")?.stringValue, tctx.hasFill)
+        nextTctx.hasStroke = unreadStrokeActiveUpdate(node.attribute(forName: "stroke")?.stringValue, tctx.hasStroke)
+        nextTctx.swPos = unreadStrokeWPosUpdate(node.attribute(forName: "stroke-width")?.stringValue, tctx.swPos)
         let isoAttr = cssAsciiLower(trimSvgWs(node.attribute(forName: "isolation")?.stringValue ?? ""))
         let effIso = (isoAttr == "inherit") ? tctx.isolated : (isoAttr == "isolate")
         nextTctx.isolated = effIso

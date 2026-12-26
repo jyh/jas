@@ -192,6 +192,9 @@ def element_ids(doc: Document) -> set[str]:
         child = getattr(elem, "child", None)
         if child is not None:
             walk(child)
+        mask = getattr(elem, "mask", None)
+        if mask is not None:
+            walk(mask.subtree)
 
     for layer in doc.layers:
         walk(layer)
@@ -592,10 +595,18 @@ def _accumulated_transform(doc, path, include_own: bool = True
         node = layers[path[0]]
     except (IndexError, TypeError):
         return None
+    from geometry.element import TransformedElem
     ancestors = []  # outermost (layer) first
     if len(path) > 1:
         ancestors.append(getattr(node, "transform", None))
         for idx in path[1:-1]:
+            if isinstance(node, TransformedElem):
+                if idx != 0:
+                    return None
+                ancestors.append(node.matrix)
+                node = node.child
+                ancestors.append(getattr(node, "transform", None))
+                continue
             children = getattr(node, "children", None)
             if children is None:
                 return None
@@ -604,13 +615,19 @@ def _accumulated_transform(doc, path, include_own: bool = True
             except (IndexError, TypeError):
                 return None
             ancestors.append(getattr(node, "transform", None))
-        children = getattr(node, "children", None)
-        if children is None:
-            return None
-        try:
-            node = children[path[-1]]
-        except (IndexError, TypeError):
-            return None
+        if isinstance(node, TransformedElem):
+            if path[-1] != 0:
+                return None
+            ancestors.append(node.matrix)
+            node = node.child
+        else:
+            children = getattr(node, "children", None)
+            if children is None:
+                return None
+            try:
+                node = children[path[-1]]
+            except (IndexError, TypeError):
+                return None
     # Innermost first, then each ancestor outward — the painter's CTM.
     own = getattr(node, "transform", None) if include_own else None
     chain = [own] + list(reversed(ancestors))
@@ -1758,7 +1775,7 @@ class Controller:
         copy_paths: list[ElementPath] = []
         inserted_paths: list[ElementPath] = []
         seen_targets: set[ElementPath] = set()
-        normalized: list[tuple[ElementPath, object]] = []
+        normalized: list[ElementPath] = []
         for es in source_selection:
             if doc.get_element_opt(es.path) is None:
                 continue
@@ -1768,17 +1785,20 @@ class Controller:
             if len(target_path) > 1 and not isinstance(doc.get_element_opt(target_path[:-1]), Group):
                 continue
             seen_targets.add(target_path)
-            kind = selection_all() if target_path != es.path else es.kind
-            normalized.append((target_path, kind))
+            normalized.append(target_path)
         # Sort paths in reverse so insertions don't shift the SOURCE paths
         # still to be walked.
-        normalized.sort(key=lambda item: item[0], reverse=True)
-        for target_path, kind in normalized:
+        normalized.sort(reverse=True)
+        # A copy goes as a whole, however its source was chosen (SELECTION.md
+        # Copy / Alt+drag): moved by es.kind, the first frame of an Alt-drag
+        # of some anchors bent the copy and every later one moved all of it.
+        whole = selection_all()
+        for target_path in normalized:
             elem = doc.get_element_opt(target_path)
             if elem is None:
                 continue
-            ldx, ldy = _document_delta_to_local(doc, target_path, dx, dy, elem, kind)
-            copied = move_control_points(elem, kind, ldx, ldy)
+            ldx, ldy = _document_delta_to_local(doc, target_path, dx, dy, elem, whole)
+            copied = move_control_points(elem, whole, ldx, ldy)
             # A copy must not inherit the source's stable id (no two elements
             # may share an identity); it is born id-less.
             copied = clear_ids(copied)
@@ -1813,7 +1833,9 @@ class Controller:
         doc = self._model.document
         if not doc.selection:
             return
-        paths = sorted({es.path for es in doc.selection})
+        if any(doc.get_element_opt(es.path) is None for es in doc.selection):
+            return
+        paths = sorted({doc.deletion_target(es.path) for es in doc.selection})
         roots = [p for p in paths
                  if not any(q != p and p[:len(q)] == q for q in paths)]
         if len(roots) < 2:
@@ -1876,11 +1898,14 @@ class Controller:
             g_anc = ancestor_transforms(new_doc, gpath)
             child_anc = g_anc + ([group.transform] if group.transform is not None else [])
             n = len(group.children)
-            parent, idx = gpath[:-1], gpath[-1]
+            target = new_doc.deletion_target(gpath)
+            if len(target) < 2:
+                continue
+            parent, idx = target[:-1], target[-1]
             new_doc = new_doc.delete_element(gpath)
             for j, child in enumerate(group.children):
                 new_doc = _insert_element_at(new_doc, parent + (idx + j,), child)
-            steps.append(PathRemap.unpack_group(gpath, n))
+            steps.append(PathRemap.unpack_group(gpath, n, target))
             new_moved: dict[tuple[int, ...], list] = {}
             for p, anc in moved.items():
                 if len(p) > len(gpath) and p[:len(gpath)] == gpath:
@@ -2056,7 +2081,8 @@ class Controller:
         doc = self._model.document
         elem = doc.get_element(path)
         if isinstance(elem, Path):
-            new_elem = _move_path_handle(elem, anchor_idx, handle_type, dx, dy)
+            ldx, ldy = _document_delta_to_local(doc, path, dx, dy)
+            new_elem = _move_path_handle(elem, anchor_idx, handle_type, ldx, ldy)
             self._model.edit_document(doc.replace_element(path, new_elem))
 
     def hide_selection(self) -> None:

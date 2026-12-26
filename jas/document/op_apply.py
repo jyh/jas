@@ -894,17 +894,23 @@ class PathRemap:
         )
 
     @classmethod
-    def unpack_group(cls, path: tuple[int, ...], child_count: int) -> "PathRemap":
-        parent = path[:-1]
-        g = path[-1]
+    def unpack_group(
+        cls,
+        path: tuple[int, ...],
+        child_count: int,
+        target: tuple[int, ...] | None = None,
+    ) -> "PathRemap":
+        land = path if target is None else target
+        parent = land[:-1]
+        g = land[-1]
         k = len(parent)
         n = child_count
 
         def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
-            if p == path:
-                return None
             if len(p) > len(path) and p[:len(path)] == path:
-                return parent + (g + p[k + 1],) + p[k + 2:]
+                return parent + (g + p[len(path)],) + p[len(path) + 1:]
+            if len(p) >= len(land) and p[:len(land)] == land:
+                return None
             if len(p) > k and p[:k] == parent and p[k] > g:
                 return p[:k] + (p[k] - 1 + n,) + p[k + 1:]
             return p
@@ -1083,8 +1089,12 @@ def insert_element_at(model: Model, parent_path: tuple[int, ...], index: int, el
         )
         model.edit_document_with_remap(remapped, remap)
     else:
-        parent_elem = doc.get_element(parent_path)
-        actual_idx = min(index, len(parent_elem.children))
+        parent_elem = doc.get_element_opt(parent_path)
+        parent_kids = getattr(parent_elem, "children", None)
+        if parent_kids is None:
+            model.edit_document(doc)
+            return targets
+        actual_idx = min(index, len(parent_kids))
         # Build the full path to the insertion slot, then reuse the Document's
         # insert-at-path semantics (insert BEFORE the element currently there).
         insert_path = parent_path + (index,)
@@ -1200,11 +1210,20 @@ def _collect_children_for_wrap(doc, paths: list[tuple[int, ...]]):
     """Collect (in sorted document order) clones of the elements at ``paths``,
     their ids, and the resolved sorted paths. A path that resolves to nothing is dropped.
     Mirrors the Rust ``collect_children_for_wrap``."""
-    sorted_paths = sorted(paths)
+    lifted: list[tuple[int, ...]] = []
+    for p in paths:
+        try:
+            doc.get_element(p)
+        except (ValueError, IndexError, KeyError):
+            continue
+        lifted.append(doc.deletion_target(p))
+    sorted_paths = sorted(lifted)
     children = []
     ids: list[str] = []
     resolved: list[tuple[int, ...]] = []
     for p in sorted_paths:
+        if any(len(p) >= len(r) and p[:len(r)] == r for r in resolved):
+            continue
         try:
             elem = doc.get_element(p)
         except (ValueError, IndexError, KeyError):
@@ -1448,8 +1467,9 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
         return (False, [])
     children = list(target.children)
     targets = [eid for c in children if (eid := _element_id(c)) is not None]
+    del_target = doc.deletion_target(path)
     new_doc = doc.delete_element(path)
-    insert_path = list(path)
+    insert_path = list(del_target)
     moves = []
     for j, child in enumerate(children):
         landed = tuple(insert_path)
@@ -1457,9 +1477,8 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
         moves.append((path + (j,), landed))
         insert_path[-1] += 1
     new_doc = keep_place_from_moves(doc, new_doc, moves)
-    remapped, remap = _remap_selection_and_layer(
-        doc, new_doc, PathRemap.unpack_group(path, len(children))
-    )
+    unpack_remap = PathRemap.unpack_group(path, len(children), del_target)
+    remapped, remap = _remap_selection_and_layer(doc, new_doc, unpack_remap)
     model.edit_document_with_remap(remapped, remap)
     return (True, targets)
 
@@ -1818,14 +1837,26 @@ def _parts(elem):
 
 
 def _originals_named(elems) -> list[str]:
-    """The ids the live copies in ``elems`` name, in order."""
+    """The ids the live copies in ``elems`` name, in order (including inside masks)."""
     from geometry.element import ReferenceElem
-    return [e.target for top in elems for e in _parts(top) if isinstance(e, ReferenceElem)]
+    return [e.target for top in elems for e in _parts_with_masks(top) if isinstance(e, ReferenceElem)]
+
+
+def _parts_with_masks(elem):
+    """``elem`` and every owned part including ``mask.subtree``."""
+    yield elem
+    for c in (*(getattr(elem, "children", None) or ()), *(getattr(elem, "operands", None) or ())):
+        yield from _parts_with_masks(c)
+    if getattr(elem, "child", None) is not None:
+        yield from _parts_with_masks(elem.child)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        yield from _parts_with_masks(mask.subtree)
 
 
 def _renamed(elem, names: dict[str, str]):
     """``elem`` with every id, and every live copy's original, that ``names``
-    holds put to its new one."""
+    holds put to its new one (descending into mask subtrees as well)."""
     from geometry.element import ReferenceElem
     change = {}
     if getattr(elem, "id", None) in names:
@@ -1837,6 +1868,9 @@ def _renamed(elem, names: dict[str, str]):
             change[field] = tuple(_renamed(c, names) for c in getattr(elem, field))
     if getattr(elem, "child", None) is not None:
         change["child"] = _renamed(elem.child, names)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        change["mask"] = dataclasses.replace(mask, subtree=_renamed(mask.subtree, names))
     return dataclasses.replace(elem, **change) if change else elem
 
 
@@ -1845,10 +1879,18 @@ def _settle_names(doc, drawing):
     paste): its layers, and the originals the document has to be given with
     them, every id in both free in the document. Mirrors Rust
     ``settle_names``."""
-    from document.controller import _find_element_by_id, element_ids
+    from document.controller import element_ids
     here = element_ids(doc)
     # The payload's pages say which document it was copied from.
     ours = bool({a.id for a in doc.artboards} & {a.id for a in drawing.artboards})
+
+    def find_with_masks(d, target_id: str):
+        sorted_syms = sorted(d.symbols, key=lambda s: getattr(s, "id", None) or "")
+        for top in (*sorted_syms, *d.layers):
+            for e in _parts_with_masks(top):
+                if getattr(e, "id", None) == target_id:
+                    return e
+        return None
 
     def is_the_documents(name: str) -> bool:
         """Whether ``name`` draws the same here as in the drawing, down to
@@ -1859,14 +1901,14 @@ def _settle_names(doc, drawing):
             if n in seen:
                 continue
             seen.add(n)
-            theirs = _find_element_by_id(drawing, n)
-            if theirs != _find_element_by_id(doc, n):
+            theirs = find_with_masks(drawing, n)
+            if theirs != find_with_masks(doc, n):
                 return False
             if theirs is not None:
                 waiting += _originals_named([theirs])
         return True
 
-    held = {e.id for layer in drawing.layers for e in _parts(layer) if getattr(e, "id", None) is not None}
+    held = {e.id for layer in drawing.layers for e in _parts_with_masks(layer) if getattr(e, "id", None) is not None}
     brought, seen, waiting = set(), set(held), _originals_named(drawing.layers)
     while waiting:
         name = waiting.pop()
@@ -1876,14 +1918,14 @@ def _settle_names(doc, drawing):
         if name in here and (ours or is_the_documents(name)):
             continue
         for i, original in enumerate(drawing.symbols):
-            if i not in brought and any(getattr(e, "id", None) == name for e in _parts(original)):
+            if i not in brought and any(getattr(e, "id", None) == name for e in _parts_with_masks(original)):
                 brought.add(i)
                 waiting += _originals_named([original])
     pasted = [*drawing.layers, *(drawing.symbols[i] for i in sorted(brought))]
     taken = here | element_ids(drawing)
     names: dict[str, str] = {}
     last: dict[str, int] = {}
-    for elem in (e for top in pasted for e in _parts(top)):
+    for elem in (e for top in pasted for e in _parts_with_masks(top)):
         old = getattr(elem, "id", None)
         if old in here and old not in names:
             m = re.fullmatch(r"(.+)-([0-9]{1,6})", old, re.DOTALL)

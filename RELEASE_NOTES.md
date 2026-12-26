@@ -34,6 +34,72 @@ here.*
 
 **Pinned by** the five `r900_` pairs of `test_fixtures/svg_css/spellings.json`, each judged in Chrome.
 
+## 2026-12-26 — `mask` on a child of `<clipPath>` is ignored (every app)
+
+**Affects:** an opened or pasted SVG whose `<clipPath>` contains a shape or `<use>` that carries a `mask` attribute or CSS `mask` property.
+
+**Before:** a `mask` on a child of `<clipPath>` was resolved and applied to the clipping geometry.
+
+**Now:** per CSS Masking 1, `mask` on descendants of `<clipPath>` is ignored (raw geometry alone defines the clip), while `clip-path` on a `<clipPath>` child and outer masks containing clipped children remain applied.
+
+**Pinned by** `o343_clip_child_mask_attr_ignored` through `o343_mask_with_clipped_child_keeps_outer_mask`, and `o350_clip_inside_shape_child_mask_ignored`, in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-26 — Negative `width` or `height` on nested `<svg>` or `<use>` `<symbol>` counts as not given (every app)
+
+**Affects:** an opened or pasted SVG whose nested `<svg>` or `<use>` targeting a `<symbol>` carries a negative `width` or `height` attribute.
+
+**Before:** negative `width` or `height` produced a negative viewport scale (flipping the inner drawing upside-down or mirrored), and in the Python reference `calc()` evaluating negative did not clamp to `0`.
+
+**Now:** per SVG 2, a literal negative `width` or `height` is treated as not given: a nested `<svg>` takes `100%` of the parent viewport, and a `<use>` of a `<symbol>` leaves the symbol the size that it names itself, or `100%` where it names none. `0` (and `calc()` clamped to `0`) continues to disable rendering.
+
+**Pinned by** `svg_negative_width_counts_as_not_given_visible` through `svg_calc_negative_width_clamps_to_zero`, and for a symbol with a size of its own `symbol_use_negative_width_keeps_symbol_width` and `symbol_use_negative_height_keeps_symbol_height`, in `test_fixtures/svg_css/nested_drawing.json`.
+
+## 2026-12-26 — Masks, clips, and gradients inside `<defs><g>` survive `<use>` expansion (every app)
+
+**Affects:** an opened or pasted SVG that holds a `<mask>`, `<clipPath>`, or gradient inside a `<g>` (or nested `<g>`) in `<defs>` whenever the file also contains any `<use>` or `<textPath>`.
+
+**Before:** expanding `<use>` or `<textPath>` pruned non-master containers in `<defs>` whole, dropping any mask, clip path, or gradient nested inside them (so masked/clipped shapes lost their clip/mask and gradient-filled shapes lost their fill).
+
+**Now:** servers inside dropped `<defs>` containers are preserved (along with enclosing `<g>`/`<a>` shells without `id` so inherited presentation attributes stay intact), while shapes inside those containers remain undrawn and out of the symbol store.
+
+**Pinned by** `o343_defs_g_mask_with_use` through `o343_defs_g_named_master_opened_keeps_server` in `test_fixtures/svg_css/spellings.json`.
+
+## 2026-12-26 — A pasted shape whose mask holds a live copy stays visible (every app)
+
+**Affects:** a shape, or a group with such a shape in it, whose mask holds a live copy of a symbol, copied from one document and pasted into another.
+
+**Before:** the symbol did not come along, so the mask was empty and the pasted shape was invisible, and nothing was said. Where the other document had a symbol of the same name, the mask took that one.
+
+**Now:** the symbol comes with the shape, as it does for a live copy that stands on the canvas, and it gets a new name where the name is taken.
+
+**Not changed:** a paste into the same document, and a shape with no live copy in it, which still brings no symbol.
+
+**Pinned by** the paste cases of `mask_normalize_and_ids.json`.
+
+## 2026-12-26 — Stroke-first text keeps its lines, `bolder` and `lighter` are settled, and two more losses are named (every app)
+
+**Affects:** an opened or pasted SVG whose `<text>` or `<tspan>` says `paint-order="stroke"` and has a text decoration, or says it in every `<tspan>` that is seen; one with a relative `font-weight`; one with a `text-decoration-style` or `text-decoration-thickness`.
+
+**Before:** the underline or overline of such a text lost its stroke, and a `paint-order` that only the spans say was not read where their fills differ. `bolder` and `lighter` were kept as words, though a span's parent is gone after opening. A wavy, double, dotted, dashed or thick text line, and a paint order that covers a part of a text, came in changed without a word.
+
+**Now:** the stroke of the line is drawn, and a paint order that all the seen letters share is the text's own. `bolder` and `lighter` become the number that they mean beside their parent's weight, as in Chrome. The notice after opening names "text paint order" and "text line styles" where these are not kept.
+
+**Not kept, and named:** a paint order on a part of a text, a `line-through` on a stroke-first text with fill and stroke, and every line style or thickness but the plain one.
+
+**Pinned by** the `paint_order_` and `font_weight_` cases of `test_fixtures/svg_css/text_decoration_hoist.json`, and the `paint_order_` and `text_line_style_` cases of `test_fixtures/svg_open_notice/unread_parts.json`.
+
+## 2026-12-26 — A text's `dominant-baseline` holds on every line that names its own `y` (every app)
+
+**Affects:** an opened or pasted SVG whose `<text>` has a `dominant-baseline` that shifts the letters (`middle`, `hanging`, `central` and the like), and in it a later `<tspan>` with a `y` of its own, on a new line or on the same one.
+
+**Before:** the shift reached the first letters alone. Each later piece with its own `y` stood as if the text had no `dominant-baseline`, too high or too low by up to one letter's height.
+
+**Now:** every `y` in the text is a `y` of that baseline, matching Chrome; the same lines written with `dy` were right before and are as they were.
+
+**Not changed:** a text with no `dominant-baseline`, or with `auto` or `alphabetic`, opens and saves identically.
+
+**Pinned by** six `y`, `dy` and `y` with `dy` cases of `text_baselines_add.json`.
+
 ## 2026-12-26 — A paste lands where its copy stood, in a layer that is moved or scaled too (every app)
 
 **Affects:** Copy, Cut and Paste of a shape in a turned, moved or scaled group, and a paste into a layer that has a transform of its own (many programs write one on every layer).
@@ -54,9 +120,9 @@ here.*
 
 **Now:** the symbol gets its box after the values of its use are settled, and it hands its `x` and `y` down to such a child, matching Chrome.
 
-**Not changed:** a symbol whose `overflow` is a plain value and whose children do not inherit their place opens and saves identically.
+**Not changed:** a symbol whose `overflow` is a plain value that no CSS rule seeing the `<use>` changes, and whose children do not inherit their place, opens and saves identically.
 
-**Pinned by** the fourteen `symbol_var_overflow_`, `symbol_defs_important_` and `symbol_place_` cases of `nested_drawing.json`.
+**Pinned by** the fifteen `symbol_var_overflow_`, `symbol_defs_important_` and `symbol_place_` cases of `nested_drawing.json`.
 
 ## 2026-12-25 — `alignment-baseline` on text spans shifts each span to its chosen baseline (every app)
 
@@ -70,11 +136,13 @@ What a `<use>` says and does not hand down (`alignment-baseline`, `baseline-shif
 
 **Not changed:** all other text without `alignment-baseline` opens and saves identically.
 
-**Pinned by** `alignment_baseline_tspan_keywords`, `alignment_baseline_non_inherited_and_explicit_inherit`, `alignment_baseline_with_dominant_baseline_and_baseline_shift`, `alignment_baseline_css_and_invalid_fallback`, `alignment_baseline_textpath_and_inner_tspan` and `alignment_baseline_use_and_symbol_fold_non_inherited` in `test_fixtures/svg_css/spellings.json`.
+**Pinned by** `alignment_baseline_tspan_keywords`, `alignment_baseline_non_inherited_and_explicit_inherit`, `alignment_baseline_with_dominant_baseline_and_baseline_shift`, `alignment_baseline_css_and_invalid_fallback`, `alignment_baseline_textpath_and_inner_tspan`, `alignment_baseline_use_and_symbol_fold_non_inherited`, `alignment_baseline_link_around_textpath_and_sibling_text` and `alignment_baseline_on_ours_text_and_textpath` in `test_fixtures/svg_css/spellings.json`.
 
 ## 2026-12-25 — Default `<mask>` regions, negative mask sizes, and `<use>` objectBoundingBox bounds (every app)
 
 Imported SVG `<mask>` elements that omit `x`, `y`, `width`, and `height` now crop to the standard `-10%`, `-10%`, `120%`, `120%` region, and masks with zero or negative width or height now hide the masked artwork instead of leaving it uncropped. Live `<use>` references now resolve their target's bounding box when clipped or masked in `objectBoundingBox` units, rather than collapsing to an empty box.
+
+**Pinned by** `mask_default_region_crops_at_minus10_120_obb`, `mask_default_region_on_live_copy_reference`, `mask_negative_width_crops_to_empty` and `mask_negative_height_usu_crops_to_empty` in `test_fixtures/svg_masks/masks_open.json` (a size of zero has no case of its own), and `clip_obb_live_copy_reference` and `clip_obb_live_copy_with_target_and_instance_transform` in `test_fixtures/svg_clips/clip_paths.json`.
 
 ## 2026-12-25 — Chained `<clipPath>` and `<mask>` crop regions wrap transformed or masked subtrees outside (every app)
 
@@ -110,11 +178,13 @@ Imported SVG `<mask>` elements that omit `x`, `y`, `width`, and `height` now cro
 
 **Not changed:** polygons and polylines with `fill-rule="nonzero"` or no `fill-rule`, and `clip-rule` precedence inside `<clipPath>`.
 
-**Pinned by** `item190_polygon_fill_rule_evenodd` and `item190_polyline_fill_rule_evenodd` in `test_fixtures/svg_css/spellings.json`.
+**Pinned by** the six `item190_` cases of `test_fixtures/svg_css/spellings.json`.
 
-## 2026-12-25 — A `<use>` inside an empty-id `<defs>` wrapper now draws when opened (every app)
+## 2026-12-25 — A `<use>` of a shape inside an empty-id wrapper in `<defs>` now draws when opened (every app)
 
 Opening an SVG whose `<defs>` holds a wrapper with an empty `id=""` around a referenced child previously dropped the wrapper and left the `<use>` blank. Every app now treats empty-id `<defs>` children as unnamed, expanding the referenced child so it renders as in Chrome, and ignores unnamed `<defs>` children consistently.
+
+**Pinned by** the three `r759_` cases of `test_fixtures/svg_css/spellings.json`.
 
 ## 2026-12-25 — A text from another program with an unusual `text-transform` keeps its place when opened (every app)
 

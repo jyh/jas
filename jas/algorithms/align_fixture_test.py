@@ -18,6 +18,10 @@ _FIXTURE = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "test_fixtures", "algorithms", "align.json",
 )
+_EXTREMAL_FIXTURE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+    "test_fixtures", "algorithms", "distribute_spacing_extremal.json",
+)
 _EPS = 1e-4
 
 
@@ -72,8 +76,11 @@ class AlignFixtureTest(absltest.TestCase):
 
 
 def _load_vectors():
-    with open(_FIXTURE) as f:
-        return json.load(f)["vectors"]
+    vecs = []
+    for path in (_FIXTURE, _EXTREMAL_FIXTURE):
+        with open(path, encoding="utf-8") as f:
+            vecs.extend(json.load(f)["vectors"])
+    return vecs
 
 
 def _make_test(vector):

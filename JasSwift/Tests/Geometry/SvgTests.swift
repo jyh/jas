@@ -5061,3 +5061,288 @@ private func visName(_ v: Visibility) -> String {
         #expect(trySvgToDocument(bad) == nil, "must refuse: \(bad)")
     }
 }
+
+/// Row 905: `svgUnreadParts` stays linear on kept blanks with long dx/y lists.
+@Test func svgUnreadPartsLinearOnKeptBlanks() {
+    func makeDx(_ n: Int, extra: String = "", dxVal: String = "0") -> String {
+        let dxs = Array(repeating: dxVal, count: n).joined(separator: " ")
+        let spaces = String(repeating: " ", count: n)
+        return #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><text xml:space="preserve"\#(extra) x="1" y="5" dx="\#(dxs)">a\#(spaces)</text></svg>"#
+    }
+    func makeY(_ n: Int, extra: String = "") -> String {
+        let ys = Array(repeating: "5", count: n).joined(separator: " ")
+        let spaces = String(repeating: " ", count: n)
+        return #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><text xml:space="preserve"\#(extra) x="1" y="\#(ys)">a\#(spaces)</text></svg>"#
+    }
+
+    // Small guard first so a cubic regression fails quickly, then n = 10,000.
+    let cases: [(String, String)] = [
+        ("dx-600", makeDx(600)),
+        ("y-600", makeY(600)),
+        ("dx-10000", makeDx(10_000)),
+        ("y-10000", makeY(10_000)),
+    ]
+    for (label, svg) in cases {
+        let t0 = Date()
+        let got = svgUnreadParts(svg)
+        let dt = Date().timeIntervalSince(t0)
+        #expect(got.isEmpty, "\(label): unexpected \(got)")
+        #expect(dt < 10.0, "\(label) took \(dt)s (expected < 10.0s)")
+    }
+
+    #expect(svgUnreadParts(makeDx(200, extra: #" text-anchor="middle""#, dxVal: "2")) == ["text_places"])
+    #expect(svgUnreadParts(makeY(200, extra: #" text-anchor="end""#)) == ["text_places"])
+    #expect(svgUnreadParts(makeDx(200, extra: #" direction="rtl""#, dxVal: "2")) == ["text_places"])
+
+    // Two chunks: chunk 0 is middle-anchored, chunk 1 resets starts_x with
+    // text-anchor="start" and a trailing kept space carrying dx="0 2".
+    let twoChunk = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text xml:space="preserve" x="10" y="20"><tspan text-anchor="middle">a</tspan><tspan x="50" text-anchor="start" dx="0 2">b </tspan></text></svg>"#
+    #expect(svgUnreadParts(twoChunk).isEmpty)
+}
+
+@Test func maskNormalizeAndIdsCorpus() throws {
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("algorithms/mask_normalize_and_ids.json")
+    let data = try Data(contentsOf: url)
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+    func collectIds(_ e: Element) -> [String] {
+        var out: [String] = []
+        e.forEachPartIncludingMasks { part in
+            if let id = part.id { out.append(id) }
+        }
+        return out
+    }
+
+    // 1. normalizeDocument normalizes rgba inside Mask.subtree
+    let doc = svgToDocument(try #require(fixture["normalize_mask_svg"] as? String))
+    let host = doc.layers[0].children[0]
+    let mask = try #require(host.mask)
+    var foundRect = false
+    mask.subtreeElement.forEachPartIncludingMasks { part in
+        if case .rect(let r) = part {
+            foundRect = true
+            if let f = r.fill {
+                #expect(abs(f.color.alpha - 1.0) < 1e-6)
+                #expect(abs(f.opacity - 0.5) < 1e-6)
+            } else {
+                Issue.record("mask rect missing fill")
+            }
+            if let s = r.stroke {
+                #expect(abs(s.color.alpha - 1.0) < 1e-6)
+                #expect(abs(s.opacity - 0.25) < 1e-6)
+            } else {
+                Issue.record("mask rect missing stroke")
+            }
+        }
+    }
+    #expect(foundRect)
+
+    // Also TransformedElem.child and CompoundShape.operands in normalizeDocument
+    let rawRect = Element.rect(Rect(
+        x: 0, y: 0, width: 10, height: 10,
+        fill: Fill(color: Color(r: 1, g: 0, b: 0, a: 0.5), opacity: 1.0)
+    ))
+    let wrapped = Element.live(.transformed(TransformedElem(
+        child: rawRect, matrix: .scale(2, 2), scaleStrokes: false
+    )))
+    let comp = Element.live(.compoundShape(CompoundShape(
+        operation: .union, operands: [rawRect], name: nil, fill: nil, stroke: nil
+    )))
+    let normDoc = normalizeDocument(Document(layers: [Layer(name: "L", children: [wrapped, comp])]))
+    if case .live(.transformed(let t)) = normDoc.layers[0].children[0],
+       case .rect(let r) = t.child, let f = r.fill {
+        #expect(abs(f.color.alpha - 1.0) < 1e-6 && abs(f.opacity - 0.5) < 1e-6)
+    } else {
+        Issue.record("expected normalized transformed rect")
+    }
+    if case .live(.compoundShape(let cs)) = normDoc.layers[0].children[1],
+       case .rect(let r) = cs.operands[0], let f = r.fill {
+        #expect(abs(f.color.alpha - 1.0) < 1e-6 && abs(f.opacity - 0.5) < 1e-6)
+    } else {
+        Issue.record("expected normalized compound rect")
+    }
+
+    // 2a. canvas element first, mask duplicate cleared
+    let d2a = svgToDocument(try #require(fixture["dedupe_canvas_then_mask_svg"] as? String))
+    #expect(d2a.layers[0].children[0].id == "dup")
+    let mids2a = collectIds(try #require(d2a.layers[0].children[1].mask).subtreeElement)
+    #expect(!mids2a.contains("dup"))
+    #expect(mids2a.contains("mg"))
+
+    // 2b. mask first, later canvas duplicate cleared
+    let d2b = svgToDocument(try #require(fixture["dedupe_mask_then_canvas_svg"] as? String))
+    let mids2b = collectIds(try #require(d2b.layers[0].children[0].mask).subtreeElement)
+    #expect(mids2b.contains("dup"))
+    #expect(d2b.layers[0].children[1].id == nil)
+
+    // 2c. host and its own mask share id -> host keeps it, mask cleared
+    let d2c = svgToDocument(try #require(fixture["dedupe_host_and_own_mask_svg"] as? String))
+    #expect(d2c.layers[0].children[0].id == "same")
+    let mids2c = collectIds(try #require(d2c.layers[0].children[0].mask).subtreeElement)
+    #expect(!mids2c.contains("same"))
+
+    // 3. clearingIds & copySelection clear ids inside mask subtree
+    let d3 = svgToDocument(try #require(fixture["copy_and_paste_masked_svg"] as? String))
+    #expect(d3.elementIds.contains("mhost") && d3.elementIds.contains("mg1") && d3.elementIds.contains("mr1"))
+    let cleared = d3.layers[0].children[0].clearingIds()
+    #expect(collectIds(cleared).isEmpty)
+
+    let m3 = Model(document: d3.replacing(selection: [ElementSelection.all([0, 0])]))
+    Controller(model: m3).copySelection(dx: 10, dy: 0)
+    #expect(collectIds(m3.document.layers[0].children[1]).isEmpty)
+
+    // 4. paste renames mask ids so no duplicates exist
+    let m4 = Model(document: d3)
+    let svgPayload = documentToSvg(d3)
+    #expect(applyPaste(m4, svg: svgPayload, offset: 20.0, preserveLayers: false))
+    var pastedIds: [String] = []
+    for l in m4.document.layers {
+        pastedIds.append(contentsOf: collectIds(.layer(l)))
+    }
+    #expect(pastedIds.count == Set(pastedIds).count, "duplicate ids after paste: \(pastedIds)")
+    for want in ["mhost", "mg1", "mr1", "mhost-2", "mg1-2", "mr1-2"] {
+        #expect(pastedIds.contains(want), "missing \(want) in \(pastedIds)")
+    }
+
+    // 5. Order 345(g): DependencyIndex walks Mask.subtree for edges only
+    // (mask-internal ids stay out of targetable, matching rebuildIdIndex),
+    // while live copies inside a mask targeting a canvas element register rdeps
+    // and trigger orphanedReferences when the canvas target is deleted.
+    let d5MaskTarget = svgToDocument(try #require(fixture["mask_live_copy_svg"] as? String))
+    #expect(rebuildIdIndex(d5MaskTarget)["a"] == nil)
+    let idx5Mask = DependencyIndex.build(d5MaskTarget)
+    #expect(idx5Mask.deps["c"] == ["a"])
+    #expect(idx5Mask.rdeps.isEmpty)
+    #expect(idx5Mask.dangling == ["c"])
+
+    let d5CanvasRef = svgToDocument(try #require(fixture["canvas_ref_to_mask_id_svg"] as? String))
+    #expect(rebuildIdIndex(d5CanvasRef)["a"] == nil)
+    let idx5Canvas = DependencyIndex.build(d5CanvasRef)
+    #expect(idx5Canvas.rdeps.isEmpty)
+    #expect(idx5Canvas.dangling == ["u"])
+
+    let d5 = svgToDocument(try #require(fixture["mask_live_copy_of_canvas_svg"] as? String))
+    let idx5 = DependencyIndex.build(d5)
+    #expect(idx5.dangling.isEmpty)
+    #expect(idx5.rdeps["a"] == ["c"])
+    #expect(DependencyIndex.orphanedReferences(d5, [[0, 0]]) == ["c"])
+    #expect(DependencyIndex.orphanedReferences(d5, [[0, 0], [0, 1]]) == [])
+    let m5 = Model(document: d5.replacing(selection: [ElementSelection.all([0, 1])]))
+    Controller(model: m5).copySelection(dx: 0, dy: 50)
+    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0]]) == ["/0/2/mask/1", "c"])
+    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0], [0, 1]]) == ["/0/2/mask/1"])
+    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0], [0, 1], [0, 2]]) == [])
+
+    // 6. Order 345(a): pasting a shape (or group member) whose mask holds a
+    // live copy brings its symbol master into an empty target, and renames both
+    // master and mask live copy when the target already holds another symbol of that id.
+    func collectRefTargets(_ e: Element) -> [String] {
+        var out: [String] = []
+        e.forEachPartIncludingMasks { part in
+            if case .live(.reference(let r)) = part { out.append(r.target.id) }
+        }
+        return out
+    }
+    let conflictTargetSvg = try #require(fixture["paste_mask_ref_conflict_target_svg"] as? String)
+    for key in ["paste_mask_ref_shape_svg", "paste_mask_ref_group_member_svg"] {
+        let payload = try #require(fixture[key] as? String)
+        // (i) empty target
+        let mEmpty = Model(document: Document(layers: [Layer(name: "L", children: [])]))
+        #expect(applyPaste(mEmpty, svg: payload, offset: 24.0, preserveLayers: false), "\(key) empty paste")
+        #expect(mEmpty.document.symbols.map(\.id) == ["msym"], "\(key) empty symbols")
+        let pastedElem = try #require(mEmpty.document.layers[0].children.last)
+        #expect(collectRefTargets(pastedElem) == ["msym"], "\(key) empty refs")
+
+        // (ii) target holding another symbol with id="msym"
+        let mConf = Model(document: svgToDocument(conflictTargetSvg))
+        #expect(applyPaste(mConf, svg: payload, offset: 24.0, preserveLayers: false), "\(key) conflict paste")
+        #expect(mConf.document.symbols.map(\.id) == ["msym", "msym-2"], "\(key) conflict symbols")
+        let pastedElemC = try #require(mConf.document.layers[0].children.last)
+        #expect(collectRefTargets(pastedElemC) == ["msym-2"], "\(key) conflict refs")
+    }
+
+    // Control: plain shape with unused symbol brings no symbol.
+    let mPlain = Model(document: Document(layers: [Layer(name: "L", children: [])]))
+    let plainPayload = try #require(fixture["paste_plain_shape_with_unused_sym_svg"] as? String)
+    #expect(applyPaste(mPlain, svg: plainPayload, offset: 24.0, preserveLayers: false), "plain paste")
+    #expect(mPlain.document.symbols.isEmpty)
+
+    // 7. Order 345(c): Scale Strokes OFF live copy whose original wears a mask
+    // with an id clears mask ids on the drawn stand-in so saved SVG holds it once.
+    let d7 = svgToDocument(try #require(fixture["scale_strokes_off_ref_masked_svg"] as? String))
+    if case .live(.transformed(let t7)) = d7.layers[0].children[1] {
+        #expect(abs(t7.matrix.a - 2.0) < 1e-6 && abs(t7.matrix.d - 2.0) < 1e-6)
+    } else {
+        Issue.record("expected TransformedElem at [0, 1]")
+    }
+    let saved7 = documentToSvg(d7)
+    let midCount = saved7.components(separatedBy: #"id="mid""#).count - 1
+    #expect(midCount == 1, "expected id=\"mid\" once in saved SVG:\n\(saved7)")
+
+    // 8. Order 345(h) & (j): settleNames brings a symbol whose mask holds the
+    // referenced id into both an empty target and a target holding a DIFFERENT
+    // element of that id inside a mask (isTheDocuments walks masks).
+    let refSymMaskSvg = try #require(fixture["paste_ref_to_symbol_mask_id_svg"] as? String)
+    let refSymConfSvg = try #require(fixture["paste_ref_to_symbol_mask_id_conflict_target_svg"] as? String)
+    let mSymEmpty = Model(document: Document(layers: [Layer(name: "L", children: [])]))
+    #expect(applyPaste(mSymEmpty, svg: refSymMaskSvg, offset: 10.0, preserveLayers: false))
+    #expect(mSymEmpty.document.symbols.map(\.id) == ["sym_host"])
+
+    let mSymConf = Model(document: svgToDocument(refSymConfSvg))
+    #expect(applyPaste(mSymConf, svg: refSymMaskSvg, offset: 10.0, preserveLayers: false))
+    #expect(mSymConf.document.symbols.map(\.id) == ["sym_host"])
+    let symMask = try #require(mSymConf.document.symbols[0].mask)
+    #expect(collectIds(symMask.subtreeElement) == ["inner_mid-2"])
+    let pastedU = try #require(mSymConf.document.layers[0].children.last)
+    #expect(collectRefTargets(pastedU) == ["inner_mid-2"])
+
+    // 9. Order 345(j): settleNames `held` walks masks on drawing.layers, and
+    // copy-side originalsNeeded walks masks on selected elements.
+    let mheldRect: Element = .rect(Rect(x: 0, y: 0, width: 10, height: 10, id: "mheld"))
+    let holderRect: Element = .rect(Rect(
+        x: 0, y: 0, width: 20, height: 20,
+        mask: Mask(subtreeElement: mheldRect),
+        id: "holder"
+    ))
+    let uHeld: Element = .live(.reference(ReferenceElem(target: ElementRef("mheld"), name: nil, id: "u_held")))
+    let heldDrawing = Document(
+        layers: [Layer(name: "L", children: [holderRect, uHeld])],
+        symbols: [mheldRect]
+    )
+    let (_, broughtHeld) = settleNames(Document(layers: [Layer(name: "L", children: [])]), heldDrawing)
+    #expect(broughtHeld.isEmpty)
+
+    let dCopy = svgToDocument(try #require(fixture["paste_mask_ref_shape_svg"] as? String))
+    let needed = originalsNeeded(dCopy, [dCopy.layers[0].children[0]])
+    #expect(needed.map(\.id) == ["msym"])
+
+    // 10. Order 345(j): pasting a Layer whose id is named from inside a mask
+    // with preserveLayers=false wraps the layer as a Group keeping that id.
+    let lyrMaskSvg = try #require(fixture["paste_layer_named_from_mask_svg"] as? String)
+    let mLyr = Model(document: Document(layers: [Layer(name: "L", children: [])]))
+    #expect(applyPaste(mLyr, svg: lyrMaskSvg, offset: 10.0, preserveLayers: false))
+    let hasLyrGroup = mLyr.document.layers[0].children.contains { elem in
+        if case .group(let g) = elem { return g.id == "lyr_target" }
+        return false
+    }
+    #expect(hasLyrGroup, "expected Group id='lyr_target'")
+
+    // 11. Order 350: pasting a symbol that holds a dangling live copy
+    // (directly or inside its mask) into another page holding the same symbol
+    // reuses it instead of doubling it to msym-2.
+    for key in [
+        "paste_symbol_with_dangling_ref_svg",
+        "paste_symbol_whose_mask_has_dangling_ref_svg",
+    ] {
+        let payload = try #require(fixture[key] as? String)
+        let mDang = Model(document: svgToDocument(payload))
+        #expect(applyPaste(mDang, svg: payload, offset: 24.0, preserveLayers: false), "\(key) paste")
+        #expect(mDang.document.symbols.map(\.id) == ["msym"], "\(key) doubled symbol")
+        let pastedD = try #require(mDang.document.layers[0].children.last)
+        #expect(collectRefTargets(pastedD) == ["msym"], "\(key) target")
+    }
+}

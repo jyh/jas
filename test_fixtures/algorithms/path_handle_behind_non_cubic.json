@@ -1,0 +1,77 @@
+{
+  "_doc": "Shared parity corpus for item 316: path_handle_positions, move_path_handle, move_path_handle_independent, convert_smooth_to_corner, and convert_corner_to_smooth work on anchors after Q/S/T/A segments, and Controller.move_path_handle maps document deltas into path-local space.",
+  "handle_ops_cases": [
+    {
+      "name": "after_line_control",
+      "incoming": {"op": "L", "x": 80.0, "y": 60.0},
+      "expect_in": null,
+      "expect_out": [95.0, 80.0],
+      "expect_in_changes_on_out_drag": false,
+      "expect_smooth_in_after_corner_to_smooth": [70.0, 50.0],
+      "expect_line_after_incoming_c1": [80.0, 60.0],
+      "expect_line_after_incoming_c2": [120.0, 45.0]
+    },
+    {
+      "name": "after_cubic_control",
+      "incoming": {"op": "C", "x1": 30.0, "y1": 20.0, "x2": 70.0, "y2": 45.0, "x": 80.0, "y": 60.0},
+      "expect_in": [70.0, 45.0],
+      "expect_out": [95.0, 80.0],
+      "expect_in_changes_on_out_drag": true,
+      "expect_smooth_in_after_corner_to_smooth": [70.0, 50.0],
+      "expect_line_after_incoming_c1": [80.0, 60.0],
+      "expect_line_after_incoming_c2": [120.0, 45.0]
+    },
+    {
+      "name": "after_quad",
+      "incoming": {"op": "Q", "x1": 50.0, "y1": 20.0, "x": 80.0, "y": 60.0},
+      "expect_in": null,
+      "expect_out": [95.0, 80.0],
+      "expect_in_changes_on_out_drag": false,
+      "expect_smooth_in_after_corner_to_smooth": null,
+      "expect_line_after_incoming_c1": [80.0, 60.0],
+      "expect_line_after_incoming_c2": [120.0, 45.0]
+    },
+    {
+      "name": "after_smooth_cubic",
+      "incoming": {"op": "S", "x2": 65.0, "y2": 40.0, "x": 80.0, "y": 60.0},
+      "expect_in": [65.0, 40.0],
+      "expect_out": [95.0, 80.0],
+      "expect_in_changes_on_out_drag": true,
+      "expect_smooth_in_after_corner_to_smooth": [70.0, 50.0],
+      "expect_line_after_incoming_c1": [80.0, 60.0],
+      "expect_line_after_incoming_c2": [120.0, 45.0]
+    },
+    {
+      "name": "after_smooth_quad",
+      "incoming": {"op": "T", "x": 80.0, "y": 60.0},
+      "expect_in": null,
+      "expect_out": [95.0, 80.0],
+      "expect_in_changes_on_out_drag": false,
+      "expect_smooth_in_after_corner_to_smooth": null,
+      "expect_line_after_incoming_c1": [80.0, 60.0],
+      "expect_line_after_incoming_c2": [120.0, 45.0]
+    },
+    {
+      "name": "after_arc",
+      "incoming": {"op": "A", "rx": 40.0, "ry": 40.0, "rotation": 0.0, "large_arc": false, "sweep": true, "x": 80.0, "y": 60.0},
+      "expect_in": null,
+      "expect_out": [95.0, 80.0],
+      "expect_in_changes_on_out_drag": false,
+      "expect_smooth_in_after_corner_to_smooth": null,
+      "expect_line_after_incoming_c1": [80.0, 60.0],
+      "expect_line_after_incoming_c2": [120.0, 45.0]
+    }
+  ],
+  "controller_rotated_cases": [
+    {
+      "name": "rotated_90_quad_out_handle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 200 200\" width=\"200pt\" height=\"200pt\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><path d=\"M 20 60 Q 50 20 80 60 C 95 80 115 80 130 60\" fill=\"none\" stroke=\"#000000\" transform=\"rotate(90 80 60)\"/></g></svg>",
+      "path": [0, 0],
+      "anchor_idx": 1,
+      "handle_type": "out",
+      "dx": 10.0,
+      "dy": 0.0,
+      "expect_out": [95.0, 70.0]
+    }
+  ]
+}

@@ -49,11 +49,13 @@ from document.controller import Controller
 from document.document import Document
 from document.model import Model
 from geometry.element import (
+    ClosePath,
     CurveTo,
     Layer,
     LineTo,
     MoveTo,
     Path,
+    QuadTo,
     is_smooth_point,
 )
 from tools.tool import ToolContext
@@ -394,3 +396,80 @@ class TestDeleteAnchorPointTool:
         pe = _path(model)
         assert len(pe.d) == 4
         assert not model.can_undo
+
+    def test_click_on_quad_endpoint_removes_anchor(self):
+        tool = _anchor_tool("delete_anchor_point")
+        if tool is None:
+            pytest.skip("workspace.json not available")
+        pe = Path(
+            d=(
+                MoveTo(0.0, 0.0),
+                QuadTo(30.0, 60.0, 60.0, 0.0),
+                LineTo(120.0, 0.0),
+            ),
+            fill=None,
+            stroke=None,
+        )
+        model = Model(document=Document(layers=(Layer(name="L", children=(pe,)),)))
+        ctx = _ctx(model)
+        tool.on_press(ctx, 60.0, 0.0, False, False)
+        tool.on_release(ctx, 60.0, 0.0, False, False)
+
+        out = _path(model)
+        assert len(out.d) == 2
+        assert isinstance(out.d[1], CurveTo)
+        assert abs(out.d[1].x - 120.0) < 0.01
+
+    def test_add_anchor_on_quad_and_closepath_and_after_quad(self):
+        tool = _anchor_tool("add_anchor_point")
+        if tool is None:
+            pytest.skip("workspace.json not available")
+        # 1. Click on QuadTo midpoint (0,0)-(50,-100)-(100,0) -> (50,-50)
+        pe = Path(
+            d=(
+                MoveTo(0.0, 0.0),
+                QuadTo(50.0, -100.0, 100.0, 0.0),
+                LineTo(100.0, 100.0),
+                ClosePath(),
+            ),
+            fill=None,
+            stroke=None,
+        )
+        model = Model(document=Document(layers=(Layer(name="L", children=(pe,)),)))
+        ctx = _ctx(model)
+        tool.on_press(ctx, 50.0, -50.0, False, False)
+        tool.on_release(ctx, 50.0, -50.0, False, False)
+        out = _path(model)
+        assert len(out.d) == 5
+        assert isinstance(out.d[1], QuadTo) and abs(out.d[1].x - 50.0) < 0.1
+        assert isinstance(out.d[2], QuadTo)
+
+        # 2. Click on LineTo after QuadTo: (100,0)->(100,100) at (100,50)
+        model2 = Model(document=Document(layers=(Layer(name="L", children=(pe,)),)))
+        ctx2 = _ctx(model2)
+        tool.on_press(ctx2, 100.0, 50.0, False, False)
+        tool.on_release(ctx2, 100.0, 50.0, False, False)
+        out2 = _path(model2)
+        assert len(out2.d) == 5
+        assert isinstance(out2.d[2], LineTo) and abs(out2.d[2].y - 50.0) < 0.1
+
+        # 3. Click on ClosePath closing edge (100,100)->(0,0) at (50,50)? Use
+        # a triangle where closing edge is far from the quad.
+        pe3 = Path(
+            d=(
+                MoveTo(0.0, 0.0),
+                LineTo(100.0, 0.0),
+                LineTo(100.0, 100.0),
+                ClosePath(),
+            ),
+            fill=None,
+            stroke=None,
+        )
+        model3 = Model(document=Document(layers=(Layer(name="L", children=(pe3,)),)))
+        ctx3 = _ctx(model3)
+        tool.on_press(ctx3, 50.0, 50.0, False, False)
+        tool.on_release(ctx3, 50.0, 50.0, False, False)
+        out3 = _path(model3)
+        assert len(out3.d) == 5
+        assert isinstance(out3.d[3], LineTo) and abs(out3.d[3].x - 50.0) < 0.1
+        assert isinstance(out3.d[4], ClosePath)

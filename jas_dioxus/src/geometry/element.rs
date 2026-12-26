@@ -2769,7 +2769,7 @@ pub fn remap_cp_selection_after_move(
 /// one that is taken (`op_apply::settle_names`). See the stable-identity
 /// initiative (VISION.md §6.2).
 pub fn clear_ids(elem: &mut Element) {
-    for_each_part_mut(elem, &mut |e| e.common_mut().id = None);
+    for_each_part_including_masks_mut(elem, &mut |e| e.common_mut().id = None);
 }
 
 /// Call `f` on `elem` and on every element it is made of, each before its own
@@ -2809,6 +2809,50 @@ pub fn for_each_part_mut(elem: &mut Element, f: &mut dyn FnMut(&mut Element)) {
             super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Recorded(_)
             | super::live::LiveVariant::Generated(_) => {}
         }
+    }
+}
+
+/// Like [`for_each_part`], plus every element inside any attached `mask.subtree`.
+pub fn for_each_part_including_masks(elem: &Element, f: &mut dyn FnMut(&Element)) {
+    f(elem);
+    for child in elem.children().into_iter().flatten() {
+        for_each_part_including_masks(child, f);
+    }
+    if let Element::Live(variant) = elem {
+        match variant {
+            super::live::LiveVariant::CompoundShape(cs) => {
+                cs.operands.iter().for_each(|o| for_each_part_including_masks(o, f));
+            }
+            super::live::LiveVariant::Transformed(t) => for_each_part_including_masks(&t.child, f),
+            super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Recorded(_)
+            | super::live::LiveVariant::Generated(_) => {}
+        }
+    }
+    if let Some(m) = elem.common().mask.as_ref() {
+        for_each_part_including_masks(&m.subtree, f);
+    }
+}
+
+/// Mutable twin of [`for_each_part_including_masks`].
+pub fn for_each_part_including_masks_mut(elem: &mut Element, f: &mut dyn FnMut(&mut Element)) {
+    f(elem);
+    for child in elem.children_mut().into_iter().flatten() {
+        for_each_part_including_masks_mut(Rc::make_mut(child), f);
+    }
+    if let Element::Live(variant) = elem {
+        match variant {
+            super::live::LiveVariant::CompoundShape(cs) => {
+                cs.operands.iter_mut().for_each(|o| for_each_part_including_masks_mut(Rc::make_mut(o), f));
+            }
+            super::live::LiveVariant::Transformed(t) => {
+                for_each_part_including_masks_mut(Rc::make_mut(&mut t.child), f);
+            }
+            super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Recorded(_)
+            | super::live::LiveVariant::Generated(_) => {}
+        }
+    }
+    if let Some(m) = elem.common_mut().mask.as_mut() {
+        for_each_part_including_masks_mut(&mut m.subtree, f);
     }
 }
 
@@ -3059,18 +3103,38 @@ fn cmd_indices_for_path(d: &[PathCommand]) -> Vec<usize> {
 /// `MoveTo`) has no in-segment, so its in-handle is on the closing CurveTo,
 /// and the closing endpoint (before `Z`) has no out-segment, so its
 /// out-handle is on the first segment.
+fn path_cmd_anchor(cmd: &PathCommand) -> Option<(f64, f64)> {
+    match *cmd {
+        PathCommand::MoveTo { x, y }
+        | PathCommand::LineTo { x, y }
+        | PathCommand::CurveTo { x, y, .. }
+        | PathCommand::SmoothCurveTo { x, y, .. }
+        | PathCommand::QuadTo { x, y, .. }
+        | PathCommand::SmoothQuadTo { x, y }
+        | PathCommand::ArcTo { x, y, .. } => Some((x, y)),
+        PathCommand::ClosePath => None,
+    }
+}
+
 fn handle_sites(d: &[PathCommand], anchor_idx: usize) -> (Option<usize>, Option<usize>) {
     let indices = cmd_indices_for_path(d);
     let Some(&ci) = indices.get(anchor_idx) else { return (None, None) };
-    let curve = |c: usize| matches!(d.get(c), Some(PathCommand::CurveTo { .. })).then_some(c);
+    let in_curve = |c: usize| {
+        matches!(
+            d.get(c),
+            Some(PathCommand::CurveTo { .. } | PathCommand::SmoothCurveTo { .. })
+        )
+        .then_some(c)
+    };
+    let out_curve = |c: usize| matches!(d.get(c), Some(PathCommand::CurveTo { .. })).then_some(c);
     let twins = closed_path_twins(d);
-    let in_site = if matches!(d[ci], PathCommand::CurveTo { .. }) {
+    let in_site = if in_curve(ci).is_some() {
         Some(ci)
     } else {
-        twins.iter().find(|&&(a, _)| a == anchor_idx).and_then(|&(_, b)| curve(indices[b]))
+        twins.iter().find(|&&(a, _)| a == anchor_idx).and_then(|&(_, b)| in_curve(indices[b]))
     };
-    let out_site = curve(ci + 1).or_else(|| {
-        twins.iter().find(|&&(_, b)| b == anchor_idx).and_then(|&(a, _)| curve(indices[a] + 1))
+    let out_site = out_curve(ci + 1).or_else(|| {
+        twins.iter().find(|&&(_, b)| b == anchor_idx).and_then(|&(a, _)| out_curve(indices[a] + 1))
     });
     (in_site, out_site)
 }
@@ -3089,19 +3153,19 @@ pub fn path_handle_positions(
     let cmd = &d[ci];
 
     // Get anchor position
-    let (ax, ay) = match cmd {
-        PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => (*x, *y),
-        PathCommand::CurveTo { x, y, .. } => (*x, *y),
-        _ => return (None, None),
+    let Some((ax, ay)) = path_cmd_anchor(cmd) else {
+        return (None, None);
     };
 
     let off = |(hx, hy): (f64, f64)| {
         ((hx - ax).abs() > 0.01 || (hy - ay).abs() > 0.01).then_some((hx, hy))
     };
     let (in_site, out_site) = handle_sites(d, anchor_idx);
-    // Incoming handle: (x2, y2) of the in-site CurveTo
+    // Incoming handle: (x2, y2) of the in-site CurveTo or SmoothCurveTo
     let h_in = in_site.and_then(|c| match d[c] {
-        PathCommand::CurveTo { x2, y2, .. } => off((x2, y2)),
+        PathCommand::CurveTo { x2, y2, .. } | PathCommand::SmoothCurveTo { x2, y2, .. } => {
+            off((x2, y2))
+        }
         _ => None,
     });
     // Outgoing handle: (x1, y1) of the out-site CurveTo
@@ -3141,27 +3205,35 @@ pub fn move_path_handle(
     if anchor_idx >= indices.len() {
         return elem.clone();
     }
-    let (ax, ay) = match d[indices[anchor_idx]] {
-        PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => (x, y),
-        PathCommand::CurveTo { x, y, .. } => (x, y),
-        _ => return elem.clone(),
+    let Some((ax, ay)) = path_cmd_anchor(&d[indices[anchor_idx]]) else {
+        return elem.clone();
     };
     let (in_site, out_site) = handle_sites(d, anchor_idx);
     let mut new_cmds = d.clone();
 
     if handle_type == "in" {
-        if let Some(c) = in_site
-            && let PathCommand::CurveTo { x1, y1, x2, y2, x, y } = d[c] {
-                let new_hx = x2 + dx;
-                let new_hy = y2 + dy;
-                new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: new_hx, y2: new_hy, x, y };
-                // Rotate opposite (out) handle
-                if let Some(o) = out_site
-                    && let PathCommand::CurveTo { x1: nx1, y1: ny1, x2: nx2, y2: ny2, x: nx, y: ny } = d[o] {
-                        let (rx, ry) = reflect_handle_keep_distance(ax, ay, new_hx, new_hy, nx1, ny1);
-                        new_cmds[o] = PathCommand::CurveTo { x1: rx, y1: ry, x2: nx2, y2: ny2, x: nx, y: ny };
-                    }
+        if let Some(c) = in_site {
+            let moved = match d[c] {
+                PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                    let (new_hx, new_hy) = (x2 + dx, y2 + dy);
+                    new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: new_hx, y2: new_hy, x, y };
+                    Some((new_hx, new_hy))
+                }
+                PathCommand::SmoothCurveTo { x2, y2, x, y } => {
+                    let (new_hx, new_hy) = (x2 + dx, y2 + dy);
+                    new_cmds[c] = PathCommand::SmoothCurveTo { x2: new_hx, y2: new_hy, x, y };
+                    Some((new_hx, new_hy))
+                }
+                _ => None,
+            };
+            if let Some((new_hx, new_hy)) = moved
+                && let Some(o) = out_site
+                && let PathCommand::CurveTo { x1: nx1, y1: ny1, x2: nx2, y2: ny2, x: nx, y: ny } = d[o]
+            {
+                let (rx, ry) = reflect_handle_keep_distance(ax, ay, new_hx, new_hy, nx1, ny1);
+                new_cmds[o] = PathCommand::CurveTo { x1: rx, y1: ry, x2: nx2, y2: ny2, x: nx, y: ny };
             }
+        }
     } else if handle_type == "out"
         && let Some(o) = out_site
             && let PathCommand::CurveTo { x1: nx1, y1: ny1, x2: nx2, y2: ny2, x: nx, y: ny } = d[o] {
@@ -3169,11 +3241,19 @@ pub fn move_path_handle(
                 let new_hy = ny1 + dy;
                 new_cmds[o] = PathCommand::CurveTo { x1: new_hx, y1: new_hy, x2: nx2, y2: ny2, x: nx, y: ny };
                 // Rotate opposite (in) handle
-                if let Some(c) = in_site
-                    && let PathCommand::CurveTo { x1, y1, x2, y2, x, y } = d[c] {
-                        let (rx, ry) = reflect_handle_keep_distance(ax, ay, new_hx, new_hy, x2, y2);
-                        new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: rx, y2: ry, x, y };
+                if let Some(c) = in_site {
+                    match d[c] {
+                        PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                            let (rx, ry) = reflect_handle_keep_distance(ax, ay, new_hx, new_hy, x2, y2);
+                            new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: rx, y2: ry, x, y };
+                        }
+                        PathCommand::SmoothCurveTo { x2, y2, x, y } => {
+                            let (rx, ry) = reflect_handle_keep_distance(ax, ay, new_hx, new_hy, x2, y2);
+                            new_cmds[c] = PathCommand::SmoothCurveTo { x2: rx, y2: ry, x, y };
+                        }
+                        _ => {}
                     }
+                }
             }
 
     PathElem { d: new_cmds, ..elem.clone() }
@@ -3192,10 +3272,17 @@ pub fn move_path_handle_independent(
     let mut new_cmds = d.clone();
 
     if handle_type == "in" {
-        if let Some(c) = in_site
-            && let PathCommand::CurveTo { x1, y1, x2, y2, x, y } = d[c] {
-                new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: x2 + dx, y2: y2 + dy, x, y };
+        if let Some(c) = in_site {
+            match d[c] {
+                PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+                    new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: x2 + dx, y2: y2 + dy, x, y };
+                }
+                PathCommand::SmoothCurveTo { x2, y2, x, y } => {
+                    new_cmds[c] = PathCommand::SmoothCurveTo { x2: x2 + dx, y2: y2 + dy, x, y };
+                }
+                _ => {}
             }
+        }
     } else if handle_type == "out"
         && let Some(c) = out_site
             && let PathCommand::CurveTo { x1, y1, x2, y2, x, y } = d[c] {
@@ -3250,20 +3337,15 @@ pub fn convert_corner_to_smooth(
         return elem.clone();
     }
     let ci = indices[anchor_idx];
-    let (ax, ay) = match d[ci] {
-        PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => (x, y),
-        PathCommand::CurveTo { x, y, .. } => (x, y),
-        _ => return elem.clone(),
+    let Some((ax, ay)) = path_cmd_anchor(&d[ci]) else {
+        return elem.clone();
     };
 
     // Reflected handle: mirror (hx,hy) through (ax,ay)
     let rhx = 2.0 * ax - hx;
     let rhy = 2.0 * ay - hy;
 
-    let end_of = |c: usize| match d[c] {
-        PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } | PathCommand::CurveTo { x, y, .. } => (x, y),
-        _ => (ax, ay),
-    };
+    let end_of = |c: usize| path_cmd_anchor(&d[c]).unwrap_or((ax, ay));
     // The segments this anchor's two handles live on (see [`handle_sites`]):
     // its own command and the next one, except that a closed path's start
     // takes its in-segment from its twin and the closing endpoint takes its
@@ -3307,6 +3389,9 @@ pub fn convert_corner_to_smooth(
             PathCommand::CurveTo { x1, y1, x, y, .. } => {
                 new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: rhx, y2: rhy, x, y };
             }
+            PathCommand::SmoothCurveTo { x, y, .. } => {
+                new_cmds[c] = PathCommand::SmoothCurveTo { x2: rhx, y2: rhy, x, y };
+            }
             _ => {}
         },
         // A start with no twin: a straight `Z` close has no segment to hold
@@ -3340,19 +3425,24 @@ pub fn convert_smooth_to_corner(
     if anchor_idx >= indices.len() {
         return elem.clone();
     }
-    let (ax, ay) = match d[indices[anchor_idx]] {
-        PathCommand::MoveTo { x, y } | PathCommand::LineTo { x, y } => (x, y),
-        PathCommand::CurveTo { x, y, .. } => (x, y),
-        _ => return elem.clone(),
+    let Some((ax, ay)) = path_cmd_anchor(&d[indices[anchor_idx]]) else {
+        return elem.clone();
     };
     let (in_site, out_site) = handle_sites(d, anchor_idx);
     let mut new_cmds = d.clone();
 
     // Collapse incoming handle (x2,y2) to anchor
-    if let Some(c) = in_site
-        && let PathCommand::CurveTo { x1, y1, x, y, .. } = new_cmds[c] {
-            new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: ax, y2: ay, x, y };
+    if let Some(c) = in_site {
+        match new_cmds[c] {
+            PathCommand::CurveTo { x1, y1, x, y, .. } => {
+                new_cmds[c] = PathCommand::CurveTo { x1, y1, x2: ax, y2: ay, x, y };
+            }
+            PathCommand::SmoothCurveTo { x, y, .. } => {
+                new_cmds[c] = PathCommand::SmoothCurveTo { x2: ax, y2: ay, x, y };
+            }
+            _ => {}
         }
+    }
 
     // Collapse outgoing handle (x1,y1) to anchor
     if let Some(o) = out_site
@@ -7375,6 +7465,150 @@ mod closed_path_twin_handle_tests {
         assert_eq!((x2, y2), (-50.0, 0.0));
         let PathCommand::CurveTo { x1, y1, .. } = got[1] else { panic!("{got:?}") };
         assert!((x1 - 200f64.sqrt()).abs() < 1e-9 && y1.abs() < 1e-9, "({x1}, {y1})");
+    }
+
+    #[test]
+    fn path_handle_behind_non_cubic_corpus() {
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/path_handle_behind_non_cubic.json"
+        ));
+        let data: serde_json::Value =
+            serde_json::from_str(raw).expect("valid path_handle_behind_non_cubic.json");
+
+        let parse_cmd = |c: &serde_json::Value| -> PathCommand {
+            match c["op"].as_str().unwrap() {
+                "L" => PathCommand::LineTo {
+                    x: c["x"].as_f64().unwrap(),
+                    y: c["y"].as_f64().unwrap(),
+                },
+                "C" => PathCommand::CurveTo {
+                    x1: c["x1"].as_f64().unwrap(),
+                    y1: c["y1"].as_f64().unwrap(),
+                    x2: c["x2"].as_f64().unwrap(),
+                    y2: c["y2"].as_f64().unwrap(),
+                    x: c["x"].as_f64().unwrap(),
+                    y: c["y"].as_f64().unwrap(),
+                },
+                "Q" => PathCommand::QuadTo {
+                    x1: c["x1"].as_f64().unwrap(),
+                    y1: c["y1"].as_f64().unwrap(),
+                    x: c["x"].as_f64().unwrap(),
+                    y: c["y"].as_f64().unwrap(),
+                },
+                "S" => PathCommand::SmoothCurveTo {
+                    x2: c["x2"].as_f64().unwrap(),
+                    y2: c["y2"].as_f64().unwrap(),
+                    x: c["x"].as_f64().unwrap(),
+                    y: c["y"].as_f64().unwrap(),
+                },
+                "T" => PathCommand::SmoothQuadTo {
+                    x: c["x"].as_f64().unwrap(),
+                    y: c["y"].as_f64().unwrap(),
+                },
+                "A" => PathCommand::ArcTo {
+                    rx: c["rx"].as_f64().unwrap(),
+                    ry: c["ry"].as_f64().unwrap(),
+                    x_rotation: c["rotation"].as_f64().unwrap(),
+                    large_arc: c["large_arc"].as_bool().unwrap(),
+                    sweep: c["sweep"].as_bool().unwrap(),
+                    x: c["x"].as_f64().unwrap(),
+                    y: c["y"].as_f64().unwrap(),
+                },
+                other => panic!("unexpected op {other:?}"),
+            }
+        };
+        let pt_close = |got: Option<(f64, f64)>, want: &serde_json::Value, label: &str, tol: f64| {
+            if want.is_null() {
+                assert!(got.is_none(), "{label}: expected None, got {got:?}");
+            } else {
+                let (gx, gy) = got.unwrap_or_else(|| panic!("{label}: expected {want}, got None"));
+                let wx = want[0].as_f64().unwrap();
+                let wy = want[1].as_f64().unwrap();
+                assert!(
+                    (gx - wx).abs() < tol && (gy - wy).abs() < tol,
+                    "{label}: ({gx}, {gy}) != ({wx}, {wy})"
+                );
+            }
+        };
+
+        let nxt = PathCommand::CurveTo {
+            x1: 95.0, y1: 80.0, x2: 115.0, y2: 80.0, x: 130.0, y: 60.0,
+        };
+        for case in data["handle_ops_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let inc = parse_cmd(&case["incoming"]);
+            let d = vec![PathCommand::MoveTo { x: 20.0, y: 60.0 }, inc, nxt];
+            let p = elem(d.clone());
+
+            let (h_in, h_out) = path_handle_positions(&d, 1);
+            pt_close(h_in, &case["expect_in"], &format!("{name}.pos.in"), 1e-6);
+            pt_close(h_out, &case["expect_out"], &format!("{name}.pos.out"), 1e-6);
+            assert!(is_smooth_point(&d, 1), "{name}: expected smooth");
+
+            let moved = move_path_handle(&p, 1, "out", 10.0, -15.0);
+            let PathCommand::CurveTo { x1, y1, .. } = moved.d[2] else { panic!("{name}: expected CurveTo") };
+            assert!((x1 - 105.0).abs() < 1e-6 && (y1 - 65.0).abs() < 1e-6, "{name}.move.out");
+            let in_changed = moved.d[..2] != d[..2];
+            assert_eq!(in_changed, case["expect_in_changes_on_out_drag"].as_bool().unwrap(), "{name}");
+
+            let indep = move_path_handle_independent(&p, 1, "out", 10.0, -15.0);
+            let PathCommand::CurveTo { x1, y1, .. } = indep.d[2] else { panic!("{name}: expected CurveTo") };
+            assert!((x1 - 105.0).abs() < 1e-6 && (y1 - 65.0).abs() < 1e-6, "{name}.indep.out");
+            assert_eq!(indep.d[..2], d[..2], "{name}: cusp drag changed incoming");
+
+            let corner = convert_smooth_to_corner(&p, 1);
+            assert!(!is_smooth_point(&corner.d, 1), "{name}: smooth->corner stayed smooth");
+            assert_eq!(path_handle_positions(&corner.d, 1), (None, None), "{name}: handles remained");
+
+            let smooth = convert_corner_to_smooth(&corner, 1, 90.0, 70.0);
+            let (sh_in, sh_out) = path_handle_positions(&smooth.d, 1);
+            pt_close(
+                sh_in,
+                &case["expect_smooth_in_after_corner_to_smooth"],
+                &format!("{name}.smooth.in"),
+                1e-6,
+            );
+            assert_eq!(sh_out, Some((90.0, 70.0)), "{name}.smooth.out");
+
+            let p_line = elem(vec![
+                PathCommand::MoveTo { x: 20.0, y: 60.0 },
+                inc,
+                PathCommand::LineTo { x: 130.0, y: 60.0 },
+            ]);
+            let smooth_line = convert_corner_to_smooth(&p_line, 1, 90.0, 70.0);
+            let (_, sl_out) = path_handle_positions(&smooth_line.d, 1);
+            assert_eq!(sl_out, Some((90.0, 70.0)), "{name}.smooth_line.out");
+
+            // Order 345(b): convert_corner_to_smooth on a LineTo after Q/S/T/A (anchor_idx = 2).
+            let smooth_after = convert_corner_to_smooth(&p_line, 2, 140.0, 75.0);
+            let PathCommand::CurveTo { x1, y1, x2, y2, .. } = smooth_after.d[2] else {
+                panic!("{name}.after_line expected CurveTo")
+            };
+            pt_close(Some((x1, y1)), &case["expect_line_after_incoming_c1"], &format!("{name}.after_line.c1"), 1e-6);
+            pt_close(Some((x2, y2)), &case["expect_line_after_incoming_c2"], &format!("{name}.after_line.c2"), 1e-6);
+        }
+
+        for case in data["controller_rotated_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let doc = crate::geometry::svg::svg_to_document(case["svg"].as_str().unwrap());
+            let mut model = crate::document::model::Model::new(doc, None);
+            let path: Vec<usize> = case["path"]
+                .as_array().unwrap()
+                .iter().map(|v| v.as_u64().unwrap() as usize).collect();
+            let anchor_idx = case["anchor_idx"].as_u64().unwrap() as usize;
+            let handle_type = case["handle_type"].as_str().unwrap();
+            let dx = case["dx"].as_f64().unwrap();
+            let dy = case["dy"].as_f64().unwrap();
+            crate::document::controller::Controller::move_path_handle(
+                &mut model, &path, anchor_idx, handle_type, dx, dy,
+            );
+            let Some(Element::Path(pe)) = model.document().get_element(&path) else {
+                panic!("{name}: expected Path");
+            };
+            let (_, got_out) = path_handle_positions(&pe.d, anchor_idx);
+            pt_close(got_out, &case["expect_out"], &format!("{name}.ctrl.out"), 1e-4);
+        }
     }
 }
 

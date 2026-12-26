@@ -673,6 +673,8 @@ public enum PathRemap: Sendable {
     case insert(parent: ElementPath, index: Int)
     case unpackGroup(path: ElementPath, childCount: Int)
     case rewrapGroup(path: ElementPath, childCount: Int)
+    case unpackWrappedGroup(path: ElementPath, target: ElementPath, childCount: Int)
+    case rewrapWrappedGroup(path: ElementPath, target: ElementPath, childCount: Int)
     case wrapInGroup(removed: [ElementPath], deletedRev: [ElementPath], insertParent: ElementPath, insertIndex: Int)
     case unwrapGroup(removed: [ElementPath], deletedRev: [ElementPath], insertParent: ElementPath, insertIndex: Int)
     case wrapInLayer(removed: [ElementPath], deletedRev: [ElementPath], newLayerIndex: Int)
@@ -699,6 +701,10 @@ public enum PathRemap: Sendable {
             return .rewrapGroup(path: path, childCount: childCount)
         case .rewrapGroup(let path, let childCount):
             return .unpackGroup(path: path, childCount: childCount)
+        case .unpackWrappedGroup(let path, let target, let childCount):
+            return .rewrapWrappedGroup(path: path, target: target, childCount: childCount)
+        case .rewrapWrappedGroup(let path, let target, let childCount):
+            return .unpackWrappedGroup(path: path, target: target, childCount: childCount)
         case .wrapInGroup(let removed, let deletedRev, let insertParent, let insertIndex):
             return .unwrapGroup(removed: removed, deletedRev: deletedRev, insertParent: insertParent, insertIndex: insertIndex)
         case .unwrapGroup(let removed, let deletedRev, let insertParent, let insertIndex):
@@ -752,6 +758,37 @@ public enum PathRemap: Sendable {
         case .rewrapGroup(let gpath, let childCount):
             guard let g = gpath.last else { return path }
             let parent = Array(gpath.dropLast())
+            let k = parent.count
+            if path.count > k && path.starts(with: parent) {
+                if path[k] >= g && path[k] < g + childCount {
+                    return gpath + [path[k] - g] + path.dropFirst(k + 1)
+                }
+                if path[k] >= g + childCount {
+                    var out = path
+                    out[k] = out[k] + 1 - childCount
+                    return out
+                }
+            }
+            return path
+        case .unpackWrappedGroup(let gpath, let target, let childCount):
+            guard let g = target.last else { return path }
+            let parent = Array(target.dropLast())
+            let k = parent.count
+            if path.count > gpath.count && path.starts(with: gpath) {
+                return parent + [g + path[gpath.count]] + path.dropFirst(gpath.count + 1)
+            }
+            if path.count >= target.count && path.starts(with: target) {
+                return nil
+            }
+            if path.count > k && path.starts(with: parent) && path[k] > g {
+                var out = path
+                out[k] = out[k] - 1 + childCount
+                return out
+            }
+            return path
+        case .rewrapWrappedGroup(let gpath, let target, let childCount):
+            guard let g = target.last else { return path }
+            let parent = Array(target.dropLast())
             let k = parent.count
             if path.count > k && path.starts(with: parent) {
                 if path[k] >= g && path[k] < g + childCount {
@@ -1043,7 +1080,7 @@ func applyInsertElementAt(
         )
         model.editDocument(newDoc, remap: remap)
     } else {
-        let parentLen = doc.tryGetElement(parentPath)?.pathChildren.count
+        let parentLen = doc.tryGetElement(parentPath)?.members?.count
         let newDoc = insertElementAtPath(doc, parentPath, index, element)
         if let len = parentLen {
             let actualIdx = min(max(0, index), len)
@@ -1156,11 +1193,15 @@ private func parsePathList(_ v: Any?) -> [ElementPath]? {
 private func collectChildrenForWrap(
     _ doc: Document, _ paths: [ElementPath]
 ) -> ([Element], [String], [ElementPath]) {
-    let sorted = paths.sorted { $0.lexicographicallyPrecedes($1) }
+    let sorted = paths
+        .filter { doc.tryGetElement($0) != nil }
+        .map { doc.deletionTarget($0) }
+        .sorted { $0.lexicographicallyPrecedes($1) }
     var children: [Element] = []
     var ids: [String] = []
     var resolved: [ElementPath] = []
     for p in sorted {
+        if resolved.contains(where: { p.starts(with: $0) }) { continue }
         if let elem = doc.tryGetElement(p) {
             if let id = elementId(elem) { ids.append(id) }
             children.append(elem)
@@ -1507,19 +1548,19 @@ public func pasteFragmentInto(
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────
 // SYMBOLS.md §7, Copy and paste. The family is operations/paste_live_copies.json.
 
-/// The ids the live copies in `elems` name, in order. A recording names its
-/// sources too, but no file holds its recipe, so none is ever pasted.
+/// The ids the live copies in `elems` name, in order (including inside masks).
+/// A recording names its sources too, but no file holds its recipe, so none is ever pasted.
 private func originalsNamed(_ elems: [Element]) -> [String] {
     var out: [String] = []
     for top in elems {
-        top.forEachPart { if case .live(.reference(let r)) = $0 { out.append(r.target.id) } }
+        top.forEachPartIncludingMasks { if case .live(.reference(let r)) = $0 { out.append(r.target.id) } }
     }
     return out
 }
 
 private func idsIn(_ elems: [Element]) -> Set<String> {
     var out: Set<String> = []
-    for top in elems { top.forEachPart { if let id = $0.id { out.insert(id) } } }
+    for top in elems { top.forEachPartIncludingMasks { if let id = $0.id { out.insert(id) } } }
     return out
 }
 
@@ -1546,17 +1587,31 @@ func originalsNeeded(_ doc: Document, _ elems: [Element]) -> [Element] {
 /// A pasted `drawing` fitted to `doc`: its layers, and the originals the
 /// document has to be given with them, every id in both free in the document.
 /// Mirrors Rust `settle_names`, which says why each choice is what it is.
-private func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Element], originals: [Element]) {
+func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Element], originals: [Element]) {
     let here = doc.elementIds
     let ours = !Set(drawing.artboards.map(\.id)).isDisjoint(with: doc.artboards.map(\.id))
+    func findWithMasks(_ d: Document, _ target: String) -> Element? {
+        let targetBytes = Array(target.utf8)
+        let sortedMasters = d.symbols.sorted { ($0.id ?? "") < ($1.id ?? "") }
+        var found: Element? = nil
+        for top in sortedMasters + d.layers.map(Element.layer) {
+            top.forEachPartIncludingMasks { e in
+                if found == nil, let eid = e.id, Array(eid.utf8) == targetBytes {
+                    found = e
+                }
+            }
+            if found != nil { break }
+        }
+        return found
+    }
     /// Whether `id` draws the same here as in the drawing, down to every
     /// original it draws in turn.
     func isTheDocuments(_ id: String) -> Bool {
         var seen: Set<String> = [], waiting = [id]
         while let id = waiting.popLast() {
             guard seen.insert(id).inserted else { continue }
-            let theirs = findElementById(drawing, id)
-            if theirs != findElementById(doc, id) { return false }
+            let theirs = findWithMasks(drawing, id)
+            if theirs != findWithMasks(doc, id) { return false }
             if let theirs { waiting += originalsNamed([theirs]) }
         }
         return true
@@ -1578,7 +1633,7 @@ private func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Elem
     var names: [String: String] = [:]
     var last: [String: Int] = [:]
     for top in layers + originals {
-        top.forEachPart { e in
+        top.forEachPartIncludingMasks { e in
             guard let old = e.id, here.contains(old), names[old] == nil else { return }
             var (base, n) = (old, 1)
             if let dash = old.lastIndex(of: "-"), dash != old.startIndex {
@@ -1595,7 +1650,7 @@ private func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Elem
     }
     guard !names.isEmpty else { return (layers, originals) }
     func renamed(_ top: Element) -> Element {
-        top.mapParts { e in
+        top.mapPartsIncludingMasks { e in
             var e = e
             if let new = e.id.flatMap({ names[$0] }) { e = e.withId(new) }
             if case .live(.reference(var r)) = e, let new = names[r.target.id] {
@@ -1835,8 +1890,9 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
     let children = g.children
     let targets = children.compactMap { elementId($0) }
     let n = children.count
+    let delTarget = doc.deletionTarget(path)
     var newDoc = doc.deleteElement(path)
-    var insertPath = path
+    var insertPath = delTarget
     var moves: [(ElementPath, ElementPath)] = []
     moves.reserveCapacity(children.count)
     for (j, child) in children.enumerated() {
@@ -1845,10 +1901,14 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
         insertPath[insertPath.count - 1] += 1
     }
     newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
-    if !path.isEmpty {
-        let (remapped, remap) = remapSelectionAndLayer(
-            doc, newDoc, .unpackGroup(path: path, childCount: n)
-        )
+    if !delTarget.isEmpty {
+        let unpackRemap: PathRemap
+        if delTarget == path {
+            unpackRemap = .unpackGroup(path: path, childCount: n)
+        } else {
+            unpackRemap = .unpackWrappedGroup(path: path, target: delTarget, childCount: n)
+        }
+        let (remapped, remap) = remapSelectionAndLayer(doc, newDoc, unpackRemap)
         model.editDocument(remapped, remap: remap)
     } else {
         model.setDocument(newDoc)

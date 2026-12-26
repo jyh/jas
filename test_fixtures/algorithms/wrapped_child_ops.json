@@ -1,0 +1,143 @@
+{
+  "_doc": "Shared parity fixture for Row 903: operations on what a TransformedElem scale wrapper holds (group_selection, wrap_in_group, wrap_in_layer, unpack_group_at, ungroup_selection, insert_at, move_selection) preserve the wrapper/matrix on page, keep selection valid, and undo cleanly.",
+  "cases": [
+    {
+      "name": "group_wrapped_rect_with_after",
+      "subject": "rect",
+      "initial_selection": [[0, 1, 0], [0, 2]],
+      "op": {"op": "group_selection"},
+      "expect_leaves": [["before", 500.0, 10.0], ["in", 20.0, 20.0], ["after", 900.0, 10.0]],
+      "expect_selection": [[0, 1]]
+    },
+    {
+      "name": "wrap_in_group_wrapped_rect",
+      "subject": "rect",
+      "initial_selection": [[0, 1, 0]],
+      "op": {"op": "wrap_in_group", "paths": [[0, 1, 0]]},
+      "expect_leaves": [["before", 500.0, 10.0], ["in", 20.0, 20.0], ["after", 900.0, 10.0]],
+      "expect_selection": [[0, 1, 0, 0]]
+    },
+    {
+      "name": "wrap_in_layer_wrapped_rect",
+      "subject": "rect",
+      "initial_selection": [[0, 1, 0]],
+      "op": {"op": "wrap_in_layer", "paths": [[0, 1, 0]], "name": "N"},
+      "expect_leaves": [["before", 500.0, 10.0], ["after", 900.0, 10.0], ["in", 20.0, 20.0]],
+      "expect_selection": [[1, 0, 0]]
+    },
+    {
+      "name": "unpack_group_at_wrapped_group",
+      "subject": "group",
+      "initial_selection": [[0, 2]],
+      "op": {"op": "unpack_group_at", "path": [0, 1, 0]},
+      "expect_leaves": [["before", 500.0, 10.0], ["a", 20.0, 20.0], ["b", 60.0, 20.0], ["after", 900.0, 10.0]],
+      "expect_selection": [[0, 3]]
+    },
+    {
+      "name": "ungroup_selection_wrapped_group",
+      "subject": "group",
+      "initial_selection": [[0, 1, 0]],
+      "op": {"op": "ungroup_selection"},
+      "expect_leaves": [["before", 500.0, 10.0], ["a", 20.0, 20.0], ["b", 60.0, 20.0], ["after", 900.0, 10.0]],
+      "expect_selection": [[0, 1], [0, 2]]
+    },
+    {
+      "name": "group_wrapped_group_member_with_after",
+      "subject": "group",
+      "initial_selection": [[0, 1, 0, 0], [0, 2]],
+      "op": {"op": "group_selection"},
+      "expect_leaves": [["before", 500.0, 10.0], ["b", 60.0, 20.0], ["a", 20.0, 20.0], ["after", 900.0, 10.0]],
+      "expect_selection": [[0, 2]]
+    },
+    {
+      "name": "wrap_in_layer_wrapped_group_member",
+      "subject": "group",
+      "initial_selection": [[0, 1, 0, 0]],
+      "op": {"op": "wrap_in_layer", "paths": [[0, 1, 0, 0]], "name": "N"},
+      "expect_leaves": [["before", 500.0, 10.0], ["b", 60.0, 20.0], ["after", 900.0, 10.0], ["a", 20.0, 20.0]],
+      "expect_selection": [[1, 0]]
+    },
+    {
+      "name": "wrap_in_group_wrapped_group_member_with_after",
+      "subject": "group",
+      "initial_selection": [[0, 1, 0, 0], [0, 2]],
+      "op": {"op": "wrap_in_group", "paths": [[0, 1, 0, 0], [0, 2]]},
+      "expect_leaves": [["before", 500.0, 10.0], ["a", 20.0, 20.0], ["after", 900.0, 10.0], ["b", 60.0, 20.0]],
+      "expect_selection": [[0, 1, 0, 0, 0], [0, 1, 0, 0, 1]]
+    },
+    {
+      "name": "move_selection_wrapped_rect",
+      "subject": "rect",
+      "initial_selection": [[0, 1, 0]],
+      "op": {"op": "move_selection", "dx": 10.0, "dy": 0.0},
+      "expect_leaves": [["before", 500.0, 10.0], ["in", 30.0, 20.0], ["after", 900.0, 10.0]],
+      "expect_selection": [[0, 1, 0]]
+    },
+    {
+      "name": "insert_at_wrapper_parent_noop",
+      "subject": "rect",
+      "initial_selection": [[0, 1, 0]],
+      "op": {
+        "op": "insert_at",
+        "parent_path": [0, 1],
+        "index": 0,
+        "element": {
+          "Rect": {
+            "x": 700.0, "y": 0.0, "width": 10.0, "height": 10.0,
+            "rx": 0.0, "ry": 0.0,
+            "fill": null, "stroke": null,
+            "common": {
+              "opacity": 1.0, "mode": "normal", "transform": null,
+              "locked": false, "visibility": "Preview", "mask": null,
+              "id": "new"
+            }
+          }
+        }
+      },
+      "expect_leaves": [["before", 500.0, 10.0], ["in", 20.0, 20.0], ["after", 900.0, 10.0]],
+      "expect_selection": [[0, 1, 0]]
+    }
+  ],
+  "focus_cases": [
+    {
+      "name": "unpack_wrapped_group_keeps_child_mask_focus_and_selection",
+      "initial_selection": [[0, 1, 0, 0]],
+      "initial_mask_focus": [0, 1, 0, 0],
+      "op": {"op": "unpack_group_at", "path": [0, 1, 0]},
+      "expect_selection": [[0, 1]],
+      "expect_mask_focus": [0, 1],
+      "expect_undo_selection": [[0, 1, 0, 0]],
+      "expect_undo_mask_focus": [0, 1, 0, 0]
+    },
+    {
+      "name": "ungroup_wrapped_group_keeps_child_mask_focus",
+      "initial_selection": [[0, 1, 0]],
+      "initial_mask_focus": [0, 1, 0, 0],
+      "op": {"op": "ungroup_selection"},
+      "expect_selection": [[0, 1], [0, 2]],
+      "expect_mask_focus": [0, 1],
+      "expect_undo_selection": [[0, 1, 0]],
+      "expect_undo_mask_focus": [0, 1, 0, 0]
+    },
+    {
+      "name": "unpack_wrapped_group_closes_focus_on_dissolved_group",
+      "initial_selection": [[0, 1, 0, 1]],
+      "initial_mask_focus": [0, 1, 0],
+      "op": {"op": "unpack_group_at", "path": [0, 1, 0]},
+      "expect_selection": [[0, 2]],
+      "expect_mask_focus": null,
+      "expect_undo_selection": [[0, 1, 0, 1]],
+      "expect_undo_mask_focus": null
+    },
+    {
+      "name": "unpack_wrapped_group_shifts_later_sibling_mask_focus",
+      "initial_selection": [[0, 1, 0, 0], [0, 2]],
+      "initial_mask_focus": [0, 2],
+      "op": {"op": "unpack_group_at", "path": [0, 1, 0]},
+      "expect_selection": [[0, 1], [0, 3]],
+      "expect_mask_focus": [0, 3],
+      "expect_undo_selection": [[0, 1, 0, 0], [0, 2]],
+      "expect_undo_mask_focus": [0, 2]
+    }
+  ]
+}

@@ -450,6 +450,17 @@ pub fn distribute_spacing_along_axis(
         })
         .collect();
     sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    if explicit_gap.is_none() {
+        // The two that hold: the one that begins first, and of the others the one that ends last.
+        let mut end = 1usize;
+        for k in 2..n {
+            if sorted[k].2 >= sorted[end].2 {
+                end = k;
+            }
+        }
+        let last = sorted.remove(end);
+        sorted.push(last);
+    }
 
     // Compute each element's target min position along the axis.
     let new_mins: Vec<f64> = match explicit_gap {
@@ -1240,5 +1251,76 @@ mod resolvedalign {
             ElementRef("m1".into()), CommonProps::default(),
         )));
         assert_eq!(geometric_bounds(&inst), (0.0, 0.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn distribute_spacing_extremal_corpus() {
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/distribute_spacing_extremal.json"
+        ));
+        let data: serde_json::Value =
+            serde_json::from_str(raw).expect("valid distribute_spacing_extremal.json");
+        for v in data["vectors"].as_array().unwrap() {
+            let name = v["name"].as_str().unwrap();
+            let op = v["op"].as_str().unwrap();
+            let rects: Vec<Element> = v["rects"]
+                .as_array().unwrap()
+                .iter()
+                .map(|r| {
+                    let a = r.as_array().unwrap();
+                    rect(
+                        a[0].as_f64().unwrap(),
+                        a[1].as_f64().unwrap(),
+                        a[2].as_f64().unwrap(),
+                        a[3].as_f64().unwrap(),
+                        None,
+                    )
+                })
+                .collect();
+            let pairs: Vec<(ElementPath, &Element)> =
+                rects.iter().enumerate().map(|(i, e)| (vec![i], e)).collect();
+            let bounds_fn: BoundsFn = if v["use_preview_bounds"].as_bool().unwrap_or(false) {
+                &preview_bounds
+            } else {
+                &geometric_bounds
+            };
+            let ref_kind = v["reference"]["kind"].as_str().unwrap_or("selection");
+            let reference = match ref_kind {
+                "key_object" => {
+                    let idx = v["reference"]["index"].as_u64().unwrap() as usize;
+                    AlignReference::KeyObject {
+                        bbox: bounds_fn(&rects[idx]),
+                        path: vec![idx],
+                    }
+                }
+                _ => {
+                    let refs: Vec<&Element> = rects.iter().collect();
+                    AlignReference::Selection(union_bounds(&refs, bounds_fn))
+                }
+            };
+            let explicit_gap = v["explicit_gap"].as_f64();
+            let actual = match op {
+                "distribute_horizontal_spacing" => {
+                    distribute_horizontal_spacing(&pairs, &reference, explicit_gap, bounds_fn)
+                }
+                "distribute_vertical_spacing" => {
+                    distribute_vertical_spacing(&pairs, &reference, explicit_gap, bounds_fn)
+                }
+                other => panic!("{name}: unexpected op {other:?}"),
+            };
+            let expected = v["translations"].as_array().unwrap();
+            assert_eq!(actual.len(), expected.len(), "{name}: len mismatch: {actual:?}");
+            for (a, e) in actual.iter().zip(expected.iter()) {
+                let ep: Vec<usize> = e["path"]
+                    .as_array().unwrap()
+                    .iter().map(|n| n.as_u64().unwrap() as usize).collect();
+                let edx = e["dx"].as_f64().unwrap();
+                let edy = e["dy"].as_f64().unwrap();
+                assert_eq!(a.path, ep, "{name}: path mismatch");
+                assert!((a.dx - edx).abs() < 1e-4, "{name}: dx {} != {edx}", a.dx);
+                assert!((a.dy - edy).abs() < 1e-4, "{name}: dy {} != {edy}", a.dy);
+            }
+        }
     }
 }

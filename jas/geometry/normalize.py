@@ -34,7 +34,8 @@ def dedupe_element_ids(doc: Document) -> Document:
     normalized. Called by every document reader.
 
     Elements are frozen dataclasses, so this rebuilds via dataclasses.replace,
-    recursing into Group/Layer children only (mirroring the Rust reference).
+    recursing into Group/Layer children, CompoundShape operands,
+    TransformedElem children, and Mask subtrees (mirroring the Rust reference).
     """
     seen: set[str] = set()
     layers = tuple(_dedupe_walk(l, seen) for l in doc.layers)
@@ -61,6 +62,9 @@ def _dedupe_walk(elem: Element, seen: set[str]) -> Element:
         kwargs["operands"] = tuple(_dedupe_walk(o, seen) for o in elem.operands)
     elif isinstance(elem, TransformedElem):
         kwargs["child"] = _dedupe_walk(elem.child, seen)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        kwargs["mask"] = replace(mask, subtree=_dedupe_walk(mask.subtree, seen))
     return replace(elem, **kwargs) if kwargs else elem
 
 
@@ -113,4 +117,11 @@ def _normalize_element(elem):
         kwargs['tspans'] = tuple(_normalize_tspan(ts) for ts in elem.tspans)
     if hasattr(elem, 'children'):
         kwargs['children'] = tuple(_normalize_element(c) for c in elem.children)
+    if isinstance(elem, CompoundShape):
+        kwargs['operands'] = tuple(_normalize_element(o) for o in elem.operands)
+    elif isinstance(elem, TransformedElem):
+        kwargs['child'] = _normalize_element(elem.child)
+    mask = getattr(elem, 'mask', None)
+    if mask is not None:
+        kwargs['mask'] = replace(mask, subtree=_normalize_element(mask.subtree))
     return replace(elem, **kwargs) if kwargs else elem

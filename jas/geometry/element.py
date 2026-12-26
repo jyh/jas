@@ -2802,18 +2802,19 @@ def clear_ids(elem: Element) -> Element:
     compound's own id and left every operand id duplicated on the copy. The
     ports fixed that on 2026-07-27 and the reference never received it.
     """
-    if isinstance(elem, Group):  # also matches Layer (a Group subclass)
-        cleared_children = tuple(clear_ids(c) for c in elem.children)
-        return dataclasses.replace(elem, id=None, children=cleared_children)
-    if isinstance(elem, CompoundShape):
-        cleared_operands = tuple(clear_ids(o) for o in elem.operands)
-        return dataclasses.replace(elem, id=None, operands=cleared_operands)
-    if isinstance(elem, TransformedElem):
-        return dataclasses.replace(elem, id=None, child=clear_ids(elem.child))
+    kwargs: dict = {}
     if hasattr(elem, "id"):
-        return dataclasses.replace(elem, id=None)
-    # Elements without an id field are returned unchanged.
-    return elem
+        kwargs["id"] = None
+    if isinstance(elem, Group):  # also matches Layer (a Group subclass)
+        kwargs["children"] = tuple(clear_ids(c) for c in elem.children)
+    elif isinstance(elem, CompoundShape):
+        kwargs["operands"] = tuple(clear_ids(o) for o in elem.operands)
+    elif isinstance(elem, TransformedElem):
+        kwargs["child"] = clear_ids(elem.child)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        kwargs["mask"] = dataclasses.replace(mask, subtree=clear_ids(mask.subtree))
+    return dataclasses.replace(elem, **kwargs) if kwargs else elem
 
 
 def paintable_leaves(elem: Element) -> list[Element]:
@@ -3145,6 +3146,17 @@ def _path_anchor_points(d: tuple[PathCommand, ...]) -> list[tuple[float, float]]
     return pts
 
 
+def _path_cmd_anchor(cmd: PathCommand) -> tuple[float, float] | None:
+    """Return the anchor endpoint ``(x, y)`` of a path command, or ``None`` for ``ClosePath``."""
+    match cmd:
+        case (MoveTo(x=x, y=y) | LineTo(x=x, y=y) | CurveTo(x=x, y=y)
+              | SmoothCurveTo(x=x, y=y) | QuadTo(x=x, y=y)
+              | SmoothQuadTo(x=x, y=y) | ArcTo(x=x, y=y)):
+            return (x, y)
+        case _:
+            return None
+
+
 def path_handle_positions(d: tuple[PathCommand, ...],
                           anchor_idx: int
                           ) -> tuple[tuple[float, float] | None,
@@ -3163,16 +3175,13 @@ def path_handle_positions(d: tuple[PathCommand, ...],
     ci = cmd_indices[anchor_idx]
     cmd = d[ci]
     # Anchor position
-    match cmd:
-        case MoveTo(x, y) | LineTo(x, y):
-            ax, ay = x, y
-        case CurveTo(_, _, _, _, x, y):
-            ax, ay = x, y
-        case _:
-            return (None, None)
-    # Incoming handle: (x2, y2) of this CurveTo
+    anchor = _path_cmd_anchor(cmd)
+    if anchor is None:
+        return (None, None)
+    ax, ay = anchor
+    # Incoming handle: (x2, y2) of this CurveTo or SmoothCurveTo
     h_in = None
-    if isinstance(cmd, CurveTo):
+    if isinstance(cmd, (CurveTo, SmoothCurveTo)):
         if abs(cmd.x2 - ax) > 0.01 or abs(cmd.y2 - ay) > 0.01:
             h_in = (cmd.x2, cmd.y2)
     # Outgoing handle: (x1, y1) of next CurveTo
@@ -3213,20 +3222,16 @@ def move_path_handle(elem: Path, anchor_idx: int, handle_type: str,
     ci = cmd_indices[anchor_idx]
     cmd = d[ci]
     # Get anchor position
-    match cmd:
-        case MoveTo(x, y) | LineTo(x, y):
-            ax, ay = x, y
-        case CurveTo(_, _, _, _, x, y):
-            ax, ay = x, y
-        case _:
-            return elem
+    anchor = _path_cmd_anchor(cmd)
+    if anchor is None:
+        return elem
+    ax, ay = anchor
     new_cmds = list(d)
     if handle_type == 'in':
-        if isinstance(cmd, CurveTo):
+        if isinstance(cmd, (CurveTo, SmoothCurveTo)):
             new_hx = cmd.x2 + dx
             new_hy = cmd.y2 + dy
-            new_cmds[ci] = CurveTo(cmd.x1, cmd.y1,
-                                   new_hx, new_hy, cmd.x, cmd.y)
+            new_cmds[ci] = replace(cmd, x2=new_hx, y2=new_hy)
             # Rotate opposite (out) handle to stay collinear, keep its distance
             if ci + 1 < len(d) and isinstance(d[ci + 1], CurveTo):
                 nc = d[ci + 1]
@@ -3241,9 +3246,9 @@ def move_path_handle(elem: Path, anchor_idx: int, handle_type: str,
             new_cmds[ci + 1] = CurveTo(new_hx, new_hy,
                                        nc.x2, nc.y2, nc.x, nc.y)
             # Rotate opposite (in) handle to stay collinear, keep its distance
-            if isinstance(cmd, CurveTo):
+            if isinstance(cmd, (CurveTo, SmoothCurveTo)):
                 rx, ry = _reflect_handle_keep_distance(ax, ay, new_hx, new_hy, cmd.x2, cmd.y2)
-                new_cmds[ci] = CurveTo(cmd.x1, cmd.y1, rx, ry, cmd.x, cmd.y)
+                new_cmds[ci] = replace(cmd, x2=rx, y2=ry)
     return replace(elem, d=tuple(new_cmds))
 
 
@@ -3262,9 +3267,8 @@ def move_path_handle_independent(elem: Path, anchor_idx: int, handle_type: str,
     new_cmds = list(d)
     if handle_type == 'in':
         cmd = d[ci]
-        if isinstance(cmd, CurveTo):
-            new_cmds[ci] = CurveTo(cmd.x1, cmd.y1,
-                                   cmd.x2 + dx, cmd.y2 + dy, cmd.x, cmd.y)
+        if isinstance(cmd, (CurveTo, SmoothCurveTo)):
+            new_cmds[ci] = replace(cmd, x2=cmd.x2 + dx, y2=cmd.y2 + dy)
     elif handle_type == 'out':
         if ci + 1 < len(d) and isinstance(d[ci + 1], CurveTo):
             nc = d[ci + 1]
@@ -3294,13 +3298,10 @@ def convert_corner_to_smooth(elem: Path, anchor_idx: int,
         return elem
     ci = cmd_indices[anchor_idx]
     cmd = d[ci]
-    match cmd:
-        case MoveTo(x, y) | LineTo(x, y):
-            ax, ay = x, y
-        case CurveTo(_, _, _, _, x, y):
-            ax, ay = x, y
-        case _:
-            return elem
+    anchor = _path_cmd_anchor(cmd)
+    if anchor is None:
+        return elem
+    ax, ay = anchor
     rhx = 2.0 * ax - hx
     rhy = 2.0 * ay - hy
     new_cmds = list(d)
@@ -3309,14 +3310,12 @@ def convert_corner_to_smooth(elem: Path, anchor_idx: int,
         # Need x1, y1 from the previous anchor.
         px, py = cmd.x, cmd.y
         if ci > 0:
-            prev = d[ci - 1]
-            if isinstance(prev, (MoveTo, LineTo)):
-                px, py = prev.x, prev.y
-            elif isinstance(prev, CurveTo):
-                px, py = prev.x, prev.y
+            prev_pt = _path_cmd_anchor(d[ci - 1])
+            if prev_pt is not None:
+                px, py = prev_pt
         new_cmds[ci] = CurveTo(px, py, rhx, rhy, cmd.x, cmd.y)
-    elif isinstance(cmd, CurveTo):
-        new_cmds[ci] = CurveTo(cmd.x1, cmd.y1, rhx, rhy, cmd.x, cmd.y)
+    elif isinstance(cmd, (CurveTo, SmoothCurveTo)):
+        new_cmds[ci] = replace(cmd, x2=rhx, y2=rhy)
     # MoveTo has no incoming handle to set.
     # Set outgoing handle (x1, y1) on the next command.
     if ci + 1 < len(d):
@@ -3341,16 +3340,13 @@ def convert_smooth_to_corner(elem: Path, anchor_idx: int) -> Path:
         return elem
     ci = cmd_indices[anchor_idx]
     cmd = d[ci]
-    match cmd:
-        case MoveTo(x, y) | LineTo(x, y):
-            ax, ay = x, y
-        case CurveTo(_, _, _, _, x, y):
-            ax, ay = x, y
-        case _:
-            return elem
+    anchor = _path_cmd_anchor(cmd)
+    if anchor is None:
+        return elem
+    ax, ay = anchor
     new_cmds = list(d)
-    if isinstance(cmd, CurveTo):
-        new_cmds[ci] = CurveTo(cmd.x1, cmd.y1, ax, ay, cmd.x, cmd.y)
+    if isinstance(cmd, (CurveTo, SmoothCurveTo)):
+        new_cmds[ci] = replace(cmd, x2=ax, y2=ay)
     if ci + 1 < len(d) and isinstance(d[ci + 1], CurveTo):
         nc = d[ci + 1]
         new_cmds[ci + 1] = CurveTo(ax, ay, nc.x2, nc.y2, nc.x, nc.y)

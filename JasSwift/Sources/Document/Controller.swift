@@ -1797,11 +1797,12 @@ public class Controller {
     public func groupSelection() {
         let doc = model.document
         guard !doc.selection.isEmpty else { return }
+        guard doc.selection.allSatisfy({ doc.tryGetElement($0.path) != nil }) else { return }
         // Group in DOCUMENT order, whatever order the selection was made in:
-        // Rust's `group_selection` sorts its paths the same way. (This said
-        // "`Selection` is a Set here" until 2026-11-09; it has been an array
-        // since D6, LAYER_STRUCTURE.md.)
-        let sorted = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
+        // Rust's `group_selection` sorts its paths the same way. Lifting each
+        // path through `deletionTarget` keeps any enclosing TransformedElem
+        // wrapper intact rather than stripping its matrix.
+        let sorted = doc.selection.map { doc.deletionTarget($0.path) }.sorted { $0.lexicographicallyPrecedes($1) }
         var paths: [ElementPath] = []
         for p in sorted where paths.last != p { paths.append(p) }
         // An ancestor carries its own children, so a selected path that sits
@@ -1889,14 +1890,7 @@ public class Controller {
     /// Option and its callers no-op on None; this is the Swift equivalent of
     /// that check, kept local to the one caller that needs it.
     private func pathResolves(_ doc: Document, _ path: ElementPath) -> Bool {
-        guard let first = path.first, first >= 0, first < doc.layers.count else { return false }
-        var node: Element = .layer(doc.layers[first])
-        for idx in path.dropFirst() {
-            let kids = groupChildContainer(node)
-            guard idx >= 0, idx < kids.count else { return false }
-            node = kids[idx]
-        }
-        return true
+        return doc.tryGetElement(path) != nil
     }
 
     /// The children of `elem` if it is a container, else []. Mirrors the same
@@ -1939,15 +1933,21 @@ public class Controller {
             var childAnc = KeepPlace.ancestorTransforms(newDoc, gpath)
             if let tf = g.transform { childAnc.append(tf) }
             let n = g.children.count
-            let parent = Array(gpath.dropLast())
-            let idx = gpath[gpath.count - 1]
+            let target = newDoc.deletionTarget(gpath)
+            guard target.count >= 2 else { continue }
+            let parent = Array(target.dropLast())
+            let idx = target[target.count - 1]
             newDoc = newDoc.deleteElement(gpath)
             var siblings = childrenOfPath(newDoc, parent)
             siblings.insert(contentsOf: g.children, at: idx)
             // setChildrenOfPath rebuilds the container with withChildren, so a
             // layer keeps every field (the T4 bystander clause).
             newDoc = setChildrenOfPath(newDoc, parent, siblings)
-            steps.append(.unpackGroup(path: gpath, childCount: n))
+            if target == gpath {
+                steps.append(.unpackGroup(path: gpath, childCount: n))
+            } else {
+                steps.append(.unpackWrappedGroup(path: gpath, target: target, childCount: n))
+            }
             var nextMoved: [ElementPath: [Transform]] = [:]
             nextMoved.reserveCapacity(moved.count + n)
             for (p, anc) in moved {
@@ -3250,7 +3250,7 @@ public class Controller {
         var copyPaths: [ElementPath] = []
         var insertedPaths: [ElementPath] = []
         var seenTargets: Set<ElementPath> = []
-        var normalized: [(ElementPath, SelectionKind)] = []
+        var normalized: [ElementPath] = []
         for es in sourceSelection {
             guard origDoc.tryGetElement(es.path) != nil else { continue }
             let targetPath = origDoc.deletionTarget(es.path)
@@ -3259,17 +3259,19 @@ public class Controller {
                 let parent = Array(targetPath.dropLast())
                 guard origDoc.tryGetElement(parent)?.members != nil else { continue }
             }
-            let kind: SelectionKind = (targetPath != es.path) ? .all : es.kind
-            normalized.append((targetPath, kind))
+            normalized.append(targetPath)
         }
         // Sort paths in reverse so insertions don't shift the sources not yet read.
-        normalized.sort { $1.0.lexicographicallyPrecedes($0.0) }
-        for (targetPath, kind) in normalized {
+        normalized.sort { $1.lexicographicallyPrecedes($0) }
+        // A copy goes as a whole, however its source was chosen (SELECTION.md
+        // Copy / Alt+drag): moving by `es.kind` bent the copy on the first
+        // frame while every later move translated all of it.
+        for targetPath in normalized {
             guard let elem = origDoc.tryGetElement(targetPath) else { continue }
-            let (ldx, ldy) = documentDeltaToLocal(origDoc, targetPath, dx: dx, dy: dy, elem, kind)
+            let (ldx, ldy) = documentDeltaToLocal(origDoc, targetPath, dx: dx, dy: dy, elem, .all)
             // A copy must not inherit the source's stable id (no two
             // elements may share an identity); it is born id-less.
-            let copied = elem.moveControlPoints(kind, dx: ldx, dy: ldy).clearingIds()
+            let copied = elem.moveControlPoints(.all, dx: ldx, dy: ldy).clearingIds()
             doc = doc.insertElementAfter(targetPath, element: copied)
             var copyPath = targetPath
             copyPath[copyPath.count - 1] += 1

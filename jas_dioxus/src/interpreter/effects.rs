@@ -4340,6 +4340,7 @@ fn anchor_index_near(
             PathCommand::MoveTo { x, y } => (*x, *y),
             PathCommand::LineTo { x, y } => (*x, *y),
             PathCommand::CurveTo { x, y, .. } => (*x, *y),
+            PathCommand::QuadTo { x, y, .. } => (*x, *y),
             _ => continue,
         };
         let (ax, ay) = drawn_point(frame, p);
@@ -5849,9 +5850,10 @@ pub(crate) fn path_erase_at_rect(
     // order, as Swift's `pathEraseAtRect` mints them.
     let rect = (min_x, min_y, max_x, max_y);
     let mut changed = false;
+    let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
     for (li, layer) in doc.layers.iter().enumerate() {
         let Some(children) = layer.children() else { continue };
-        match erase_in_children(&doc, children, &[li], layer.visibility(), rect, eraser_size, &mut existing_ids) {
+        match erase_in_children(&doc, children, &[li], &[li], layer.visibility(), rect, eraser_size, &mut existing_ids, &mut steps) {
             Err(()) => return,
             Ok(None) => {}
             Ok(Some(rebuilt)) => {
@@ -5864,29 +5866,45 @@ pub(crate) fn path_erase_at_rect(
     }
     if changed {
         new_doc.selection.clear();
-        model.edit_document(new_doc);
+        if steps.is_empty() {
+            model.edit_document(new_doc);
+        } else {
+            model.edit_document_with_remap(
+                new_doc,
+                crate::document::op_apply::PathRemap::Sequence(steps),
+            );
+        }
     }
 }
 
-/// The Path Eraser over one child list, whose parent's address is `prefix`:
+/// The Path Eraser over one child list, whose parent's original address is
+/// `orig_prefix` and whose post-earlier-edits live address is `live_prefix`:
 /// `Ok(Some(list))` when anything in it (at any group depth) was erased, the
 /// list rebuilt front to back; `Ok(None)` when nothing was; `Err` when an id
-/// could not be minted, which aborts the whole erase.
+/// could not be minted, which aborts the whole erase. Structural changes
+/// (0 pieces or >= 2 pieces) append Delete / Insert steps to `steps` using
+/// `live_prefix` so later siblings and open focus paths track cleanly.
 fn erase_in_children(
     doc: &crate::document::document::Document,
     children: &[std::rc::Rc<Element>],
-    prefix: &[usize],
+    orig_prefix: &[usize],
+    live_prefix: &[usize],
     parent_vis: crate::geometry::element::Visibility,
     rect: (f64, f64, f64, f64),
     eraser_size: f64,
     existing_ids: &mut std::collections::HashSet<String>,
+    steps: &mut Vec<crate::document::op_apply::PathRemap>,
 ) -> Result<Option<Vec<std::rc::Rc<Element>>>, ()> {
+    use crate::document::op_apply::PathRemap;
     use crate::geometry::element::Visibility;
     let mut out: Vec<std::rc::Rc<Element>> = Vec::with_capacity(children.len());
     let mut changed = false;
     for (ci, child) in children.iter().enumerate() {
-        let mut path = prefix.to_vec();
-        path.push(ci);
+        let mut orig_path = orig_prefix.to_vec();
+        orig_path.push(ci);
+        let out_idx = out.len();
+        let mut live_path = live_prefix.to_vec();
+        live_path.push(out_idx);
         // INVISIBLE (2026-10-17): a hidden element, or one under a hidden
         // ancestor or layer, is not erased; nor is a locked one.
         let vis = std::cmp::min(parent_vis, child.visibility());
@@ -5896,7 +5914,7 @@ fn erase_in_children(
         }
         let replaced = match child.as_ref() {
             Element::Group(_) | Element::Layer(_) => match child.children() {
-                Some(kids) => erase_in_children(doc, kids, &path, vis, rect, eraser_size, existing_ids)?
+                Some(kids) => erase_in_children(doc, kids, &orig_path, &live_path, vis, rect, eraser_size, existing_ids, steps)?
                     .map(|rebuilt| {
                         let mut group = child.as_ref().clone();
                         if let Some(slot) = group.children_mut() {
@@ -5906,11 +5924,20 @@ fn erase_in_children(
                     }),
                 None => None,
             },
-            Element::Path(pe) => erase_one_path(doc, pe, &path, rect, eraser_size, existing_ids)?,
+            Element::Path(pe) => erase_one_path(doc, pe, &orig_path, rect, eraser_size, existing_ids)?,
             _ => None,
         };
         match replaced {
             Some(items) => {
+                if items.len() != 1 {
+                    steps.push(PathRemap::Delete { del_path: live_path });
+                    for k in 0..items.len() {
+                        steps.push(PathRemap::Insert {
+                            parent: live_prefix.to_vec(),
+                            index: out_idx + k,
+                        });
+                    }
+                }
                 out.extend(items);
                 changed = true;
             }
@@ -6737,30 +6764,52 @@ fn blob_brush_commit_painting(
         })
     };
 
+    // 1 -> 1 replaces in place so no path shifts and selection/focus survive.
+    if matches.len() == 1 {
+        let new_doc = doc.replace_element(&matches[0], new_elem);
+        model.edit_document(new_doc);
+        return;
+    }
+
     // Build a new document: remove matches (in reverse order so
     // earlier indices stay valid), then insert the unified element.
     let mut new_doc = doc.clone();
     let mut sorted_matches = matches.clone();
     sorted_matches.sort();
+    let mut deleted_rev: Vec<Vec<usize>> = Vec::with_capacity(sorted_matches.len());
     for path in sorted_matches.iter().rev() {
         new_doc = new_doc.delete_element(path);
+        deleted_rev.push(path.clone());
     }
-    let insert_path = if let Some(idx) = insert_idx {
+    let (insert_path, remap) = if let Some(idx) = insert_idx {
         // Lowest matching (layer, child). After deletions above, the
         // layer may be shorter, but the lowest match's child index
         // is still a valid insertion point (elements above it moved
         // down if deleted, but the lowest itself was deleted too —
         // insert at the same child index in the same layer).
-        vec![insert_layer, idx]
+        let remap = crate::document::op_apply::PathRemap::Sequence(vec![
+            crate::document::op_apply::PathRemap::DeleteMany { deleted_paths: deleted_rev },
+            crate::document::op_apply::PathRemap::Insert {
+                parent: vec![insert_layer],
+                index: idx,
+            },
+        ]);
+        (vec![insert_layer, idx], remap)
     } else {
         // No matches — append as a top-level child of layer 0.
         let child_count = new_doc.layers.get(insert_layer)
             .and_then(|l| l.children().map(|c| c.len()))
             .unwrap_or(0);
-        vec![insert_layer, child_count]
+        let remap = crate::document::op_apply::PathRemap::Insert {
+            parent: vec![insert_layer],
+            index: child_count,
+        };
+        (vec![insert_layer, child_count], remap)
     };
     new_doc = new_doc.insert_element_at(&insert_path, new_elem);
-    model.edit_document(new_doc);
+    let (remapped, remap) =
+        crate::document::op_apply::remap_selection_and_layer(&doc, new_doc, remap);
+    model.edit_document_with_remap(remapped, remap);
 }
 
 /// Implementation of doc.blob_brush.commit_erasing.
@@ -6789,6 +6838,7 @@ fn blob_brush_commit_erasing(
     // Per-element subtract; collect updates / deletions.
     let doc = model.document().clone();
     let mut new_doc = doc.clone();
+    let mut deleted: Vec<Vec<usize>> = Vec::new();
     // Iterate in reverse order so deletions don't invalidate earlier
     // indices.
     for li in (0..doc.layers.len()).rev() {
@@ -6814,6 +6864,7 @@ fn blob_brush_commit_erasing(
             let new_d = polygon_set_to_path(&remainder);
             if new_d.is_empty() {
                 new_doc = new_doc.delete_element(&path);
+                deleted.push(path);
             } else {
                 // T1's RING TERM again, and this is the arm where the failure
                 // mode bites hardest: `boolean_subtract` can punch a HOLE ring
@@ -6832,7 +6883,14 @@ fn blob_brush_commit_erasing(
             }
         }
     }
-    model.edit_document(new_doc);
+    if !deleted.is_empty() {
+        let remap = crate::document::op_apply::PathRemap::DeleteMany { deleted_paths: deleted };
+        let (remapped, remap) =
+            crate::document::op_apply::remap_selection_and_layer(&doc, new_doc, remap);
+        model.edit_document_with_remap(remapped, remap);
+    } else {
+        model.edit_document(new_doc);
+    }
 }
 
 // ── Magic Wand effect ─────────────────────────────────────
@@ -7314,11 +7372,15 @@ fn path_insert_anchor_on_segment_near(
             // distance value to compare across paths — re-eval once.
             let mut cx = 0.0_f64;
             let mut cy = 0.0_f64;
+            let mut sx = 0.0_f64;
+            let mut sy = 0.0_f64;
             let mut dist = f64::INFINITY;
             for (i, cmd) in d.iter().enumerate() {
                 use crate::geometry::element::PathCommand;
                 match cmd {
-                    PathCommand::MoveTo { x: mx, y: my } => { cx = *mx; cy = *my; }
+                    PathCommand::MoveTo { x: mx, y: my } => {
+                        cx = *mx; cy = *my; sx = *mx; sy = *my;
+                    }
                     PathCommand::LineTo { x: lx, y: ly } => {
                         if i == seg_idx {
                             let (d, _) =
@@ -7340,7 +7402,29 @@ fn path_insert_anchor_on_segment_near(
                         }
                         cx = *cxe; cy = *cye;
                     }
-                    _ => {}
+                    PathCommand::QuadTo { x1, y1, x: qxe, y: qye } => {
+                        if i == seg_idx {
+                            let (d, _) =
+                                crate::geometry::path_ops::closest_on_quad(
+                                    cx, cy, *x1, *y1, *qxe, *qye, x, y);
+                            dist = d;
+                        }
+                        cx = *qxe; cy = *qye;
+                    }
+                    PathCommand::ClosePath => {
+                        if i == seg_idx && (sx - cx).hypot(sy - cy) > 1e-12 {
+                            let (d, _) =
+                                crate::geometry::path_ops::closest_on_line(
+                                    cx, cy, sx, sy, x, y);
+                            dist = d;
+                        }
+                        cx = sx; cy = sy;
+                    }
+                    other => {
+                        if let Some((ex, ey)) = crate::geometry::path_ops::cmd_endpoint(other) {
+                            cx = ex; cy = ey;
+                        }
+                    }
                 }
             }
             match best {
@@ -7404,7 +7488,6 @@ fn path_delete_anchor_near(model: &mut Model, x: f64, y: f64, radius: f64) {
         Some(Element::Path(pe)) => pe.clone(),
         _ => return,
     };
-    model.begin_txn();
     match delete_anchor_from_path(&pe.d, anchor_idx) {
         Some(new_cmds) => {
             // Struct update, not a field list: a field added to PathElem
@@ -7420,12 +7503,19 @@ fn path_delete_anchor_near(model: &mut Model, x: f64, y: f64, radius: f64) {
             doc.selection.push(
                 crate::document::document::ElementSelection::all(path.clone()),
             );
-            model.set_document(doc);
+            model.edit_document(doc);
         }
         None => {
             // Path too small — remove the element entirely.
-            let doc = model.document().delete_element(&path);
-            model.set_document(doc);
+            let doc = model.document().clone();
+            let actual_del = doc.deletion_target(&path);
+            let new_doc = doc.delete_element(&path);
+            let (remapped, remap) = crate::document::op_apply::remap_selection_and_layer(
+                &doc,
+                new_doc,
+                crate::document::op_apply::PathRemap::Delete { del_path: actual_del },
+            );
+            model.edit_document_with_remap(remapped, remap);
         }
     }
 }
@@ -14583,6 +14673,52 @@ mod tests {
             "a locked DIRECT path gains nothing");
         assert_eq!(path_at(&s7_insert_anchor(&locked, 15.0, 107.5), &[0, 1, 0]).d.len(), 3,
             "a locked NESTED path gains nothing");
+    }
+
+    #[test]
+    fn anchor_tools_handle_quad_and_closepath() {
+        use crate::geometry::element::PathCommand;
+        let mk = |d: Vec<PathCommand>| {
+            let pe = Element::Path(PathElem { d, ..PathElem::default() });
+            let layer = Element::Layer(LayerElem {
+                children: vec![std::rc::Rc::new(pe)],
+                isolated_blending: false,
+                knockout_group: false,
+                common: CommonProps::default(),
+                color: None,
+            });
+            Model::new(
+                Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() },
+                None,
+            )
+        };
+        // Delete Anchor Point on [M, Q, L] keeps the path (never deletes whole path)
+        // both when clicking the trailing LineTo anchor and when clicking the QuadTo anchor.
+        let mql = mk(vec![
+            PathCommand::MoveTo { x: 10.0, y: 10.0 },
+            PathCommand::QuadTo { x1: 50.0, y1: 90.0, x: 90.0, y: 10.0 },
+            PathCommand::LineTo { x: 90.0, y: 90.0 },
+        ]);
+        assert_eq!(path_at(&s7_delete_anchor(&mql, 90.0, 90.0), &[0, 0]).d.len(), 2);
+        assert_eq!(path_at(&s7_delete_anchor(&mql, 90.0, 10.0), &[0, 0]).d.len(), 2);
+
+        // Add Anchor Point splits a QuadTo curve and a ClosePath closing edge.
+        let quad = mk(vec![
+            PathCommand::MoveTo { x: 0.0, y: 0.0 },
+            PathCommand::QuadTo { x1: 50.0, y1: 100.0, x: 100.0, y: 0.0 },
+            PathCommand::LineTo { x: 100.0, y: 100.0 },
+        ]);
+        assert_eq!(path_at(&s7_insert_anchor(&quad, 50.0, 50.0), &[0, 0]).d.len(), 4);
+
+        let closed = mk(vec![
+            PathCommand::MoveTo { x: 0.0, y: 0.0 },
+            PathCommand::LineTo { x: 100.0, y: 0.0 },
+            PathCommand::LineTo { x: 100.0, y: 100.0 },
+            PathCommand::ClosePath,
+        ]);
+        let after_close = path_at(&s7_insert_anchor(&closed, 50.0, 50.0), &[0, 0]);
+        assert_eq!(after_close.d.len(), 5);
+        assert!(matches!(after_close.d[4], PathCommand::ClosePath));
     }
 
     // -----------------------------------------------------------------------

@@ -1586,10 +1586,69 @@ fn open_uses_in(root: &mut XmlNode, root_above: &Above) {
     }
     let masters: HashSet<*const XmlNode> = masters.into_iter().map(std::ptr::from_ref).collect();
     for (child, from) in root.children.iter_mut().zip(&source.children).filter(|(c, _)| strip_ns(&c.tag) == "defs") {
-        let mut from = from.children.iter();
-        child.children.retain(|m| { let same = from.next(); !is_read(m) || same.is_some_and(|s| masters.contains(&std::ptr::from_ref(s))) });
+        let old = std::mem::take(&mut child.children);
+        let mut new_defs = Vec::with_capacity(old.len());
+        for (m, same) in old.into_iter().zip(&from.children) {
+            if !is_read(&m) || masters.contains(&std::ptr::from_ref(same)) {
+                new_defs.push(m);
+            } else {
+                new_defs.extend(salvage_defs_servers(m));
+            }
+        }
+        child.children = new_defs;
     }
     opening.walk(root);
+}
+
+/// Server tags inside `<defs>` that must survive when an enclosing container
+/// (such as `<g>`) is dropped as a non-master during `open_uses`.
+const DEFS_SERVER_TAGS: &[&str] = &[
+    "mask", "clipPath", "linearGradient", "radialGradient",
+    "pattern", "filter", "marker", "defs", "symbol",
+];
+
+/// Keep paint, mask, clip, and defs servers nested inside a dropped `<defs>`
+/// master, preserving enclosing `<g>`/`<a>` shells (without `id`) for inherited
+/// attributes while dropping shapes and non-server elements.
+fn salvage_defs_servers(root: XmlNode) -> Vec<XmlNode> {
+    enum Frame {
+        Enter(XmlNode),
+        Exit { node: XmlNode, base: usize },
+    }
+    let mut stack = vec![Frame::Enter(root)];
+    let mut out: Vec<XmlNode> = Vec::new();
+    while let Some(frame) = stack.pop() {
+        match frame {
+            Frame::Enter(mut node) => {
+                let tag = strip_ns(&node.tag);
+                if DEFS_SERVER_TAGS.contains(&tag) {
+                    out.push(node);
+                    continue;
+                }
+                let kids = std::mem::take(&mut node.children);
+                let base = out.len();
+                stack.push(Frame::Exit { node, base });
+                for c in kids.into_iter().rev() {
+                    stack.push(Frame::Enter(c));
+                }
+            }
+            Frame::Exit { mut node, base } => {
+                let surviving: Vec<XmlNode> = out.drain(base..).collect();
+                if surviving.is_empty() {
+                    continue;
+                }
+                let tag = strip_ns(&node.tag);
+                if matches!(tag, "g" | "a") {
+                    node.attrs.remove("id");
+                    node.children = surviving;
+                    out.push(node);
+                } else {
+                    out.extend(surviving);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Where a path can stand and still be laid out, which is when its own transform counts
@@ -4036,6 +4095,11 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
         loop {
             let mut here = above.clone();
             if node.attrs.contains_key(CLIP_SKIP) { here.in_clip = false; }
+            if here.in_clip {
+                node.attrs.remove("mask");
+                node.attrs.remove("mask-mode");
+                node.attrs.remove("jas:mask");
+            }
             take_named(node, &mut here);
             let tag = strip_ns(&node.tag).to_string();
             let ov_raw = node.attrs.get("overflow").map(String::as_str);
@@ -4485,11 +4549,42 @@ fn take_named(node: &mut XmlNode, here: &mut Above) {
     }
     if let Some(raw_fw) = node.attrs.get("font-weight").cloned() {
         let fw_s = super::trim_svg_ws(&raw_fw);
+        let fw_low = fw_s.to_ascii_lowercase();
         if is_css_calc(fw_s) {
             match super::parse_css_font_weight_num(fw_s) {
                 Some(norm) => { node.attrs.insert("font-weight".into(), norm); }
                 None => { node.attrs.remove("font-weight"); }
             }
+        } else if fw_low == "bolder" || fw_low == "lighter" {
+            let parent_fw = here.named.get("font-weight").map(|s| super::trim_svg_ws(s)).unwrap_or("normal");
+            let p_low = parent_fw.to_ascii_lowercase();
+            let pw = if p_low == "bold" {
+                700.0
+            } else if p_low == "normal" || p_low.is_empty() {
+                400.0
+            } else {
+                super::parse_svg_number_strict(parent_fw).filter(|v| v.is_finite()).unwrap_or(400.0)
+            };
+            let res_fw = if fw_low == "bolder" {
+                if pw < 350.0 {
+                    "400".to_string()
+                } else if pw < 550.0 {
+                    "700".to_string()
+                } else if pw < 900.0 {
+                    "900".to_string()
+                } else {
+                    parent_fw.to_string()
+                }
+            } else if pw < 100.0 {
+                parent_fw.to_string()
+            } else if pw < 550.0 {
+                "100".to_string()
+            } else if pw < 750.0 {
+                "400".to_string()
+            } else {
+                "700".to_string()
+            };
+            node.attrs.insert("font-weight".into(), res_fw);
         }
     }
     for p in PAINT.iter().chain(FONT).copied().chain(["color"]) {
@@ -5058,10 +5153,8 @@ fn box_opened_symbols(root: &mut XmlNode) {
                     && strip_ns(&finished.children[0].tag) == "symbol"
                 {
                     let copy = &mut finished.children[0];
-                    let use_w = copy.attrs.remove(USE_WIDTH);
-                    let use_h = copy.attrs.remove(USE_HEIGHT);
-                    let sized = use_w.is_some()
-                        || use_h.is_some()
+                    let sized = copy.attrs.contains_key(USE_WIDTH)
+                        || copy.attrs.contains_key(USE_HEIGHT)
                         || copy.attrs.contains_key("width")
                         || copy.attrs.contains_key("height");
                     let has_box_attr = copy.attrs.contains_key("viewBox")
@@ -5079,13 +5172,9 @@ fn box_opened_symbols(root: &mut XmlNode) {
                     if soft_cut {
                         copy.attrs.insert(SOFT_VP_CLIP.into(), String::new());
                     }
-                    if boxed {
-                        if let Some(w) = use_w {
-                            copy.attrs.insert("width".into(), w);
-                        }
-                        if let Some(h) = use_h {
-                            copy.attrs.insert("height".into(), h);
-                        }
+                    if !boxed {
+                        copy.attrs.remove(USE_WIDTH);
+                        copy.attrs.remove(USE_HEIGHT);
                     }
                 }
                 if let Some(parent) = out_stack.last_mut() {
@@ -5117,11 +5206,13 @@ fn asks_its_box(root: &XmlNode) -> bool {
             return true;
         }
         if strip_ns(&n.tag) == "svg"
-            && ["width", "height"].iter().any(|&p| {
-                n.attrs
-                    .get(p)
-                    .and_then(|v| length_vp(v, 1.0, 16.0, 16.0, 300.0, 150.0, false))
-                    .is_none()
+            && [("width", USE_WIDTH), ("height", USE_HEIGHT)].iter().any(|&(p, up)| {
+                ![up, p].iter().any(|&attr| {
+                    n.attrs
+                        .get(attr)
+                        .and_then(|v| length_vp(v, 1.0, 16.0, 16.0, 300.0, 150.0, true))
+                        .is_some_and(|v| v >= 0.0)
+                })
             })
         {
             return true;
@@ -5163,12 +5254,21 @@ pub(super) fn inner_svg_viewport(
     root_vw: f64,
     root_vh: f64,
 ) -> (Option<String>, f64, f64, Option<[f64; 4]>) {
-    let side = |p: &str, whole: f64, or: f64| {
+    let side = |p: &str, use_p: Option<&str>, whole: f64, or: f64| {
         let clamp = matches!(p, "width" | "height");
-        attrs.get(p).and_then(|v| length_vp(v, whole, font, root_font, root_vw, root_vh, clamp)).unwrap_or(or)
+        let parse_one = |attr: &str| {
+            attrs
+                .get(attr)
+                .and_then(|v| length_vp(v, whole, font, root_font, root_vw, root_vh, clamp))
+                .filter(|&v| !clamp || v >= 0.0)
+        };
+        use_p.and_then(|u| parse_one(u)).or_else(|| parse_one(p)).unwrap_or(or)
     };
-    let (x, y) = (side("x", parent_w, 0.0), side("y", parent_h, 0.0));
-    let (w, h) = (side("width", parent_w, parent_w), side("height", parent_h, parent_h));
+    let (x, y) = (side("x", None, parent_w, 0.0), side("y", None, parent_h, 0.0));
+    let (w, h) = (
+        side("width", Some(USE_WIDTH), parent_w, parent_w),
+        side("height", Some(USE_HEIGHT), parent_h, parent_h),
+    );
     let (mut sx, mut sy, mut tx, mut ty) = (1.0, 1.0, x, y);
     let (mut cw, mut ch) = (w, h);
     if let Some([bx, by, bw, bh]) = view_box_attrs(attrs) {
@@ -5195,6 +5295,8 @@ pub(super) fn inner_svg_viewport(
 /// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 fn open_inner_drawing(node: &mut XmlNode, here: &mut Above) {
     let (tf, cw, ch, clip) = inner_svg_viewport(&node.attrs, here.wide, here.tall, here.font, here.root_font, here.root_vw, here.root_vh);
+    node.attrs.remove(USE_WIDTH);
+    node.attrs.remove(USE_HEIGHT);
     let clips = here.overflow_clips;
     node.tag = "g".into();
     (here.wide, here.tall) = (cw, ch);
@@ -5243,8 +5345,20 @@ struct Place {
     y: Option<f64>,
     dx: f64,
     dy: f64,
-    /// The part of `dy` that is the text's `dominant-baseline`: a nearer `dy` does not take it away.
+    /// Dominant-baseline shift applied to every absolute `y` in the text.
     dom: f64,
+}
+
+impl Place {
+    fn take_pending(&mut self) -> Place {
+        Place {
+            x: self.x.take(),
+            y: self.y.take(),
+            dx: std::mem::take(&mut self.dx),
+            dy: std::mem::take(&mut self.dy),
+            dom: 0.0,
+        }
+    }
 }
 
 /// Letters from one place on.
@@ -5769,10 +5883,9 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     let raw_start_dy = start.dy;
     if let Some(ref b) = text_dom_b {
         dom_dy = below_baseline(b) * here.font;
-        start.dy += dom_dy;
         start.dom = dom_dy;
     }
-    let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0));
+    let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0) + dom_dy);
     let orig_start_dy = start.dy;
     if has_tp && ours {
         let i = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath").unwrap();
@@ -5826,7 +5939,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             bare: top.outer.is_none() || text.is_empty(),
                             text,
                             keep_spaces: top.here.keep_spaces,
-                            at: if letters { std::mem::take(&mut nxt) } else { Place::default() },
+                            at: if letters { nxt.take_pending() } else { Place::default() },
                             font: top.here.font,
                             hidden: top.here.hidden,
                             ab: top.here.ab.clone(),
@@ -5875,7 +5988,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             tp_dom_dy,
                         });
                         if end_pt.is_some() {
-                            nxt = Place::default();
+                            nxt = Place { dom: dom_dy, ..Place::default() };
                         }
                     }
                     "a" => {
@@ -6217,13 +6330,11 @@ fn split_one_paint_order_text(t_node: &mut XmlNode, in_clip: bool) {
     stroke_t.attrs.insert("fill".into(), "none".into());
     stroke_t.attrs.remove("fill-opacity");
     stroke_t.attrs.remove("fill-rule");
-    stroke_t.attrs.remove("text-decoration");
     let mut s_stack: Vec<&mut XmlNode> = stroke_t.children.iter_mut().collect();
     while let Some(d) = s_stack.pop() {
         d.attrs.remove("fill");
         d.attrs.remove("fill-opacity");
         d.attrs.remove("fill-rule");
-        d.attrs.remove("text-decoration");
         s_stack.extend(d.children.iter_mut());
     }
     for p in STROKE_PROPS { fill_t.attrs.remove(*p); }
@@ -6283,9 +6394,9 @@ fn take_place(node: &mut XmlNode, here: &Above, before: Place) -> Place {
     let rdy = read("dy", here.tall);
     Place {
         x: read("x", here.wide).or(before.x),
-        y: read("y", here.tall).or(before.y),
+        y: read("y", here.tall).map(|v| v + before.dom).or(before.y),
         dx: rdx.unwrap_or(before.dx),
-        dy: rdy.map_or(before.dy, |d| d + before.dom),
+        dy: rdy.unwrap_or(before.dy),
         dom: before.dom,
     }
 }
@@ -6584,6 +6695,22 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
             }
         }
     }
+    if !ours {
+        let non_blank_po: Vec<&str> = runs
+            .iter()
+            .filter(|r| !r.hidden && !trim_svg_ws(&r.text).is_empty())
+            .map(|r| r.named.get("paint-order").map(String::as_str).unwrap_or("normal"))
+            .collect();
+        if let Some(&first_po) = non_blank_po.first() {
+            if non_blank_po[1..].iter().all(|&po| po == first_po) {
+                if first_po == "stroke" {
+                    named.insert("paint-order", "stroke".into());
+                } else if named.get("paint-order").map(String::as_str) == Some("stroke") {
+                    named.insert("paint-order", "normal".into());
+                }
+            }
+        }
+    }
     named.entry("fill").or_insert_with(|| BLACK.into());
     named.entry("stroke").or_insert_with(|| "none".into());
     if !ours {
@@ -6769,7 +6896,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                     // What stays takes the place that waits, a blank too.
                     let at = if text.is_empty() { Place::default() } else {
                         after_space = ends_in_space(&text, top.here.keep_spaces);
-                        std::mem::take(next)
+                        next.take_pending()
                     };
                     out.push(Run {
                         attrs: top.outer.clone().unwrap_or_default(),

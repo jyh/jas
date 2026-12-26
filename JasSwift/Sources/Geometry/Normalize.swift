@@ -29,10 +29,10 @@ public func normalizeDocument(_ doc: Document) -> Document {
 /// duplicates are normalized. Called by every document reader. Mirrors the
 /// reference implementation's `dedupe_element_ids`.
 ///
-/// The walk descends into the operands a live `CompoundShape` OWNS as well as
-/// into group/layer children: an operand is a real element carrying its own
-/// `common.id`, so it is part of the one document-wide id space the invariant
-/// speaks about.
+/// The walk descends into group/layer children, the operands a live
+/// `CompoundShape` owns, a `TransformedElem`'s child, and `Mask.subtree`:
+/// every owned part carries its own `id`, so it is part of the one
+/// document-wide id space the invariant speaks about.
 public func dedupeElementIds(_ doc: Document) -> Document {
     var seen = Set<String>()
     let layers: [Layer] = doc.layers.map { layer in
@@ -54,7 +54,7 @@ public func dedupeElementIds(_ doc: Document) -> Document {
 /// The first element to use an id keeps it; a later one carrying it has its own
 /// cleared. Twin of Rust `dedupe_ids_walk`.
 private func dedupeIdsWalk(_ elem: Element, _ seen: inout Set<String>) -> Element {
-    elem.mapParts { e in
+    elem.mapPartsIncludingMasks { e in
         guard let id = e.id, !seen.insert(id).inserted else { return e }
         return e.withId(nil)
     }
@@ -99,7 +99,7 @@ private func normalizeTspan(_ ts: Tspan) -> Tspan {
 /// was not named was lost to every file that was opened, one call after it had
 /// been read: in turn the tool origin, the brushes, the gradients and, until
 /// 2026-12-18, the blend mode and the mask.
-private func normalizeElement(_ elem: Element) -> Element {
+private func normalizeOwnPaint(_ elem: Element) -> Element {
     switch elem {
     case .line(var v):
         v.stroke = v.stroke.map(normalizeStroke)
@@ -127,25 +127,38 @@ private func normalizeElement(_ elem: Element) -> Element {
         (v.fill, v.stroke) = (v.fill.map(normalizeFill), v.stroke.map(normalizeStroke))
         v.tspans = v.tspans.map(normalizeTspan)
         return .textPath(v)
-    // Group and Layer carry no color of their own, so normalize touches
-    // ONLY their children. Clone-then-mutate, not a rebuild: the memberwise
-    // rebuild this replaced named 7 of 11 fields and therefore dropped
-    // `blendMode`, `mask`, `isolatedBlending` and `knockoutGroup` from every
-    // group and every layer on the way in (the Swift copy-site omission
-    // class). Gated by `CopySiteOmissionTests`.
-    case .group(let g):
-        return .group(g.withChildren(g.children.map(normalizeElement)))
-    case .layer(let l):
-        return .layer(l.withChildren(l.children.map(normalizeElement)))
+    case .group, .layer:
+        return elem
     case .live(let v):
-        // Phase 1: pass through unchanged. Phase 2 will recursively
-        // normalize operands and fill / stroke like Group does.
-        return .live(v)
+        switch v {
+        case .compoundShape(var cs):
+            (cs.fill, cs.stroke) = (cs.fill.map(normalizeFill), cs.stroke.map(normalizeStroke))
+            return .live(.compoundShape(cs))
+        case .reference(var r):
+            (r.fill, r.stroke) = (r.fill.map(normalizeFill), r.stroke.map(normalizeStroke))
+            return .live(.reference(r))
+        case .recorded(var rec):
+            (rec.fill, rec.stroke) = (rec.fill.map(normalizeFill), rec.stroke.map(normalizeStroke))
+            return .live(.recorded(rec))
+        case .generated(var ge):
+            (ge.fill, ge.stroke) = (ge.fill.map(normalizeFill), ge.stroke.map(normalizeStroke))
+            return .live(.generated(ge))
+        case .transformed:
+            return elem
+        }
     }
+}
+
+private func normalizeElement(_ elem: Element) -> Element {
+    elem.mapPartsIncludingMasks(normalizeOwnPaint)
 }
 
 /// Same clone-then-mutate rule as the `.layer` arm above, and for the same
 /// reason — see its note.
 private func normalizeLayer(_ layer: Layer) -> Layer {
-    layer.withChildren(layer.children.map(normalizeElement))
+    let walked = Element.layer(layer).mapPartsIncludingMasks(normalizeOwnPaint)
+    guard case .layer(let l) = walked else {
+        fatalError("normalizeLayer: layer walk returned a non-layer element")
+    }
+    return l
 }

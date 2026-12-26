@@ -18,11 +18,18 @@ import Testing
         .deletingLastPathComponent()  // JasSwift
         .deletingLastPathComponent()  // repo root
     let fixture = projectRoot.appendingPathComponent("test_fixtures/algorithms/align.json")
-    guard let data = try? Data(contentsOf: fixture),
-          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let vectors = json["vectors"] as? [[String: Any]] else {
-        Issue.record("failed to read \(fixture.path)")
-        return
+    let extremalFixture = projectRoot
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("algorithms/distribute_spacing_extremal.json")
+    var vectors: [[String: Any]] = []
+    for url in [fixture, extremalFixture] {
+        guard let data = try? Data(contentsOf: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let vs = json["vectors"] as? [[String: Any]] else {
+            Issue.record("failed to read \(url.path)")
+            return
+        }
+        vectors.append(contentsOf: vs)
     }
     for v in vectors {
         let name = v["name"] as? String ?? "<unnamed>"

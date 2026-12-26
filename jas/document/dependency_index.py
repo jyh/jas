@@ -18,16 +18,17 @@ It exposes, for the **by-id reference graph only**:
 
 ## Operands are OPAQUE to the by-id graph (locked design)
 
-The node walk recurses into Group/Layer children **only**, never into a
-``CompoundShape``'s operands. Per REFERENCE_GRAPH.md a compound's operands are
-*owned* (they appear under ``operands``, not ``children``), and
-``CompoundShape.dependencies()`` is ``[]``. So the **targetable set** of ids is
-exactly the ids found by walking ``layers + Group/Layer children`` -- *not*
-operand-nested ids. This mirrors the render-time resolver
-(``geometry.live._collect_ref_ids``), which likewise recurses only via the
-``children`` attribute (which only Group/Layer have), never into operands. A
-reference whose target is an operand-nested id is therefore **dangling** (it is
-not in the targetable set) -- this is what pins the operands-opaque decision.
+The node walk recurses into Group/Layer children, ``TransformedElem.child``,
+and ``Mask.subtree`` (for out-edges only), never into a ``CompoundShape``'s
+operands. Per REFERENCE_GRAPH.md a compound's operands are *owned* (they appear
+under ``operands``, not ``children``), and ``CompoundShape.dependencies()`` is
+``[]``. Because no render-time resolver (``geometry.live._collect_ref_ids``)
+descends into operands or ``Mask.subtree``, the **targetable set** of ids is
+the ids found in ``layers`` (Group/Layer children and ``TransformedElem.child``)
+and ``symbols`` -- *not* operand-nested or mask-internal ids. Walking
+``Mask.subtree`` still records out-edges of live references inside a mask (so
+``rdeps`` and ``orphaned_references`` see them), while a reference whose target
+lives only inside an operand or a mask is **dangling** (not in ``targetable``).
 
 ## Determinism
 
@@ -130,12 +131,16 @@ def _walk(
     path: tuple[int, ...] = (),
     prefix: str = "",
     inherited_id: str | None = None,
+    in_mask: bool = False,
 ) -> None:
-    """Walk ``elem`` in canonical pre-order, recursing into **Group/Layer
-    children only** (operands live under a separately-named ``operands`` field
-    and are never entered -- the operands-opaque rule). Records, for every
-    id-bearing element, its id in ``targetable`` and its out-edges in
-    ``out_edges``. An ID-LESS element with out-edges records them under its
+    """Walk ``elem`` in canonical pre-order, recursing into Group/Layer
+    children, ``TransformedElem.child``, and ``Mask.subtree`` (operands live
+    under a separately-named ``operands`` field and are never entered -- the
+    operands-opaque rule). Outside masks, records every id-bearing element's id
+    in ``targetable`` and its out-edges in ``out_edges``. Inside ``Mask.subtree``
+    (``in_mask=True``), ids are NOT added to ``targetable`` (no render resolver
+    resolves mask-internal ids), but live references still record their
+    out-edges. An ID-LESS element with out-edges records them under its
     enclosing ``TransformedElem``'s id (when wrapped) or its :func:`path_key`
     and is NOT targetable (nothing can name it).
 
@@ -145,15 +150,24 @@ def _walk(
     eid = getattr(elem, "id", None)
     next_inherited = inherited_id
     if eid is not None:
-        # Insert the node into the targetable set (first occurrence wins).
-        if eid not in targetable:
-            targetable.add(eid)
+        if not in_mask:
+            # Insert the node into the targetable set (first occurrence wins).
+            if eid not in targetable:
+                targetable.add(eid)
+                edges = _element_dependencies(elem)
+                if edges:
+                    out_edges[eid] = edges
+                next_inherited = eid
+            else:
+                next_inherited = None
+        else:
+            # Mask-internal ids are not targetable by any resolver, so they
+            # stay out of ``targetable``, while references inside a mask still
+            # record their out-edges.
             edges = _element_dependencies(elem)
-            if edges:
+            if edges and eid not in out_edges:
                 out_edges[eid] = edges
             next_inherited = eid
-        else:
-            next_inherited = None
     else:
         edges = _element_dependencies(elem)
         if edges:
@@ -165,9 +179,20 @@ def _walk(
     children = getattr(elem, "children", None)
     if children is not None:
         for i, child in enumerate(children):
-            _walk(child, targetable, out_edges, path + (i,), prefix, None)
+            _walk(child, targetable, out_edges, path + (i,), prefix, None, in_mask)
     elif getattr(elem, "child", None) is not None:
-        _walk(elem.child, targetable, out_edges, path + (0,), prefix, next_inherited)
+        _walk(elem.child, targetable, out_edges, path + (0,), prefix, next_inherited, in_mask)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        _walk(
+            mask.subtree,
+            targetable,
+            out_edges,
+            (),
+            path_key(path, prefix) + "/mask",
+            None,
+            True,
+        )
 
 
 def dependency_index(doc: "Document") -> DependencyIndex:
@@ -175,8 +200,8 @@ def dependency_index(doc: "Document") -> DependencyIndex:
     function; no document state is mutated. See the module docs for the locked
     semantics. Mirrors the Rust ``dependency_index``."""
     # Phase 1: gather the node set (targetable ids) and raw out-edges by walking
-    # layers + Group/Layer children (operands stay opaque), THEN the master
-    # store (SYMBOLS.md §6). Including doc.symbols puts master ids in the
+    # layers (Group/Layer children, TransformedElem.child, and Mask.subtree for
+    # edges only; operands stay opaque), THEN the master store (SYMBOLS.md §6). Including doc.symbols puts master ids in the
     # targetable set so an instance -> master is not dangling, and
     # rdeps[master] lists the master's instances. Masters are walked with the
     # SAME operands-opaque discipline as layers; their OWN id is targetable (a
@@ -407,27 +432,35 @@ def _dfs_cycles(
 # reference graph the index exposes, so it lives here next to ``rdeps``.
 
 
-def _collect_ids(elem: "Element", ids: set[str], path: tuple[int, ...] = ()) -> None:
+def _collect_ids(
+    elem: "Element",
+    ids: set[str],
+    path: tuple[int, ...] = (),
+    prefix: str = "",
+) -> None:
     """Collect every id-bearing element id within ``elem``'s subtree, recursing
-    into **Group/Layer children only** -- the SAME walk discipline as
-    :func:`_walk`: a ``CompoundShape``'s operands are opaque (only Group/Layer
-    expose a ``children`` attribute; operands live under ``operands`` and are
-    never entered), so an id that exists only inside an operand is not a node and
-    is not collected. An id-less referrer is collected by its :func:`path_key`
-    (``path`` is ``elem``'s own path), so a referrer deleted with its target is
-    not orphaned. The set de-dups inherently (first occurrence still inserts
-    it)."""
+    into **Group/Layer children, TransformedElem.child, and Mask.subtree** --
+    the SAME walk discipline as :func:`_walk`: a ``CompoundShape``'s operands
+    are opaque (only Group/Layer expose a ``children`` attribute; operands live
+    under ``operands`` and are never entered), so an id that exists only inside
+    an operand is not a node and is not collected. An id-less referrer is
+    collected by its :func:`path_key` (``path`` is ``elem``'s own path), so a
+    referrer deleted with its target is not orphaned. The set de-dups
+    inherently (first occurrence still inserts it)."""
     eid = getattr(elem, "id", None)
     if eid is not None:
         ids.add(eid)
     elif _element_dependencies(elem):
-        ids.add(path_key(path))
+        ids.add(path_key(path, prefix))
     children = getattr(elem, "children", None)
     if children is not None:
         for i, child in enumerate(children):
-            _collect_ids(child, ids, path + (i,))
+            _collect_ids(child, ids, path + (i,), prefix)
     elif getattr(elem, "child", None) is not None:
-        _collect_ids(elem.child, ids, path + (0,))
+        _collect_ids(elem.child, ids, path + (0,), prefix)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        _collect_ids(mask.subtree, ids, (), path_key(path, prefix) + "/mask")
 
 
 def orphaned_references(

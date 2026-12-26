@@ -217,3 +217,87 @@ def test_x_on_an_identity_transform_lands_where_it_was_typed():
     store = _wired(model)
     store.set_panel(PID, "prop_x", 100.0)
     assert selection_evaluated_bounds(model.document)[0] == pytest.approx(100.0, abs=1e-9)
+
+
+def test_half_turn_reads_positive_180():
+    """Row 906(a): every half turn (rotate(180) from SVG, 180 typed, two
+    quarter turns in either direction, and -180 typed) reads +180 in the
+    Properties panel, while other angles keep their sign."""
+    import dataclasses
+    import math
+    from document.controller import Controller
+    from document.document import ElementSelection
+    from document.model import Model
+    from geometry.element import Transform
+    from geometry.svg import svg_to_document
+    from workspace_interpreter.effects import apply_properties_field
+
+    def read_rot(model) -> float:
+        store = _wired(model)
+        sync_properties_panel_from_selection(store, model)
+        return store.get_panel(PID, "prop_rotation")
+
+    # 1. SVG rotate(180) produces exact (-1, 0, 0, -1): must read +180, not -180.
+    doc = svg_to_document(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+        '<rect x="10" y="20" width="30" height="40" transform="rotate(180)"/></svg>'
+    )
+    doc = dataclasses.replace(doc, selection=(ElementSelection.all((0, 0)),))
+    m_svg = Model(doc)
+    assert read_rot(m_svg) == 180.0
+
+    # 2. 180 typed into prop_rotation.
+    m_pos = _model(x=10.0, y=20.0, width=30.0, height=40.0)
+    s_pos = _wired(m_pos)
+    s_pos.set_panel(PID, "prop_rotation", 180.0)
+    sync_properties_panel_from_selection(s_pos, m_pos)
+    assert s_pos.get_panel(PID, "prop_rotation") == 180.0
+
+    # 3. Two quarter turns (both CW +90 twice and CCW -90 twice).
+    t_cw2 = Transform.rotate(90.0).multiply(Transform.rotate(90.0))
+    t_ccw2 = Transform.rotate(-90.0).multiply(Transform.rotate(-90.0))
+    assert read_rot(_model(x=10.0, y=20.0, width=30.0, height=40.0, transform=t_cw2)) == 180.0
+    assert read_rot(_model(x=10.0, y=20.0, width=30.0, height=40.0, transform=t_ccw2)) == 180.0
+
+    # 4. -180 typed into prop_rotation.
+    m_neg = _model(x=10.0, y=20.0, width=30.0, height=40.0)
+    s_neg = _wired(m_neg)
+    s_neg.set_panel(PID, "prop_rotation", -180.0)
+    sync_properties_panel_from_selection(s_neg, m_neg)
+    assert s_neg.get_panel(PID, "prop_rotation") == 180.0
+
+    # 5. Near-half-turn rounding to -180.00 at 2 decimals also reads +180.
+    t_near = Transform(a=-1.0, b=1e-5, c=-1e-5, d=-1.0, e=0.0, f=0.0)
+    assert read_rot(_model(x=10.0, y=20.0, width=30.0, height=40.0, transform=t_near)) == 180.0
+
+    # Controls: 0/360 read +0.0, other angles keep their sign.
+    rot_360 = read_rot(_model(x=10.0, y=20.0, width=30.0, height=40.0, transform=Transform.rotate(360.0)))
+    assert rot_360 == 0.0 and math.copysign(1.0, rot_360) > 0
+    assert read_rot(_model(x=10.0, y=20.0, width=30.0, height=40.0, transform=Transform.rotate(90.0))) == -90.0
+    assert read_rot(_model(x=10.0, y=20.0, width=30.0, height=40.0, transform=Transform.rotate(-90.0))) == 90.0
+    assert read_rot(_model(x=10.0, y=20.0, width=30.0, height=40.0, transform=Transform.rotate(179.0))) == -179.0
+    assert read_rot(_model(x=10.0, y=20.0, width=30.0, height=40.0, transform=Transform.rotate(-179.0))) == 179.0
+
+    # 6. Multi-selection with two shapes at 180 deg: reads +180 and re-committing
+    # 180 computes a 0 deg delta (exact identity, not a 360 deg turn).
+    multi_doc = svg_to_document(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">'
+        '<rect x="10" y="20" width="30" height="40" transform="rotate(180)"/>'
+        '<rect x="80" y="20" width="30" height="40" transform="rotate(180)"/>'
+        '</svg>'
+    )
+    multi_doc = dataclasses.replace(
+        multi_doc,
+        selection=(ElementSelection.all((0, 0)), ElementSelection.all((0, 1))),
+    )
+    m_multi = Model(multi_doc)
+    s_multi = _wired(m_multi)
+    sync_properties_panel_from_selection(s_multi, m_multi)
+    assert s_multi.get_panel(PID, "prop_rotation") == 180.0
+    before_t0 = m_multi.document.get_element((0, 0)).transform
+    before_t1 = m_multi.document.get_element((0, 1)).transform
+    apply_properties_field(Controller(m_multi), "rotation", 180.0)
+    sync_properties_panel_from_selection(s_multi, m_multi)
+    assert s_multi.get_panel(PID, "prop_rotation") == 180.0
+    assert m_multi.document.get_element((0, 0)).transform == before_t0
+    assert m_multi.document.get_element((0, 1)).transform == before_t1

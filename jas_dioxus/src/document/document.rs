@@ -309,7 +309,7 @@ impl Document {
     pub fn element_ids(&self) -> HashSet<String> {
         let mut out = HashSet::new();
         for top in self.layers.iter().chain(&self.symbols) {
-            crate::geometry::element::for_each_part(top, &mut |e| out.extend(e.common().id.clone()));
+            crate::geometry::element::for_each_part_including_masks(top, &mut |e| out.extend(e.common().id.clone()));
         }
         out
     }

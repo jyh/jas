@@ -259,3 +259,68 @@ private func rectAt(_ x: Double, _ y: Double) -> Element {
     let doc = docWith([abAt("a", 0, 0), abAt("b", 500, 0)], [moved])
     #expect(deletableEmptyArtboardIds(doc) == ["a"])
 }
+
+/// Row 906(a): every half turn (`rotate(180)` from SVG, `180` typed, two
+/// quarter turns in either direction, `-180` typed, and near-half-turn
+/// rounding to `-180.00`) reads `+180` in the Properties panel.
+@Test func halfTurnReadsPositive180() {
+    func rotOf(_ t: Transform) -> Double? {
+        let m = propModel([rectT(10, 20, 30, 40, t)], selected: [[0, 0]])
+        return propertiesPanelLiveOverrides(model: m)["prop_rotation"] as? Double
+    }
+
+    // 1. SVG rotate(180)
+    let rawSvgDoc = svgToDocument(
+        #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="10" y="20" width="30" height="40" transform="rotate(180)"/></svg>"#
+    )
+    let svgDoc = Document(layers: rawSvgDoc.layers, selectedLayer: 0, selection: [ElementSelection.all([0, 0])])
+    let svgRot = propertiesPanelLiveOverrides(model: Model(document: svgDoc))["prop_rotation"] as? Double
+    #expect(svgRot == 180.0)
+
+    // 2. 180 typed
+    let mPos = propModel([rectT(10, 20, 30, 40)], selected: [[0, 0]])
+    applyPropertiesField(controller: Controller(model: mPos), field: "rotation", value: 180.0)
+    #expect((propertiesPanelLiveOverrides(model: mPos)["prop_rotation"] as? Double) == 180.0)
+
+    // 3. Two quarter turns (CW and CCW)
+    let tCw2 = Transform.rotate(90).multiply(Transform.rotate(90))
+    let tCcw2 = Transform.rotate(-90).multiply(Transform.rotate(-90))
+    #expect(rotOf(tCw2) == 180.0)
+    #expect(rotOf(tCcw2) == 180.0)
+
+    // 4. -180 typed
+    let mNeg = propModel([rectT(10, 20, 30, 40)], selected: [[0, 0]])
+    applyPropertiesField(controller: Controller(model: mNeg), field: "rotation", value: -180.0)
+    #expect((propertiesPanelLiveOverrides(model: mNeg)["prop_rotation"] as? Double) == 180.0)
+
+    // 5. Near-half-turn rounding to -180.00
+    let tNear = Transform(a: -1, b: 1e-5, c: -1e-5, d: -1, e: 0, f: 0)
+    #expect(rotOf(tNear) == 180.0)
+
+    // Controls: 360 -> +0.0, other angles keep their sign.
+    let r360 = rotOf(Transform.rotate(360)) ?? -1
+    #expect(r360 == 0.0 && r360.sign == .plus)
+    #expect(rotOf(Transform.rotate(90)) == -90.0)
+    #expect(rotOf(Transform.rotate(-90)) == 90.0)
+    #expect(rotOf(Transform.rotate(179)) == -179.0)
+    #expect(rotOf(Transform.rotate(-179)) == 179.0)
+
+    // 6. Multi-selection with two shapes at 180 deg: reads +180 and re-committing
+    // 180 computes a 0 deg delta (exact identity, not a 360 deg turn).
+    let rawMultiDoc = svgToDocument(
+        #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect x="10" y="20" width="30" height="40" transform="rotate(180)"/><rect x="80" y="20" width="30" height="40" transform="rotate(180)"/></svg>"#
+    )
+    let multiDoc = Document(
+        layers: rawMultiDoc.layers,
+        selectedLayer: 0,
+        selection: [ElementSelection.all([0, 0]), ElementSelection.all([0, 1])]
+    )
+    let mMulti = Model(document: multiDoc)
+    #expect((propertiesPanelLiveOverrides(model: mMulti)["prop_rotation"] as? Double) == 180.0)
+    let beforeT0 = mMulti.document.tryGetElement([0, 0])?.transform
+    let beforeT1 = mMulti.document.tryGetElement([0, 1])?.transform
+    applyPropertiesField(controller: Controller(model: mMulti), field: "rotation", value: 180.0)
+    #expect((propertiesPanelLiveOverrides(model: mMulti)["prop_rotation"] as? Double) == 180.0)
+    #expect(mMulti.document.tryGetElement([0, 0])?.transform == beforeT0)
+    #expect(mMulti.document.tryGetElement([0, 1])?.transform == beforeT1)
+}

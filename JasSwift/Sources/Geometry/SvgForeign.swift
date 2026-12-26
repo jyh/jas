@@ -2472,6 +2472,52 @@ private func isRead(_ n: XMLElement) -> Bool {
     shapeTags.contains(n.tag) || ["g", "a", "switch", "svg", "use", "text"].contains(n.tag)
 }
 
+/// Server tags inside `<defs>` that must survive when an enclosing container
+/// (such as `<g>`) is dropped as a non-master during `openUses`.
+private let defsServerTags: Set<String> = [
+    "mask", "clipPath", "linearGradient", "radialGradient",
+    "pattern", "filter", "marker", "defs", "symbol",
+]
+
+/// Keep paint, mask, clip, and defs servers nested inside a dropped `<defs>`
+/// master, preserving enclosing `<g>`/`<a>` shells (without `id`) for inherited
+/// attributes while dropping shapes and non-server elements.
+private func salvageDefsServers(_ root: XMLElement) -> [XMLElement] {
+    enum Frame {
+        case enter(XMLElement)
+        case exit(XMLElement, Int)
+    }
+    var stack: [Frame] = [.enter(root)]
+    var out: [XMLElement] = []
+    while let frame = stack.popLast() {
+        switch frame {
+        case .enter(let node):
+            if defsServerTags.contains(node.tag) {
+                out.append(node)
+                continue
+            }
+            let kids = elements(node)
+            let base = out.count
+            stack.append(.exit(node, base))
+            for c in kids.reversed() {
+                stack.append(.enter(c))
+            }
+        case .exit(let node, let base):
+            let surviving = Array(out[base...])
+            out.removeSubrange(base...)
+            if surviving.isEmpty { continue }
+            if node.tag == "g" || node.tag == "a" {
+                node.removeAttribute(forName: "id")
+                move(surviving, to: node)
+                out.append(node)
+            } else {
+                out.append(contentsOf: surviving)
+            }
+        }
+    }
+    return out
+}
+
 /// Iteratively deep-copy an `XMLElement` tree without recursing on the call
 /// stack (Foundation's `XMLNode.copy()` can recurse on deep trees). When
 /// `stripIds` is true, drops `id` attributes from every copied element.
@@ -2588,7 +2634,15 @@ private func openUses(_ root: XMLElement, _ rootAbove: Above) {
     }
     let kept = Set(masters.map(ObjectIdentifier.init))
     for (child, from) in zip(elements(root), elements(source)) where child.tag == "defs" {
-        for (m, same) in zip(elements(child), elements(from)) where isRead(m) && !kept.contains(ObjectIdentifier(same)) { m.detach() }
+        var newDefs: [XMLNode] = []
+        for (m, same) in zip(elements(child), elements(from)) {
+            if !isRead(m) || kept.contains(ObjectIdentifier(same)) {
+                newDefs.append(m)
+            } else {
+                newDefs.append(contentsOf: salvageDefsServers(m))
+            }
+        }
+        move(newDefs, to: child)
     }
     opening.walk(root)
 }
@@ -4768,6 +4822,11 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             while true {
                 here = above
                 if node.said(clipSkipAttr) != nil { here.inClip = false }
+                if here.inClip {
+                    node.say("mask", nil)
+                    node.say("mask-mode", nil)
+                    node.say("jas:mask", nil)
+                }
                 takeNamed(node, &here)
                 let tag = node.tag
                 let ovRaw = node.said("overflow")
@@ -5095,8 +5154,43 @@ private func takeNamed(_ node: XMLElement, _ here: inout Above) {
     }
     if let rawFw = node.said("font-weight") {
         let fwS = trimSvgWs(rawFw)
+        let fwLow = cssAsciiLower(fwS)
         if isCssCalc(fwS) {
             node.say("font-weight", parseCssFontWeightNum(fwS))
+        } else if fwLow == "bolder" || fwLow == "lighter" {
+            let parentFw = trimSvgWs(here.named["font-weight"] ?? "normal")
+            let pLow = cssAsciiLower(parentFw)
+            let pw: Double
+            if pLow == "bold" {
+                pw = 700.0
+            } else if pLow == "normal" || pLow.isEmpty {
+                pw = 400.0
+            } else if let v = parseSvgNumberStrict(parentFw), v.isFinite {
+                pw = v
+            } else {
+                pw = 400.0
+            }
+            let resFw: String
+            if fwLow == "bolder" {
+                if pw < 350.0 {
+                    resFw = "400"
+                } else if pw < 550.0 {
+                    resFw = "700"
+                } else if pw < 900.0 {
+                    resFw = "900"
+                } else {
+                    resFw = parentFw
+                }
+            } else if pw < 100.0 {
+                resFw = parentFw
+            } else if pw < 550.0 {
+                resFw = "100"
+            } else if pw < 750.0 {
+                resFw = "400"
+            } else {
+                resFw = "700"
+            }
+            node.say("font-weight", resFw)
         }
     }
     if let rawAb = node.said("alignment-baseline") {
@@ -5622,8 +5716,6 @@ private func boxOpenedSymbols(_ root: XMLElement) {
         guard copy.tag == "symbol" else { continue }
         let useW = copy.said(svgUseWidthAttr)
         let useH = copy.said(svgUseHeightAttr)
-        copy.removeAttribute(forName: svgUseWidthAttr)
-        copy.removeAttribute(forName: svgUseHeightAttr)
         let sized = useW != nil || useH != nil || copy.said("width") != nil || copy.said("height") != nil
         let hasBoxAttr = copy.said("viewBox") != nil || copy.said("x") != nil || copy.said("y") != nil
         let cuts = nestedSvgClips(copy)
@@ -5636,9 +5728,9 @@ private func boxOpenedSymbols(_ root: XMLElement) {
         let boxed = hasBoxAttr || (sized && (cuts || asksItsBox(copy)))
         copy.name = boxed ? "svg" : "g"
         if softCut { copy.say(svgSoftVpClipAttr, "") }
-        if boxed {
-            if let w = useW { copy.say("width", w) }
-            if let h = useH { copy.say("height", h) }
+        if !boxed {
+            copy.removeAttribute(forName: svgUseWidthAttr)
+            copy.removeAttribute(forName: svgUseHeightAttr)
         }
     }
 }
@@ -5664,9 +5756,13 @@ private func asksItsBox(_ root: XMLElement) -> Bool {
             return true
         }
         if n.tag == "svg"
-            && ["width", "height"].contains(where: { p in
-                guard let v = n.said(p) else { return true }
-                return lengthVp(v, 1.0, 16.0, 16.0, 300.0, 150.0, clampNonNeg: false) == nil
+            && [("width", svgUseWidthAttr), ("height", svgUseHeightAttr)].contains(where: { p, up in
+                ![up, p].contains(where: { attr in
+                    guard let s = n.said(attr),
+                          let v = lengthVp(s, 1.0, 16.0, 16.0, 300.0, 150.0, clampNonNeg: true)
+                    else { return false }
+                    return v >= 0.0
+                })
             })
         {
             return true
@@ -5712,12 +5808,18 @@ private func aspectWords(_ said: String?) -> (String, Bool) {
 }
 
 func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double, rootFont: Double = 16, rootVw: Double = 300.0, rootVh: Double = 150.0) -> (tf: String?, childW: Double, childH: Double, clip: [Double]?) {
-    func side(_ p: String, _ whole: Double, _ or: Double) -> Double {
+    func side(_ p: String, _ useP: String?, _ whole: Double, _ or: Double) -> Double {
         let clamp = (p == "width" || p == "height")
-        return node.said(p).flatMap { lengthVp($0, whole, font, rootFont, rootVw, rootVh, clampNonNeg: clamp) } ?? or
+        for attr in [useP, p].compactMap({ $0 }) {
+            if let v = node.said(attr).flatMap({ lengthVp($0, whole, font, rootFont, rootVw, rootVh, clampNonNeg: clamp) }),
+               !clamp || v >= 0 {
+                return v
+            }
+        }
+        return or
     }
-    let (x, y) = (side("x", parentW, 0), side("y", parentH, 0))
-    let (w, h) = (side("width", parentW, parentW), side("height", parentH, parentH))
+    let (x, y) = (side("x", nil, parentW, 0), side("y", nil, parentH, 0))
+    let (w, h) = (side("width", svgUseWidthAttr, parentW, parentW), side("height", svgUseHeightAttr, parentH, parentH))
     var (sx, sy, tx, ty) = (1.0, 1.0, x, y)
     var (cw, ch) = (w, h)
     if let vb = viewBox(node) {
@@ -5746,6 +5848,8 @@ func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font
 /// `overflow="visible"` (SVG 1.1 §14.3.3, Row 592a).
 private func openInnerDrawing(_ node: XMLElement, _ here: inout Above) {
     let vp = innerSvgViewport(node, parentW: here.wide, parentH: here.tall, font: here.font, rootFont: here.rootFont, rootVw: here.rootVw, rootVh: here.rootVh)
+    node.removeAttribute(forName: svgUseWidthAttr)
+    node.removeAttribute(forName: svgUseHeightAttr)
     let clips = here.overflowClips
     node.name = "g"
     (here.wide, here.tall) = (vp.childW, vp.childH)
@@ -5787,7 +5891,7 @@ private struct Place {
     var y: Double?
     var dx = 0.0
     var dy = 0.0
-    /// The part of `dy` that is the text's `dominant-baseline`: a nearer `dy` does not take it away.
+    /// Dominant-baseline shift applied to every absolute `y` in the text.
     var dom = 0.0
 }
 
@@ -6241,10 +6345,9 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let rawStartDy = start.dy
     if let b = textDomB {
         domDy = belowBaseline(b) * here.font
-        start.dy += domDy
         start.dom = domDy
     }
-    let (x, y) = (start.x ?? 0, start.y ?? 0)
+    let (x, y) = (start.x ?? 0, (start.y ?? 0) + domDy)
     (start.x, start.y) = (nil, nil)
     let origStartDy = start.dy
     if hasTp && ours {
@@ -6323,7 +6426,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
                     hidden: topHere.hidden, ab: topHere.ab
                 ))
-                if letters { nxt = Place() }
+                if letters { nxt = Place(dom: nxt.dom) }
             } else if let e = child as? XMLElement {
                 e.detach()
                 if isDisplayNone(e) { continue }
@@ -6352,7 +6455,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         seenLetters = true
                     }
                     segments.append(.textPath(node: e, here: tpHere, runs: tpRuns, endPt: endPt, tpX: tpX, tpShiftUp: tpShiftUp, tpDomB: tpDomB, tpDomDy: tpDomDy))
-                    if endPt != nil { nxt = Place() }
+                    if endPt != nil { nxt = Place(dom: domDy) }
                 } else if isSvgTag(e.tag, "a") && linksWithTp.contains(ObjectIdentifier(e)) {
                     var inner = topHere
                     takeNamed(e, &inner)
@@ -6658,13 +6761,11 @@ private func splitOnePaintOrderText(_ tNode: XMLElement, inClip: Bool) {
     strokeT.say("fill", "none")
     strokeT.say("fill-opacity", nil)
     strokeT.say("fill-rule", nil)
-    strokeT.say("text-decoration", nil)
     var sStack = elements(strokeT)
     while let d = sStack.popLast() {
         d.say("fill", nil)
         d.say("fill-opacity", nil)
         d.say("fill-rule", nil)
-        d.say("text-decoration", nil)
         sStack.append(contentsOf: elements(d))
     }
     for p in strokePropNames { fillT.say(p, nil) }
@@ -6722,9 +6823,10 @@ private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place) -> Pl
     }
     let rdx = read("dx", here.wide)
     let rdy = read("dy", here.tall)
-    return Place(x: read("x", here.wide) ?? before.x, y: read("y", here.tall) ?? before.y,
+    return Place(x: read("x", here.wide) ?? before.x,
+                 y: read("y", here.tall).map { $0 + before.dom } ?? before.y,
                  dx: rdx ?? before.dx,
-                 dy: rdy.map { $0 + before.dom } ?? before.dy,
+                 dy: rdy ?? before.dy,
                  dom: before.dom)
 }
 
@@ -6965,6 +7067,16 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             }
         }
     }
+    if !ours {
+        let nonBlankPo = runs.filter { !$0.hidden && !trimmed($0.text).isEmpty }.map { $0.named["paint-order"] ?? "normal" }
+        if let firstPo = nonBlankPo.first, nonBlankPo.dropFirst().allSatisfy({ $0 == firstPo }) {
+            if firstPo == "stroke" {
+                named["paint-order"] = "stroke"
+            } else if named["paint-order"] == "stroke" {
+                named["paint-order"] = "normal"
+            }
+        }
+    }
     if named["fill"] == nil { named["fill"] = black }
     if named["stroke"] == nil { named["stroke"] = "none" }
     if !ours {
@@ -7126,7 +7238,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             // What stays takes the place that waits, a blank too.
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
                            at: next, font: here.font, hidden: here.hidden, ab: ours ? nil : here.ab))
-            next = Place()
+            next = Place(dom: next.dom)
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && cssAsciiLower(trimSvgWs(disp)) == "none" {
                 // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker
