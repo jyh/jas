@@ -675,17 +675,20 @@ _IN_DRAWN_FALLBACK: bool = False
 
 
 def _clear_ids(elem: Element) -> Element:
-    """Return a copy of ``elem`` with ``id=None`` on itself and every owned part."""
-    out = dataclasses.replace(elem, id=None) if hasattr(elem, "id") else elem
-    if isinstance(out, Group):
-        return dataclasses.replace(out, children=tuple(_clear_ids(c) for c in out.children))
-    if isinstance(out, Layer):
-        return dataclasses.replace(out, children=tuple(_clear_ids(c) for c in out.children))
-    if isinstance(out, CompoundShape):
-        return dataclasses.replace(out, operands=tuple(_clear_ids(o) for o in out.operands))
-    if isinstance(out, TransformedElem):
-        return dataclasses.replace(out, child=_clear_ids(out.child))
-    return out
+    """Return a copy of ``elem`` with ``id=None`` on itself and every owned part (including mask subtrees)."""
+    kwargs: dict = {}
+    if hasattr(elem, "id"):
+        kwargs["id"] = None
+    if isinstance(elem, (Group, Layer)):
+        kwargs["children"] = tuple(_clear_ids(c) for c in elem.children)
+    elif isinstance(elem, CompoundShape):
+        kwargs["operands"] = tuple(_clear_ids(o) for o in elem.operands)
+    elif isinstance(elem, TransformedElem):
+        kwargs["child"] = _clear_ids(elem.child)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        kwargs["mask"] = dataclasses.replace(mask, subtree=_clear_ids(mask.subtree))
+    return dataclasses.replace(elem, **kwargs) if kwargs else elem
 
 
 class _ExportOriginals:

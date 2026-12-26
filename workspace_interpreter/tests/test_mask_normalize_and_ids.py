@@ -1,0 +1,138 @@
+"""Shared parity corpus (``test_fixtures/algorithms/mask_normalize_and_ids.json``)
+for Item 266 (F-246-08 + Item 261 (5)): ``normalize_document``,
+``dedupe_element_ids``, ``clear_ids``, ``element_ids``, and paste
+``_settle_names`` descend into ``Mask.subtree`` (as well as
+``TransformedElem.child`` and ``CompoundShape.operands``).
+
+Twin runners:
+- Rust: ``jas_dioxus/src/geometry/normalize.rs::mask_normalize_and_ids_corpus``
+- Swift: ``JasSwift/Tests/Geometry/SvgTests.swift::maskNormalizeAndIdsCorpus``
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import os
+import sys
+
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+_JAS = os.path.join(_ROOT, "jas")
+if _JAS not in sys.path:
+    sys.path.insert(0, _JAS)
+
+from document.controller import Controller, element_ids
+from document.document import Document, ElementSelection, Selection
+from document.model import Model
+from document.op_apply import apply_paste
+from geometry.element import (
+    Color,
+    CompoundOperation,
+    CompoundShape,
+    Fill,
+    Group,
+    Layer,
+    Rect,
+    RgbColor,
+    Transform,
+    TransformedElem,
+    clear_ids,
+)
+from geometry.normalize import normalize_document
+from geometry.svg import document_to_svg, svg_to_document
+
+_FIXTURE = os.path.join(
+    _ROOT, "test_fixtures", "algorithms", "mask_normalize_and_ids.json"
+)
+
+
+def _walk_all_with_masks(elem):
+    yield elem
+    for c in getattr(elem, "children", None) or ():
+        yield from _walk_all_with_masks(c)
+    for o in getattr(elem, "operands", None) or ():
+        yield from _walk_all_with_masks(o)
+    if getattr(elem, "child", None) is not None:
+        yield from _walk_all_with_masks(elem.child)
+    if getattr(elem, "mask", None) is not None:
+        yield from _walk_all_with_masks(elem.mask.subtree)
+
+
+def test_mask_normalize_and_ids_corpus():
+    with open(_FIXTURE, encoding="utf-8") as f:
+        data = json.load(f)
+
+    # 1. normalize_document normalizes rgba inside Mask.subtree
+    doc = svg_to_document(data["normalize_mask_svg"])
+    host = doc.layers[0].children[0]
+    assert host.mask is not None
+    mask_rects = [e for e in _walk_all_with_masks(host.mask.subtree) if isinstance(e, Rect)]
+    assert len(mask_rects) == 1
+    mr = mask_rects[0]
+    assert mr.fill is not None
+    assert abs(mr.fill.color.alpha - 1.0) < 1e-6, f"mask fill color alpha={mr.fill.color.alpha}"
+    assert abs(mr.fill.opacity - 0.5) < 1e-6, f"mask fill opacity={mr.fill.opacity}"
+    assert mr.stroke is not None
+    assert abs(mr.stroke.color.alpha - 1.0) < 1e-6, f"mask stroke color alpha={mr.stroke.color.alpha}"
+    assert abs(mr.stroke.opacity - 0.25) < 1e-6, f"mask stroke opacity={mr.stroke.opacity}"
+
+    # Also TransformedElem.child and CompoundShape.operands in normalize_document
+    raw_rect = Rect(x=0, y=0, width=10, height=10, fill=Fill(color=RgbColor(1.0, 0.0, 0.0, 0.5), opacity=1.0))
+    wrapped = TransformedElem(child=raw_rect, transform=Transform.scale(2.0, 2.0), scale_strokes=False)
+    comp = CompoundShape(operation=CompoundOperation.UNION, operands=(raw_rect,))
+    norm_doc = normalize_document(Document(layers=(Layer(name="L", children=(wrapped, comp)),)))
+    w_child = norm_doc.layers[0].children[0].child
+    c_op = norm_doc.layers[0].children[1].operands[0]
+    assert abs(w_child.fill.color.alpha - 1.0) < 1e-6 and abs(w_child.fill.opacity - 0.5) < 1e-6
+    assert abs(c_op.fill.color.alpha - 1.0) < 1e-6 and abs(c_op.fill.opacity - 0.5) < 1e-6
+
+    # 2a. dedupe_element_ids: canvas element first, mask duplicate cleared
+    d2a = svg_to_document(data["dedupe_canvas_then_mask_svg"])
+    first_r, host_r = d2a.layers[0].children[0], d2a.layers[0].children[1]
+    assert first_r.id == "dup"
+    assert host_r.mask is not None
+    mask_ids = [e.id for e in _walk_all_with_masks(host_r.mask.subtree) if e.id is not None]
+    assert "dup" not in mask_ids, f"duplicate id survived in mask: {mask_ids}"
+    assert "mg" in mask_ids
+
+    # 2b. dedupe_element_ids: mask first, later canvas duplicate cleared
+    d2b = svg_to_document(data["dedupe_mask_then_canvas_svg"])
+    host_first, later_r = d2b.layers[0].children[0], d2b.layers[0].children[1]
+    assert host_first.mask is not None
+    mask_ids_b = [e.id for e in _walk_all_with_masks(host_first.mask.subtree) if e.id is not None]
+    assert "dup" in mask_ids_b
+    assert later_r.id is None, f"later canvas duplicate survived: {later_r.id}"
+
+    # 2c. dedupe_element_ids: host and its own mask share id -> host keeps it, mask cleared
+    d2c = svg_to_document(data["dedupe_host_and_own_mask_svg"])
+    host_c = d2c.layers[0].children[0]
+    assert host_c.id == "same"
+    assert host_c.mask is not None
+    mask_ids_c = [e.id for e in _walk_all_with_masks(host_c.mask.subtree) if e.id is not None]
+    assert "same" not in mask_ids_c, f"own-mask duplicate survived: {mask_ids_c}"
+
+    # 3. clear_ids / copy_selection clears ids inside mask subtree
+    d3 = svg_to_document(data["copy_and_paste_masked_svg"])
+    assert {"mhost", "mg1", "mr1"} <= element_ids(d3)
+    cleared = clear_ids(d3.layers[0].children[0])
+    cleared_ids = [e.id for e in _walk_all_with_masks(cleared) if e.id is not None]
+    assert cleared_ids == [], f"clear_ids left mask ids: {cleared_ids}"
+
+    m3 = Model(document=dataclasses.replace(d3, selection=Selection([ElementSelection.all((0, 0))])))
+    Controller(m3).copy_selection(10.0, 0.0)
+    copied = m3.document.layers[0].children[1]
+    copied_ids = [e.id for e in _walk_all_with_masks(copied) if e.id is not None]
+    assert copied_ids == [], f"copy_selection left mask ids: {copied_ids}"
+
+    # 4. paste renames mask ids so no duplicate XML ids exist in document
+    m4 = Model(document=d3)
+    pasted_svg = document_to_svg(d3)
+    assert apply_paste(m4, pasted_svg, 20.0, False)
+    all_ids = [
+        e.id
+        for layer in m4.document.layers
+        for e in _walk_all_with_masks(layer)
+        if getattr(e, "id", None) is not None
+    ]
+    assert len(all_ids) == len(set(all_ids)), f"paste produced duplicate ids: {all_ids}"
+    assert {"mhost", "mg1", "mr1", "mhost-2", "mg1-2", "mr1-2"} <= set(all_ids), f"got {all_ids}"

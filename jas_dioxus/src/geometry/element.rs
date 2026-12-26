@@ -2769,7 +2769,7 @@ pub fn remap_cp_selection_after_move(
 /// one that is taken (`op_apply::settle_names`). See the stable-identity
 /// initiative (VISION.md §6.2).
 pub fn clear_ids(elem: &mut Element) {
-    for_each_part_mut(elem, &mut |e| e.common_mut().id = None);
+    for_each_part_including_masks_mut(elem, &mut |e| e.common_mut().id = None);
 }
 
 /// Call `f` on `elem` and on every element it is made of, each before its own
@@ -2809,6 +2809,50 @@ pub fn for_each_part_mut(elem: &mut Element, f: &mut dyn FnMut(&mut Element)) {
             super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Recorded(_)
             | super::live::LiveVariant::Generated(_) => {}
         }
+    }
+}
+
+/// Like [`for_each_part`], plus every element inside any attached `mask.subtree`.
+pub fn for_each_part_including_masks(elem: &Element, f: &mut dyn FnMut(&Element)) {
+    f(elem);
+    for child in elem.children().into_iter().flatten() {
+        for_each_part_including_masks(child, f);
+    }
+    if let Element::Live(variant) = elem {
+        match variant {
+            super::live::LiveVariant::CompoundShape(cs) => {
+                cs.operands.iter().for_each(|o| for_each_part_including_masks(o, f));
+            }
+            super::live::LiveVariant::Transformed(t) => for_each_part_including_masks(&t.child, f),
+            super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Recorded(_)
+            | super::live::LiveVariant::Generated(_) => {}
+        }
+    }
+    if let Some(m) = elem.common().mask.as_ref() {
+        for_each_part_including_masks(&m.subtree, f);
+    }
+}
+
+/// Mutable twin of [`for_each_part_including_masks`].
+pub fn for_each_part_including_masks_mut(elem: &mut Element, f: &mut dyn FnMut(&mut Element)) {
+    f(elem);
+    for child in elem.children_mut().into_iter().flatten() {
+        for_each_part_including_masks_mut(Rc::make_mut(child), f);
+    }
+    if let Element::Live(variant) = elem {
+        match variant {
+            super::live::LiveVariant::CompoundShape(cs) => {
+                cs.operands.iter_mut().for_each(|o| for_each_part_including_masks_mut(Rc::make_mut(o), f));
+            }
+            super::live::LiveVariant::Transformed(t) => {
+                for_each_part_including_masks_mut(Rc::make_mut(&mut t.child), f);
+            }
+            super::live::LiveVariant::Reference(_) | super::live::LiveVariant::Recorded(_)
+            | super::live::LiveVariant::Generated(_) => {}
+        }
+    }
+    if let Some(m) = elem.common_mut().mask.as_mut() {
+        for_each_part_including_masks_mut(&mut m.subtree, f);
     }
 }
 

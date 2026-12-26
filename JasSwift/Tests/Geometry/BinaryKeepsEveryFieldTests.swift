@@ -13,12 +13,13 @@ import Testing
 /// jas_dioxus and `BinaryKeepsEveryFieldTest` in jas/geometry/binary_test.py.
 
 private let kid = Element.rect(Rect(x: 1, y: 2, width: 3, height: 4, id: "kid"))
+private let maskKid = Element.rect(Rect(x: 1, y: 2, width: 3, height: 4, id: "mask-kid"))
 private let turn = Transform(a: 2, b: 0.5, c: 0.25, d: 3, e: 5, f: 7)
 private let commands: [PathCommand] = [.moveTo(0, 0), .lineTo(10, 10), .closePath]
 
 /// One element of every kind, each field at a value of its own.
 private func wornElements() -> [Element] {
-    let mask = Mask(subtreeElement: kid, clip: false, invert: true, disabled: true, linked: false,
+    let mask = Mask(subtreeElement: maskKid, clip: false, invert: true, disabled: true, linked: false,
                     unlinkTransform: turn)
     let fill = Fill(color: .hsb(h: 120, s: 0.5, b: 0.75, a: 0.5), opacity: 0.5)
     let stroke = Stroke(color: .cmyk(c: 0.5, m: 0.25, y: 0.125, k: 0.75, a: 0.5), width: 4.5,

@@ -5048,3 +5048,112 @@ private func visName(_ v: Visibility) -> String {
         #expect(trySvgToDocument(bad) == nil, "must refuse: \(bad)")
     }
 }
+
+@Test func maskNormalizeAndIdsCorpus() throws {
+    let url = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("algorithms/mask_normalize_and_ids.json")
+    let data = try Data(contentsOf: url)
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+    func collectIds(_ e: Element) -> [String] {
+        var out: [String] = []
+        e.forEachPartIncludingMasks { part in
+            if let id = part.id { out.append(id) }
+        }
+        return out
+    }
+
+    // 1. normalizeDocument normalizes rgba inside Mask.subtree
+    let doc = svgToDocument(try #require(fixture["normalize_mask_svg"] as? String))
+    let host = doc.layers[0].children[0]
+    let mask = try #require(host.mask)
+    var foundRect = false
+    mask.subtreeElement.forEachPartIncludingMasks { part in
+        if case .rect(let r) = part {
+            foundRect = true
+            if let f = r.fill {
+                #expect(abs(f.color.alpha - 1.0) < 1e-6)
+                #expect(abs(f.opacity - 0.5) < 1e-6)
+            } else {
+                Issue.record("mask rect missing fill")
+            }
+            if let s = r.stroke {
+                #expect(abs(s.color.alpha - 1.0) < 1e-6)
+                #expect(abs(s.opacity - 0.25) < 1e-6)
+            } else {
+                Issue.record("mask rect missing stroke")
+            }
+        }
+    }
+    #expect(foundRect)
+
+    // Also TransformedElem.child and CompoundShape.operands in normalizeDocument
+    let rawRect = Element.rect(Rect(
+        x: 0, y: 0, width: 10, height: 10,
+        fill: Fill(color: Color(r: 1, g: 0, b: 0, a: 0.5), opacity: 1.0)
+    ))
+    let wrapped = Element.live(.transformed(TransformedElem(
+        child: rawRect, matrix: .scale(2, 2), scaleStrokes: false
+    )))
+    let comp = Element.live(.compoundShape(CompoundShape(
+        operation: .union, operands: [rawRect], name: nil, fill: nil, stroke: nil
+    )))
+    let normDoc = normalizeDocument(Document(layers: [Layer(name: "L", children: [wrapped, comp])]))
+    if case .live(.transformed(let t)) = normDoc.layers[0].children[0],
+       case .rect(let r) = t.child, let f = r.fill {
+        #expect(abs(f.color.alpha - 1.0) < 1e-6 && abs(f.opacity - 0.5) < 1e-6)
+    } else {
+        Issue.record("expected normalized transformed rect")
+    }
+    if case .live(.compoundShape(let cs)) = normDoc.layers[0].children[1],
+       case .rect(let r) = cs.operands[0], let f = r.fill {
+        #expect(abs(f.color.alpha - 1.0) < 1e-6 && abs(f.opacity - 0.5) < 1e-6)
+    } else {
+        Issue.record("expected normalized compound rect")
+    }
+
+    // 2a. canvas element first, mask duplicate cleared
+    let d2a = svgToDocument(try #require(fixture["dedupe_canvas_then_mask_svg"] as? String))
+    #expect(d2a.layers[0].children[0].id == "dup")
+    let mids2a = collectIds(try #require(d2a.layers[0].children[1].mask).subtreeElement)
+    #expect(!mids2a.contains("dup"))
+    #expect(mids2a.contains("mg"))
+
+    // 2b. mask first, later canvas duplicate cleared
+    let d2b = svgToDocument(try #require(fixture["dedupe_mask_then_canvas_svg"] as? String))
+    let mids2b = collectIds(try #require(d2b.layers[0].children[0].mask).subtreeElement)
+    #expect(mids2b.contains("dup"))
+    #expect(d2b.layers[0].children[1].id == nil)
+
+    // 2c. host and its own mask share id -> host keeps it, mask cleared
+    let d2c = svgToDocument(try #require(fixture["dedupe_host_and_own_mask_svg"] as? String))
+    #expect(d2c.layers[0].children[0].id == "same")
+    let mids2c = collectIds(try #require(d2c.layers[0].children[0].mask).subtreeElement)
+    #expect(!mids2c.contains("same"))
+
+    // 3. clearingIds & copySelection clear ids inside mask subtree
+    let d3 = svgToDocument(try #require(fixture["copy_and_paste_masked_svg"] as? String))
+    #expect(d3.elementIds.contains("mhost") && d3.elementIds.contains("mg1") && d3.elementIds.contains("mr1"))
+    let cleared = d3.layers[0].children[0].clearingIds()
+    #expect(collectIds(cleared).isEmpty)
+
+    let m3 = Model(document: d3.replacing(selection: [ElementSelection.all([0, 0])]))
+    Controller(model: m3).copySelection(dx: 10, dy: 0)
+    #expect(collectIds(m3.document.layers[0].children[1]).isEmpty)
+
+    // 4. paste renames mask ids so no duplicates exist
+    let m4 = Model(document: d3)
+    let svgPayload = documentToSvg(d3)
+    #expect(applyPaste(m4, svg: svgPayload, offset: 20.0, preserveLayers: false))
+    var pastedIds: [String] = []
+    for l in m4.document.layers {
+        pastedIds.append(contentsOf: collectIds(.layer(l)))
+    }
+    #expect(pastedIds.count == Set(pastedIds).count, "duplicate ids after paste: \(pastedIds)")
+    for want in ["mhost", "mg1", "mr1", "mhost-2", "mg1-2", "mr1-2"] {
+        #expect(pastedIds.contains(want), "missing \(want) in \(pastedIds)")
+    }
+}

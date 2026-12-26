@@ -1755,7 +1755,9 @@ fn settle_names(
     drawing: crate::document::document::Document,
 ) -> (Vec<crate::geometry::element::Element>, Vec<crate::geometry::element::Element>) {
     use crate::document::controller::find_element_by_id;
-    use crate::geometry::element::{for_each_part, for_each_part_mut, Element};
+    use crate::geometry::element::{
+        for_each_part, for_each_part_including_masks, for_each_part_including_masks_mut, Element,
+    };
     use std::collections::{HashMap, HashSet};
     let here = doc.element_ids();
     let ours = drawing.artboards.iter().any(|a| doc.artboards.iter().any(|b| a.id == b.id));
@@ -1801,7 +1803,7 @@ fn settle_names(
     let mut originals: Vec<Element> = drawing.symbols.into_iter().zip(brought)
         .filter_map(|(original, brought)| brought.then_some(original)).collect();
     for top in layers.iter().chain(&originals) {
-        for_each_part(top, &mut |e| {
+        for_each_part_including_masks(top, &mut |e| {
             let Some(old) = e.common().id.as_ref().filter(|id| here.contains(*id) && !names.contains_key(*id)) else { return };
             let (base, n) = match old.rsplit_once('-') {
                 Some((base, n)) if !base.is_empty() && (1..=6).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) =>
@@ -1818,7 +1820,7 @@ fn settle_names(
     }
     if !names.is_empty() {
         for top in layers.iter_mut().chain(&mut originals) {
-            for_each_part_mut(top, &mut |e| {
+            for_each_part_including_masks_mut(top, &mut |e| {
                 if let Some(new) = e.common().id.as_ref().and_then(|id| names.get(id)) {
                     e.common_mut().id = Some(new.clone());
                 }

@@ -13,12 +13,12 @@ use crate::geometry::element::*;
 pub fn normalize_document(doc: &Document) -> Document {
     let mut layers = doc.layers.clone();
     for l in layers.iter_mut() {
-        for_each_part_mut(l, &mut normalize_element_in_place);
+        for_each_part_including_masks_mut(l, &mut normalize_element_in_place);
     }
     // Masters get the same opacity normalization as layer content.
     let mut symbols = doc.symbols.clone();
     for m in symbols.iter_mut() {
-        for_each_part_mut(m, &mut normalize_element_in_place);
+        for_each_part_including_masks_mut(m, &mut normalize_element_in_place);
     }
     Document {
         layers,
@@ -71,7 +71,7 @@ pub fn dedupe_element_ids(doc: &Document) -> Document {
 }
 
 fn dedupe_ids_walk(elem: &mut Element, seen: &mut std::collections::HashSet<String>) {
-    for_each_part_mut(elem, &mut |e| {
+    for_each_part_including_masks_mut(elem, &mut |e| {
         // `insert` returns false when the id was already present: a later
         // duplicate, so it is cleared.
         if let Some(id) = e.common().id.clone() && !seen.insert(id) {
@@ -167,5 +167,158 @@ fn normalize_element_in_place(elem: &mut Element) {
             }
             crate::geometry::live::LiveVariant::Transformed(_) => {}
         },
+    }
+}
+
+#[cfg(test)]
+mod mask_normalize_and_ids_tests {
+    use super::*;
+    use std::rc::Rc;
+
+    #[test]
+    fn mask_normalize_and_ids_corpus() {
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/mask_normalize_and_ids.json"
+        ));
+        let data: serde_json::Value =
+            serde_json::from_str(raw).expect("valid mask_normalize_and_ids.json");
+
+        let collect_ids = |e: &Element| -> Vec<String> {
+            let mut out = Vec::new();
+            for_each_part_including_masks(e, &mut |part| {
+                if let Some(id) = &part.common().id {
+                    out.push(id.clone());
+                }
+            });
+            out
+        };
+
+        // 1. normalize_document normalizes rgba inside Mask.subtree
+        let doc = crate::geometry::svg::svg_to_document(data["normalize_mask_svg"].as_str().unwrap());
+        let host = doc.layers[0].children().unwrap()[0].as_ref();
+        let mask = host.common().mask.as_ref().expect("host mask");
+        let mut found_rect = false;
+        for_each_part_including_masks(&mask.subtree, &mut |part| {
+            if let Element::Rect(r) = part {
+                found_rect = true;
+                let fill = r.fill.as_ref().expect("mask rect fill");
+                assert!((fill.color.alpha() - 1.0).abs() < 1e-6);
+                assert!((fill.opacity - 0.5).abs() < 1e-6);
+                let stroke = r.stroke.as_ref().expect("mask rect stroke");
+                assert!((stroke.color.alpha() - 1.0).abs() < 1e-6);
+                assert!((stroke.opacity - 0.25).abs() < 1e-6);
+            }
+        });
+        assert!(found_rect);
+
+        // Also TransformedElem.child and CompoundShape.operands in normalize_document
+        let raw_rect = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill { color: Color::new(1.0, 0.0, 0.0, 0.5), opacity: 1.0 }),
+            stroke: None,
+            fill_gradient: None, stroke_gradient: None,
+            common: CommonProps::default(),
+        });
+        let wrapped = Element::Live(crate::geometry::live::LiveVariant::Transformed(
+            crate::geometry::live::TransformedElem::new(
+                Rc::new(raw_rect.clone()),
+                Transform::scale(2.0, 2.0),
+                false,
+            ),
+        ));
+        let comp = Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
+            crate::geometry::live::CompoundShape {
+                operation: crate::geometry::live::CompoundOperation::Union,
+                operands: vec![Rc::new(raw_rect)],
+                fill: None,
+                stroke: None,
+                common: CommonProps::default(),
+            },
+        ));
+        let norm_doc = normalize_document(&Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(wrapped), Rc::new(comp)],
+                isolated_blending: false, knockout_group: false,
+                color: None, common: CommonProps::default(),
+            })],
+            ..Document::default()
+        });
+        let children = norm_doc.layers[0].children().unwrap();
+        if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = children[0].as_ref()
+            && let Element::Rect(r) = t.child.as_ref()
+        {
+            let f = r.fill.as_ref().unwrap();
+            assert!((f.color.alpha() - 1.0).abs() < 1e-6 && (f.opacity - 0.5).abs() < 1e-6);
+        } else {
+            panic!("expected transformed rect");
+        }
+        if let Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs)) = children[1].as_ref()
+            && let Element::Rect(r) = cs.operands[0].as_ref()
+        {
+            let f = r.fill.as_ref().unwrap();
+            assert!((f.color.alpha() - 1.0).abs() < 1e-6 && (f.opacity - 0.5).abs() < 1e-6);
+        } else {
+            panic!("expected compound rect");
+        }
+
+        // 2a. canvas element first, mask duplicate cleared
+        let d2a = crate::geometry::svg::svg_to_document(
+            data["dedupe_canvas_then_mask_svg"].as_str().unwrap(),
+        );
+        let c2a = d2a.layers[0].children().unwrap();
+        assert_eq!(c2a[0].common().id.as_deref(), Some("dup"));
+        let mids2a = collect_ids(&c2a[1].common().mask.as_ref().unwrap().subtree);
+        assert!(!mids2a.iter().any(|id| id == "dup"), "dup survived: {mids2a:?}");
+        assert!(mids2a.iter().any(|id| id == "mg"));
+
+        // 2b. mask first, later canvas duplicate cleared
+        let d2b = crate::geometry::svg::svg_to_document(
+            data["dedupe_mask_then_canvas_svg"].as_str().unwrap(),
+        );
+        let c2b = d2b.layers[0].children().unwrap();
+        let mids2b = collect_ids(&c2b[0].common().mask.as_ref().unwrap().subtree);
+        assert!(mids2b.iter().any(|id| id == "dup"));
+        assert_eq!(c2b[1].common().id, None);
+
+        // 2c. host and its own mask share id -> host keeps it, mask cleared
+        let d2c = crate::geometry::svg::svg_to_document(
+            data["dedupe_host_and_own_mask_svg"].as_str().unwrap(),
+        );
+        let c2c = d2c.layers[0].children().unwrap();
+        assert_eq!(c2c[0].common().id.as_deref(), Some("same"));
+        let mids2c = collect_ids(&c2c[0].common().mask.as_ref().unwrap().subtree);
+        assert!(!mids2c.iter().any(|id| id == "same"), "same survived: {mids2c:?}");
+
+        // 3. clear_ids & copy_selection clear ids inside mask subtree
+        let d3 = crate::geometry::svg::svg_to_document(
+            data["copy_and_paste_masked_svg"].as_str().unwrap(),
+        );
+        let all_doc_ids = d3.element_ids();
+        assert!(all_doc_ids.contains("mhost") && all_doc_ids.contains("mg1") && all_doc_ids.contains("mr1"));
+        let mut cleared = d3.layers[0].children().unwrap()[0].as_ref().clone();
+        clear_ids(&mut cleared);
+        assert!(collect_ids(&cleared).is_empty());
+
+        let mut d3_sel = d3.clone();
+        d3_sel.selection = vec![crate::document::document::ElementSelection::all(vec![0, 0])];
+        let mut m3 = crate::document::model::Model::new(d3_sel, None);
+        crate::document::controller::Controller::copy_selection(&mut m3, 10.0, 0.0);
+        let copied = m3.document().layers[0].children().unwrap()[1].as_ref();
+        assert!(collect_ids(copied).is_empty());
+
+        // 4. paste renames mask ids so no duplicates exist
+        let mut m4 = crate::document::model::Model::new(d3.clone(), None);
+        let svg_payload = crate::geometry::svg::document_to_svg(&d3);
+        assert!(crate::document::op_apply::apply_paste(&mut m4, &svg_payload, 20.0, false));
+        let mut pasted_ids = Vec::new();
+        for l in &m4.document().layers {
+            pasted_ids.extend(collect_ids(l));
+        }
+        let uniq: std::collections::HashSet<&String> = pasted_ids.iter().collect();
+        assert_eq!(pasted_ids.len(), uniq.len(), "duplicate ids after paste: {pasted_ids:?}");
+        for want in ["mhost", "mg1", "mr1", "mhost-2", "mg1-2", "mr1-2"] {
+            assert!(pasted_ids.iter().any(|id| id == want), "missing {want} in {pasted_ids:?}");
+        }
     }
 }

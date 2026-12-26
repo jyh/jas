@@ -444,7 +444,7 @@ public struct Document: Equatable {
     public var elementIds: Set<String> {
         var out: Set<String> = []
         for top in layers.map(Element.layer) + symbols {
-            top.forEachPart { if let id = $0.id { out.insert(id) } }
+            top.forEachPartIncludingMasks { if let id = $0.id { out.insert(id) } }
         }
         return out
     }

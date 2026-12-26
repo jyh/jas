@@ -1823,9 +1823,21 @@ def _originals_named(elems) -> list[str]:
     return [e.target for top in elems for e in _parts(top) if isinstance(e, ReferenceElem)]
 
 
+def _parts_with_masks(elem):
+    """``elem`` and every owned part including ``mask.subtree``."""
+    yield elem
+    for c in (*(getattr(elem, "children", None) or ()), *(getattr(elem, "operands", None) or ())):
+        yield from _parts_with_masks(c)
+    if getattr(elem, "child", None) is not None:
+        yield from _parts_with_masks(elem.child)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        yield from _parts_with_masks(mask.subtree)
+
+
 def _renamed(elem, names: dict[str, str]):
     """``elem`` with every id, and every live copy's original, that ``names``
-    holds put to its new one."""
+    holds put to its new one (descending into mask subtrees as well)."""
     from geometry.element import ReferenceElem
     change = {}
     if getattr(elem, "id", None) in names:
@@ -1837,6 +1849,9 @@ def _renamed(elem, names: dict[str, str]):
             change[field] = tuple(_renamed(c, names) for c in getattr(elem, field))
     if getattr(elem, "child", None) is not None:
         change["child"] = _renamed(elem.child, names)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        change["mask"] = dataclasses.replace(mask, subtree=_renamed(mask.subtree, names))
     return dataclasses.replace(elem, **change) if change else elem
 
 
@@ -1883,7 +1898,7 @@ def _settle_names(doc, drawing):
     taken = here | element_ids(drawing)
     names: dict[str, str] = {}
     last: dict[str, int] = {}
-    for elem in (e for top in pasted for e in _parts(top)):
+    for elem in (e for top in pasted for e in _parts_with_masks(top)):
         old = getattr(elem, "id", None)
         if old in here and old not in names:
             m = re.fullmatch(r"(.+)-([0-9]{1,6})", old, re.DOTALL)

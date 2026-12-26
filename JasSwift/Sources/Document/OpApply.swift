@@ -1575,7 +1575,7 @@ private func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Elem
     var names: [String: String] = [:]
     var last: [String: Int] = [:]
     for top in layers + originals {
-        top.forEachPart { e in
+        top.forEachPartIncludingMasks { e in
             guard let old = e.id, here.contains(old), names[old] == nil else { return }
             var (base, n) = (old, 1)
             if let dash = old.lastIndex(of: "-"), dash != old.startIndex {
@@ -1592,7 +1592,7 @@ private func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Elem
     }
     guard !names.isEmpty else { return (layers, originals) }
     func renamed(_ top: Element) -> Element {
-        top.mapParts { e in
+        top.mapPartsIncludingMasks { e in
             var e = e
             if let new = e.id.flatMap({ names[$0] }) { e = e.withId(new) }
             if case .live(.reference(var r)) = e, let new = names[r.target.id] {

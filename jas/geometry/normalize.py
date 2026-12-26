@@ -61,6 +61,9 @@ def _dedupe_walk(elem: Element, seen: set[str]) -> Element:
         kwargs["operands"] = tuple(_dedupe_walk(o, seen) for o in elem.operands)
     elif isinstance(elem, TransformedElem):
         kwargs["child"] = _dedupe_walk(elem.child, seen)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        kwargs["mask"] = replace(mask, subtree=_dedupe_walk(mask.subtree, seen))
     return replace(elem, **kwargs) if kwargs else elem
 
 
@@ -113,4 +116,11 @@ def _normalize_element(elem):
         kwargs['tspans'] = tuple(_normalize_tspan(ts) for ts in elem.tspans)
     if hasattr(elem, 'children'):
         kwargs['children'] = tuple(_normalize_element(c) for c in elem.children)
+    if isinstance(elem, CompoundShape):
+        kwargs['operands'] = tuple(_normalize_element(o) for o in elem.operands)
+    elif isinstance(elem, TransformedElem):
+        kwargs['child'] = _normalize_element(elem.child)
+    mask = getattr(elem, 'mask', None)
+    if mask is not None:
+        kwargs['mask'] = replace(mask, subtree=_normalize_element(mask.subtree))
     return replace(elem, **kwargs) if kwargs else elem

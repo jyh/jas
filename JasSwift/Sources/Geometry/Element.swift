@@ -2199,7 +2199,7 @@ public enum Element: Equatable {
     /// Callers: ``Controller/copySelection(dx:dy:)`` and
     /// ``Controller/detach(_:)``. NOT the clipboard: a paste keeps an id that
     /// is free where it lands and numbers one that is taken (`settleNames`).
-    public func clearingIds() -> Element { mapParts { $0.withId(nil) } }
+    public func clearingIds() -> Element { mapPartsIncludingMasks { $0.withId(nil) } }
 
     /// Call `f` on this element and on every element it is made of, each before
     /// its own parts: a container's children, a compound shape's operands, a
@@ -2243,6 +2243,58 @@ public enum Element: Equatable {
             }
         default: return out
         }
+    }
+
+    /// Like ``forEachPart(_:)``, plus every element inside any attached `mask.subtree`.
+    public func forEachPartIncludingMasks(_ f: (Element) -> Void) {
+        f(self)
+        switch self {
+        case .group(let g): g.children.forEach { $0.forEachPartIncludingMasks(f) }
+        case .layer(let l): l.children.forEach { $0.forEachPartIncludingMasks(f) }
+        case .live(let variant):
+            switch variant {
+            case .compoundShape(let cs): cs.operands.forEach { $0.forEachPartIncludingMasks(f) }
+            case .transformed(let t): t.child.forEachPartIncludingMasks(f)
+            case .reference, .recorded, .generated: break
+            }
+        default: break
+        }
+        if let m = self.mask {
+            m.subtreeElement.forEachPartIncludingMasks(f)
+        }
+    }
+
+    /// Like ``mapParts(_:)``, plus every element inside any attached `mask.subtree`.
+    public func mapPartsIncludingMasks(_ f: (Element) -> Element) -> Element {
+        var out = f(self)
+        switch out {
+        case .group(let g):
+            out = .group(g.withChildren(g.children.map { $0.mapPartsIncludingMasks(f) }))
+        case .layer(let l):
+            out = .layer(l.withChildren(l.children.map { $0.mapPartsIncludingMasks(f) }))
+        case .live(let variant):
+            switch variant {
+            case .compoundShape(var cs):
+                cs.operands = cs.operands.map { $0.mapPartsIncludingMasks(f) }
+                out = .live(.compoundShape(cs))
+            case .transformed(var t):
+                t.child = t.child.mapPartsIncludingMasks(f)
+                out = .live(.transformed(t))
+            case .reference, .recorded, .generated: break
+            }
+        default: break
+        }
+        if let m = out.mask {
+            let newSub = m.subtreeElement.mapPartsIncludingMasks(f)
+            let newMask = Mask(
+                subtreeElement: newSub,
+                clip: m.clip, invert: m.invert,
+                disabled: m.disabled, linked: m.linked,
+                unlinkTransform: m.unlinkTransform
+            )
+            out = withMask(out, mask: newMask)
+        }
+        return out
     }
 
     /// Return a copy of this element with its stable `id` replaced by

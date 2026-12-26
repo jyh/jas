@@ -2802,18 +2802,19 @@ def clear_ids(elem: Element) -> Element:
     compound's own id and left every operand id duplicated on the copy. The
     ports fixed that on 2026-07-27 and the reference never received it.
     """
-    if isinstance(elem, Group):  # also matches Layer (a Group subclass)
-        cleared_children = tuple(clear_ids(c) for c in elem.children)
-        return dataclasses.replace(elem, id=None, children=cleared_children)
-    if isinstance(elem, CompoundShape):
-        cleared_operands = tuple(clear_ids(o) for o in elem.operands)
-        return dataclasses.replace(elem, id=None, operands=cleared_operands)
-    if isinstance(elem, TransformedElem):
-        return dataclasses.replace(elem, id=None, child=clear_ids(elem.child))
+    kwargs: dict = {}
     if hasattr(elem, "id"):
-        return dataclasses.replace(elem, id=None)
-    # Elements without an id field are returned unchanged.
-    return elem
+        kwargs["id"] = None
+    if isinstance(elem, Group):  # also matches Layer (a Group subclass)
+        kwargs["children"] = tuple(clear_ids(c) for c in elem.children)
+    elif isinstance(elem, CompoundShape):
+        kwargs["operands"] = tuple(clear_ids(o) for o in elem.operands)
+    elif isinstance(elem, TransformedElem):
+        kwargs["child"] = clear_ids(elem.child)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        kwargs["mask"] = dataclasses.replace(mask, subtree=clear_ids(mask.subtree))
+    return dataclasses.replace(elem, **kwargs) if kwargs else elem
 
 
 def paintable_leaves(elem: Element) -> list[Element]:

@@ -431,11 +431,12 @@ class BinaryKeepsEveryFieldTest(absltest.TestCase):
                       text_decoration=("underline",))
         path = (MoveTo(0.0, 0.0), LineToCmd(10.0, 10.0), ClosePath())
         kid = Rect(x=1.0, y=2.0, width=3.0, height=4.0, id="kid")
+        mask_kid = Rect(x=1.0, y=2.0, width=3.0, height=4.0, id="mask-kid")
         worn = dict(
             # what every kind wears
             id="an id", name="a name", opacity=0.5, transform=turn, locked=True,
             visibility=Visibility.OUTLINE, blend_mode=BlendMode.MULTIPLY,
-            mask=Mask(subtree=kid, clip=False, invert=True, disabled=True,
+            mask=Mask(subtree=mask_kid, clip=False, invert=True, disabled=True,
                       linked=False, unlink_transform=turn),
             fill=red, stroke=line, fill_gradient=ramp, stroke_gradient=ramp,
             width_points=(StrokeWidthPoint(0.0, 1.0, 2.0),
@@ -472,7 +473,9 @@ class BinaryKeepsEveryFieldTest(absltest.TestCase):
         their default: a loss of one of them could not be seen."""
         if isinstance(value, (tuple, list)):
             return [u for i, v in enumerate(value) for u in self._unworn(v, f"{at}[{i}]")]
-        if not dataclasses.is_dataclass(value) or value == self._worn()["child"]:
+        if not dataclasses.is_dataclass(value) or value in (
+            self._worn()["child"], self._worn()["mask"].subtree
+        ):
             return []
         out = []
         for f in dataclasses.fields(value):

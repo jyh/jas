@@ -192,6 +192,9 @@ def element_ids(doc: Document) -> set[str]:
         child = getattr(elem, "child", None)
         if child is not None:
             walk(child)
+        mask = getattr(elem, "mask", None)
+        if mask is not None:
+            walk(mask.subtree)
 
     for layer in doc.layers:
         walk(layer)
