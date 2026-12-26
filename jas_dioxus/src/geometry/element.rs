@@ -2343,9 +2343,11 @@ pub fn resolved_geometric_bounds(
 /// — fixing an instance's box by breaking every stroked sibling's.
 ///
 /// **A live copy's box is the box of what it draws**, its original's, stroke
-/// and all. A recorded or generated shape answers with its resolved rings under
-/// EITHER leaf choice, because evaluated rings carry no stroke: a bounded,
-/// stated shortfall.
+/// and all. A `TransformedElem` resolves its child's box and maps it through
+/// `child_to_wrapper()` so non-polygon children such as `Text` and `Line` keep
+/// their bounds under a scale wrapper. A recorded or generated shape answers
+/// with its resolved rings under EITHER leaf choice, because evaluated rings
+/// carry no stroke: a bounded, stated shortfall.
 pub fn resolved_bounds_with(
     elem: &Element,
     resolver: &dyn super::live::ElementResolver,
@@ -2355,6 +2357,10 @@ pub fn resolved_bounds_with(
         let original = r.drawn(resolver)?;
         let inside = super::live::Within { outside: resolver, original: &r.target };
         return resolved_bounds_with(&original, &inside, leaf).map(|own| box_in_parent(&original, own));
+    }
+    if let Element::Live(super::live::LiveVariant::Transformed(t)) = elem {
+        return resolved_bounds_with(&t.child, resolver, leaf)
+            .map(|own| aabb_through(own, &t.child_to_wrapper()));
     }
     if let Some(rings) = super::live::resolved_rings(elem, resolver) {
         // A resolver-backed kind: its box is its resolved rings', and nothing

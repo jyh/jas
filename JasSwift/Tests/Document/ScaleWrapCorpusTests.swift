@@ -224,22 +224,21 @@ struct ScaleWrapCorpusTests {
             corpus["cases"] as? [[String: Any]],
             "scaled_original_live_copy.json must carry a 'cases' array"
         )
-        #expect(cases.count >= 13)
+        #expect(cases.count >= 18)
 
-        var failures: [String] = []
-        for tc in cases {
-            let name = tc["name"] as? String ?? "<unnamed>"
-            let svg = try #require(tc["svg"] as? String, "\(name): svg")
-            let steps = try #require(tc["steps"] as? [[String: Any]], "\(name): steps")
-            let checks = try #require(tc["checks"] as? [String: Any], "\(name): checks")
-
+        func replay(_ svg: String, _ steps: [[String: Any]], unwrapScales: Bool, caseName: String) throws -> (Document, String?) {
             var model = Model(document: svgToDocument(svg))
             var ctrl = Controller(model: model)
             for step in steps {
                 let kind = step["kind"] as? String ?? ""
                 switch kind {
                 case "op":
-                    let op = try #require(step["op"] as? [String: Any], "\(name): op")
+                    var op = try #require(step["op"] as? [String: Any], "\(caseName): op")
+                    if unwrapScales,
+                       (op["op"] as? String) == "scale_transform",
+                       let wrap = op["wrap"] as? Bool, wrap {
+                        op["wrap"] = false
+                    }
                     model.beginTxn()
                     opApply(model, ctrl, op)
                     model.commitTxn()
@@ -248,20 +247,33 @@ struct ScaleWrapCorpusTests {
                 case "undo":
                     model.undo()
                 case "make_symbol":
-                    let path = try #require((step["path"] as? [NSNumber])?.map { $0.intValue }, "\(name): path")
-                    let masterId = try #require(step["master_id"] as? String, "\(name): master_id")
-                    let refId = try #require(step["ref_id"] as? String, "\(name): ref_id")
+                    let path = try #require((step["path"] as? [NSNumber])?.map { $0.intValue }, "\(caseName): path")
+                    let masterId = try #require(step["master_id"] as? String, "\(caseName): master_id")
+                    let refId = try #require(step["ref_id"] as? String, "\(caseName): ref_id")
                     ctrl.makeSymbol(path, masterId: masterId, refId: refId)
                 case "save_and_open":
                     let saved = documentToSvg(model.document)
                     model = Model(document: svgToDocument(saved))
                     ctrl = Controller(model: model)
                 default:
-                    failures.append("\(name): unknown step kind \(kind)")
+                    return (model.document, "unknown step kind \(kind)")
                 }
             }
+            return (model.document, nil)
+        }
 
-            let doc = model.document
+        var failures: [String] = []
+        for tc in cases {
+            let name = tc["name"] as? String ?? "<unnamed>"
+            let svg = try #require(tc["svg"] as? String, "\(name): svg")
+            let steps = try #require(tc["steps"] as? [[String: Any]], "\(name): steps")
+            let checks = try #require(tc["checks"] as? [String: Any], "\(name): checks")
+
+            let (doc, stepErr) = try replay(svg, steps, unwrapScales: false, caseName: name)
+            if let stepErr {
+                failures.append("\(name): \(stepErr)")
+                continue
+            }
             if let wchk = checks["wrapper_at"] as? [String: Any],
                let path = (wchk["path"] as? [NSNumber])?.map({ $0.intValue }) {
                 let elem = doc.tryGetElement(path)
@@ -361,6 +373,44 @@ struct ScaleWrapCorpusTests {
                 }
                 if count != 1 || !onWrapper {
                     failures.append("\(name): saved SVG count(\(token))=\(count) onWrapper=\(onWrapper)")
+                }
+            }
+            if (checks["doc_bounds_matches_unwrapped"] as? Bool) == true {
+                let (unwrappedDoc, uErr) = try replay(svg, steps, unwrapScales: true, caseName: name)
+                if let uErr {
+                    failures.append("\(name): unwrapped replay error \(uErr)")
+                } else {
+                    let gotB = doc.bounds
+                    let refB = unwrappedDoc.bounds
+                    if gotB.width <= 0 || gotB.height <= 0 {
+                        failures.append("\(name): doc.bounds=\(gotB) is empty (unwrapped=\(refB))")
+                    } else if abs(gotB.x - refB.x) > 1e-3
+                        || abs(gotB.y - refB.y) > 1e-3
+                        || abs(gotB.width - refB.width) > 1e-3
+                        || abs(gotB.height - refB.height) > 1e-3 {
+                        failures.append("\(name): doc.bounds=\(gotB) != unwrapped=\(refB)")
+                    }
+                }
+            }
+            if (checks["unique_ids"] as? Bool) == true {
+                var seen: Set<[UInt8]> = []
+                var dups: [String] = []
+                let visit: (Element) -> Void = { e in
+                    if let eid = e.id, !eid.isEmpty {
+                        let key = Array(eid.utf8)
+                        if !seen.insert(key).inserted {
+                            dups.append(eid)
+                        }
+                    }
+                }
+                for layer in doc.layers {
+                    Element.layer(layer).forEachPart(visit)
+                }
+                for sym in doc.symbols {
+                    sym.forEachPart(visit)
+                }
+                if !dups.isEmpty {
+                    failures.append("\(name): duplicate ids=\(dups.sorted())")
                 }
             }
         }

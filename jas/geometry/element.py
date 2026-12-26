@@ -2791,6 +2791,8 @@ def clear_ids(elem: Element) -> Element:
     if isinstance(elem, CompoundShape):
         cleared_operands = tuple(clear_ids(o) for o in elem.operands)
         return dataclasses.replace(elem, id=None, operands=cleared_operands)
+    if isinstance(elem, TransformedElem):
+        return dataclasses.replace(elem, id=None, child=clear_ids(elem.child))
     if hasattr(elem, "id"):
         return dataclasses.replace(elem, id=None)
     # Elements without an id field are returned unchanged.

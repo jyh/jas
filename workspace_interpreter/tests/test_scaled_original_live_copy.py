@@ -24,9 +24,10 @@ from document.controller import Controller
 from document.dependency_index import dependency_index, orphaned_references
 from document.model import Model
 from document.op_apply import op_apply
-from geometry.element import ReferenceElem, TransformedElem
+from geometry.element import CompoundShape, ReferenceElem, TransformedElem
 from geometry.live import resolver_from_document
 from geometry.svg import document_to_svg, svg_to_document
+import workspace_interpreter.effects as effects
 
 CORPUS_PATH = os.path.join(
     REPO_ROOT, "test_fixtures", "algorithms", "scaled_original_live_copy.json"
@@ -41,18 +42,41 @@ def _bbox_of_rings(rings):
     return [min(xs), min(ys), max(xs), max(ys)]
 
 
-def _run_case(case: dict) -> list[str]:
-    errs: list[str] = []
-    name = case["name"]
-    doc = svg_to_document(case["svg"])
+def _collect_all_ids(doc) -> list[str]:
+    out: list[str] = []
+
+    def walk(e) -> None:
+        eid = getattr(e, "id", None)
+        if eid:
+            out.append(eid)
+        for c in getattr(e, "children", ()) or ():
+            walk(c)
+        if isinstance(e, CompoundShape):
+            for o in e.operands:
+                walk(o)
+        if isinstance(e, TransformedElem):
+            walk(e.child)
+
+    for layer in doc.layers:
+        walk(layer)
+    for master in doc.symbols:
+        walk(master)
+    return out
+
+
+def _replay(svg: str, steps: list[dict], *, unwrap_scales: bool = False):
+    doc = svg_to_document(svg)
     model = Model()
     model.set_document_unbracketed(doc)
 
-    for step in case["steps"]:
+    for step in steps:
         kind = step["kind"]
         if kind == "op":
+            op = dict(step["op"])
+            if unwrap_scales and op.get("op") == "scale_transform" and op.get("wrap"):
+                op["wrap"] = False
             model.begin_txn()
-            op_apply(model, step["op"])
+            op_apply(model, op)
             model.commit_txn()
         elif kind == "release_transform":
             Controller(model).release_transform()
@@ -66,10 +90,17 @@ def _run_case(case: dict) -> list[str]:
             saved = document_to_svg(model.document)
             model.set_document_unbracketed(svg_to_document(saved))
         else:
-            errs.append(f"{name}: unknown step kind {kind!r}")
-            return errs
+            return None, f"unknown step kind {kind!r}"
+    return model.document, None
 
-    doc = model.document
+
+def _run_case(case: dict) -> list[str]:
+    errs: list[str] = []
+    name = case["name"]
+    doc, step_err = _replay(case["svg"], case["steps"])
+    if step_err is not None:
+        errs.append(f"{name}: {step_err}")
+        return errs
     checks = case["checks"]
 
     if "wrapper_at" in checks:
@@ -142,6 +173,27 @@ def _run_case(case: dict) -> list[str]:
                 f"{name}: saved SVG count({token})={count} on_wrapper={on_wrapper}"
             )
 
+    if checks.get("doc_bounds_matches_unwrapped"):
+        unwrapped_doc, u_err = _replay(case["svg"], case["steps"], unwrap_scales=True)
+        if u_err is not None:
+            errs.append(f"{name}: unwrapped replay error {u_err}")
+        else:
+            got_b = doc.bounds()
+            ref_b = unwrapped_doc.bounds()
+            if got_b[2] <= 0 or got_b[3] <= 0:
+                errs.append(f"{name}: doc.bounds()={got_b} is empty (unwrapped={ref_b})")
+            elif any(abs(a - b) > 1e-3 for a, b in zip(got_b, ref_b)):
+                errs.append(f"{name}: doc.bounds()={got_b} != unwrapped={ref_b}")
+            eff_b = effects._resolved_bounds_with(doc.layers[0], doc, [None], "bounds")
+            if eff_b is None or any(abs(a - b) > 1e-3 for a, b in zip(eff_b, ref_b)):
+                errs.append(f"{name}: effects._resolved_bounds_with={eff_b} != unwrapped={ref_b}")
+
+    if checks.get("unique_ids"):
+        ids = _collect_all_ids(doc)
+        dups = sorted({eid for eid in ids if ids.count(eid) > 1})
+        if dups:
+            errs.append(f"{name}: duplicate ids={dups!r}")
+
     return errs
 
 
@@ -149,7 +201,7 @@ def test_scaled_original_live_copy_corpus():
     with open(CORPUS_PATH, encoding="utf-8") as f:
         data = json.load(f)
     cases = data["cases"]
-    assert len(cases) >= 13
+    assert len(cases) >= 18
     failures: list[str] = []
     for c in cases:
         failures.extend(_run_case(c))

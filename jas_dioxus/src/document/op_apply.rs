@@ -4241,10 +4241,11 @@ mod scale_wrap_corpus_tests {
     fn scaled_original_live_copy_corpus() {
         use crate::document::controller::Controller;
         use crate::document::dependency_index::{dependency_index, orphaned_references};
+        use crate::document::document::Document;
         use crate::document::id_index::DocResolver;
         use crate::document::model::Model;
         use crate::document::op_apply::op_apply;
-        use crate::geometry::element::Element;
+        use crate::geometry::element::{Element, for_each_part};
         use crate::geometry::live::{LiveVariant, VisitSet};
         use crate::geometry::svg::{document_to_svg, svg_to_document};
 
@@ -4259,7 +4260,7 @@ mod scale_wrap_corpus_tests {
         let cases = corpus["cases"]
             .as_array()
             .expect("scaled_original_live_copy.json must carry a 'cases' array");
-        assert!(cases.len() >= 13);
+        assert!(cases.len() >= 18);
 
         let parse_path = |v: &serde_json::Value| -> Vec<usize> {
             v.as_array()
@@ -4269,19 +4270,21 @@ mod scale_wrap_corpus_tests {
                 .collect()
         };
 
-        let mut failures: Vec<String> = Vec::new();
-        for tc in cases {
-            let name = tc["name"].as_str().unwrap_or("<unnamed>");
-            let svg = tc["svg"].as_str().expect("svg");
-            let steps = tc["steps"].as_array().expect("steps");
-            let checks = &tc["checks"];
-
+        let replay = |svg: &str, steps: &[serde_json::Value], unwrap_scales: bool| -> Result<Model, String> {
             let mut model = Model::new(svg_to_document(svg), None);
             for step in steps {
                 match step["kind"].as_str().unwrap_or("") {
                     "op" => {
+                        let mut op = step["op"].clone();
+                        if unwrap_scales
+                            && op.get("op").and_then(|v| v.as_str()) == Some("scale_transform")
+                            && op.get("wrap").and_then(|v| v.as_bool()) == Some(true)
+                            && let Some(obj) = op.as_object_mut()
+                        {
+                            obj.insert("wrap".to_string(), serde_json::Value::Bool(false));
+                        }
                         model.begin_txn();
-                        let _ = op_apply(&mut model, &step["op"]);
+                        let _ = op_apply(&mut model, &op);
                         model.commit_txn();
                     }
                     "release_transform" => {
@@ -4300,9 +4303,26 @@ mod scale_wrap_corpus_tests {
                         let saved = document_to_svg(model.document());
                         model = Model::new(svg_to_document(&saved), None);
                     }
-                    other => failures.push(format!("{name}: unknown step kind {other:?}")),
+                    other => return Err(format!("unknown step kind {other:?}")),
                 }
             }
+            Ok(model)
+        };
+
+        let mut failures: Vec<String> = Vec::new();
+        for tc in cases {
+            let name = tc["name"].as_str().unwrap_or("<unnamed>");
+            let svg = tc["svg"].as_str().expect("svg");
+            let steps = tc["steps"].as_array().expect("steps");
+            let checks = &tc["checks"];
+
+            let model = match replay(svg, steps, false) {
+                Ok(m) => m,
+                Err(e) => {
+                    failures.push(format!("{name}: {e}"));
+                    continue;
+                }
+            };
 
             let doc = model.document();
             if let Some(wchk) = checks.get("wrapper_at").and_then(|v| v.as_object()) {
@@ -4450,6 +4470,55 @@ mod scale_wrap_corpus_tests {
                     .any(|l| l.contains("data-jas-live=\"transformed\"") && l.contains(&token));
                 if count != 1 || !on_wrapper {
                     failures.push(format!("{name}: saved SVG count({token})={count} on_wrapper={on_wrapper}"));
+                }
+            }
+            if checks
+                .get("doc_bounds_matches_unwrapped")
+                .and_then(|v| v.as_bool())
+                == Some(true)
+            {
+                match replay(svg, steps, true) {
+                    Ok(unwrapped_model) => {
+                        let got_b = Document::bounds(doc);
+                        let ref_b = Document::bounds(unwrapped_model.document());
+                        if got_b.2 <= 0.0 || got_b.3 <= 0.0 {
+                            failures.push(format!(
+                                "{name}: doc bounds={got_b:?} is empty (unwrapped={ref_b:?})"
+                            ));
+                        } else if (got_b.0 - ref_b.0).abs() > 1e-3
+                            || (got_b.1 - ref_b.1).abs() > 1e-3
+                            || (got_b.2 - ref_b.2).abs() > 1e-3
+                            || (got_b.3 - ref_b.3).abs() > 1e-3
+                        {
+                            failures.push(format!(
+                                "{name}: doc bounds={got_b:?} != unwrapped={ref_b:?}"
+                            ));
+                        }
+                    }
+                    Err(e) => failures.push(format!("{name}: unwrapped replay error {e}")),
+                }
+            }
+            if checks.get("unique_ids").and_then(|v| v.as_bool()) == Some(true) {
+                let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut dups: Vec<String> = Vec::new();
+                let mut visit = |e: &Element| {
+                    if let Some(id) = e.common().id.as_deref()
+                        && !id.is_empty()
+                        && !seen.insert(id.to_string())
+                    {
+                        dups.push(id.to_string());
+                    }
+                };
+                for layer in &doc.layers {
+                    for_each_part(layer, &mut visit);
+                }
+                for sym in &doc.symbols {
+                    for_each_part(sym, &mut visit);
+                }
+                if !dups.is_empty() {
+                    dups.sort();
+                    dups.dedup();
+                    failures.push(format!("{name}: duplicate ids={dups:?}"));
                 }
             }
         }

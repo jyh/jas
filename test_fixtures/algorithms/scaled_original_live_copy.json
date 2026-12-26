@@ -245,6 +245,82 @@
           {"delete": [[0, 1]], "expected": ["r2"]}
         ]
       }
+    },
+    {
+      "name": "scaled_text_keeps_doc_bounds",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><text id=\"t\" x=\"20\" y=\"60\" font-size=\"32\">AB</text></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "doc_bounds_matches_unwrapped": true,
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "scaled_text_group_and_live_copy_keeps_doc_bounds",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g id=\"t\"><text x=\"20\" y=\"60\" font-size=\"32\">AB</text></g></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "create_reference", "target_path": [0, 0], "target_id": "t", "ref_id": "r"}},
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "doc_bounds_matches_unwrapped": true,
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "scaled_live_copy_of_text_keeps_doc_bounds",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><text id=\"t\" x=\"20\" y=\"60\" font-size=\"32\">AB</text></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "create_reference", "target_path": [0, 0], "target_id": "t", "ref_id": "r"}},
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 1]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 1], "is_transformed": true, "id": "r", "child_id": null},
+        "doc_bounds_matches_unwrapped": true,
+        "dangling": [],
+        "rdeps": {"t": ["/0/1/0"]},
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "scaled_line_keeps_doc_bounds",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><line id=\"t\" x1=\"10\" y1=\"20\" x2=\"70\" y2=\"50\" stroke=\"#000000\" stroke-width=\"2\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "create_reference", "target_path": [0, 0], "target_id": "t", "ref_id": "r"}},
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "doc_bounds_matches_unwrapped": true,
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "copy_selection_wrapped_group_clears_child_ids",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g id=\"g\"><rect id=\"a\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><text id=\"b\" x=\"20\" y=\"60\" font-size=\"32\">AB</text></g><use href=\"#a\" id=\"ra\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}},
+        {"kind": "op", "op": {"op": "copy_selection", "dx": 30.0, "dy": 40.0}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "g", "child_id": null},
+        "dangling": [],
+        "rdeps": {"a": ["ra"]},
+        "unique_ids": true
+      }
     }
   ]
 }

@@ -1396,15 +1396,20 @@ public func resolvedGeometricBounds(_ elem: Element, _ resolver: ElementResolver
 /// — fixing an instance's box by breaking every stroked sibling's.
 ///
 /// **A live copy's box is the box of what it draws**, its original's, stroke
-/// and all. A recorded or generated shape answers with its resolved rings under
-/// EITHER leaf choice, because evaluated rings carry no stroke: a bounded,
-/// stated shortfall.
+/// and all. A `TransformedElem` resolves its child's box and maps it through
+/// `childToWrapper` so non-polygon children such as `Text` and `Line` keep
+/// their bounds under a scale wrapper. A recorded or generated shape answers
+/// with its resolved rings under EITHER leaf choice, because evaluated rings
+/// carry no stroke: a bounded, stated shortfall.
 public func resolvedBoundsWith(_ elem: Element,
                                _ resolver: ElementResolver,
                                _ leaf: (Element) -> BBox) -> BBox? {
     if case .live(.reference(let r)) = elem {
         guard let original = r.drawn(resolver) else { return nil }
         return resolvedBoundsWith(original, Within(outside: resolver, original: r.target), leaf).map { boxInParent(original, $0) }
+    }
+    if case .live(.transformed(let t)) = elem {
+        return resolvedBoundsWith(t.child, resolver, leaf).map { aabbThrough($0, t.childToWrapper) }
     }
     if let rings = resolvedRings(elem, resolver) {
         return ringsBBox(rings)
