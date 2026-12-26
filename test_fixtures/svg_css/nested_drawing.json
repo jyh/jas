@@ -210,6 +210,11 @@
       "name": "symbol_place_var_overflow_is_inherited",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" x=\"20\" y=\"15\" width=\"60\" height=\"40\" style=\"overflow: var(--ov)\"><rect style=\"x: inherit; y: inherit\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\"/></g></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" x=\"20\" y=\"15\" width=\"60\" height=\"40\" style=\"overflow: var(--ov)\"><rect x=\"20\" y=\"15\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><g style=\"--ov: hidden\"><use href=\"#s\"/></g></svg>"
+    },
+    {
+      "name": "symbol_place_is_inherited_through_a_variables_fallback",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" x=\"20\" y=\"15\"><rect style=\"x: var(--dx, inherit); y: var(--dy, inherit)\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><g style=\"--dummy: 1\"><use href=\"#s\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><symbol id=\"s\" x=\"20\" y=\"15\"><rect x=\"20\" y=\"15\" width=\"70\" height=\"50\" fill=\"#806020\"/></symbol></defs><g style=\"--dummy: 1\"><use href=\"#s\"/></g></svg>"
     }
   ]
 }

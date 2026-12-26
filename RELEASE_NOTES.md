@@ -30,9 +30,9 @@ here.*
 
 **Now:** the symbol gets its box after the values of its use are settled, and it hands its `x` and `y` down to such a child, matching Chrome.
 
-**Not changed:** a symbol whose `overflow` is a plain value and whose children do not inherit their place opens and saves identically.
+**Not changed:** a symbol whose `overflow` is a plain value that no CSS rule seeing the `<use>` changes, and whose children do not inherit their place, opens and saves identically.
 
-**Pinned by** the fourteen `symbol_var_overflow_`, `symbol_defs_important_` and `symbol_place_` cases of `nested_drawing.json`.
+**Pinned by** the fifteen `symbol_var_overflow_`, `symbol_defs_important_` and `symbol_place_` cases of `nested_drawing.json`.
 
 ## 2026-12-25 — `alignment-baseline` on text spans shifts each span to its chosen baseline (every app)
 
