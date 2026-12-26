@@ -1112,6 +1112,142 @@ enum StdGradientPaint {
     Gradient(Gradient),
 }
 
+fn rect_to_aabb(r: Option<(f64, f64, f64, f64)>) -> Option<(f64, f64, f64, f64)> {
+    r.map(|(x, y, w, h)| (x, y, x + w, y + h))
+}
+
+fn aabb_to_rect(b: Option<(f64, f64, f64, f64)>) -> (f64, f64, f64, f64) {
+    match b {
+        Some((x0, y0, x1, y1)) => (x0, y0, x1 - x0, y1 - y0),
+        None => (0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+fn transform_obb_aabb(b: (f64, f64, f64, f64), tf: Option<&Transform>) -> (f64, f64, f64, f64) {
+    let Some(t) = tf else { return b };
+    let (x0, y0, x1, y1) = b;
+    let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
+    let (mut cx0, mut cy0) = (f64::INFINITY, f64::INFINITY);
+    let (mut cx1, mut cy1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (x, y) in corners {
+        let wx = t.a * x + t.c * y + t.e;
+        let wy = t.b * x + t.d * y + t.f;
+        cx0 = cx0.min(wx);
+        cy0 = cy0.min(wy);
+        cx1 = cx1.max(wx);
+        cy1 = cy1.max(wy);
+    }
+    (cx0, cy0, cx1, cy1)
+}
+
+fn union_aabb(
+    a: Option<(f64, f64, f64, f64)>,
+    b: Option<(f64, f64, f64, f64)>,
+) -> Option<(f64, f64, f64, f64)> {
+    match (a, b) {
+        (None, b) => b,
+        (a, None) => a,
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))),
+    }
+}
+
+fn has_css_hidden(node: &XmlNode) -> bool {
+    node.attrs.get(foreign::CSS_HIDDEN).is_some_and(|v| v == "1")
+}
+
+/// Leaf unstroked SVG 2 geometric bounding box (`None` for empty/zero-size shapes or live refs).
+fn leaf_object_bbox(elem: &Element) -> Option<(f64, f64, f64, f64)> {
+    match elem {
+        Element::Rect(e) => (e.width > 0.0 && e.height > 0.0).then_some((e.x, e.y, e.width, e.height)),
+        Element::Ellipse(e) => {
+            (e.rx > 0.0 && e.ry > 0.0).then_some((e.cx - e.rx, e.cy - e.ry, e.rx * 2.0, e.ry * 2.0))
+        }
+        Element::Line(e) => Some((e.x1.min(e.x2), e.y1.min(e.y2), (e.x2 - e.x1).abs(), (e.y2 - e.y1).abs())),
+        Element::Polyline(e) => {
+            if e.points.is_empty() { return None; }
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in &e.points { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
+            Some((x0, y0, x1 - x0, y1 - y0))
+        }
+        Element::Polygon(e) => {
+            if e.points.is_empty() { return None; }
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+            for &(x, y) in &e.points { x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x); y1 = y1.max(y); }
+            Some((x0, y0, x1 - x0, y1 - y0))
+        }
+        Element::Path(e) => (!e.d.is_empty()).then(|| crate::geometry::element::path_bounds(&e.d)),
+        Element::TextPath(e) => (!e.d.is_empty()).then(|| crate::geometry::element::path_bounds(&e.d)),
+        Element::Text(e) => {
+            if e.is_area_text() {
+                Some((e.x, e.y, e.width, e.height))
+            } else if e.tspans.iter().all(|t| t.content.is_empty()) {
+                None
+            } else {
+                Some(crate::geometry::element::point_text_box(e))
+            }
+        }
+        Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs)) => {
+            let ps = cs.evaluate(crate::geometry::live::DEFAULT_PRECISION);
+            ps.iter()
+                .any(|r| !r.is_empty())
+                .then(|| crate::geometry::live::bounds_of_polygon_set(&ps))
+        }
+        Element::Group(_) | Element::Layer(_) | Element::Live(_) => None,
+    }
+}
+
+/// Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
+/// coordinate space. A container's box is the union of its children's boxes,
+/// each mapped level-by-level into its parent (a box of boxes, matching
+/// Chrome 159 `getBBox()`; iterative for deep groups).
+fn object_bounding_box(elem: &Element) -> (f64, f64, f64, f64) {
+    let mut order: Vec<(&Element, Option<usize>)> = vec![(elem, None)];
+    let mut i = 0;
+    while i < order.len() {
+        let cur = order[i].0;
+        match cur {
+            Element::Group(g) => {
+                for c in &g.children {
+                    order.push((c.as_ref(), Some(i)));
+                }
+            }
+            Element::Layer(l) => {
+                for c in &l.children {
+                    order.push((c.as_ref(), Some(i)));
+                }
+            }
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+                order.push((t.child.as_ref(), Some(i)));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let mut boxes: Vec<Option<(f64, f64, f64, f64)>> = vec![None; order.len()];
+    for k in (0..order.len()).rev() {
+        let (cur, up) = order[k];
+        if !matches!(
+            cur,
+            Element::Group(_)
+                | Element::Layer(_)
+                | Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
+        ) {
+            boxes[k] = rect_to_aabb(leaf_object_bbox(cur));
+        }
+        let Some(up) = up else { break };
+        let Some(mut b) = boxes[k] else { continue };
+        if cur.visibility() == Visibility::Invisible {
+            continue;
+        }
+        b = transform_obb_aabb(b, cur.common().transform.as_ref());
+        if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = order[up].0 {
+            b = transform_obb_aabb(b, Some(&t.matrix));
+        }
+        boxes[up] = union_aabb(boxes[up], Some(b));
+    }
+    aabb_to_rect(boxes[0])
+}
+
 /// Whether `elem`'s unstroked geometric `objectBoundingBox` has zero width or
 /// height (SVG 2 / Chrome 159: `objectBoundingBox` gradients cannot apply to
 /// flat shapes and fall back to the paint's fallback colour, row 740).
@@ -1199,6 +1335,7 @@ fn resolve_std_gradient(
     def: &StdGradientDef,
     bbox: Option<(f64, f64, f64, f64)>,
     empty_obb: bool,
+    obb_bbox: Option<(f64, f64, f64, f64)>,
 ) -> StdGradientPaint {
     if !def.user_space && empty_obb {
         return StdGradientPaint::Fallback;
@@ -1247,10 +1384,11 @@ fn resolve_std_gradient(
             return StdGradientPaint::FirstStop(first.color, first.opacity / 100.0);
         };
         let (bx, by, bw, bh) = bbox;
+        let (ox, oy, ow, oh) = obb_bbox.unwrap_or(bbox);
         let a = if def.user_space {
             own
         } else {
-            Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by }.multiply(&own)
+            Transform { a: ow, b: 0.0, c: 0.0, d: oh, e: ox, f: oy }.multiply(&own)
         };
         let q0 = a.apply_point(gx0, gy0);
         let q1 = a.apply_point(gx1, gy1);
@@ -1321,10 +1459,11 @@ fn resolve_std_gradient(
         let first = def.stops[0];
         return StdGradientPaint::FirstStop(first.color, first.opacity / 100.0);
     };
+    let (ox, oy, ow, oh) = obb_bbox.unwrap_or((bx, by, bw, bh));
     let m = if def.user_space {
         own
     } else {
-        Transform { a: bw, b: 0.0, c: 0.0, d: bh, e: bx, f: by }.multiply(&own)
+        Transform { a: ow, b: 0.0, c: 0.0, d: oh, e: ox, f: oy }.multiply(&own)
     };
     let q_stops: Vec<GradientStop> = def.stops.iter().map(|s| {
         let (r, g, b, _) = s.color.to_rgba();
@@ -1853,18 +1992,23 @@ fn read_jas_gradient_attr(node: &XmlNode, key: &str) -> Option<Box<Gradient>> {
 
 /// The inverse of [`gradient_attrs`]: an attribute that does not parse is
 /// ignored, as every other unreadable `jas:` attribute is.
-fn apply_gradient_attrs(node: &XmlNode, elem: Element) -> Element {
+fn apply_gradient_attrs(
+    node: &XmlNode,
+    elem: Element,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Element {
     let read = |key: &str| read_jas_gradient_attr(node, key);
     let standard = |key: &str, elem: &Element, text_no_slot: bool| -> Option<(StdGradientPaint, &str)> {
         let raw = node.attrs.get(key)?;
         let id = paint_url_id(raw)?;
         let def = STD_GRADIENTS.with(|c| c.borrow().get(id.as_str()).cloned())?;
         if text_no_slot {
-            return Some((resolve_std_gradient(&def, None, false), raw.as_str()));
+            return Some((resolve_std_gradient(&def, None, false, None), raw.as_str()));
         }
         let bbox = crate::painter::element_render::gradient_bbox(elem);
+        let obb_bbox = target_obb.unwrap_or_else(|| object_bounding_box(elem));
         let empty_obb = has_empty_object_bbox(elem);
-        Some((resolve_std_gradient(&def, Some(bbox), empty_obb), raw.as_str()))
+        Some((resolve_std_gradient(&def, Some(bbox), empty_obb, Some(obb_bbox)), raw.as_str()))
     };
     let mut elem = elem;
     let is_text = matches!(elem, Element::Text(_) | Element::TextPath(_));
@@ -4832,7 +4976,7 @@ fn parse_text_stroke(node: &XmlNode) -> Option<Stroke> {
     let mut stop_alpha = 1.0f64;
     let color = if let Some(gid) = paint_url_id(val) {
         if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
-            match resolve_std_gradient(&def, None, false) {
+            match resolve_std_gradient(&def, None, false, None) {
                 StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                     stop_alpha = sa;
                     c
@@ -4880,7 +5024,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
         }
         if let Some(gid) = paint_url_id(val) {
             if let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(&gid).cloned()) {
-                match resolve_std_gradient(&def, None, false) {
+                match resolve_std_gradient(&def, None, false, None) {
                     StdGradientPaint::Solid(c, sa) | StdGradientPaint::FirstStop(c, sa) => {
                         stop_alpha = sa;
                         c
@@ -5374,7 +5518,7 @@ fn parse_text_fill(node: &XmlNode) -> Option<Fill> {
     if let Some(gid) = paint_url_id(val)
         && let Some(def) = STD_GRADIENTS.with(|c| c.borrow().get(gid.as_str()).cloned())
     {
-        match resolve_std_gradient(&def, None, false) {
+        match resolve_std_gradient(&def, None, false, None) {
             StdGradientPaint::Solid(color, stop_alpha) | StdGradientPaint::FirstStop(color, stop_alpha) => {
                 let opacity = get_f(node, "fill-opacity", 1.0) * stop_alpha;
                 return Some(Fill { color, opacity });
@@ -6028,6 +6172,8 @@ fn text_anchor_from_attr(v: &str) -> String {
 struct SvgMaskDefs {
     clip_paths: HashMap<String, XmlNode>,
     saved_masks: HashMap<String, XmlNode>,
+    by_id: HashMap<String, XmlNode>,
+    target_aabbs: HashMap<String, Option<(f64, f64, f64, f64)>>,
     visiting_clips: Vec<String>,
     visiting_masks: Vec<String>,
 }
@@ -6045,6 +6191,7 @@ impl SvgMasksScope {
         while let Some(node) = stack.pop() {
             let tag = strip_ns(&node.tag);
             if let Some(id) = node.attrs.get("id").filter(|s| !s.is_empty()) {
+                defs.by_id.entry(id.clone()).or_insert_with(|| node.clone());
                 if tag == "clipPath" {
                     defs.clip_paths.entry(id.clone()).or_insert_with(|| node.clone());
                 } else if tag == "mask" {
@@ -6270,7 +6417,36 @@ fn normalize_clip_element(elem: Element, clip_rule_evenodd: bool) -> Element {
     }
 }
 
-fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
+/// Lay `mask` over `subtree` in the space AROUND it. A mask that an element
+/// holds is evaluated inside that element's own transform, and an element
+/// holds only one mask: if `subtree` carries a mask, a transform, or is a
+/// `TransformedElem` wrapper, wrap it in a plain group first.
+fn mask_outside(mut subtree: Element, mask: Mask) -> Element {
+    let is_transformed = matches!(
+        &subtree,
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
+    );
+    if subtree.common().mask.is_none()
+        && subtree.common().transform.is_none()
+        && !is_transformed
+    {
+        subtree.common_mut().mask = Some(Box::new(mask));
+        subtree
+    } else {
+        Element::Group(GroupElem {
+            children: vec![Rc::new(subtree)],
+            common: CommonProps { mask: Some(Box::new(mask)), ..CommonProps::default() },
+            isolated_blending: false,
+            knockout_group: false,
+        })
+    }
+}
+
+fn resolve_clip_path(
+    clip_id: &str,
+    target: &Element,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Option<Mask> {
     let cp_node = SVG_MASK_DEFS.with(|c| {
         let mut d = c.borrow_mut();
         if d.visiting_clips.iter().any(|x| x == clip_id) {
@@ -6292,7 +6468,7 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     let obb = cp_node.attrs.get("clipPathUnits").is_some_and(|v| v == "objectBoundingBox");
     let cp_tf = parse_transform(&cp_node);
     let group_tf = if obb {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = target_obb.unwrap_or_else(|| object_bounding_box(target));
         if !(bw > 0.0 && bh > 0.0) {
             return Some(Mask {
                 subtree: Box::new(Element::Group(GroupElem {
@@ -6372,8 +6548,8 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
 
     // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
     if let Some(parent_cid) = cp_node.attrs.get("clip-path").and_then(|v| clip_path_url_id(v)) {
-        if let Some(parent_mask) = resolve_clip_path(parent_cid.as_str(), target) {
-            subtree.common_mut().mask = Some(Box::new(parent_mask));
+        if let Some(parent_mask) = resolve_clip_path(parent_cid.as_str(), target, target_obb) {
+            subtree = mask_outside(subtree, parent_mask);
         }
     }
 
@@ -6951,11 +7127,11 @@ fn mask_url_id(raw: &str) -> Option<String> {
     found
 }
 
-fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f64, f64, f64)> {
-    let has_explicit = ["x", "y", "width", "height"].iter().any(|k| m_node.attrs.contains_key(*k));
-    if !has_explicit {
-        return None;
-    }
+fn resolve_mask_crop_rect(
+    m_node: &XmlNode,
+    target: &Element,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Option<(f64, f64, f64, f64)> {
     let usu = m_node.attrs.get("maskUnits").is_some_and(|v| v == "userSpaceOnUse");
     // `foreign::settle_place` made each one a number.
     let [x, y, w, h] = ["x", "y", "width", "height"]
@@ -6963,10 +7139,11 @@ fn resolve_mask_crop_rect(m_node: &XmlNode, target: &Element) -> Option<(f64, f6
     let (rx, ry, rw, rh) = if usu {
         (pt(x), pt(y), pt(w), pt(h))
     } else {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = target_obb.unwrap_or_else(|| object_bounding_box(target));
         (bx + x * bw, by + y * bh, w * bw, h * bh)
     };
-    if rw >= 0.0 && rh >= 0.0 { Some((rx, ry, rw, rh)) } else { None }
+    // A region with no width or no height, or less than none, shows nothing of what it masks.
+    Some(if rw > 0.0 && rh > 0.0 { (rx, ry, rw, rh) } else { (rx, ry, 0.0, 0.0) })
 }
 
 fn transformed_element_bounds(elem: &Element) -> (f64, f64, f64, f64) {
@@ -6987,7 +7164,13 @@ fn transformed_element_bounds(elem: &Element) -> (f64, f64, f64, f64) {
     }
 }
 
-fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool, mask_mode: Option<&str>) -> Option<Mask> {
+fn resolve_mask_node(
+    mask_id: &str,
+    target: &Element,
+    force_disabled: bool,
+    mask_mode: Option<&str>,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Option<Mask> {
     let m_node = SVG_MASK_DEFS.with(|c| {
         let mut d = c.borrow_mut();
         if d.visiting_masks.iter().any(|x| x == mask_id) {
@@ -7047,7 +7230,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool, mask
     // elements inside `<mask>` carry their own transforms.
     let obb = m_node.attrs.get("maskContentUnits").is_some_and(|v| v == "objectBoundingBox");
     let group_tf = if obb {
-        let (bx, by, bw, bh) = crate::painter::element_render::gradient_bbox(target);
+        let (bx, by, bw, bh) = target_obb.unwrap_or_else(|| object_bounding_box(target));
         if !(bw > 0.0 && bh > 0.0) {
             return Some(Mask {
                 subtree: Box::new(Element::Group(GroupElem {
@@ -7100,7 +7283,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool, mask
         children.into_iter().next().unwrap()
     };
 
-    if let Some((rx, ry, rw, rh)) = resolve_mask_crop_rect(&m_node, target) {
+    if let Some((rx, ry, rw, rh)) = resolve_mask_crop_rect(&m_node, target, target_obb) {
         let (sx, sy, sw, sh) = transformed_element_bounds(&subtree);
         if rx > sx + 1e-3 || ry > sy + 1e-3 || rx + rw < sx + sw - 1e-3 || ry + rh < sy + sh - 1e-3 {
             let crop_mask = Mask {
@@ -7112,16 +7295,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool, mask
                 })),
                 clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
             };
-            if subtree.common().mask.is_some() {
-                subtree = Element::Group(GroupElem {
-                    children: vec![Rc::new(subtree)],
-                    common: CommonProps { mask: Some(Box::new(crop_mask)), ..CommonProps::default() },
-                    isolated_blending: false,
-                    knockout_group: false,
-                });
-            } else {
-                subtree.common_mut().mask = Some(Box::new(crop_mask));
-            }
+            subtree = mask_outside(subtree, crop_mask);
         }
     }
 
@@ -7319,11 +7493,15 @@ fn resolve_vp_clip(node: &XmlNode, elem: &Element) -> Option<Mask> {
     })
 }
 
-fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
+fn apply_clip_and_mask_attrs(
+    node: &XmlNode,
+    mut elem: Element,
+    target_obb: Option<(f64, f64, f64, f64)>,
+) -> Element {
     let clip_val = node.attrs.get("clip-path").map(String::as_str);
     let explicit_clip = clip_val
         .and_then(clip_path_url_id)
-        .and_then(|id| resolve_clip_path(id.as_str(), &elem));
+        .and_then(|id| resolve_clip_path(id.as_str(), &elem, target_obb));
 
     let clip_mask = match (resolve_vp_clip(node, &elem), explicit_clip) {
         (Some(mut vp), Some(ex)) => {
@@ -7336,7 +7514,7 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
     let jas_mask_val = jas_attr(&node.attrs, "mask");
     let std_mask_val = node.attrs.get("mask").map(String::as_str);
     let saved_mask = if let Some(id) = jas_mask_val.and_then(paint_url_id) {
-        resolve_mask_node(id.as_str(), &elem, true, None)
+        resolve_mask_node(id.as_str(), &elem, true, None, target_obb)
     } else if let Some(raw_mask) = std_mask_val {
         if let Some(id) = mask_url_id(raw_mask) {
             let mm = node.attrs.get("mask-mode").and_then(|v| {
@@ -7346,7 +7524,7 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
                 else if t.eq_ignore_ascii_case("match-source") { Some("match-source") }
                 else { None }
             });
-            resolve_mask_node(id.as_str(), &elem, false, mm)
+            resolve_mask_node(id.as_str(), &elem, false, mm, target_obb)
         } else {
             None
         }
@@ -7412,10 +7590,61 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
 }
 
 fn parse_element(root: &XmlNode) -> Option<Element> {
+    parse_element_with_obb(root).map(|(e, _)| e)
+}
+
+fn target_aabb(target: &str) -> Option<(f64, f64, f64, f64)> {
+    let lookup: Result<Option<XmlNode>, Option<(f64, f64, f64, f64)>> = SVG_MASK_DEFS.with(|c| {
+        let mut defs = c.borrow_mut();
+        if let Some(&cached) = defs.target_aabbs.get(target) {
+            return Err(cached);
+        }
+        defs.target_aabbs.insert(target.to_string(), None);
+        Ok(defs.by_id.get(target).cloned())
+    });
+    let node = match lookup {
+        Err(cached) => return cached,
+        Ok(Some(n)) => n,
+        Ok(None) => return None,
+    };
+    let res = parse_element_with_obb(&node).and_then(|(elem, obb)| {
+        obb.map(|b| transform_obb_aabb(b, elem.common().transform.as_ref()))
+    });
+    SVG_MASK_DEFS.with(|c| {
+        c.borrow_mut().target_aabbs.insert(target.to_string(), res);
+    });
+    res
+}
+
+fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
+    fn finish_with_obb(
+        node: &XmlNode,
+        raw: Element,
+        own_obb: Option<(f64, f64, f64, f64)>,
+    ) -> (Element, Option<(f64, f64, f64, f64)>) {
+        let own_rect = aabb_to_rect(own_obb);
+        let elem = apply_gradient_attrs(node, raw, Some(own_rect));
+        let elem = apply_clip_and_mask_attrs(node, elem, Some(own_rect));
+        let parent_obb = if elem.visibility() != Visibility::Invisible || has_css_hidden(node) {
+            own_obb
+        } else {
+            None
+        };
+        (elem, parent_obb)
+    }
+
+    fn finish_leaf(node: &XmlNode) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
+        let raw = parse_element_body(node)?;
+        let own_obb = if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = &raw {
+            target_aabb(&r.target.0).map(|b| transform_obb_aabb(b, r.transform.as_ref()))
+        } else {
+            rect_to_aabb(leaf_object_bbox(&raw))
+        };
+        Some(finish_with_obb(node, raw, own_obb))
+    }
+
     if strip_ns(&root.tag) != "g" {
-        return parse_element_body(root)
-            .map(|e| apply_gradient_attrs(root, e))
-            .map(|e| apply_clip_and_mask_attrs(root, e));
+        return finish_leaf(root);
     }
 
     enum GroupKind {
@@ -7429,6 +7658,7 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
         kind: GroupKind,
         remaining: std::slice::Iter<'a, XmlNode>,
         children: Vec<Rc<Element>>,
+        child_obbs: Vec<Option<(f64, f64, f64, f64)>>,
         worn_as_saved: Vec<Option<Transform>>,
     }
 
@@ -7438,12 +7668,13 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
         }
     }
 
-    fn finish_group(frame: GFrame<'_>) -> Option<Element> {
+    fn finish_group(frame: GFrame<'_>) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
         let node = frame.node;
         let common = frame.common;
         let mut children = frame.children;
+        let mut child_obbs = frame.child_obbs;
         let worn_as_saved = frame.worn_as_saved;
-        let raw = match frame.kind {
+        let built: Option<(Element, Option<(f64, f64, f64, f64)>)> = match frame.kind {
             GroupKind::TransformedSource => {
                 if children.len() == 1 {
                     let matrix = parse_matrix_attr(node, "data-jas-matrix")
@@ -7452,11 +7683,15 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                     let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
                     let mut child = children.remove(0);
+                    let c_obb = child_obbs.remove(0);
+                    let own_obb = c_obb.map(|b| {
+                        transform_obb_aabb(transform_obb_aabb(b, child.common().transform.as_ref()), Some(&matrix))
+                    });
                     let mut wrap_common = CommonProps { transform: own, ..common };
                     hoist_transformed_child_id(&mut wrap_common, &mut child);
                     let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
                     t.common = wrap_common;
-                    Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
+                    Some((Element::Live(crate::geometry::live::LiveVariant::Transformed(t)), own_obb))
                 } else {
                     None
                 }
@@ -7474,12 +7709,14 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         common.transform = crate::geometry::live::without_carried_transform(
                             common.transform, &worn_as_saved);
                     }
-                    Some(Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
+                    let cs = Element::Live(crate::geometry::live::LiveVariant::CompoundShape(
                         crate::geometry::live::CompoundShape {
                             operation, operands: children,
                             fill: parse_fill(node), stroke: parse_stroke(node), common,
                         },
-                    )))
+                    ));
+                    let own_obb = rect_to_aabb(leaf_object_bbox(&cs));
+                    Some((cs, own_obb))
                 } else if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed")
                     && children.len() == 1
                 {
@@ -7489,40 +7726,54 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                     };
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
                     let mut child = children.remove(0);
+                    let c_obb = child_obbs.remove(0);
+                    let own_obb = c_obb.map(|b| {
+                        transform_obb_aabb(transform_obb_aabb(b, child.common().transform.as_ref()), Some(&matrix))
+                    });
                     let mut wrap_common = CommonProps { transform: own, ..common };
                     hoist_transformed_child_id(&mut wrap_common, &mut child);
                     let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
                     t.common = wrap_common;
-                    Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
+                    Some((Element::Live(crate::geometry::live::LiveVariant::Transformed(t)), own_obb))
                 } else {
+                    let mut own_obb: Option<(f64, f64, f64, f64)> = None;
+                    for (c, c_obb) in children.iter().zip(child_obbs.iter()) {
+                        if let Some(b) = *c_obb {
+                            own_obb = union_aabb(
+                                own_obb,
+                                Some(transform_obb_aabb(b, c.common().transform.as_ref())),
+                            );
+                        }
+                    }
                     let group_mode = node.attrs.get("inkscape:groupmode").cloned();
                     let iso = node.attrs.get("jas:isolated-blending").map(|v| v == "true").unwrap_or(false)
                         || isolation_isolate(node);
                     let ko = node.attrs.get("jas:knockout-group").map(|v| v == "true").unwrap_or(false);
-                    if group_mode.as_deref() == Some("layer") {
-                        Some(Element::Layer(LayerElem {
+                    let raw = if group_mode.as_deref() == Some("layer") {
+                        Element::Layer(LayerElem {
                             children, common, isolated_blending: iso, knockout_group: ko,
                             color: normalize_layer_color(
                                 node.attrs.get("jas:layer-color").map(|s| s.as_str())),
-                        }))
+                        })
                     } else {
-                        Some(Element::Group(GroupElem {
+                        Element::Group(GroupElem {
                             children, common, isolated_blending: iso, knockout_group: ko,
-                        }))
-                    }
+                        })
+                    };
+                    Some((raw, own_obb))
                 }
             }
         };
-        raw.map(|e| apply_gradient_attrs(node, e))
-            .map(|e| apply_clip_and_mask_attrs(node, e))
+        built.map(|(raw, own_obb)| finish_with_obb(node, raw, own_obb))
     }
 
-    fn start_group<'a>(node: &'a XmlNode) -> Result<GFrame<'a>, Option<Element>> {
+    fn start_group<'a>(
+        node: &'a XmlNode,
+    ) -> Result<GFrame<'a>, Option<(Element, Option<(f64, f64, f64, f64)>)>> {
         let common = parse_common(node);
         if let Some(live) = kept::live(node, &common) {
-            return Err(Some(live)
-                .map(|e| apply_gradient_attrs(node, e))
-                .map(|e| apply_clip_and_mask_attrs(node, e)));
+            let own_obb = rect_to_aabb(leaf_object_bbox(&live));
+            return Err(Some(finish_with_obb(node, live, own_obb)));
         }
         if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed") {
             if let Some(src_group) = node.children.iter().find(|c| {
@@ -7537,27 +7788,33 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         kind: GroupKind::TransformedSource,
                         remaining: src_group.children.iter(),
                         children: Vec::with_capacity(1),
+                        child_obbs: Vec::with_capacity(1),
                         worn_as_saved: Vec::new(),
                     });
                 }
-                let src_children: Vec<Rc<Element>> = src_group.children.iter()
-                    .filter_map(|c| parse_element(c).map(Rc::new))
+                let src_pairs: Vec<(Element, Option<(f64, f64, f64, f64)>)> = src_group.children.iter()
+                    .filter_map(parse_element_with_obb)
                     .collect();
-                if src_children.len() == 1 {
-                    let mut src_children = src_children;
+                if src_pairs.len() == 1 {
+                    let (src_elem, src_obb) = src_pairs.into_iter().next().unwrap();
                     let matrix = parse_matrix_attr(node, "data-jas-matrix")
                         .or(common.transform)
                         .unwrap_or(Transform::IDENTITY);
                     let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
-                    let mut child = src_children.remove(0);
+                    let mut src_rc = Rc::new(src_elem);
+                    let own_obb = src_obb.map(|b| {
+                        transform_obb_aabb(transform_obb_aabb(b, src_rc.common().transform.as_ref()), Some(&matrix))
+                    });
                     let mut wrap_common = CommonProps { transform: own, ..common };
-                    hoist_transformed_child_id(&mut wrap_common, &mut child);
-                    let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
+                    hoist_transformed_child_id(&mut wrap_common, &mut src_rc);
+                    let mut t = crate::geometry::live::TransformedElem::new(src_rc, matrix, scale_strokes);
                     t.common = wrap_common;
-                    return Err(Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
-                        .map(|e| apply_gradient_attrs(node, e))
-                        .map(|e| apply_clip_and_mask_attrs(node, e)));
+                    return Err(Some(finish_with_obb(
+                        node,
+                        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)),
+                        own_obb,
+                    )));
                 }
             }
         }
@@ -7567,6 +7824,7 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
             kind: GroupKind::Normal,
             remaining: node.children.iter(),
             children: Vec::new(),
+            child_obbs: Vec::new(),
             worn_as_saved: Vec::new(),
         })
     }
@@ -7581,30 +7839,29 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
             if strip_ns(&child.tag) == "g" {
                 match start_group(child) {
                     Ok(frame) => stack.push(frame),
-                    Err(Some(elem)) => {
+                    Err(Some((elem, c_obb))) => {
                         top.worn_as_saved.push(match &elem {
                             Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
                             _ => elem.transform().copied(),
                         });
                         top.children.push(Rc::new(elem));
+                        top.child_obbs.push(c_obb);
                     }
                     Err(None) => {}
                 }
-            } else if let Some(elem) = parse_element_body(child)
-                .map(|e| apply_gradient_attrs(child, e))
-                .map(|e| apply_clip_and_mask_attrs(child, e))
-            {
+            } else if let Some((elem, c_obb)) = finish_leaf(child) {
                 top.worn_as_saved.push(match &elem {
                     Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
                     _ => elem.transform().copied(),
                 });
                 top.children.push(Rc::new(elem));
+                top.child_obbs.push(c_obb);
             }
         } else {
             let done = stack.pop().unwrap();
             let child_node = done.node;
             let built = match finish_group(done) {
-                Some(e) => Some(e),
+                Some(pair) => Some(pair),
                 None if matches!(child_node.attrs.get("data-jas-live").map(|s| s.as_str()), Some("transformed")) => {
                     // TransformedSource produced != 1 child; retry as normal group.
                     stack.push(GFrame {
@@ -7613,6 +7870,7 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         kind: GroupKind::Normal,
                         remaining: child_node.children.iter(),
                         children: Vec::new(),
+                        child_obbs: Vec::new(),
                         worn_as_saved: Vec::new(),
                     });
                     continue;
@@ -7620,12 +7878,13 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                 None => None,
             };
             if let Some(parent) = stack.last_mut() {
-                if let Some(elem) = built {
+                if let Some((elem, c_obb)) = built {
                     parent.worn_as_saved.push(match &elem {
                         Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child_node),
                         _ => elem.transform().copied(),
                     });
                     parent.children.push(Rc::new(elem));
+                    parent.child_obbs.push(c_obb);
                 }
             } else {
                 return built;
@@ -23111,6 +23370,25 @@ mod clip_path_and_mask_save_tests {
                     assert!((g_v - w).abs() < 1e-3, "{name}: tf[{i}]={g_v}, expected {w}");
                 }
             }
+            if c.get("expect_subtree_no_transform").and_then(|v| v.as_bool()).unwrap_or(false) {
+                assert!(sub.common().transform.is_none(), "{name}: expected subtree transform None");
+            }
+            if c.get("expect_inner_child_has_mask").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                assert!(g.children[0].common().mask.is_some(), "{name}: inner child mask missing");
+            }
+            if let Some(want_itf) = c.get("expect_inner_child_transform").and_then(|v| v.as_array()) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                let itf = g.children[0].common().transform
+                    .unwrap_or_else(|| panic!("{name}: inner child transform missing"));
+                let got_itf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f];
+                for (i, (g_v, w_v)) in got_itf.iter().zip(want_itf.iter()).enumerate() {
+                    let w = w_v.as_f64().unwrap();
+                    assert!((g_v - w).abs() < 1e-3, "{name}: inner_tf[{i}]={g_v}, expected {w}");
+                }
+            }
             if let Some(fr) = c.get("expect_fill_rule").and_then(|v| v.as_str()) {
                 let target_leaf = match sub {
                     Element::Group(g) if g.children.len() == 1 => g.children[0].as_ref(),
@@ -23837,6 +24115,25 @@ mod clip_path_and_mask_save_tests {
                 for (i, (gv, wv)) in got.iter().zip(want_tf.iter()).enumerate() {
                     let w = wv.as_f64().unwrap();
                     assert!((gv - w).abs() < 1e-3, "{name}: tf[{i}]={gv}, expected {w}");
+                }
+            }
+            if c.get("expect_subtree_no_transform").and_then(|v| v.as_bool()).unwrap_or(false) {
+                assert!(sub.common().transform.is_none(), "{name}: expected subtree transform None");
+            }
+            if c.get("expect_inner_child_has_mask").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                assert!(g.children[0].common().mask.is_some(), "{name}: inner child mask missing");
+            }
+            if let Some(want_itf) = c.get("expect_inner_child_transform").and_then(|v| v.as_array()) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                let itf = g.children[0].common().transform
+                    .unwrap_or_else(|| panic!("{name}: inner child transform missing"));
+                let got = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f];
+                for (i, (gv, wv)) in got.iter().zip(want_itf.iter()).enumerate() {
+                    let w = wv.as_f64().unwrap();
+                    assert!((gv - w).abs() < 1e-3, "{name}: inner_tf[{i}]={gv}, expected {w}");
                 }
             }
             if let Some(want_crop) = c.get("expect_crop_rect").and_then(|v| v.as_array()) {

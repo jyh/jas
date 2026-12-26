@@ -2844,6 +2844,113 @@ def _gradient_bbox(elem: Element) -> tuple[float, float, float, float]:
     return elem.bounds()
 
 
+def _rect_to_aabb(r: tuple[float, float, float, float] | None) -> tuple[float, float, float, float] | None:
+    if r is None:
+        return None
+    return (r[0], r[1], r[0] + r[2], r[1] + r[3])
+
+
+def _aabb_to_rect(b: tuple[float, float, float, float] | None) -> tuple[float, float, float, float]:
+    if b is None:
+        return (0.0, 0.0, 0.0, 0.0)
+    return (b[0], b[1], b[2] - b[0], b[3] - b[1])
+
+
+def _transform_obb_aabb(
+    b: tuple[float, float, float, float] | None, tf: Transform | None
+) -> tuple[float, float, float, float] | None:
+    if b is None or tf is None:
+        return b
+    x0, y0, x1, y1 = b
+    pts = (
+        tf.apply_point(x0, y0),
+        tf.apply_point(x1, y0),
+        tf.apply_point(x0, y1),
+        tf.apply_point(x1, y1),
+    )
+    return (
+        min(p[0] for p in pts),
+        min(p[1] for p in pts),
+        max(p[0] for p in pts),
+        max(p[1] for p in pts),
+    )
+
+
+def _union_aabb(
+    a: tuple[float, float, float, float] | None,
+    b: tuple[float, float, float, float] | None,
+) -> tuple[float, float, float, float] | None:
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
+def _leaf_object_bbox(elem: Element) -> tuple[float, float, float, float] | None:
+    if isinstance(elem, Rect):
+        return (elem.x, elem.y, elem.width, elem.height) if elem.width > 0.0 and elem.height > 0.0 else None
+    if isinstance(elem, Circle):
+        return (elem.cx - elem.r, elem.cy - elem.r, elem.r * 2.0, elem.r * 2.0) if elem.r > 0.0 else None
+    if isinstance(elem, Ellipse):
+        if elem.rx <= 0.0 or elem.ry <= 0.0:
+            return None
+        return (elem.cx - elem.rx, elem.cy - elem.ry, elem.rx * 2.0, elem.ry * 2.0)
+    if isinstance(elem, Line):
+        return (min(elem.x1, elem.x2), min(elem.y1, elem.y2), abs(elem.x2 - elem.x1), abs(elem.y2 - elem.y1))
+    if isinstance(elem, (Polyline, Polygon)):
+        if not elem.points:
+            return None
+        xs = [p[0] for p in elem.points]
+        ys = [p[1] for p in elem.points]
+        return (min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys))
+    if isinstance(elem, Path):
+        return _path_bounds(elem.d) if elem.d else None
+    if isinstance(elem, TextPath):
+        return _path_bounds(elem.d) if elem.d else None
+    if isinstance(elem, Text):
+        if not (elem.width > 0.0 and elem.height > 0.0) and not elem.content and all(not s.content for s in elem.tspans):
+            return None
+        return elem.bounds()
+    if isinstance(elem, CompoundShape):
+        from geometry.live import DEFAULT_PRECISION, bounds_of_polygon_set
+        ps = elem.evaluate(DEFAULT_PRECISION)
+        return bounds_of_polygon_set(ps) if any(ps) else None
+    return None
+
+
+def _object_bounding_box(elem: Element) -> tuple[float, float, float, float]:
+    """Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
+    coordinate space. A container's box is the union of its children's boxes,
+    each mapped level-by-level into its parent (a box of boxes, matching
+    Chrome 159 `getBBox()`; iterative for deep groups)."""
+    order: list[tuple[Element, int]] = [(elem, -1)]
+    i = 0
+    while i < len(order):
+        cur = order[i][0]
+        if isinstance(cur, (Group, Layer)):
+            order.extend((c, i) for c in cur.children)
+        elif isinstance(cur, TransformedElem):
+            order.append((cur.child, i))
+        i += 1
+    boxes: list[tuple[float, float, float, float] | None] = [None] * len(order)
+    for k in range(len(order) - 1, -1, -1):
+        cur, up = order[k]
+        if not isinstance(cur, (Group, Layer, TransformedElem)):
+            boxes[k] = _rect_to_aabb(_leaf_object_bbox(cur))
+        box = boxes[k]
+        if up < 0:
+            break
+        if box is None or getattr(cur, "visibility", Visibility.PREVIEW) == Visibility.INVISIBLE:
+            continue
+        box = _transform_obb_aabb(box, getattr(cur, "transform", None))
+        parent = order[up][0]
+        if isinstance(parent, TransformedElem):
+            box = _transform_obb_aabb(box, parent.matrix)
+        boxes[up] = _union_aabb(boxes[up], box)
+    return _aabb_to_rect(boxes[0])
+
+
 def _has_empty_object_bbox(elem: Element) -> bool:
     """Whether `elem`'s unstroked geometric objectBoundingBox has zero width or
     height (SVG 2 / Chrome 159: objectBoundingBox paint servers cannot apply
@@ -2919,6 +3026,7 @@ def _resolve_std_gradient(
     defn: dict,
     bbox: tuple[float, float, float, float] | None,
     empty_obb: bool = False,
+    obb_bbox: tuple[float, float, float, float] | None = None,
 ) -> tuple[str, object]:
     """Single reader for standard SVG gradients shared by shapes and text
     (Row 606, Row 677, Row 740). Returns `(kind, payload)` where `kind` is:
@@ -2977,7 +3085,8 @@ def _resolve_std_gradient(
             sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
             return ("first_stop", sol) if sol is not None else ("empty", None)
         bx, by, bw, bh = bbox
-        a = own if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+        ox, oy, ow, oh = obb_bbox if obb_bbox is not None else bbox
+        a = own if user_space else Transform(a=ow, b=0.0, c=0.0, d=oh, e=ox, f=oy).multiply(own)
         q0 = a.apply_point(gx0, gy0)
         q1 = a.apply_point(gx1, gy1)
         det = a.a * a.d - a.b * a.c
@@ -3031,7 +3140,8 @@ def _resolve_std_gradient(
         sol = _std_gradient_stop_solid(stops[0], raw_colors[0] if raw_colors else None)
         return ("first_stop", sol) if sol is not None else ("empty", None)
     bx, by, bw, bh = bbox
-    m = own if user_space else Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by).multiply(own)
+    ox, oy, ow, oh = obb_bbox if obb_bbox is not None else bbox
+    m = own if user_space else Transform(a=ow, b=0.0, c=0.0, d=oh, e=ox, f=oy).multiply(own)
 
     place: dict[str, float] = {}
     half = max(bw, bh) / 2.0
@@ -3093,7 +3203,12 @@ def _parse_jas_gradient_attr(node: ET.Element, name: str) -> Gradient | None:
         return None
 
 
-def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element) -> Element:
+def _apply_gradient_attrs(
+    node: ET.Element,
+    here: dict[str, str],
+    elem: Element,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> Element:
     """Attach `jas:fill-gradient` / `jas:stroke-gradient` (lossless record wins)
     or fall back to standard SVG `url(#id)` gradients (mirroring Rust
     `svg::apply_gradient_attrs`)."""
@@ -3103,10 +3218,11 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
     if not is_text and not hasattr(elem, "fill_gradient") and not hasattr(elem, "stroke_gradient"):
         return elem
     bbox: tuple[float, float, float, float] | None = None
+    obb_bbox: tuple[float, float, float, float] | None = None
     empty_obb: bool | None = None
 
     def _std(prop: str, text_no_slot: bool = False) -> tuple[str, object, str] | None:
-        nonlocal bbox, empty_obb
+        nonlocal bbox, obb_bbox, empty_obb
         if not _ACTIVE_STD_GRADIENTS:
             return None
         raw = here.get(prop)
@@ -3121,8 +3237,9 @@ def _apply_gradient_attrs(node: ET.Element, here: dict[str, str], elem: Element)
             return (kind, payload, raw)
         if bbox is None:
             bbox = _gradient_bbox(elem)
+            obb_bbox = target_obb if target_obb is not None else _object_bounding_box(elem)
             empty_obb = _has_empty_object_bbox(elem)
-        kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], bbox, bool(empty_obb))
+        kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], bbox, bool(empty_obb), obb_bbox)
         return (kind, payload, raw)
 
     if hasattr(elem, "fill_gradient"):
@@ -4052,6 +4169,8 @@ def _text_anchor_from_attr(v: str | None) -> str:
 
 _ACTIVE_CLIP_PATHS: dict[str, ET.Element] = {}
 _ACTIVE_SAVED_MASKS: dict[str, ET.Element] = {}
+_ACTIVE_BY_ID: dict[str, ET.Element] = {}
+_TARGET_AABBS: dict[str, tuple[float, float, float, float] | None] = {}
 _VISITING_CLIPS: set[str] = set()
 _VISITING_MASKS: set[str] = set()
 
@@ -4141,7 +4260,22 @@ def _normalize_clip_element(elem: Element, clip_rule: FillRule) -> Element:
     return dataclasses.replace(elem, **kw)
 
 
-def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
+def _mask_outside(subtree: Element, mask: Mask) -> Element:
+    """``mask`` laid over ``subtree`` in the space AROUND it. A mask that an
+    element holds is read inside that element's own transform, and an element
+    holds one mask: either one wraps it in a plain group first."""
+    if (getattr(subtree, "mask", None) is None
+            and getattr(subtree, "transform", None) is None
+            and not isinstance(subtree, TransformedElem)):
+        return with_mask(subtree, mask)
+    return Group(children=(subtree,), mask=mask)
+
+
+def _resolve_clip_path(
+    clip_id: str,
+    target: Element,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> Mask | None:
     cp_node = _ACTIVE_CLIP_PATHS.get(clip_id)
     if cp_node is None or clip_id in _VISITING_CLIPS:
         return None
@@ -4177,7 +4311,10 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
         _USER_UNIT_SCALE = prev_scale
 
         if is_obb:
-            bx, by, bw, bh = _gradient_bbox(target)
+            bx, by, bw, bh = target_obb if target_obb is not None else _object_bounding_box(target)
+            if not (bw > 0.0 and bh > 0.0):
+                return Mask(subtree=Group(children=()), clip=True, invert=False,
+                            disabled=False, linked=True, unlink_transform=None)
             b_mat = Transform(a=bw, b=0.0, c=0.0, d=bh, e=bx, f=by)
             combined_tf = cp_transform.multiply(b_mat) if cp_transform is not None else b_mat
         else:
@@ -4194,9 +4331,9 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
         if parent_clip_val:
             parent_cid = _clip_path_url_id(parent_clip_val)
             if parent_cid:
-                parent_mask = _resolve_clip_path(parent_cid, target)
+                parent_mask = _resolve_clip_path(parent_cid, target, target_obb)
                 if parent_mask is not None:
-                    subtree = with_mask(subtree, parent_mask)
+                    subtree = _mask_outside(subtree, parent_mask)
 
         return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
                     linked=True, unlink_transform=None)
@@ -4256,18 +4393,21 @@ def _recolor_alpha_mask_element(elem: Element) -> Element:
     return elem
 
 
-def _resolve_mask_crop_rect(m_node: ET.Element, target: Element) -> tuple[float, float, float, float] | None:
-    if not any(m_node.get(k) is not None for k in ("x", "y", "width", "height")):
-        return None
+def _resolve_mask_crop_rect(
+    m_node: ET.Element,
+    target: Element,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> tuple[float, float, float, float] | None:
     usu = m_node.get("maskUnits") == "userSpaceOnUse"
     # `_settle_place` made each one a number.
     x, y, w, h = (_parse_svg_number_strict(m_node.get(k) or "") or 0.0 for k in ("x", "y", "width", "height"))
     if usu:
         rx, ry, rw, rh = _pt(x), _pt(y), _pt(w), _pt(h)
     else:
-        bx, by, bw, bh = _gradient_bbox(target)
+        bx, by, bw, bh = target_obb if target_obb is not None else _object_bounding_box(target)
         rx, ry, rw, rh = bx + x * bw, by + y * bh, w * bw, h * bh
-    return (rx, ry, rw, rh) if (rw >= 0.0 and rh >= 0.0) else None
+    # A region with no width or no height, or less than none, shows nothing of what it masks.
+    return (rx, ry, rw, rh) if (rw > 0.0 and rh > 0.0) else (rx, ry, 0.0, 0.0)
 
 
 def _transformed_element_bounds(elem: Element) -> tuple[float, float, float, float]:
@@ -4694,7 +4834,13 @@ def _mask_url_id(raw: str) -> str | None:
     return found
 
 
-def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = False, mask_mode: str | None = None) -> Mask | None:
+def _resolve_mask_node(
+    mask_id: str,
+    target: Element,
+    force_disabled: bool = False,
+    mask_mode: str | None = None,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> Mask | None:
     m_node = _ACTIVE_SAVED_MASKS.get(mask_id)
     if m_node is None or mask_id in _VISITING_MASKS:
         return None
@@ -4731,7 +4877,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         # child elements inside `<mask>` carry their own transforms.
         is_obb = m_node.get("maskContentUnits") == "objectBoundingBox"
         if is_obb:
-            bx, by, bw, bh = _gradient_bbox(target)
+            bx, by, bw, bh = target_obb if target_obb is not None else _object_bounding_box(target)
             if not (bw > 0.0 and bh > 0.0):
                 return Mask(subtree=Group(children=()), clip=True, invert=False,
                             disabled=False, linked=True, unlink_transform=None)
@@ -4764,7 +4910,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
         else:
             subtree = Group(children=tuple(children), transform=combined_tf)
 
-        crop = _resolve_mask_crop_rect(m_node, target)
+        crop = _resolve_mask_crop_rect(m_node, target, target_obb)
         if crop is not None:
             rx, ry, rw, rh = crop
             sx, sy, sw, sh = _transformed_element_bounds(subtree)
@@ -4773,10 +4919,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
                     subtree=Rect(x=rx, y=ry, width=rw, height=rh,
                                  fill=Fill(color=RgbColor(1.0, 1.0, 1.0, 1.0), opacity=1.0)),
                     clip=True, invert=False, disabled=False, linked=True, unlink_transform=None)
-                if getattr(subtree, "mask", None) is not None:
-                    subtree = Group(children=(subtree,), mask=crop_mask)
-                else:
-                    subtree = with_mask(subtree, crop_mask)
+                subtree = _mask_outside(subtree, crop_mask)
 
         return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
                     linked=True, unlink_transform=None)
@@ -4889,14 +5032,18 @@ def _resolve_vp_clip(node: ET.Element, elem: Element) -> Mask | None:
     )
 
 
-def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
+def _apply_clip_and_mask_attrs(
+    node: ET.Element,
+    elem: Element,
+    target_obb: tuple[float, float, float, float] | None = None,
+) -> Element:
     styles = _inline_style_map(node)
     clip_val = styles.get("clip-path") or node.get("clip-path")
     explicit_clip: Mask | None = None
     if clip_val:
         cid = _clip_path_url_id(clip_val)
         if cid:
-            explicit_clip = _resolve_clip_path(cid, elem)
+            explicit_clip = _resolve_clip_path(cid, elem, target_obb)
     vp_clip = _resolve_vp_clip(node, elem)
     if vp_clip is not None and explicit_clip is not None:
         clip_mask: Mask | None = dataclasses.replace(
@@ -4910,13 +5057,13 @@ def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
     if jas_mask_val:
         mid = _paint_url_id(jas_mask_val)
         if mid:
-            saved_mask = _resolve_mask_node(mid, elem, force_disabled=True)
+            saved_mask = _resolve_mask_node(mid, elem, force_disabled=True, target_obb=target_obb)
     elif std_mask_val:
         mid = _mask_url_id(std_mask_val)
         if mid:
             raw_mm = _ascii_lower(_trim_svg_ws(node.get("mask-mode") or ""))
             mm = raw_mm if raw_mm in ("alpha", "luminance", "match-source") else None
-            saved_mask = _resolve_mask_node(mid, elem, force_disabled=False, mask_mode=mm)
+            saved_mask = _resolve_mask_node(mid, elem, force_disabled=False, mask_mode=mm, target_obb=target_obb)
     if clip_mask is None and saved_mask is None:
         if (
             isinstance(elem, (Group, Layer))
@@ -4946,18 +5093,35 @@ def _apply_clip_and_mask_attrs(node: ET.Element, elem: Element) -> Element:
                  visibility=vis, blend_mode=bm, mask=saved_mask, id=None)
 
 
-def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
-    """Parse an SVG XML element into a document Element, blending and hidden as
-    the node says (`_kept_attrs`)."""
+def _parse_element_with_obb(
+    node: ET.Element, inherited: dict[str, str] | None = None
+) -> tuple[Element, tuple[float, float, float, float] | None] | None:
+    """Parse an SVG XML element alongside its import-time unstroked local AABB
+    for parent `objectBoundingBox` resolution (counting `visibility="hidden"` /
+    `"collapse"` while excluding `display="none"` and zero-size shapes)."""
     inh = inherited or {}
-    elem = _parse_element_body(node, inh)
-    if elem is None:
+    parsed = _parse_element_body_with_obb(node, inh)
+    if parsed is None:
         return None
-    elem = _apply_gradient_attrs(node, _resolve_node_paint(node, inh), elem)
+    elem, own_aabb = parsed
+    own_rect = _aabb_to_rect(own_aabb)
+    elem = _apply_gradient_attrs(node, _resolve_node_paint(node, inh), elem, own_rect)
     mode, visibility = _blend_mode(node), _visibility(node)
     if mode != BlendMode.NORMAL or visibility != Visibility.PREVIEW:
         elem = dataclasses.replace(elem, blend_mode=mode, visibility=visibility)
-    return _apply_clip_and_mask_attrs(node, elem)
+    elem = _apply_clip_and_mask_attrs(node, elem, own_rect)
+    counts = (
+        getattr(elem, "visibility", Visibility.PREVIEW) != Visibility.INVISIBLE
+        or node.get(_CSS_HIDDEN_ATTR) == "1"
+    )
+    return (elem, own_aabb if counts else None)
+
+
+def _parse_element(node: ET.Element, inherited: dict[str, str] | None = None) -> Element | None:
+    """Parse an SVG XML element into a document Element, blending and hidden as
+    the node says (`_kept_attrs`)."""
+    res = _parse_element_with_obb(node, inherited)
+    return res[0] if res is not None else None
 
 
 def _text_path_commands(node: ET.Element) -> tuple[PathCommand, ...]:
@@ -4972,6 +5136,166 @@ def _text_path_commands(node: ET.Element) -> tuple[PathCommand, ...]:
         ):
             d = map_path_commands(d, path_tf)
     return d
+
+
+def _target_aabb(target: str) -> tuple[float, float, float, float] | None:
+    """The box of what a live copy points at, in the space the copy is written in: the
+    original with its own transform. None where it points at nothing, or at itself."""
+    if target in _TARGET_AABBS:
+        return _TARGET_AABBS[target]
+    _TARGET_AABBS[target] = None
+    node = _ACTIVE_BY_ID.get(target)
+    if node is None:
+        return None
+    parsed = _parse_element_with_obb(node)
+    if parsed is not None and parsed[1] is not None:
+        _TARGET_AABBS[target] = _transform_obb_aabb(parsed[1], getattr(parsed[0], "transform", None))
+    return _TARGET_AABBS[target]
+
+
+def _parse_element_body_with_obb(
+    node: ET.Element, inherited: dict[str, str]
+) -> tuple[Element, tuple[float, float, float, float] | None] | None:
+    if _strip_ns(node.tag) != "g":
+        elem = _parse_element_body(node, inherited)
+        if elem is None:
+            return None
+        if isinstance(elem, ReferenceElem):
+            return (elem, _transform_obb_aabb(_target_aabb(elem.target), elem.instance_transform))
+        return (elem, _rect_to_aabb(_leaf_object_bbox(elem)))
+    here = _resolve_node_paint(node, inherited)
+    opacity = _parse_opacity(node)
+    transform = _parse_transform(node)
+    name = (node.get(f"{{{_INKSCAPE_NS}}}label")
+            or node.get("inkscape:label"))
+    if not name:
+        for child in node:
+            if _strip_ns(child.tag) == "title" and child.text:
+                name = child.text
+                break
+    eid = node.get("id") or None
+    locked = _jas_get(node, "locked") == "true"
+    live = _kept_live(node, id=eid, name=name, locked=locked, opacity=opacity, transform=transform)
+    if live is not None:
+        return (live, _rect_to_aabb(_leaf_object_bbox(live)))
+    if node.get("data-jas-live") == "transformed":
+        for child in node:
+            if _strip_ns(child.tag) == "g" and child.get("data-jas-transformed-source") == "true":
+                src_pairs = [
+                    p for sc in child
+                    if _strip_ns(sc.tag) != "title"
+                    and (p := _parse_element_with_obb(sc, {})) is not None
+                ]
+                if len(src_pairs) == 1:
+                    src_elem, src_obb = src_pairs[0]
+                    mat = _parse_matrix_attr(node, "data-jas-matrix")
+                    matrix = mat if mat is not None else (transform if transform is not None else Transform())
+                    own = _parse_matrix_attr(node, "data-jas-own-transform")
+                    if own is None:
+                        own = transform
+                    scale_strokes = node.get("data-jas-scale-strokes") == "true"
+                    wrap_id = eid
+                    if wrap_id is None and getattr(src_elem, "id", None) is not None:
+                        wrap_id = src_elem.id
+                        src_elem = dataclasses.replace(src_elem, id=None)
+                    t_elem = TransformedElem(
+                        child=src_elem,
+                        matrix=matrix,
+                        scale_strokes=scale_strokes,
+                        id=wrap_id,
+                        name=name,
+                        opacity=opacity,
+                        transform=own,
+                        locked=locked,
+                    )
+                    own_obb = (
+                        _transform_obb_aabb(_transform_obb_aabb(src_obb, src_elem.transform), matrix)
+                        if src_obb is not None
+                        else None
+                    )
+                    return (t_elem, own_obb)
+                break
+    children: list[Element] = []
+    child_obbs: list[tuple[float, float, float, float] | None] = []
+    worn_as_saved = []
+    child_inherited = {} if node.get("data-jas-live") is not None else here
+    for child in node:
+        if _strip_ns(child.tag) == "title":
+            continue
+        pair = _parse_element_with_obb(child, child_inherited)
+        if pair is not None:
+            c_elem, c_obb = pair
+            children.append(c_elem)
+            child_obbs.append(c_obb)
+            worn_as_saved.append(
+                _parse_transform(child) if isinstance(c_elem, CompoundShape)
+                else c_elem.transform)
+    if node.get("data-jas-live") == "transformed" and len(children) == 1:
+        mat = _parse_matrix_attr(node, "data-jas-matrix")
+        if mat is not None:
+            matrix = mat
+            own = _parse_matrix_attr(node, "data-jas-own-transform")
+        else:
+            matrix = transform if transform is not None else Transform()
+            own = None
+        scale_strokes = node.get("data-jas-scale-strokes") == "true"
+        wrap_child = children[0]
+        wrap_id = eid
+        if wrap_id is None and getattr(wrap_child, "id", None) is not None:
+            wrap_id = wrap_child.id
+            wrap_child = dataclasses.replace(wrap_child, id=None)
+        t_elem = TransformedElem(
+            child=wrap_child,
+            matrix=matrix,
+            scale_strokes=scale_strokes,
+            id=wrap_id,
+            name=name,
+            opacity=opacity,
+            transform=own,
+            locked=locked,
+        )
+        c_obb = child_obbs[0]
+        own_obb = (
+            _transform_obb_aabb(_transform_obb_aabb(c_obb, children[0].transform), matrix)
+            if c_obb is not None
+            else None
+        )
+        return (t_elem, own_obb)
+    if node.get("data-jas-live") == "compound_shape":
+        op_str = node.get("data-jas-operation") or "union"
+        operation = {
+            "union": CompoundOperation.UNION,
+            "subtract_front": CompoundOperation.SUBTRACT_FRONT,
+            "intersection": CompoundOperation.INTERSECTION,
+            "exclude": CompoundOperation.EXCLUDE,
+        }.get(op_str, CompoundOperation.UNION)
+        if not _says_current_compound_schema(node):
+            transform = without_carried_transform(transform, worn_as_saved)
+        cs = CompoundShape(
+            operation=operation, operands=tuple(children), name=name,
+            fill=_parse_fill(node), stroke=_parse_stroke(node),
+            opacity=opacity, transform=transform, id=eid, locked=locked)
+        return (cs, _rect_to_aabb(_leaf_object_bbox(cs)))
+    own_obb: tuple[float, float, float, float] | None = None
+    for c_elem, c_obb in zip(children, child_obbs):
+        if c_obb is not None:
+            own_obb = _union_aabb(own_obb, _transform_obb_aabb(c_obb, getattr(c_elem, "transform", None)))
+    group_mode = (node.get(f"{{{_INKSCAPE_NS}}}groupmode")
+                  or node.get("inkscape:groupmode"))
+    label = node.get(f"{{{_INKSCAPE_NS}}}label") or node.get("inkscape:label")
+    iso = _jas_get(node, "isolated-blending") == "true" or _isolation_isolate(node)
+    ko = _jas_get(node, "knockout-group") == "true"
+    if group_mode == "layer":
+        return (Layer(children=tuple(children), name=label or "",
+                      opacity=opacity, transform=transform, id=eid,
+                      locked=locked, isolated_blending=iso, knockout_group=ko,
+                      color=normalize_layer_color(_jas_get(node, "layer-color"))),
+                own_obb)
+    return (Group(children=tuple(children),
+                  opacity=opacity, transform=transform,
+                  name=name, id=eid,
+                  locked=locked, isolated_blending=iso, knockout_group=ko),
+            own_obb)
 
 
 def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element | None:
@@ -5242,125 +5566,6 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
         if tspan_children:
             t = dataclasses.replace(t, tspans=tspan_children)
         return t
-
-    if tag == "g":
-        live = _kept_live(node, id=eid, name=name, locked=locked, opacity=opacity, transform=transform)
-        if live is not None:
-            return live
-        # Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign
-        # viewers beside `<g display="none" data-jas-transformed-source="true">`
-        # holding the original child. Parse ONLY the source child so the drawn
-        # fallback is ignored and the operation reopens whole. Mirrors Rust.
-        if node.get("data-jas-live") == "transformed":
-            for child in node:
-                if _strip_ns(child.tag) == "g" and child.get("data-jas-transformed-source") == "true":
-                    src_children = [
-                        e for sc in child
-                        if _strip_ns(sc.tag) != "title"
-                        and (e := _parse_element(sc, {})) is not None
-                    ]
-                    if len(src_children) == 1:
-                        mat = _parse_matrix_attr(node, "data-jas-matrix")
-                        matrix = mat if mat is not None else (transform if transform is not None else Transform())
-                        own = _parse_matrix_attr(node, "data-jas-own-transform")
-                        if own is None:
-                            own = transform
-                        scale_strokes = node.get("data-jas-scale-strokes") == "true"
-                        src_child = src_children[0]
-                        wrap_id = eid
-                        if wrap_id is None and getattr(src_child, "id", None) is not None:
-                            wrap_id = src_child.id
-                            src_child = dataclasses.replace(src_child, id=None)
-                        return TransformedElem(
-                            child=src_child,
-                            matrix=matrix,
-                            scale_strokes=scale_strokes,
-                            id=wrap_id,
-                            name=name,
-                            opacity=opacity,
-                            transform=own,
-                            locked=locked,
-                        )
-                    break
-        children = []
-        # What each child wears AS SAVED: a compound shape of the old schema
-        # has had its own transform rewritten by the time it is a child.
-        worn_as_saved = []
-        child_inherited = {} if node.get("data-jas-live") is not None else here
-        for child in node:
-            if _strip_ns(child.tag) == "title":
-                continue  # title used for name; skip as element
-            elem = _parse_element(child, child_inherited)
-            if elem is not None:
-                children.append(elem)
-                worn_as_saved.append(
-                    _parse_transform(child) if isinstance(elem, CompoundShape)
-                    else elem.transform)
-        # A Transformed wrapper is <g data-jas-live="transformed"> around
-        # exactly ONE child (route 4). Mirrors Rust `parse_element`'s g-arm.
-        if node.get("data-jas-live") == "transformed" and len(children) == 1:
-            mat = _parse_matrix_attr(node, "data-jas-matrix")
-            if mat is not None:
-                matrix = mat
-                own = _parse_matrix_attr(node, "data-jas-own-transform")
-            else:
-                matrix = transform if transform is not None else Transform()
-                own = None
-            scale_strokes = node.get("data-jas-scale-strokes") == "true"
-            wrap_child = children[0]
-            wrap_id = eid
-            if wrap_id is None and getattr(wrap_child, "id", None) is not None:
-                wrap_id = wrap_child.id
-                wrap_child = dataclasses.replace(wrap_child, id=None)
-            return TransformedElem(
-                child=wrap_child,
-                matrix=matrix,
-                scale_strokes=scale_strokes,
-                id=wrap_id,
-                name=name,
-                opacity=opacity,
-                transform=own,
-                locked=locked,
-            )
-        # A live compound shape is <g data-jas-live="compound_shape">
-        # (REFERENCE_GRAPH.md Phase 2): rebuild it instead of demoting
-        # to a plain Group. Operation comes from data-jas-operation
-        # (default union). Mirrors the Rust ``parse_element`` g-arm.
-        if node.get("data-jas-live") == "compound_shape":
-            op_str = node.get("data-jas-operation") or "union"
-            operation = {
-                "union": CompoundOperation.UNION,
-                "subtract_front": CompoundOperation.SUBTRACT_FRONT,
-                "intersection": CompoundOperation.INTERSECTION,
-                "exclude": CompoundOperation.EXCLUDE,
-            }.get(op_str, CompoundOperation.UNION)
-            if not _says_current_compound_schema(node):
-                transform = without_carried_transform(transform, worn_as_saved)
-            return CompoundShape(
-                operation=operation, operands=tuple(children), name=name,
-                fill=_parse_fill(node), stroke=_parse_stroke(node),
-                opacity=opacity, transform=transform, id=eid, locked=locked)
-        # Layer detection: only inkscape:groupmode="layer" promotes a
-        # <g> to a Layer. inkscape:label alone is a Group name now
-        # (was historically Layer-only, but with non-Layer naming
-        # support that heuristic is wrong). Existing fixtures opt in
-        # via the explicit groupmode attribute.
-        group_mode = (node.get(f"{{{_INKSCAPE_NS}}}groupmode")
-                      or node.get("inkscape:groupmode"))
-        label = node.get(f"{{{_INKSCAPE_NS}}}label") or node.get("inkscape:label")
-        # The two container-only blending flags (`_container_blend_attrs`);
-        # absent means false, so every existing file reads as authored.
-        iso = _jas_get(node, "isolated-blending") == "true" or _isolation_isolate(node)
-        ko = _jas_get(node, "knockout-group") == "true"
-        if group_mode == "layer":
-            return Layer(children=tuple(children), name=label or "",
-                         opacity=opacity, transform=transform, id=eid,
-                         locked=locked, isolated_blending=iso, knockout_group=ko,
-                         color=normalize_layer_color(_jas_get(node, "layer-color")))
-        return Group(children=tuple(children),
-                     opacity=opacity, transform=transform,
-                     name=name, id=eid,
-                     locked=locked, isolated_blending=iso, knockout_group=ko)
 
     if tag == "use":
         # Native SVG <use href="#id"> imports as a live reference
@@ -14948,6 +15153,7 @@ _SETTLE_INHERITED_PROPS = frozenset((*_SETTLE_PAINT_PROPS, *_SETTLE_FONT_PROPS, 
 _USE_DEEPEST = 100
 _USE_LIVE_LIMIT = 32
 _USE_OPENED_ATTR = "data-jas-opened"
+_CSS_HIDDEN_ATTR = "data-jas-css-hidden"
 _CLIP_SKIP_ATTR = "data-jas-clip-skip"
 _SOFT_VP_CLIP_ATTR = "data-jas-soft-vp-clip"
 _FOREIGN_TEXT_STYLE_ATTR = "data-jas-foreign-text-style"
@@ -16975,6 +17181,7 @@ def _settle_write_text(
     if not ours and _ascii_lower(_trim_svg_ws(node.attrib.get("display", ""))) != "none":
         non_empty = [r for r in runs if r.text != ""]
         if (not non_empty and here.hidden) or (non_empty and all(r.hidden for r in non_empty)):
+            node.attrib[_CSS_HIDDEN_ATTR] = "1"
             node.attrib["display"] = "none"
         elif any(r.hidden for r in runs):
             td = named.get("text-decoration")
@@ -17765,6 +17972,8 @@ def _settle_node(
             break
 
         if here.hidden and (local in _SETTLE_SHAPES or local == "use"):
+            if _ascii_lower(_trim_svg_ws(node.attrib.get("display", ""))) != "none":
+                node.attrib[_CSS_HIDDEN_ATTR] = "1"
             node.attrib["display"] = "none"
 
         outer_wide, outer_tall = here.wide, here.tall
@@ -17790,11 +17999,8 @@ def _settle_node(
                         node.attrib[_VP_CLIP_ATTR] = "empty"
                 else:
                     node.attrib.pop(_VP_CLIP_ATTR, None)
-            elif local in ("linearGradient", "radialGradient"):
+            elif local in ("linearGradient", "radialGradient", "mask"):
                 _settle_place(node, local, here)
-            elif local == "mask":
-                if any(k in node.attrib for k in ("x", "y", "width", "height")):
-                    _settle_place(node, local, here)
             elif local == "image":
                 _settle_remake(node, "x", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh))
                 _settle_remake(node, "width", lambda s, w=here.wide, f=here.font, rf=here.root_font, rvw=here.root_vw, rvh=here.root_vh: _flatten_svg_length_px(s, w, f, rf, rvw, rvh, clamp_non_neg=True))
@@ -19092,12 +19298,14 @@ def _svg_root_to_document(
         _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
     global _ACTIVE_STD_GRADIENTS, _DEFAULT_MITER_LIMIT
-    global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _VISITING_CLIPS, _VISITING_MASKS
+    global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _ACTIVE_BY_ID, _TARGET_AABBS, _VISITING_CLIPS, _VISITING_MASKS
     prev_unit_scale = _USER_UNIT_SCALE
     prev_grads = _ACTIVE_STD_GRADIENTS
     prev_miter = _DEFAULT_MITER_LIMIT
     prev_clips = _ACTIVE_CLIP_PATHS
     prev_masks = _ACTIVE_SAVED_MASKS
+    prev_by_id = _ACTIVE_BY_ID
+    prev_target_aabbs = _TARGET_AABBS
     prev_vclips = _VISITING_CLIPS
     prev_vmasks = _VISITING_MASKS
     _USER_UNIT_SCALE = _root_user_unit_pt(root)
@@ -19118,6 +19326,12 @@ def _svg_root_to_document(
         _resolve_std_gradient_hrefs(found_grads)
         _ACTIVE_STD_GRADIENTS = found_grads
         _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
+        _TARGET_AABBS = {}
+        _ACTIVE_BY_ID = {}
+        for n in root.iter():
+            nid = n.get("id")
+            if nid:
+                _ACTIVE_BY_ID.setdefault(nid, n)
         _VISITING_CLIPS = set()
         _VISITING_MASKS = set()
         parsed_setup, parsed_prefs = _parse_jas_print_blocks(root)
@@ -19189,6 +19403,8 @@ def _svg_root_to_document(
         _DEFAULT_MITER_LIMIT = prev_miter
         _ACTIVE_CLIP_PATHS = prev_clips
         _ACTIVE_SAVED_MASKS = prev_masks
+        _ACTIVE_BY_ID = prev_by_id
+        _TARGET_AABBS = prev_target_aabbs
         _VISITING_CLIPS = prev_vclips
         _VISITING_MASKS = prev_vmasks
 

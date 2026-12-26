@@ -1410,6 +1410,7 @@ const LIVE: u8 = 32;
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
 pub(super) const OPENED: &str = "data-jas-opened";
+pub(super) const CSS_HIDDEN: &str = "data-jas-css-hidden";
 pub(super) const CLIP_SKIP: &str = "data-jas-clip-skip";
 /// Internal transient attribute carrying a nested `<svg>` (or boxed `<symbol>`)
 /// viewport clip rect in post-viewBox local user units (`cx cy cw ch`, or
@@ -4090,6 +4091,9 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
             // A group's `visibility` is for what is in it: here, each shape is hidden
             // or it is not.
             if here.hidden && (SHAPES.contains(&tag.as_str()) || tag == "use") {
+                if !is_display_none(node) {
+                    node.attrs.insert(CSS_HIDDEN.into(), "1".into());
+                }
                 node.attrs.insert("display".into(), "none".into());
             }
             let outer_wide = here.wide;
@@ -4103,10 +4107,7 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
                     node.children = chosen.into_iter().collect();
                 }
                 "svg" if !is_root => open_inner_drawing(node, &mut here),
-                "linearGradient" | "radialGradient" => settle_place(node, &tag, &here),
-                "mask" if ["x", "y", "width", "height"].iter().any(|k| node.attrs.contains_key(*k)) => {
-                    settle_place(node, &tag, &here);
-                }
+                "linearGradient" | "radialGradient" | "mask" => settle_place(node, &tag, &here),
                 "text" => {
                     let (rw, rh, rf, rrf, ru, rpt, rvw, rvh, in_clip) = (here.wide, here.tall, here.font, here.root_font, here.unit, here.parent_tf.clone(), here.root_vw, here.root_vh, here.in_clip);
                     settle_text(node, here);
@@ -6377,6 +6378,7 @@ fn write_text(node: &mut XmlNode, path: Option<usize>, here: &Above, mut runs: V
             runs.iter().filter(|r| !r.text.is_empty()).all(|r| r.hidden)
         };
         if all_hidden {
+            node.attrs.insert(CSS_HIDDEN.into(), "1".into());
             node.attrs.insert("display".into(), "none".into());
         } else if runs.iter().any(|r| r.hidden) {
             let td = named.get("text-decoration").cloned();

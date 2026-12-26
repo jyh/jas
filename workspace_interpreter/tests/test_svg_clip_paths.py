@@ -91,6 +91,21 @@ def test_svg_clip_paths_corpus():
             for i, (g_v, w_v) in enumerate(zip(got_tf, c["expect_subtree_transform"])):
                 assert abs(g_v - w_v) < 1e-3, f"{name}: tf[{i}]={g_v}, expected {w_v}"
 
+        if c.get("expect_subtree_no_transform"):
+            assert sub.transform is None, f"{name}: expected subtree.transform=None, got {sub.transform}"
+
+        if c.get("expect_inner_child_has_mask"):
+            assert isinstance(sub, Group) and len(sub.children) >= 1, f"{name}: expected non-empty Group for inner child"
+            assert getattr(sub.children[0], "mask", None) is not None, f"{name}: inner child mask missing"
+
+        if "expect_inner_child_transform" in c:
+            assert isinstance(sub, Group) and len(sub.children) >= 1, f"{name}: expected non-empty Group for inner child"
+            itf = sub.children[0].transform
+            assert itf is not None, f"{name}: inner child transform missing"
+            got_itf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f]
+            for i, (g_v, w_v) in enumerate(zip(got_itf, c["expect_inner_child_transform"])):
+                assert abs(g_v - w_v) < 1e-3, f"{name}: inner_tf[{i}]={g_v}, expected {w_v}"
+
         if "expect_fill_rule" in c:
             target_leaf = sub.children[0] if isinstance(sub, Group) and len(sub.children) == 1 else sub
             assert isinstance(target_leaf, Path), f"{name}: expected Path for fill_rule check"
@@ -191,3 +206,74 @@ def test_nested_svg_viewport_clip_details():
     t, _ = _find_with_parent(zero.layers, "t")
     assert t is not None and t.mask is not None and isinstance(t.mask.subtree, Group)
     assert len(t.mask.subtree.children) == 0
+
+
+def test_group_title_preserves_whitespace():
+    doc = svg_to_document(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+        '<g id="g"><title>  spaced title  </title><rect x="10" y="10" width="20" height="20" fill="#000"/></g>'
+        '</svg>'
+    )
+    g, _ = _find_with_parent(doc.layers, "g")
+    assert g is not None and g.name == "  spaced title  "
+
+
+def test_clip_obb_counts_visibility_hidden_text():
+    doc = svg_to_document(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" width="240" height="160">'
+        '<defs><clipPath id="c" clipPathUnits="objectBoundingBox">'
+        '<rect x="0.1" y="0.1" width="0.8" height="0.8"/></clipPath></defs>'
+        '<g id="t" clip-path="url(#c)">'
+        '<rect x="60" y="50" width="60" height="40" fill="#2060c0"/>'
+        '<text x="10" y="30" font-size="16" visibility="hidden">Hi</text>'
+        '</g></svg>'
+    )
+    t, _ = _find_with_parent(doc.layers, "t")
+    assert t is not None and t.mask is not None and t.mask.subtree.transform is not None
+    tf = t.mask.subtree.transform
+    # Rect alone has OBB x=45..90 pt (e=45, a=45). Hidden text at x=7.5 pt widens the box left.
+    assert tf.e < 40.0 and tf.a > 50.0, f"expected hidden text to widen group OBB, got {tf}"
+
+
+def test_mask_dangling_use_reference_does_not_crash():
+    doc = svg_to_document(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" width="240" height="160">'
+        '<defs><mask id="m"><rect x="0" y="0" width="240" height="160" fill="#fff"/></mask></defs>'
+        '<use id="t" href="#missing" x="10" y="5" mask="url(#m)"/>'
+        '</svg>'
+    )
+    t, _ = _find_with_parent(doc.layers, "t")
+    assert t is not None and t.mask is not None
+    crop = getattr(t.mask.subtree, "mask", None)
+    assert crop is not None and isinstance(crop.subtree, Rect)
+    assert crop.subtree.width == 0.0 and crop.subtree.height == 0.0
+
+
+def test_saved_mask_transformed_subtree_bounds_not_corrupted():
+    import xml.etree.ElementTree as ET
+    m = Mask(
+        subtree=Rect(
+            x=100.0, y=100.0, width=20.0, height=10.0,
+            fill=Fill(RgbColor(1.0, 1.0, 1.0)),
+            transform=Transform(a=1.0, b=0.0, c=0.0, d=1.0, e=50.0, f=40.0),
+        ),
+        clip=True, invert=False, disabled=False, linked=True, unlink_transform=None,
+    )
+    doc = Document(layers=(Layer(children=(
+        Rect(x=150.0, y=140.0, width=20.0, height=10.0, fill=Fill(RgbColor(1.0, 0.0, 0.0)), id="r1", mask=m),
+    )),))
+    svg = document_to_svg(doc)
+    root = ET.fromstring(svg)
+    masks = [n for n in root.iter() if n.tag.endswith("}mask") or n.tag == "mask"]
+    assert len(masks) == 1
+    mx = float(masks[0].get("x"))
+    my = float(masks[0].get("y"))
+    mw = float(masks[0].get("width"))
+    mh = float(masks[0].get("height"))
+    # Subtree sits at (150..170, 140..150) pt -> (200..226.67, 186.67..200) px.
+    assert mx >= 195.0 and mx <= 200.5 and mw >= 26.0 and mw <= 35.0, (
+        f"saved mask region {(mx, my, mw, mh)} corrupted by AABB helper shadowing"
+    )
+    assert my >= 180.0 and my <= 187.0 and mh >= 13.0 and mh <= 20.0, (
+        f"saved mask region {(mx, my, mw, mh)} corrupted by AABB helper shadowing"
+    )
