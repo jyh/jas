@@ -654,8 +654,13 @@ public func textDecorationFromFlags(underline: Bool, strikethrough: Bool) -> Str
 public func textDecorationWithFlags(
     existing: String, underline: Bool, strikethrough: Bool
 ) -> String {
-    var parts = existing.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        .filter { $0 != "none" && $0 != "underline" && $0 != "line-through" }
+    // A typed loop: the chain of `split`, `map` and `filter` was more than the
+    // compiler's type checker takes in one expression.
+    var parts: [String] = []
+    for token in existing.split(whereSeparator: { $0.isWhitespace }) {
+        let word = String(token)
+        if word != "none" && word != "underline" && word != "line-through" { parts.append(word) }
+    }
     if strikethrough { parts.append("line-through") }
     if underline { parts.append("underline") }
     return parts.joined(separator: " ")
