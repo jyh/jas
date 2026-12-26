@@ -638,7 +638,7 @@ def _group_on_a_piece(
     settings of its group, in a piece's own shape.
 
     Super / sub writes nothing: a piece holds its shift as a number
-    (CHARACTER.md, Super / sub on a range). A shift the panel can not read (``30%``)
+    (CHARACTER.md, Super / sub on a part of a text). A shift the panel can not read (``30%``)
     is no number either, and stays as it is."""
     now = character_with_field(drawn, panel, field)
     out: dict[str, Any] = {}

@@ -454,7 +454,7 @@ pub fn attrs_over(base: &CharacterAttrs, t: &crate::geometry::tspan::Tspan) -> C
 /// written too: `identity_omit_tspan` takes it out where the text is known.
 ///
 /// Super / sub writes nothing, for a piece holds its shift as a number
-/// (CHARACTER.md, Super / sub on a range); nor does a shift the panel can not read.
+/// (CHARACTER.md, Super / sub on a part of a text); nor does a shift the panel can not read.
 pub fn press_on_piece(
     t: &mut crate::geometry::tspan::Tspan, drawn: CharacterAttrs,
     cp: &CharacterPanelState, group: CharacterEditGroup,

@@ -676,11 +676,11 @@ written on the piece. Every other setting of the piece stays as it is.
   nothing at all, not even an undo step. Superscript and Subscript are in
   the follow-ups below.
 
-One case differs between the apps. A Leading that is cleared (Auto) on a
-piece with a size of its own, in a text with a leading of its own, takes
-120% of the TEXT's size in Rust, whose panel state must hold a number,
-and of the piece's size in the reference and in Swift, which can hold
-none.
+One case differs between the apps and the reference. A Leading that is
+cleared (Auto) on a piece with a size of its own takes 120% of the
+TEXT's size in both apps, whose Leading field hands on that number when
+it is cleared, and of the piece's size in the reference, whose panel
+can hold no leading at all.
 
 The reference states it as `attrs_over` (what a piece is drawn with),
 `range_with_field` and `letter_with_field`; the apps as `attrs_over` /
@@ -707,17 +707,14 @@ one press on one piece in a text whose value the panel can not write.
    Scale / Vertical Scale write nothing at all (deliberately: stamping
    the panel's OTHER attributes instead is what this law forbids).
    Unblocked by adding those fields to the tspan model.
-3. **Super / sub on a RANGE is a live equivalence gap.** The two ports'
-   tspan builders disagree, and did before this wave: Swift encodes
-   super / sub as a baseline offset *plus* a 0.7× font-size shrink,
-   while Rust writes no baseline shift at all when a toggle is on
-   (`Tspan.baseline_shift` is numeric and cannot hold the keyword).
-   Under field scoping the shrink half of Swift's encoding is now
-   correctly cleared — it belongs to the FONT_SIZE group — so Swift
-   writes an offset with no shrink and Rust writes nothing. Neither is
-   right: the honest fix is a keyword-capable tspan baseline shift,
-   after which both ports write the keyword and the canvas applies the
-   shrink at render time as it does for element-level super / sub.
+3. **Super / sub on a part of a text is a live equivalence gap.** A
+   piece's `baseline_shift` is a number and cannot hold the keyword. So
+   Swift writes 35% of the piece's size up, or 20% down, on a range and
+   on the letter typed next, and leaves the size as it is (the shrink
+   belongs to the FONT_SIZE group), while Rust and the reference write
+   nothing. Neither is right: the honest fix is a shift on the piece that
+   can hold the keyword, after which every port writes the keyword and
+   the canvas shrinks the letters as it does for a whole text.
 
 ## Panel-to-selection wiring status
 
