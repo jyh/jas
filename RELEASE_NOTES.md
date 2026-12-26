@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A `<use>` gives its copy only what SVG lets it give (every app)
+
+**Affects:** an opened or pasted SVG where a `<use>` carries a word that belongs to the shape and not to the copy: `rx` or `ry`, `pathLength`, a `viewBox`, a `d` or `points`, or a stray `mask-mode`.
+
+**Before:** the copy took it. A `<use rx="9">` rounded the `<rect>` that it copies, and a `<use pathLength="100">` stretched the dashes of the `<path>`.
+
+**Now:** the copy has the form that the shape itself has.
+
+**Not changed:** what inherits (a colour, a stroke, a font) and what is said of the copy as a whole (`opacity`, a clip, a mask, a blend mode) go along as before.
+
+**Pinned by** the `o378_use_` and `o390_use_` pairs of `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-26 — A `dx`, `dy`, `rotate` or `textLength` on a `<use>` no longer reaches the text that it copies (every app)
 
 **Affects:** an opened or pasted SVG where a `<use>` of a `<text>` carries one of these, or `lengthAdjust`. SVG gives a `<use>` none of them.
@@ -38,13 +50,13 @@ here.*
 
 The `<g>` that the apps write for a copy, a concept or a recorded drawing, with a clip or a mask in `objectBoundingBox` units.
 
-**Before:** it had no box, so the clip was empty and the copy was not drawn. A plain group round it took its box from its other shapes alone.
+**Before:** it had no box, so the clip was empty and the copy was not drawn. A plain group round it, and a compound shape with one among its parts, took their box from the other shapes alone.
 
-**Now:** its box is that of what the `<g>` holds in the file, as for any group.
+**Now:** its box is that of what the `<g>` holds in the file, as for any group. A compound shape with one among its parts puts its box together from the boxes of the parts, by its operation.
 
-**Not changed:** a `<g>` that holds nothing has no box.
+**Not changed:** a `<g>` that holds nothing has no box, and a compound shape of plain parts has the box of its result.
 
-**Pinned by** the cases with `kept_live` in their name in `test_fixtures/svg_clips/clip_paths.json` and `test_fixtures/svg_masks/masks_open.json`.
+**Pinned by** the cases that begin with `clip_obb_compound` in `test_fixtures/svg_clips/clip_paths.json` and those with `kept_live` in their name in `test_fixtures/svg_masks/masks_open.json`.
 
 ## 2026-12-26 — The notice on opening names motion paths, extra text features and CSS box styles (every app)
 
@@ -54,21 +66,23 @@ The `<g>` that the apps write for a copy, a concept or a recorded drawing, with 
 
 **Now:** the notice names the first ones, as "motion paths", "extra text features" and "CSS box styles". It also names a `clip-path` with a basic shape, a `-webkit-mask`, a CSS animation and `-webkit-writing-mode`, by the names that it had for their like. The others are read and drawn.
 
-**Not changed:** the drawing itself, where the notice alone is new. A value that changes nothing, like `border: 0`, a transparent `outline` or the initial words that Inkscape writes, is not named.
+An `outline` inside a text is named where a browser draws one: round an element that has letters of its own.
 
-**Pinned by** the cases from `overflow_revert_on_group_inherited_by_nested_svg_is_visible` to `white_space_collapse_preserve_css` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the cases from `clip_path_basic_shape_named` to `outline_on_ellipse_with_one_radius_named` of `test_fixtures/svg_open_notice/unread_parts.json`.
+**Not changed:** the drawing itself, where the notice alone is new. A value that changes nothing, like `border: 0`, a transparent `outline` or the initial words that Inkscape writes, is not named; nor is one that CSS drops (`padding: 5`) or that a later word puts back (`padding-top: 5px; padding: 0`).
+
+**Pinned by** the cases from `overflow_revert_on_group_inherited_by_nested_svg_is_visible` to `white_space_collapse_preserve_css` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the cases from `clip_path_basic_shape_named` to `o422_low1_border_escaped_transparent_hex_named` of `test_fixtures/svg_open_notice/unread_parts.json`.
 
 ## 2026-12-26 — Blanks, turned letters and hidden pieces of an opened text, and dash lists that repeat (every app)
 
 **Affects:** an opened or pasted SVG where a `<text>` takes `white-space` from a style rule, or has `white-space: break-spaces`; where a list in `rotate` runs over several pieces of a text; where a piece of a text has `opacity="0"`, or a piece with a `dx` comes after an empty `<tspan>`; where a dash list has more than six numbers and repeats itself after six or fewer; and where a rule with `:has(+ …)` stands in a nested or an `@scope` rule.
 
-**Before:** the blanks of such a text fell together. The letters after the first piece did not take their own angle. The piece with `opacity="0"` was drawn, and the `dx` was lost. A dash list was cut after its sixth number. Such a rule was not applied.
+**Before:** the blanks of such a text fell together, and so did those of a text with `xml:space="preserve"` whose style says `white-space-trim`. The letters after the first piece did not take their own angle. The piece with `opacity="0"` was drawn, and the `dx` was lost. A dash list was cut after its sixth number. Such a rule was not applied.
 
 **Now:** each is read as a browser reads it.
 
 **Not changed:** a dash list of more than six numbers that does not repeat after six or fewer is still cut after the sixth. The notice on opening names "long dash patterns" now where that happens.
 
-**Pinned by** the cases from `has_leading_comb_in_nested_amp_rule` to `tspan_dash_list_8_repeating_period_4_kept` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the `long_dash_` cases of `test_fixtures/svg_open_notice/unread_parts.json`.
+**Pinned by** the cases from `has_leading_comb_in_nested_amp_rule` to `tspan_dash_list_8_repeating_period_4_kept` of `test_fixtures/svg_css/text_decoration_hoist.json`, the three `r922_` pairs of `test_fixtures/svg_css/spellings.json`, and the `long_dash_` cases of `test_fixtures/svg_open_notice/unread_parts.json`.
 
 ## 2026-12-26 — A plain text pasted into a moved or scaled layer stands where it should (every app)
 

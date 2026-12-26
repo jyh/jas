@@ -1429,3 +1429,82 @@ def test_a_survivor_whose_matrix_has_no_inverse_keeps_its_place():
     (child,) = model.document.layers[0].children
     assert child.transform is None
     assert child.bounds() == pytest.approx((10.0, 0.0, 5.0, 10.0), abs=1e-6)
+
+
+def test_release_and_expand_compound_remap_layers_panel_state_and_focus():
+    """``release_compound_shape`` and ``expand_compound_shape`` in
+    ``boolean_law`` commit via ``edit_document_with_remap`` so open Layers
+    panel paths and mask focus follow shifted siblings across the edit, undo,
+    and redo (including when the compound is inside a ``TransformedElem``)."""
+    from document.model import EditingTarget
+    from geometry.element import Mask, TransformedElem
+
+    def _wrapped_and_trailing(x2: float):
+        cs = CompoundShape(
+            operation=CompoundOperation.UNION,
+            operands=(
+                Rect(x=0.0, y=0.0, width=10.0, height=10.0, fill=RED),
+                Rect(x=x2, y=0.0, width=10.0, height=10.0, fill=BLUE),
+            ),
+        )
+        wrapper = TransformedElem(
+            child=cs,
+            matrix=Transform.scale(2.0, 3.0),
+            scale_strokes=False,
+        )
+        trailing = Group(
+            children=(Rect(x=90.0, y=0.0, width=10.0, height=10.0),),
+            mask=Mask(subtree=(Rect(x=90.0, y=0.0, width=5.0, height=5.0),)),
+        )
+        doc = Document(
+            layers=(Layer(name="L0", children=(wrapper, trailing)),),
+            selected_layer=0,
+            selection=Selection.of([ElementSelection.all((0, 0, 0))]),
+        )
+        model = Model(document=doc)
+        model.layers_collapsed = {(0, 1)}
+        model.layers_isolation_stack = [(0,), (0, 1)]
+        model.layers_renaming = (0, 1, 0)
+        model.layers_panel_selection = [(0, 0), (0, 1)]
+        model.editing_target = EditingTarget.mask((0, 1))
+        model.mask_isolation_path = (0, 1)
+        return model
+
+    # 1. Release: 1 wrapper -> 2 rects shifts trailing group (0, 1) -> (0, 2).
+    m_rel = _wrapped_and_trailing(x2=5.0)
+    release_compound_shape(m_rel)
+    assert m_rel.layers_collapsed == {(0, 2)}
+    assert m_rel.layers_isolation_stack == [(0,), (0, 2)]
+    assert m_rel.layers_renaming == (0, 2, 0)
+    assert m_rel.layers_panel_selection == [(0, 2)]
+    assert m_rel.editing_target == EditingTarget.mask((0, 2))
+    assert m_rel.mask_isolation_path == (0, 2)
+    m_rel.undo()
+    assert m_rel.layers_collapsed == {(0, 1)}
+    assert m_rel.layers_isolation_stack == [(0,), (0, 1)]
+    assert m_rel.layers_renaming == (0, 1, 0)
+    assert m_rel.layers_panel_selection == [(0, 1)]
+    assert m_rel.editing_target == EditingTarget.mask((0, 1))
+    assert m_rel.mask_isolation_path == (0, 1)
+    m_rel.redo()
+    assert m_rel.layers_collapsed == {(0, 2)}
+    assert m_rel.editing_target == EditingTarget.mask((0, 2))
+    assert m_rel.mask_isolation_path == (0, 2)
+
+    # 2. Expand (disjoint operands -> 2 polygons): shifts (0, 1) -> (0, 2).
+    m_exp = _wrapped_and_trailing(x2=40.0)
+    expand_compound_shape(m_exp)
+    assert m_exp.layers_collapsed == {(0, 2)}
+    assert m_exp.layers_isolation_stack == [(0,), (0, 2)]
+    assert m_exp.layers_renaming == (0, 2, 0)
+    assert m_exp.layers_panel_selection == [(0, 2)]
+    assert m_exp.editing_target == EditingTarget.mask((0, 2))
+    assert m_exp.mask_isolation_path == (0, 2)
+    m_exp.undo()
+    assert m_exp.layers_collapsed == {(0, 1)}
+    assert m_exp.editing_target == EditingTarget.mask((0, 1))
+    assert m_exp.mask_isolation_path == (0, 1)
+    m_exp.redo()
+    assert m_exp.layers_collapsed == {(0, 2)}
+    assert m_exp.editing_target == EditingTarget.mask((0, 2))
+    assert m_exp.mask_isolation_path == (0, 2)

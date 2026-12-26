@@ -245,6 +245,69 @@ impl FlatPiece {
         out.extend(&self.cmds[last + 1..]);
         out
     }
+
+    /// Whether this piece is closed (`ClosePath` at the end) and the arc
+    /// crossing the seam between `lo` and `hi` (`lo <= hi`) is shorter by
+    /// flattened length (closing line included) than the arc that does not
+    /// cross by more than `1e-9` of the whole ring's perimeter. Ties (within
+    /// `1e-9` of the perimeter) go to the non-crossing arc.
+    ///
+    /// Uses one running left-to-right sum (`hi..last`, closing line, `0..lo`),
+    /// matching Swift `FlatPiece.shorterArcCrossesSeam`.
+    pub fn shorter_arc_crosses_seam(&self, lo: usize, hi: usize) -> bool {
+        if !matches!(self.cmds.last(), Some(PathCommand::ClosePath)) || self.points.len() < 2 {
+            return false;
+        }
+        let seg = |a: (f64, f64), b: (f64, f64)| (b.0 - a.0).hypot(b.1 - a.1);
+        let mut direct_len = 0.0;
+        for i in lo..hi {
+            direct_len += seg(self.points[i], self.points[i + 1]);
+        }
+        let last = self.points.len() - 1;
+        let mut seam_len = 0.0;
+        for i in hi..last {
+            seam_len += seg(self.points[i], self.points[i + 1]);
+        }
+        seam_len += seg(self.points[last], self.points[0]);
+        for i in 0..lo {
+            seam_len += seg(self.points[i], self.points[i + 1]);
+        }
+        direct_len - seam_len > 1e-9 * (direct_len + seam_len)
+    }
+
+    /// Replace the seam-crossing arc (from `hi` across `ClosePath` to `lo`,
+    /// with `lo < hi` and `self.of[lo] != self.of[hi]`) on a closed piece with
+    /// curves fitted to `through` (which runs in the piece's forward direction,
+    /// from `hi` across the seam to `lo`). The returned piece begins with a
+    /// `MoveTo` where the kept arc begins, keeps the untouched commands of the
+    /// arc from `lo` to `hi`, appends the fitted curves starting from the kept
+    /// arc's end, and ends with `ClosePath`.
+    pub fn refit_across_seam(
+        &self,
+        (lo, hi): (usize, usize),
+        through: impl IntoIterator<Item = (f64, f64)>,
+        error: f64,
+        place: impl Fn((f64, f64)) -> (f64, f64),
+        back: impl Fn((f64, f64)) -> (f64, f64),
+    ) -> Vec<PathCommand> {
+        let (c_lo, c_hi) = (self.of[lo], self.of[hi]);
+        let at_end = hi + 1 == self.points.len() || self.of[hi + 1] != c_hi;
+        let keep_start = c_lo + 1;
+        let keep_end = if at_end { c_hi + 1 } else { c_hi };
+        let start_pt = cmd_endpoint(&self.cmds[c_lo]).unwrap_or_default();
+        let end_pt = cmd_endpoint(&self.cmds[keep_end - 1]).unwrap_or_default();
+        let mut points = vec![place(end_pt)];
+        points.extend(through);
+        let mut out = Vec::with_capacity(1 + (keep_end - keep_start) + 4);
+        out.push(PathCommand::MoveTo { x: start_pt.0, y: start_pt.1 });
+        out.extend(&self.cmds[keep_start..keep_end]);
+        for c in fit_curve(&points, error) {
+            let ((x1, y1), (x2, y2), (x, y)) = (back((c.2, c.3)), back((c.4, c.5)), back((c.6, c.7)));
+            out.push(PathCommand::CurveTo { x1, y1, x2, y2, x, y });
+        }
+        out.push(PathCommand::ClosePath);
+        out
+    }
 }
 
 /// Split a cubic Bezier at parameter `t`, producing the two half

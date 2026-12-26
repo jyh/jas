@@ -133,7 +133,7 @@ fn scaled_widths(points: &[StrokeWidthPoint], k: f64) -> Vec<StrokeWidthPoint> {
 /// `child` under `m`, its stroke scaled by `k` and not by `m`: a live operation
 /// of its own, for a child whose coordinates cannot hold it. `k` goes onto the
 /// child as a plain scale, which scales a stroke, and comes out of the matrix.
-fn kept(child: &Element, m: &Transform, k: f64) -> TransformedElem {
+pub(crate) fn kept(child: &Element, m: &Transform, k: f64) -> TransformedElem {
     if k == 1.0 || k == 0.0 {
         return TransformedElem::new(Rc::new(child.clone()), *m, false);
     }

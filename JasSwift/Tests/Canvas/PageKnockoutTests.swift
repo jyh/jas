@@ -114,6 +114,7 @@ private func scene(iso: Bool, ko: Bool, edge: Int? = nil) -> Document {
     view.frame = NSRect(x: 0, y: 0, width: W, height: H)
     let model = Model(document: doc)
     model.viewportW = Double(W); model.viewportH = Double(H)
+    model.viewportMeasured = true
     model.zoomLevel = 1.0; model.viewOffsetX = 0; model.viewOffsetY = 0
     view.document = doc
     view.controller = Controller(model: model)

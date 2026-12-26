@@ -391,5 +391,38 @@
     "expected_json": "expand_a_named_compound_carries_its_name_and_paint_expected.json",
     "expected_can_undo": true,
     "expected_can_redo": false
+  },
+  {
+    "name": "release_compound_shape_inside_a_scale_wrapper",
+    "setup_svg": "wrapped_compound.svg",
+    "selection": [[0, 0, 0]],
+    "actions": [
+      {"action": "release_compound_shape", "params": {}}
+    ],
+    "expected_json": "release_compound_shape_inside_a_scale_wrapper_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "expand_compound_shape_inside_a_scale_wrapper",
+    "setup_svg": "wrapped_compound.svg",
+    "selection": [[0, 0, 0]],
+    "actions": [
+      {"action": "expand_compound_shape", "params": {}}
+    ],
+    "expected_json": "expand_compound_shape_inside_a_scale_wrapper_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
+  },
+  {
+    "name": "expand_two_wrapped_compounds_shifts_survivor_scale",
+    "setup_svg": "two_wrapped_compounds.svg",
+    "selection": [[0, 0, 0], [0, 1, 0]],
+    "actions": [
+      {"action": "expand_compound_shape", "params": {}}
+    ],
+    "expected_json": "expand_two_wrapped_compounds_shifts_survivor_scale_expected.json",
+    "expected_can_undo": true,
+    "expected_can_redo": false
   }
 ]
