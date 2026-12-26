@@ -93,5 +93,101 @@
       }
     ],
     "expected_json": "isolation_marquee_no_root_is_the_layer_walk_expected.json"
+  },
+  {
+    "_doc": "Row 847: a marquee inside an isolated group [0,0,2] with a hidden step [0,0] on the way selects nothing.",
+    "name": "a_band_inside_an_isolated_group_with_a_hidden_step_selects_nothing",
+    "setup_svg": "isolation_marquee.svg",
+    "txns": [
+      {
+        "name": "hide_step_and_marquee",
+        "ops": [
+          {
+            "op": "set_element_visibility",
+            "path": [
+              0,
+              0
+            ],
+            "visibility": "invisible"
+          },
+          {
+            "op": "select_rect",
+            "extend": false,
+            "x": 75,
+            "y": 3,
+            "width": 1,
+            "height": 1,
+            "root": [
+              0,
+              0,
+              2
+            ]
+          }
+        ]
+      }
+    ],
+    "expected_json": "isolation_marquee_hidden_step_selects_nothing_expected.json"
+  },
+  {
+    "_doc": "Row 847: a marquee inside an isolated group [0,0] that is turned about (20,0), with a matrix on member [0,0,2], selects [0,0,2] where it is drawn (-64..-52, 8..20); with the two matrices in the other order it would be drawn at (-64..-52, -32..-20).",
+    "name": "a_band_inside_an_isolated_group_with_a_matrix_on_a_member",
+    "setup_svg": "isolation_marquee.svg",
+    "txns": [
+      {
+        "name": "rotate_member",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              0,
+              2
+            ]
+          },
+          {
+            "op": "rotate_transform",
+            "angle": 90.0,
+            "rx": 0.0,
+            "ry": 0.0
+          }
+        ]
+      },
+      {
+        "name": "rotate_root",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              0
+            ]
+          },
+          {
+            "op": "rotate_transform",
+            "angle": 90.0,
+            "rx": 20.0,
+            "ry": 0.0
+          }
+        ]
+      },
+      {
+        "name": "marquee_in_isolated_rotated_root",
+        "ops": [
+          {
+            "op": "select_rect",
+            "extend": false,
+            "x": -60,
+            "y": 12,
+            "width": 4,
+            "height": 4,
+            "root": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    ],
+    "expected_json": "isolation_marquee_matrix_on_member_expected.json"
   }
 ]

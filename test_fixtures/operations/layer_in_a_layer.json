@@ -91,5 +91,43 @@
    {"name": "ungroup_all", "ops": [{"op": "ungroup_all"}]}
   ],
   "expected_json": "layer_in_a_layer_ungroup_all_expected.json"
+ },
+ {
+  "_doc": "Row 847: Ungroup All with the inner layer locked keeps the group inside it while still dissolving the unlocked group in the outer layer.",
+  "name": "ungroup_all_keeps_groups_in_a_locked_inner_layer",
+  "setup_svg": "layer_in_a_layer.svg",
+  "txns": [
+   {"name": "group_selection", "ops": [
+    {"op": "select_path", "path": [0, 0, 0]},
+    {"op": "add_to_selection", "path": [0, 0, 1]},
+    {"op": "group_selection"}
+   ]},
+   {"name": "lock_inner", "ops": [
+    {"op": "toggle_element_lock", "path": [0, 0]}
+   ]},
+   {"name": "ungroup_all", "ops": [
+    {"op": "ungroup_all"}
+   ]}
+  ],
+  "expected_json": "layer_in_a_layer_ungroup_all_locked_inner_expected.json"
+ },
+ {
+  "_doc": "Row 847: Ungroup All with the outer layer locked keeps the group inside the unlocked inner layer too (inherited lock).",
+  "name": "ungroup_all_keeps_groups_in_an_inner_layer_of_a_locked_outer_layer",
+  "setup_svg": "layer_in_a_layer.svg",
+  "txns": [
+   {"name": "group_selection", "ops": [
+    {"op": "select_path", "path": [0, 0, 0]},
+    {"op": "add_to_selection", "path": [0, 0, 1]},
+    {"op": "group_selection"}
+   ]},
+   {"name": "lock_outer", "ops": [
+    {"op": "toggle_element_lock", "path": [0]}
+   ]},
+   {"name": "ungroup_all", "ops": [
+    {"op": "ungroup_all"}
+   ]}
+  ],
+  "expected_json": "layer_in_a_layer_ungroup_all_locked_outer_expected.json"
  }
 ]
