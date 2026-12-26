@@ -3519,13 +3519,26 @@ private func visName(_ v: Visibility) -> String {
     let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures").appendingPathComponent("svg_css/spellings.json"))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     let cases = try #require(json["cases"] as? [[String: Any]])
-    #expect(cases.count >= 536)
+    #expect(cases.count >= 540)
     for c in cases {
         let name = try #require(c["name"] as? String)
         let got = documentToTestJson(svgToDocument(try #require(c["svg"] as? String)))
         let want = documentToTestJson(svgToDocument(try #require(c["twin"] as? String)))
         #expect(got == want, "\(name)")
     }
+}
+
+/// Row 900: a pattern is not read, and its line stays, in black; a link to nothing has none.
+@Test func aStrokeWithAPatternKeepsItsLine() {
+    func said(_ src: String) -> [String] {
+        svgToDocument(src).layers[0].children.compactMap { e in
+            guard case .rect(let r) = e else { return nil }
+            return r.stroke.map { "\($0.color == .black) \($0.width)" } ?? "none"
+        }
+    }
+    #expect(said(##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg"><defs><g><pattern id="p 1" width="4" height="4"/></g><s:pattern id="q"/></defs><rect width="40" height="40" stroke-width="12" stroke="url(#p%201)"/><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/><rect width="40" height="40" stroke-width="12" stroke="url(#no)"/></svg>"##) == ["true 9.0", "true 9.0", "none"])
+    // The next file does not see the patterns of this one.
+    #expect(said(##"<svg xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/></svg>"##) == ["none"])
 }
 
 /// Row 763: translucent fill/stroke on a text or textPath range folds color alpha into opacity.
