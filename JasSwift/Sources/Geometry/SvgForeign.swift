@@ -5802,14 +5802,22 @@ private struct PlacedRuns {
 /// are then taken as they are: the flat text of an old file does not say that
 /// its double spaces and its line ends are meant.
 private func isOurs(_ node: XMLElement, _ here: Above) -> Bool {
-    if here.hidden || node.said("visibility") != nil || here.ab != nil || node.said("alignment-baseline") != nil { return false }
+    !here.hidden
+        && here.ab == nil
+        && here.named["dominant-baseline"] == nil
+        && here.named["direction"] == nil
+        && (here.named["paint-order"].map({ !cssSame($0, "stroke") }) ?? true)
+        && isOurText(node)
+}
+
+/// What `isOurs` asks of the text itself. The open notice asks it too, with
+/// what stands above the text as it knows it.
+func isOurText(_ node: XMLElement) -> Bool {
+    if node.said("visibility") != nil || node.said("alignment-baseline") != nil { return false }
     guard paintAndFont.allSatisfy({ node.said($0) != nil }),
           paintsAsWeDo(node),
           node.said("class") == nil,
-          node.said("style").map(isOurTextStyle) ?? true,
-          here.named["dominant-baseline"] == nil,
-          here.named["direction"] == nil,
-          here.named["paint-order"].map({ !cssSame($0, "stroke") }) ?? true else { return false }
+          node.said("style").map(isOurTextStyle) ?? true else { return false }
     var hasTp = false
     var stack = elements(node)
     while let c = stack.popLast() {
@@ -5863,7 +5871,8 @@ private func paintsAsWeDo(_ node: XMLElement) -> Bool {
 
 /// Whether the tspans, a text's own or those along its path, say what they say
 /// as this app does (TSPAN.md): one beside the other and none in another, with
-/// no `style`, and a stroke's properties only beside a stroke.
+/// no `style` but our own `text-transform`, and a stroke's properties only
+/// beside a stroke.
 private func ourTspans(_ root: XMLElement) -> Bool {
     let held = elements(root).filter { $0.tag == "textPath" }.flatMap { elements($0) }
     return (elements(root) + held).filter { $0.tag == "tspan" }.allSatisfy { c in
