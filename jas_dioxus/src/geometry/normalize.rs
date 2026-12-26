@@ -322,23 +322,68 @@ mod mask_normalize_and_ids_tests {
             assert!(pasted_ids.iter().any(|id| id == want), "missing {want} in {pasted_ids:?}");
         }
 
-        // 5. orphaned_references walks Mask.subtree
-        let d5 = crate::geometry::svg::svg_to_document(
+        // 5. Order 345(g): dependency_index walks Mask.subtree for edges only
+        // (mask-internal ids stay out of targetable, matching IdIndex), while
+        // live copies inside a mask targeting a canvas element register rdeps
+        // and trigger orphaned_references when the canvas target is deleted.
+        let d5_mask_target = crate::geometry::svg::svg_to_document(
             data["mask_live_copy_svg"].as_str().unwrap(),
         );
-        assert!(crate::document::dependency_index::orphaned_references(&d5, &[vec![0, 0]]).is_empty());
+        assert!(
+            crate::document::id_index::rebuild_id_index(&d5_mask_target)
+                .get(&"a".to_string())
+                .is_none()
+        );
+        let idx5_mask = crate::document::dependency_index::dependency_index(&d5_mask_target);
+        assert_eq!(idx5_mask.deps.get("c"), Some(&vec!["a".to_string()]));
+        assert!(idx5_mask.rdeps.is_empty(), "mask-internal id 'a' must not be targetable");
+        assert_eq!(idx5_mask.dangling, vec!["c".to_string()]);
+
+        let d5_canvas_ref = crate::geometry::svg::svg_to_document(
+            data["canvas_ref_to_mask_id_svg"].as_str().unwrap(),
+        );
+        assert!(
+            crate::document::id_index::rebuild_id_index(&d5_canvas_ref)
+                .get(&"a".to_string())
+                .is_none()
+        );
+        let idx5_canvas = crate::document::dependency_index::dependency_index(&d5_canvas_ref);
+        assert!(idx5_canvas.rdeps.is_empty(), "mask-internal id 'a' must not be targetable");
+        assert_eq!(idx5_canvas.dangling, vec!["u".to_string()]);
+
+        let d5 = crate::geometry::svg::svg_to_document(
+            data["mask_live_copy_of_canvas_svg"].as_str().unwrap(),
+        );
+        let idx5 = crate::document::dependency_index::dependency_index(&d5);
+        assert!(idx5.dangling.is_empty());
+        assert_eq!(idx5.rdeps.get("a"), Some(&vec!["c".to_string()]));
+        assert_eq!(
+            crate::document::dependency_index::orphaned_references(&d5, &[vec![0, 0]]),
+            vec!["c".to_string()]
+        );
+        assert!(
+            crate::document::dependency_index::orphaned_references(&d5, &[vec![0, 0], vec![0, 1]])
+                .is_empty()
+        );
         let mut d5_sel = d5.clone();
-        d5_sel.selection = vec![crate::document::document::ElementSelection::all(vec![0, 0])];
+        d5_sel.selection = vec![crate::document::document::ElementSelection::all(vec![0, 1])];
         let mut m5 = crate::document::model::Model::new(d5_sel, None);
         crate::document::controller::Controller::copy_selection(&mut m5, 0.0, 50.0);
         assert_eq!(
             crate::document::dependency_index::orphaned_references(m5.document(), &[vec![0, 0]]),
-            vec!["/0/1/mask/1".to_string()]
+            vec!["/0/2/mask/1".to_string(), "c".to_string()]
+        );
+        assert_eq!(
+            crate::document::dependency_index::orphaned_references(
+                m5.document(),
+                &[vec![0, 0], vec![0, 1]]
+            ),
+            vec!["/0/2/mask/1".to_string()]
         );
         assert!(
             crate::document::dependency_index::orphaned_references(
                 m5.document(),
-                &[vec![0, 0], vec![0, 1]]
+                &[vec![0, 0], vec![0, 1], vec![0, 2]]
             )
             .is_empty()
         );

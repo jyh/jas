@@ -137,17 +137,37 @@ def test_mask_normalize_and_ids_corpus():
     assert len(all_ids) == len(set(all_ids)), f"paste produced duplicate ids: {all_ids}"
     assert {"mhost", "mg1", "mr1", "mhost-2", "mg1-2", "mr1-2"} <= set(all_ids), f"got {all_ids}"
 
-    # 5. orphaned_references walks Mask.subtree: deleting original after duplicating
-    # a masked shape containing a live copy warns about the duplicate's live copy;
-    # deleting the sole original (containing both target and copy) warns of nothing.
-    from document.dependency_index import orphaned_references
+    # 5. Order 345(g): dependency_index walks Mask.subtree for edges only
+    # (mask-internal ids stay out of targetable, matching the render resolver),
+    # while live copies inside a mask targeting a canvas element register rdeps
+    # and trigger orphaned_references when the canvas target is deleted.
+    from document.dependency_index import dependency_index, orphaned_references
+    from geometry.live import resolver_from_document
 
-    d5 = svg_to_document(data["mask_live_copy_svg"])
-    assert orphaned_references(d5, [[0, 0]]) == []
-    m5 = Model(document=dataclasses.replace(d5, selection=Selection([ElementSelection.all((0, 0))])))
+    d5_mask_target = svg_to_document(data["mask_live_copy_svg"])
+    assert resolver_from_document(d5_mask_target).resolve("a") is None
+    idx5_mask = dependency_index(d5_mask_target)
+    assert idx5_mask.deps == {"c": ["a"]}, f"mask_live_copy_svg deps={idx5_mask.deps}"
+    assert idx5_mask.rdeps == {}, f"mask-internal id 'a' must not be targetable: {idx5_mask.rdeps}"
+    assert idx5_mask.dangling == ["c"], f"expected dangling=['c'], got {idx5_mask.dangling}"
+
+    d5_canvas_ref = svg_to_document(data["canvas_ref_to_mask_id_svg"])
+    assert resolver_from_document(d5_canvas_ref).resolve("a") is None
+    idx5_canvas = dependency_index(d5_canvas_ref)
+    assert idx5_canvas.rdeps == {}, f"mask-internal id 'a' must not be targetable: {idx5_canvas.rdeps}"
+    assert idx5_canvas.dangling == ["u"], f"expected dangling=['u'], got {idx5_canvas.dangling}"
+
+    d5 = svg_to_document(data["mask_live_copy_of_canvas_svg"])
+    idx5 = dependency_index(d5)
+    assert idx5.dangling == [], f"canvas target 'a' should resolve: {idx5.dangling}"
+    assert idx5.rdeps == {"a": ["c"]}, f"mask live copy edge missing: {idx5.rdeps}"
+    assert orphaned_references(d5, [[0, 0]]) == ["c"]
+    assert orphaned_references(d5, [[0, 0], [0, 1]]) == []
+    m5 = Model(document=dataclasses.replace(d5, selection=Selection([ElementSelection.all((0, 1))])))
     Controller(m5).copy_selection(0.0, 50.0)
-    assert orphaned_references(m5.document, [[0, 0]]) == ["/0/1/mask/1"]
-    assert orphaned_references(m5.document, [[0, 0], [0, 1]]) == []
+    assert orphaned_references(m5.document, [[0, 0]]) == ["/0/2/mask/1", "c"]
+    assert orphaned_references(m5.document, [[0, 0], [0, 1]]) == ["/0/2/mask/1"]
+    assert orphaned_references(m5.document, [[0, 0], [0, 1], [0, 2]]) == []
 
     # 6. Order 345(a): pasting a shape (or group member) whose mask holds a live
     # copy brings its symbol master into an empty target, and renames both master

@@ -1946,11 +1946,7 @@ public class Controller {
             if target == gpath {
                 steps.append(.unpackGroup(path: gpath, childCount: n))
             } else {
-                var seq: [PathRemap] = [.delete(delPath: target)]
-                for j in 0..<n {
-                    seq.append(.insert(parent: parent, index: idx + j))
-                }
-                steps.append(.sequence(seq))
+                steps.append(.unpackWrappedGroup(path: gpath, target: target, childCount: n))
             }
             var nextMoved: [ElementPath: [Transform]] = [:]
             nextMoved.reserveCapacity(moved.count + n)

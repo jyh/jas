@@ -20,9 +20,9 @@ if _JAS not in sys.path:
     sys.path.insert(0, _JAS)
 
 from document.document import Document, ElementSelection, Selection
-from document.model import Model
+from document.model import EditingTarget, Model
 from document.op_apply import op_apply
-from geometry.element import Group, Layer, Rect, Transform, TransformedElem
+from geometry.element import Group, Layer, Mask, Rect, Transform, TransformedElem
 
 _FIXTURE = os.path.join(_ROOT, "test_fixtures", "algorithms", "wrapped_child_ops.json")
 
@@ -86,3 +86,71 @@ def test_wrapped_child_ops_corpus():
             model.undo()
             assert _leaves(model.document) == before_leaves, f"{name}: undo leaves mismatch"
             assert sorted(list(es.path) for es in model.document.selection) == before_sel, f"{name}: undo sel mismatch"
+
+
+def test_wrapped_group_unpack_focus_and_selection_remap():
+    """Order 345(f): unpack_group_at and ungroup_selection on a wrapped group
+    remap open mask focus, mask isolation, and child selection cleanly forward
+    and back on Undo."""
+    with open(_FIXTURE, encoding="utf-8") as f:
+        data = json.load(f)
+    for tc in data["focus_cases"]:
+        name = tc["name"]
+        m_a = Mask(subtree=Group(children=(Rect(x=0.0, y=0.0, width=5.0, height=5.0, id="ma"),)))
+        m_g = Mask(subtree=Group(children=(Rect(x=0.0, y=0.0, width=5.0, height=5.0, id="mg"),)))
+        m_after = Mask(subtree=Group(children=(Rect(x=0.0, y=0.0, width=5.0, height=5.0, id="maf"),)))
+        a = Rect(x=10.0, y=0.0, width=10.0, height=10.0, id="a", mask=m_a)
+        b = Rect(x=30.0, y=0.0, width=10.0, height=10.0, id="b")
+        g = Group(children=(a, b), id="g", mask=m_g)
+        w = TransformedElem(
+            child=g,
+            matrix=Transform(2.0, 0.0, 0.0, 2.0, 0.0, 0.0),
+            scale_strokes=True,
+            id="w",
+        )
+        before = Rect(x=500.0, y=0.0, width=10.0, height=10.0, id="before")
+        after = Rect(x=900.0, y=0.0, width=10.0, height=10.0, id="after", mask=m_after)
+        doc = Document(
+            layers=(Layer(children=(before, w, after), name="L"),),
+            selection=Selection(ElementSelection.all(tuple(p)) for p in tc["initial_selection"]),
+        )
+        model = Model(document=doc)
+        init_focus = tuple(tc["initial_mask_focus"])
+        model.editing_target = EditingTarget.mask(init_focus)
+        model.mask_isolation_path = init_focus
+
+        model.begin_txn()
+        op_apply(model, tc["op"])
+        model.commit_txn()
+
+        got_sel = sorted(list(es.path) for es in model.document.selection)
+        want_sel = sorted(tc["expect_selection"])
+        assert got_sel == want_sel, f"{name}: selection {got_sel} != {want_sel}"
+
+        want_focus = tuple(tc["expect_mask_focus"]) if tc["expect_mask_focus"] is not None else None
+        assert model.editing_target.mask_path == want_focus, (
+            f"{name}: editing_target {model.editing_target.mask_path} != {want_focus}"
+        )
+        assert model.mask_isolation_path == want_focus, (
+            f"{name}: mask_isolation_path {model.mask_isolation_path} != {want_focus}"
+        )
+
+        assert model.can_undo, f"{name}: expected undoable"
+        model.undo()
+        got_undo_sel = sorted(list(es.path) for es in model.document.selection)
+        want_undo_sel = sorted(tc["expect_undo_selection"])
+        assert got_undo_sel == want_undo_sel, f"{name}: undo sel {got_undo_sel} != {want_undo_sel}"
+        want_undo_focus = (
+            tuple(tc["expect_undo_mask_focus"]) if tc["expect_undo_mask_focus"] is not None else None
+        )
+        assert model.editing_target.mask_path == want_undo_focus, (
+            f"{name}: undo editing_target {model.editing_target.mask_path} != {want_undo_focus}"
+        )
+        assert model.mask_isolation_path == want_undo_focus, (
+            f"{name}: undo mask_isolation_path {model.mask_isolation_path} != {want_undo_focus}"
+        )
+
+        if want_focus is not None:
+            model.redo()
+            assert model.editing_target.mask_path == want_focus, f"{name}: redo editing_target"
+            assert model.mask_isolation_path == want_focus, f"{name}: redo mask_isolation_path"

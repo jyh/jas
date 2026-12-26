@@ -5170,13 +5170,34 @@ private func visName(_ v: Visibility) -> String {
         #expect(pastedIds.contains(want), "missing \(want) in \(pastedIds)")
     }
 
-    // 5. orphanedReferences walks Mask.subtree
-    let d5 = svgToDocument(try #require(fixture["mask_live_copy_svg"] as? String))
-    #expect(DependencyIndex.orphanedReferences(d5, [[0, 0]]) == [])
-    let m5 = Model(document: d5.replacing(selection: [ElementSelection.all([0, 0])]))
+    // 5. Order 345(g): DependencyIndex walks Mask.subtree for edges only
+    // (mask-internal ids stay out of targetable, matching rebuildIdIndex),
+    // while live copies inside a mask targeting a canvas element register rdeps
+    // and trigger orphanedReferences when the canvas target is deleted.
+    let d5MaskTarget = svgToDocument(try #require(fixture["mask_live_copy_svg"] as? String))
+    #expect(rebuildIdIndex(d5MaskTarget)["a"] == nil)
+    let idx5Mask = DependencyIndex.build(d5MaskTarget)
+    #expect(idx5Mask.deps["c"] == ["a"])
+    #expect(idx5Mask.rdeps.isEmpty)
+    #expect(idx5Mask.dangling == ["c"])
+
+    let d5CanvasRef = svgToDocument(try #require(fixture["canvas_ref_to_mask_id_svg"] as? String))
+    #expect(rebuildIdIndex(d5CanvasRef)["a"] == nil)
+    let idx5Canvas = DependencyIndex.build(d5CanvasRef)
+    #expect(idx5Canvas.rdeps.isEmpty)
+    #expect(idx5Canvas.dangling == ["u"])
+
+    let d5 = svgToDocument(try #require(fixture["mask_live_copy_of_canvas_svg"] as? String))
+    let idx5 = DependencyIndex.build(d5)
+    #expect(idx5.dangling.isEmpty)
+    #expect(idx5.rdeps["a"] == ["c"])
+    #expect(DependencyIndex.orphanedReferences(d5, [[0, 0]]) == ["c"])
+    #expect(DependencyIndex.orphanedReferences(d5, [[0, 0], [0, 1]]) == [])
+    let m5 = Model(document: d5.replacing(selection: [ElementSelection.all([0, 1])]))
     Controller(model: m5).copySelection(dx: 0, dy: 50)
-    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0]]) == ["/0/1/mask/1"])
-    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0], [0, 1]]) == [])
+    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0]]) == ["/0/2/mask/1", "c"])
+    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0], [0, 1]]) == ["/0/2/mask/1"])
+    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0], [0, 1], [0, 2]]) == [])
 
     // 6. Order 345(a): pasting a shape (or group member) whose mask holds a
     // live copy brings its symbol master into an empty target, and renames both

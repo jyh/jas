@@ -1905,13 +1905,7 @@ class Controller:
             new_doc = new_doc.delete_element(gpath)
             for j, child in enumerate(group.children):
                 new_doc = _insert_element_at(new_doc, parent + (idx + j,), child)
-            if target == gpath:
-                steps.append(PathRemap.unpack_group(gpath, n))
-            else:
-                steps.append(PathRemap.sequence(
-                    [PathRemap.delete(target)]
-                    + [PathRemap.insert(parent, idx + j) for j in range(n)]
-                ))
+            steps.append(PathRemap.unpack_group(gpath, n, target))
             new_moved: dict[tuple[int, ...], list] = {}
             for p, anc in moved.items():
                 if len(p) > len(gpath) and p[:len(gpath)] == gpath:

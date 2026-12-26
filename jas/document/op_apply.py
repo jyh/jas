@@ -894,17 +894,23 @@ class PathRemap:
         )
 
     @classmethod
-    def unpack_group(cls, path: tuple[int, ...], child_count: int) -> "PathRemap":
-        parent = path[:-1]
-        g = path[-1]
+    def unpack_group(
+        cls,
+        path: tuple[int, ...],
+        child_count: int,
+        target: tuple[int, ...] | None = None,
+    ) -> "PathRemap":
+        land = path if target is None else target
+        parent = land[:-1]
+        g = land[-1]
         k = len(parent)
         n = child_count
 
         def fwd(p: tuple[int, ...]) -> tuple[int, ...] | None:
-            if p == path:
-                return None
             if len(p) > len(path) and p[:len(path)] == path:
-                return parent + (g + p[k + 1],) + p[k + 2:]
+                return parent + (g + p[len(path)],) + p[len(path) + 1:]
+            if len(p) >= len(land) and p[:len(land)] == land:
+                return None
             if len(p) > k and p[:k] == parent and p[k] > g:
                 return p[:k] + (p[k] - 1 + n,) + p[k + 1:]
             return p
@@ -1471,14 +1477,7 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
         moves.append((path + (j,), landed))
         insert_path[-1] += 1
     new_doc = keep_place_from_moves(doc, new_doc, moves)
-    if del_target == path:
-        unpack_remap = PathRemap.unpack_group(path, len(children))
-    else:
-        parent, idx = del_target[:-1], del_target[-1]
-        unpack_remap = PathRemap.sequence(
-            [PathRemap.delete(del_target)]
-            + [PathRemap.insert(parent, idx + j) for j in range(len(children))]
-        )
+    unpack_remap = PathRemap.unpack_group(path, len(children), del_target)
     remapped, remap = _remap_selection_and_layer(doc, new_doc, unpack_remap)
     model.edit_document_with_remap(remapped, remap)
     return (True, targets)

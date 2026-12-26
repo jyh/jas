@@ -20,16 +20,17 @@ import Foundation
 ///
 /// ## Operands are OPAQUE to the by-id graph (locked design)
 ///
-/// The node walk recurses into Group/Layer children **only**, never into a
-/// `CompoundShape`'s operands. Per REFERENCE_GRAPH.md a compound's operands are
-/// *owned* (containment), and `LiveVariant.dependencies` is `[]` for a compound.
-/// So the **targetable set** of ids is exactly the ids found by walking
-/// `layers + Group/Layer children` — *not* operand-nested ids. This mirrors the
-/// render-time resolver (`RebuildResolver.collect` in `Document.swift`), which
-/// likewise recurses into Group/Layer children only and never enters Live
-/// operands. A reference whose target is an operand-nested id is therefore
-/// **dangling** (it is not in the targetable set) — this is what pins the
-/// operands-opaque decision.
+/// The node walk recurses into Group/Layer children, `TransformedElem.child`,
+/// and `Mask.subtree` (for out-edges only), never into a `CompoundShape`'s
+/// operands. Per REFERENCE_GRAPH.md a compound's operands are *owned*
+/// (containment), and `LiveVariant.dependencies` is `[]` for a compound.
+/// Because no render-time resolver (`rebuildIdIndex` in `Document.swift`)
+/// descends into operands or `Mask.subtree`, the **targetable set** of ids is
+/// the ids found in `layers` (Group/Layer children and `TransformedElem.child`)
+/// and `symbols` — *not* operand-nested or mask-internal ids. Walking
+/// `Mask.subtree` still records out-edges of live references inside a mask (so
+/// `rdeps` and `orphanedReferences` see them), while a reference whose target
+/// lives only inside an operand or a mask is **dangling** (not in `targetable`).
 ///
 /// ## Determinism
 ///
@@ -185,10 +186,11 @@ public struct DependencyIndex: Equatable {
 
 extension DependencyIndex {
     /// Collect every id-bearing element id within `elem`'s subtree, recursing
-    /// into **Group/Layer children only** — the SAME walk discipline as
-    /// ``walk(_:_:_:)``: a `CompoundShape`'s operands are opaque (the node walk
-    /// never enters them), so an id that exists only inside an operand is not a
-    /// node and is not collected. An id-less referrer is collected by its
+    /// into **Group/Layer children, `TransformedElem.child`, and
+    /// `Mask.subtree`** — the SAME walk discipline as ``walk``: a
+    /// `CompoundShape`'s operands are opaque (the node walk never enters them),
+    /// so an id that exists only inside an operand is not a node and is not
+    /// collected. An id-less referrer is collected by its
     /// ``dependencyPathKey(_:_:)`` (`path` is `elem`'s own path), so a referrer
     /// deleted with its target is not orphaned. The set de-dups inherently.
     private static func collectIds(_ elem: Element, _ ids: inout Set<String>, _ path: ElementPath, _ prefix: String = "") {
@@ -289,10 +291,13 @@ private func elementDependencies(_ elem: Element) -> [ElementRef] {
     }
 }
 
-/// Walk `elem` in canonical pre-order, recursing into **Group/Layer children
-/// only** (operands are never entered — the operands-opaque rule, matching
-/// `RebuildResolver.collect`). Records, for every id-bearing element, its id in
-/// `targetable` and its out-edges in `outEdges`.
+/// Walk `elem` in canonical pre-order, recursing into Group/Layer children,
+/// `TransformedElem.child`, and `Mask.subtree` (`CompoundShape` operands are
+/// never entered — the operands-opaque rule). Outside masks, records every
+/// id-bearing element's id in `targetable` and its out-edges in `outEdges`.
+/// Inside `Mask.subtree` (`inMask == true`), ids are NOT added to `targetable`
+/// (no render resolver resolves mask-internal ids), while live references still
+/// record their out-edges.
 ///
 /// First-occurrence-wins on a duplicate id (matches the resolver and the
 /// import-time uniqueness invariant; duplicates do not occur in a well-formed
@@ -302,19 +307,31 @@ private func walk(_ elem: Element,
                   _ outEdges: inout [String: [String]],
                   _ path: ElementPath,
                   _ prefix: String,
-                  _ inheritedId: String? = nil) {
+                  _ inheritedId: String? = nil,
+                  _ inMask: Bool = false) {
     var nextInherited = inheritedId
     if let id = elem.id {
-        // Insert the node into the targetable set (first occurrence wins).
-        let isFirst = targetable.insert(id).inserted
-        if isFirst {
+        if !inMask {
+            // Insert the node into the targetable set (first occurrence wins).
+            let isFirst = targetable.insert(id).inserted
+            if isFirst {
+                let edges = elementDependencies(elem).map { $0.id }
+                if !edges.isEmpty {
+                    outEdges[id] = edges
+                }
+                nextInherited = id
+            } else {
+                nextInherited = nil
+            }
+        } else {
+            // Mask-internal ids are not targetable by any resolver, so they
+            // stay out of `targetable`, while references inside a mask still
+            // record their out-edges.
             let edges = elementDependencies(elem).map { $0.id }
-            if !edges.isEmpty {
+            if !edges.isEmpty && outEdges[id] == nil {
                 outEdges[id] = edges
             }
             nextInherited = id
-        } else {
-            nextInherited = nil
         }
     } else {
         // Row 325: an ID-LESS referrer records its edges under its enclosing
@@ -330,16 +347,16 @@ private func walk(_ elem: Element,
     // Recurse into Group/Layer children, TransformedElem child, and Mask.subtree — never a compound's operands.
     switch elem {
     case .group(let g):
-        for (i, child) in g.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil) }
+        for (i, child) in g.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil, inMask) }
     case .layer(let l):
-        for (i, child) in l.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil) }
+        for (i, child) in l.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil, inMask) }
     case .live(.transformed(let t)):
-        walk(t.child, &targetable, &outEdges, path + [0], prefix, nextInherited)
+        walk(t.child, &targetable, &outEdges, path + [0], prefix, nextInherited, inMask)
     default:
         break
     }
     if let mask = elem.mask {
-        walk(mask.subtreeElement, &targetable, &outEdges, [], dependencyPathKey(path, prefix) + "/mask", nil)
+        walk(mask.subtreeElement, &targetable, &outEdges, [], dependencyPathKey(path, prefix) + "/mask", nil, true)
     }
 }
 

@@ -18,16 +18,17 @@
 //!
 //! ## Operands are OPAQUE to the by-id graph (locked design)
 //!
-//! The node walk recurses into Group/Layer children **only**, never into a
-//! `CompoundShape`'s operands. Per REFERENCE_GRAPH.md a compound's operands are
-//! *owned* (`children()`), and `CompoundShape::dependencies()` is `[]`. So the
-//! **targetable set** of ids is exactly the ids found by walking
-//! `layers + Group/Layer children` — *not* operand-nested ids. This mirrors the
-//! render-time resolver (`canvas::render::collect_ref_ids`), which likewise does
-//! not recurse into Live operands because `Element::children()` returns `None`
-//! for `Element::Live`. A reference whose target is an operand-nested id is
-//! therefore **dangling** (it is not in the targetable set) — this is what pins
-//! the operands-opaque decision.
+//! The node walk recurses into Group/Layer children, `TransformedElem.child`,
+//! and `Mask.subtree` (for out-edges only), never into a `CompoundShape`'s
+//! operands. Per REFERENCE_GRAPH.md a compound's operands are *owned*
+//! (`children()`), and `CompoundShape::dependencies()` is `[]`. Because no
+//! render-time resolver (`id_index::collect_ref_ids`) descends into operands
+//! or `Mask.subtree`, the **targetable set** of ids is the ids found in
+//! `layers` (Group/Layer children and `TransformedElem.child`) and `symbols` —
+//! *not* operand-nested or mask-internal ids. Walking `Mask.subtree` still
+//! records out-edges of live references inside a mask (so `rdeps` and
+//! `orphaned_references` see them), while a reference whose target lives only
+//! inside an operand or a mask is **dangling** (not in `targetable`).
 //!
 //! ## Determinism
 //!
@@ -124,10 +125,13 @@ fn element_dependencies(elem: &Element) -> Vec<ElementRef> {
     }
 }
 
-/// Walk `elem` in canonical pre-order, recursing into **Group/Layer children
-/// only** (`Element::children()` returns `None` for `Element::Live`, so operands
-/// are never entered — the operands-opaque rule). Records, for every id-bearing
-/// element, its id in `targetable` and its out-edges in `out_edges`.
+/// Walk `elem` in canonical pre-order, recursing into Group/Layer children,
+/// `TransformedElem.child`, and `Mask.subtree` (`CompoundShape` operands are
+/// never entered — the operands-opaque rule). Outside masks, records every
+/// id-bearing element's id in `targetable` and its out-edges in `out_edges`.
+/// Inside `Mask.subtree` (`in_mask == true`), ids are NOT added to `targetable`
+/// (no render resolver resolves mask-internal ids), while live references still
+/// record their out-edges.
 ///
 /// First-occurrence-wins on a duplicate id (matches the resolver and the
 /// import-time uniqueness invariant; duplicates do not occur in a well-formed
@@ -139,20 +143,32 @@ fn walk(
     path: &mut Vec<usize>,
     prefix: &str,
     inherited_id: Option<&str>,
+    in_mask: bool,
 ) {
     let edges = || -> Vec<String> { element_dependencies(elem).into_iter().map(|r| r.0).collect() };
     let mut next_inherited = inherited_id;
     if let Some(id) = &elem.common().id {
-        // Insert the node into the targetable set (first occurrence wins).
-        let is_first = targetable.insert(id.clone());
-        if is_first {
+        if !in_mask {
+            // Insert the node into the targetable set (first occurrence wins).
+            let is_first = targetable.insert(id.clone());
+            if is_first {
+                let edges = edges();
+                if !edges.is_empty() {
+                    out_edges.insert(id.clone(), edges);
+                }
+                next_inherited = Some(id.as_str());
+            } else {
+                next_inherited = None;
+            }
+        } else {
+            // Mask-internal ids are not targetable by any resolver, so they
+            // stay out of `targetable`, while references inside a mask still
+            // record their out-edges.
             let edges = edges();
             if !edges.is_empty() {
-                out_edges.insert(id.clone(), edges);
+                out_edges.entry(id.clone()).or_insert(edges);
             }
             next_inherited = Some(id.as_str());
-        } else {
-            next_inherited = None;
         }
     } else {
         // Row 325: an ID-LESS referrer records its edges under its enclosing
@@ -168,12 +184,12 @@ fn walk(
     if let Some(children) = elem.children() {
         for (i, child) in children.iter().enumerate() {
             path.push(i);
-            walk(child, targetable, out_edges, path, prefix, None);
+            walk(child, targetable, out_edges, path, prefix, None, in_mask);
             path.pop();
         }
     } else if let Element::Live(LiveVariant::Transformed(t)) = elem {
         path.push(0);
-        walk(&t.child, targetable, out_edges, path, prefix, next_inherited);
+        walk(&t.child, targetable, out_edges, path, prefix, next_inherited, in_mask);
         path.pop();
     }
     if let Some(mask) = &elem.common().mask {
@@ -185,6 +201,7 @@ fn walk(
             &mut Vec::new(),
             &mask_prefix,
             None,
+            true,
         );
     }
 }
@@ -208,18 +225,18 @@ pub fn path_key(path: &[usize], prefix: &str) -> String {
 /// no document state is mutated. See the module docs for the locked semantics.
 pub fn dependency_index(doc: &Document) -> DependencyIndex {
     // Phase 1: gather the node set (targetable ids) and raw out-edges by
-    // walking layers + Group/Layer children (operands stay opaque), THEN the
-    // master store (SYMBOLS.md §6). Including doc.symbols puts master ids in
-    // the targetable set so an instance -> master is not dangling, and
-    // rdeps[master] lists the master's instances. Masters are walked with the
-    // SAME operands-opaque discipline as layers; their OWN id is targetable
-    // (a master is reached only through a reference). Sorted by id first for
-    // deterministic first-occurrence-wins on the (well-formed: impossible)
-    // duplicate-id case.
+    // walking layers (Group/Layer children, TransformedElem.child, and
+    // Mask.subtree for edges only; operands stay opaque), THEN the master store
+    // (SYMBOLS.md §6). Including doc.symbols puts master ids in the targetable
+    // set so an instance -> master is not dangling, and rdeps[master] lists the
+    // master's instances. Masters are walked with the SAME operands-opaque
+    // discipline as layers; their OWN id is targetable (a master is reached
+    // only through a reference). Sorted by id first for deterministic
+    // first-occurrence-wins on the (well-formed: impossible) duplicate-id case.
     let mut targetable: BTreeSet<String> = BTreeSet::new();
     let mut out_edges: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (li, layer) in doc.layers.iter().enumerate() {
-        walk(layer, &mut targetable, &mut out_edges, &mut vec![li], "", None);
+        walk(layer, &mut targetable, &mut out_edges, &mut vec![li], "", None, false);
     }
     // A master's id-less referrers are keyed by its index in doc.symbols (its
     // stored order), not its place in this id-sorted walk.
@@ -229,7 +246,7 @@ pub fn dependency_index(doc: &Document) -> DependencyIndex {
             .cmp(b.common().id.as_deref().unwrap_or(""))
     });
     for (mi, master) in sorted_masters {
-        walk(master, &mut targetable, &mut out_edges, &mut vec![mi], "/symbols", None);
+        walk(master, &mut targetable, &mut out_edges, &mut vec![mi], "/symbols", None, false);
     }
 
     // Phase 2: build `deps` (sorted out-edges) and `rdeps` (reverse), and
@@ -475,13 +492,13 @@ fn dfs_cycles(
 // reference graph the index exposes, so it lives here next to `rdeps`.
 
 /// Collect every id-bearing element id within `elem`'s subtree, recursing into
-/// **Group/Layer children only** — the SAME walk discipline as [`walk`]: a
-/// `CompoundShape`'s operands are opaque (`Element::children()` is `None` for
-/// `Element::Live`), so an id that exists only inside an operand is not a node
-/// and is not collected. An id-less referrer is collected by its [`path_key`]
-/// (`path` is `elem`'s own path), so a referrer deleted with its target is not
-/// orphaned. First occurrence of a duplicate id still inserts it (the set
-/// de-dups inherently).
+/// **Group/Layer children, `TransformedElem.child`, and `Mask.subtree`** —
+/// the SAME walk discipline as [`walk`]: a `CompoundShape`'s operands are
+/// opaque (`Element::children()` is `None` for `Element::Live`), so an id that
+/// exists only inside an operand is not a node and is not collected. An id-less
+/// referrer is collected by its [`path_key`] (`path` is `elem`'s own path), so
+/// a referrer deleted with its target is not orphaned. First occurrence of a
+/// duplicate id still inserts it (the set de-dups inherently).
 fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>, path: &mut Vec<usize>, prefix: &str) {
     if let Some(id) = &elem.common().id {
         ids.insert(id.clone());

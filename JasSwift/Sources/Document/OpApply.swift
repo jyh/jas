@@ -673,6 +673,8 @@ public enum PathRemap: Sendable {
     case insert(parent: ElementPath, index: Int)
     case unpackGroup(path: ElementPath, childCount: Int)
     case rewrapGroup(path: ElementPath, childCount: Int)
+    case unpackWrappedGroup(path: ElementPath, target: ElementPath, childCount: Int)
+    case rewrapWrappedGroup(path: ElementPath, target: ElementPath, childCount: Int)
     case wrapInGroup(removed: [ElementPath], deletedRev: [ElementPath], insertParent: ElementPath, insertIndex: Int)
     case unwrapGroup(removed: [ElementPath], deletedRev: [ElementPath], insertParent: ElementPath, insertIndex: Int)
     case wrapInLayer(removed: [ElementPath], deletedRev: [ElementPath], newLayerIndex: Int)
@@ -699,6 +701,10 @@ public enum PathRemap: Sendable {
             return .rewrapGroup(path: path, childCount: childCount)
         case .rewrapGroup(let path, let childCount):
             return .unpackGroup(path: path, childCount: childCount)
+        case .unpackWrappedGroup(let path, let target, let childCount):
+            return .rewrapWrappedGroup(path: path, target: target, childCount: childCount)
+        case .rewrapWrappedGroup(let path, let target, let childCount):
+            return .unpackWrappedGroup(path: path, target: target, childCount: childCount)
         case .wrapInGroup(let removed, let deletedRev, let insertParent, let insertIndex):
             return .unwrapGroup(removed: removed, deletedRev: deletedRev, insertParent: insertParent, insertIndex: insertIndex)
         case .unwrapGroup(let removed, let deletedRev, let insertParent, let insertIndex):
@@ -752,6 +758,37 @@ public enum PathRemap: Sendable {
         case .rewrapGroup(let gpath, let childCount):
             guard let g = gpath.last else { return path }
             let parent = Array(gpath.dropLast())
+            let k = parent.count
+            if path.count > k && path.starts(with: parent) {
+                if path[k] >= g && path[k] < g + childCount {
+                    return gpath + [path[k] - g] + path.dropFirst(k + 1)
+                }
+                if path[k] >= g + childCount {
+                    var out = path
+                    out[k] = out[k] + 1 - childCount
+                    return out
+                }
+            }
+            return path
+        case .unpackWrappedGroup(let gpath, let target, let childCount):
+            guard let g = target.last else { return path }
+            let parent = Array(target.dropLast())
+            let k = parent.count
+            if path.count > gpath.count && path.starts(with: gpath) {
+                return parent + [g + path[gpath.count]] + path.dropFirst(gpath.count + 1)
+            }
+            if path.count >= target.count && path.starts(with: target) {
+                return nil
+            }
+            if path.count > k && path.starts(with: parent) && path[k] > g {
+                var out = path
+                out[k] = out[k] - 1 + childCount
+                return out
+            }
+            return path
+        case .rewrapWrappedGroup(let gpath, let target, let childCount):
+            guard let g = target.last else { return path }
+            let parent = Array(target.dropLast())
             let k = parent.count
             if path.count > k && path.starts(with: parent) {
                 if path[k] >= g && path[k] < g + childCount {
@@ -1855,13 +1892,7 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
         if delTarget == path {
             unpackRemap = .unpackGroup(path: path, childCount: n)
         } else {
-            let parent = Array(delTarget.dropLast())
-            let idx = delTarget[delTarget.count - 1]
-            var seq: [PathRemap] = [.delete(delPath: delTarget)]
-            for j in 0..<n {
-                seq.append(.insert(parent: parent, index: idx + j))
-            }
-            unpackRemap = .sequence(seq)
+            unpackRemap = .unpackWrappedGroup(path: path, target: delTarget, childCount: n)
         }
         let (remapped, remap) = remapSelectionAndLayer(doc, newDoc, unpackRemap)
         model.editDocument(remapped, remap: remap)

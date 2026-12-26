@@ -616,6 +616,16 @@ pub enum PathRemap {
         path: ElementPath,
         child_count: usize,
     },
+    UnpackWrappedGroup {
+        path: ElementPath,
+        target: ElementPath,
+        child_count: usize,
+    },
+    RewrapWrappedGroup {
+        path: ElementPath,
+        target: ElementPath,
+        child_count: usize,
+    },
     WrapInGroup {
         removed: Vec<ElementPath>,
         deleted_rev: Vec<ElementPath>,
@@ -688,6 +698,20 @@ impl PathRemap {
             }
             PathRemap::RewrapGroup { path, child_count } => {
                 PathRemap::UnpackGroup { path: path.clone(), child_count: *child_count }
+            }
+            PathRemap::UnpackWrappedGroup { path, target, child_count } => {
+                PathRemap::RewrapWrappedGroup {
+                    path: path.clone(),
+                    target: target.clone(),
+                    child_count: *child_count,
+                }
+            }
+            PathRemap::RewrapWrappedGroup { path, target, child_count } => {
+                PathRemap::UnpackWrappedGroup {
+                    path: path.clone(),
+                    target: target.clone(),
+                    child_count: *child_count,
+                }
             }
             PathRemap::WrapInGroup { removed, deleted_rev, insert_parent, insert_index } => {
                 PathRemap::UnwrapGroup {
@@ -781,6 +805,47 @@ impl PathRemap {
             }
             PathRemap::RewrapGroup { path: gpath, child_count } => {
                 let Some((&g, parent)) = gpath.split_last() else {
+                    return Some(path.to_vec());
+                };
+                let k = parent.len();
+                if path.len() > k && path[..k] == *parent {
+                    if path[k] >= g && path[k] < g + *child_count {
+                        let mut out = gpath.clone();
+                        out.push(path[k] - g);
+                        out.extend_from_slice(&path[k + 1..]);
+                        return Some(out);
+                    }
+                    if path[k] >= g + *child_count {
+                        let mut out = path.to_vec();
+                        out[k] = out[k] + 1 - *child_count;
+                        return Some(out);
+                    }
+                }
+                Some(path.to_vec())
+            }
+            PathRemap::UnpackWrappedGroup { path: gpath, target, child_count } => {
+                let Some((&g, parent)) = target.split_last() else {
+                    return Some(path.to_vec());
+                };
+                if path.len() > gpath.len() && path.starts_with(gpath) {
+                    let mut out = parent.to_vec();
+                    out.push(g + path[gpath.len()]);
+                    out.extend_from_slice(&path[gpath.len() + 1..]);
+                    return Some(out);
+                }
+                if path.len() >= target.len() && path.starts_with(target) {
+                    return None;
+                }
+                let k = parent.len();
+                if path.len() > k && path[..k] == *parent && path[k] > g {
+                    let mut out = path.to_vec();
+                    out[k] = out[k] - 1 + *child_count;
+                    return Some(out);
+                }
+                Some(path.to_vec())
+            }
+            PathRemap::RewrapWrappedGroup { path: gpath, target, child_count } => {
+                let Some((&g, parent)) = target.split_last() else {
                     return Some(path.to_vec());
                 };
                 let k = parent.len();
@@ -2190,14 +2255,11 @@ pub fn apply_unpack_group_at(
         let unpack_remap = if del_target == *path {
             PathRemap::UnpackGroup { path: path.clone(), child_count: n }
         } else {
-            let parent = del_target[..del_target.len() - 1].to_vec();
-            let idx = del_target[del_target.len() - 1];
-            let mut seq = Vec::with_capacity(n + 1);
-            seq.push(PathRemap::Delete { del_path: del_target });
-            for j in 0..n {
-                seq.push(PathRemap::Insert { parent: parent.clone(), index: idx + j });
+            PathRemap::UnpackWrappedGroup {
+                path: path.clone(),
+                target: del_target,
+                child_count: n,
             }
-            PathRemap::Sequence(seq)
         };
         let (remapped, remap) = remap_selection_and_layer(&doc, new_doc, unpack_remap);
         model.edit_document_with_remap(remapped, remap);
@@ -5480,6 +5542,155 @@ mod scale_wrap_corpus_tests {
                     model.document().selection.iter().map(|es| es.path.clone()).collect();
                 undone_sel.sort();
                 assert_eq!(undone_sel, before_sel, "{name}: undo selection");
+            }
+        }
+    }
+
+    #[test]
+    fn wrapped_group_unpack_focus_and_selection_remap() {
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::{EditingTarget, Model};
+        use crate::document::op_apply::op_apply;
+        use crate::geometry::element::{
+            CommonProps, Element, GroupElem, LayerElem, Mask, RectElem, Transform,
+        };
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use std::rc::Rc;
+
+        fn mk_mask(mid: &str) -> Box<Mask> {
+            let mc = Element::Rect(RectElem {
+                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(mid.to_string()), ..Default::default() },
+            });
+            Box::new(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: vec![Rc::new(mc)],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true,
+                invert: false,
+                disabled: false,
+                linked: true,
+                unlink_transform: None,
+            })
+        }
+
+        fn mk_rect(x: f64, id: &str, mask: Option<Box<Mask>>) -> Element {
+            Element::Rect(RectElem {
+                x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(id.to_string()), mask, ..Default::default() },
+            })
+        }
+
+        fn parse_path(v: &serde_json::Value) -> Vec<usize> {
+            v.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect()
+        }
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/wrapped_child_ops.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        for tc in data["focus_cases"].as_array().unwrap() {
+            let name = tc["name"].as_str().unwrap();
+            let a = mk_rect(10.0, "a", Some(mk_mask("ma")));
+            let b = mk_rect(30.0, "b", None);
+            let g = Element::Group(GroupElem {
+                children: vec![Rc::new(a), Rc::new(b)],
+                common: CommonProps { id: Some("g".into()), mask: Some(mk_mask("mg")), ..Default::default() },
+                isolated_blending: false,
+                knockout_group: false,
+            });
+            let w = Element::Live(LiveVariant::Transformed(TransformedElem {
+                child: Rc::new(g),
+                matrix: Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 },
+                scale_strokes: true,
+                common: CommonProps { id: Some("w".into()), ..Default::default() },
+            }));
+            let before = mk_rect(500.0, "before", None);
+            let after = mk_rect(900.0, "after", Some(mk_mask("maf")));
+            let sel: Vec<ElementSelection> = tc["initial_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| ElementSelection::all(parse_path(p)))
+                .collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(before), Rc::new(w), Rc::new(after)],
+                    common: CommonProps { name: Some("L".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: sel,
+                ..Document::default()
+            };
+            let mut model = Model::new(doc, None);
+            let init_focus = parse_path(&tc["initial_mask_focus"]);
+            model.editing_target = EditingTarget::Mask(init_focus.clone());
+            model.mask_isolation_path = Some(init_focus);
+
+            model.begin_txn();
+            op_apply(&mut model, &tc["op"]).unwrap_or_else(|e| panic!("{name}: op_apply failed: {e:?}"));
+            model.commit_txn();
+
+            let mut got_sel: Vec<Vec<usize>> =
+                model.document().selection.iter().map(|es| es.path.clone()).collect();
+            got_sel.sort();
+            let mut want_sel: Vec<Vec<usize>> = tc["expect_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(parse_path)
+                .collect();
+            want_sel.sort();
+            assert_eq!(got_sel, want_sel, "{name}: selection");
+
+            let want_focus = if tc["expect_mask_focus"].is_null() {
+                None
+            } else {
+                Some(parse_path(&tc["expect_mask_focus"]))
+            };
+            let want_et = match &want_focus {
+                Some(p) => EditingTarget::Mask(p.clone()),
+                None => EditingTarget::Content,
+            };
+            assert_eq!(model.editing_target, want_et, "{name}: editing_target");
+            assert_eq!(model.mask_isolation_path, want_focus, "{name}: mask_isolation_path");
+
+            assert!(model.can_undo(), "{name}: expected undoable");
+            model.undo();
+            let mut undo_sel: Vec<Vec<usize>> =
+                model.document().selection.iter().map(|es| es.path.clone()).collect();
+            undo_sel.sort();
+            let mut want_undo_sel: Vec<Vec<usize>> = tc["expect_undo_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(parse_path)
+                .collect();
+            want_undo_sel.sort();
+            assert_eq!(undo_sel, want_undo_sel, "{name}: undo selection");
+
+            let want_undo_focus = if tc["expect_undo_mask_focus"].is_null() {
+                None
+            } else {
+                Some(parse_path(&tc["expect_undo_mask_focus"]))
+            };
+            let want_undo_et = match &want_undo_focus {
+                Some(p) => EditingTarget::Mask(p.clone()),
+                None => EditingTarget::Content,
+            };
+            assert_eq!(model.editing_target, want_undo_et, "{name}: undo editing_target");
+            assert_eq!(model.mask_isolation_path, want_undo_focus, "{name}: undo mask_isolation_path");
+
+            if want_focus.is_some() {
+                model.redo();
+                assert_eq!(model.editing_target, want_et, "{name}: redo editing_target");
+                assert_eq!(model.mask_isolation_path, want_focus, "{name}: redo mask_isolation_path");
             }
         }
     }

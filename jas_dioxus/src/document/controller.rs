@@ -2151,15 +2151,11 @@ impl Controller {
                     child_count: n,
                 });
             } else {
-                let mut seq = Vec::with_capacity(n + 1);
-                seq.push(crate::document::op_apply::PathRemap::Delete { del_path: target.clone() });
-                for j in 0..n {
-                    seq.push(crate::document::op_apply::PathRemap::Insert {
-                        parent: parent.to_vec(),
-                        index: idx + j,
-                    });
-                }
-                steps.push(crate::document::op_apply::PathRemap::Sequence(seq));
+                steps.push(crate::document::op_apply::PathRemap::UnpackWrappedGroup {
+                    path: gpath.clone(),
+                    target: target.clone(),
+                    child_count: n,
+                });
             }
             let mut next_moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
                 std::collections::HashMap::with_capacity(moved.len() + n);
