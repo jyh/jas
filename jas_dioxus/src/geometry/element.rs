@@ -2814,6 +2814,9 @@ pub fn move_control_points(
         && s.is_empty() {
             return elem.clone();
         }
+    if kind.is_all(control_point_count(elem)) {
+        return translate_own_points(elem, dx, dy);
+    }
     match elem {
         Element::Line(e) => {
             let mut new = e.clone();
@@ -3559,12 +3562,32 @@ pub fn translate_element(elem: &Element, dx: f64, dy: f64) -> Element {
     }
 }
 
+/// A linked mask is in the element's own space (OPACITY.md), so where the
+/// element's points move by `(dx, dy)` its artwork moves too. An unlinked mask
+/// stays fixed on the page; an element that moves by its transform already
+/// carries its linked mask along.
+fn mask_goes_along(elem: &Element, mut moved: Element, dx: f64, dy: f64) -> Element {
+    if moves_by_its_transform(elem) {
+        return moved;
+    }
+    if let Some(mask) = moved.common_mut().mask.as_mut()
+        && mask.linked
+    {
+        mask.subtree = Box::new(translate_element(&mask.subtree, dx, dy));
+    }
+    moved
+}
+
 /// Add (dx, dy) to the element's own coordinates, INSIDE its transform.
 ///
 /// A container's members, and a compound shape's operands, move by it as their
 /// parent's offset, so a turned one goes the same way as a flat one. A live
 /// element with no coordinates moves on its `transform`.
 pub fn translate_own_points(elem: &Element, dx: f64, dy: f64) -> Element {
+    mask_goes_along(elem, translate_own_points_inner(elem, dx, dy), dx, dy)
+}
+
+fn translate_own_points_inner(elem: &Element, dx: f64, dy: f64) -> Element {
     match elem {
         Element::Line(e) => Element::Line(LineElem {
             x1: e.x1 + dx, y1: e.y1 + dy, x2: e.x2 + dx, y2: e.y2 + dy, ..e.clone()
@@ -4916,6 +4939,37 @@ mod tests {
                 &serde_json::json!({ "op": "move_selection", "dx": dx, "dy": dy }),
             )
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            model.commit_txn();
+
+            let got = document_to_test_json(model.document());
+            assert_eq!(got, want, "{name}: document mismatch");
+        }
+    }
+
+    #[test]
+    fn move_linked_mask_corpus() {
+        use crate::document::model::Model;
+        use crate::document::op_apply::op_apply;
+        use crate::geometry::test_json::{document_to_test_json, test_json_to_document};
+
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/move_linked_mask.json"
+        ));
+        let root: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let cases = root["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let doc = test_json_to_document(&serde_json::to_string(&case["doc"]).unwrap());
+            let want = document_to_test_json(&test_json_to_document(
+                &serde_json::to_string(&case["expected"]).unwrap(),
+            ));
+
+            let mut model = Model::new(doc, None);
+            model.begin_txn();
+            op_apply(&mut model, &case["op"]).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             model.commit_txn();
 
             let got = document_to_test_json(model.document());
