@@ -5147,16 +5147,23 @@ struct Line {
 /// words are then taken as they are: the flat text of an old file does not say
 /// that its double spaces and its line ends are meant.
 fn is_ours(node: &XmlNode, here: &Above) -> bool {
-    if here.hidden || node.attrs.contains_key("visibility") {
+    !here.hidden
+        && !here.named.contains_key("dominant-baseline")
+        && !here.named.contains_key("direction")
+        && here.named.get("paint-order").map(String::as_str) != Some("stroke")
+        && is_our_text(node)
+}
+
+/// What [`is_ours`] asks of the text itself. The open notice asks it too, with
+/// what stands above the text as it knows it.
+pub(super) fn is_our_text(node: &XmlNode) -> bool {
+    if node.attrs.contains_key("visibility") {
         return false;
     }
     if !(FOUR.iter().all(|p| node.attrs.contains_key(*p))
         && paints_as_we_do(node)
         && !node.attrs.contains_key("class")
-        && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s))
-        && !here.named.contains_key("dominant-baseline")
-        && !here.named.contains_key("direction")
-        && here.named.get("paint-order").map(String::as_str) != Some("stroke"))
+        && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s)))
     {
         return false;
     }
@@ -5216,7 +5223,8 @@ fn paints_as_we_do(node: &XmlNode) -> bool {
 
 /// Whether the tspans, a text's own or those along its path, say what they say
 /// as this app does (TSPAN.md): one beside the other and none in another, with
-/// no `style`, and a stroke's properties only beside a stroke.
+/// no `style` but our own `text-transform`, and a stroke's properties only
+/// beside a stroke.
 fn our_tspans(root: &XmlNode) -> bool {
     let held = root.children.iter().filter(|t| strip_ns(&t.tag) == "textPath").flat_map(|t| t.children.iter());
     root.children.iter().chain(held).filter(|c| strip_ns(&c.tag) == "tspan").all(|c| {

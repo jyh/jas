@@ -699,6 +699,82 @@
       "expected_overwrite_visible": false
     },
     {
+      "name": "text_places_own_saved_em_dx_with_capitals_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"24\" y=\"88\" font-family=\"sans-serif\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>AB</tspan><tspan dx=\"0.2em\" style=\"text-transform: uppercase;\">cd</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_places_own_saved_em_dx_beside_capitals_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"24\" y=\"88\" font-family=\"sans-serif\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan style=\"text-transform: uppercase;\">ab</tspan><tspan dx=\"0.2em\">CD</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "text_places_em_dx_beside_a_run_with_dominant_baseline_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"24\" y=\"88\" font-family=\"sans-serif\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan dominant-baseline=\"middle\">AB</tspan><tspan dx=\"0.2em\">CD</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_places"
+      ],
+      "expected_sentence": "This file has things that were left out: custom letter positions.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_places_em_dx_beside_a_link_with_baseline_shift_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"24\" y=\"88\" font-family=\"sans-serif\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><a baseline-shift=\"4\">AB</a><tspan dx=\"0.2em\">CD</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_places"
+      ],
+      "expected_sentence": "This file has things that were left out: custom letter positions.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_places_em_dx_beside_a_run_with_a_link_in_it_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"24\" y=\"88\" font-family=\"sans-serif\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan><a href=\"https://example.org/\">AB</a></tspan><tspan dx=\"0.2em\">CD</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_places"
+      ],
+      "expected_sentence": "This file has things that were left out: custom letter positions.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_places_em_dx_under_dominant_baseline_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><g dominant-baseline=\"middle\"><text x=\"24\" y=\"88\" font-family=\"sans-serif\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>AB</tspan><tspan dx=\"0.2em\">CD</tspan></text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_places"
+      ],
+      "expected_sentence": "This file has things that were left out: custom letter positions.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_places_em_dx_under_direction_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><g direction=\"ltr\"><text x=\"24\" y=\"88\" font-family=\"sans-serif\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>AB</tspan><tspan dx=\"0.2em\">CD</tspan></text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_places"
+      ],
+      "expected_sentence": "This file has things that were left out: custom letter positions.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_places_em_dx_under_paint_order_stroke_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><g paint-order=\"stroke\"><text x=\"24\" y=\"88\" font-family=\"sans-serif\" font-size=\"24\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan>AB</tspan><tspan dx=\"0.2em\">CD</tspan></text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_places"
+      ],
+      "expected_sentence": "This file has things that were left out: custom letter positions.",
+      "expected_overwrite_visible": true
+    },
+    {
       "name": "text_places_textpath_tspan_dx",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><path id=\"p\" d=\"M 20 88 L 220 88\"/></defs><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"24\" fill=\"#111\"><textPath href=\"#p\">HEL<tspan dx=\"12\">LO</tspan></textPath></text></svg>",
       "can_overwrite": true,

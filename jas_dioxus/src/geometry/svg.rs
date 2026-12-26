@@ -16113,115 +16113,6 @@ fn unread_is_rtl_char(ch: char) -> bool {
         || (0x1E800..=0x1EFFF).contains(&cp)
 }
 
-fn unread_is_number(node: &XmlNode, p: &str, unit: &str) -> bool {
-    node.attrs
-        .get(p)
-        .is_none_or(|v| v.strip_suffix(unit).is_some_and(|n| parse_svg_number_strict(n).is_some()))
-}
-
-fn unread_paints_as_we_do(node: &XmlNode) -> bool {
-    let our_paint = |v: &str| {
-        v == "none"
-            || (v.starts_with("url(#") && !v.to_ascii_lowercase().contains("currentcolor"))
-            || (v.starts_with("rgb") && !v.contains([' ', '%']))
-    };
-    let one_of = |p: &str, words: &[&str]| node.attrs.get(p).is_none_or(|v| words.contains(&v.as_str()));
-    ["fill", "stroke"].iter().all(|p| node.attrs.get(*p).is_none_or(|v| our_paint(v)))
-        && ["fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"]
-            .iter()
-            .all(|p| unread_is_number(node, p, ""))
-        && node.attrs.get("stroke-dasharray").is_none_or(|v| {
-            v == "none" || v.split(',').all(|n| parse_svg_number_strict(n).is_some())
-        })
-        && one_of("stroke-linecap", &["butt", "round", "square"])
-        && one_of("stroke-linejoin", &["miter", "round", "bevel"])
-}
-
-fn unread_text_is_ours(node: &XmlNode, ctx: UnreadTextCtx) -> bool {
-    if ctx.vis_hidden || node.attrs.contains_key("visibility") {
-        return false;
-    }
-    let four = ["fill", "stroke", "font-family", "font-size"];
-    if !(four.iter().all(|p| node.attrs.contains_key(*p))
-        && unread_paints_as_we_do(node)
-        && !node.attrs.contains_key("class")
-        && node.attrs.get("style").is_none_or(|s| kept::is_our_text_style(s))
-        && !ctx.has_dom_bl
-        && !ctx.has_dir
-        && !ctx.paint_stroke)
-    {
-        return false;
-    }
-    let mut has_tp = false;
-    let mut stack: Vec<&XmlNode> = node.children.iter().collect();
-    while let Some(c) = stack.pop() {
-        match strip_ns(&c.tag) {
-            "textPath" => {
-                has_tp = true;
-                if c.attrs.contains_key("visibility")
-                    || c.attrs.contains_key("dominant-baseline")
-                    || c.attrs.contains_key("baseline-shift")
-                    || c.attrs.contains_key("direction")
-                    || c.attrs.contains_key("text-anchor")
-                {
-                    return false;
-                }
-                stack.extend(c.children.iter());
-            }
-            "tspan" | "a" => {
-                if c.attrs.contains_key("visibility")
-                    || c.attrs.contains_key("direction")
-                    || c.attrs.contains_key("text-anchor")
-                {
-                    return false;
-                }
-                stack.extend(c.children.iter());
-            }
-            _ => {}
-        }
-    }
-    if has_tp && (node.attrs.contains_key("x") || node.attrs.contains_key("y")) {
-        return false;
-    }
-    if !(unread_is_number(node, "x", "")
-        && unread_is_number(node, "y", "")
-        && !node.attrs.contains_key("dx")
-        && !node.attrs.contains_key("dy")
-        && unread_is_number(node, "letter-spacing", "em")
-        && unread_is_number(node, "line-height", "pt"))
-    {
-        return false;
-    }
-    let stroke_props = [
-        "stroke-width", "stroke-opacity", "stroke-linecap",
-        "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
-    ];
-    let check_tspan = |c: &XmlNode| -> bool {
-        unread_is_number(c, "letter-spacing", "em")
-            && unread_is_number(c, "line-height", "")
-            && (unread_is_number(c, "baseline-shift", "pt") || unread_is_number(c, "baseline-shift", ""))
-            && unread_paints_as_we_do(c)
-            && !c.attrs.contains_key("style")
-            && !c.attrs.contains_key("class")
-            && (c.attrs.contains_key("stroke") || !stroke_props.iter().any(|p| c.attrs.contains_key(*p)))
-            && !c.children.iter().any(|k| strip_ns(&k.tag) == "tspan")
-    };
-    for c in &node.children {
-        let ct = strip_ns(&c.tag);
-        if ct == "tspan" && !check_tspan(c) {
-            return false;
-        }
-        if ct == "textPath" {
-            for k in &c.children {
-                if strip_ns(&k.tag) == "tspan" && !check_tspan(k) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
 struct UnreadTextNodeMeta {
     parent: Option<usize>,
     tag: &'static str,
@@ -16250,7 +16141,8 @@ fn unread_scan_text(
     ctx: UnreadTextCtx,
     found: &mut std::collections::HashSet<&'static str>,
 ) {
-    let ours = unread_text_is_ours(text_node, ctx);
+    let ours = !(ctx.vis_hidden || ctx.has_dom_bl || ctx.has_dir || ctx.paint_stroke)
+        && foreign::is_our_text(text_node);
     let mut nodes_meta: Vec<UnreadTextNodeMeta> = Vec::new();
     let mut raw_chars: Vec<(char, usize, bool, bool)> = Vec::new();
 
