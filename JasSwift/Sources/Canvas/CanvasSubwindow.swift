@@ -4601,12 +4601,60 @@ class CanvasNSView: NSView {
         return true
     }
 
+    private weak var homeWindow: NSWindow?
+
+    /// Row 930 (`TRANSCRIPT.md`: "There is a canvas that has focus"): the one
+    /// law for giving the canvas the keyboard — if the WINDOW itself holds the
+    /// keyboard (and no dialog is open in it), the visible canvas in that
+    /// window takes it. Never steals focus from a text box, a panel field, a
+    /// rename, an open dialog, or another window.
+    ///
+    /// Shared by `CanvasNSView.viewDidMoveToWindow()`,
+    /// `CanvasRepresentable.updateNSView` (on document change), and
+    /// `DialogKeyView.close()`.
+    @MainActor
+    @discardableResult
+    static func giveCanvasTheKeysIfWindowHoldsThem(in window: NSWindow) -> Bool {
+        guard window.firstResponder === window else { return false }
+        guard !DialogKeyView.hasOpenDialog(in: window) else { return false }
+        guard let canvas = firstVisibleCanvas(in: window.contentView) else { return false }
+        return window.makeFirstResponder(canvas)
+    }
+
+    /// Ask the shared law one main-queue turn later, after SwiftUI/AppKit
+    /// finishes dismantling an outgoing tab or dialog.
+    @MainActor
+    static func giveCanvasTheKeysLater(in window: NSWindow) {
+        DispatchQueue.main.async { [weak window] in
+            guard let window else { return }
+            _ = giveCanvasTheKeysIfWindowHoldsThem(in: window)
+        }
+    }
+
+    private static func firstVisibleCanvas(in view: NSView?) -> CanvasNSView? {
+        guard let view, !view.isHidden else { return nil }
+        if let found = view as? CanvasNSView { return found }
+        return view.subviews.lazy.compactMap { firstVisibleCanvas(in: $0) }.first
+    }
+
     /// The keys go to another window, or to another application.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         let center = NotificationCenter.default, lost = NSWindow.didResignKeyNotification
         center.removeObserver(self, name: lost, object: nil)
-        if let window { center.addObserver(self, selector: #selector(windowLostTheKeys), name: lost, object: window) }
+        let prior = homeWindow
+        homeWindow = window
+        if let window {
+            center.addObserver(self, selector: #selector(windowLostTheKeys), name: lost, object: window)
+            if !Self.giveCanvasTheKeysIfWindowHoldsThem(in: window) {
+                Self.giveCanvasTheKeysLater(in: window)
+            }
+        } else if let prior {
+            // An outgoing tab's canvas left `prior`: if AppKit returned the
+            // keyboard to `prior` itself and another tab's canvas is now shown
+            // there, hand the keyboard to it on the next turn.
+            Self.giveCanvasTheKeysLater(in: prior)
+        }
     }
     @objc private func windowLostTheKeys(_: Notification) { giveBackSpaceTool() }
 
@@ -5070,6 +5118,7 @@ struct CanvasRepresentable: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: CanvasNSView, context: Context) {
+        let switchedDocument = nsView.controller?.model !== controller.model
         nsView.document = document
         nsView.controller = controller
         nsView.currentTool = currentTool
@@ -5077,6 +5126,14 @@ struct CanvasRepresentable: NSViewRepresentable {
         nsView.onToolChange = { [self] tool in self.currentTool = tool }
         nsView.onFocus = onFocus
         nsView.onOpenDialog = onOpenDialog
+        // Defensive fallback if a CanvasNSView is ever reused across documents;
+        // ContentView currently builds one CanvasTab per entry.id (ForEach) and
+        // hands focus via viewDidMoveToWindow().
+        if switchedDocument, let window = nsView.window {
+            if !CanvasNSView.giveCanvasTheKeysIfWindowHoldsThem(in: window) {
+                CanvasNSView.giveCanvasTheKeysLater(in: window)
+            }
+        }
         // SH-5: repaint only when canvas-relevant state changed. SwiftUI re-runs
         // updateNSView for any observed @Published churn (panel state, recent
         // colors, hover, …); most does not touch the canvas, and unconditionally

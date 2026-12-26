@@ -278,4 +278,78 @@ private final class Stop: NSView {
     #expect(w.firstResponder === box, "one that went behind the dialog comes back")
 }
 
+/// Row 930: an entering canvas must not steal focus while a dialog is open
+/// (including immediately on `addSubview`, before the dialog's async focus turn),
+/// and takes focus once the dialog closes. Lives in `DialogKeyViewTests` so its
+/// `DialogKeyView.liveCount` changes stay serialized with the monitor-count test.
+@Test @MainActor func anOpenDialogKeepsTheKeyboardUntilItCloses() async throws {
+    let base = DialogKeyView.liveCount
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 140))
+    let dialog = DialogKeyView(frame: NSRect(x: 10, y: 10, width: 100, height: 80))
+    root.addSubview(dialog)
+    w.contentView = root
+    defer { dialog.close(); w.contentView = nil; w.close() }
+
+    dialog.open(.init(dialogId: "open_dlg", dismiss: {}, pressTheDefault: {}))
+    let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 160, height: 140))
+    root.addSubview(canvas)
+    // Immediate check before the dialog's async focus turn: guards `hasOpenDialog`.
+    #expect(w.firstResponder !== canvas, "entering canvas must not take focus while a dialog is open, before the dialog's turn")
+
+    for _ in 0..<50 where w.firstResponder !== dialog { try await Task.sleep(nanoseconds: 1_000_000) }
+    try await Task.sleep(nanoseconds: 20_000_000)
+    #expect(w.firstResponder === dialog, "an open dialog keeps focus even when a canvas enters")
+
+    dialog.removeFromSuperview()
+    dialog.close()
+    #expect(DialogKeyView.liveCount == base, "dialog monitor closed cleanly")
+    for _ in 0..<50 where w.firstResponder !== canvas {
+        try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    #expect(w.firstResponder === canvas, "once the dialog closes, the shared law hands focus to the canvas")
+}
+
+/// Row 930: closing a child dialog while a parent dialog is still open must not
+/// hand the keyboard to the canvas behind them (`hasOpenDialog`); closing the
+/// parent then hands focus back to the canvas.
+@Test @MainActor func aParentDialogStillOpenKeepsTheCanvasFromTakingFocusWhenAChildCloses() async throws {
+    let base = DialogKeyView.liveCount
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 140))
+    let canvas = CanvasNSView(frame: NSRect(x: 0, y: 0, width: 160, height: 140))
+    let parent = DialogKeyView(frame: NSRect(x: 10, y: 10, width: 100, height: 80))
+    let child = DialogKeyView(frame: NSRect(x: 20, y: 20, width: 80, height: 60))
+    w.contentView = root
+    defer { child.close(); parent.close(); w.contentView = nil; w.close() }
+
+    root.addSubview(canvas)
+    #expect(w.firstResponder === canvas, "control: canvas starts with focus")
+
+    root.addSubview(parent)
+    parent.open(.init(dialogId: "parent_dlg", dismiss: {}, pressTheDefault: {}))
+    for _ in 0..<50 where w.firstResponder !== parent { try await Task.sleep(nanoseconds: 1_000_000) }
+    #expect(w.firstResponder === parent, "control: parent dialog takes focus")
+
+    root.addSubview(child)
+    child.open(.init(dialogId: "child_dlg", dismiss: {}, pressTheDefault: {}))
+    for _ in 0..<50 where w.firstResponder !== child { try await Task.sleep(nanoseconds: 1_000_000) }
+    #expect(w.firstResponder === child, "control: child dialog takes focus")
+
+    child.removeFromSuperview()
+    child.close()
+    try await Task.sleep(nanoseconds: 20_000_000)
+    #expect(w.firstResponder !== canvas, "a parent dialog still open keeps the canvas from taking focus")
+
+    parent.removeFromSuperview()
+    parent.close()
+    #expect(DialogKeyView.liveCount == base, "both dialog monitors closed cleanly")
+    for _ in 0..<50 where w.firstResponder !== canvas {
+        try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    #expect(w.firstResponder === canvas, "once the last dialog closes, the canvas takes focus")
+}
+
 }
