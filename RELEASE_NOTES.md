@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — Negative `width` or `height` on nested `<svg>` or `<use>` `<symbol>` counts as not given (every app)
+
+**Affects:** an opened or pasted SVG whose nested `<svg>` or `<use>` targeting a `<symbol>` carries a negative `width` or `height` attribute.
+
+**Before:** negative `width` or `height` produced a negative viewport scale (flipping the inner drawing upside-down or mirrored), and in the Python reference `calc()` evaluating negative did not clamp to `0`.
+
+**Now:** per SVG 2, a literal negative `width` or `height` on a nested `<svg>` or `<use>` `<symbol>` is treated as not given (`100%` of the parent viewport), while `0` (and `calc()` clamped to `0`) continues to disable rendering.
+
+**Pinned by** `svg_negative_width_counts_as_not_given_visible` through `svg_calc_negative_width_clamps_to_zero` in `test_fixtures/svg_css/nested_drawing.json`.
+
 ## 2026-12-26 — Masks, clips, and gradients inside `<defs><g>` survive `<use>` expansion (every app)
 
 **Affects:** an opened or pasted SVG that holds a `<mask>`, `<clipPath>`, or gradient inside a `<g>` (or nested `<g>`) in `<defs>` whenever the file also contains any `<use>` or `<textPath>`.

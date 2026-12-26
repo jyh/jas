@@ -5255,7 +5255,11 @@ pub(super) fn inner_svg_viewport(
 ) -> (Option<String>, f64, f64, Option<[f64; 4]>) {
     let side = |p: &str, whole: f64, or: f64| {
         let clamp = matches!(p, "width" | "height");
-        attrs.get(p).and_then(|v| length_vp(v, whole, font, root_font, root_vw, root_vh, clamp)).unwrap_or(or)
+        attrs
+            .get(p)
+            .and_then(|v| length_vp(v, whole, font, root_font, root_vw, root_vh, clamp))
+            .filter(|&v| !clamp || v >= 0.0)
+            .unwrap_or(or)
     };
     let (x, y) = (side("x", parent_w, 0.0), side("y", parent_h, 0.0));
     let (w, h) = (side("width", parent_w, parent_w), side("height", parent_h, parent_h));

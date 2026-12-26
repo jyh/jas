@@ -5803,7 +5803,11 @@ private func aspectWords(_ said: String?) -> (String, Bool) {
 func innerSvgViewport(_ node: XMLElement, parentW: Double, parentH: Double, font: Double, rootFont: Double = 16, rootVw: Double = 300.0, rootVh: Double = 150.0) -> (tf: String?, childW: Double, childH: Double, clip: [Double]?) {
     func side(_ p: String, _ whole: Double, _ or: Double) -> Double {
         let clamp = (p == "width" || p == "height")
-        return node.said(p).flatMap { lengthVp($0, whole, font, rootFont, rootVw, rootVh, clampNonNeg: clamp) } ?? or
+        if let v = node.said(p).flatMap({ lengthVp($0, whole, font, rootFont, rootVw, rootVh, clampNonNeg: clamp) }),
+           !clamp || v >= 0 {
+            return v
+        }
+        return or
     }
     let (x, y) = (side("x", parentW, 0), side("y", parentH, 0))
     let (w, h) = (side("width", parentW, parentW), side("height", parentH, parentH))

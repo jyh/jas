@@ -7144,8 +7144,13 @@ def _flatten_inner_svg_viewport(
     root_vh: float = 150.0,
 ) -> tuple[str | None, float, float, tuple[float, float, float, float] | None]:
     def side(prop: str, whole: float, default: float) -> float:
-        val = _flatten_svg_length_px(attrib.get(prop), whole, font, root_font, root_vw, root_vh)
-        return val if val is not None else default
+        clamp = prop in ("width", "height")
+        val = _flatten_svg_length_px(
+            attrib.get(prop), whole, font, root_font, root_vw, root_vh, clamp_non_neg=clamp
+        )
+        if val is None or (clamp and val < 0.0):
+            return default
+        return val
 
     x = side("x", parent_w, 0.0)
     y = side("y", parent_h, 0.0)
