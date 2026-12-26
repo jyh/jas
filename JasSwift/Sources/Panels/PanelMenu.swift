@@ -291,7 +291,8 @@ public func panelDispatchRow(_ kind: PanelKind, action: String, params: [String:
     // the selection over the store first (the engine's
     // `panel_scope::sync_character_state`).
     if pid == "character_panel_content", let live = characterPanelLiveOverrides(model: model) {
-        for (k, v) in live { model.stateStore.setPanel(pid, k, v) }
+        // A blank field has nothing to lay over the store's number.
+        for (k, v) in live where !(v is NSNull) { model.stateStore.setPanel(pid, k, v) }
     }
     runYamlActionByName(action, params: params, model: model)
 }

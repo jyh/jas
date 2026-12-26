@@ -75,8 +75,12 @@ public final class TextEditSession {
     public var path: ElementPath
     public let target: EditTarget
     public private(set) var content: String
-    public private(set) var insertion: Int
-    public private(set) var anchor: Int
+    public private(set) var insertion: Int { didSet { if insertion != oldValue { lettersChanged?() } } }
+    public private(set) var anchor: Int { didSet { if anchor != oldValue { lettersChanged?() } } }
+    /// Told when the caret, the range or what waits for the next letter
+    /// changes: the Character panel shows those letters. The canvas is told by
+    /// the tool. Set while the session is open (``Model/beginTyping(_:)``).
+    var lettersChanged: (() -> Void)?
     /// Caret side at a tspan boundary. Defaults to `.left` per
     /// `TSPAN.md` ("new text inherits attributes of the previous
     /// character"); `.right` is set by callers that crossed a boundary
@@ -97,7 +101,7 @@ public final class TextEditSession {
     /// (bare caret); cleared by any caret move with no selection
     /// extension and by undo/redo. Not persisted to the document —
     /// see `TSPAN.md` Text-edit session integration.
-    public var pendingOverride: Tspan? = nil
+    public var pendingOverride: Tspan? = nil { didSet { if pendingOverride != oldValue { lettersChanged?() } } }
     /// Char position where `pendingOverride` was primed. `nil` iff
     /// `pendingOverride` is `nil`.
     public var pendingCharStart: Int? = nil

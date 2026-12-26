@@ -238,14 +238,15 @@ struct PanelWidgetEvents {
             // empty; clearing the field re-derives the Auto-tracked value
             // (font_size × 1.2) explicitly so the apply pipeline writes
             // line_height back as the empty element attribute and the next
-            // render reads a concrete number into the input. Mirrors the
-            // Rust `render_length_input` Character branch. font_size comes
-            // from the live selection, so a freshly-opened panel (stored
-            // defaults don't yet match the selection) still derives Auto
-            // from the element's actual font size.
-            let live = characterPanelLiveOverrides(model: model)
-            let fs = jsonNumber(live?["font_size"])
-                ?? (jsonNumber(model.stateStore.getPanel("character_panel_content", "font_size")) ?? 12.0)
+            // render reads a concrete number into the input. Rust
+            // `character_auto_leading`: 120% of the size SHOWN; letters of
+            // several sizes show none, and then it is the text's own.
+            let ownSize = { (path: ElementPath?) -> Double? in
+                path.flatMap { CharacterAttrs(element: model.document.getElement($0))?.fontSize }
+            }
+            let fs = jsonNumber(characterPanelLiveOverrides(model: model)?["font_size"])
+                ?? ownSize(model.document.selection.first?.path)
+                ?? jsonNumber(model.stateStore.getPanel("character_panel_content", "font_size")) ?? 12.0
             value = fs * 1.2
         }
         commitPanelWidgetValue(model: model, panelId: pid, key: key, value: value,

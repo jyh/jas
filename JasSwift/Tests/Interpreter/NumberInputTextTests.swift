@@ -12,6 +12,7 @@ import Testing
     #expect(numberInputText(14.399999999999999) == "14.4")
     #expect(numberInputText(100.0) == "100")
     #expect(numberInputText(0.125) == "0.125")
+    #expect(numberInputText(nil) == "", "no number, a blank field")
     let here = URL(fileURLWithPath: #filePath)
     let view = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Sources/Interpreter/YamlPanelBodyView.swift")

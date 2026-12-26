@@ -714,11 +714,12 @@ private func pieces(_ model: Model) -> [Tspan] {
     return t.tspans.map { var p = $0; p.id = 0; return p }
 }
 
-/// The shared presses on a part of a text (rows 909, 910): each field committed
-/// as a widget commits it, in a real typing session.
+/// The shared presses on a part of a text (rows 909, 910, 911): each field
+/// committed as a widget commits it, in a real typing session, and what the
+/// panel shows at the end.
 @MainActor @Test func pressesOnAPartOfATextFollowTheSharedCases() throws {
     let cases = try applyFixture("panel_presses")
-    #expect(cases.count >= 21)
+    #expect(cases.count >= 51)
     for c in cases {
         let name = try #require(c["name"] as? String)
         var text = Text(x: 20, y: 40, tspans: [], fontFamily: "Helvetica", fontSize: 30,
@@ -739,11 +740,18 @@ private func pieces(_ model: Model) -> [Tspan] {
             t.id = UInt32(i)
             return t
         }
-        let range = c["range"] as? [Int] ?? Array(repeating: try #require(c["caret"] as? Int, "\(name): caret"), count: 2)
+        let caret = c["caret"] as? Int
+        let range = c["range"] as? [Int] ?? [caret ?? 0, caret ?? 0]
         let (model, letter) = try typing(text, range[0], range[1])
+        if caret == nil && c["range"] == nil { model.endTyping() }
+        let shown = { try #require(characterPanelLiveOverrides(model: model)?[$0], "\(name): \($0)") }
         for press in try #require(c["presses"] as? [[Any]]) {
             let field = try #require(press[0] as? String)
-            if field == "type" {
+            if press.count == 1 {
+                // A button writes the opposite of what the panel shows.
+                let on = try #require(try shown(field) as? Bool)
+                commitPanelWidgetValue(model: model, panelId: characterPanel, key: field, value: !on)
+            } else if field == "type" {
                 letter(try #require(press[1] as? String))
             } else if press[1] is NSNull {
                 // The cleared Leading field, by its own widget.
@@ -758,10 +766,57 @@ private func pieces(_ model: Model) -> [Tspan] {
                 commitPanelWidgetValue(model: model, panelId: characterPanel, key: field, value: press[1])
             }
         }
-        let want = try #require(c["expected"] as? [[String: Any]]).map(pieceFrom)
+        let want = try #require((c["expected"] ?? c["pieces"]) as? [[String: Any]]).map(pieceFrom)
         let got = pieces(model)
         #expect(got == want, "\(name): \(got.map { "\($0.content) \(settings($0))" })")
+        for (field, want) in c["shown"] as? [String: Any] ?? [:] {
+            let got = try shown(field)
+            let same: Bool
+            switch got {
+            case let on as Bool: same = on == (want as? Bool)
+            case let n as Double: same = jsonNumber(want).map { abs($0 - n) < 1e-9 } ?? false
+            case let word as String: same = word == want as? String
+            default: same = got is NSNull && want is NSNull
+            }
+            #expect(same, "\(name): \(field) shows \(got), want \(want)")
+        }
     }
+}
+
+/// The panel is told of every change of the letters it shows, in both text
+/// tools and by the double click, and of nothing once typing is over.
+@MainActor @Test func thePanelIsToldWhenTheLettersItShowsChange() throws {
+    let model = Model()
+    let session = TextEditSession(path: [0, 0], target: .textPath, content: "Hello", insertion: 0)
+    model.beginTyping(session)
+    var before = model.panelStateVersion
+    func told(_ what: String, _ change: () -> Void) {
+        change()
+        #expect(model.panelStateVersion != before, "\(what)")
+        before = model.panelStateVersion
+    }
+    told("the caret moves") { session.setInsertion(2, extend: false) }
+    told("the range grows") { session.setInsertion(4, extend: true) }
+    told("all is selected") { session.selectAll() }
+    told("a range is dropped") { session.setInsertion(5, extend: false) }
+    told("a press waits") { session.setPendingOverride(Tspan(fontWeight: "bold")) }
+    told("what waits is dropped") { session.clearPendingOverride() }
+    session.setInsertion(5, extend: false)
+    #expect(model.panelStateVersion == before, "nothing changed")
+}
+
+/// A menu command over letters that differ leaves the store its numbers.
+@MainActor @Test func aMenuCommandLaysNoBlankOverTheStore() throws {
+    let text = Text(x: 20, y: 40, tspans: [Tspan(id: 0, content: "ab", fontSize: 20), Tspan(id: 1, content: "cd")],
+                    fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal",
+                    fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+    let (model, _) = try typing(text, 0, 4)
+    #expect(characterPanelLiveOverrides(model: model)?["font_size"] is NSNull)
+    var layout = WorkspaceLayout.defaultLayout()
+    let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
+    panelDispatch(.character, cmd: "toggle_all_caps", addr: addr, layout: &layout, model: model)
+    #expect(jsonNumber(model.stateStore.getPanel(characterPanel, "font_size")) == 12)
+    #expect(pieces(model).map(\.textTransform) == ["uppercase", "uppercase"])
 }
 
 /// What a piece is drawn with: each setting of its own over the text's.

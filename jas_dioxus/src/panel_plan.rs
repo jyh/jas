@@ -330,11 +330,14 @@ fn display_of(node: &Value, values: &Map<String, Value>, ctx: &Value) -> Map<Str
     // as the web and the Mac do; the stored value is not rounded. Before this
     // the canonical text carried float noise (`15.999975000000001`).
     if node.get("type").and_then(Value::as_str) == Some("number_input") {
-        if let Some(n) = values.get("bind.value").and_then(Value::as_str)
-            .and_then(|s| s.parse::<f64>().ok()).filter(|n| n.is_finite())
-        {
-            out.insert("bind.value".to_string(),
-                       Value::String(crate::interpreter::character_host::fmt_num(n)));
+        let shown = match values.get("bind.value").and_then(Value::as_str) {
+            // No number, a blank field.
+            Some("null") => Some(String::new()),
+            Some(s) => s.parse::<f64>().ok().filter(|n| n.is_finite()).map(crate::interpreter::character_host::fmt_num),
+            None => None,
+        };
+        if let Some(shown) = shown {
+            out.insert("bind.value".to_string(), Value::String(shown));
         }
         return out;
     }
@@ -2815,6 +2818,8 @@ mod tests {
         let panel = json!({"content": {"type": "col", "children": [
             {"type": "number_input", "id": "n", "bind": {"value": "panel.v"}},
         ]}});
+        let blank = panel_plan(&panel, 228, 0, &json!({"panel": {"v": null}}), &Value::Null, &Value::Null).0;
+        assert_eq!(blank["leaves"][0]["display"]["bind.value"], json!(""), "no number, a blank field: {blank}");
         for (v, shown) in [(12.0, "12"), (15.999975000000001, "16"), (14.399999999999999, "14.4")] {
             let ctx = json!({"panel": {"v": v}});
             let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);

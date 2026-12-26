@@ -519,7 +519,9 @@ rule on every port: Rust's `fmt_num`, Swift's `fmtNum`, and the panel plan's
 `bind.value` that a shell draws. The STORED value is not rounded, and showing it
 writes nothing: a commit happens only when a person changes the text (§Committing
 a value). A widget that must show more places is a `length_input`, which declares
-its `precision:`.
+its `precision:`. A bound value of null shows a BLANK field: the panel shows
+several things that differ, such as letters of two sizes (`length_input` and
+`select` do the same). Leaving it blank writes nothing.
 
 Before this rule, each port showed the shortest round-trip text of the float, so
 a derived value such as 21.3333 px in points read `15.999975000000001`. The ports
