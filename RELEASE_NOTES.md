@@ -32,7 +32,7 @@ here.*
 
 **Not changed:** `userSpaceOnUse` clips, masks, and gradients, and unstroked shapes open identically.
 
-**Pinned by** `clip_obb_stroked_group` through `clip_obb_stroked_group_transformed_child` in `test_fixtures/svg_clips/clip_paths.json`, `mask_obb_content_units_stroked_path` through `mask_explicit_crop_region_obb_stroked_group` in `test_fixtures/svg_masks/masks_open.json`, and `i191_linear_grad_obb_stroked_path_fill` through `i191_linear_grad_obb_use_inheriting_stroked_path` in `test_fixtures/svg_css/spellings.json`.
+**Pinned by** `clip_obb_stroked_group` through `clip_obb_group_with_transformed_elem` in `test_fixtures/svg_clips/clip_paths.json`, `mask_obb_content_units_stroked_path` through `mask_obb_content_units_transformed_elem` in `test_fixtures/svg_masks/masks_open.json`, and `i191_linear_grad_obb_stroked_path_fill` through `i191_linear_grad_obb_use_inheriting_stroked_path` in `test_fixtures/svg_css/spellings.json`.
 
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 

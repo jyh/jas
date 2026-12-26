@@ -1130,6 +1130,12 @@ fn leaf_object_bbox(elem: &Element) -> Option<(f64, f64, f64, f64)> {
         } else {
             crate::geometry::element::point_text_box(e)
         }),
+        Element::Live(crate::geometry::live::LiveVariant::CompoundShape(cs)) => {
+            let ps = cs.evaluate(crate::geometry::live::DEFAULT_PRECISION);
+            ps.iter()
+                .any(|r| !r.is_empty())
+                .then(|| crate::geometry::live::bounds_of_polygon_set(&ps))
+        }
         Element::Group(_) | Element::Layer(_) | Element::Live(_) => None,
     }
 }
@@ -1138,14 +1144,16 @@ fn leaf_object_bbox(elem: &Element) -> Option<(f64, f64, f64, f64)> {
 /// coordinate space (ignoring stroke width, empty child groups, and
 /// `display="none"` children; iterative for deep groups).
 fn object_bounding_box(elem: &Element) -> (f64, f64, f64, f64) {
-    let top_children = match elem {
-        Element::Group(g) => &g.children,
-        Element::Layer(l) => &l.children,
+    let mut stack: Vec<(&Element, Option<Transform>)> = match elem {
+        Element::Group(g) => g.children.iter().rev().map(|c| (c.as_ref(), None)).collect(),
+        Element::Layer(l) => l.children.iter().rev().map(|c| (c.as_ref(), None)).collect(),
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+            vec![(t.child.as_ref(), Some(t.matrix))]
+        }
         _ => return leaf_object_bbox(elem).unwrap_or((0.0, 0.0, 0.0, 0.0)),
     };
     let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
     let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    let mut stack: Vec<(&Element, Option<Transform>)> = top_children.iter().rev().map(|c| (c.as_ref(), None)).collect();
     while let Some((cur, parent_tf)) = stack.pop() {
         if cur.visibility() == Visibility::Invisible {
             continue;
@@ -1167,6 +1175,13 @@ fn object_bounding_box(elem: &Element) -> (f64, f64, f64, f64) {
                 for c in l.children.iter().rev() {
                     stack.push((c.as_ref(), acc_tf));
                 }
+            }
+            Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) => {
+                let child_tf = match acc_tf {
+                    Some(a) => a.multiply(&t.matrix),
+                    None => t.matrix,
+                };
+                stack.push((t.child.as_ref(), Some(child_tf)));
             }
             _ => {
                 let Some((lx, ly, lw, lh)) = leaf_object_bbox(cur) else { continue };

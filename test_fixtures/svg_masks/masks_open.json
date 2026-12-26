@@ -120,6 +120,21 @@
       "target_id": "t",
       "expect_subtree_kind": "rect",
       "expect_crop_rect": [39.0, 28.5, 63.0, 42.0]
+    },
+    {
+      "name": "mask_obb_crop_region_compound_shape",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"objectBoundingBox\" x=\"0.1\" y=\"0.1\" width=\"0.7\" height=\"0.7\"><rect x=\"0\" y=\"0\" width=\"240\" height=\"160\" fill=\"#ffffff\"/></mask></defs><g id=\"t\" data-jas-live=\"compound_shape\" data-jas-operation=\"union\" fill=\"#e68a2e\" stroke=\"#224\" stroke-width=\"20\" mask=\"url(#m)\"><rect x=\"40\" y=\"30\" width=\"120\" height=\"80\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "rect",
+      "expect_crop_rect": [39.0, 28.5, 63.0, 42.0]
+    },
+    {
+      "name": "mask_obb_content_units_transformed_elem",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskContentUnits=\"objectBoundingBox\"><rect x=\"0.15\" y=\"0.15\" width=\"0.6\" height=\"0.6\" fill=\"#ffffff\"/></mask></defs><g id=\"t\" data-jas-live=\"transformed\" data-jas-matrix=\"matrix(1,0,0,1,20,10)\" mask=\"url(#m)\"><path d=\"M40 30 H160 V110 H40 Z\" fill=\"#e68a2e\" stroke=\"#224\" stroke-width=\"16\"/></g></svg>",
+      "target_id": "t",
+      "expect_subtree_kind": "group",
+      "expect_subtree_transform": [90.0, 0.0, 0.0, 60.0, 45.0, 30.0],
+      "expect_child_count": 1
     }
   ]
 }

@@ -2781,6 +2781,10 @@ def _leaf_object_bbox(elem: Element) -> tuple[float, float, float, float] | None
         return _path_bounds(elem.d) if elem.d else None
     if isinstance(elem, Text):
         return elem.bounds()
+    if isinstance(elem, CompoundShape):
+        from geometry.live import DEFAULT_PRECISION, bounds_of_polygon_set
+        ps = elem.evaluate(DEFAULT_PRECISION)
+        return bounds_of_polygon_set(ps) if any(ps) else None
     return None
 
 
@@ -2788,14 +2792,17 @@ def _object_bounding_box(elem: Element) -> tuple[float, float, float, float]:
     """Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
     coordinate space (ignoring stroke width, empty child groups, and
     `display="none"` children; iterative for deep groups)."""
-    if not isinstance(elem, (Group, Layer)):
+    if isinstance(elem, (Group, Layer)):
+        stack: list[tuple[Element, Transform | None]] = [(c, None) for c in reversed(elem.children)]
+    elif isinstance(elem, TransformedElem):
+        stack = [(elem.child, elem.matrix)]
+    else:
         leaf = _leaf_object_bbox(elem)
         return leaf if leaf is not None else (0.0, 0.0, 0.0, 0.0)
     min_x = float("inf")
     min_y = float("inf")
     max_x = float("-inf")
     max_y = float("-inf")
-    stack: list[tuple[Element, Transform | None]] = [(c, None) for c in reversed(elem.children)]
     while stack:
         cur, parent_tf = stack.pop()
         if getattr(cur, "visibility", Visibility.PREVIEW) == Visibility.INVISIBLE:
@@ -2808,6 +2815,10 @@ def _object_bounding_box(elem: Element) -> tuple[float, float, float, float]:
         if isinstance(cur, (Group, Layer)):
             for child in reversed(cur.children):
                 stack.append((child, acc_tf))
+            continue
+        if isinstance(cur, TransformedElem):
+            child_tf = acc_tf.multiply(cur.matrix) if acc_tf is not None else cur.matrix
+            stack.append((cur.child, child_tf))
             continue
         leaf = _leaf_object_bbox(cur)
         if leaf is None:

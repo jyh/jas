@@ -1150,6 +1150,11 @@ private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
     case .text(let v):
         let b = v.bounds
         return (b.x, b.y, b.width, b.height)
+    case .live(.compoundShape(let cs)):
+        let ps = cs.evaluate(precision: DEFAULT_PRECISION)
+        guard ps.contains(where: { !$0.isEmpty }) else { return nil }
+        let b = boundsOfPolygonSet(ps)
+        return (b.x, b.y, b.width, b.height)
     case .group, .layer, .live:
         return nil
     }
@@ -1159,15 +1164,19 @@ private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
 /// coordinate space (ignoring stroke width, empty child groups, and
 /// `display="none"` children; iterative for deep groups).
 private func objectBoundingBox(_ elem: Element) -> GradientBBox {
-    let topChildren: [Element]
+    var stack: [(Element, Transform?)]
     switch elem {
-    case .group(let g): topChildren = g.children
-    case .layer(let l): topChildren = l.children
-    default: return leafObjectBBox(elem) ?? (0, 0, 0, 0)
+    case .group(let g):
+        stack = g.children.reversed().map { ($0, nil) }
+    case .layer(let l):
+        stack = l.children.reversed().map { ($0, nil) }
+    case .live(.transformed(let t)):
+        stack = [(t.child, t.matrix)]
+    default:
+        return leafObjectBBox(elem) ?? (0, 0, 0, 0)
     }
     var minX = Double.infinity, minY = Double.infinity
     var maxX = -Double.infinity, maxY = -Double.infinity
-    var stack: [(Element, Transform?)] = topChildren.reversed().map { ($0, nil) }
     while let (cur, parentTf) = stack.popLast() {
         if cur.visibility == .invisible { continue }
         let accTf: Transform?
@@ -1181,6 +1190,9 @@ private func objectBoundingBox(_ elem: Element) -> GradientBBox {
             for c in g.children.reversed() { stack.append((c, accTf)) }
         case .layer(let l):
             for c in l.children.reversed() { stack.append((c, accTf)) }
+        case .live(.transformed(let t)):
+            let childTf = accTf.map { $0.multiply(t.matrix) } ?? t.matrix
+            stack.append((t.child, childTf))
         default:
             guard let (lx, ly, lw, lh) = leafObjectBBox(cur) else { continue }
             let x0: Double, y0: Double, x1: Double, y1: Double
