@@ -1,0 +1,61 @@
+{
+  "_doc": "Shared parity fixture for item 306: average-mode distribute spacing holds the element that begins first and (of the rest) the element that ends last, not the one that begins last (ALIGN.md lines 51-53).",
+  "vectors": [
+    {
+      "name": "horizontal_wide_middle_ends_last",
+      "op": "distribute_horizontal_spacing",
+      "rects": [[0, 0, 10, 10], [40, 0, 60, 10], [50, 0, 10, 10]],
+      "reference": {"kind": "selection"},
+      "use_preview_bounds": false,
+      "explicit_gap": null,
+      "translations": [
+        {"path": [2], "dx": -30.0, "dy": 0.0}
+      ]
+    },
+    {
+      "name": "vertical_tall_middle_ends_last",
+      "op": "distribute_vertical_spacing",
+      "rects": [[0, 0, 10, 10], [0, 40, 10, 60], [0, 50, 10, 10]],
+      "reference": {"kind": "selection"},
+      "use_preview_bounds": false,
+      "explicit_gap": null,
+      "translations": [
+        {"path": [2], "dx": 0.0, "dy": -30.0}
+      ]
+    },
+    {
+      "name": "horizontal_four_elements_second_ends_last",
+      "op": "distribute_horizontal_spacing",
+      "rects": [[0, 0, 10, 10], [60, 0, 40, 10], [20, 0, 10, 10], [70, 0, 10, 10]],
+      "reference": {"kind": "selection"},
+      "use_preview_bounds": false,
+      "explicit_gap": null,
+      "translations": [
+        {"path": [3], "dx": -30.0, "dy": 0.0}
+      ]
+    },
+    {
+      "name": "horizontal_tied_max_hi_holds_later_sorted",
+      "op": "distribute_horizontal_spacing",
+      "rects": [[0, 0, 10, 10], [40, 0, 60, 10], [90, 0, 10, 10]],
+      "reference": {"kind": "selection"},
+      "use_preview_bounds": false,
+      "explicit_gap": null,
+      "translations": [
+        {"path": [1], "dx": -20.0, "dy": 0.0}
+      ]
+    },
+    {
+      "name": "horizontal_explicit_gap_keeps_min_order",
+      "op": "distribute_horizontal_spacing",
+      "rects": [[0, 0, 10, 10], [40, 0, 60, 10], [50, 0, 10, 10]],
+      "reference": {"kind": "key_object", "index": 0},
+      "use_preview_bounds": false,
+      "explicit_gap": 5.0,
+      "translations": [
+        {"path": [1], "dx": -25.0, "dy": 0.0},
+        {"path": [2], "dx": 30.0, "dy": 0.0}
+      ]
+    }
+  ]
+}

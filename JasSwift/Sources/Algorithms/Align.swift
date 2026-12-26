@@ -378,6 +378,17 @@ public func distributeSpacingAlongAxis(
     }
     // Stable tie-break on original index (see distribute-anchor above).
     sorted.sort { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0 < $1.0 }
+    if explicitGap == nil {
+        // The two that hold: the one that begins first, and of the others the one that ends last.
+        var end = 1
+        for k in 2..<n {
+            if sorted[k].2 >= sorted[end].2 {
+                end = k
+            }
+        }
+        let last = sorted.remove(at: end)
+        sorted.append(last)
+    }
 
     let newMins: [Double]
     if let gap = explicitGap {
