@@ -196,19 +196,25 @@ def keeps_its_operation(child: Element) -> bool:
 def wearing(worn: TransformedElem, elem: Element, transform: Transform | None) -> Element:
     """``elem`` in the place of the wrapper ``worn``, looking as that did. It wears
     that itself, or, where it cannot, a group round it does (the rule of
-    ``ReferenceElem.detached``). The wrapper's id, name and lock end with it.
+    ``ReferenceElem.detached``). If ``elem`` has no id of its own, the wrapper's
+    id is handed back to the released element (or its wrapping group) so live
+    copies keep their target; the wrapper's name and lock end with it.
     ``transform`` is the wrapper's, where nothing has folded it in yet. Mirrors
     Rust ``wearing``."""
     blends = elem.blend_mode != BlendMode.NORMAL
+    handed_id = worn.id if getattr(elem, "id", None) is None else None
     if worn.mask is not None or blends and (worn.opacity < 1.0 or worn.blend_mode != BlendMode.NORMAL):
-        return Group(children=(elem,), opacity=worn.opacity, transform=transform,
+        return Group(children=(elem,), id=handed_id, opacity=worn.opacity, transform=transform,
                      visibility=worn.visibility, blend_mode=worn.blend_mode, mask=worn.mask)
-    return dataclasses.replace(
+    out = dataclasses.replace(
         elem if transform is None else placed_under(transform, elem),
         opacity=elem.opacity * worn.opacity,
         blend_mode=elem.blend_mode if blends else worn.blend_mode,
         visibility=min(elem.visibility, worn.visibility),
     )
+    if handed_id is not None:
+        out = dataclasses.replace(out, id=handed_id)
+    return out
 
 
 def drawn_kept(t: TransformedElem, precision: float, resolver) -> tuple[Element, object] | None:

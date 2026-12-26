@@ -208,4 +208,166 @@ struct ScaleWrapCorpusTests {
             "\(failures.count) of \(wrapVectors.count) wrap_scale_over_paths vectors differ:\n\(failures.joined(separator: "\n"))"
         )
     }
+
+    @Test func scaledOriginalLiveCopyCorpus() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("test_fixtures")
+            .appendingPathComponent("algorithms/scaled_original_live_copy.json")
+        let data = try Data(contentsOf: url)
+        let corpus = try #require(
+            try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            "scaled_original_live_copy.json must be a JSON object"
+        )
+        let cases = try #require(
+            corpus["cases"] as? [[String: Any]],
+            "scaled_original_live_copy.json must carry a 'cases' array"
+        )
+        #expect(cases.count >= 13)
+
+        var failures: [String] = []
+        for tc in cases {
+            let name = tc["name"] as? String ?? "<unnamed>"
+            let svg = try #require(tc["svg"] as? String, "\(name): svg")
+            let steps = try #require(tc["steps"] as? [[String: Any]], "\(name): steps")
+            let checks = try #require(tc["checks"] as? [String: Any], "\(name): checks")
+
+            var model = Model(document: svgToDocument(svg))
+            var ctrl = Controller(model: model)
+            for step in steps {
+                let kind = step["kind"] as? String ?? ""
+                switch kind {
+                case "op":
+                    let op = try #require(step["op"] as? [String: Any], "\(name): op")
+                    model.beginTxn()
+                    opApply(model, ctrl, op)
+                    model.commitTxn()
+                case "release_transform":
+                    ctrl.releaseTransform()
+                case "undo":
+                    model.undo()
+                case "make_symbol":
+                    let path = try #require((step["path"] as? [NSNumber])?.map { $0.intValue }, "\(name): path")
+                    let masterId = try #require(step["master_id"] as? String, "\(name): master_id")
+                    let refId = try #require(step["ref_id"] as? String, "\(name): ref_id")
+                    ctrl.makeSymbol(path, masterId: masterId, refId: refId)
+                case "save_and_open":
+                    let saved = documentToSvg(model.document)
+                    model = Model(document: svgToDocument(saved))
+                    ctrl = Controller(model: model)
+                default:
+                    failures.append("\(name): unknown step kind \(kind)")
+                }
+            }
+
+            let doc = model.document
+            if let wchk = checks["wrapper_at"] as? [String: Any],
+               let path = (wchk["path"] as? [NSNumber])?.map({ $0.intValue }) {
+                let elem = doc.tryGetElement(path)
+                let wantTransformed = (wchk["is_transformed"] as? Bool) ?? false
+                let isTransformed: Bool
+                if case .live(.transformed) = elem { isTransformed = true } else { isTransformed = false }
+                if isTransformed != wantTransformed {
+                    failures.append("\(name): is_transformed=\(isTransformed) want \(wantTransformed)")
+                }
+                let wantId = wchk["id"] as? String
+                if elem?.id != wantId {
+                    failures.append("\(name): elem.id=\(String(describing: elem?.id)) want \(String(describing: wantId))")
+                }
+                if wchk.keys.contains("child_id"), case .live(.transformed(let t)) = elem {
+                    let wantChildId = wchk["child_id"] as? String
+                    if t.child.id != wantChildId {
+                        failures.append("\(name): child.id=\(String(describing: t.child.id)) want \(String(describing: wantChildId))")
+                    }
+                }
+            }
+
+            if let mchk = checks["symbol_master"] as? [String: Any],
+               let wantId = mchk["id"] as? String {
+                let matches = doc.symbols.filter { $0.id == wantId }
+                if matches.count != 1 {
+                    failures.append("\(name): symbol master \(wantId) count=\(matches.count)")
+                } else {
+                    let m = matches[0]
+                    let wantTransformed = (mchk["is_transformed"] as? Bool) ?? false
+                    let isTransformed: Bool
+                    if case .live(.transformed) = m { isTransformed = true } else { isTransformed = false }
+                    if isTransformed != wantTransformed {
+                        failures.append("\(name): symbol master is_transformed=\(isTransformed)")
+                    }
+                    if mchk.keys.contains("child_id"), case .live(.transformed(let t)) = m {
+                        let wantChildId = mchk["child_id"] as? String
+                        if t.child.id != wantChildId {
+                            failures.append("\(name): symbol master child.id=\(String(describing: t.child.id)) want \(String(describing: wantChildId))")
+                        }
+                    }
+                }
+            }
+
+            let resolver = IdIndexResolver(index: rebuildIdIndex(doc))
+            for key in ["copy_bbox", "copy_bbox_2"] {
+                if let bchk = checks[key] as? [String: Any],
+                   let path = (bchk["path"] as? [NSNumber])?.map({ $0.intValue }),
+                   let wantNums = (bchk["bbox"] as? [NSNumber])?.map({ $0.doubleValue }),
+                   wantNums.count == 4 {
+                    if case .live(.reference(let copy))? = doc.tryGetElement(path) {
+                        var visiting = VisitSet()
+                        let rings = copy.evaluateWith(precision: 0.1, resolver: resolver, visiting: &visiting)
+                        let xs = rings.flatMap { $0.map { $0.0 } }
+                        let ys = rings.flatMap { $0.map { $0.1 } }
+                        if let minX = xs.min(), let minY = ys.min(), let maxX = xs.max(), let maxY = ys.max() {
+                            let got = [minX, minY, maxX, maxY]
+                            if zip(got, wantNums).contains(where: { abs($0 - $1) > 1e-3 }) {
+                                failures.append("\(name): \(key) got=\(got) want=\(wantNums)")
+                            }
+                        } else {
+                            failures.append("\(name): \(key) evaluated empty, want=\(wantNums)")
+                        }
+                    } else {
+                        failures.append("\(name): \(key) target is not ReferenceElem")
+                    }
+                }
+            }
+
+            let idx = DependencyIndex.build(doc)
+            if let wantDangling = checks["dangling"] as? [String], idx.dangling != wantDangling {
+                failures.append("\(name): dangling=\(idx.dangling) want \(wantDangling)")
+            }
+            if let rdeps = checks["rdeps"] as? [String: [String]] {
+                for (target, wantRefs) in rdeps {
+                    let gotRefs = idx.rdeps[target] ?? []
+                    if gotRefs != wantRefs {
+                        failures.append("\(name): rdeps[\(target)]=\(gotRefs) want \(wantRefs)")
+                    }
+                }
+            }
+            if let orphaned = checks["orphaned"] as? [[String: Any]] {
+                for ochk in orphaned {
+                    let delPaths = (ochk["delete"] as? [[NSNumber]] ?? []).map { $0.map { $0.intValue } }
+                    let wantOrph = ochk["expected"] as? [String] ?? []
+                    let gotOrph = DependencyIndex.orphanedReferences(doc, delPaths)
+                    if gotOrph != wantOrph {
+                        failures.append("\(name): orphaned(\(delPaths))=\(gotOrph) want \(wantOrph)")
+                    }
+                }
+            }
+            if let wantId = checks["svg_wrapper_has_id"] as? String {
+                let saved = documentToSvg(doc)
+                let token = "id=\"\(wantId)\""
+                let count = saved.components(separatedBy: token).count - 1
+                let onWrapper = saved.split(separator: "\n").contains {
+                    $0.contains("data-jas-live=\"transformed\"") && $0.contains(token)
+                }
+                if count != 1 || !onWrapper {
+                    failures.append("\(name): saved SVG count(\(token))=\(count) onWrapper=\(onWrapper)")
+                }
+            }
+        }
+
+        #expect(
+            failures.isEmpty,
+            "\(failures.count) failures across \(cases.count) cases:\n\(failures.joined(separator: "\n"))"
+        )
+    }
 }

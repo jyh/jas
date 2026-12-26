@@ -114,6 +114,8 @@ private func idPathsInDocumentOrder(_ doc: Document) -> [(String, ElementPath)] 
             for (i, child) in g.children.enumerated() { walk(child, path + [i]) }
         case .layer(let l):
             for (i, child) in l.children.enumerated() { walk(child, path + [i]) }
+        case .live(.transformed(let t)):
+            walk(t.child, path + [0])
         default:
             break
         }
@@ -1625,7 +1627,9 @@ func wrapScaleOverPaths(
         } else {
             var child = elem
             if let (sxAbs, syAbs) = corners { child = scaleElemCorners(child, sxAbs, syAbs) }
-            wrapped = .live(.transformed(TransformedElem(child: child, matrix: matrix, scaleStrokes: scaleStrokes)))
+            let liftedId = child.id
+            if liftedId != nil { child = child.withId(nil) }
+            wrapped = .live(.transformed(TransformedElem(child: child, matrix: matrix, scaleStrokes: scaleStrokes, id: liftedId)))
         }
         newDoc = newDoc.replaceElement(path, with: wrapped)
     }

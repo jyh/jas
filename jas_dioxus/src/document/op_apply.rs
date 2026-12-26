@@ -1784,8 +1784,11 @@ pub fn wrap_scale_over_paths(
                 if let Some((sx_abs, sy_abs)) = corners {
                     scale_elem_corners(&mut child, sx_abs, sy_abs);
                 }
-                Element::Live(LiveVariant::Transformed(TransformedElem::new(
-                    std::rc::Rc::new(child), *matrix, scale_strokes)))
+                let lifted_id = child.common_mut().id.take();
+                let mut t = TransformedElem::new(
+                    std::rc::Rc::new(child), *matrix, scale_strokes);
+                t.common.id = lifted_id;
+                Element::Live(LiveVariant::Transformed(t))
             }
         };
         new_doc = new_doc.replace_element(path, wrapped);
@@ -2061,6 +2064,13 @@ fn id_paths_in_document_order(
                 walk(child, path, out);
                 path.pop();
             }
+        } else if let crate::geometry::element::Element::Live(
+            crate::geometry::live::LiveVariant::Transformed(t),
+        ) = elem
+        {
+            path.push(0);
+            walk(&t.child, path, out);
+            path.pop();
         }
     }
     let mut out: Vec<(String, ElementPath)> = Vec::new();
@@ -3960,8 +3970,10 @@ mod wrap_scale_tests {
             let s = Transform::scale(1.5, 1.5);
             let out = wrap_scale_over_paths(&doc, &[vec![0, 0]], &s, flag, None);
             let w = wrapper_at(&out, &[0, 0]);
-            assert_eq!(*w.child, rounded("r"), "the child is the element, untouched");
-            assert_eq!((w.matrix, w.scale_strokes, w.common.transform, w.common.id.clone()), (s, flag, None, None));
+            let mut expected_child = rounded("r");
+            expected_child.common_mut().id = None;
+            assert_eq!(*w.child, expected_child, "the child is the element, untouched except id lifted");
+            assert_eq!((w.matrix, w.scale_strokes, w.common.transform, w.common.id.clone()), (s, flag, None, Some("r".to_string())));
             assert_eq!(out.selection, vec![ElementSelection::all(vec![0, 0])], "a partial entry becomes the whole wrapper");
         }
     }
@@ -4221,6 +4233,232 @@ mod scale_wrap_corpus_tests {
             "{} of {} wrap_scale_over_paths vectors differ:\n{}",
             failures.len(),
             wrap_vectors.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn scaled_original_live_copy_corpus() {
+        use crate::document::controller::Controller;
+        use crate::document::dependency_index::{dependency_index, orphaned_references};
+        use crate::document::id_index::DocResolver;
+        use crate::document::model::Model;
+        use crate::document::op_apply::op_apply;
+        use crate::geometry::element::Element;
+        use crate::geometry::live::{LiveVariant, VisitSet};
+        use crate::geometry::svg::{document_to_svg, svg_to_document};
+
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("test_fixtures")
+            .join("algorithms/scaled_original_live_copy.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        let corpus: serde_json::Value =
+            serde_json::from_str(&text).expect("scaled_original_live_copy.json must parse");
+        let cases = corpus["cases"]
+            .as_array()
+            .expect("scaled_original_live_copy.json must carry a 'cases' array");
+        assert!(cases.len() >= 13);
+
+        let parse_path = |v: &serde_json::Value| -> Vec<usize> {
+            v.as_array()
+                .expect("path array")
+                .iter()
+                .map(|n| n.as_u64().expect("path index") as usize)
+                .collect()
+        };
+
+        let mut failures: Vec<String> = Vec::new();
+        for tc in cases {
+            let name = tc["name"].as_str().unwrap_or("<unnamed>");
+            let svg = tc["svg"].as_str().expect("svg");
+            let steps = tc["steps"].as_array().expect("steps");
+            let checks = &tc["checks"];
+
+            let mut model = Model::new(svg_to_document(svg), None);
+            for step in steps {
+                match step["kind"].as_str().unwrap_or("") {
+                    "op" => {
+                        model.begin_txn();
+                        let _ = op_apply(&mut model, &step["op"]);
+                        model.commit_txn();
+                    }
+                    "release_transform" => {
+                        Controller::release_transform(&mut model);
+                    }
+                    "undo" => {
+                        model.undo();
+                    }
+                    "make_symbol" => {
+                        let p = parse_path(&step["path"]);
+                        let master_id = step["master_id"].as_str().expect("master_id");
+                        let ref_id = step["ref_id"].as_str().expect("ref_id");
+                        Controller::make_symbol(&mut model, &p, master_id, ref_id);
+                    }
+                    "save_and_open" => {
+                        let saved = document_to_svg(model.document());
+                        model = Model::new(svg_to_document(&saved), None);
+                    }
+                    other => failures.push(format!("{name}: unknown step kind {other:?}")),
+                }
+            }
+
+            let doc = model.document();
+            if let Some(wchk) = checks.get("wrapper_at").and_then(|v| v.as_object()) {
+                let p = parse_path(&wchk["path"]);
+                let elem = doc.get_element(&p);
+                let want_transformed = wchk["is_transformed"].as_bool().unwrap_or(false);
+                let is_transformed = matches!(elem, Some(Element::Live(LiveVariant::Transformed(_))));
+                if is_transformed != want_transformed {
+                    failures.push(format!("{name}: is_transformed={is_transformed} want {want_transformed}"));
+                }
+                let want_id = wchk.get("id").and_then(|v| v.as_str());
+                let got_id = elem.and_then(|e| e.common().id.as_deref());
+                if got_id != want_id {
+                    failures.push(format!("{name}: elem.id={got_id:?} want {want_id:?}"));
+                }
+                if let Some(child_id_val) = wchk.get("child_id") {
+                    if let Some(Element::Live(LiveVariant::Transformed(t))) = elem {
+                        let want_cid = child_id_val.as_str();
+                        let got_cid = t.child.common().id.as_deref();
+                        if got_cid != want_cid {
+                            failures.push(format!("{name}: child.id={got_cid:?} want {want_cid:?}"));
+                        }
+                    }
+                }
+            }
+
+            if let Some(mchk) = checks.get("symbol_master").and_then(|v| v.as_object()) {
+                let want_id = mchk["id"].as_str().expect("symbol_master.id");
+                let matches: Vec<&Element> = doc
+                    .symbols
+                    .iter()
+                    .filter(|m| m.common().id.as_deref() == Some(want_id))
+                    .collect();
+                if matches.len() != 1 {
+                    failures.push(format!("{name}: symbol master {want_id:?} count={}", matches.len()));
+                } else {
+                    let m = matches[0];
+                    let want_transformed = mchk["is_transformed"].as_bool().unwrap_or(false);
+                    let is_transformed = matches!(m, Element::Live(LiveVariant::Transformed(_)));
+                    if is_transformed != want_transformed {
+                        failures.push(format!("{name}: symbol master is_transformed={is_transformed}"));
+                    }
+                    if let Some(child_id_val) = mchk.get("child_id") {
+                        if let Element::Live(LiveVariant::Transformed(t)) = m {
+                            let want_cid = child_id_val.as_str();
+                            let got_cid = t.child.common().id.as_deref();
+                            if got_cid != want_cid {
+                                failures.push(format!(
+                                    "{name}: symbol master child.id={got_cid:?} want {want_cid:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+
+            let resolver = DocResolver::new(doc);
+            for key in ["copy_bbox", "copy_bbox_2"] {
+                if let Some(bchk) = checks.get(key).and_then(|v| v.as_object()) {
+                    let p = parse_path(&bchk["path"]);
+                    let want: Vec<f64> = bchk["bbox"]
+                        .as_array()
+                        .expect("bbox")
+                        .iter()
+                        .map(|n| n.as_f64().expect("bbox num"))
+                        .collect();
+                    if let Some(Element::Live(LiveVariant::Reference(copy))) = doc.get_element(&p) {
+                        let rings = copy.evaluate_with(0.1, &resolver, &mut VisitSet::new());
+                        let mut min_x = f64::INFINITY;
+                        let mut min_y = f64::INFINITY;
+                        let mut max_x = f64::NEG_INFINITY;
+                        let mut max_y = f64::NEG_INFINITY;
+                        for ring in &rings {
+                            for &(x, y) in ring {
+                                min_x = min_x.min(x);
+                                min_y = min_y.min(y);
+                                max_x = max_x.max(x);
+                                max_y = max_y.max(y);
+                            }
+                        }
+                        if min_x.is_finite() {
+                            let got = [min_x, min_y, max_x, max_y];
+                            if got.iter().zip(want.iter()).any(|(a, b)| (a - b).abs() > 1e-3) {
+                                failures.push(format!("{name}: {key} got={got:?} want={want:?}"));
+                            }
+                        } else {
+                            failures.push(format!("{name}: {key} evaluated empty, want={want:?}"));
+                        }
+                    } else {
+                        failures.push(format!("{name}: {key} target is not ReferenceElem"));
+                    }
+                }
+            }
+
+            let idx = dependency_index(doc);
+            if let Some(want_dangling) = checks.get("dangling").and_then(|v| v.as_array()) {
+                let want: Vec<String> = want_dangling
+                    .iter()
+                    .map(|s| s.as_str().expect("dangling str").to_string())
+                    .collect();
+                if idx.dangling != want {
+                    failures.push(format!("{name}: dangling={:?} want {want:?}", idx.dangling));
+                }
+            }
+            if let Some(rdeps) = checks.get("rdeps").and_then(|v| v.as_object()) {
+                for (target, want_val) in rdeps {
+                    let want: Vec<String> = want_val
+                        .as_array()
+                        .expect("rdeps array")
+                        .iter()
+                        .map(|s| s.as_str().expect("rdep str").to_string())
+                        .collect();
+                    let got = idx.rdeps.get(target).cloned().unwrap_or_default();
+                    if got != want {
+                        failures.push(format!("{name}: rdeps[{target:?}]={got:?} want {want:?}"));
+                    }
+                }
+            }
+            if let Some(orphaned) = checks.get("orphaned").and_then(|v| v.as_array()) {
+                for ochk in orphaned {
+                    let del_paths: Vec<Vec<usize>> = ochk["delete"]
+                        .as_array()
+                        .expect("delete")
+                        .iter()
+                        .map(parse_path)
+                        .collect();
+                    let want: Vec<String> = ochk["expected"]
+                        .as_array()
+                        .expect("expected")
+                        .iter()
+                        .map(|s| s.as_str().expect("expected str").to_string())
+                        .collect();
+                    let got = orphaned_references(doc, &del_paths);
+                    if got != want {
+                        failures.push(format!("{name}: orphaned({del_paths:?})={got:?} want {want:?}"));
+                    }
+                }
+            }
+            if let Some(want_id) = checks.get("svg_wrapper_has_id").and_then(|v| v.as_str()) {
+                let saved = document_to_svg(doc);
+                let token = format!("id=\"{want_id}\"");
+                let count = saved.matches(&token).count();
+                let on_wrapper = saved
+                    .lines()
+                    .any(|l| l.contains("data-jas-live=\"transformed\"") && l.contains(&token));
+                if count != 1 || !on_wrapper {
+                    failures.push(format!("{name}: saved SVG count({token})={count} on_wrapper={on_wrapper}"));
+                }
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "{} failures across {} cases:\n{}",
+            failures.len(),
+            cases.len(),
             failures.join("\n")
         );
     }

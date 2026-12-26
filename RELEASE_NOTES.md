@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Live copies follow their original after a scale, including saved drawings (every app)
+
+**Affects:** any live copy (`<use>`) targeting a shape or symbol master that was scaled with the Scale tool or dialog (with Scale Strokes on or off), including previously saved files where the target's `id` sat on the child inside `<g data-jas-live="transformed">`.
+
+**Before:** scaling an original wrapped it while leaving its `id` on the inner child, so live copies stopped drawing and delete-orphan warnings went silent.
+
+**Now:** the scaled wrapper carries the original's `id` (returning it on Release Transform), opening an older saved file hoists the child's `id` onto the wrapper, and live copies draw and save the scaled shape in every app and external SVG viewer.
+
+**Pinned by** `test_fixtures/algorithms/scaled_original_live_copy.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.

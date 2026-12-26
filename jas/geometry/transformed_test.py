@@ -29,6 +29,7 @@ Arms (a) through (w), mirroring Rust's transformed wrapper and release tests:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pytest
@@ -544,7 +545,10 @@ def test_u2_row594_scale_strokes_off_saves_drawn_geometry_and_round_trips():
     assert '<rect x="8" y="12" width="32" height="48"' in svg, svg
     assert 'data-jas-transformed-source="true"' in svg, svg
     assert svg.count('id="c"') == 1, svg
-    assert svg_to_document(svg).layers == doc.layers
+    # Opening a legacy wrapper with id on child hoists id onto the wrapper.
+    hoisted_child = dataclasses.replace(child, id=None)
+    expected_w = _off(hoisted_child, Transform.scale(2.0, 3.0), id="c")
+    assert svg_to_document(svg).layers == (Layer(name="Layer 1", children=(expected_w,)),)
 
     moved = _off(child, Transform.scale(2.0, 3.0), transform=Transform.translate(6.0, 9.0), id="w")
     doc2 = Document(layers=(Layer(name="Layer 1", children=(moved,)),))
@@ -557,7 +561,8 @@ def test_u2_row594_scale_strokes_off_saves_drawn_geometry_and_round_trips():
     doc3 = Document(layers=(Layer(name="Layer 1", children=(sheared,)),))
     svg3 = document_to_svg(doc3)
     assert '<path d="' in svg3, svg3
-    assert svg_to_document(svg3).layers == doc3.layers
+    expected_sheared = _off(hoisted_child, Transform.shear(0.5, 0.0), id="c")
+    assert svg_to_document(svg3).layers == (Layer(name="Layer 1", children=(expected_sheared,)),)
 
 
 def test_v_test_json_wrapper_common_fields_and_missing_matrix():

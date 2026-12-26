@@ -1189,8 +1189,11 @@ def wrap_scale_over_paths(doc, paths, matrix, scale_strokes: bool, corners):
             )
         else:
             child = _scale_corners(elem, *corners) if corners is not None else elem
+            lifted_id = getattr(child, "id", None)
+            if lifted_id is not None:
+                child = dataclasses.replace(child, id=None)
             wrapped = TransformedElem(
-                child=child, matrix=matrix, scale_strokes=scale_strokes
+                child=child, matrix=matrix, scale_strokes=scale_strokes, id=lifted_id
             )
         new_doc = new_doc.replace_element(path, wrapped)
 
@@ -1319,6 +1322,8 @@ def _id_paths_in_document_order(doc) -> list[tuple[str, tuple[int, ...]]]:
         if children is not None:
             for i, child in enumerate(children):
                 walk(child, path + (i,))
+        elif getattr(elem, "child", None) is not None:
+            walk(elem.child, path + (0,))
 
     for li, layer in enumerate(doc.layers):
         children = getattr(layer, "children", None)

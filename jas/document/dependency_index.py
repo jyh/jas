@@ -152,12 +152,14 @@ def _walk(
         edges = _element_dependencies(elem)
         if edges:
             out_edges[path_key(path, prefix)] = edges
-    # Only Group/Layer expose a `children` attribute; CompoundShape's operands
-    # live under `operands`, so they are never walked (operands-opaque).
+    # Group/Layer expose `children`; TransformedElem exposes `child`.
+    # CompoundShape's operands live under `operands`, so they stay opaque.
     children = getattr(elem, "children", None)
     if children is not None:
         for i, child in enumerate(children):
             _walk(child, targetable, out_edges, path + (i,), prefix)
+    elif getattr(elem, "child", None) is not None:
+        _walk(elem.child, targetable, out_edges, path + (0,), prefix)
 
 
 def dependency_index(doc: "Document") -> DependencyIndex:
@@ -416,6 +418,8 @@ def _collect_ids(elem: "Element", ids: set[str], path: tuple[int, ...] = ()) -> 
     if children is not None:
         for i, child in enumerate(children):
             _collect_ids(child, ids, path + (i,))
+    elif getattr(elem, "child", None) is not None:
+        _collect_ids(elem.child, ids, path + (0,))
 
 
 def orphaned_references(

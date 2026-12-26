@@ -202,6 +202,8 @@ extension DependencyIndex {
             for (i, child) in g.children.enumerated() { collectIds(child, &ids, path + [i]) }
         case .layer(let l):
             for (i, child) in l.children.enumerated() { collectIds(child, &ids, path + [i]) }
+        case .live(.transformed(let t)):
+            collectIds(t.child, &ids, path + [0])
         default:
             break
         }
@@ -314,12 +316,14 @@ private func walk(_ elem: Element,
             outEdges[dependencyPathKey(path, prefix)] = edges
         }
     }
-    // Recurse into Group/Layer children ONLY — never a compound's operands.
+    // Recurse into Group/Layer children and TransformedElem child — never a compound's operands.
     switch elem {
     case .group(let g):
         for (i, child) in g.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix) }
     case .layer(let l):
         for (i, child) in l.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix) }
+    case .live(.transformed(let t)):
+        walk(t.child, &targetable, &outEdges, path + [0], prefix)
     default:
         break
     }

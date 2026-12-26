@@ -1093,6 +1093,8 @@ func subtreeHasReference(_ elem: Element) -> Bool {
         return true
     case .live(.compoundShape(let cs)):
         return cs.operands.contains(where: subtreeHasReference)
+    case .live(.transformed(let t)):
+        return subtreeHasReference(t.child)
     case .group(let g):
         return g.children.contains(where: subtreeHasReference)
     case .layer(let l):

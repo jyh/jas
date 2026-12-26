@@ -4433,9 +4433,15 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
             let matrix = parseMatrixAttr(elem, "data-jas-matrix") ?? transform ?? .identity
             let own = parseMatrixAttr(elem, "data-jas-own-transform") ?? transform
             let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
+            var srcChild = srcChildren[0]
+            var wrapId = id
+            if wrapId == nil, let cid = srcChild.id {
+                wrapId = cid
+                srcChild = srcChild.withId(nil)
+            }
             return .live(.transformed(TransformedElem(
-                child: srcChildren[0], matrix: matrix, scaleStrokes: scaleStrokes,
-                name: name, id: id, transform: own, opacity: opacity)))
+                child: srcChild, matrix: matrix, scaleStrokes: scaleStrokes,
+                name: name, id: wrapId, transform: own, opacity: opacity)))
         }
     }
     var children: [Element] = []
@@ -4489,9 +4495,15 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
             own = nil
         }
         let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
+        var wrapChild = children[0]
+        var wrapId = id
+        if wrapId == nil, let cid = wrapChild.id {
+            wrapId = cid
+            wrapChild = wrapChild.withId(nil)
+        }
         return .live(.transformed(TransformedElem(
-            child: children[0], matrix: matrix, scaleStrokes: scaleStrokes,
-            name: name, id: id, transform: own, opacity: opacity)))
+            child: wrapChild, matrix: matrix, scaleStrokes: scaleStrokes,
+            name: name, id: wrapId, transform: own, opacity: opacity)))
     }
     // Layer detection: only explicit inkscape:groupmode="layer"
     // marks a Layer. Plain naming (inkscape:label) on a <g> means

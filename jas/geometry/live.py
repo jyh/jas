@@ -94,6 +94,7 @@ def element_to_polygon_set_with(
         ReferenceElem,
         Text,
         TextPath,
+        TransformedElem,
     )
 
     if isinstance(elem, Rect):
@@ -128,6 +129,8 @@ def element_to_polygon_set_with(
     if isinstance(elem, GeneratedElem):
         return elem.evaluate_with(precision, resolver, visiting)
     if isinstance(elem, CompoundShape):
+        return elem.evaluate_with(precision, resolver, visiting)
+    if isinstance(elem, TransformedElem):
         return elem.evaluate_with(precision, resolver, visiting)
     if isinstance(elem, Path):
         # Carry the path's declared fill rule across the geometry boundary so
@@ -392,6 +395,8 @@ def _collect_ref_ids(elem: "Element", out: dict[str, "Element"]) -> None:
     if children is not None:
         for child in children:
             _collect_ref_ids(child, out)
+    elif getattr(elem, "child", None) is not None:
+        _collect_ref_ids(elem.child, out)
 
 
 class DocResolver:

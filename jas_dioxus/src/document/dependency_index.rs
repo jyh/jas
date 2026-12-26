@@ -163,6 +163,10 @@ fn walk(
             walk(child, targetable, out_edges, path, prefix);
             path.pop();
         }
+    } else if let Element::Live(LiveVariant::Transformed(t)) = elem {
+        path.push(0);
+        walk(&t.child, targetable, out_edges, path, prefix);
+        path.pop();
     }
 }
 
@@ -471,6 +475,10 @@ fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>, path: &mut Vec<usize>
             collect_ids(child, ids, path);
             path.pop();
         }
+    } else if let Element::Live(LiveVariant::Transformed(t)) = elem {
+        path.push(0);
+        collect_ids(&t.child, ids, path);
+        path.pop();
     }
 }
 
