@@ -2815,6 +2815,10 @@ mod tests {
         let panel = json!({"content": {"type": "col", "children": [
             {"type": "number_input", "id": "n", "bind": {"value": "panel.v"}},
         ]}});
+        // No number, a blank field: a shell draws the display, else the value.
+        let (blank, _) = panel_plan(&panel, 228, 0, &json!({"panel": {"v": null}}), &Value::Null, &Value::Null);
+        let leaf = &blank["leaves"][0];
+        assert_eq!(leaf["display"].get("bind.value").unwrap_or(&leaf["values"]["bind.value"]), "", "{blank}");
         for (v, shown) in [(12.0, "12"), (15.999975000000001, "16"), (14.399999999999999, "14.4")] {
             let ctx = json!({"panel": {"v": v}});
             let (plan, _) = panel_plan(&panel, 228, 0, &ctx, &Value::Null, &Value::Null);

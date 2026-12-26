@@ -1410,6 +1410,7 @@ public class Model: ObservableObject {
         currentEditSession?.isOpen = false
         currentEditSession?.sendKey = nil
         beginGesture()
+        session.lettersChanged = { [weak self] in self?.panelStateVersion &+= 1 }
         currentEditSession = session
     }
 

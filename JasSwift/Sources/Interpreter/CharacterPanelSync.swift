@@ -525,106 +525,85 @@ public func characterAttrsForGroup(
     return out
 }
 
-/// A panel override template narrowed to `group`: every field outside the
-/// group is cleared to `nil` so `mergeTspanOverrides` leaves the range's
-/// existing values alone.
-///
-/// Groups with no tspan-level field (`writesTspanField`) yield a template
-/// with nothing set — a range write for those attributes is not expressible
-/// on a Tspan, and stamping the panel's OTHER attributes instead is exactly
-/// what this law forbids. Mirrors the Rust
-/// `CharacterEditGroup::restrict_tspan_overrides`.
-public func restrictTspanOverrides(
-    _ t: Tspan, to group: CharacterEditGroup
-) -> Tspan {
-    let k = group.kind
-    return Tspan(
-        id: t.id, content: t.content,
-        baselineShift: k == .baselineShift ? t.baselineShift : nil,
-        dx: t.dx,
-        fill: t.fill,
-        stroke: t.stroke,
-        fontFamily: k == .fontFamily ? t.fontFamily : nil,
-        fontSize: k == .fontSize ? t.fontSize : nil,
-        fontStyle: k == .style ? t.fontStyle : nil,
-        fontVariant: k == .textCase ? t.fontVariant : nil,
-        fontWeight: k == .style ? t.fontWeight : nil,
-        jasAaMode: k == .aaMode ? t.jasAaMode : nil,
-        jasFractionalWidths: t.jasFractionalWidths,
-        jasKerningMode: t.jasKerningMode,
-        jasNoBreak: t.jasNoBreak,
-        letterSpacing: k == .tracking ? t.letterSpacing : nil,
-        lineHeight: k == .leading ? t.lineHeight : nil,
-        rotate: k == .rotation ? t.rotate : nil,
-        styleName: t.styleName,
-        textDecoration: k == .decoration ? t.textDecoration : nil,
-        textRendering: t.textRendering,
-        textTransform: k == .textCase ? t.textTransform : nil,
-        transform: t.transform,
-        xmlLang: k == .language ? t.xmlLang : nil)
+// MARK: - The law on a part of a text: a range, and the letter typed next
+//
+// The reference states it (`character_law.py`): a piece is asked by the law of
+// a whole text, with its own settings laid over the text's for the base. So
+// each piece supplies its own siblings. Twins: Rust `attrs_over`,
+// `press_on_piece`, `piece_a_letter_joins`.
+
+/// The settings a piece is drawn with: its own, and the text's where it has
+/// none.
+func attrsOver(_ base: CharacterAttrs, _ t: Tspan) -> CharacterAttrs {
+    var a = base
+    func word(_ n: Double, _ unit: String) -> String {
+        let s = fmtNum(n)
+        return s == "0" ? "" : s + unit
+    }
+    if let v = t.fontFamily { a.fontFamily = v }
+    if let v = t.fontSize { a.fontSize = v }
+    if let v = t.fontWeight { a.fontWeight = v }
+    if let v = t.fontStyle { a.fontStyle = v }
+    if let v = t.textDecoration { a.textDecoration = v.joined(separator: " ") }
+    if let v = t.textTransform { a.textTransform = v }
+    if let v = t.fontVariant { a.fontVariant = v }
+    if let v = t.baselineShift { a.baselineShift = word(v, "pt") }
+    if let v = t.lineHeight { a.lineHeight = fmtNum(v) + "pt" }
+    if let v = t.letterSpacing { a.letterSpacing = word(v, "em") }
+    if let v = t.rotate { a.rotate = word(v, "") }
+    if let v = t.xmlLang { a.xmlLang = v }
+    if let v = t.jasAaMode { a.aaMode = v }
+    return a
 }
 
-/// The Character panel state ONE group's write should read: the committed
-/// field as the panel holds it, the group's SIBLING fields taken from
-/// `base` — the element being edited.
+/// Write on `t` what a press of `group` gives a piece drawn with `drawn`.
+/// Nothing of another group is touched, and a setting equal to the text's is
+/// written too: `identityOmitTspan` takes it out where the text is known.
 ///
-/// The law itself reads siblings out of its `base` (`characterWithGroup`),
-/// which covers the whole-element route. The two TSPAN routes go through
-/// override BUILDERS that read the panel-state dict instead, because a tspan
-/// stores these attributes in a different shape (a `Double?` baseline shift,
-/// a token-array decoration). This is the same rule in the builders'
-/// representation, so there is one rule and not two: normalise the panel
-/// state ONCE, hand it to the builder, and every downstream derivation agrees
-/// with the law by construction (`siblingNormalizationAgreesWithTheLaw` pins
-/// that). Mirrors the Rust `cp_with_element_siblings`.
-///
-/// A no-op for the eleven single-field groups: nothing in them has a sibling.
-public func characterPanelWithElementSiblings(
-    _ panel: [String: Any], base: CharacterAttrs, group: CharacterEditGroup
-) -> [String: Any] {
-    var out = panel
-    func flag(_ key: String) -> Bool { jsonBool(panel[key]) ?? false }
-    func num(_ key: String) -> Double {
-        jsonNumber(panel[key]) ?? 0.0
-    }
+/// A piece holds its shift as a number, so super / sub is written as 35 % of
+/// its size up or 20 % down (CHARACTER.md, Super / sub on a part of a text);
+/// a shift the panel can not read is left alone.
+func pressOnPiece(_ t: inout Tspan, drawn: CharacterAttrs, store: StateStore,
+                  group: CharacterEditGroup) {
+    let a = characterWithGroup(drawn, store: store, group: group)
     switch group {
-    case .decoration(let field):
-        let (u, s) = decorationFlags(base.textDecoration)
-        switch field {
-        case .underline: out["strikethrough"] = s
-        case .strikethrough: out["underline"] = u
+    case .fontFamily: t.fontFamily = a.fontFamily
+    case .style:
+        t.fontWeight = a.fontWeight
+        t.fontStyle = a.fontStyle
+    case .fontSize: t.fontSize = a.fontSize
+    case .leading: t.lineHeight = parsePt(a.lineHeight) ?? a.fontSize * 1.2
+    case .tracking: t.letterSpacing = (parseEmAsThousandths(a.letterSpacing) ?? 0) / 1000
+    case .baselineShift:
+        switch a.baselineShift {
+        case "": t.baselineShift = 0
+        case "super": t.baselineShift = a.fontSize * 0.35
+        case "sub": t.baselineShift = -a.fontSize * 0.20
+        case let word: if let n = parsePt(word) { t.baselineShift = n }
         }
-    case .textCase(let field):
-        let (allCaps, smallCaps) = caseFlags(textTransform: base.textTransform,
-                                            fontVariant: base.fontVariant)
-        switch field {
-        // The committed toggle turned ON wins the exclusion, which the law
-        // expresses by ignoring the sibling in that case; in this
-        // representation the sibling has to be cleared for the builder to
-        // reach the same answer.
-        case .allCaps: out["small_caps"] = smallCaps && !flag("all_caps")
-        case .smallCaps: out["all_caps"] = allCaps && !flag("small_caps")
-        }
-    case .baselineShift(let field):
-        let (sup, sub, n) = baselineShiftState(base.baselineShift)
-        switch field {
-        case .superscript:
-            out["subscript"] = sub && !flag("superscript")
-            out["baseline_shift"] = n
-        case .subscript_:
-            out["superscript"] = sup && !flag("subscript")
-            out["baseline_shift"] = n
-        case .number:
-            // A committed 0 carries no intent, so the element's super / sub
-            // stands; an explicit shift replaces it.
-            let explicit = num("baseline_shift") != 0.0
-            out["superscript"] = sup && !explicit
-            out["subscript"] = sub && !explicit
-        }
-    default:
-        break
+    case .rotation: t.rotate = Double(a.rotate) ?? 0
+    case .textCase:
+        t.textTransform = a.textTransform
+        t.fontVariant = a.fontVariant
+    case .decoration:
+        t.textDecoration = a.textDecoration.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    case .language: t.xmlLang = a.xmlLang
+    case .aaMode: t.jasAaMode = a.aaMode
+    case .kerning, .verticalScale, .horizontalScale: break
     }
-    return out
+}
+
+/// The piece a letter typed at `at` becomes part of, as
+/// `reconcileTspanContent` decides it: between two, the one before the caret.
+func pieceALetterJoins(_ pieces: [Tspan], _ at: Int) -> Tspan? {
+    var at = at
+    for t in pieces {
+        let n = t.content.unicodeScalars.count
+        if n == 0 && isParagraphMarker(t) { continue }
+        if at <= n { return t }
+        at -= n
+    }
+    return nil
 }
 
 /// `(font_weight, font_style)` for a Style dropdown entry, or `nil` for an
@@ -679,73 +658,65 @@ private func asDoubleValue(_ v: Any) -> Double? {
     jsonNumber(v)
 }
 
-/// Read the first selected Text / TextPath element and derive the
-/// Character-panel key/value overrides. Returns `nil` when no text
-/// element is selected — caller falls back to the stored panel scope.
+/// The Character panel's fields as shown (CHARACTER.md, Selection model): while
+/// a text is being typed in, of the letters selected or of the letter typed
+/// next; else of the first selected text. `nil` with no text: the caller falls
+/// back to the stored panel scope. An `NSNull` is a blank field. Rust
+/// `shown_character_values`.
 public func characterPanelLiveOverrides(model: Model) -> [String: Any]? {
-    guard let first = model.document.selection.first else { return nil }
-    let elem = model.document.getElement(first.path)
-    let aRaw: TextAttrsLive
-    let tspans: [Tspan]
-    switch elem {
-    case .text(let t):
-        aRaw = TextAttrsLive(
-            fontFamily: t.fontFamily, fontSize: t.fontSize,
-            fontWeight: t.fontWeight, fontStyle: t.fontStyle,
-            textDecoration: t.textDecoration,
-            textTransform: t.textTransform, fontVariant: t.fontVariant,
-            baselineShift: t.baselineShift, lineHeight: t.lineHeight,
-            letterSpacing: t.letterSpacing, xmlLang: t.xmlLang,
-            aaMode: t.aaMode, rotate: t.rotate,
-            horizontalScale: t.horizontalScale, verticalScale: t.verticalScale,
-            kerning: t.kerning)
-        tspans = t.tspans
-    case .textPath(let tp):
-        aRaw = TextAttrsLive(
-            fontFamily: tp.fontFamily, fontSize: tp.fontSize,
-            fontWeight: tp.fontWeight, fontStyle: tp.fontStyle,
-            textDecoration: tp.textDecoration,
-            textTransform: tp.textTransform, fontVariant: tp.fontVariant,
-            baselineShift: tp.baselineShift, lineHeight: tp.lineHeight,
-            letterSpacing: tp.letterSpacing, xmlLang: tp.xmlLang,
-            aaMode: tp.aaMode, rotate: tp.rotate,
-            horizontalScale: tp.horizontalScale, verticalScale: tp.verticalScale,
-            kerning: tp.kerning)
-        tspans = tp.tspans
-    default:
-        return nil
+    let doc = model.document
+    guard let session = model.currentEditSession else {
+        guard let first = doc.selection.first else { return nil }
+        return CharacterAttrs(element: doc.getElement(first.path)).map(shownValues)?.mapValues(\.base)
     }
-
-    // When an edit session has a range selection on the same element,
-    // resolve each attribute against the tspans covering [lo, hi).
-    // Uniform values across the range surface as the panel's display
-    // value; non-uniform falls back to the element-level default so the
-    // dropdown still shows something concrete.
-    let a: TextAttrsLive = {
-        guard let session = model.currentEditSession,
-              session.hasSelection,
-              session.path == first.path
-        else { return aRaw }
+    guard pathIsValid(doc, session.path) else { return nil }
+    let elem = doc.getElement(session.path)
+    guard let base = CharacterAttrs(element: elem) else { return nil }
+    let pieces: [Tspan]
+    switch elem {
+    case .text(let t): pieces = t.tspans
+    case .textPath(let tp): pieces = tp.tspans
+    default: return nil
+    }
+    let shown: [String: AnyHashable]
+    if session.hasSelection {
         let (lo, hi) = session.selectionRange
-        return TextAttrsLive(
-            fontFamily:      uniformStringInRange(tspans, lo, hi, { $0.fontFamily }, aRaw.fontFamily),
-            fontSize:        aRaw.fontSize,
-            fontWeight:      uniformStringInRange(tspans, lo, hi, { $0.fontWeight }, aRaw.fontWeight),
-            fontStyle:       uniformStringInRange(tspans, lo, hi, { $0.fontStyle }, aRaw.fontStyle),
-            textDecoration:  uniformDecorationInRange(tspans, lo, hi, aRaw.textDecoration),
-            textTransform:   uniformStringInRange(tspans, lo, hi, { $0.textTransform }, aRaw.textTransform),
-            fontVariant:     uniformStringInRange(tspans, lo, hi, { $0.fontVariant }, aRaw.fontVariant),
-            baselineShift:   uniformBaselineShiftInRange(tspans, lo, hi, aRaw.baselineShift),
-            lineHeight:      aRaw.lineHeight,
-            letterSpacing:   aRaw.letterSpacing,
-            xmlLang:         uniformStringInRange(tspans, lo, hi, { $0.xmlLang }, aRaw.xmlLang),
-            aaMode:          uniformStringInRange(tspans, lo, hi, { $0.jasAaMode }, aRaw.aaMode),
-            rotate:          aRaw.rotate,
-            horizontalScale: aRaw.horizontalScale,
-            verticalScale:   aRaw.verticalScale,
-            kerning:         aRaw.kerning)
-    }()
+        shown = shownOnLetters(base, pieces, lo, hi)
+    } else {
+        shown = shownAtCaret(base, pieces, session.insertion, waiting: session.pendingOverride)
+    }
+    return shown.mapValues(\.base)
+}
 
+/// What the panel shows of the letters `lo..<hi`: a field what all of them
+/// share, else `NSNull`; a button on only if every letter has it. Pieces are
+/// compared as SHOWN, so a weight of 700 and a `bold` agree.
+func shownOnLetters(_ base: CharacterAttrs, _ pieces: [Tspan], _ lo: Int, _ hi: Int) -> [String: AnyHashable] {
+    var out: [String: AnyHashable]?
+    var end = 0
+    for t in pieces {
+        let start = end
+        end += t.content.unicodeScalars.count
+        if max(lo, start) >= min(hi, end) { continue }
+        let own = shownValues(attrsOver(base, t))
+        guard let all = out else { out = own; continue }
+        out = all.merging(own) { a, b in
+            if a == b { return a }
+            return b.base is Bool ? AnyHashable(false) : AnyHashable(NSNull())
+        }
+    }
+    return out ?? shownValues(base)
+}
+
+/// What the panel shows at a caret: what a letter typed there gets.
+func shownAtCaret(_ base: CharacterAttrs, _ pieces: [Tspan], _ at: Int, waiting: Tspan?) -> [String: AnyHashable] {
+    let lands = pieceALetterJoins(pieces, at).map { attrsOver(base, $0) } ?? base
+    return shownValues(waiting.map { attrsOver(lands, $0) } ?? lands)
+}
+
+/// What the panel shows of letters drawn with `a`, in the panel's units: every
+/// field that owns an attribute. The reference's `shown_values`.
+func shownValues(_ a: CharacterAttrs) -> [String: AnyHashable] {
     let (underline, strikethrough) = decorationFlags(a.textDecoration)
     // Numeric baseline-shift: only expose when super/sub isn't set.
     let bshiftPt: Double = (a.baselineShift == "super" || a.baselineShift == "sub")
@@ -849,25 +820,6 @@ public func characterPanelPostWrite(
                    charNum(store, "font_size") * 1.2)
 }
 
-private struct TextAttrsLive {
-    let fontFamily: String
-    let fontSize: Double
-    let fontWeight: String
-    let fontStyle: String
-    let textDecoration: String
-    let textTransform: String
-    let fontVariant: String
-    let baselineShift: String
-    let lineHeight: String
-    let letterSpacing: String
-    let xmlLang: String
-    let aaMode: String
-    let rotate: String
-    let horizontalScale: String
-    let verticalScale: String
-    let kerning: String
-}
-
 /// `(underline, strikethrough)` implied by a whitespace-split
 /// `text-decoration` token list. Order-insensitive, so "underline
 /// line-through" and "line-through underline" both round-trip cleanly.
@@ -899,8 +851,18 @@ private func parseEmAsThousandths(_ s: String) -> Double? {
 /// The text a `number_input` shows for `value` (WIDGET_EVENTS.md §Showing a
 /// number, row 183): at most four decimals, trailing zeros removed. One rule
 /// with the web's `number_input_text` and the panel plan's `display`; the
-/// stored value is not rounded.
-func numberInputText(_ value: Double) -> String { fmtNum(value) }
+/// stored value is not rounded. No number, a blank field.
+func numberInputText(_ value: Double?) -> String { value.map(fmtNum) ?? "" }
+
+/// The number a `number_input` shows. A null is a blank field: letters that
+/// differ have no one size.
+func numberInputValue(_ bound: String?, least: Double, context: [String: Any]) -> Double? {
+    switch bound.map({ evaluate($0, context: context) }) {
+    case .number(let n)?: return n
+    case .null?: return nil
+    default: return least
+    }
+}
 
 /// Trim trailing zeros from a decimal render — integers have no
 /// decimal point. Mirrors Rust's `fmt_num`.
@@ -923,92 +885,6 @@ private func parsePt(_ s: String) -> Double? {
     let t = s.trimmingCharacters(in: .whitespaces)
     let rest = t.hasSuffix("pt") ? String(t.dropLast(2)) : t
     return Double(rest)
-}
-
-/// Walk `tspans` over [lo, hi). For each tspan that overlaps the
-/// range, take its override value (or the parent default when nil).
-/// Return the common value when every covered tspan agrees;
-/// otherwise return `parent` so the panel still shows a concrete
-/// value rather than a blank or stale field.
-private func uniformStringInRange(
-    _ tspans: [Tspan], _ lo: Int, _ hi: Int,
-    _ extract: (Tspan) -> String?, _ parent: String
-) -> String {
-    if lo >= hi { return parent }
-    var seen: String? = nil
-    var cursor = 0
-    for t in tspans {
-        let len = t.content.unicodeScalars.count
-        let tStart = cursor
-        let tEnd = cursor + len
-        cursor = tEnd
-        if max(lo, tStart) >= min(hi, tEnd) { continue }
-        let val = extract(t) ?? parent
-        if let s = seen {
-            if s != val { return parent }
-        } else {
-            seen = val
-        }
-    }
-    return seen ?? parent
-}
-
-/// text-decoration variant: tspan stores it as `[String]?` (sorted
-/// tokens) rather than a single string, so adapt the comparison.
-private func uniformDecorationInRange(
-    _ tspans: [Tspan], _ lo: Int, _ hi: Int, _ parent: String
-) -> String {
-    if lo >= hi { return parent }
-    let parentTokens = parent.split(separator: " ").map(String.init).sorted()
-    var seen: [String]? = nil
-    var cursor = 0
-    for t in tspans {
-        let len = t.content.unicodeScalars.count
-        let tStart = cursor
-        let tEnd = cursor + len
-        cursor = tEnd
-        if max(lo, tStart) >= min(hi, tEnd) { continue }
-        let toks = t.textDecoration?.sorted() ?? parentTokens
-        if let s = seen {
-            if s != toks { return parent }
-        } else {
-            seen = toks
-        }
-    }
-    return seen?.joined(separator: " ") ?? parent
-}
-
-/// baseline-shift variant: tspan stores it as `Double?` (pt) rather
-/// than the element's "Npt" / "super" / "sub" string, so reformat to
-/// match the parent's representation. When tspans disagree, fall
-/// back to the element-level value.
-private func uniformBaselineShiftInRange(
-    _ tspans: [Tspan], _ lo: Int, _ hi: Int, _ parent: String
-) -> String {
-    if lo >= hi { return parent }
-    var seen: Double? = nil
-    var seenSet = false
-    var cursor = 0
-    for t in tspans {
-        let len = t.content.unicodeScalars.count
-        let tStart = cursor
-        let tEnd = cursor + len
-        cursor = tEnd
-        if max(lo, tStart) >= min(hi, tEnd) { continue }
-        let val = t.baselineShift
-        if seenSet {
-            if seen != val { return parent }
-        } else {
-            seen = val
-            seenSet = true
-        }
-    }
-    guard seenSet else { return parent }
-    if let v = seen {
-        if v == 0.0 { return "" }
-        return fmtNum(v) + "pt"
-    }
-    return parent
 }
 
 /// Display the Style picker's current name from font_weight /

@@ -75,8 +75,12 @@ public final class TextEditSession {
     public var path: ElementPath
     public let target: EditTarget
     public private(set) var content: String
-    public private(set) var insertion: Int
-    public private(set) var anchor: Int
+    public private(set) var insertion: Int { didSet { if insertion != oldValue { lettersChanged?() } } }
+    public private(set) var anchor: Int { didSet { if anchor != oldValue { lettersChanged?() } } }
+    /// Told when the caret, the range or what waits for the next letter
+    /// changes: the Character panel shows those letters. The canvas is told by
+    /// the tool. Set while the session is open (``Model/beginTyping(_:)``).
+    var lettersChanged: (() -> Void)?
     /// Caret side at a tspan boundary. Defaults to `.left` per
     /// `TSPAN.md` ("new text inherits attributes of the previous
     /// character"); `.right` is set by callers that crossed a boundary
@@ -97,7 +101,7 @@ public final class TextEditSession {
     /// (bare caret); cleared by any caret move with no selection
     /// extension and by undo/redo. Not persisted to the document —
     /// see `TSPAN.md` Text-edit session integration.
-    public var pendingOverride: Tspan? = nil
+    public var pendingOverride: Tspan? = nil { didSet { if pendingOverride != oldValue { lettersChanged?() } } }
     /// Char position where `pendingOverride` was primed. `nil` iff
     /// `pendingOverride` is `nil`.
     public var pendingCharStart: Int? = nil
@@ -126,15 +130,12 @@ public final class TextEditSession {
     public var selectionRange: (Int, Int) { orderedRange(insertion, anchor) }
 
     /// Prime the next-typed-character state. Non-`nil` fields of
-    /// `overrides` are merged into the existing pending template;
-    /// the anchor position is captured on the first call (later
-    /// calls layer on more attributes without moving the anchor).
+    /// `overrides` are merged into the existing pending template, and wait for
+    /// the letters typed after THIS call: one typed since the last call is in
+    /// the document with what waited then, and keeps it.
     public func setPendingOverride(_ overrides: Tspan) {
-        if pendingOverride == nil {
-            pendingOverride = Tspan.defaultTspan()
-            pendingCharStart = insertion
-        }
-        pendingOverride = mergeTspanOverrides(pendingOverride!, overrides)
+        pendingOverride = mergeTspanOverrides(pendingOverride ?? Tspan.defaultTspan(), overrides)
+        pendingCharStart = insertion
     }
 
     public func clearPendingOverride() {

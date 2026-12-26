@@ -88,16 +88,6 @@ class TypeTool: CanvasTool {
         }
     }
 
-    /// Force a Character-panel re-render by bumping panelStateVersion.
-    /// Call after the session's insertion/anchor changes so range-aware
-    /// panel widgets (style_name dropdown, all_caps highlight, etc.)
-    /// re-evaluate against the new selection range. The canvas redraw
-    /// is already handled by `ctx.requestUpdate()`, but the SwiftUI
-    /// panel views observe panelStateVersion separately.
-    private func bumpPanelStateVersion(_ ctx: ToolContext) {
-        ctx.model.panelStateVersion &+= 1
-    }
-
     private func beginSessionExisting(_ ctx: ToolContext, path: ElementPath, elem: Element, cursor: Int) {
         let content: String
         if case .text(let t) = elem { content = t.content } else { content = "" }
@@ -139,7 +129,6 @@ class TypeTool: CanvasTool {
                     s.setInsertion(cursor, extend: false)
                     s.dragActive = true
                     s.blinkEpochMs = nowMs()
-                    bumpPanelStateVersion(ctx)
                     ctx.requestUpdate()
                     return
                 }
@@ -153,7 +142,6 @@ class TypeTool: CanvasTool {
                 s2.setInsertion(cursor, extend: false)
                 s2.dragActive = true
                 s2.blinkEpochMs = nowMs()
-                bumpPanelStateVersion(ctx)
                 ctx.requestUpdate()
             }
         } else {
@@ -167,7 +155,6 @@ class TypeTool: CanvasTool {
             let cursor = cursorAt(ctx, x, y)
             s.setInsertion(cursor, extend: true)
             s.blinkEpochMs = nowMs()
-            bumpPanelStateVersion(ctx)
             ctx.requestUpdate()
             return
         }
@@ -296,7 +283,7 @@ class TypeTool: CanvasTool {
         let lower = key.lowercased()
 
         if cmd && lower == "a" {
-            s.selectAll(); bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate(); return true
+            s.selectAll(); bump(); ctx.requestUpdate(); return true
         }
         if cmd && lower == "z" {
             if mods.shift { s.redo() } else { s.undo() }
@@ -356,17 +343,17 @@ class TypeTool: CanvasTool {
             bump(); syncToModel(ctx); ctx.requestUpdate(); return true
         case "ArrowLeft":
             s.setInsertion(prevGraphemeScalar(s.content, s.insertion), extend: mods.shift)
-            bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate(); return true
+            bump(); ctx.requestUpdate(); return true
         case "ArrowRight":
             s.setInsertion(nextGraphemeScalar(s.content, s.insertion), extend: mods.shift)
-            bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate(); return true
+            bump(); ctx.requestUpdate(); return true
         case "ArrowUp", "ArrowDown":
             if let (t, lay) = buildLayout(ctx) {
                 let cm = CaseMap(text: t)
                 let drawn = cm.toDrawn(s.insertion)
                 let nextDrawn = key == "ArrowUp" ? lay.cursorUp(drawn) : lay.cursorDown(drawn)
                 s.setInsertion(cm.toSource(nextDrawn), extend: mods.shift)
-                bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
+                bump(); ctx.requestUpdate()
             }
             return true
         case "Home":
@@ -374,7 +361,7 @@ class TypeTool: CanvasTool {
                 let cm = CaseMap(text: t)
                 let lineNo = lay.lineForCursor(cm.toDrawn(s.insertion))
                 s.setInsertion(cm.toSource(lay.lines[lineNo].start), extend: mods.shift)
-                bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
+                bump(); ctx.requestUpdate()
             }
             return true
         case "End":
@@ -382,7 +369,7 @@ class TypeTool: CanvasTool {
                 let cm = CaseMap(text: t)
                 let lineNo = lay.lineForCursor(cm.toDrawn(s.insertion))
                 s.setInsertion(cm.toSource(lay.lines[lineNo].end), extend: mods.shift)
-                bump(); bumpPanelStateVersion(ctx); ctx.requestUpdate()
+                bump(); ctx.requestUpdate()
             }
             return true
         default:

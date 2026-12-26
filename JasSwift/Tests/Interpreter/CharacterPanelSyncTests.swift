@@ -468,71 +468,6 @@ private func storedLeading(_ model: Model) -> Double? {
 
 // MARK: - Phase 3: Character panel → pending override routing
 
-@Test func templateEmptyWhenPanelMatchesElement() {
-    let text = Element.text(Text(
-        x: 0, y: 0, content: "",
-        fontFamily: "sans-serif", fontSize: 16,
-        fontWeight: "normal", fontStyle: "normal",
-        textDecoration: "", textTransform: "", fontVariant: "",
-        xmlLang: "", rotate: ""))
-    let panel: [String: Any] = [
-        "font_family": "sans-serif",
-        "font_size": 16.0,
-        "style_name": "Regular",
-        "all_caps": false, "small_caps": false,
-        "superscript": false, "subscript": false,
-        "underline": false, "strikethrough": false,
-        "language": "",
-        "character_rotation": 0.0,
-    ]
-    #expect(buildPanelPendingTemplate(panel, text) == nil)
-}
-
-@Test func templateBoldSetsFontWeightOnly() {
-    let text = Element.text(Text(
-        x: 0, y: 0, content: "",
-        fontFamily: "sans-serif", fontSize: 16,
-        fontWeight: "normal", fontStyle: "normal",
-        textDecoration: "", textTransform: "", fontVariant: "",
-        xmlLang: "", rotate: ""))
-    let panel: [String: Any] = [
-        "font_family": "sans-serif",
-        "font_size": 16.0,
-        "style_name": "Bold",
-        "all_caps": false, "small_caps": false,
-        "superscript": false, "subscript": false,
-        "underline": false, "strikethrough": false,
-        "language": "",
-        "character_rotation": 0.0,
-    ]
-    let tpl = buildPanelPendingTemplate(panel, text)
-    #expect(tpl != nil)
-    #expect(tpl?.fontWeight == "bold")
-    #expect(tpl?.fontStyle == nil)
-    #expect(tpl?.fontSize == nil)
-    #expect(tpl?.fontFamily == nil)
-}
-
-@Test func templateTextDecorationNormalizesNoneToEmpty() {
-    // Element stores "none" (CSS default). Panel has both flags off.
-    // These represent the same state — template should be nil.
-    let text = Element.text(Text(
-        x: 0, y: 0, content: "",
-        fontFamily: "sans-serif", fontSize: 16,
-        textDecoration: "none"))
-    let panel: [String: Any] = [
-        "font_family": "sans-serif",
-        "font_size": 16.0,
-        "style_name": "Regular",
-        "all_caps": false, "small_caps": false,
-        "superscript": false, "subscript": false,
-        "underline": false, "strikethrough": false,
-        "language": "",
-        "character_rotation": 0.0,
-    ]
-    #expect(buildPanelPendingTemplate(panel, text) == nil)
-}
-
 @Test func panelWriteWithBareCaretSetsPendingOnSession() {
     let model = Model()
     let text = Element.text(Text(
@@ -615,58 +550,23 @@ private func storedLeading(_ model: Model) -> Double? {
     #expect(t.tspans[2].fontWeight != "bold")
 }
 
-// MARK: - full-overrides builder and range applier
+// MARK: - writing on a part of a text
 
-@Test func fullOverridesSetsEveryScopeField() {
-    let panel: [String: Any] = [
-        "font_family": "sans-serif",
-        "font_size": 12.0,
-        "style_name": "Bold",
-        "all_caps": true,
-        "small_caps": false,
-        "superscript": false,
-        "subscript": false,
-        "underline": true,
-        "strikethrough": false,
-        "language": "",
-        "character_rotation": 0.0,
-    ]
-    let t = buildPanelFullOverrides(panel)
-    #expect(t.fontFamily == "sans-serif")
-    #expect(t.fontSize == 12.0)
-    #expect(t.fontWeight == "bold")
-    #expect(t.fontStyle == "normal")
-    #expect(t.textTransform == "uppercase")
-    #expect(t.textDecoration == ["underline"])
+private func plainText() -> Text {
+    Text(x: 0, y: 0, content: "", fontFamily: "sans-serif", fontSize: 16, fontWeight: "normal", fontStyle: "normal")
 }
 
-@Test func fullOverridesRegularStyleForcesNormalNotNil() {
-    let panel: [String: Any] = [
-        "style_name": "Regular",
-        "font_family": "sans-serif",
-        "font_size": 12.0,
-        "all_caps": false, "small_caps": false,
-        "superscript": false, "subscript": false,
-        "underline": false, "strikethrough": false,
-        "language": "",
-        "character_rotation": 0.0,
-    ]
-    let t = buildPanelFullOverrides(panel)
-    #expect(t.fontWeight == "normal")
-    #expect(t.fontStyle == "normal")
+/// `writeOnLetters` with one and the same thing written on every piece.
+private func laid(_ base: [Tspan], _ lo: Int, _ hi: Int, _ write: Tspan, on text: Text = plainText()) -> [Tspan] {
+    writeOnLetters(base, charStart: lo, charEnd: hi, elem: .text(text)) { $0 = mergeTspanOverrides($0, write) }
 }
 
-@Test func applyOverridesToRangeBoldsPartialWord() {
-    let base = [Tspan(id: 0, content: "hello")]
-    let overrides = Tspan(id: 0, content: "", fontWeight: "bold")
-    let out = applyOverridesToTspanRange(base, charStart: 1, charEnd: 4,
-                                          overrides: overrides)
-    #expect(out.count == 3)
-    #expect(out[0].content == "h")
-    #expect(out[1].content == "ell")
-    #expect(out[1].fontWeight == "bold")
-    #expect(out[2].content == "o")
-    #expect(out[2].fontWeight != "bold")
+private let bold = Tspan(id: 0, fontWeight: "bold")
+
+@Test func aPartOfAWordIsSplitOff() {
+    let out = laid([Tspan(id: 0, content: "hello")], 1, 4, bold)
+    #expect(out.map(\.content) == ["h", "ell", "o"])
+    #expect(out.map(\.fontWeight) == [nil, "bold", nil])
 }
 
 /// Letters of two paragraphs made bold together: the marker between them is no
@@ -674,8 +574,7 @@ private func storedLeading(_ model: Model) -> Double? {
 /// `a_range_over_two_paragraphs_leaves_the_marker_between_alone`.
 @Test func aRangeOverTwoParagraphsLeavesTheMarkerBetweenAlone() {
     func marker(_ id: UInt32) -> Tspan { Tspan(id: id, jasRole: "paragraph", textAlign: "center") }
-    let base = [marker(0), Tspan(id: 1, content: "one"), marker(2), Tspan(id: 3, content: "two")]
-    let out = applyOverridesToTspanRange(base, charStart: 2, charEnd: 5, overrides: Tspan(id: 0, fontWeight: "bold"))
+    let out = laid([marker(0), Tspan(id: 1, content: "one"), marker(2), Tspan(id: 3, content: "two")], 2, 5, bold)
     #expect(out.map(\.content) == ["", "on", "e", "", "tw", "o"])
     #expect(out.map(\.jasRole) == ["paragraph", nil, nil, "paragraph", nil, nil])
     #expect(out.map(\.fontWeight) == [nil, nil, "bold", nil, "bold", nil])
@@ -685,125 +584,34 @@ private func storedLeading(_ model: Model) -> Double? {
 /// them, it is the same paragraph still.
 @Test func aMarkerWithLettersOfItsOwnStaysOneWhenTheyAreMadeBold() {
     let marker = Tspan(id: 0, content: "ab", jasRole: "paragraph", jasLeftIndent: 20, textAlign: "center")
-    let text = Text(x: 0, y: 0, tspans: [marker], fontWeight: "normal")
-    let out = applyOverridesToTspanRange([marker], charStart: 0, charEnd: 2, overrides: Tspan(id: 0, fontWeight: "bold"), elem: .text(text))
     var want = marker
     want.fontWeight = "bold"
-    #expect(out == [want])
+    #expect(laid([marker], 0, 2, bold) == [want])
 }
 
-@Test func applyOverridesToEmptyRangeIsPassthrough() {
+@Test func anEmptyRangeChangesNothing() {
     let base = [Tspan(id: 0, content: "hello")]
-    let overrides = Tspan(id: 0, content: "", fontWeight: "bold")
-    let out = applyOverridesToTspanRange(base, charStart: 2, charEnd: 2,
-                                          overrides: overrides)
-    #expect(out == base)
+    #expect(laid(base, 2, 2, bold) == base)
 }
 
-/// A range that runs PAST the content passes through unchanged, as an empty
-/// or inverted one does. The range comes from the live edit session and the
-/// tspans from the document, so a document shortened under a session would
-/// otherwise reach `splitTspanRange`'s precondition. Twin: Rust
-/// `apply_overrides_to_a_range_past_the_content_is_passthrough`.
-@Test func applyOverridesToARangePastTheContentIsPassthrough() {
+/// The range comes from the live edit session and the pieces from the
+/// document, so a document shortened under a session would otherwise reach
+/// `splitTspanRange`'s precondition. Twin: Rust
+/// `a_range_past_the_content_changes_nothing`.
+@Test func aRangePastTheContentChangesNothing() {
     let base = [Tspan(id: 0, content: "hi")]
-    let overrides = Tspan(id: 0, content: "", fontWeight: "bold")
-    let out = applyOverridesToTspanRange(base, charStart: 1, charEnd: 5,
-                                          overrides: overrides)
-    #expect(out == base)
+    #expect(laid(base, 1, 5, bold) == base)
 }
 
-@Test func applyOverridesMergesAdjacentEqual() {
-    let base = [
-        Tspan(id: 0, content: "foo"),
-        Tspan(id: 1, content: "bar"),
-    ]
-    let overrides = Tspan(id: 0, content: "", fontWeight: "bold")
-    let out = applyOverridesToTspanRange(base, charStart: 0, charEnd: 6,
-                                          overrides: overrides)
-    #expect(out.count == 1)
-    #expect(out[0].content == "foobar")
+@Test func neighboursThatBecomeTheSameAreJoined() {
+    let out = laid([Tspan(id: 0, content: "foo"), Tspan(id: 1, content: "bar")], 0, 6, bold)
+    #expect(out.map(\.content) == ["foobar"])
     #expect(out[0].fontWeight == "bold")
 }
 
-// MARK: - Phase 3 complex attrs (line-height, tracking, baseline-shift, aa)
-
-private func _defaultElemText() -> Element {
-    .text(Text(x: 0, y: 0, content: "",
-                fontFamily: "sans-serif", fontSize: 16,
-                fontWeight: "normal", fontStyle: "normal",
-                textDecoration: "", textTransform: "", fontVariant: "",
-                baselineShift: "", lineHeight: "", letterSpacing: "",
-                xmlLang: "", aaMode: "", rotate: ""))
-}
-
-private func _alignedPanelSwift() -> [String: Any] {
-    return [
-        "font_family": "sans-serif",
-        "font_size": 16.0,
-        "style_name": "Regular",
-        "all_caps": false, "small_caps": false,
-        "superscript": false, "subscript": false,
-        "underline": false, "strikethrough": false,
-        "language": "",
-        "character_rotation": 0.0,
-        "leading": 16.0 * 1.2,   // auto default
-        "tracking": 0.0,
-        "baseline_shift": 0.0,
-        "anti_aliasing": "Sharp",
-    ]
-}
-
-@Test func templateLeadingDiffersFromAuto() {
-    var panel = _alignedPanelSwift()
-    panel["leading"] = 32.0  // 2× font_size → non-auto
-    let tpl = buildPanelPendingTemplate(panel, _defaultElemText())
-    #expect(tpl != nil)
-    #expect(tpl?.lineHeight == 32.0)
-}
-
-@Test func templateTrackingDiffersFromZero() {
-    var panel = _alignedPanelSwift()
-    panel["tracking"] = 50.0
-    let tpl = buildPanelPendingTemplate(panel, _defaultElemText())
-    #expect(tpl != nil)
-    #expect(abs((tpl?.letterSpacing ?? 0) - 0.05) < 1e-9)
-}
-
-@Test func templateBaselineShiftNumeric() {
-    var panel = _alignedPanelSwift()
-    panel["baseline_shift"] = 3.0
-    let tpl = buildPanelPendingTemplate(panel, _defaultElemText())
-    #expect(tpl != nil)
-    #expect(tpl?.baselineShift == 3.0)
-}
-
-@Test func templateBaselineShiftSkippedWhenSuperOn() {
-    var panel = _alignedPanelSwift()
-    panel["superscript"] = true
-    panel["baseline_shift"] = 3.0  // should be ignored
-    let tpl = buildPanelPendingTemplate(panel, _defaultElemText())
-    if let t = tpl {
-        #expect(t.baselineShift == nil)
-    }
-}
-
-@Test func templateAntiAliasingDiffersFromSharp() {
-    var panel = _alignedPanelSwift()
-    panel["anti_aliasing"] = "Smooth"
-    let tpl = buildPanelPendingTemplate(panel, _defaultElemText())
-    #expect(tpl != nil)
-    #expect(tpl?.jasAaMode == "Smooth")
-}
-
-@Test func fullOverridesIncludesComplexAttrs() {
-    let panel = _alignedPanelSwift()
-    let t = buildPanelFullOverrides(panel)
-    // Full builder always writes these fields.
-    #expect(t.lineHeight != nil)
-    #expect(t.letterSpacing != nil)
-    #expect(t.baselineShift != nil)
-    #expect(t.jasAaMode != nil)
+@Test func whatIsTheTextsOwnInAnyCaseIsLeftOut() {
+    let out = laid([Tspan(id: 0, content: "foo", fontWeight: "bold")], 0, 3, Tspan(id: 0, fontWeight: "normal"))
+    #expect(out == [Tspan(id: 0, content: "foo")])
 }
 
 // MARK: - identity-omission
@@ -831,174 +639,327 @@ private func _alignedPanelSwift() -> [String: Any] {
     #expect(out.lineHeight == nil)
 }
 
-@Test func identityOmitEndToEndPerRangeWrite() {
-    // Applying fontWeight=normal to a bold range where the element
-    // is also normal should collapse all the way to a single plain
-    // tspan via identity-omission + merge.
-    let base = [Tspan(id: 0, content: "foo", fontWeight: "bold")]
-    let overrides = Tspan(id: 0, content: "", fontWeight: "normal")
-    let elem = Element.text(emptyTextElem(x: 0, y: 0, width: 0, height: 0))
-    let out = applyOverridesToTspanRange(
-        base, charStart: 0, charEnd: 3, overrides: overrides, elem: elem)
-    #expect(out.count == 1)
-    #expect(out[0].content == "foo")
-    #expect(out[0].fontWeight == nil)
-}
+// MARK: - one law for a part of a text
 
+private let characterPanel = "character_panel_content"
 
-/// Item 271: `character_apply/panel_edit_routes.json` — range and caret routes
-/// preserve foreign element values identically to the whole-element law (269).
-@Test func foreignValuesAgreeAcrossAllThreeRoutes() throws {
+/// The cases of a shared file, by its path under `test_fixtures`.
+private func readFixture(_ path: String) throws -> [[String: Any]] {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-    let data = try Data(contentsOf: root
-        .appendingPathComponent("test_fixtures")
-        .appendingPathComponent("character_apply/panel_edit_routes.json"))
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures/\(path)"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-    let cases = try #require(fixture["cases"] as? [[String: Any]])
-    #expect(cases.count >= 21)
+    return try #require(fixture["cases"] as? [[String: Any]])
+}
 
+/// A piece of the shared files as a tspan.
+private func pieceFrom(_ settings: [String: Any]) -> Tspan {
+    var t = Tspan.defaultTspan()
+    for (key, v) in settings {
+        switch key {
+        case "content": t.content = v as? String ?? ""
+        case "font_family": t.fontFamily = v as? String
+        case "font_size": t.fontSize = jsonNumber(v)
+        case "font_weight": t.fontWeight = v as? String
+        case "font_style": t.fontStyle = v as? String
+        case "text_decoration": t.textDecoration = v as? [String]
+        case "text_transform": t.textTransform = v as? String
+        case "font_variant": t.fontVariant = v as? String
+        case "baseline_shift": t.baselineShift = jsonNumber(v)
+        case "line_height": t.lineHeight = jsonNumber(v)
+        case "letter_spacing": t.letterSpacing = jsonNumber(v)
+        case "rotate": t.rotate = jsonNumber(v)
+        case "xml_lang": t.xmlLang = v as? String
+        case "jas_aa_mode": t.jasAaMode = v as? String
+        default: Issue.record("a piece's setting this runner does not read: \(key)")
+        }
+    }
+    return t
+}
+
+/// What a piece holds of its own, by the names of the shared files.
+private func settings(_ t: Tspan) -> [String: Any] {
+    let all: [String: Any?] = [
+        "font_family": t.fontFamily, "font_size": t.fontSize, "font_weight": t.fontWeight,
+        "font_style": t.fontStyle, "text_decoration": t.textDecoration, "text_transform": t.textTransform,
+        "font_variant": t.fontVariant, "baseline_shift": t.baselineShift, "line_height": t.lineHeight,
+        "letter_spacing": t.letterSpacing, "rotate": t.rotate, "xml_lang": t.xmlLang, "jas_aa_mode": t.jasAaMode,
+    ]
+    return all.compactMapValues { $0 }
+}
+
+/// A text of 30 pt with a caret or a range in it, open in the Type tool, the
+/// Character panel's store at its defaults, as the dock seeds it.
+@MainActor private func typing(_ text: Text, _ lo: Int, _ hi: Int) throws -> (model: Model, letter: (String) -> Void) {
+    let model = Model()
+    model.setDocumentForTest(Document(layers: [Layer(name: "Layer", children: [.text(text)])],
+                                      selectedLayer: 0, selection: [ElementSelection(path: [0, 0])]))
+    let ctx = ToolContext(
+        model: model, controller: Controller(model: model),
+        hitTestSelection: { _ in false }, hitTestHandle: { _ in nil }, hitTestText: { _ in nil },
+        hitTestPathCurve: { _, _ in nil }, requestUpdate: {}, drawElementOverlay: { _, _, _ in })
+    let tool = TypeTool()
+    tool.onPress(ctx, x: text.x + 5, y: text.y + 5, shift: false, alt: false)
+    tool.onRelease(ctx, x: text.x + 5, y: text.y + 5, shift: false, alt: false)
+    let session = try #require(model.currentEditSession, "the press opened the text")
+    session.setInsertion(lo, extend: false)
+    session.setInsertion(hi, extend: true)
+    model.stateStore.initPanel(characterPanel,
+                               defaults: try #require(WorkspaceData.load()).panelStateDefaults(characterPanel))
+    return (model, { _ = tool.onKeyEvent(ctx, $0, KeyMods()) })
+}
+
+private func pieces(_ model: Model) -> [Tspan] {
+    guard case .text(let t) = model.document.getElement([0, 0]) else { return [] }
+    return t.tspans.map { var p = $0; p.id = 0; return p }
+}
+
+/// The shared presses on a part of a text (rows 909, 910, 911): each field
+/// committed as a widget commits it, in a real typing session, and what the
+/// panel shows at the end.
+@MainActor @Test func pressesOnAPartOfATextFollowTheSharedCases() throws {
+    let cases = try readFixture("character_apply/panel_presses.json")
+    #expect(cases.count >= 51)
     for c in cases {
         let name = try #require(c["name"] as? String)
-        let route = try #require(c["route"] as? String)
-        let field = try #require(c["field"] as? String)
-        let group = try #require(CharacterEditGroup.fromField(field), "\(name): unknown field \(field)")
-        let b = (c["base"] as? [String: Any]) ?? [:]
-        let text = Text(
-            x: 0, y: 0, content: "hello world",
-            fontFamily: "Helvetica", fontSize: 12.0,
-            fontWeight: "normal", fontStyle: "normal",
-            textDecoration: (b["text_decoration"] as? String) ?? "",
-            textTransform: (b["text_transform"] as? String) ?? "",
-            fontVariant: (b["font_variant"] as? String) ?? "",
-            baselineShift: (b["baseline_shift"] as? String) ?? "",
-            lineHeight: "", letterSpacing: (b["letter_spacing"] as? String) ?? "",
-            xmlLang: "", aaMode: "", rotate: "",
-            horizontalScale: "", verticalScale: "", kerning: ""
-        )
-        let elem = Element.text(text)
-        let base = try #require(CharacterAttrs(element: elem))
-
-        var panel: [String: Any] = [
-            "font_family": "Helvetica",
-            "style_name": "Regular",
-            "font_size": 12.0,
-            "leading": 12.0 * 1.2,
-            "tracking": 0.0,
-            "underline": false,
-            "strikethrough": false,
-            "all_caps": false,
-            "small_caps": false,
-            "superscript": false,
-            "subscript": false,
-            "baseline_shift": 0.0,
-            "language": "",
-            "character_rotation": 0.0,
-            "anti_aliasing": "Sharp",
-        ]
-        if let p = c["panel"] as? [String: Any] {
-            for (k, v) in p { panel[k] = v }
+        var text = Text(x: 20, y: 40, tspans: [], fontFamily: "Helvetica", fontSize: 30,
+                        fontWeight: "normal", fontStyle: "normal", fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+        for (key, v) in try #require(c["text"] as? [String: String], "\(name): text") {
+            switch key {
+            case "font_family": text.fontFamily = v
+            case "font_weight": text.fontWeight = v
+            case "text_decoration": text.textDecoration = v
+            case "baseline_shift": text.baselineShift = v
+            case "rotate": text.rotate = v
+            case "xml_lang": text.xmlLang = v
+            default: Issue.record("a text setting this runner does not read: \(key)")
+            }
         }
-        let normPanel = characterPanelWithElementSiblings(panel, base: base, group: group)
-
-        if route == "range" {
-            let ov = restrictTspanOverrides(
-                buildPanelFullOverrides(normPanel, base: base),
-                to: group
-            )
-            if let want = c["expect_text_decoration"] as? [String] {
-                #expect(ov.textDecoration == want, "\(name): range textDecoration")
+        text.tspans = try #require(c["pieces"] as? [[String: Any]]).enumerated().map { i, p in
+            var t = pieceFrom(p)
+            t.id = UInt32(i)
+            return t
+        }
+        let caret = c["caret"] as? Int
+        let range = c["range"] as? [Int] ?? [caret ?? 0, caret ?? 0]
+        let (model, letter) = try typing(text, range[0], range[1])
+        if caret == nil && c["range"] == nil { model.endTyping() }
+        let shown = { try #require(characterPanelLiveOverrides(model: model)?[$0], "\(name): \($0)") }
+        for press in try #require(c["presses"] as? [[Any]]) {
+            let field = try #require(press[0] as? String)
+            if press.count == 1 {
+                // A button writes the opposite of what the panel shows.
+                let on = try #require(try shown(field) as? Bool)
+                commitPanelWidgetValue(model: model, panelId: characterPanel, key: field, value: !on)
+            } else if field == "type" {
+                letter(try #require(press[1] as? String))
+            } else if press[1] is NSNull {
+                // The cleared Leading field, by its own widget.
+                let panel = try #require(WorkspaceData.load()?.panel(characterPanel))
+                let widget = try #require(WidgetEvent.findWidget(in: panel["content"], id: "ch_\(field)"))
+                let cleared = PanelWidgetEvents(
+                    model: model, panelId: characterPanel,
+                    scope: ["panel": model.stateStore.getPanelState(characterPanel), "state": model.stateStore.getAll()]
+                ).commit(widget, text: "")
+                #expect(cleared.bindWritten, "\(name): the cleared field was committed")
+            } else {
+                commitPanelWidgetValue(model: model, panelId: characterPanel, key: field, value: press[1])
             }
-            if let want = c["expect_text_transform"] as? String {
-                #expect(ov.textTransform == want, "\(name): range textTransform")
+        }
+        let want = try #require((c["expected"] ?? c["pieces"]) as? [[String: Any]]).map(pieceFrom)
+        let got = pieces(model)
+        #expect(got == want, "\(name): \(got.map { "\($0.content) \(settings($0))" })")
+        for (field, want) in c["shown"] as? [String: Any] ?? [:] {
+            let got = try shown(field)
+            let same: Bool
+            switch got {
+            case let on as Bool: same = on == (want as? Bool)
+            case let n as Double: same = jsonNumber(want).map { abs($0 - n) < 1e-9 } ?? false
+            case let word as String: same = word == want as? String
+            default: same = got is NSNull && want is NSNull
             }
-            if let want = c["expect_font_variant"] as? String {
-                #expect(ov.fontVariant == want, "\(name): range fontVariant")
-            }
-            if let want = c["expect_letter_spacing"] as? Double {
-                let got = try #require(ov.letterSpacing, "\(name): range expected non-nil letterSpacing")
-                #expect(abs(got - want) <= 1e-12, "\(name): range letterSpacing got=\(got) want=\(want)")
-                if want == 0.0 {
-                    #expect(got.sign == .plus, "\(name): range letterSpacing should be +0.0")
-                }
-            }
-            if (c["expect_letter_spacing_none"] as? Bool) == true {
-                #expect(ov.letterSpacing == nil, "\(name): range letterSpacing should stay nil")
-            }
-            if let want = c["expect_baseline_shift"] as? Double {
-                let got = try #require(ov.baselineShift, "\(name): range expected non-nil baselineShift")
-                #expect(abs(got - want) <= 1e-12, "\(name): range baselineShift got=\(got) want=\(want)")
-            }
-            if (c["expect_baseline_shift_none"] as? Bool) == true {
-                #expect(ov.baselineShift == nil, "\(name): range baselineShift should stay nil")
-            }
-        } else {
-            let tpl = buildPanelPendingTemplate(normPanel, elem)
-            if (c["expect_template_none"] as? Bool) == true {
-                #expect(tpl == nil, "\(name): expected nil template")
-                continue
-            }
-            let got = try #require(tpl, "\(name): expected non-nil template")
-            if let want = c["expect_font_size"] as? Double {
-                #expect(got.fontSize == want, "\(name): caret fontSize")
-            }
-            if let want = c["expect_text_decoration"] as? [String] {
-                #expect(got.textDecoration == want, "\(name): caret textDecoration")
-            }
-            if (c["expect_text_decoration_none"] as? Bool) == true {
-                #expect(got.textDecoration == nil, "\(name): caret textDecoration should stay nil")
-            }
-            if let want = c["expect_text_transform"] as? String {
-                #expect(got.textTransform == want, "\(name): caret textTransform")
-            }
-            if (c["expect_text_transform_none"] as? Bool) == true {
-                #expect(got.textTransform == nil, "\(name): caret textTransform should stay nil")
-            }
-            if let want = c["expect_font_variant"] as? String {
-                #expect(got.fontVariant == want, "\(name): caret fontVariant")
-            }
-            if (c["expect_font_variant_none"] as? Bool) == true {
-                #expect(got.fontVariant == nil, "\(name): caret fontVariant should stay nil")
-            }
-            if let want = c["expect_letter_spacing"] as? Double {
-                let gotLs = try #require(got.letterSpacing, "\(name): caret expected non-nil letterSpacing")
-                #expect(abs(gotLs - want) <= 1e-12, "\(name): caret letterSpacing got=\(gotLs) want=\(want)")
-                if want == 0.0 {
-                    #expect(gotLs.sign == .plus, "\(name): caret letterSpacing should be +0.0")
-                }
-            }
-            if (c["expect_letter_spacing_none"] as? Bool) == true {
-                #expect(got.letterSpacing == nil, "\(name): caret letterSpacing should stay nil")
-            }
-            if let want = c["expect_baseline_shift"] as? Double {
-                let gotBs = try #require(got.baselineShift, "\(name): caret expected non-nil baselineShift")
-                #expect(abs(gotBs - want) <= 1e-12, "\(name): caret baselineShift got=\(gotBs) want=\(want)")
-            }
-            if (c["expect_baseline_shift_none"] as? Bool) == true {
-                #expect(got.baselineShift == nil, "\(name): caret baselineShift should stay nil")
-            }
+            #expect(same, "\(name): \(field) shows \(got), want \(want)")
         }
     }
 }
 
+/// The panel is told of every change of the letters it shows, in both text
+/// tools and by the double click, and of nothing once typing is over.
+@MainActor @Test func thePanelIsToldWhenTheLettersItShowsChange() throws {
+    let model = Model()
+    let session = TextEditSession(path: [0, 0], target: .textPath, content: "Hello", insertion: 0)
+    model.beginTyping(session)
+    var before = model.panelStateVersion
+    func told(_ what: String, _ change: () -> Void) {
+        change()
+        #expect(model.panelStateVersion != before, "\(what)")
+        before = model.panelStateVersion
+    }
+    told("the caret moves") { session.setInsertion(2, extend: false) }
+    told("the range grows") { session.setInsertion(4, extend: true) }
+    told("all is selected") { session.selectAll() }
+    told("a range is dropped") { session.setInsertion(5, extend: false) }
+    told("a press waits") { session.setPendingOverride(Tspan(fontWeight: "bold")) }
+    told("what waits is dropped") { session.clearPendingOverride() }
+    session.setInsertion(5, extend: false)
+    #expect(model.panelStateVersion == before, "nothing changed")
+}
 
-/// Item 288: Swift range Superscript raises (+0.35 * fontSize) and Subscript
-/// lowers (-0.20 * fontSize), matching CHARACTER.md:434 (+ = up) and the canvas.
-@Test func rangeSuperscriptPositiveSubscriptNegative() throws {
-    var supPanel = _alignedPanelSwift()
-    supPanel["font_size"] = 20.0
-    supPanel["superscript"] = true
-    supPanel["subscript"] = false
-    let supOv = buildPanelFullOverrides(supPanel)
-    let supBs = try #require(supOv.baselineShift)
-    #expect(abs(supBs - 7.0) <= 1e-12, "superscript on 20pt range should be +7.0, got \(supBs)")
+/// Letters of several sizes show no size, so a cleared Leading takes 120 % of
+/// the text's own; letters of one size, of theirs.
+@MainActor @Test func aClearedLeadingOverSeveralSizesIsTheTextsOwn() throws {
+    let text = Text(x: 20, y: 40, tspans: [Tspan(id: 0, content: "ab", fontSize: 20, lineHeight: 50), Tspan(id: 1, content: "cd")],
+                    fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal",
+                    lineHeight: "50pt", fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+    let panel = try #require(WorkspaceData.load()?.panel(characterPanel))
+    let widget = try #require(WidgetEvent.findWidget(in: panel["content"], id: "ch_leading"))
+    for (hi, want) in [(4, 36.0), (2, 24.0)] {
+        let (model, _) = try typing(text, 0, hi)
+        _ = PanelWidgetEvents(
+            model: model, panelId: characterPanel,
+            scope: ["panel": model.stateStore.getPanelState(characterPanel), "state": model.stateStore.getAll()]
+        ).commit(widget, text: "")
+        #expect(pieces(model).first?.lineHeight == want, "the first \(hi) letters")
+    }
+}
 
-    var subPanel = _alignedPanelSwift()
-    subPanel["font_size"] = 20.0
-    subPanel["superscript"] = false
-    subPanel["subscript"] = true
-    let subOv = buildPanelFullOverrides(subPanel)
-    let subBs = try #require(subOv.baselineShift)
-    #expect(abs(subBs - (-4.0)) <= 1e-12, "subscript on 20pt range should be -4.0, got \(subBs)")
+/// A text on a path shows its letters too.
+@MainActor @Test func aRangeOfATextOnAPathIsShown() throws {
+    let model = Model()
+    let tp = TextPath(d: [.moveTo(0, 100), .lineTo(200, 100)],
+                      tspans: [Tspan(id: 0, content: "ab", fontWeight: "bold"), Tspan(id: 1, content: "cd")])
+    model.setDocumentForTest(Document(layers: [Layer(name: "Layer", children: [.textPath(tp)])],
+                                      selectedLayer: 0, selection: [ElementSelection(path: [0, 0])]))
+    let session = TextEditSession(path: [0, 0], target: .textPath, content: "abcd", insertion: 0)
+    model.beginTyping(session)
+    session.setInsertion(2, extend: true)
+    #expect(characterPanelLiveOverrides(model: model)?["style_name"] as? String == "Bold")
+}
+
+/// A menu command over letters that differ leaves the store its numbers.
+@MainActor @Test func aMenuCommandLaysNoBlankOverTheStore() throws {
+    let text = Text(x: 20, y: 40, tspans: [Tspan(id: 0, content: "ab", fontSize: 20), Tspan(id: 1, content: "cd")],
+                    fontFamily: "Helvetica", fontSize: 30, fontWeight: "normal", fontStyle: "normal",
+                    fill: Fill(color: Color(r: 0, g: 0, b: 0)))
+    let (model, _) = try typing(text, 0, 4)
+    #expect(characterPanelLiveOverrides(model: model)?["font_size"] is NSNull)
+    var layout = WorkspaceLayout.defaultLayout()
+    let addr = PanelAddr(group: GroupAddr(dockId: DockId(0), groupIdx: 0), panelIdx: 0)
+    panelDispatch(.character, cmd: "toggle_all_caps", addr: addr, layout: &layout, model: model)
+    #expect(jsonNumber(model.stateStore.getPanel(characterPanel, "font_size")) == 12)
+    #expect(pieces(model).map(\.textTransform) == ["uppercase", "uppercase"])
+}
+
+/// What a piece is drawn with: each setting of its own over the text's.
+@Test func aPieceIsDrawnWithItsOwnSettingsOverTheTexts() throws {
+    let base = try #require(CharacterAttrs(element: .text(Text(
+        x: 0, y: 0, content: "", fontFamily: "Georgia", fontSize: 30, fontWeight: "bold", fontStyle: "italic",
+        textDecoration: "underline", textTransform: "uppercase", fontVariant: "small-caps", baselineShift: "4pt",
+        lineHeight: "40pt", letterSpacing: "0.08em", xmlLang: "fr", aaMode: "Crisp", rotate: "15",
+        horizontalScale: "120", verticalScale: "80", kerning: "Optical"))))
+    #expect(attrsOver(base, Tspan.defaultTspan()) == base)
+    let drawn = attrsOver(base, pieceFrom([
+        "font_family": "Futura", "font_size": 7.0, "font_weight": "300", "font_style": "oblique",
+        "text_decoration": ["overline", "underline"], "text_transform": "capitalize", "font_variant": "petite-caps",
+        "baseline_shift": -2.5, "line_height": 9.0, "letter_spacing": 0.125, "rotate": 33.0,
+        "xml_lang": "de", "jas_aa_mode": "Strong"]))
+    #expect(drawn == CharacterAttrs(
+        fontFamily: "Futura", fontSize: 7, fontWeight: "300", fontStyle: "oblique",
+        textDecoration: "overline underline", textTransform: "capitalize", fontVariant: "petite-caps",
+        baselineShift: "-2.5pt", lineHeight: "9pt", letterSpacing: "0.125em", xmlLang: "de", aaMode: "Strong",
+        rotate: "33", horizontalScale: "120", verticalScale: "80", kerning: "Optical"))
+    let zero = attrsOver(base, Tspan(baselineShift: 0, letterSpacing: 0, rotate: 0))
+    #expect([zero.baselineShift, zero.letterSpacing, zero.rotate] == ["", "", ""])
+}
+
+/// The first letter of a paragraph joins its first letters and not its marker;
+/// in an empty text it joins the empty piece.
+@Test func aLetterJoinsNoParagraphMarker() {
+    for letters in ["ab", ""] {
+        let first = Tspan(id: 1, content: letters, fontWeight: "bold")
+        #expect(pieceALetterJoins([Tspan(id: 0, jasRole: "paragraph"), first], 0) == first, "'\(letters)'")
+    }
+    #expect(pieceALetterJoins([Tspan(id: 0, content: "ab")], 3) == nil)
+}
+
+/// Superscript and Subscript on a piece: 35 % of ITS size up, 20 % down, on a
+/// range and for the letter typed next. The Mac's alone until a piece can hold
+/// the word (CHARACTER.md, Super / sub on a part of a text).
+@MainActor @Test func aPieceIsRaisedByItsOwnSize() throws {
+    let own = [Tspan(id: 0, content: "ab", fontSize: 20), Tspan(id: 1, content: "cd")]
+    func text() -> Text { Text(x: 20, y: 40, tspans: own, fontFamily: "Helvetica", fontSize: 30) }
+    for (field, up) in [("superscript", 0.35), ("subscript", -0.20)] {
+        let (range, _) = try typing(text(), 0, 4)
+        commitPanelWidgetValue(model: range, panelId: characterPanel, key: field, value: true)
+        let shifts = pieces(range).map { $0.baselineShift ?? 0 }
+        #expect(shifts.count == 2 && abs(shifts[0] - 20 * up) < 1e-9 && abs(shifts[1] - 30 * up) < 1e-9, "\(field): \(shifts)")
+        #expect(pieces(range).map(\.fontSize) == [20, nil], "\(field): the size is not the shift's to change")
+        let (caret, letter) = try typing(text(), 2, 2)
+        commitPanelWidgetValue(model: caret, panelId: characterPanel, key: field, value: true)
+        letter("x")
+        let typed = pieces(caret)
+        #expect(typed.map(\.content) == ["ab", "x", "cd"] && typed.map(\.fontSize) == [20, 20, nil], "\(field)")
+        #expect(typed.count == 3 && abs((typed[1].baselineShift ?? 0) - 20 * up) < 1e-9, "\(field): \(typed.map(\.baselineShift))")
+    }
+}
+
+/// A group no piece can hold costs no undo step, on a range or at a caret, and
+/// leaves nothing waiting.
+@MainActor @Test func aKerningWhileTypingDoesNothingAtAll() throws {
+    for hi in [0, 2] {
+        let (model, _) = try typing(Text(x: 20, y: 40, content: "abcd", fontFamily: "Helvetica", fontSize: 30), 0, hi)
+        for (field, value) in [("kerning", "Optical"), ("vertical_scale", 50.0), ("horizontal_scale", 50.0)] as [(String, Any)] {
+            commitPanelWidgetValue(model: model, panelId: characterPanel, key: field, value: value)
+        }
+        #expect(!model.canUndo && model.currentEditSession?.hasPendingOverride == false, "to \(hi)")
+        #expect(CharacterAttrs(element: model.document.getElement([0, 0]))?.kerning == "")
+    }
+}
+
+/// Item 271: `character_apply/panel_edit_routes.json`: one press on one piece
+/// with nothing of its own keeps a value of the text's that the panel can not
+/// write. A caret's letter leaves out what is the text's own, as it does when
+/// it is typed; a range's piece is shown before that.
+@Test func foreignValuesAgreeAcrossAllThreeRoutes() throws {
+    let cases = try readFixture("character_apply/panel_edit_routes.json")
+    #expect(cases.count >= 21)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let field = try #require(c["field"] as? String)
+        let group = try #require(CharacterEditGroup.fromField(field), "\(name): unknown field \(field)")
+        let b = try #require(c["base"] as? [String: String], "\(name): base")
+        let elem = Element.text(Text(
+            x: 0, y: 0, content: "hello world", fontFamily: "Helvetica", fontSize: 12,
+            fontWeight: "normal", fontStyle: "normal",
+            textDecoration: b["text_decoration"] ?? "", textTransform: b["text_transform"] ?? "",
+            fontVariant: b["font_variant"] ?? "", baselineShift: b["baseline_shift"] ?? "",
+            letterSpacing: b["letter_spacing"] ?? ""))
+        let store = StateStore()
+        store.initPanel(characterPanel, defaults: characterPanelDefaults)
+        for (k, v) in try #require(c["panel"] as? [String: Any]) { store.setPanel(characterPanel, k, v) }
+        var piece = Tspan.defaultTspan()
+        pressOnPiece(&piece, drawn: try #require(CharacterAttrs(element: elem)), store: store, group: group)
+        if c["route"] as? String == "caret" { piece = identityOmitTspan(piece, elem) }
+        if c["expect_template_none"] as? Bool == true {
+            #expect(piece == Tspan.defaultTspan(), "\(name)")
+            continue
+        }
+        let got = settings(piece)
+        for (key, want) in c where key.hasPrefix("expect_") {
+            var k = String(key.dropFirst("expect_".count))
+            if k.hasSuffix("_none") {
+                k.removeLast("_none".count)
+                #expect(got[k] == nil, "\(name): \(k)")
+            } else if let word = want as? String {
+                #expect(got[k] as? String == word, "\(name): \(k)")
+            } else if let list = want as? [String] {
+                #expect(got[k] as? [String] == list, "\(name): \(k)")
+            } else {
+                let n = try #require(jsonNumber(want), "\(name): \(k)")
+                let g = try #require(got[k] as? Double, "\(name): no \(k)")
+                #expect(abs(g - n) <= 1e-12 && g.sign == n.sign, "\(name): \(k) got=\(g) want=\(n)")
+            }
+        }
+    }
 }

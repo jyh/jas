@@ -12,6 +12,10 @@ import Testing
     #expect(numberInputText(14.399999999999999) == "14.4")
     #expect(numberInputText(100.0) == "100")
     #expect(numberInputText(0.125) == "0.125")
+    // No number, a blank field; a word (Kerning's Auto) shows the least.
+    let ctx: [String: Any] = ["panel": ["v": NSNull(), "n": 7, "w": "Auto"] as [String: Any]]
+    let shown = { numberInputText(numberInputValue($0, least: 1, context: ctx)) }
+    #expect(["panel.v", "panel.n", "panel.w", nil].map(shown) == ["", "7", "1", "1"])
     let here = URL(fileURLWithPath: #filePath)
     let view = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Sources/Interpreter/YamlPanelBodyView.swift")
