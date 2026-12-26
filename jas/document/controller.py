@@ -1861,7 +1861,7 @@ class Controller:
         moved: dict[tuple[int, ...], list] = {}
 
         def _flatten(children, ancestor_locked: bool, old_anc: list,
-                     parent_path: tuple[int, ...], dissolved: bool) -> tuple:
+                     parent_path: tuple[int, ...]) -> tuple:
             nonlocal changed
             result = []
             for child in children:
@@ -1874,16 +1874,12 @@ class Controller:
                         result.append(item)
                 elif isinstance(child, Group):
                     my_path = parent_path + (len(result),)
-                    if dissolved:
-                        moved[my_path] = old_anc
                     child_anc = old_anc + ([child.transform] if child.transform is not None else [])
                     result.append(replace(
                         child,
-                        children=_flatten(child.children, locked, child_anc, my_path, False),
+                        children=_flatten(child.children, locked, child_anc, my_path),
                     ))
                 else:
-                    if dissolved:
-                        moved[parent_path + (len(result),)] = old_anc
                     result.append(child)
             return tuple(result)
 
@@ -1903,7 +1899,7 @@ class Controller:
                     child_anc = old_anc + ([child.transform] if child.transform is not None else [])
                     rebuilt = replace(
                         child,
-                        children=_flatten(child.children, locked, child_anc, my_path, False),
+                        children=_flatten(child.children, locked, child_anc, my_path),
                     )
                     items.append((rebuilt, old_anc))
                 else:
@@ -1918,7 +1914,6 @@ class Controller:
                     layer.locked,
                     [layer.transform] if layer.transform is not None else [],
                     (i,),
-                    False,
                 ),
             )
             for i, layer in enumerate(doc.layers)
