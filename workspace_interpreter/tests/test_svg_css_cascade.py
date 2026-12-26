@@ -220,7 +220,21 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 536)
+    _each_twin(SPELLINGS_PATH, 540)
+
+
+def test_a_stroke_with_a_pattern_keeps_its_line():
+    """Row 900: a pattern is not read, and its line stays, in black; a link to nothing has none."""
+    src = (
+        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg">'
+        '<defs><g><pattern id="p 1" width="4" height="4"/></g><s:pattern id="q"/></defs>'
+        '<rect width="40" height="40" stroke-width="12" stroke="url(#p%201)"/><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/><rect width="40" height="40" stroke-width="12" stroke="url(#no)"/></svg>'
+    )
+    said = [e.stroke and (e.stroke.color.to_rgba(), e.stroke.width) for e in svg_to_document(src).layers[0].children if hasattr(e, "stroke")]
+    assert said == [((0.0, 0.0, 0.0, 1.0), 9.0), ((0.0, 0.0, 0.0, 1.0), 9.0), None]
+    # The next file does not see the patterns of this one.
+    after = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" stroke-width="12" stroke="url(#q)"/></svg>'
+    assert svg_to_document(after).layers[0].children[0].stroke is None
 
 
 def test_text_range_translucent_color_folds_alpha_into_opacity():

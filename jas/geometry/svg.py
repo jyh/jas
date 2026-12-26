@@ -2228,7 +2228,7 @@ def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
         val = node.get("fill")
     if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
-    if _paint_url_id(val) is not None:
+    if _split_paint_url(val) is not None:
         fb = _paint_fallback(val)
         if not fb or _ascii_lower(fb) == "none":
             return None
@@ -2245,14 +2245,11 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         val = node.get("stroke")
     if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
-    gid = _paint_url_id(val)
-    if gid is not None:
-        c = _parse_color_opt(_paint_fallback(val))
-        if c is None:
-            if gid in _ACTIVE_STD_GRADIENTS or _parse_jas_gradient_attr(node, "stroke-gradient") is not None:
-                c = RgbColor(0.0, 0.0, 0.0)
-            else:
-                return None
+    if _split_paint_url(val) is not None:
+        # Black holds the line's width for a gradient, or for a pattern, which is
+        # not read; `_apply_gradient_attrs` takes it off where the link names nothing.
+        fb = _paint_fallback(val)
+        c = (_parse_color(fb) if fb and _ascii_lower(fb) != "none" else None) or RgbColor(0.0, 0.0, 0.0)
     else:
         c = _parse_color(val)
         if c is None:
@@ -2393,6 +2390,8 @@ _STD_GRADIENT_INHERITED = (
 )
 
 _ACTIVE_STD_GRADIENTS: dict[str, dict] = {}
+# The ids of the file's patterns, which are not read (row 900).
+_ACTIVE_PATTERNS: set[str] = set()
 
 
 def _absolute_length_px(s: str) -> float | None:
@@ -3223,15 +3222,17 @@ def _apply_gradient_attrs(
 
     def _std(prop: str, text_no_slot: bool = False) -> tuple[str, object, str] | None:
         nonlocal bbox, obb_bbox, empty_obb
-        if not _ACTIVE_STD_GRADIENTS:
-            return None
         raw = here.get(prop)
         if not raw:
             return None
         raw = _resolve_paint_current_color(raw, here.get("color", "rgb(0,0,0)"))
-        gid = _paint_url_id(raw)
-        if not gid or gid not in _ACTIVE_STD_GRADIENTS:
+        if _split_paint_url(raw) is None:
             return None
+        gid = _paint_url_id(raw)
+        if gid not in _ACTIVE_STD_GRADIENTS:
+            # The colour after the link, or nothing. A pattern is there and is not
+            # read: its line stays, in black.
+            return None if gid in _ACTIVE_PATTERNS else ("fallback", None, raw)
         if text_no_slot:
             kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
             return (kind, payload, raw)
@@ -3713,9 +3714,9 @@ def _parse_text_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
         val = node.get("stroke")
     if val is None or _ascii_lower(_trim_svg_ws(val)) == "none":
         return None
-    gid = _paint_url_id(val)
     stop_alpha = 1.0
-    if gid is not None:
+    if _split_paint_url(val) is not None:
+        gid = _paint_url_id(val)
         if gid in _ACTIVE_STD_GRADIENTS:
             kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
             if kind in ("solid", "first_stop") and payload is not None:
@@ -3758,8 +3759,8 @@ def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -
         low = _ascii_lower(_trim_svg_ws(raw_stroke))
         if low in ("none", "transparent"):
             return "none"
-        gid = _paint_url_id(raw_stroke)
-        if gid is not None:
+        if _split_paint_url(raw_stroke) is not None:
+            gid = _paint_url_id(raw_stroke)
             if gid in _ACTIVE_STD_GRADIENTS:
                 kind, payload = _resolve_std_gradient(_ACTIVE_STD_GRADIENTS[gid], None, False)
                 if kind in ("solid", "first_stop") and payload is not None:
@@ -3893,7 +3894,7 @@ def _parse_tspan(node, parent_px: float = 16.0, parent_stroke: Stroke | None = N
         tspan_fill = "none"
     else:
         tspan_fill = _parse_text_fill(node)
-        if tspan_fill is None and _paint_url_id(raw_fill) is not None and _is_valid_paint_value(raw_fill):
+        if tspan_fill is None and _split_paint_url(raw_fill) is not None and _is_valid_paint_value(raw_fill):
             tspan_fill = "none"
     tspan_stroke = _parse_tspan_stroke(node, parent_stroke)
     font_family = node.get("font-family")
@@ -19435,10 +19436,10 @@ def _svg_root_to_document(
     if not _defer_flatten:
         _flatten_deep_groups(root)
     global _USER_UNIT_SCALE
-    global _ACTIVE_STD_GRADIENTS, _DEFAULT_MITER_LIMIT
+    global _ACTIVE_STD_GRADIENTS, _ACTIVE_PATTERNS, _DEFAULT_MITER_LIMIT
     global _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS, _ACTIVE_BY_ID, _TARGET_AABBS, _VISITING_CLIPS, _VISITING_MASKS
     prev_unit_scale = _USER_UNIT_SCALE
-    prev_grads = _ACTIVE_STD_GRADIENTS
+    prev_grads, prev_patterns = _ACTIVE_STD_GRADIENTS, _ACTIVE_PATTERNS
     prev_miter = _DEFAULT_MITER_LIMIT
     prev_clips = _ACTIVE_CLIP_PATHS
     prev_masks = _ACTIVE_SAVED_MASKS
@@ -19465,6 +19466,7 @@ def _svg_root_to_document(
         _collect_std_gradients(root, None, found_grads)
         _resolve_std_gradient_hrefs(found_grads)
         _ACTIVE_STD_GRADIENTS = found_grads
+        _ACTIVE_PATTERNS = {n.get("id") for n in root.iter() if _strip_ns(n.tag) == "pattern"} - {None}
         _ACTIVE_CLIP_PATHS, _ACTIVE_SAVED_MASKS = _collect_mask_defs(root)
         _TARGET_AABBS = {}
         _ACTIVE_BY_ID = {}
@@ -19539,7 +19541,7 @@ def _svg_root_to_document(
             print_preferences=parsed_prefs)))
     finally:
         _USER_UNIT_SCALE = prev_unit_scale
-        _ACTIVE_STD_GRADIENTS = prev_grads
+        _ACTIVE_STD_GRADIENTS, _ACTIVE_PATTERNS = prev_grads, prev_patterns
         _DEFAULT_MITER_LIMIT = prev_miter
         _ACTIVE_CLIP_PATHS = prev_clips
         _ACTIVE_SAVED_MASKS = prev_masks

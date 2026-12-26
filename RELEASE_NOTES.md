@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A line whose paint the file does not hold is no longer drawn in black (every app)
+
+**Affects:** an opened or pasted SVG where a shape's `stroke` is a link that names nothing in the file (`url(#gone)`, alone or with `none` or `transparent` after it), or names something that is no paint; and a `fill` or a `stroke` that is a link into another file with a colour after it (`url(other.svg#g) #08f`).
+
+**Before:** the line was black, where a browser draws none. The colour after a link into another file was lost, and the shape had no paint.
+
+**Now:** such a line is not there, and the colour after the link is painted.
+
+**Not changed:** a colour after a link to nothing (`url(#gone) #08f`) paints as before. A line with a pattern, which this app does not read, stays in black, and the notice on opening names the pattern. A file that this app saved with the black line keeps it.
+
+**Pinned by** the five `r900_` pairs of `test_fixtures/svg_css/spellings.json`, each judged in Chrome.
+
 ## 2026-12-26 — A paste lands where its copy stood, in a layer that is moved or scaled too (every app)
 
 **Affects:** Copy, Cut and Paste of a shape in a turned, moved or scaled group, and a paste into a layer that has a transform of its own (many programs write one on every layer).
@@ -87,16 +99,6 @@ Imported SVG `<mask>` elements that omit `x`, `y`, `width`, and `height` now cro
 **Not changed:** `userSpaceOnUse` clips, masks, and gradients, and unstroked shapes open identically.
 
 **Pinned by** `clip_obb_stroked_group` through `clip_obb_group_with_transformed_elem` in `test_fixtures/svg_clips/clip_paths.json`, `mask_obb_content_units_stroked_path` through `mask_obb_content_units_transformed_elem` in `test_fixtures/svg_masks/masks_open.json`, and `i191_linear_grad_obb_stroked_path_fill` through `i191_linear_grad_obb_use_inheriting_stroked_path` in `test_fixtures/svg_css/spellings.json`.
-
-## 2026-12-25 — A stroke whose gradient is missing no longer paints black (every app)
-
-**Affects:** an opened or pasted SVG where a shape's `stroke` names a missing gradient without a solid fallback colour (`stroke="url(#no)"`, `stroke="url(#no) none"`, or `stroke="url(#no) transparent"`).
-
-**Before:** all three apps painted a black stroke instead of nothing.
-
-**Now:** such a stroke paints nothing (matching Chrome), while an explicit fallback colour after the link (`stroke="url(#no) red"`) and a valid gradient stroke continue to paint as before.
-
-**Pinned by** `r900_missing_stroke_gradient_paints_none_or_fallback` in `test_fixtures/svg_css/spellings.json`.
 
 ## 2026-12-25 — `fill-rule="evenodd"` on polygons and polylines is kept when opening and saving SVG (every app)
 
