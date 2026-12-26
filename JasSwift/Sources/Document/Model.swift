@@ -145,6 +145,9 @@ private struct PendingTxn {
     /// How many of `ops` had run when `doc.preview.capture` took its document
     /// inside this transaction: a restore of that document undoes the rest.
     var opsAtPreview: Int? = nil
+    /// Structural path remaps applied inside this transaction, stored on the
+    /// undo checkpoint so undo/redo keep focus paths aligned.
+    var remaps: [PathRemap] = []
 }
 
 /// A pointer gesture in flight: from a press to its release, or to the tool
@@ -248,6 +251,7 @@ private struct Checkpoint {
     let doc: Document
     let index: IdIndex
     let pasteRun: PasteRun?
+    var remaps: [PathRemap] = []
 }
 
 /// Observable model that holds the current document.
@@ -317,16 +321,26 @@ public class Model: ObservableObject {
             // reference-geometry recompute cache: any edit changes the
             // generation and drops the cache. Mirrors Rust `Model.generation`.
             generation &+= 1
-            watchTyping(oldValue)
+            let appliedRemaps = activeRemaps
+            activeRemaps = nil
+            if let remaps = appliedRemaps {
+                applyFocusRemaps(oldValue, remaps)
+                watchTyping(oldValue, remaps: remaps.isEmpty ? nil : remaps)
+            } else {
+                watchTyping(oldValue, remaps: nil)
+            }
             // Row 78: a selection change reveals the selection in the Layers
             // tree (collapsed ancestors open). Here, at the chokepoint, so a
             // canvas click, an undo and a script step all reach it, and the
             // tree's draw never writes the store.
+            let nonEmptyRemaps = appliedRemaps.flatMap { $0.isEmpty ? nil : $0 }
             if oldValue.selection != document.selection {
                 revealLayersSelection(model: self)
                 // ALIGN.md §Panel state: a selection change that leaves the
                 // Align key out clears it, on every route (row 466).
-                syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue)
+                syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue, remaps: nonEmptyRemaps)
+            } else if nonEmptyRemaps != nil {
+                syncAlignKeyObjectFromSelection(model: self, store: stateStore, previous: oldValue, remaps: nonEmptyRemaps)
             }
             notify()
         }
@@ -372,12 +386,146 @@ public class Model: ObservableObject {
     ///   executes correctly either way. The fall-through below logs loudly
     ///   and self-brackets the stray write (``editDocument(_:)`` semantics):
     ///   the journal stays complete and the app survives.
+    /// True if a plain (unremapped) document write moved, removed, wrapped, or
+    /// unwrapped an open focus path (or shifted its ancestor container in a way
+    /// that is not a pure end-append). Checked by `assert` in `setDocument(_:)`
+    /// and `editDocument(_:)` so any future structural writer that forgets
+    /// `editDocument(_:remap:)` fails immediately in debug/test builds.
+    /// Mirrors Rust `Model::plain_write_moved_open_focus`.
+    public func plainWriteMovedOpenFocus(_ newDoc: Document) -> Bool {
+        var openPaths: [ElementPath] = []
+        if case .mask(let p) = editingTarget { openPaths.append(p) }
+        if let p = maskIsolationPath { openPaths.append(p) }
+        if let s = currentEditSession, s.isOpen { openPaths.append(s.path) }
+        if let kp = alignPathValue(stateStore.getPanel("align_panel_content", "key_object_path"))
+            ?? alignPathValue(stateStore.get("align_key_object_path")) {
+            openPaths.append(kp)
+        }
+        if openPaths.isEmpty { return false }
+
+        func sameElementKind(_ a: Element, _ b: Element) -> Bool {
+            switch (a, b) {
+            case (.rect, .rect), (.ellipse, .ellipse), (.line, .line), (.polyline, .polyline),
+                 (.polygon, .polygon), (.path, .path), (.text, .text), (.textPath, .textPath),
+                 (.group, .group), (.layer, .layer):
+                return true
+            case (.live(.compoundShape), .live(.compoundShape)),
+                 (.live(.reference), .live(.reference)),
+                 (.live(.recorded), .live(.recorded)),
+                 (.live(.generated), .live(.generated)),
+                 (.live(.transformed), .live(.transformed)):
+                return true
+            default:
+                return false
+            }
+        }
+
+        func slotUnchangedOrAppended(_ oldEl: Element, _ newEl: Element) -> Bool {
+            if oldEl == newEl { return true }
+            if !sameElementKind(oldEl, newEl) || oldEl.id != newEl.id { return false }
+            switch (oldEl, newEl) {
+            case (.layer(let ol), .layer(let nl)):
+                guard ol.name == nl.name, nl.children.count >= ol.children.count else { return false }
+                return zip(ol.children, nl.children).allSatisfy { slotUnchangedOrAppended($0, $1) }
+            case (.group(let og), .group(let ng)):
+                guard ng.children.count >= og.children.count else { return false }
+                return zip(og.children, ng.children).allSatisfy { slotUnchangedOrAppended($0, $1) }
+            default:
+                return false
+            }
+        }
+
+        let oldDoc = document
+        for p in openPaths {
+            guard let oldEl = oldDoc.tryGetElement(p) else { continue }
+            guard let newEl = newDoc.tryGetElement(p) else { return true }
+            for d in 0..<p.count {
+                let idx = p[d]
+                if d == 0 {
+                    if newDoc.layers.count < oldDoc.layers.count { return true }
+                    if newDoc.layers.count > oldDoc.layers.count {
+                        for i in 0..<idx {
+                            if !slotUnchangedOrAppended(.layer(oldDoc.layers[i]), .layer(newDoc.layers[i])) {
+                                return true
+                            }
+                        }
+                        let oi = Element.layer(oldDoc.layers[idx])
+                        let ni = Element.layer(newDoc.layers[idx])
+                        if d + 1 < p.count {
+                            if oldDoc.layers[idx].id != newDoc.layers[idx].id
+                                || oldDoc.layers[idx].name != newDoc.layers[idx].name {
+                                return true
+                            }
+                        } else if !slotUnchangedOrAppended(oi, ni)
+                            && (oi.id == nil || oi.id != ni.id) {
+                            return true
+                        }
+                    }
+                } else {
+                    let prefix = Array(p.prefix(d))
+                    let oldKids = oldDoc.tryGetElement(prefix)?.pathChildren ?? []
+                    let newKids = newDoc.tryGetElement(prefix)?.pathChildren ?? []
+                    if newKids.count < oldKids.count { return true }
+                    if newKids.count > oldKids.count {
+                        for i in 0..<idx {
+                            if !slotUnchangedOrAppended(oldKids[i], newKids[i]) {
+                                return true
+                            }
+                        }
+                        let oi = oldKids[idx]
+                        let ni = newKids[idx]
+                        if d + 1 < p.count {
+                            let sameLayerName: Bool
+                            if case .layer(let ol) = oi, case .layer(let nl) = ni {
+                                sameLayerName = ol.name == nl.name
+                            } else {
+                                sameLayerName = true
+                            }
+                            if !sameElementKind(oi, ni) || oi.id != ni.id || !sameLayerName {
+                                return true
+                            }
+                        } else if !slotUnchangedOrAppended(oi, ni)
+                            && (oi.id == nil || oi.id != ni.id) {
+                            return true
+                        }
+                    }
+                }
+            }
+            for d in 1...p.count {
+                let q = Array(p.prefix(d))
+                guard let oe = oldDoc.tryGetElement(q), let ne = newDoc.tryGetElement(q) else {
+                    return true
+                }
+                let oeTr: Bool
+                if case .live(.transformed) = oe { oeTr = true } else { oeTr = false }
+                let neTr: Bool
+                if case .live(.transformed) = ne { neTr = true } else { neTr = false }
+                if oeTr != neTr { return true }
+
+                let oeGrp: Bool
+                if case .group = oe { oeGrp = true } else { oeGrp = false }
+                let neGrp: Bool
+                if case .group = ne { neGrp = true } else { neGrp = false }
+                let oeRef: Bool
+                if case .live(.reference) = oe { oeRef = true } else { oeRef = false }
+                if oeGrp != neGrp && !oeRef { return true }
+            }
+            if let oldId = oldEl.id, newEl.id != oldId {
+                if newDoc.elementIds.contains(oldId) { return true }
+            }
+        }
+        return false
+    }
+
     public func setDocument(_ doc: Document) {
         assert(isInTxn,
             "setDocument outside a transaction: undoable edits use beginTxn/" +
             "commitTxn or withTxn; Controller mutators use editDocument; " +
             "non-undoable writes (selection, preview, live-drag, test setup) " +
             "use setDocumentUnbracketed.")
+        assert(typingWrites || !plainWriteMovedOpenFocus(doc),
+            "setDocument moved or removed an open focus path without a PathRemap: " +
+            "use editDocument(_:remap:) for structural edits.")
         if !isInTxn {
             // Release fail-safe (S1c): reachable only when the assert above
             // is stripped (release). Log loudly, then self-bracket so the
@@ -402,6 +550,9 @@ public class Model: ObservableObject {
     /// ``setDocumentUnbracketed(_:)`` (non-undoable). Mirrors the Rust
     /// `edit_document`.
     public func editDocument(_ doc: Document) {
+        assert(typingWrites || !plainWriteMovedOpenFocus(doc),
+            "editDocument moved or removed an open focus path without a PathRemap: " +
+            "use editDocument(_:remap:) for structural edits.")
         let opened = !isInTxn
         if opened { beginTxn() }
         document = doc
@@ -410,6 +561,19 @@ public class Model: ObservableObject {
         // Gradient menu's `gradient_stops`) reaches the document through this,
         // so without it the journal held `{name: nil, ops: []}` where the
         // engine holds `{name: gradient_reverse, ops: []}`.
+        if opened { commitTxn() }
+    }
+
+    /// Structural edit write: updates `document` while remapping focus paths
+    /// (`editingTarget`, `maskIsolationPath`, `currentEditSession`) via `remap`
+    /// and recording `remap` on the transaction so undo/redo keep them aligned.
+    /// Mirrors Rust `Model::edit_document_with_remap`.
+    public func editDocument(_ doc: Document, remap: PathRemap) {
+        let opened = !isInTxn
+        if opened { beginTxn() }
+        pendingTxn?.remaps.append(remap)
+        activeRemaps = [remap]
+        document = doc
         if opened { commitTxn() }
     }
 
@@ -474,6 +638,9 @@ public class Model: ObservableObject {
     /// document assignment, so the setter's `didSet` adopts it in O(1) rather
     /// than rebuilding from scratch. nil for all other writes.
     private var restoringIndex: IdIndex? = nil
+    /// Transient remaps carried into `document.didSet` by `editDocument(_:remap:)`,
+    /// `undo()`, `redo()`, and `abortTxn()`.
+    private var activeRemaps: [PathRemap]? = nil
     @Published public var filename: String
     @Published public var defaultFill: Fill? = nil
     @Published public var defaultStroke: Stroke? = Stroke(color: .black)
@@ -1065,7 +1232,9 @@ public class Model: ObservableObject {
         // document that is no longer the one being edited. Mirrors Rust.
         liveBaseline = nil
         guard let prev = undoStack.popLast() else { return }
-        redoStack.append(checkpoint())
+        var redoChk = checkpoint()
+        redoChk.remaps = prev.remaps
+        redoStack.append(redoChk)
         // The paste run rides the checkpoint, so undoing a paste restores the
         // count that paste incremented: the next paste lands exactly where the
         // undone one did (undo-then-paste == redo), instead of skipping a slot
@@ -1075,6 +1244,7 @@ public class Model: ObservableObject {
         // it in O(1) instead of rebuilding (Option B O(1) carry). The
         // refresh-path assert below confirms it still equals a fresh rebuild.
         restoringIndex = prev.index
+        activeRemaps = prev.remaps.reversed().map { $0.inverse() }
         document = prev.doc
         assert(idIndex == rebuildIdIndex(document),
                "id index diverged from rebuild after undo")
@@ -1091,11 +1261,14 @@ public class Model: ObservableObject {
         settle()
         liveBaseline = nil
         guard let next = redoStack.popLast() else { return }
-        undoStack.append(checkpoint())
+        var undoChk = checkpoint()
+        undoChk.remaps = next.remaps
+        undoStack.append(undoChk)
         // Mirror of undo: redo restores the run as it stood after the redone
         // transaction, so a further paste continues rather than re-landing.
         pasteRunState = next.pasteRun
         restoringIndex = next.index
+        activeRemaps = next.remaps
         document = next.doc
         assert(idIndex == rebuildIdIndex(document),
                "id index diverged from rebuild after redo")
@@ -1275,23 +1448,70 @@ public class Model: ObservableObject {
         currentEditSession = nil
     }
 
+    /// Remap (or close when deleted, never clamp) `editingTarget` and
+    /// `maskIsolationPath` across `remaps`. Mirrors Rust `apply_focus_remaps_and_watch`.
+    private func applyFocusRemaps(_ old: Document, _ remaps: [PathRemap]) {
+        _ = old
+        func chain(_ path: ElementPath) -> ElementPath? {
+            var cur: ElementPath? = path
+            for rm in remaps {
+                guard let c = cur else { return nil }
+                cur = rm.mapPath(c)
+            }
+            return cur
+        }
+        if case .mask(let p) = editingTarget {
+            if let np = chain(p), document.tryGetElement(np)?.mask != nil {
+                editingTarget = .mask(np)
+            } else {
+                editingTarget = .content
+            }
+        }
+        if let p = maskIsolationPath {
+            if let np = chain(p), document.tryGetElement(np)?.mask != nil {
+                maskIsolationPath = np
+            } else {
+                maskIsolationPath = nil
+            }
+        }
+    }
+
     /// The typing law after a write that is not the session's own
     /// (TYPE_TOOL.md, Other commands while typing): typing goes on only while
     /// its text is there to type in, with the letters it had, the selection is
-    /// the one it had, and the text is neither hidden nor locked. Rust
-    /// `watch_typing_across`.
-    private func watchTyping(_ old: Document) {
+    /// the one it had (or the remapped selection across a structural edit), and
+    /// the text is neither hidden nor locked. Rust `watch_typing_across`.
+    private func watchTyping(_ old: Document, remaps: [PathRemap]?) {
         guard let s = currentEditSession, !typingWrites else { return }
-        func letters(_ doc: Document) -> String? {
-            guard pathIsValid(doc, s.path) else { return nil }
-            switch doc.getElement(s.path) {
+        let oldPath = s.path
+        let newPath: ElementPath
+        if let rms = remaps {
+            var cur = oldPath
+            for rm in rms {
+                guard let next = rm.mapPath(cur) else {
+                    endTyping()
+                    return
+                }
+                cur = next
+            }
+            newPath = cur
+        } else {
+            newPath = oldPath
+        }
+        func letters(_ doc: Document, _ path: ElementPath) -> String? {
+            guard let el = doc.tryGetElement(path) else { return nil }
+            switch el {
             case .text(let t): return t.content
             case .textPath(let t): return t.content
             default: return nil
             }
         }
-        if let now = letters(document), now == letters(old), document.selection == old.selection,
-           document.effectiveVisibility(s.path) != .invisible, !document.effectiveLocked(s.path) { return }
+        let selOk = (remaps != nil) || (document.selection == old.selection)
+        if let now = letters(document, newPath), now == letters(old, oldPath), selOk,
+           document.effectiveVisibility(newPath) != .invisible, !document.effectiveLocked(newPath) {
+            s.path = newPath
+            return
+        }
         endTyping()
     }
 
@@ -1394,6 +1614,9 @@ public class Model: ObservableObject {
         // always a step of its own: its frames were one transaction already.
         if !(pending?.held ?? false) && continueTipMove(pending) { return }
 
+        if !undoStack.isEmpty, let rms = pending?.remaps, !rms.isEmpty {
+            undoStack[undoStack.count - 1].remaps = rms
+        }
         // A real edit invalidates redo on BOTH representations: clear the redo
         // snapshot stack and truncate the journal's redo tail (the relocated
         // "new edit invalidates redo" semantics — OP_LOG.md §5).
@@ -1457,9 +1680,13 @@ public class Model: ObservableObject {
     public func abortTxn() {
         if !inTxn { return }
         inTxn = false
+        let pendingRemaps = pendingTxn?.remaps ?? []
         pendingTxn = nil
         if let chk = undoStack.popLast() {
             restoringIndex = chk.index
+            if !pendingRemaps.isEmpty {
+                activeRemaps = pendingRemaps.reversed().map { $0.inverse() }
+            }
             document = chk.doc
             // An abort rolls the paste run back with the document: the aborted
             // transaction's paste, if any, never happened.

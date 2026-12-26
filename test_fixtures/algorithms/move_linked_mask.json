@@ -1,0 +1,2422 @@
+{
+  "cases": [
+    {
+      "name": "rect_linked_mask_moves",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 100.0,
+                    "cy": 100.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 50.0,
+                "y": 50.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 130.0,
+                    "cy": 90.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 80.0,
+                "y": 40.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "rect_unlinked_mask_stays",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": false,
+                  "subtree": {
+                    "cx": 100.0,
+                    "cy": 100.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 50.0,
+                "y": 50.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": false,
+                  "subtree": {
+                    "cx": 100.0,
+                    "cy": 100.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 80.0,
+                "y": 40.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "rotated_rect_linked_mask_moves_in_local_frame",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 100.0,
+                    "cy": 100.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": {
+                  "a": 0.0,
+                  "b": 1.0,
+                  "c": -1.0,
+                  "d": 0.0,
+                  "e": 100.0,
+                  "f": 20.0
+                },
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 50.0,
+                "y": 50.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 90.0,
+                    "cy": 70.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": {
+                  "a": 0.0,
+                  "b": 1.0,
+                  "c": -1.0,
+                  "d": 0.0,
+                  "e": 100.0,
+                  "f": 20.0
+                },
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 40.0,
+                "y": 20.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "rotated_rect_unlinked_mask_stays",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": false,
+                  "subtree": {
+                    "cx": 100.0,
+                    "cy": 100.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": {
+                    "a": 0.0,
+                    "b": 1.0,
+                    "c": -1.0,
+                    "d": 0.0,
+                    "e": 100.0,
+                    "f": 20.0
+                  }
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": {
+                  "a": 0.0,
+                  "b": 1.0,
+                  "c": -1.0,
+                  "d": 0.0,
+                  "e": 100.0,
+                  "f": 20.0
+                },
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 50.0,
+                "y": 50.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": false,
+                  "subtree": {
+                    "cx": 100.0,
+                    "cy": 100.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": {
+                    "a": 0.0,
+                    "b": 1.0,
+                    "c": -1.0,
+                    "d": 0.0,
+                    "e": 100.0,
+                    "f": 20.0
+                  }
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": {
+                  "a": 0.0,
+                  "b": 1.0,
+                  "c": -1.0,
+                  "d": 0.0,
+                  "e": 100.0,
+                  "f": 20.0
+                },
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 40.0,
+                "y": 20.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "linked_mask_transformed_subtree_moves_via_translate_element",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 100.0,
+                    "cy": 100.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": {
+                      "a": 2.0,
+                      "b": 0.0,
+                      "c": 0.0,
+                      "d": 1.0,
+                      "e": 5.0,
+                      "f": 7.0
+                    },
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 50.0,
+                "y": 50.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "height": 100.0,
+                "id": "r",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 115.0,
+                    "cy": 90.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": {
+                      "a": 2.0,
+                      "b": 0.0,
+                      "c": 0.0,
+                      "d": 1.0,
+                      "e": 5.0,
+                      "f": 7.0
+                    },
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "stroke": null,
+                "transform": null,
+                "type": "rect",
+                "visibility": "preview",
+                "width": 100.0,
+                "x": 80.0,
+                "y": 40.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "group_and_child_linked_masks_move_once",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "fill": null,
+                    "height": 40.0,
+                    "id": "c",
+                    "locked": false,
+                    "mask": {
+                      "clip": true,
+                      "disabled": false,
+                      "invert": false,
+                      "linked": true,
+                      "subtree": {
+                        "cx": 30.0,
+                        "cy": 40.0,
+                        "fill": null,
+                        "locked": false,
+                        "name": null,
+                        "opacity": 1.0,
+                        "rx": 50.0,
+                        "ry": 50.0,
+                        "stroke": null,
+                        "transform": null,
+                        "type": "ellipse",
+                        "visibility": "preview"
+                      },
+                      "unlink_transform": null
+                    },
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 40.0,
+                    "x": 10.0,
+                    "y": 20.0
+                  }
+                ],
+                "id": "g",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 100.0,
+                    "cy": 100.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "fill": null,
+                    "height": 40.0,
+                    "id": "c",
+                    "locked": false,
+                    "mask": {
+                      "clip": true,
+                      "disabled": false,
+                      "invert": false,
+                      "linked": true,
+                      "subtree": {
+                        "cx": 60.0,
+                        "cy": 30.0,
+                        "fill": null,
+                        "locked": false,
+                        "name": null,
+                        "opacity": 1.0,
+                        "rx": 50.0,
+                        "ry": 50.0,
+                        "stroke": null,
+                        "transform": null,
+                        "type": "ellipse",
+                        "visibility": "preview"
+                      },
+                      "unlink_transform": null
+                    },
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 40.0,
+                    "x": 40.0,
+                    "y": 10.0
+                  }
+                ],
+                "id": "g",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 130.0,
+                    "cy": 90.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "transform": null,
+                "type": "group",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "path_whole_linked_mask_moves",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 50.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 50.0,
+                    "y": 50.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 25.0,
+                    "cy": 25.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 30.0,
+                    "y": -10.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 80.0,
+                    "y": -10.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 80.0,
+                    "y": 40.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 55.0,
+                    "cy": 15.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "path_partial_linked_mask_stays",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 50.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 50.0,
+                    "y": 50.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 25.0,
+                    "cy": 25.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 30.0,
+                    "y": -10.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 50.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 50.0,
+                    "y": 50.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 25.0,
+                    "cy": 25.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "text_whole_linked_mask_moves_once",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "baseline_shift": null,
+                "dx": null,
+                "fill": null,
+                "font_family": "sans-serif",
+                "font_size": 16.0,
+                "font_style": "normal",
+                "font_variant": null,
+                "font_weight": "normal",
+                "height": 0.0,
+                "horizontal_scale": null,
+                "id": "t",
+                "jas_aa_mode": null,
+                "jas_fractional_widths": null,
+                "jas_kerning_mode": null,
+                "jas_no_break": null,
+                "letter_spacing": null,
+                "line_height": null,
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 60.0,
+                    "cy": 90.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rotate": null,
+                "stroke": null,
+                "style_name": null,
+                "text_decoration": [],
+                "text_rendering": null,
+                "text_transform": null,
+                "transform": null,
+                "tspans": [
+                  {
+                    "baseline_shift": null,
+                    "content": "MASK",
+                    "dx": null,
+                    "font_family": null,
+                    "font_size": null,
+                    "font_style": null,
+                    "font_variant": null,
+                    "font_weight": null,
+                    "id": 0,
+                    "jas_aa_mode": null,
+                    "jas_auto_leading": null,
+                    "jas_fractional_widths": null,
+                    "jas_glyph_scaling_desired": null,
+                    "jas_glyph_scaling_max": null,
+                    "jas_glyph_scaling_min": null,
+                    "jas_hanging_punctuation": null,
+                    "jas_hyphenate": null,
+                    "jas_hyphenate_bias": null,
+                    "jas_hyphenate_capitalized": null,
+                    "jas_hyphenate_limit": null,
+                    "jas_hyphenate_min_after": null,
+                    "jas_hyphenate_min_before": null,
+                    "jas_hyphenate_min_word": null,
+                    "jas_hyphenate_zone": null,
+                    "jas_kerning_mode": null,
+                    "jas_left_indent": null,
+                    "jas_letter_spacing_desired": null,
+                    "jas_letter_spacing_max": null,
+                    "jas_letter_spacing_min": null,
+                    "jas_list_style": null,
+                    "jas_no_break": null,
+                    "jas_right_indent": null,
+                    "jas_role": null,
+                    "jas_single_word_justify": null,
+                    "jas_space_after": null,
+                    "jas_space_before": null,
+                    "jas_word_spacing_desired": null,
+                    "jas_word_spacing_max": null,
+                    "jas_word_spacing_min": null,
+                    "letter_spacing": null,
+                    "line_height": null,
+                    "rotate": null,
+                    "style_name": null,
+                    "text_align": null,
+                    "text_align_last": null,
+                    "text_decoration": null,
+                    "text_indent": null,
+                    "text_rendering": null,
+                    "text_transform": null,
+                    "transform": null,
+                    "xml_lang": null
+                  }
+                ],
+                "type": "text",
+                "vertical_scale": null,
+                "visibility": "preview",
+                "width": 0.0,
+                "x": 50.0,
+                "xml_lang": null,
+                "y": 100.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "baseline_shift": null,
+                "dx": null,
+                "fill": null,
+                "font_family": "sans-serif",
+                "font_size": 16.0,
+                "font_style": "normal",
+                "font_variant": null,
+                "font_weight": "normal",
+                "height": 0.0,
+                "horizontal_scale": null,
+                "id": "t",
+                "jas_aa_mode": null,
+                "jas_fractional_widths": null,
+                "jas_kerning_mode": null,
+                "jas_no_break": null,
+                "letter_spacing": null,
+                "line_height": null,
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 90.0,
+                    "cy": 80.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "rotate": null,
+                "stroke": null,
+                "style_name": null,
+                "text_decoration": [],
+                "text_rendering": null,
+                "text_transform": null,
+                "transform": null,
+                "tspans": [
+                  {
+                    "baseline_shift": null,
+                    "content": "MASK",
+                    "dx": null,
+                    "font_family": null,
+                    "font_size": null,
+                    "font_style": null,
+                    "font_variant": null,
+                    "font_weight": null,
+                    "id": 0,
+                    "jas_aa_mode": null,
+                    "jas_auto_leading": null,
+                    "jas_fractional_widths": null,
+                    "jas_glyph_scaling_desired": null,
+                    "jas_glyph_scaling_max": null,
+                    "jas_glyph_scaling_min": null,
+                    "jas_hanging_punctuation": null,
+                    "jas_hyphenate": null,
+                    "jas_hyphenate_bias": null,
+                    "jas_hyphenate_capitalized": null,
+                    "jas_hyphenate_limit": null,
+                    "jas_hyphenate_min_after": null,
+                    "jas_hyphenate_min_before": null,
+                    "jas_hyphenate_min_word": null,
+                    "jas_hyphenate_zone": null,
+                    "jas_kerning_mode": null,
+                    "jas_left_indent": null,
+                    "jas_letter_spacing_desired": null,
+                    "jas_letter_spacing_max": null,
+                    "jas_letter_spacing_min": null,
+                    "jas_list_style": null,
+                    "jas_no_break": null,
+                    "jas_right_indent": null,
+                    "jas_role": null,
+                    "jas_single_word_justify": null,
+                    "jas_space_after": null,
+                    "jas_space_before": null,
+                    "jas_word_spacing_desired": null,
+                    "jas_word_spacing_max": null,
+                    "jas_word_spacing_min": null,
+                    "letter_spacing": null,
+                    "line_height": null,
+                    "rotate": null,
+                    "style_name": null,
+                    "text_align": null,
+                    "text_align_last": null,
+                    "text_decoration": null,
+                    "text_indent": null,
+                    "text_rendering": null,
+                    "text_transform": null,
+                    "transform": null,
+                    "xml_lang": null
+                  }
+                ],
+                "type": "text",
+                "vertical_scale": null,
+                "visibility": "preview",
+                "width": 0.0,
+                "x": 80.0,
+                "xml_lang": null,
+                "y": 90.0
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "reference_moves_by_transform_mask_subtree_not_doubled",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "id": "r",
+                "kind": "reference",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 50.0,
+                    "cy": 50.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "target": "orig",
+                "transform": null,
+                "type": "live",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "id": "r",
+                "kind": "reference",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 50.0,
+                    "cy": 50.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "target": "orig",
+                "transform": {
+                  "a": 1.0,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 1.0,
+                  "e": 30.0,
+                  "f": -10.0
+                },
+                "type": "live",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "transformed_wrapper_moves_by_transform_mask_subtree_not_doubled",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "child": {
+                  "fill": null,
+                  "height": 100.0,
+                  "locked": false,
+                  "name": null,
+                  "opacity": 1.0,
+                  "rx": 0.0,
+                  "ry": 0.0,
+                  "stroke": null,
+                  "transform": null,
+                  "type": "rect",
+                  "visibility": "preview",
+                  "width": 100.0,
+                  "x": 50.0,
+                  "y": 50.0
+                },
+                "id": "tw",
+                "kind": "transformed",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 50.0,
+                    "cy": 50.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "matrix": {
+                  "a": 1.5,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 1.5,
+                  "e": 0.0,
+                  "f": 0.0
+                },
+                "name": null,
+                "opacity": 1.0,
+                "scale_strokes": false,
+                "transform": null,
+                "type": "live",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 30.0,
+        "dy": -10.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "child": {
+                  "fill": null,
+                  "height": 100.0,
+                  "locked": false,
+                  "name": null,
+                  "opacity": 1.0,
+                  "rx": 0.0,
+                  "ry": 0.0,
+                  "stroke": null,
+                  "transform": null,
+                  "type": "rect",
+                  "visibility": "preview",
+                  "width": 100.0,
+                  "x": 50.0,
+                  "y": 50.0
+                },
+                "id": "tw",
+                "kind": "transformed",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "cx": 50.0,
+                    "cy": 50.0,
+                    "fill": null,
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 50.0,
+                    "ry": 50.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "ellipse",
+                    "visibility": "preview"
+                  },
+                  "unlink_transform": null
+                },
+                "matrix": {
+                  "a": 1.5,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 1.5,
+                  "e": 0.0,
+                  "f": 0.0
+                },
+                "name": null,
+                "opacity": 1.0,
+                "scale_strokes": false,
+                "transform": {
+                  "a": 1.0,
+                  "b": 0.0,
+                  "c": 0.0,
+                  "d": 1.0,
+                  "e": 30.0,
+                  "f": -10.0
+                },
+                "type": "live",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "polyline_5pt_partial_4_keeps_vertex4_and_mask_fixed",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl5",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "fill": {
+                      "color": {
+                        "a": 1.0,
+                        "b": 1.0,
+                        "g": 1.0,
+                        "r": 1.0,
+                        "space": "rgb"
+                      },
+                      "opacity": 1.0
+                    },
+                    "height": 50.0,
+                    "id": "m0",
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 50.0,
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    10.0,
+                    0.0
+                  ],
+                  [
+                    20.0,
+                    0.0
+                  ],
+                  [
+                    30.0,
+                    0.0
+                  ],
+                  [
+                    40.0,
+                    0.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "L0",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1,
+                2,
+                3
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 10.0,
+        "dy": 5.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl5",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "fill": {
+                      "color": {
+                        "a": 1.0,
+                        "b": 1.0,
+                        "g": 1.0,
+                        "r": 1.0,
+                        "space": "rgb"
+                      },
+                      "opacity": 1.0
+                    },
+                    "height": 50.0,
+                    "id": "m0",
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 50.0,
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    10.0,
+                    5.0
+                  ],
+                  [
+                    20.0,
+                    5.0
+                  ],
+                  [
+                    30.0,
+                    5.0
+                  ],
+                  [
+                    40.0,
+                    5.0
+                  ],
+                  [
+                    40.0,
+                    0.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "L0",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1,
+                2,
+                3
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "polyline_3pt_partial_all_moves_linked_mask",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl3",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "fill": {
+                      "color": {
+                        "a": 1.0,
+                        "b": 1.0,
+                        "g": 1.0,
+                        "r": 1.0,
+                        "space": "rgb"
+                      },
+                      "opacity": 1.0
+                    },
+                    "height": 50.0,
+                    "id": "m0",
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 50.0,
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    10.0,
+                    0.0
+                  ],
+                  [
+                    20.0,
+                    0.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "L0",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1,
+                2
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 10.0,
+        "dy": 5.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl3",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "fill": {
+                      "color": {
+                        "a": 1.0,
+                        "b": 1.0,
+                        "g": 1.0,
+                        "r": 1.0,
+                        "space": "rgb"
+                      },
+                      "opacity": 1.0
+                    },
+                    "height": 50.0,
+                    "id": "m0",
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 50.0,
+                    "x": 10.0,
+                    "y": 5.0
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    10.0,
+                    5.0
+                  ],
+                  [
+                    20.0,
+                    5.0
+                  ],
+                  [
+                    30.0,
+                    5.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "L0",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1,
+                2
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "polyline_5pt_whole_moves_linked_mask",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl5",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "fill": {
+                      "color": {
+                        "a": 1.0,
+                        "b": 1.0,
+                        "g": 1.0,
+                        "r": 1.0,
+                        "space": "rgb"
+                      },
+                      "opacity": 1.0
+                    },
+                    "height": 50.0,
+                    "id": "m0",
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 50.0,
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    10.0,
+                    0.0
+                  ],
+                  [
+                    20.0,
+                    0.0
+                  ],
+                  [
+                    30.0,
+                    0.0
+                  ],
+                  [
+                    40.0,
+                    0.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "L0",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "op": {
+        "op": "move_selection",
+        "dx": 10.0,
+        "dy": 5.0
+      },
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl5",
+                "locked": false,
+                "mask": {
+                  "clip": true,
+                  "disabled": false,
+                  "invert": false,
+                  "linked": true,
+                  "subtree": {
+                    "fill": {
+                      "color": {
+                        "a": 1.0,
+                        "b": 1.0,
+                        "g": 1.0,
+                        "r": 1.0,
+                        "space": "rgb"
+                      },
+                      "opacity": 1.0
+                    },
+                    "height": 50.0,
+                    "id": "m0",
+                    "locked": false,
+                    "name": null,
+                    "opacity": 1.0,
+                    "rx": 0.0,
+                    "ry": 0.0,
+                    "stroke": null,
+                    "transform": null,
+                    "type": "rect",
+                    "visibility": "preview",
+                    "width": 50.0,
+                    "x": 10.0,
+                    "y": 5.0
+                  },
+                  "unlink_transform": null
+                },
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    10.0,
+                    5.0
+                  ],
+                  [
+                    20.0,
+                    5.0
+                  ],
+                  [
+                    30.0,
+                    5.0
+                  ],
+                  [
+                    40.0,
+                    5.0
+                  ],
+                  [
+                    50.0,
+                    5.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "locked": false,
+            "name": "L0",
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

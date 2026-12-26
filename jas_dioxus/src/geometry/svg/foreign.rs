@@ -1461,6 +1461,64 @@ fn open_uses(root: &mut XmlNode) {
     open_uses_in(root, &default_above);
 }
 
+/// Hoist `id` from a legacy `<g data-jas-live="transformed">` child onto the
+/// wrapper before `open_uses_in`, deepest-first (post-order) so nested legacy
+/// wrappers hoist all the way out and both canvas targets and `<defs>` symbol
+/// masters stay live. Mirrors Python `_hoist_legacy_transformed_ids` and Swift
+/// `hoistLegacyTransformedIds`.
+fn hoist_legacy_transformed_ids(root: &mut XmlNode) {
+    let mut targets: Vec<Vec<usize>> = Vec::new();
+    let mut stack: Vec<(&XmlNode, Vec<usize>)> = vec![(root, Vec::new())];
+    while let Some((nd, path)) = stack.pop() {
+        if strip_ns(&nd.tag) == "g"
+            && nd.attrs.get("data-jas-live").map(String::as_str) == Some("transformed")
+            && !nd.attrs.contains_key("id")
+        {
+            targets.push(path.clone());
+        }
+        for (i, ch) in nd.children.iter().enumerate() {
+            let mut next = path.clone();
+            next.push(i);
+            stack.push((ch, next));
+        }
+    }
+    if targets.is_empty() {
+        return;
+    }
+    targets.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    for path in targets {
+        let mut cur: &mut XmlNode = root;
+        for idx in path {
+            cur = &mut cur.children[idx];
+        }
+        let src_idx = cur.children.iter().position(|c| {
+            strip_ns(&c.tag) == "g"
+                && c.attrs.get("data-jas-transformed-source").map(String::as_str) == Some("true")
+        });
+        let lifted: Option<String> = {
+            let container = match src_idx {
+                Some(i) => &mut cur.children[i],
+                None => cur,
+            };
+            let non_title: Vec<usize> = container
+                .children
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !matches!(strip_ns(&c.tag), "title" | "desc" | "metadata"))
+                .map(|(i, _)| i)
+                .collect();
+            if non_title.len() == 1 {
+                container.children[non_title[0]].attrs.remove("id")
+            } else {
+                None
+            }
+        };
+        if let Some(cid) = lifted {
+            cur.attrs.insert("id".to_string(), cid);
+        }
+    }
+}
+
 fn open_uses_in(root: &mut XmlNode, root_above: &Above) {
     let (has_use, has_tp) = {
         let mut stack: Vec<&XmlNode> = root.children.iter().filter(|c| c.tag != super::UNDRAWN_TAG).collect();
@@ -2382,6 +2440,7 @@ pub(super) fn settle(root: &mut XmlNode, unit: f64, use_css_ctx: Option<&super::
         in_clip: false,
         clip_rule_evenodd: false,
     };
+    hoist_legacy_transformed_ids(root);
     open_uses_in(root, &root_above);
     if let Some(ctx) = use_css_ctx {
         super::reapply_css_vars_in_opened_uses(root, ctx);

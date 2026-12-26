@@ -6952,6 +6952,294 @@ pub(crate) mod tests {
         run_operation_fixture("operations/bystander_containers.json");
     }
 
+    #[test]
+    fn operation_selection_after_structural_edits() {
+        run_operation_fixture("operations/selection_after_structural_edits.json");
+    }
+
+    #[test]
+    fn operation_focus_paths_after_structural_edits() {
+        use crate::document::controller::Controller;
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::{EditingTarget, Model};
+        use crate::document::op_apply::op_apply as apply_op;
+        use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem, Mask, RectElem};
+        use crate::tools::tool::{CanvasTool, KeyMods};
+        use crate::tools::type_tool::TypeTool;
+        use std::rc::Rc;
+
+        fn find_by_id<'a>(doc: &'a Document, id: &str) -> Option<&'a Element> {
+            fn walk<'a>(el: &'a Element, id: &str) -> Option<&'a Element> {
+                if el.common().id.as_deref() == Some(id) {
+                    return Some(el);
+                }
+                if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = el {
+                    return walk(&t.child, id);
+                }
+                if let Some(children) = el.children() {
+                    for c in children {
+                        if let Some(hit) = walk(c, id) {
+                            return Some(hit);
+                        }
+                    }
+                }
+                None
+            }
+            for layer in &doc.layers {
+                if let Some(hit) = walk(layer, id) {
+                    return Some(hit);
+                }
+            }
+            None
+        }
+
+        fn mask_child_ids(el: Option<&Element>) -> Vec<String> {
+            let Some(mut el) = el else { return Vec::new() };
+            while let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = el {
+                if el.common().mask.is_some() {
+                    break;
+                }
+                el = &t.child;
+            }
+            let Some(m) = el.common().mask.as_ref() else { return Vec::new() };
+            m.subtree
+                .children()
+                .map(|cs| cs.iter().filter_map(|c| c.common().id.clone()).collect())
+                .unwrap_or_default()
+        }
+
+        fn build_mask(item: &serde_json::Value, id: &str) -> Option<Box<crate::geometry::element::Mask>> {
+            use crate::geometry::element::{CommonProps, Element, GroupElem, Mask, RectElem};
+            if !item["masked"].as_bool().unwrap_or(false) {
+                return None;
+            }
+            let mc = Element::Rect(RectElem {
+                x: 0.0, y: 0.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(format!("m_{id}")), ..Default::default() },
+            });
+            Some(Box::new(Mask {
+                subtree: Box::new(Element::Group(GroupElem {
+                    children: vec![Rc::new(mc)],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })),
+                clip: true,
+                invert: false,
+                disabled: false,
+                linked: true,
+                unlink_transform: None,
+            }))
+        }
+
+        fn build_item(item: &serde_json::Value) -> Rc<Element> {
+            use crate::geometry::element::{BlendMode, CommonProps, Element, GroupElem, RectElem, Transform};
+            use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem, TransformedElem};
+            let id = item["id"].as_str().unwrap().to_string();
+            let opacity = item["opacity"].as_f64().unwrap_or(1.0);
+            let mode = match item["mode"].as_str() {
+                Some("multiply") => BlendMode::Multiply,
+                _ => BlendMode::Normal,
+            };
+            match item["type"].as_str().unwrap() {
+                "rect" => {
+                    let mask = build_mask(item, &id);
+                    Rc::new(Element::Rect(RectElem {
+                        x: item["x"].as_f64().unwrap(),
+                        y: 0.0,
+                        width: 10.0,
+                        height: 10.0,
+                        rx: 0.0,
+                        ry: 0.0,
+                        fill: None,
+                        stroke: None,
+                        fill_gradient: None,
+                        stroke_gradient: None,
+                        common: CommonProps { id: Some(id), mask, opacity, mode, ..Default::default() },
+                    }))
+                }
+                "text" => {
+                    let x = item["x"].as_f64().unwrap();
+                    let y = item["y"].as_f64().unwrap();
+                    let content = item["content"].as_str().unwrap();
+                    let tdoc = crate::geometry::svg::svg_to_document(&format!(
+                        r#"<svg xmlns="http://www.w3.org/2000/svg"><text id="{id}" x="{x}" y="{y}" font-size="12">{content}</text></svg>"#
+                    ));
+                    tdoc.layers[0].children().unwrap()[0].clone()
+                }
+                "group" => {
+                    let mask = build_mask(item, &id);
+                    let gchildren: Vec<Rc<Element>> = item["children"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(build_item)
+                        .collect();
+                    Rc::new(Element::Group(GroupElem {
+                        children: gchildren,
+                        common: CommonProps { id: Some(id), mask, opacity, mode, ..Default::default() },
+                        isolated_blending: false,
+                        knockout_group: false,
+                    }))
+                }
+                "reference" => {
+                    let mask = build_mask(item, &id);
+                    let target = item["target"].as_str().unwrap().to_string();
+                    Rc::new(Element::Live(LiveVariant::Reference(ReferenceElem::new(
+                        ElementRef(target),
+                        CommonProps { id: Some(id), mask, opacity, mode, ..Default::default() },
+                    ))))
+                }
+                "transformed" => {
+                    let mask = build_mask(item, &id);
+                    let child = build_item(&item["child"]);
+                    let scale_strokes = item["scale_strokes"].as_bool().unwrap_or(true);
+                    Rc::new(Element::Live(LiveVariant::Transformed(TransformedElem {
+                        child,
+                        matrix: Transform::scale(2.0, 2.0),
+                        scale_strokes,
+                        common: CommonProps { id: Some(id), mask, opacity, mode, ..Default::default() },
+                    })))
+                }
+                other => panic!("unknown item type {other}"),
+            }
+        }
+
+        let raw = read_fixture("operations/focus_paths_after_structural_edits.json");
+        let data: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        for case in data["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let children: Vec<Rc<Element>> = case["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(build_item)
+                .collect();
+            let sel: Vec<ElementSelection> = case["initial_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| ElementSelection::all(p.as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect()))
+                .collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children,
+                    common: CommonProps { name: Some("L1".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: sel,
+                ..Document::default()
+            };
+            let mut model = Model::new(doc, None);
+            let mut tool = TypeTool::new();
+
+            let init = &case["initial_focus"];
+            if let Some(mp) = init.get("editing_target_mask").and_then(|v| v.as_array()) {
+                model.editing_target = EditingTarget::Mask(mp.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+            }
+            if let Some(ip) = init.get("mask_isolation").and_then(|v| v.as_array()) {
+                model.mask_isolation_path = Some(ip.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+            }
+            if let Some(kp) = init.get("align_key").and_then(|v| v.as_array()) {
+                let p: Vec<usize> = kp.iter().map(|v| v.as_u64().unwrap() as usize).collect();
+                model.set_key_watch(Some(crate::document::model::KeyWatch { path: p, dropped: false }));
+            }
+            if let Some(tp) = init.get("typing_path").and_then(|v| v.as_array()) {
+                let path: Vec<usize> = tp.iter().map(|v| v.as_u64().unwrap() as usize).collect();
+                let (tx, ty) = match model.document().get_element(&path).unwrap() {
+                    Element::Text(t) => (t.x + 2.0, t.y + 4.0),
+                    other => panic!("{name}: expected Text at {path:?}, got {other:?}"),
+                };
+                tool.on_press(&mut model, tx, ty, false, false);
+                tool.on_release(&mut model, tx, ty, false, false);
+                for _ in 0..10 {
+                    tool.on_key_event(&mut model, "ArrowRight", KeyMods::default());
+                }
+                assert!(tool.is_editing(), "{name}: failed to open initial typing session");
+            }
+
+            for step in case["steps"].as_array().unwrap() {
+                if step.get("op").is_some() {
+                    model.begin_txn();
+                    apply_op(&mut model, step).unwrap_or_else(|e| panic!("{name}: apply_op failed: {e:?}"));
+                    model.commit_txn();
+                } else if step.get("undo").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    model.undo();
+                } else if step.get("redo").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    model.redo();
+                } else if step.get("release_transform").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    Controller::release_transform(&mut model);
+                } else if let Some(st) = step.get("add_stroke") {
+                    let sid = st["id"].as_str().unwrap().to_string();
+                    Controller::add_element(
+                        &mut model,
+                        Element::Rect(RectElem {
+                            x: 1.0, y: 1.0, width: 3.0, height: 3.0, rx: 0.0, ry: 0.0,
+                            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                            common: CommonProps { id: Some(sid), ..Default::default() },
+                        }),
+                    );
+                } else if let Some(k) = step.get("type_key").and_then(|v| v.as_str()) {
+                    tool.on_key_event(&mut model, k, KeyMods::default());
+                }
+            }
+
+            let exp = &case["expect"];
+            if let Some(want_v) = exp.get("editing_target_mask") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+                let got = match &model.editing_target {
+                    EditingTarget::Mask(p) => Some(p.clone()),
+                    EditingTarget::Content => None,
+                };
+                assert_eq!(got, want, "{name}: editing_target_mask");
+            }
+            if let Some(want_v) = exp.get("mask_isolation") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+                assert_eq!(model.mask_isolation_path, want, "{name}: mask_isolation");
+            }
+            if let Some(want_v) = exp.get("typing_path") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+                let got = tool.session().map(|s| s.current_path());
+                assert_eq!(got, want, "{name}: typing_path");
+            }
+            if let Some(want_v) = exp.get("align_key") {
+                let want: Option<Vec<usize>> = want_v.as_array().map(|a| a.iter().map(|v| v.as_u64().unwrap() as usize).collect());
+                let got = model.key_watch().filter(|w| !w.dropped).map(|w| w.path.clone());
+                assert_eq!(got, want, "{name}: align_key");
+            }
+            if let Some(mid_v) = exp.get("stroke_in_mask_of_id") {
+                if let Some(mid) = mid_v.as_str() {
+                    let ids = mask_child_ids(find_by_id(model.document(), mid));
+                    assert!(ids.iter().any(|x| x == "new_stroke"), "{name}: stroke missing from mask of {mid}, got {ids:?}");
+                }
+                if let Some(li) = exp.get("stroke_in_layer_index").and_then(|v| v.as_u64()) {
+                    let lids: Vec<String> = model.document().layers[li as usize]
+                        .children()
+                        .unwrap()
+                        .iter()
+                        .filter_map(|c| c.common().id.clone())
+                        .collect();
+                    assert!(lids.iter().any(|x| x == "new_stroke"), "{name}: stroke missing from layer {li}, got {lids:?}");
+                }
+            }
+            if let Some(uid) = exp.get("untouched_mask_of_id").and_then(|v| v.as_str()) {
+                let ids = mask_child_ids(find_by_id(model.document(), uid));
+                assert!(!ids.iter().any(|x| x == "new_stroke"), "{name}: stroke wrongly landed in mask of {uid}: {ids:?}");
+            }
+            if let Some(map) = exp.get("text_by_id").and_then(|v| v.as_object()) {
+                for (tid, want_t) in map {
+                    let el = find_by_id(model.document(), tid).unwrap_or_else(|| panic!("{name}: missing text {tid}"));
+                    let Element::Text(t) = el else { panic!("{name}: {tid} not Text") };
+                    assert_eq!(t.content(), want_t.as_str().unwrap(), "{name}: text {tid} content");
+                }
+            }
+        }
+    }
+
     /// OP_LOG.md §9 Phase P4 — Fork-4 targets: an inserting verb whose carried
     /// element has a `common.id` records that id in `targets`. The byte-gate
     /// ignores targets, so this is the only place it is pinned.
@@ -11299,6 +11587,99 @@ pub(crate) mod tests {
             ran += 1;
         }
         assert!(ran >= 5, "paragraph_apply corpus ran only {} vectors", ran);
+    }
+
+    #[test]
+    fn paragraph_apply_single_field_write_corpus() {
+        use crate::document::document::ElementSelection;
+        use crate::geometry::element::Element;
+        use crate::interpreter::paragraph_host::{
+            apply_field, apply_to_selection, live_values, ParagraphPanelState, PARAGRAPH_PANEL,
+        };
+        use crate::interpreter::state_store::StateStore;
+
+        let raw = read_fixture("paragraph_apply/single_field_write.json");
+        let corpus: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        let wrapper_json = |tspans: &[crate::geometry::tspan::Tspan]| -> serde_json::Value {
+            let w = tspans.iter().find(|t| t.jas_role.as_deref() == Some("paragraph"))
+                .expect("expected paragraph wrapper");
+            let mut m = serde_json::Map::new();
+            if let Some(ref v) = w.text_align { m.insert("text_align".into(), serde_json::json!(v)); }
+            if let Some(ref v) = w.text_align_last { m.insert("text_align_last".into(), serde_json::json!(v)); }
+            if let Some(v) = w.text_indent { m.insert("text_indent".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_left_indent { m.insert("jas_left_indent".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_right_indent { m.insert("jas_right_indent".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_space_before { m.insert("jas_space_before".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_space_after { m.insert("jas_space_after".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_hyphenate { m.insert("jas_hyphenate".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_hanging_punctuation { m.insert("jas_hanging_punctuation".into(), serde_json::json!(v)); }
+            if let Some(ref v) = w.jas_list_style { m.insert("jas_list_style".into(), serde_json::json!(v)); }
+            serde_json::Value::Object(m)
+        };
+
+        let mut ran = 0usize;
+        for vec in corpus["vectors"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let mut doc = svg_to_document(vec["svg"].as_str().unwrap());
+            doc.selection = vec["select"].as_array().unwrap().iter()
+                .map(|i| ElementSelection::all(vec![0, i.as_u64().unwrap() as usize]))
+                .collect();
+            let mut model = Model::new(doc, None);
+            let mut store = StateStore::new();
+            store.init_panel(PARAGRAPH_PANEL, std::collections::HashMap::new());
+            if let Some(seed) = vec.get("seed_panel").and_then(|v| v.as_object()) {
+                for (k, v) in seed {
+                    store.set_panel(PARAGRAPH_PANEL, k, v.clone());
+                }
+            }
+            if let Some(lb) = vec.get("expect_live_before").and_then(|v| v.as_object()) {
+                let lv = live_values(model.document());
+                for (k, want) in lb {
+                    assert_eq!(lv.get(k), Some(want), "{name} live_before[{k}]");
+                }
+            }
+            for step in vec["writes"].as_array().unwrap() {
+                if step.get("reset").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    apply_to_selection(&mut model, &ParagraphPanelState::default());
+                } else {
+                    let field = step["field"].as_str().unwrap();
+                    store.set_panel(PARAGRAPH_PANEL, field, step["value"].clone());
+                    apply_field(&mut model, &store, field);
+                }
+            }
+            if let Some(la) = vec.get("expect_live_after").and_then(|v| v.as_object()) {
+                let lv = live_values(model.document());
+                for (k, want) in la {
+                    assert_eq!(lv.get(k), Some(want), "{name} live_after[{k}]");
+                }
+            }
+            let children = model.document().layers[0].children().unwrap();
+            for (idx, exp) in vec["expect_elements"].as_array().unwrap().iter().enumerate() {
+                match &*children[idx] {
+                    Element::Text(t) => {
+                        if let Some(want_a) = exp.get("text_anchor").and_then(|v| v.as_str()) {
+                            assert_eq!(t.text_anchor, want_a, "{name}[{idx}] text_anchor");
+                        }
+                        assert_eq!(wrapper_json(&t.tspans), exp["wrapper"], "{name}[{idx}] wrapper");
+                    }
+                    Element::TextPath(tp) => {
+                        assert_eq!(wrapper_json(&tp.tspans), exp["wrapper"], "{name}[{idx}] wrapper");
+                    }
+                    other => panic!("{name}[{idx}]: expected Text/TextPath, got {other:?}"),
+                }
+            }
+            if let Some(want_steps) = vec.get("expect_undo_steps").and_then(|v| v.as_u64()) {
+                let mut undo_steps = 0u64;
+                while model.can_undo() {
+                    model.undo();
+                    undo_steps += 1;
+                }
+                assert_eq!(undo_steps, want_steps, "{name} undo_steps");
+            }
+            ran += 1;
+        }
+        assert!(ran >= 26, "single_field_write corpus ran only {} vectors", ran);
     }
 
     // Runs test_fixtures/text_bounds/point_text_widths.json — point-text bounds

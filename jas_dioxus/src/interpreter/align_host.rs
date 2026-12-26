@@ -165,30 +165,37 @@ pub fn harvest_key_object(model: &mut Model, key: Option<ElementPath>) -> Option
         model.set_key_watch(None);
         return None;
     };
-    match model.key_watch() {
-        Some(w) if w.path == k && w.dropped => {
+    let matches_watch = model
+        .key_watch()
+        .is_some_and(|w| w.path == k || model.key_watch_seed() == Some(&k));
+    if matches_watch {
+        let (path, dropped) = {
+            let w = model.key_watch().unwrap();
+            (w.path.clone(), w.dropped)
+        };
+        if dropped {
             model.set_key_watch(None);
-            None
+            return None;
         }
-        Some(w) if w.path == k => Some(k),
-        _ => {
-            model.set_key_watch(Some(crate::document::model::KeyWatch { path: k.clone(), dropped: false }));
-            Some(k)
+        if path != k {
+            model.set_key_watch(Some(crate::document::model::KeyWatch { path: path.clone(), dropped: false }));
         }
+        return Some(path);
     }
+    model.set_key_watch(Some(crate::document::model::KeyWatch { path: k.clone(), dropped: false }));
+    Some(k)
 }
 
 /// [`harvest_key_object`] on a store: the key is the `panel` scope's
-/// `key_object_path`, and a dropped key is cleared there and in the global
-/// `align_key_object_path`, the pair the YAML's own clears write. No key is
-/// passed down too, so a key cleared since the last harvest leaves no watch
-/// behind for the next designation to meet.
+/// `key_object_path`, and a dropped or remapped key is synced there and in
+/// the global `align_key_object_path`, the pair the YAML's own clears write.
 pub fn harvest_store_key_object(model: &mut Model, store: &mut StateStore, panel: &str) {
     let key = path_value(store.get_panel(panel, "key_object_path"));
-    let held = key.is_some();
-    if harvest_key_object(model, key).is_none() && held {
-        store.set_panel(panel, "key_object_path", serde_json::Value::Null);
-        store.set("align_key_object_path", serde_json::Value::Null);
+    let next = harvest_key_object(model, key.clone());
+    if next != key {
+        let v = path_store_value(next.as_ref());
+        store.set_panel(panel, "key_object_path", v.clone());
+        store.set("align_key_object_path", v);
     }
 }
 

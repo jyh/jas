@@ -73,9 +73,23 @@ impl Moves {
         if let Some(by) = self.0.get(&name.0) { return Some(*by); }
         if seen.contains(name) { return None; }
         seen.push(name.clone());
-        let Element::Live(LiveVariant::Reference(r)) = &*here.resolve(name)? else { return None };
+        let resolved = here.resolve(name)?;
+        let mut cur: &Element = &*resolved;
+        let mut wrappers: Vec<&crate::geometry::live::TransformedElem> = Vec::new();
+        while let Element::Live(LiveVariant::Transformed(t)) = cur {
+            wrappers.push(t);
+            cur = &*t.child;
+        }
+        let Element::Live(LiveVariant::Reference(r)) = cur else { return None };
         let (dx, dy) = self.follow(&r.target, here, seen)?;
-        let by = brings(r, dx, dy);
+        let mut by = brings(r, dx, dy);
+        for w in wrappers.into_iter().rev() {
+            let m = w.matrix;
+            by = (m.a * by.0 + m.c * by.1, m.b * by.0 + m.d * by.1);
+            if let Some(own) = w.common.transform {
+                by = (own.a * by.0 + own.c * by.1, own.b * by.0 + own.d * by.1);
+            }
+        }
         self.0.insert(name.0.clone(), by);
         Some(by)
     }
@@ -188,6 +202,80 @@ mod tests {
                     assert!((went.0 - 12.0).abs() < 1e-9 && (went.1 + 7.0).abs() < 1e-9, "selected {which:b}: {i} went {went:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn copy_selection_transform_and_together_corpus() {
+        use crate::document::op_apply::op_apply;
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/copy_selection_transform_and_together.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid item 300 corpus");
+        let parse_path = |v: &serde_json::Value| -> Vec<usize> {
+            v.as_array().unwrap().iter().map(|n| n.as_u64().unwrap() as usize).collect()
+        };
+
+        for case in data["copy_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let sel_path = parse_path(&case["select_path"]);
+            let dx = case["dx"].as_f64().unwrap();
+            let dy = case["dy"].as_f64().unwrap();
+            let mut doc = svg_to_document(case["svg"].as_str().unwrap());
+            let r0 = DocResolver::new(&doc);
+            let before = element_box_on_page(&doc, &sel_path, &r0, Element::geometric_bounds)
+                .unwrap_or_else(|| panic!("{name}: missing before box"));
+            doc.selection = vec![ElementSelection::all(sel_path.clone())];
+            let mut model = Model::new(doc, None);
+            model.begin_txn();
+            op_apply(&mut model, &serde_json::json!({"op": "copy_selection", "dx": dx, "dy": dy}))
+                .unwrap_or_else(|e| panic!("{name}: copy_selection failed: {e:?}"));
+            model.commit_txn();
+            let mut copy_path = sel_path.clone();
+            *copy_path.last_mut().unwrap() += 1;
+            let r1 = DocResolver::new(model.document());
+            let after = element_box_on_page(model.document(), &copy_path, &r1, Element::geometric_bounds)
+                .unwrap_or_else(|| panic!("{name}: missing after box"));
+            let (gdx, gdy) = (after.0 - before.0, after.1 - before.1);
+            assert!(
+                (gdx - dx).abs() < 1e-3 && (gdy - dy).abs() < 1e-3,
+                "{name}: copy shifted by ({gdx:.3}, {gdy:.3}), expected ({dx}, {dy})"
+            );
+        }
+
+        for case in data["together_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let doc = svg_to_document(case["svg"].as_str().unwrap());
+            let mut model = Model::new(doc, None);
+            for op in case["setup_ops"].as_array().unwrap() {
+                model.begin_txn();
+                op_apply(&mut model, op).unwrap_or_else(|e| panic!("{name}: setup op failed: {e:?}"));
+                model.commit_txn();
+            }
+            let measure = parse_path(&case["measure_path"]);
+            let r0 = DocResolver::new(model.document());
+            let before = element_box_on_page(model.document(), &measure, &r0, Element::geometric_bounds)
+                .unwrap_or_else(|| panic!("{name}: missing before box"));
+            let mut d = model.document().clone();
+            d.selection = case["move_paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| ElementSelection::all(parse_path(p)))
+                .collect();
+            model.set_document_for_test(d);
+            let dx = case["dx"].as_f64().unwrap();
+            let dy = case["dy"].as_f64().unwrap();
+            model.begin_txn();
+            op_apply(&mut model, &serde_json::json!({"op": "move_selection", "dx": dx, "dy": dy}))
+                .unwrap_or_else(|e| panic!("{name}: move_selection failed: {e:?}"));
+            model.commit_txn();
+            let r1 = DocResolver::new(model.document());
+            let after = element_box_on_page(model.document(), &measure, &r1, Element::geometric_bounds)
+                .unwrap_or_else(|| panic!("{name}: missing after box"));
+            let (gdx, gdy) = (after.0 - before.0, after.1 - before.1);
+            assert!(
+                (gdx - dx).abs() < 1e-3 && (gdy - dy).abs() < 1e-3,
+                "{name}: moved by ({gdx:.3}, {gdy:.3}), expected ({dx}, {dy})"
+            );
         }
     }
 }

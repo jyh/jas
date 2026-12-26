@@ -363,9 +363,13 @@ public class Controller {
     }
 
     public func removeLayer(at index: Int) {
-        var layers = model.document.layers
+        let doc = model.document
+        var layers = doc.layers
         layers.remove(at: index)
-        model.editDocument(model.document.replacing(layers: layers))
+        let (newDoc, remap) = remapSelectionAndLayer(
+            doc, doc.replacing(layers: layers), .delete(delPath: [index])
+        )
+        model.editDocument(newDoc, remap: remap)
     }
 
     /// Add an element to the current editing target and select the
@@ -388,7 +392,8 @@ public class Controller {
             }
         }
         let doc = model.document
-        let idx = doc.selectedLayer
+        guard !doc.layers.isEmpty else { return }
+        let idx = min(max(0, doc.selectedLayer), doc.layers.count - 1)
         let target = doc.layers[idx]
         let childIdx = target.children.count
         // T4: the layer names no part of this edit — the op only appends to it —
@@ -492,9 +497,13 @@ public class Controller {
         let reference = Element.live(.reference(ReferenceElem(
             target: ElementRef(resolvedId), name: nil, id: refId)))
         // Replace the element in place with the instance, then push the master
-        // into the off-canvas store.
+        // into the off-canvas store. The target subtree moved off-canvas, so
+        // any open focus on `path` or its descendants closes cleanly.
         let newDoc = doc.replaceElement(path, with: reference)
-        model.editDocument(newDoc.replacing(symbols: newDoc.symbols + [master]))
+        model.editDocument(
+            newDoc.replacing(symbols: newDoc.symbols + [master]),
+            remap: .clearSubtree(path: path)
+        )
     }
 
     /// Place Instance: append a `ReferenceElem` targeting an existing master
@@ -698,7 +707,7 @@ public class Controller {
     /// interactions.
     private func addElementToMask(_ element: Element, at path: [Int]) -> Bool {
         let doc = model.document
-        let target = doc.getElement(path)
+        guard let target = doc.tryGetElement(path) else { return false }
         guard let mask = target.mask else { return false }
         // Only Group / Layer accept new children; on any other root
         // the caller falls back to layer-append.
@@ -1295,7 +1304,7 @@ public class Controller {
             if (0..<es.path.count).contains(where: { selectedPaths.contains(Array(es.path.prefix($0))) }) {
                 continue
             }
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             // S-3: the delta arrives in DOCUMENT space; control points live in
             // the element's LOCAL space.
             let (ldx, ldy) = documentDeltaToLocal(doc, es.path, dx: dx, dy: dy, elem, es.kind)
@@ -1336,7 +1345,7 @@ public class Controller {
         guard !doc.selection.isEmpty else { return }
         var newDoc = doc
         for es in doc.selection {
-            let elem = newDoc.getElement(es.path)
+            guard let elem = newDoc.tryGetElement(es.path) else { continue }
             switch elem {
             case .polygon(let p):
                 let cmds = simplifyPolyline(p.points, precision: precision, closed: true)
@@ -1531,7 +1540,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             doc = doc.replaceElement(es.path, with: elem.withVisibility(.invisible))
         }
         model.editDocument(doc.replacing(selection: []))
@@ -1618,6 +1627,7 @@ public class Controller {
     public func ungroupAll() {
         let doc = model.document
         var changed = false
+        var moved: [ElementPath: [Transform]] = [:]
 
         // `ancestorLocked` is the INHERITED half of the lock read
         // (transcripts/LAYER_STRUCTURE.md §13): a Group survives when its own
@@ -1625,19 +1635,34 @@ public class Controller {
         // same `effectiveLocked` fold, threaded through a walk that already has
         // the ancestors in hand. It is NOT a new guard — `ungroup_all` always
         // read lock; §13 changed what the word means.
-        func flatten(_ children: [Element], _ ancestorLocked: Bool) -> [Element] {
+        func flatten(
+            _ children: [Element], _ ancestorLocked: Bool,
+            _ oldAnc: [Transform], _ parentPath: ElementPath
+        ) -> [Element] {
             var result: [Element] = []
             for child in children {
                 switch child {
                 case .group(let g) where !(ancestorLocked || g.locked):
                     changed = true
-                    result.append(contentsOf: flatten(g.children, false))
+                    var childAnc = oldAnc
+                    if let tf = g.transform { childAnc.append(tf) }
+                    let items = flattenItems(g.children, false, childAnc, parentPath, result.count)
+                    for (item, itemAnc) in items {
+                        moved[parentPath + [result.count]] = itemAnc
+                        result.append(item)
+                    }
                 case .group(let g):
                     // Locked group: recurse into children but keep the group
-                    result.append(.group(g.withChildren(flatten(g.children, true))))
+                    let myPath = parentPath + [result.count]
+                    var childAnc = oldAnc
+                    if let tf = g.transform { childAnc.append(tf) }
+                    result.append(.group(g.withChildren(flatten(g.children, true, childAnc, myPath))))
                 case .layer(let l):
                     // A layer in a layer stays, and its groups are asked.
-                    result.append(.layer(l.withChildren(flatten(l.children, ancestorLocked || l.locked))))
+                    let myPath = parentPath + [result.count]
+                    var childAnc = oldAnc
+                    if let tf = l.transform { childAnc.append(tf) }
+                    result.append(.layer(l.withChildren(flatten(l.children, ancestorLocked || l.locked, childAnc, myPath))))
                 default:
                     result.append(child)
                 }
@@ -1645,10 +1670,76 @@ public class Controller {
             return result
         }
 
-        let newLayers = doc.layers.map { $0.withChildren(flatten($0.children, $0.locked)) }
+        var steps: [PathRemap] = []
+        @discardableResult
+        func collectSteps(_ children: [Element], _ prefix: ElementPath, _ ancestorLocked: Bool) -> Int {
+            var total = 0
+            for i in stride(from: children.count - 1, through: 0, by: -1) {
+                let child = children[i]
+                let path = prefix + [i]
+                switch child {
+                case .group(let g) where !(ancestorLocked || g.locked):
+                    let flatN = collectSteps(g.children, path, false)
+                    steps.append(.unpackGroup(path: path, childCount: flatN))
+                    total += flatN
+                case .group(let g):
+                    _ = collectSteps(g.children, path, true)
+                    total += 1
+                case .layer(let l):
+                    _ = collectSteps(l.children, path, ancestorLocked || l.locked)
+                    total += 1
+                default:
+                    total += 1
+                }
+            }
+            return total
+        }
+
+        func flattenItems(
+            _ children: [Element], _ ancestorLocked: Bool,
+            _ oldAnc: [Transform], _ parentPath: ElementPath, _ baseIdx: Int
+        ) -> [(Element, [Transform])] {
+            var items: [(Element, [Transform])] = []
+            for child in children {
+                switch child {
+                case .group(let g) where !(ancestorLocked || g.locked):
+                    changed = true
+                    var childAnc = oldAnc
+                    if let tf = g.transform { childAnc.append(tf) }
+                    items.append(contentsOf: flattenItems(
+                        g.children, false, childAnc, parentPath, baseIdx + items.count))
+                case .group(let g):
+                    let myPath = parentPath + [baseIdx + items.count]
+                    var childAnc = oldAnc
+                    if let tf = g.transform { childAnc.append(tf) }
+                    let rebuilt = Element.group(g.withChildren(flatten(g.children, true, childAnc, myPath)))
+                    items.append((rebuilt, oldAnc))
+                case .layer(let l):
+                    let myPath = parentPath + [baseIdx + items.count]
+                    var childAnc = oldAnc
+                    if let tf = l.transform { childAnc.append(tf) }
+                    let rebuilt = Element.layer(l.withChildren(flatten(l.children, ancestorLocked || l.locked, childAnc, myPath)))
+                    items.append((rebuilt, oldAnc))
+                default:
+                    items.append((child, oldAnc))
+                }
+            }
+            return items
+        }
+
+        for li in stride(from: doc.layers.count - 1, through: 0, by: -1) {
+            let l = doc.layers[li]
+            _ = collectSteps(l.children, [li], l.locked)
+        }
+
+        let newLayers = doc.layers.enumerated().map { i, layer in
+            let anc = layer.transform.map { [$0] } ?? []
+            return layer.withChildren(flatten(layer.children, layer.locked, anc, [i]))
+        }
         guard changed else { return }
+        let kept = KeepPlace.keepPlace(doc.replacing(layers: newLayers), moved: moved)
         // Undoable: editDocument self-brackets one undo step.
-        model.editDocument(doc.replacing(layers: newLayers, selection: []))
+        model.editDocument(kept.replacing(selection: []), remap: .sequence(steps))
     }
 
     /// Group the selected elements into a new Group. **R1 — group ALWAYS
@@ -1742,18 +1833,23 @@ public class Controller {
         // subtree removes one entry from its parent, so every later sibling
         // (including an ANCESTOR of the frontmost element) slides back one.
         let front = roots[roots.count - 1]
-        var insertPath = front
-        for k in 0..<front.count {
-            let shift = roots.filter { d in
-                d != front && d.count == k + 1
-                    && Array(d.prefix(k)) == Array(front.prefix(k)) && d[k] < front[k]
+        let frontTarget = doc.deletionTarget(front)
+        let deletedTargets = Set(roots.map { doc.deletionTarget($0) })
+            .sorted { $0.lexicographicallyPrecedes($1) }
+        var insertPath = frontTarget
+        for k in 0..<frontTarget.count {
+            let shift = deletedTargets.filter { d in
+                d != frontTarget && d.count == k + 1
+                    && Array(d.prefix(k)) == Array(frontTarget.prefix(k)) && d[k] < frontTarget[k]
             }.count
             insertPath[k] -= shift
         }
         // Delete the sources in reverse document order (descending paths keep
         // the remaining indices valid). `deleteElement` recurses.
         var newDoc = doc
+        var deletedRev: [ElementPath] = []
         for path in roots.reversed() {
+            deletedRev.append(newDoc.deletionTarget(path))
             newDoc = newDoc.deleteElement(path)
         }
         // The new Group is a fresh 0 -> 1 container: it never wears a member's
@@ -1771,9 +1867,21 @@ public class Controller {
         // `grouping_inside_a_group_stays_inside_that_group`.
         let parentPath = Array(insertPath.dropLast())
         let childIdx = insertPath.last ?? 0
-        let inserted = insertElementAtPath(newDoc, parentPath, childIdx, group)
+        var inserted = insertElementAtPath(newDoc, parentPath, childIdx, group)
+        let moves: [(ElementPath, ElementPath)] = roots.enumerated().map { j, r in
+            (r, insertPath + [j])
+        }
+        inserted = KeepPlace.keepPlaceFromMoves(doc, inserted, moves)
         let newSelection: Selection = [ElementSelection.all(insertPath)]
-        model.editDocument(inserted.replacing(selection: newSelection))
+        model.editDocument(
+            inserted.replacing(selection: newSelection),
+            remap: .wrapInGroup(
+                removed: roots,
+                deletedRev: deletedRev,
+                insertParent: parentPath,
+                insertIndex: childIdx
+            )
+        )
     }
 
     /// True when every component of `path` addresses a real child, so
@@ -1810,7 +1918,7 @@ public class Controller {
         // Collect selected paths that are Groups
         var groupPaths: [ElementPath] = []
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             if case .group = elem {
                 groupPaths.append(es.path)
             }
@@ -1824,8 +1932,12 @@ public class Controller {
         // separate offset pass carried one parent's shift into the next).
         var newDoc = doc
         var recorded: [ElementPath] = []
+        var steps: [PathRemap] = []
+        var moved: [ElementPath: [Transform]] = [:]
         for gpath in groupPaths.reversed() where gpath.count >= 2 {
-            guard case .group(let g) = newDoc.getElement(gpath) else { continue }
+            guard case .group(let g)? = newDoc.tryGetElement(gpath) else { continue }
+            var childAnc = KeepPlace.ancestorTransforms(newDoc, gpath)
+            if let tf = g.transform { childAnc.append(tf) }
             let n = g.children.count
             let parent = Array(gpath.dropLast())
             let idx = gpath[gpath.count - 1]
@@ -1835,6 +1947,29 @@ public class Controller {
             // setChildrenOfPath rebuilds the container with withChildren, so a
             // layer keeps every field (the T4 bystander clause).
             newDoc = setChildrenOfPath(newDoc, parent, siblings)
+            steps.append(.unpackGroup(path: gpath, childCount: n))
+            var nextMoved: [ElementPath: [Transform]] = [:]
+            nextMoved.reserveCapacity(moved.count + n)
+            for (p, anc) in moved {
+                let remapped: ElementPath
+                if p.count > gpath.count && Array(p.prefix(gpath.count)) == gpath {
+                    remapped = parent + [idx + p[gpath.count]] + Array(p.dropFirst(gpath.count + 1))
+                } else if p.count > parent.count && Array(p.prefix(parent.count)) == parent && p[parent.count] > idx {
+                    var q = p
+                    q[parent.count] += n - 1
+                    remapped = q
+                } else {
+                    remapped = p
+                }
+                nextMoved[remapped] = anc
+            }
+            for j in 0..<n {
+                let landed = parent + [idx + j]
+                if nextMoved[landed] == nil {
+                    nextMoved[landed] = childAnc
+                }
+            }
+            moved = nextMoved
             recorded = recorded.map { p in
                 if p.count > gpath.count && Array(p.prefix(gpath.count)) == gpath {
                     return parent + [idx + p[gpath.count]] + Array(p.dropFirst(gpath.count + 1))
@@ -1848,12 +1983,14 @@ public class Controller {
             }
             recorded += (0..<n).map { parent + [idx + $0] }
         }
+        guard !steps.isEmpty else { return }
+        newDoc = KeepPlace.keepPlace(newDoc, moved: moved)
         var seen = Set<ElementPath>()
         let newSelection: Selection = recorded
             .filter { seen.insert($0).inserted }
             .sorted { $0.lexicographicallyPrecedes($1) }
             .map { ElementSelection.all($0) }
-        model.editDocument(newDoc.replacing(selection: newSelection))
+        model.editDocument(newDoc.replacing(selection: newSelection), remap: .sequence(steps))
     }
 
     /// Make a compound shape from the current selection using UNION.
@@ -1947,15 +2084,71 @@ public class Controller {
             }
         }
         var paths: [ElementPath] = []
-        for es in doc.selection { wrappers(doc.getElement(es.path), es.path, &paths) }
+        for es in doc.selection {
+            if let elem = doc.tryGetElement(es.path) { wrappers(elem, es.path, &paths) }
+        }
         guard !paths.isEmpty else { return }
+        func wearingWrapsInGroup(_ worn: TransformedElem, _ childBlend: BlendMode) -> Bool {
+            let blends = childBlend != .normal
+            return worn.mask != nil || (blends && (worn.opacity < 1 || worn.blendMode != .normal))
+        }
+        @discardableResult
+        func collectReleaseSteps(
+            _ elem: Element, _ path: ElementPath, _ baking: Bool, _ out: inout [PathRemap]
+        ) -> BlendMode {
+            switch elem {
+            case .live(.transformed(let t)):
+                if baking {
+                    if t.scaleStrokes {
+                        let childMode = collectReleaseSteps(t.child, path + [0], true, &out)
+                        if wearingWrapsInGroup(t, childMode) { return t.blendMode }
+                        out.append(.unpackGroup(path: path, childCount: 1))
+                        return childMode != .normal ? childMode : t.blendMode
+                    }
+                    return t.blendMode
+                } else {
+                    if !t.scaleStrokes && keepsItsOperation(t.child) { return t.blendMode }
+                    let childMode = t.scaleStrokes
+                        ? t.child.blendMode
+                        : collectReleaseSteps(t.child, path + [0], true, &out)
+                    if wearingWrapsInGroup(t, childMode) { return t.blendMode }
+                    out.append(.unpackGroup(path: path, childCount: 1))
+                    return childMode != .normal ? childMode : t.blendMode
+                }
+            case .group(let g) where baking:
+                for i in stride(from: g.children.count - 1, through: 0, by: -1) {
+                    collectReleaseSteps(g.children[i], path + [i], true, &out)
+                }
+                return g.blendMode
+            case .layer(let l) where baking:
+                for i in stride(from: l.children.count - 1, through: 0, by: -1) {
+                    collectReleaseSteps(l.children[i], path + [i], true, &out)
+                }
+                return l.blendMode
+            default:
+                if baking && keepsItsOperation(elem) {
+                    // `mapElementGeometry` wraps Reference/Recorded/Generated in a new TransformedElem.
+                    out.append(.rewrapGroup(path: path, childCount: 1))
+                    return .normal
+                }
+                // CompoundShape operands are not path-addressable.
+                return elem.blendMode
+            }
+        }
+        let sortedPaths = Set(paths).sorted { $1.lexicographicallyPrecedes($0) }
+        var steps: [PathRemap] = []
         var newDoc = doc
-        for path in Set(paths) {
-            if case .live(.transformed(let t)) = newDoc.getElement(path) {
+        for path in sortedPaths {
+            if case .live(.transformed(let t))? = newDoc.tryGetElement(path) {
+                collectReleaseSteps(.live(.transformed(t)), path, false, &steps)
                 newDoc = newDoc.replaceElement(path, with: t.released())
             }
         }
-        model.editDocument(newDoc)
+        if steps.isEmpty {
+            model.editDocument(newDoc)
+        } else {
+            model.editDocument(newDoc, remap: .sequence(steps))
+        }
     }
 
     /// Put `partsOf(compound)` in place of every compound shape the selection
@@ -2459,7 +2652,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return doc }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withFill($0, fill: fill) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2479,7 +2672,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return doc }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withStroke($0, stroke: stroke) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2536,7 +2729,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return nil }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             // The RECOLOUR path, and it must recurse too. `fillMapped` /
             // `strokeMapped` read each element's OWN paint and rewrite it, which
             // is how per-element opacity survives a colour change — and it is
@@ -2574,7 +2767,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return nil }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withFill($0, fill: f($0.fill)) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2635,7 +2828,7 @@ public class Controller {
         guard !doc.selection.isEmpty else { return false }
         var newDoc = doc
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem: Element
             if fillOnTop {
                 newElem = elem.mapPaintable { leaf in
@@ -2686,7 +2879,8 @@ public class Controller {
         let doc = model.document
         var newDoc = doc
         for es in doc.selection {
-            newDoc = newDoc.replaceElement(es.path, with: doc.getElement(es.path).mapPaintable(f))
+            guard let elem = doc.tryGetElement(es.path) else { continue }
+            newDoc = newDoc.replaceElement(es.path, with: elem.mapPaintable(f))
         }
         model.editDocument(newDoc)
     }
@@ -2697,7 +2891,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { putStrokeBrushOn($0, slug) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2709,7 +2903,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withStrokeBrushOverrides($0, overrides: overrides) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2723,7 +2917,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withFillGradient($0, fillGradient: gradient) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2774,7 +2968,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withStrokeGradient($0, strokeGradient: gradient) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -2792,7 +2986,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             if elem.mask != nil { continue }
             let m = Mask(
                 subtreeElement: .group(Group(children: [])),
@@ -2812,7 +3006,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             if elem.mask == nil { continue }
             doc = doc.replaceElement(es.path, with: withMask(elem, mask: nil))
         }
@@ -2860,8 +3054,7 @@ public class Controller {
         let newLinked = !currentLinked
         var doc = model.document
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
-            guard let old = elem.mask else { continue }
+            guard let elem = doc.tryGetElement(es.path), let old = elem.mask else { continue }
             let newMask = Mask(
                 subtreeElement: old.subtreeElement,
                 clip: old.clip, invert: old.invert,
@@ -2879,8 +3072,7 @@ public class Controller {
     private func updateMaskOnSelection(_ transform: (Mask) -> Mask) {
         var doc = model.document
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
-            guard let old = elem.mask else { continue }
+            guard let elem = doc.tryGetElement(es.path), let old = elem.mask else { continue }
             doc = doc.replaceElement(es.path, with: withMask(elem, mask: transform(old)))
         }
         model.editDocument(doc)
@@ -2915,7 +3107,7 @@ public class Controller {
         if doc.selection.isEmpty { return }
         var changed = false
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let attrs = build(elem)
             let newElem: Element
             switch elem {
@@ -3012,7 +3204,7 @@ public class Controller {
         var doc = model.document
         if doc.selection.isEmpty { return }
         for es in doc.selection {
-            let elem = doc.getElement(es.path)
+            guard let elem = doc.tryGetElement(es.path) else { continue }
             let newElem = elem.mapPaintable { withWidthPoints($0, widthPoints: pointsFor($0)) }
             doc = doc.replaceElement(es.path, with: newElem)
         }
@@ -3044,21 +3236,44 @@ public class Controller {
     /// honest as the document moves underneath them, and the sort is then a sort
     /// of the right paths rather than a tidy list of the wrong ones.
     public func copySelection(dx: Double, dy: Double) {
-        var doc = model.document
+        copySelection(of: model.document.selection, dx: dx, dy: dy)
+    }
+
+    /// Duplicate `sourceSelection`, offset by `(dx, dy)`, committing a single
+    /// remapped edit so focus paths track every shifted sibling.
+    public func copySelection(of sourceSelection: Selection, dx: Double, dy: Double) {
+        let origDoc = model.document
+        var doc = origDoc
         // Copy paths only: copying always selects the new element AS A WHOLE,
         // so the `kind` is `.all` for every entry and the running state is a
         // plain path list that stays rewritable as the document shifts.
         var copyPaths: [ElementPath] = []
+        var insertedPaths: [ElementPath] = []
+        var seenTargets: Set<ElementPath> = []
+        var normalized: [(ElementPath, SelectionKind)] = []
+        for es in sourceSelection {
+            guard origDoc.tryGetElement(es.path) != nil else { continue }
+            let targetPath = origDoc.deletionTarget(es.path)
+            guard seenTargets.insert(targetPath).inserted else { continue }
+            if targetPath.count > 1 {
+                let parent = Array(targetPath.dropLast())
+                guard origDoc.tryGetElement(parent)?.members != nil else { continue }
+            }
+            let kind: SelectionKind = (targetPath != es.path) ? .all : es.kind
+            normalized.append((targetPath, kind))
+        }
         // Sort paths in reverse so insertions don't shift the sources not yet read.
-        let sortedSels = doc.selection.sorted { $0.path.lexicographicallyPrecedes($1.path) }.reversed()
-        for es in sortedSels {
-            let elem = doc.getElement(es.path)
+        normalized.sort { $1.0.lexicographicallyPrecedes($0.0) }
+        for (targetPath, kind) in normalized {
+            guard let elem = origDoc.tryGetElement(targetPath) else { continue }
+            let (ldx, ldy) = documentDeltaToLocal(origDoc, targetPath, dx: dx, dy: dy, elem, kind)
             // A copy must not inherit the source's stable id (no two
             // elements may share an identity); it is born id-less.
-            let copied = elem.moveControlPoints(es.kind, dx: dx, dy: dy).clearingIds()
-            doc = doc.insertElementAfter(es.path, element: copied)
-            var copyPath = es.path
+            let copied = elem.moveControlPoints(kind, dx: ldx, dy: ldy).clearingIds()
+            doc = doc.insertElementAfter(targetPath, element: copied)
+            var copyPath = targetPath
             copyPath[copyPath.count - 1] += 1
+            insertedPaths.append(copyPath)
             // This insertion moves every copy path already recorded that sits
             // at or after it under the same parent.
             copyPaths = copyPaths.map { shiftedPath($0, forInsertionAt: copyPath) }
@@ -3066,7 +3281,10 @@ public class Controller {
         }
         // §19: document order, not the walk's order.
         copyPaths.sort { $0.lexicographicallyPrecedes($1) }
-        model.editDocument(doc.replacing(selection: copyPaths.map(ElementSelection.all)))
+        model.editDocument(
+            doc.replacing(selection: copyPaths.map(ElementSelection.all)),
+            remap: .insertMany(insertedPaths: insertedPaths)
+        )
     }
 }
 
@@ -3173,7 +3391,8 @@ public func selectionFillSummary(_ doc: Document) -> FillSummary {
         }
     }
     for es in sel {
-        foldLeaf(doc.getElement(es.path))
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        foldLeaf(elem)
         if isMixed { return .mixed }
     }
     // `first` still true means the selection reached no paintable leaf at all
@@ -3482,7 +3701,8 @@ public func selectionEffectiveStrokes(_ doc: Document) -> (strokes: [Stroke?], h
     var out: [Stroke?] = []
     var hasText = false
     for es in doc.selection {
-        collectLeafStrokes(doc.getElement(es.path), &out, &hasText)
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        collectLeafStrokes(elem, &out, &hasText)
     }
     return (out, hasText)
 }
@@ -3525,7 +3745,8 @@ public func selectionPanelStrokes(_ doc: Document) -> (strokes: [Stroke?], range
                 if found == nil || strokes.contains(where: { $0 != nil }) { found = (strokes, isText) }
             }
         }
-        visit(doc.getElement(es.path))
+        guard let elem = doc.tryGetElement(es.path) else { continue }
+        visit(elem)
         if let f = found { return (f.strokes, f.isText && f.strokes.contains { $0 != f.strokes[0] }) }
     }
     return ([], false)
@@ -3627,6 +3848,8 @@ func findElementById(_ doc: Document, _ id: String) -> Element? {
             for child in l.children {
                 if let found = walk(child) { return found }
             }
+        case .live(.transformed(let t)):
+            if let found = walk(t.child) { return found }
         default:
             break
         }

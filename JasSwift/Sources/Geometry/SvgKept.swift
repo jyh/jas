@@ -87,6 +87,69 @@ final class SvgOriginals: ElementResolver, @unchecked Sendable {
     func resolveConcept(_ conceptId: String) -> ConceptDef? { conceptDefFromRegistry(conceptId) }
 }
 
+/// What `elem` draws inside the `<g>` that wears its mask: a live copy its
+/// original and a scaled shape its child, which `bounds` alone does not follow.
+/// Mirrors Rust `kept::drawn_inside` and Python `_drawn_inside`.
+func drawnInside(_ elem: Element) -> Element {
+    switch elem {
+    case .live(.transformed(let t)):
+        let child: Element
+        if t.scaleStrokes {
+            child = drawnUnder(t.child)
+        } else if !keepsItsOperation(t.child) {
+            child = drawnUnder(mapElementGeometry(t.child, t.matrix))
+        } else {
+            child = .group(Group(children: [drawnUnder(t.child)], transform: t.matrix))
+        }
+        return .group(Group(children: [child]))
+    case .live(.reference(let r)):
+        guard let names = SvgOriginals.current, let drawn = r.drawn(names) else {
+            return elem
+        }
+        names.inside.append(r.target)
+        let inner = drawnUnder(drawn)
+        names.inside.removeLast()
+        return .group(Group(children: [inner]))
+    case .group(var g):
+        g.children = g.children.map(drawnUnder)
+        return .group(g)
+    case .layer(var l):
+        l.children = l.children.map(drawnUnder)
+        return .layer(l)
+    default:
+        return elem
+    }
+}
+
+/// `drawnInside(elem)` under the transform that its `<g>` wears.
+private func drawnUnder(_ elem: Element) -> Element {
+    let inside = drawnInside(elem)
+    switch elem {
+    case .live(.transformed(let t)):
+        let tf: Transform?
+        if t.scaleStrokes {
+            tf = t.transform.map { $0.multiply(t.matrix) } ?? t.matrix
+        } else {
+            tf = t.transform
+        }
+        if case .group(var g) = inside {
+            g.transform = tf
+            return .group(g)
+        }
+        return inside
+    case .live(.reference(let r)):
+        if case .group(var g) = inside {
+            g.transform = r.transform
+            return .group(g)
+        }
+        return inside
+    case .group, .layer:
+        return inside
+    default:
+        return inside
+    }
+}
+
 /// The static/mapped element that `t` (with `scaleStrokes == false`) draws for
 /// foreign SVG viewers, with its ids cleared so it never collides with the
 /// hidden source child. Delegates to `drawnKept` so the saved fallback matches

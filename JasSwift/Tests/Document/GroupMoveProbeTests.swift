@@ -70,13 +70,38 @@ struct GroupMoveProbeTests {
     @Test func moveAllEqualsTranslateForEveryKind() {
         let leaf = rect(3)
         let line = Element.line(Line(x1: 0, y1: 0, x2: 5, y2: 5))
+        let all8: [PathCommand] = [
+            .moveTo(0, 0),
+            .lineTo(10, 0),
+            .curveTo(x1: 15, y1: 5, x2: 20, y2: 5, x: 25, y: 0),
+            .smoothCurveTo(x2: 30, y2: -5, x: 35, y: 0),
+            .quadTo(x1: 40, y1: 10, x: 45, y: 0),
+            .smoothQuadTo(55, 0),
+            .arcTo(rx: 20, ry: 10, rotation: 0, largeArc: false, sweep: true, x: 70, y: 5),
+            .closePath,
+        ]
         let kinds: [(String, Element)] = [
             ("rect", leaf),
             ("line", line),
+            ("ellipse", .ellipse(Ellipse(cx: 10, cy: 12, rx: 8, ry: 4))),
             ("polyline", .polyline(Polyline(points: [(0, 0), (1, 2)]))),
+            ("polygon", .polygon(Polygon(points: [(0, 0), (10, 0), (5, 10)]))),
+            ("path", .path(Path(d: all8))),
+            ("point_text", .text(Text(x: 10, y: 20, content: "hi"))),
+            ("area_text", .text(Text(x: 10, y: 20, content: "hi", width: 50, height: 30))),
+            ("text_path", .textPath(TextPath(d: Array(all8.dropLast()), content: "arc"))),
             ("group", .group(Group(children: [leaf, line]))),
             ("layer", .layer(Layer(name: "L", children: [leaf]))),
             ("nested group", .group(Group(children: [.group(Group(children: [leaf]))]))),
+            ("compound_shape", .live(.compoundShape(CompoundShape(
+                operation: .union, operands: [leaf, line], name: nil)))),
+            ("reference", .live(.reference(ReferenceElem(target: ElementRef("a"), name: nil)))),
+            ("recorded", .live(.recorded(RecordedElem(
+                ops: [], inputs: [ElementRef("a")], name: nil)))),
+            ("generated", .live(.generated(GeneratedElem(
+                conceptId: "star", params: [:], name: nil)))),
+            ("transformed", .live(.transformed(TransformedElem(
+                child: leaf, matrix: Transform.scale(2, 2), scaleStrokes: false)))),
         ]
         var disagreed: [String] = []
         for (name, elem) in kinds {

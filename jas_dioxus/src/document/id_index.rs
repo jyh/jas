@@ -96,6 +96,8 @@ fn collect_ref_ids(elem: &std::rc::Rc<Element>, out: &mut IdIndex) {
         for child in children {
             collect_ref_ids(child, out);
         }
+    } else if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem.as_ref() {
+        collect_ref_ids(&t.child, out);
     }
 }
 
@@ -155,6 +157,8 @@ fn remove_ref_ids(elem: &std::rc::Rc<Element>, idx: &mut IdIndex) {
         for child in children {
             remove_ref_ids(child, idx);
         }
+    } else if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem.as_ref() {
+        remove_ref_ids(&t.child, idx);
     }
 }
 

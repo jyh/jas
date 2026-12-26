@@ -13,7 +13,7 @@ use crate::document::model::{Model, NonUndoableIntent};
 use crate::geometry::element::{
     control_point_count, control_points, move_control_points,
     move_path_handle, with_fill, with_stroke, with_width_points,
-    Color, Element, Fill, GroupElem, Mask, Stroke, StrokeWidthPoint,
+    Color, Element, Fill, GroupElem, Mask, Stroke, StrokeWidthPoint, Transform,
 };
 use crate::algorithms::hit_test::{
     element_intersects_polygon_with, element_intersects_rect_with, point_in_rect,
@@ -30,8 +30,12 @@ use crate::document::id_index::IndexResolver;
 /// Drives "first-element-wins" toggles in the Opacity panel (disable,
 /// unlink, and the MAKE_MASK_BUTTON label flip per OPACITY.md § States).
 pub fn first_mask(doc: &Document) -> Option<&Mask> {
-    let first = doc.selection.first()?;
-    doc.get_element(&first.path)?.common().mask.as_deref()
+    for es in &doc.selection {
+        if let Some(elem) = doc.get_element(&es.path) {
+            return elem.common().mask.as_deref();
+        }
+    }
+    None
 }
 
 /// True when **every** selected element has an opacity mask attached.
@@ -357,6 +361,8 @@ pub(crate) fn find_element_by_id(doc: &Document, id: &str) -> Option<Element> {
                     return Some(found);
                 }
             }
+        } else if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem {
+            return walk(&t.child, id);
         }
         None
     }
@@ -448,9 +454,13 @@ impl Controller {
             // user's stroke isn't lost.
         }
         let doc = model.document().clone();
-        let idx = doc.selected_layer;
+        if doc.layers.is_empty() {
+            return;
+        }
+        let idx = doc.selected_layer.min(doc.layers.len() - 1);
         let _n = control_point_count(&element);
         let mut new_doc = doc;
+        new_doc.selected_layer = idx;
         let child_idx = if let Some(children) = new_doc.layers[idx].children_mut() {
             let ci = children.len();
             children.push(Rc::new(element));
@@ -557,10 +567,14 @@ impl Controller {
             ),
         ));
         // Replace the element in place with the instance, then push the master
-        // into the off-canvas store.
+        // into the off-canvas store. The target subtree moved off-canvas, so
+        // any open focus on `path` or its descendants closes cleanly.
         let mut new_doc = doc.replace_element(path, reference);
         new_doc.symbols.push(master);
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(
+            new_doc,
+            crate::document::op_apply::PathRemap::ClearSubtree { path: path.clone() },
+        );
     }
 
     /// Place Instance: append a `ReferenceElem` targeting an existing master
@@ -1836,23 +1850,60 @@ impl Controller {
     /// the document moves underneath them, and the sort is then a sort of the
     /// right paths rather than a tidy list of the wrong ones.
     pub fn copy_selection(model: &mut Model, dx: f64, dy: f64) {
+        let sel = model.document().selection.clone();
+        Self::copy_selection_of(model, &sel, dx, dy);
+    }
+
+    /// Duplicate `source_selection`, offset by `(dx, dy)`, committing a single
+    /// remapped edit so focus paths track every shifted sibling.
+    pub fn copy_selection_of(
+        model: &mut Model,
+        source_selection: &[ElementSelection],
+        dx: f64,
+        dy: f64,
+    ) {
         let doc = model.document().clone();
         let mut new_doc = doc.clone();
         // Copy paths only: copying always selects the new element AS A WHOLE,
         // so the `kind` is `All` for every entry and the running state is a
         // plain path list that stays rewritable as the document shifts.
         let mut copy_paths: Vec<ElementPath> = Vec::new();
-        let mut sorted_sels: Vec<_> = doc.selection.clone();
-        sorted_sels.sort_by(|a, b| b.path.cmp(&a.path));
-        for es in &sorted_sels {
-            if let Some(elem) = doc.get_element(&es.path) {
-                let mut copied = move_control_points(elem, &es.kind, dx, dy);
+        let mut inserted_paths: Vec<ElementPath> = Vec::new();
+        let mut seen_targets: std::collections::HashSet<ElementPath> = std::collections::HashSet::new();
+        let mut normalized: Vec<(ElementPath, SelectionKind)> = Vec::new();
+        for es in source_selection {
+            if doc.get_element(&es.path).is_none() {
+                continue;
+            }
+            let target_path = doc.deletion_target(&es.path);
+            if !seen_targets.insert(target_path.clone()) {
+                continue;
+            }
+            if target_path.len() > 1 {
+                let parent = target_path[..target_path.len() - 1].to_vec();
+                if doc.get_element(&parent).and_then(|e| e.children()).is_none() {
+                    continue;
+                }
+            }
+            let kind = if target_path != es.path {
+                SelectionKind::All
+            } else {
+                es.kind.clone()
+            };
+            normalized.push((target_path, kind));
+        }
+        normalized.sort_by(|a, b| b.0.cmp(&a.0));
+        for (target_path, kind) in &normalized {
+            if let Some(elem) = doc.get_element(target_path) {
+                let (ldx, ldy) = Self::document_delta_to_local(&doc, target_path, dx, dy, elem, kind);
+                let mut copied = move_control_points(elem, kind, ldx, ldy);
                 // A copy must not inherit the source's stable id (no two
                 // elements may share an identity); it is born id-less.
                 crate::geometry::element::clear_ids(&mut copied);
-                new_doc = new_doc.insert_element_after(&es.path, copied.clone());
-                let mut copy_path = es.path.clone();
+                new_doc = new_doc.insert_element_after(target_path, copied.clone());
+                let mut copy_path = target_path.clone();
                 *copy_path.last_mut().unwrap() += 1;
+                inserted_paths.push(copy_path.clone());
                 // This insertion moves every copy path already recorded that
                 // sits at or after it under the same parent.
                 for prev in copy_paths.iter_mut() {
@@ -1867,7 +1918,10 @@ impl Controller {
             .into_iter()
             .map(ElementSelection::all)
             .collect::<Selection>();
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(
+            new_doc,
+            crate::document::op_apply::PathRemap::InsertMany { inserted_paths },
+        );
     }
 
     /// Group selected elements into a single Group. **R1 — group ALWAYS
@@ -1971,12 +2025,16 @@ impl Controller {
         // makes the general cross-parent case land where the artist was
         // looking.
         let front = roots.last().expect("roots is non-empty; len >= 2 checked above");
-        let mut insert_path = front.clone();
-        for k in 0..front.len() {
-            let shift = roots
+        let front_target = doc.deletion_target(front);
+        let mut deleted_targets: Vec<ElementPath> = roots.iter().map(|p| doc.deletion_target(p)).collect();
+        deleted_targets.sort();
+        deleted_targets.dedup();
+        let mut insert_path = front_target.clone();
+        for k in 0..front_target.len() {
+            let shift = deleted_targets
                 .iter()
                 .filter(|d| {
-                    *d != front && d.len() == k + 1 && d[..k] == front[..k] && d[k] < front[k]
+                    **d != front_target && d.len() == k + 1 && d[..k] == front_target[..k] && d[k] < front_target[k]
                 })
                 .count();
             insert_path[k] -= shift;
@@ -1984,7 +2042,9 @@ impl Controller {
         // Delete the sources in reverse document order (descending paths keep
         // the remaining indices valid).
         let mut new_doc = doc.clone();
+        let mut deleted_rev: Vec<ElementPath> = Vec::with_capacity(roots.len());
         for p in roots.iter().rev() {
+            deleted_rev.push(new_doc.deletion_target(p));
             new_doc = new_doc.delete_element(p);
         }
         // The new Group is a fresh 0 -> 1 container: it never wears a member's
@@ -1996,8 +2056,28 @@ impl Controller {
             knockout_group: false,
         });
         new_doc = new_doc.insert_element_at(&insert_path, group);
+        let insert_parent = insert_path[..insert_path.len() - 1].to_vec();
+        let insert_index = *insert_path.last().unwrap();
+        let moves: Vec<(ElementPath, ElementPath)> = roots
+            .iter()
+            .enumerate()
+            .map(|(j, r)| {
+                let mut to = insert_path.clone();
+                to.push(j);
+                (r.clone(), to)
+            })
+            .collect();
+        new_doc = super::keep_place::keep_place_from_moves(doc, new_doc, &moves);
         new_doc.selection = vec![ElementSelection::all(insert_path)];
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(
+            new_doc,
+            crate::document::op_apply::PathRemap::WrapInGroup {
+                removed: roots,
+                deleted_rev,
+                insert_parent,
+                insert_index,
+            },
+        );
     }
 
     /// Ungroup all selected Group elements, replacing each with its children.
@@ -2027,14 +2107,24 @@ impl Controller {
         // walk: each ungroup remaps the paths already recorded (STATUS-jas item
         // 20; a separate offset pass carried one parent's shift into the next).
         let mut new_selection: Vec<ElementPath> = Vec::new();
+        let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
+        let mut moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
+            std::collections::HashMap::new();
         for gpath in group_paths.iter().rev() {
             if gpath.len() < 2 {
                 continue;
             }
-            let children = match new_doc.get_element(gpath).and_then(|e| e.children()) {
-                Some(c) => c.to_vec(),
-                None => continue,
+            let (children, group_tf) = match new_doc.get_element(gpath) {
+                Some(e) if e.children().is_some() => (
+                    e.children().unwrap().to_vec(),
+                    e.transform().copied(),
+                ),
+                _ => continue,
             };
+            let mut child_anc = super::keep_place::ancestor_transforms(&new_doc, gpath);
+            if let Some(tf) = group_tf {
+                child_anc.push(tf);
+            }
             let n = children.len();
             let (parent, idx) = (&gpath[..gpath.len() - 1], gpath[gpath.len() - 1]);
             // Splice the members into the group's own parent at its index.
@@ -2044,13 +2134,40 @@ impl Controller {
                 at.push(idx + j);
                 new_doc = new_doc.insert_element_at(&at, (*child).clone());
             }
+            steps.push(crate::document::op_apply::PathRemap::UnpackGroup {
+                path: gpath.clone(),
+                child_count: n,
+            });
+            let mut next_moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
+                std::collections::HashMap::with_capacity(moved.len() + n);
+            for (mut p, anc) in moved.drain() {
+                if p.len() > gpath.len() && p.starts_with(gpath) {
+                    let c = p[gpath.len()];
+                    let mut remapped = parent.to_vec();
+                    remapped.push(idx + c);
+                    remapped.extend_from_slice(&p[gpath.len() + 1..]);
+                    p = remapped;
+                } else if p.len() > parent.len()
+                    && p.starts_with(parent)
+                    && p[parent.len()] > idx
+                {
+                    p[parent.len()] = p[parent.len()] + n - 1;
+                }
+                next_moved.insert(p, anc);
+            }
+            for j in 0..n {
+                let mut landed = parent.to_vec();
+                landed.push(idx + j);
+                next_moved.entry(landed).or_insert_with(|| child_anc.clone());
+            }
+            moved = next_moved;
             for p in new_selection.iter_mut() {
                 if p.len() > gpath.len() && p.starts_with(gpath) {
                     let c = p[gpath.len()];
-                    let mut moved = parent.to_vec();
-                    moved.push(idx + c);
-                    moved.extend_from_slice(&p[gpath.len() + 1..]);
-                    *p = moved;
+                    let mut moved_p = parent.to_vec();
+                    moved_p.push(idx + c);
+                    moved_p.extend_from_slice(&p[gpath.len() + 1..]);
+                    *p = moved_p;
                 } else if p.len() > parent.len() && p.starts_with(parent) && p[parent.len()] > idx {
                     // p[..] > idx >= 0, so adding first cannot underflow for an empty group.
                     p[parent.len()] = p[parent.len()] + n - 1;
@@ -2062,6 +2179,10 @@ impl Controller {
                 new_selection.push(at);
             }
         }
+        if steps.is_empty() {
+            return;
+        }
+        new_doc = super::keep_place::keep_place(new_doc, &moved);
         new_selection.sort();
         new_selection.dedup();
         let new_selection: Vec<ElementSelection> = new_selection.into_iter()
@@ -2069,7 +2190,7 @@ impl Controller {
             .map(ElementSelection::all)
             .collect();
         new_doc.selection = new_selection;
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(new_doc, crate::document::op_apply::PathRemap::Sequence(steps));
     }
 
     /// Make a compound shape from the current selection using UNION.
@@ -2298,13 +2419,116 @@ impl Controller {
         }
         paths.sort();
         paths.dedup();
+        paths.reverse();
+        use crate::document::op_apply::PathRemap;
+        use crate::geometry::element::BlendMode;
+        use crate::geometry::transformed::keeps_its_operation;
+        fn wearing_wraps_in_group(
+            worn: &crate::geometry::element::CommonProps,
+            child_mode: BlendMode,
+        ) -> bool {
+            let blends = child_mode != BlendMode::Normal;
+            worn.mask.is_some() || (blends && (worn.opacity < 1.0 || worn.mode != BlendMode::Normal))
+        }
+        fn collect_release_steps(
+            elem: &Element,
+            path: &ElementPath,
+            baking: bool,
+            out: &mut Vec<PathRemap>,
+        ) -> BlendMode {
+            match elem {
+                Element::Live(LiveVariant::Transformed(t)) => {
+                    if baking {
+                        if t.scale_strokes {
+                            let mut cp = path.clone();
+                            cp.push(0);
+                            let child_mode = collect_release_steps(&t.child, &cp, true, out);
+                            if wearing_wraps_in_group(&t.common, child_mode) {
+                                return t.common.mode;
+                            }
+                            out.push(PathRemap::UnpackGroup {
+                                path: path.clone(),
+                                child_count: 1,
+                            });
+                            if child_mode != BlendMode::Normal {
+                                child_mode
+                            } else {
+                                t.common.mode
+                            }
+                        } else {
+                            t.common.mode
+                        }
+                    } else {
+                        if !t.scale_strokes && keeps_its_operation(&t.child) {
+                            return t.common.mode;
+                        }
+                        let child_mode = if t.scale_strokes {
+                            t.child.common().mode
+                        } else {
+                            let mut cp = path.clone();
+                            cp.push(0);
+                            collect_release_steps(&t.child, &cp, true, out)
+                        };
+                        if wearing_wraps_in_group(&t.common, child_mode) {
+                            return t.common.mode;
+                        }
+                        out.push(PathRemap::UnpackGroup {
+                            path: path.clone(),
+                            child_count: 1,
+                        });
+                        if child_mode != BlendMode::Normal {
+                            child_mode
+                        } else {
+                            t.common.mode
+                        }
+                    }
+                }
+                Element::Group(g) if baking => {
+                    for i in (0..g.children.len()).rev() {
+                        let mut cp = path.clone();
+                        cp.push(i);
+                        collect_release_steps(&g.children[i], &cp, true, out);
+                    }
+                    g.common.mode
+                }
+                Element::Layer(l) if baking => {
+                    for i in (0..l.children.len()).rev() {
+                        let mut cp = path.clone();
+                        cp.push(i);
+                        collect_release_steps(&l.children[i], &cp, true, out);
+                    }
+                    l.common.mode
+                }
+                _ if baking && keeps_its_operation(elem) => {
+                    // `map_element_geometry` wraps Reference/Recorded/Generated in a new TransformedElem.
+                    out.push(PathRemap::RewrapGroup {
+                        path: path.clone(),
+                        child_count: 1,
+                    });
+                    BlendMode::Normal
+                }
+                // CompoundShape operands are not path-addressable.
+                _ => elem.common().mode,
+            }
+        }
+        let mut steps: Vec<PathRemap> = Vec::new();
         let mut new_doc = doc.clone();
         for path in &paths {
             if let Some(Element::Live(LiveVariant::Transformed(t))) = new_doc.get_element(path).cloned() {
+                collect_release_steps(
+                    &Element::Live(LiveVariant::Transformed(t.clone())),
+                    path,
+                    false,
+                    &mut steps,
+                );
                 new_doc = new_doc.replace_element(path, t.released());
             }
         }
-        model.edit_document(new_doc);
+        if steps.is_empty() {
+            model.edit_document(new_doc);
+        } else {
+            model.edit_document_with_remap(new_doc, PathRemap::Sequence(steps));
+        }
     }
 
     /// Expand every compound shape the selection holds into static Polygon
@@ -3000,6 +3224,8 @@ impl Controller {
     pub fn ungroup_all(model: &mut Model) {
         let doc = model.document().clone();
         let mut changed = false;
+        let mut moved: std::collections::HashMap<ElementPath, Vec<Transform>> =
+            std::collections::HashMap::new();
 
         // `ancestor_locked` is the INHERITED half of the lock read
         // (transcripts/LAYER_STRUCTURE.md §13): a Group survives when its own
@@ -3010,19 +3236,47 @@ impl Controller {
         fn flatten(
             children: &[Rc<Element>],
             ancestor_locked: bool,
+            old_anc: &[Transform],
+            parent_path: &ElementPath,
             changed: &mut bool,
+            moved: &mut std::collections::HashMap<ElementPath, Vec<Transform>>,
         ) -> Vec<Rc<Element>> {
             let mut result = Vec::new();
             for child in children {
                 let locked = ancestor_locked || child.locked();
                 if child.is_group() && !locked {
                     *changed = true;
+                    let mut child_anc = old_anc.to_vec();
+                    if let Some(tf) = child.transform() {
+                        child_anc.push(*tf);
+                    }
                     let inner = child.children().unwrap_or(&[]);
-                    result.extend(flatten(inner, locked, changed));
+                    let items = flatten_items(
+                        inner,
+                        locked,
+                        &child_anc,
+                        parent_path,
+                        result.len(),
+                        changed,
+                        moved,
+                    );
+                    for (item, item_anc) in items {
+                        let mut p = parent_path.clone();
+                        p.push(result.len());
+                        moved.insert(p, item_anc);
+                        result.push(item);
+                    }
                 } else if child.is_group_or_layer() {
                     // A locked group, or a layer in a layer: it stays, and its groups are asked
+                    let mut my_path = parent_path.clone();
+                    my_path.push(result.len());
+                    let mut child_anc = old_anc.to_vec();
+                    if let Some(tf) = child.transform() {
+                        child_anc.push(*tf);
+                    }
                     let inner = child.children().unwrap_or(&[]);
-                    let new_children = flatten(inner, locked, changed);
+                    let new_children =
+                        flatten(inner, locked, &child_anc, &my_path, changed, moved);
                     let mut new_group = (**child).clone();
                     if let Some(gc) = new_group.children_mut() {
                         *gc = new_children;
@@ -3035,12 +3289,104 @@ impl Controller {
             result
         }
 
+        fn collect_ungroup_steps(
+            children: &[Rc<Element>],
+            prefix: &[usize],
+            ancestor_locked: bool,
+            steps: &mut Vec<crate::document::op_apply::PathRemap>,
+        ) -> usize {
+            let mut total = 0;
+            for i in (0..children.len()).rev() {
+                let child = &children[i];
+                let mut path = prefix.to_vec();
+                path.push(i);
+                let locked = ancestor_locked || child.locked();
+                if child.is_group() && !locked {
+                    let inner = child.children().unwrap_or(&[]);
+                    let flat_n = collect_ungroup_steps(inner, &path, locked, steps);
+                    steps.push(crate::document::op_apply::PathRemap::UnpackGroup {
+                        path,
+                        child_count: flat_n,
+                    });
+                    total += flat_n;
+                } else if child.is_group_or_layer() {
+                    let inner = child.children().unwrap_or(&[]);
+                    collect_ungroup_steps(inner, &path, locked, steps);
+                    total += 1;
+                } else {
+                    total += 1;
+                }
+            }
+            total
+        }
+
+        fn flatten_items(
+            children: &[Rc<Element>],
+            ancestor_locked: bool,
+            old_anc: &[Transform],
+            parent_path: &ElementPath,
+            base_idx: usize,
+            changed: &mut bool,
+            moved: &mut std::collections::HashMap<ElementPath, Vec<Transform>>,
+        ) -> Vec<(Rc<Element>, Vec<Transform>)> {
+            let mut items = Vec::new();
+            for child in children {
+                let locked = ancestor_locked || child.locked();
+                if child.is_group() && !locked {
+                    *changed = true;
+                    let mut child_anc = old_anc.to_vec();
+                    if let Some(tf) = child.transform() {
+                        child_anc.push(*tf);
+                    }
+                    let inner = child.children().unwrap_or(&[]);
+                    items.extend(flatten_items(
+                        inner,
+                        locked,
+                        &child_anc,
+                        parent_path,
+                        base_idx + items.len(),
+                        changed,
+                        moved,
+                    ));
+                } else if child.is_group_or_layer() {
+                    let mut my_path = parent_path.clone();
+                    my_path.push(base_idx + items.len());
+                    let mut child_anc = old_anc.to_vec();
+                    if let Some(tf) = child.transform() {
+                        child_anc.push(*tf);
+                    }
+                    let inner = child.children().unwrap_or(&[]);
+                    let new_children =
+                        flatten(inner, locked, &child_anc, &my_path, changed, moved);
+                    let mut new_group = (**child).clone();
+                    if let Some(gc) = new_group.children_mut() {
+                        *gc = new_children;
+                    }
+                    items.push((Rc::new(new_group), old_anc.to_vec()));
+                } else {
+                    items.push((child.clone(), old_anc.to_vec()));
+                }
+            }
+            items
+        }
+
+        let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
+        for li in (0..doc.layers.len()).rev() {
+            let layer = &doc.layers[li];
+            let children = layer.children().unwrap_or(&[]);
+            collect_ungroup_steps(children, &[li], layer.locked(), &mut steps);
+        }
+
         let new_layers: Vec<Element> = doc
             .layers
             .iter()
-            .map(|layer| {
+            .enumerate()
+            .map(|(i, layer)| {
                 let children = layer.children().unwrap_or(&[]);
-                let new_children = flatten(children, layer.locked(), &mut changed);
+                let anc: Vec<Transform> = layer.transform().copied().into_iter().collect();
+                let layer_path = vec![i];
+                let new_children =
+                    flatten(children, layer.locked(), &anc, &layer_path, &mut changed, &mut moved);
                 let mut new_layer = layer.clone();
                 if let Some(lc) = new_layer.children_mut() {
                     *lc = new_children;
@@ -3054,8 +3400,9 @@ impl Controller {
         }
         let mut new_doc = doc;
         new_doc.layers = new_layers;
+        new_doc = super::keep_place::keep_place(new_doc, &moved);
         new_doc.selection.clear();
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(new_doc, crate::document::op_apply::PathRemap::Sequence(steps));
     }
 
     /// Lock all selected elements.

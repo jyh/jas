@@ -416,6 +416,102 @@ class EditingTargetTest(absltest.TestCase):
         model.mask_isolation_path = None
         self.assertIsNone(model.mask_isolation_path)
 
+    def test_abort_txn_reverts_focus_and_keeps_undo_remaps_aligned(self):
+        from document.model import EditingTarget
+        from document.op_apply import op_apply
+        from geometry.element import Group, Layer, Mask, Rect
+        def _masked(eid, x):
+            return Rect(x=x, y=0.0, width=10.0, height=10.0, id=eid,
+                        mask=Mask(subtree=Group(children=(Rect(x=0, y=0, width=5, height=5),)),
+                                  clip=True, invert=False, disabled=False, linked=True))
+        doc = Document(layers=(Layer(children=(_masked("a", 0), _masked("b", 20), _masked("c", 40)), name="L1"),))
+        model = Model(document=doc)
+        model.editing_target = EditingTarget.mask((0, 1))
+        seen = []
+        model.on_document_changed(lambda _doc: seen.append(model.editing_target.mask_path if model.editing_target.is_mask else None))
+        # Step 1: committed delete_at((0, 0)) shifts b from (0, 1) -> (0, 0).
+        model.begin_txn()
+        op_apply(model, {"op": "delete_at", "path": [0, 0]})
+        model.commit_txn()
+        self.assertEqual(model.editing_target.mask_path, (0, 0))
+        self.assertEqual(seen[-1], (0, 0), "L1: listener must see remapped editing_target")
+        # Step 2: aborted insert_at((0,), 0) must revert editing_target to (0, 0)
+        # and keep _undo_remaps aligned with _undo_stack.
+        model.begin_txn()
+        op_apply(model, {"op": "insert_at", "parent_path": [0], "index": 0, "element": _masked("ins", 5)})
+        self.assertEqual(model.editing_target.mask_path, (0, 1))
+        model.abort_txn()
+        self.assertEqual(model.editing_target.mask_path, (0, 0), "M3: abort_txn must invert pending remaps")
+        self.assertEqual(len(model._undo_remaps), len(model._undo_stack))
+        # Step 3: undoing Step 1 must restore editing_target to (0, 1).
+        model.undo()
+        self.assertEqual(model.editing_target.mask_path, (0, 1), "M3: undo after abort must still remap")
+
+    def test_plain_setter_refuses_unremapped_structural_write_with_open_focus(self):
+        from dataclasses import replace
+        from document.model import EditingTarget
+        from geometry.element import Group, Mask, Rect, Text, Transform, TransformedElem
+
+        def _masked(eid: str, x: float) -> Rect:
+            m = Mask(
+                subtree=Group(children=(Rect(x=0, y=0, width=5, height=5, id=f"m_{eid}"),)),
+                clip=True, invert=False, disabled=False, linked=True,
+            )
+            return Rect(x=x, y=0, width=10, height=10, id=eid, mask=m)
+
+        r0 = _masked("a", 0)
+        r1 = _masked("b", 20)
+        t2 = Text(x=40, y=10, content="Hi", font_size=12.0, id="t2")
+        doc = Document(layers=(Layer(children=(r0, r1, t2), name="L1"),))
+        model = Model(document=doc)
+        model.editing_target = EditingTarget.mask((0, 1))
+
+        # 1. Deleting a sibling via plain edit_document is refused.
+        with self.assertRaises(AssertionError):
+            model.edit_document(doc.delete_element((0, 0)))
+
+        # 2. Inserting before the open focus path via plain edit_document is refused.
+        with self.assertRaises(AssertionError):
+            model.edit_document(doc.insert_element_after((0, 0), Rect(x=5, y=0, width=5, height=5)))
+
+        # 3. Reordering siblings (moving id "b" to (0, 0)) via plain edit_document is refused.
+        swapped = replace(doc, layers=(Layer(children=(r1, r0, t2), name="L1"),))
+        with self.assertRaises(AssertionError):
+            model.edit_document(swapped)
+
+        # 4. Wrapping an open focus element in TransformedElem via plain edit_document is refused.
+        wrapped = doc.replace_element(
+            (0, 1),
+            TransformedElem(child=r1, matrix=Transform.scale(2.0, 2.0), scale_strokes=True),
+        )
+        with self.assertRaises(AssertionError):
+            model.edit_document(wrapped)
+
+        # 5. Control: in-place property edit, pure end-append, and paste with
+        # preserve_layers (appending to an existing layer AND creating a new
+        # layer) are allowed without tripping the guard.
+        model.edit_document(doc.replace_element((0, 1), replace(r1, x=25.0)))
+        appended = replace(
+            model.document,
+            layers=(Layer(children=model.document.layers[0].children + (Rect(x=99, y=0, width=5, height=5),), name="L1"),),
+        )
+        model.edit_document(appended)
+        self.assertEqual(len(model.document.layers[0].children), 4)
+        pasted_new_layer = replace(
+            model.document,
+            layers=(
+                Layer(children=model.document.layers[0].children + (Rect(x=120, y=0, width=5, height=5),), name="L1"),
+                Layer(children=(Rect(x=10, y=10, width=5, height=5),), name="L2"),
+            ),
+        )
+        model.edit_document(pasted_new_layer)
+        self.assertEqual(len(model.document.layers), 2)
+        self.assertEqual(model.editing_target.mask_path, (0, 1))
+        # 6. ClearAll (e.g. revert) closes open focus cleanly.
+        from document.op_apply import PathRemap
+        model.edit_document_with_remap(doc, PathRemap.clear_all())
+        self.assertFalse(model.editing_target.is_mask)
+
 
 if __name__ == "__main__":
     absltest.main()

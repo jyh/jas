@@ -22,6 +22,28 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Saved masks on scaled shapes and live copies match the canvas picture (every app)
+
+**Affects:** a saved SVG containing a masked shape scaled with Scale Strokes on, or an inverted or Clip-off mask on a live copy, a group or layer holding a live copy, or a scaled shape.
+
+**Before:** saving a Scale Strokes on wrapper placed its mask inside the scale matrix without compensating (`M^-1` for linked, `(W·M)^-1·U` for unlinked) and projected Clip-off reveal holes through `W·M` instead of `W`, shifting the mask relative to the canvas picture; inverted and Clip-off masks on live copies measured `0x0` bounds and clipped off the copy in other viewers.
+
+**Now:** saved masks compensate for the wrapper's scale matrix, project Clip-off reveal holes from `W`, and measure the resolved drawn bounds of live copies and scaled wrappers so other SVG viewers match the canvas picture.
+
+**Not changed:** masks on unscaled plain shapes save byte for byte as before.
+
+**Pinned by** `svg_mask_cases` in `test_fixtures/algorithms/scaled_shape_mask.json`.
+
+## 2026-12-25 — Live copies follow their original after a scale, including saved drawings (every app)
+
+**Affects:** any live copy (`<use>`) targeting a shape or symbol master that was scaled with the Scale tool or dialog (with Scale Strokes on or off), including previously saved files where the target's `id` sat on the child inside `<g data-jas-live="transformed">`.
+
+**Before:** scaling an original wrapped it while leaving its `id` on the inner child, so live copies stopped drawing and delete-orphan warnings went silent.
+
+**Now:** the scaled wrapper carries the original's `id` (returning it on Release Transform), opening an older saved file hoists the child's `id` onto the wrapper, and live copies draw and save the scaled shape in every app and external SVG viewer.
+
+**Pinned by** `test_fixtures/algorithms/scaled_original_live_copy.json`.
+
 ## 2026-12-25 — The opacity of a whole drawing, an escaped word in a style, and a transparent word of a text are read (every app)
 
 **Affects:** an opened or pasted SVG with `opacity` on its root `<svg>`; one whose style has an escape inside a word, as `fill: \72 ed`; one that writes `opacity: 50/**/%`; and a text with `fill="transparent"` or `stroke="transparent"` on a part of it.

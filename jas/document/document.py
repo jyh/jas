@@ -324,6 +324,9 @@ class Document:
         Mirrors Rust's ``geometry::element::resolved_bounds_with`` (with the
         ``Element::bounds`` leaf):
         - A live copy answers with what it draws (``ReferenceElem.drawn``).
+        - A ``TransformedElem`` resolves its child's bounds and boxes them
+          through ``child_to_wrapper()`` so non-polygon children such as
+          ``Text`` and ``Line`` keep their bounding box under a scale wrapper.
         - Any other live element with ``evaluate_with`` (including
           ``CompoundShape``, whose operands may hold a live copy) evaluates
           with the document's resolver (built lazily once per ``bounds()``
@@ -334,7 +337,7 @@ class Document:
           none occupies anything.
         - Any other element returns its own ``bounds()``.
         """
-        from geometry.element import ReferenceElem, Within
+        from geometry.element import ReferenceElem, TransformedElem, Within, aabb_through
         from geometry.live import DEFAULT_PRECISION, resolver_from_document
 
         # Iterative post-order evaluation so deep group/reference chains
@@ -343,47 +346,55 @@ class Document:
         result_stack: list[tuple[float, float, float, float] | None] = []
 
         def _push_node(cur, cur_resolver, depth: int) -> None:
-            if isinstance(cur, ReferenceElem):
-                if cur_resolver is None:
-                    if resolver_box[0] is None:
-                        resolver_box[0] = resolver_from_document(self)
-                    cur_resolver = resolver_box[0]
-                if depth >= 64:
-                    result_stack.append(None)
+            while True:
+                if isinstance(cur, ReferenceElem):
+                    if cur_resolver is None:
+                        if resolver_box[0] is None:
+                            resolver_box[0] = resolver_from_document(self)
+                        cur_resolver = resolver_box[0]
+                    if depth >= 64:
+                        result_stack.append(None)
+                        return
+                    original = cur.drawn(cur_resolver)
+                    if original is None:
+                        result_stack.append(None)
+                        return
+                    stack.append(("ref", original, None, None, None, depth))
+                    cur_resolver = Within(cur_resolver, cur.target)
+                    cur = original
+                    depth += 1
+                    continue
+                if isinstance(cur, TransformedElem):
+                    stack.append(("transformed", cur, None, None, None, depth))
+                    cur = cur.child
+                    continue
+                if callable(getattr(cur, "evaluate_with", None)):
+                    if cur_resolver is None:
+                        if resolver_box[0] is None:
+                            resolver_box[0] = resolver_from_document(self)
+                        cur_resolver = resolver_box[0]
+                    rings = cur.evaluate_with(DEFAULT_PRECISION, cur_resolver, set())
+                    min_x = min_y = float("inf")
+                    max_x = max_y = float("-inf")
+                    found = False
+                    for ring in rings:
+                        for x, y in ring:
+                            if x < min_x:
+                                min_x = x
+                            if y < min_y:
+                                min_y = y
+                            if x > max_x:
+                                max_x = x
+                            if y > max_y:
+                                max_y = y
+                            found = True
+                    result_stack.append(None if not found else (min_x, min_y, max_x - min_x, max_y - min_y))
                     return
-                original = cur.drawn(cur_resolver)
-                if original is None:
-                    result_stack.append(None)
+                if isinstance(cur, Group):
+                    stack.append(["group", cur, cur_resolver, list(cur.children), 0, None, depth])
                     return
-                stack.append(("ref", original, None, None, None, depth))
-                _push_node(original, Within(cur_resolver, cur.target), depth + 1)
+                result_stack.append(cur.bounds())
                 return
-            if callable(getattr(cur, "evaluate_with", None)):
-                if cur_resolver is None:
-                    if resolver_box[0] is None:
-                        resolver_box[0] = resolver_from_document(self)
-                    cur_resolver = resolver_box[0]
-                rings = cur.evaluate_with(DEFAULT_PRECISION, cur_resolver, set())
-                min_x = min_y = float("inf")
-                max_x = max_y = float("-inf")
-                found = False
-                for ring in rings:
-                    for x, y in ring:
-                        if x < min_x:
-                            min_x = x
-                        if y < min_y:
-                            min_y = y
-                        if x > max_x:
-                            max_x = x
-                        if y > max_y:
-                            max_y = y
-                        found = True
-                result_stack.append(None if not found else (min_x, min_y, max_x - min_x, max_y - min_y))
-                return
-            if isinstance(cur, Group):
-                stack.append(["group", cur, cur_resolver, list(cur.children), 0, None, depth])
-                return
-            result_stack.append(cur.bounds())
 
         _push_node(node, resolver_box[0], 0)
         while stack:
@@ -393,6 +404,13 @@ class Document:
                 original = top[1]
                 own = result_stack.pop()
                 result_stack.append(None if own is None else box_in_parent(original, own))
+            elif top[0] == "transformed":
+                stack.pop()
+                wrapper = top[1]
+                own = result_stack.pop()
+                result_stack.append(
+                    None if own is None else aabb_through(own, wrapper.child_to_wrapper())
+                )
             else:
                 children = top[3]
                 idx = top[4]
@@ -466,8 +484,14 @@ class Document:
             raise ValueError("Path must be non-empty")
         if path[0] < 0 or path[0] >= len(self.layers):
             raise ValueError(f"Layer index {path[0]} out of range (have {len(self.layers)} layers)")
+        from geometry.element import TransformedElem
         node: Element = self.layers[path[0]]
         for idx in path[1:]:
+            if isinstance(node, TransformedElem):
+                if idx != 0:
+                    raise ValueError(f"Child index {idx} out of range for TransformedElem in path {path}")
+                node = node.child
+                continue
             if not isinstance(node, Group):
                 raise ValueError(f"Expected Group at path, got {type(node).__name__}")
             if idx < 0 or idx >= len(node.children):
@@ -582,9 +606,16 @@ class Document:
         """
         if not path or path[0] >= len(self.layers):
             return False
+        from geometry.element import TransformedElem
         node: Element = self.layers[path[0]]
         locked = node.locked
         for idx in path[1:]:
+            if isinstance(node, TransformedElem):
+                if idx != 0:
+                    return locked
+                node = node.child
+                locked = locked or node.locked
+                continue
             if not isinstance(node, Group) or idx >= len(node.children):
                 return locked
             node = node.children[idx]
@@ -600,7 +631,7 @@ class Document:
         contains: if any ancestor is INVISIBLE, the result is
         INVISIBLE regardless of the target's own flag.
         """
-        from geometry.element import Visibility
+        from geometry.element import TransformedElem, Visibility
         if not path:
             return Visibility.PREVIEW
         if path[0] >= len(self.layers):
@@ -608,6 +639,13 @@ class Document:
         node: Element = self.layers[path[0]]
         effective = node.visibility
         for idx in path[1:]:
+            if isinstance(node, TransformedElem):
+                if idx != 0:
+                    return effective
+                node = node.child
+                if node.visibility.value < effective.value:
+                    effective = node.visibility
+                continue
             if not isinstance(node, Group):
                 return effective
             if idx >= len(node.children):
@@ -669,10 +707,26 @@ class Document:
         return dataclasses.replace(self, layers=tuple(new_layers))
 
 
+    def deletion_target(self, path: ElementPath) -> ElementPath:
+        """What deleting ``path`` removes: the path itself, except that a
+        Transformed wrapper never loses its child, so deleting a wrapped child
+        (``(..., w, 0)``) deletes the wrapper, at every depth of nesting.
+        Mirrors Rust ``Document::deletion_target`` and Swift ``deletionTarget``."""
+        from geometry.element import TransformedElem
+        p = tuple(path)
+        while len(p) > 2:
+            parent = p[:-1]
+            if isinstance(self.get_element_opt(parent), TransformedElem):
+                p = parent
+            else:
+                break
+        return p
+
     def delete_element(self, path: ElementPath) -> "Document":
         """Return a new Document with the element at path removed."""
         if not path:
             raise ValueError("Path must be non-empty")
+        path = self.deletion_target(path)
         new_layers = list(self.layers)
         if len(path) == 1:
             del new_layers[path[0]]
@@ -683,11 +737,20 @@ class Document:
     def delete_selection(self) -> "Document":
         """Return a new Document with all selected elements removed and selection cleared."""
         doc = self
-        # Sort paths in reverse so deletions don't shift earlier paths
-        paths = sorted((es.path for es in self.selection), reverse=True)
+        # Keep only paths that resolve, mapped through deletion_target, sorted in reverse
+        # so deletions don't shift earlier paths.
+        paths = sorted(
+            {doc.deletion_target(es.path) for es in self.selection if doc.get_element_opt(es.path) is not None},
+            reverse=True,
+        )
+        active_layer = self.selected_layer
         for path in paths:
-            doc = doc.delete_element(path)
-        return dataclasses.replace(doc, selection=frozenset())
+            if doc.get_element_opt(path) is not None:
+                doc = doc.delete_element(path)
+                if len(path) == 1 and path[0] < active_layer:
+                    active_layer -= 1
+        new_layer = 0 if not doc.layers else min(max(0, active_layer), len(doc.layers) - 1)
+        return dataclasses.replace(doc, selection=frozenset(), selected_layer=new_layer)
 
 
 def _expect_group(node: Element, context: str) -> Group:
@@ -698,34 +761,62 @@ def _expect_group(node: Element, context: str) -> Group:
 
 
 def _remove_from_group(node: _G, rest: ElementPath) -> _G:
-    """Remove the element at rest within a group."""
+    """Remove the element at rest within a container. A TransformedElem never
+    loses its direct child (no-op at len(rest) == 1), but deeper paths descend
+    through slot 0 into any Group it wraps. Mirrors Rust and Swift."""
+    from geometry.element import TransformedElem
+    if isinstance(node, TransformedElem):
+        if len(rest) == 1 or rest[0] != 0:
+            return node
+        return dataclasses.replace(node, child=_remove_from_group(node.child, rest[1:]))
     new_children = list(node.children)
     if len(rest) == 1:
         del new_children[rest[0]]
     else:
-        child = _expect_group(node.children[rest[0]], "in path")
+        child = node.children[rest[0]]
+        if not isinstance(child, (Group, TransformedElem)):
+            _expect_group(child, "in path")
         new_children[rest[0]] = _remove_from_group(child, rest[1:])
     return dataclasses.replace(node, children=tuple(new_children))
 
 
 def _insert_after_in_group(node: _G, rest: ElementPath, new_elem: Element) -> _G:
-    """Insert new_elem after the position indicated by rest within a group."""
+    """Insert new_elem after the position indicated by rest within a container.
+    A TransformedElem never gains a second direct child (no-op at len(rest) == 1),
+    but deeper paths descend through slot 0 into any Group it wraps."""
+    from geometry.element import TransformedElem
+    if isinstance(node, TransformedElem):
+        if len(rest) == 1 or rest[0] != 0:
+            return node
+        return dataclasses.replace(node, child=_insert_after_in_group(node.child, rest[1:], new_elem))
     new_children = list(node.children)
     if len(rest) == 1:
         new_children.insert(rest[0] + 1, new_elem)
     else:
-        child = _expect_group(node.children[rest[0]], "in path")
+        child = node.children[rest[0]]
+        if not isinstance(child, (Group, TransformedElem)):
+            _expect_group(child, "in path")
         new_children[rest[0]] = _insert_after_in_group(child, rest[1:], new_elem)
     return dataclasses.replace(node, children=tuple(new_children))
 
 
 def _replace_in_group(node: _G, rest: ElementPath, new_elem: Element) -> _G:
-    """Recursively replace the element at rest within a group, returning the same Group subtype."""
+    """Recursively replace the element at rest within a container (Group, Layer,
+    or TransformedElem at slot 0), returning the same container subtype."""
+    from geometry.element import TransformedElem
+    if isinstance(node, TransformedElem):
+        if rest[0] != 0:
+            raise ValueError(f"Child index {rest[0]} out of range for TransformedElem")
+        if len(rest) == 1:
+            return dataclasses.replace(node, child=new_elem)
+        return dataclasses.replace(node, child=_replace_in_group(node.child, rest[1:], new_elem))
     new_children = list(node.children)
     if len(rest) == 1:
         new_children[rest[0]] = new_elem
     else:
-        child = _expect_group(node.children[rest[0]], "in path")
+        child = node.children[rest[0]]
+        if not isinstance(child, (Group, TransformedElem)):
+            _expect_group(child, "in path")
         new_children[rest[0]] = _replace_in_group(child, rest[1:], new_elem)
     return dataclasses.replace(node, children=tuple(new_children))
 
@@ -733,6 +824,21 @@ def _replace_in_group(node: _G, rest: ElementPath, new_elem: Element) -> _G:
 def _replace_many_in_group(node: _G, updates: list[tuple[ElementPath, Element]]) -> _G:
     """Recursively apply many (rest, new_elem) updates within a container,
     rebuilding each touched container's children tuple at most once."""
+    from geometry.element import TransformedElem
+    if isinstance(node, TransformedElem):
+        child = node.child
+        deeper_sub: list[tuple[ElementPath, Element]] = []
+        for rest, new_elem in updates:
+            if rest[0] != 0:
+                raise ValueError(f"Child index {rest[0]} out of range for TransformedElem")
+            if len(rest) == 1:
+                child = new_elem
+                deeper_sub.clear()
+            else:
+                deeper_sub.append((rest[1:], new_elem))
+        if deeper_sub:
+            child = _replace_many_in_group(child, deeper_sub)
+        return dataclasses.replace(node, child=child)
     new_children = list(node.children)
     deeper: dict[int, list[tuple[ElementPath, Element]]] = {}
     for rest, new_elem in updates:
@@ -743,6 +849,8 @@ def _replace_many_in_group(node: _G, updates: list[tuple[ElementPath, Element]])
         else:
             deeper.setdefault(idx, []).append((rest[1:], new_elem))
     for idx, sub in deeper.items():
-        child = _expect_group(new_children[idx], "in path")
+        child = new_children[idx]
+        if not isinstance(child, (Group, TransformedElem)):
+            _expect_group(child, "in path")
         new_children[idx] = _replace_many_in_group(child, sub)
     return dataclasses.replace(node, children=tuple(new_children))

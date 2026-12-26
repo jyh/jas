@@ -758,6 +758,41 @@ def _mask_stroke_pad(elem: Element) -> float:
     return 0.0
 
 
+def _drawn_inside(elem: Element) -> Element:
+    """What ``elem`` draws inside the ``<g>`` that wears its mask: a live copy its
+    original and a scaled shape its child, which ``bounds`` alone does not follow."""
+    if isinstance(elem, TransformedElem):
+        from geometry.transformed import keeps_its_operation, map_element_geometry
+        if elem.scale_strokes:
+            return Group(children=(_drawn_under(elem.child),))
+        if not keeps_its_operation(elem.child):
+            return Group(children=(_drawn_under(map_element_geometry(elem.child, elem.matrix)),))
+        return Group(children=(Group(children=(_drawn_under(elem.child),), transform=elem.matrix),))
+    if isinstance(elem, ReferenceElem) and _EXPORT_ORIGINALS is not None:
+        drawn = elem.drawn(_EXPORT_ORIGINALS)
+        if drawn is None:
+            return elem
+        _EXPORT_ORIGINALS.inside.append(elem.target)
+        try:
+            return Group(children=(_drawn_under(drawn),))
+        finally:
+            _EXPORT_ORIGINALS.inside.pop()
+    if isinstance(elem, (Group, Layer)):
+        return dataclasses.replace(elem, children=tuple(_drawn_under(c) for c in elem.children))
+    return elem
+
+
+def _drawn_under(elem: Element) -> Element:
+    """``_drawn_inside(elem)`` under the transform that its ``<g>`` wears."""
+    inside = _drawn_inside(elem)
+    if inside is elem or isinstance(elem, (Group, Layer)):
+        return inside
+    tf = elem.transform
+    if isinstance(elem, TransformedElem) and elem.scale_strokes:
+        tf = elem.matrix if tf is None else tf.multiply(elem.matrix)
+    return dataclasses.replace(inside, transform=tf)
+
+
 def _export_mask_attr(elem: Element) -> str:
     """Serialize ``elem.mask`` as ``<mask id="jas-mN" ...>`` in ``<defs>``
     during ``document_to_svg`` and return `` mask="url(#jas-mN)"`` (enabled)
@@ -771,9 +806,17 @@ def _export_mask_attr(elem: Element) -> str:
     seq = seq_box[0]
     mid = f"jas-m{seq}"
 
-    elem_tf = getattr(elem, "transform", None)
+    own_tf = getattr(elem, "transform", None)
+    # The `<g>` of an operation that scales strokes wears W·M, and its mask goes
+    # by W alone, as the canvas paints it.
+    under_matrix = isinstance(elem, TransformedElem) and elem.scale_strokes
+    elem_tf = elem.matrix if under_matrix else own_tf
+    if under_matrix and own_tf is not None:
+        elem_tf = own_tf.multiply(elem.matrix)
     if mask.linked:
-        undo_tf: Transform | None = None
+        undo_tf: Transform | None = _invert_svg_transform(elem.matrix) if under_matrix else None
+        if undo_tf is not None and _is_identity_transform(undo_tf):
+            undo_tf = None
     else:
         if elem_tf is not None:
             e_inv = _invert_svg_transform(elem_tf)
@@ -787,8 +830,9 @@ def _export_mask_attr(elem: Element) -> str:
             raw = mask.unlink_transform
         undo_tf = None if (raw is None or _is_identity_transform(raw)) else raw
 
-    ex, ey, ew, eh = _gradient_bbox(elem)
-    pad = _mask_stroke_pad(elem)
+    seen = _drawn_inside(elem)
+    ex, ey, ew, eh = _gradient_bbox(seen)
+    pad = _mask_stroke_pad(seen)
     if pad > 0.0 and ew >= 0.0 and eh >= 0.0:
         ex -= pad
         ey -= pad
@@ -806,7 +850,7 @@ def _export_mask_attr(elem: Element) -> str:
     reveal_box_local: tuple[float, float, float, float] | None = None
     reveal_hole_xml: str | None = None
     if not mask.clip and not mask.invert:
-        mask_xf = elem_tf if mask.linked else mask.unlink_transform
+        mask_xf = own_tf if mask.linked else mask.unlink_transform
         if mask_xf is not None and sub_tf is not None:
             parent_tf: Transform | None = mask_xf.multiply(sub_tf)
         else:
@@ -4658,11 +4702,16 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                         if own is None:
                             own = transform
                         scale_strokes = node.get("data-jas-scale-strokes") == "true"
+                        src_child = src_children[0]
+                        wrap_id = eid
+                        if wrap_id is None and getattr(src_child, "id", None) is not None:
+                            wrap_id = src_child.id
+                            src_child = dataclasses.replace(src_child, id=None)
                         return TransformedElem(
-                            child=src_children[0],
+                            child=src_child,
                             matrix=matrix,
                             scale_strokes=scale_strokes,
-                            id=eid,
+                            id=wrap_id,
                             name=name,
                             opacity=opacity,
                             transform=own,
@@ -4694,11 +4743,16 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 matrix = transform if transform is not None else Transform()
                 own = None
             scale_strokes = node.get("data-jas-scale-strokes") == "true"
+            wrap_child = children[0]
+            wrap_id = eid
+            if wrap_id is None and getattr(wrap_child, "id", None) is not None:
+                wrap_id = wrap_child.id
+                wrap_child = dataclasses.replace(wrap_child, id=None)
             return TransformedElem(
-                child=children[0],
+                child=wrap_child,
                 matrix=matrix,
                 scale_strokes=scale_strokes,
-                id=eid,
+                id=wrap_id,
                 name=name,
                 opacity=opacity,
                 transform=own,
@@ -14425,6 +14479,36 @@ def _clone_et_tree(root: ET.Element) -> ET.Element:
     return root_copy
 
 
+def _hoist_legacy_transformed_ids(root: ET.Element) -> None:
+    """Hoist `id` from a legacy `<g data-jas-live="transformed">` child onto the
+    wrapper before `_open_uses`, post-order so nested legacy wrappers hoist all
+    the way out and both canvas targets and `<defs>` symbol masters stay live.
+    Mirrors Rust `hoist_legacy_transformed_ids` and Swift `hoistLegacyTransformedIds`."""
+    post: list[ET.Element] = []
+    stack: list[ET.Element] = [root]
+    while stack:
+        nd = stack.pop()
+        post.append(nd)
+        stack.extend(nd)
+    for nd in reversed(post):
+        if _strip_ns(nd.tag) != "g" or nd.attrib.get("data-jas-live") != "transformed":
+            continue
+        if nd.attrib.get("id") is not None:
+            continue
+        src = None
+        for ch in nd:
+            if _strip_ns(ch.tag) == "g" and ch.attrib.get("data-jas-transformed-source") == "true":
+                src = ch
+                break
+        container = src if src is not None else nd
+        kids = [c for c in container if _strip_ns(c.tag) not in ("title", "desc", "metadata")]
+        if len(kids) == 1:
+            cid = kids[0].attrib.get("id")
+            if cid is not None:
+                nd.attrib["id"] = cid
+                del kids[0].attrib["id"]
+
+
 def _open_uses(root: ET.Element) -> bool:
     """Open `<use>` elements whose target cannot stay a live reference
     (mirroring Rust `foreign::open_uses`, Row 639). Returns True if any `<use>`
@@ -17871,6 +17955,7 @@ def _svg_root_to_document(
     _USER_UNIT_SCALE = _root_user_unit_pt(root)
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg, mended_svg=mended_svg, added_prefixes=added_prefixes) else 4.0
     try:
+        _hoist_legacy_transformed_ids(root)
         _opened_uses = _open_uses(root)
         if use_css_ctx is not None:
             _reapply_css_vars_in_opened_uses(root, use_css_ctx)

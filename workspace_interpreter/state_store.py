@@ -1543,6 +1543,29 @@ class StateStore:
         self._model_view = json.dumps(new, sort_keys=True)
         return True
 
+    def apply_paragraph_field(self, key: str, value: Any) -> bool:
+        """Apply ONE Paragraph-panel field write to every selected Text /
+        TextPath through the held Model (one undoable step), preserving all
+        other attributes on each element.
+        """
+        if self._document is None:
+            return False
+        import json
+        model = self._held_model()
+        from geometry.test_json import document_to_test_json
+        from workspace_interpreter.paragraph_law import apply_field_to_document
+        new_doc, changed = apply_field_to_document(model.document, key, value)
+        if not changed:
+            return False
+        model.edit_document(new_doc)
+        new = json.loads(document_to_test_json(model.document))
+        for k, v in self._document.items():
+            if k not in new:
+                new[k] = v
+        self._document = new
+        self._model_view = json.dumps(new, sort_keys=True)
+        return True
+
     def apply_align_operation(self, op: str) -> bool:
         """Apply one of the fourteen Align operations to the store's document
         through the held Model (one undoable step) and re-render
@@ -1710,7 +1733,11 @@ class StateStore:
         if not model.is_modified or self.saved_document is None:
             return False
         from geometry.test_json import document_to_test_json, test_json_to_document
-        model.edit_document(test_json_to_document(json.dumps(self.saved_document)))
+        from document.op_apply import PathRemap
+        model.edit_document_with_remap(
+            test_json_to_document(json.dumps(self.saved_document)),
+            PathRemap.clear_all(),
+        )
         model.mark_saved()
         new = json.loads(document_to_test_json(model.document))
         for k, v in self.saved_document.items():

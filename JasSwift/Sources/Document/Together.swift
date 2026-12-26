@@ -40,9 +40,23 @@ struct Moves {
     /// original, so a copy of that one has that to give back.
     private mutating func follow(_ name: String, _ here: IdIndex, _ seen: inout Set<String>) -> (dx: Double, dy: Double)? {
         if let known = by[name] { return known }
-        guard seen.insert(name).inserted, case .live(.reference(let r))? = here[name], let v = follow(r.target.id, here, &seen) else { return nil }
-        by[name] = Self.brings(r, v.dx, v.dy)
-        return by[name]
+        guard seen.insert(name).inserted, var cur = here[name] else { return nil }
+        var wrappers: [TransformedElem] = []
+        while case .live(.transformed(let t)) = cur {
+            wrappers.append(t)
+            cur = t.child
+        }
+        guard case .live(.reference(let r)) = cur, let v = follow(r.target.id, here, &seen) else { return nil }
+        var delta = Self.brings(r, v.dx, v.dy)
+        for w in wrappers.reversed() {
+            let m = w.matrix
+            delta = (dx: m.a * delta.dx + m.c * delta.dy, dy: m.b * delta.dx + m.d * delta.dy)
+            if let own = w.transform {
+                delta = (dx: own.a * delta.dx + own.c * delta.dy, dy: own.b * delta.dx + own.d * delta.dy)
+            }
+        }
+        by[name] = delta
+        return delta
     }
 
     /// How far a copy goes when its original goes by (dx, dy): as its own

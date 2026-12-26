@@ -1,0 +1,120 @@
+{
+  "_doc": "Shared parity fixture for item 300: (a) copy_selection converts document deltas to local coordinates via document_delta_to_local for transformed elements and nested children; (b) together/Moves::follow unwraps TransformedElem wrappers around scaled live copies.",
+  "copy_cases": [
+    {
+      "name": "copy_rect_rotate90",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"80\" y=\"80\" width=\"40\" height=\"40\" fill=\"#c03020\" stroke=\"none\" transform=\"rotate(90 100 100)\"/></g></svg>",
+      "select_path": [0, 0],
+      "dx": 30.0,
+      "dy": 0.0
+    },
+    {
+      "name": "copy_rect_rotate30",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"80\" y=\"80\" width=\"40\" height=\"40\" fill=\"#c03020\" stroke=\"none\" transform=\"rotate(30 100 100)\"/></g></svg>",
+      "select_path": [0, 0],
+      "dx": 30.0,
+      "dy": 0.0
+    },
+    {
+      "name": "copy_rect_scale2",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"80\" y=\"80\" width=\"40\" height=\"40\" fill=\"#c03020\" stroke=\"none\" transform=\"scale(2)\"/></g></svg>",
+      "select_path": [0, 0],
+      "dx": 30.0,
+      "dy": 0.0
+    },
+    {
+      "name": "copy_rect_flip",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"80\" y=\"80\" width=\"40\" height=\"40\" fill=\"#c03020\" stroke=\"none\" transform=\"matrix(-1 0 0 1 200 0)\"/></g></svg>",
+      "select_path": [0, 0],
+      "dx": 30.0,
+      "dy": 0.0
+    },
+    {
+      "name": "copy_path_rotate90",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><path id=\"t\" d=\"M80 80 H120 V120 H80 Z\" fill=\"#c03020\" stroke=\"none\" transform=\"rotate(90 100 100)\"/></g></svg>",
+      "select_path": [0, 0],
+      "dx": 30.0,
+      "dy": 0.0
+    },
+    {
+      "name": "copy_group_rotate90",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g id=\"t\" transform=\"rotate(90 100 100)\"><rect x=\"80\" y=\"80\" width=\"40\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/></g></g></svg>",
+      "select_path": [0, 0],
+      "dx": 30.0,
+      "dy": 0.0
+    },
+    {
+      "name": "copy_text_scale2",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><text id=\"t\" x=\"80\" y=\"100\" font-size=\"20\" transform=\"scale(2)\">AB</text></g></svg>",
+      "select_path": [0, 0],
+      "dx": 30.0,
+      "dy": 0.0
+    },
+    {
+      "name": "copy_line_flip",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><line id=\"t\" x1=\"80\" y1=\"80\" x2=\"120\" y2=\"120\" stroke=\"#000000\" stroke-width=\"2\" transform=\"matrix(-1 0 0 1 200 0)\"/></g></svg>",
+      "select_path": [0, 0],
+      "dx": 30.0,
+      "dy": 0.0
+    },
+    {
+      "name": "copy_child_in_rotated_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g transform=\"rotate(90 100 100)\"><rect id=\"t\" x=\"80\" y=\"80\" width=\"40\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/></g></g></svg>",
+      "select_path": [0, 0, 0],
+      "dx": 30.0,
+      "dy": -10.0
+    }
+  ],
+  "together_cases": [
+    {
+      "name": "chain_scaled_middle_copy_moved_with_original",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r0\" transform=\"translate(20, 80)\"/><use href=\"#r0\" id=\"r1\" transform=\"translate(20, 80)\"/></g></svg>",
+      "setup_ops": [
+        {"op": "select_path", "path": [0, 1]},
+        {"op": "scale_transform", "sx": 0.5, "sy": 1.5, "rx": 100.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}
+      ],
+      "move_paths": [[0, 0], [0, 2]],
+      "dx": 30.0,
+      "dy": 0.0,
+      "measure_path": [0, 2]
+    },
+    {
+      "name": "chain_rotated_scaled_middle_copy_moved_with_original",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r0\" transform=\"matrix(0.6 0.8 -0.8 0.6 20 80)\"/><use href=\"#r0\" id=\"r1\" transform=\"translate(20, 80)\"/></g></svg>",
+      "setup_ops": [
+        {"op": "select_path", "path": [0, 1]},
+        {"op": "scale_transform", "sx": 0.5, "sy": 1.5, "rx": 100.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}
+      ],
+      "move_paths": [[0, 0], [0, 2]],
+      "dx": 30.0,
+      "dy": 0.0,
+      "measure_path": [0, 2]
+    },
+    {
+      "name": "chain_scaled_original_and_middle_moved_with_leaf",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r0\" transform=\"translate(20, 80)\"/><use href=\"#r0\" id=\"r1\" transform=\"translate(20, 80)\"/></g></svg>",
+      "setup_ops": [
+        {"op": "select_by_ids", "ids": ["t", "r0"]},
+        {"op": "scale_transform", "sx": 0.5, "sy": 1.5, "rx": 100.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}
+      ],
+      "move_paths": [[0, 0], [0, 2]],
+      "dx": 30.0,
+      "dy": 0.0,
+      "measure_path": [0, 2]
+    },
+    {
+      "name": "chain_double_wrapped_middle_copy",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\" width=\"400\" height=\"300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r0\" transform=\"translate(20, 80)\"/><use href=\"#r0\" id=\"r1\" transform=\"translate(20, 80)\"/></g></svg>",
+      "setup_ops": [
+        {"op": "select_path", "path": [0, 1]},
+        {"op": "scale_transform", "sx": 0.5, "sy": 1.5, "rx": 100.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true},
+        {"op": "rotate_transform", "theta_deg": 90.0, "angle": 90.0, "rx": 50.0, "ry": 50.0},
+        {"op": "scale_transform", "sx": 2.0, "sy": 0.5, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}
+      ],
+      "move_paths": [[0, 0], [0, 2]],
+      "dx": 30.0,
+      "dy": -10.0,
+      "measure_path": [0, 2]
+    }
+  ]
+}

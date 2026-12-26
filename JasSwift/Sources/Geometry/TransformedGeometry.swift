@@ -206,16 +206,21 @@ private func grouped(_ elem: Element, asLookedBy e: Element, _ transform: Transf
 
 /// `elem` in the place of the wrapper `worn`, looking as that did. It wears
 /// that itself, or, where it cannot, a group round it does (the rule of
-/// `ReferenceElem.detached`). The wrapper's id, name and lock end with it.
+/// `ReferenceElem.detached`). If `elem` has no id of its own, the wrapper's
+/// id is handed back to the released element (or its wrapping group) so live
+/// copies keep their target; the wrapper's name and lock end with it.
 /// `transform` is the wrapper's, where nothing has folded it in yet.
 func wearing(_ worn: TransformedElem, _ elem: Element, transform: Transform?) -> Element {
     let blends = elem.blendMode != .normal
+    let handedId: String? = elem.id == nil ? worn.id : nil
     if worn.mask != nil || blends && (worn.opacity < 1 || worn.blendMode != .normal) {
-        return grouped(elem, asLookedBy: .live(.transformed(worn)), transform)
+        let groupedElem = grouped(elem, asLookedBy: .live(.transformed(worn)), transform)
+        return handedId != nil ? groupedElem.withId(handedId) : groupedElem
     }
     var out = elem.withCommon(opacity: elem.opacity * worn.opacity, blendMode: blends ? nil : worn.blendMode)
     if worn.visibility < out.visibility { out = out.withVisibility(worn.visibility) }
     if let transform { out = placedUnder(transform, out) }
+    if let handedId { out = out.withId(handedId) }
     return out
 }
 

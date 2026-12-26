@@ -1526,10 +1526,25 @@ private func exportMaskAttr(_ elem: Element) -> String {
     let seq = box.maskSeq
     let id = "jas-m\(seq)"
 
-    let elemTf = elem.transform
+    let ownTf = elem.transform
+    // The `<g>` of an operation that scales strokes wears W·M, and its mask goes
+    // by W alone, as the canvas paints it.
+    let underMatrix: Transform?
+    if case .live(.transformed(let t)) = elem, t.scaleStrokes {
+        underMatrix = t.matrix
+    } else {
+        underMatrix = nil
+    }
+    let elemTf: Transform?
+    switch (ownTf, underMatrix) {
+    case (let w?, let m?): elemTf = w.multiply(m)
+    case (nil, let m?): elemTf = m
+    case (let w?, nil): elemTf = w
+    case (nil, nil): elemTf = nil
+    }
     let undoTf: Transform?
     if mask.linked {
-        undoTf = nil
+        undoTf = underMatrix.flatMap(invertSvgTransform).flatMap { isIdentityTransform($0) ? nil : $0 }
     } else {
         let raw: Transform?
         if let e = elemTf {
@@ -1542,8 +1557,9 @@ private func exportMaskAttr(_ elem: Element) -> String {
         undoTf = raw.flatMap { isIdentityTransform($0) ? nil : $0 }
     }
 
-    var (ex, ey, ew, eh) = gradientBBox(elem)
-    let pad = maskStrokePad(elem)
+    let seen = drawnInside(elem)
+    var (ex, ey, ew, eh) = gradientBBox(seen)
+    let pad = maskStrokePad(seen)
     if pad > 0 && ew >= 0 && eh >= 0 {
         ex -= pad; ey -= pad; ew += pad * 2; eh += pad * 2
     }
@@ -1563,7 +1579,7 @@ private func exportMaskAttr(_ elem: Element) -> String {
     var revealBoxLocal: (Double, Double, Double, Double)? = nil
     var revealHoleXml: String? = nil
     if !mask.clip && !mask.invert {
-        let maskXf = mask.linked ? elemTf : mask.unlinkTransform
+        let maskXf = mask.linked ? ownTf : mask.unlinkTransform
         let parentTf: Transform?
         switch (maskXf, subTf) {
         case (let m?, let s?): parentTf = m.multiply(s)
@@ -4439,9 +4455,15 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
             let matrix = parseMatrixAttr(elem, "data-jas-matrix") ?? transform ?? .identity
             let own = parseMatrixAttr(elem, "data-jas-own-transform") ?? transform
             let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
+            var srcChild = srcChildren[0]
+            var wrapId = id
+            if wrapId == nil, let cid = srcChild.id {
+                wrapId = cid
+                srcChild = srcChild.withId(nil)
+            }
             return .live(.transformed(TransformedElem(
-                child: srcChildren[0], matrix: matrix, scaleStrokes: scaleStrokes,
-                name: name, id: id, transform: own, opacity: opacity)))
+                child: srcChild, matrix: matrix, scaleStrokes: scaleStrokes,
+                name: name, id: wrapId, transform: own, opacity: opacity)))
         }
     }
     var children: [Element] = []
@@ -4495,9 +4517,15 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
             own = nil
         }
         let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
+        var wrapChild = children[0]
+        var wrapId = id
+        if wrapId == nil, let cid = wrapChild.id {
+            wrapId = cid
+            wrapChild = wrapChild.withId(nil)
+        }
         return .live(.transformed(TransformedElem(
-            child: children[0], matrix: matrix, scaleStrokes: scaleStrokes,
-            name: name, id: id, transform: own, opacity: opacity)))
+            child: wrapChild, matrix: matrix, scaleStrokes: scaleStrokes,
+            name: name, id: wrapId, transform: own, opacity: opacity)))
     }
     // Layer detection: only explicit inkscape:groupmode="layer"
     // marks a Layer. Plain naming (inkscape:label) on a <g> means

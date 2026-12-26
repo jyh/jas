@@ -1,0 +1,385 @@
+{
+  "_doc": [
+    "Item 260: a single-field edit in the Paragraph panel writes ONLY the",
+    "attribute(s) its key owns, preserving every other attribute on each",
+    "selected text element (transcripts/PARAGRAPH.md Selection model rule 5).",
+    "Covers all 16 paragraph-panel fields over mixed selections, Reset Panel",
+    "(all ten wrapper attributes + point-text text-anchor cleared), live display",
+    "of point-text text-anchor and TextPath wrappers, and undo-step counts",
+    "(1 step for a multi-element write, 0 steps for a no-op write)."
+  ],
+  "vectors": [
+    {
+      "name": "mixed_align_write_space_after",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "space_after", "value": 6.0}
+      ],
+      "expect_undo_steps": 1,
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_space_after": 6.0}},
+        {"wrapper": {"text_align": "right", "jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "mixed_indents_lists_hyphenate_write_space_after",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" jas:left-indent=\"5\" jas:list-style=\"bullet-disc\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" jas:left-indent=\"40\" jas:hyphenate=\"true\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "space_after", "value": 6.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"jas_left_indent": 5.0, "jas_list_style": "bullet-disc", "jas_space_after": 6.0}},
+        {"wrapper": {"jas_left_indent": 40.0, "jas_hyphenate": true, "jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "centred_and_bare_write_space_after",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\">two</text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "space_after", "value": 6.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_space_after": 6.0}},
+        {"wrapper": {"jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "stale_store_does_not_leak_onto_disagreeing_fields",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:left-indent=\"5\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" jas:left-indent=\"40\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "seed_panel": {
+        "align_left": false,
+        "align_right": true,
+        "left_indent": 33.0,
+        "hyphenate": true,
+        "bullets": "bullet-square"
+      },
+      "writes": [
+        {"field": "space_before", "value": 8.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_left_indent": 5.0, "jas_space_before": 8.0}},
+        {"wrapper": {"jas_left_indent": 40.0, "jas_space_before": 8.0}}
+      ]
+    },
+    {
+      "name": "point_text_foreign_anchor_middle_write_space_after",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\"><g><text x=\"200\" y=\"50\" font-size=\"12\" text-anchor=\"middle\">label</text></g></svg>",
+      "select": [0],
+      "expect_live_before": {
+        "align_left": false,
+        "align_center": true,
+        "align_right": false
+      },
+      "writes": [
+        {"field": "space_after", "value": 6.0}
+      ],
+      "expect_live_after": {
+        "align_left": false,
+        "align_center": true,
+        "align_right": false,
+        "space_after": 6.0
+      },
+      "expect_elements": [
+        {"text_anchor": "middle", "wrapper": {"jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "point_text_foreign_anchor_end_write_hyphenate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\"><g><text x=\"200\" y=\"50\" font-size=\"12\" text-anchor=\"end\">label</text></g></svg>",
+      "select": [0],
+      "expect_live_before": {
+        "align_left": false,
+        "align_center": false,
+        "align_right": true
+      },
+      "writes": [
+        {"field": "hyphenate", "value": true}
+      ],
+      "expect_elements": [
+        {"text_anchor": "end", "wrapper": {"jas_hyphenate": true}}
+      ]
+    },
+    {
+      "name": "point_text_align_write_preserves_other_attrs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"200\" y=\"50\" font-size=\"12\" text-anchor=\"middle\"><tspan jas:role=\"paragraph\" jas:space-after=\"6\"></tspan><tspan>label</tspan></text></g></svg>",
+      "select": [0],
+      "writes": [
+        {"field": "align_right", "value": true}
+      ],
+      "expect_elements": [
+        {"text_anchor": "end", "wrapper": {"text_align": "right", "jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "list_style_write_preserves_alignment_and_clears_on_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:list-style=\"bullet-disc\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:list-style=\"num-decimal\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "bullets", "value": "bullet-square"},
+        {"field": "numbered_list", "value": ""}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center"}},
+        {"wrapper": {"text_align": "right"}}
+      ]
+    },
+    {
+      "name": "textpath_wrapper_read_and_single_field_write",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text font-size=\"12\"><textPath path=\"M10,80 L300,80\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-after=\"12\"></tspan><tspan>along</tspan></textPath></text></g></svg>",
+      "select": [0],
+      "expect_live_before": {
+        "align_left": false,
+        "align_center": true,
+        "space_after": 12.0
+      },
+      "writes": [
+        {"field": "space_before", "value": 4.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_space_after": 12.0, "jas_space_before": 4.0}}
+      ]
+    },
+    {
+      "name": "reset_panel_clears_all_fields_and_point_anchor",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:left-indent=\"10\" jas:list-style=\"bullet-disc\"></tspan><tspan>area</tspan></text><text x=\"200\" y=\"80\" font-size=\"12\" text-anchor=\"middle\"><tspan jas:role=\"paragraph\" jas:space-after=\"6\"></tspan><tspan>point</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"reset": true}
+      ],
+      "expect_undo_steps": 1,
+      "expect_elements": [
+        {"wrapper": {}},
+        {"text_anchor": "", "wrapper": {}}
+      ]
+    },
+    {
+      "name": "mixed_write_align_left",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-after=\"6\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:space-after=\"12\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "align_left", "value": true}
+      ],
+      "expect_undo_steps": 1,
+      "expect_elements": [
+        {"wrapper": {"jas_space_after": 6.0}},
+        {"wrapper": {"jas_space_after": 12.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_align_center",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:left-indent=\"5\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" jas:left-indent=\"20\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "align_center", "value": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_left_indent": 5.0}},
+        {"wrapper": {"text_align": "center", "jas_left_indent": 20.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_align_right",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-before=\"4\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" jas:space-before=\"10\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "align_right", "value": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "right", "jas_space_before": 4.0}},
+        {"wrapper": {"text_align": "right", "jas_space_before": 10.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_justify_left",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:right-indent=\"3\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:right-indent=\"9\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "justify_left", "value": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "justify", "text_align_last": "left", "jas_right_indent": 3.0}},
+        {"wrapper": {"text_align": "justify", "text_align_last": "left", "jas_right_indent": 9.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_justify_center",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-after=\"4\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:space-after=\"8\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "justify_center", "value": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "justify", "text_align_last": "center", "jas_space_after": 4.0}},
+        {"wrapper": {"text_align": "justify", "text_align_last": "center", "jas_space_after": 8.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_justify_right",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:left-indent=\"2\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:left-indent=\"6\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "justify_right", "value": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "justify", "text_align_last": "right", "jas_left_indent": 2.0}},
+        {"wrapper": {"text_align": "justify", "text_align_last": "right", "jas_left_indent": 6.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_justify_all",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-before=\"2\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:space-before=\"7\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "justify_all", "value": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "justify", "text_align_last": "justify", "jas_space_before": 2.0}},
+        {"wrapper": {"text_align": "justify", "text_align_last": "justify", "jas_space_before": 7.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_bullets",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:list-style=\"bullet-disc\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:list-style=\"num-decimal\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "bullets", "value": "bullet-square"}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_list_style": "bullet-square"}},
+        {"wrapper": {"text_align": "right", "jas_list_style": "bullet-square"}}
+      ]
+    },
+    {
+      "name": "mixed_write_numbered_list",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:list-style=\"bullet-disc\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "numbered_list", "value": "num-decimal"}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_list_style": "num-decimal"}},
+        {"wrapper": {"text_align": "right", "jas_list_style": "num-decimal"}}
+      ]
+    },
+    {
+      "name": "mixed_write_left_indent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:left-indent=\"5\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:left-indent=\"40\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "left_indent", "value": 14.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_left_indent": 14.0}},
+        {"wrapper": {"text_align": "right", "jas_left_indent": 14.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_right_indent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:right-indent=\"4\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:right-indent=\"24\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "right_indent", "value": 11.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_right_indent": 11.0}},
+        {"wrapper": {"text_align": "right", "jas_right_indent": 11.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_first_line_indent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" text-indent=\"6\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" text-indent=\"-4\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "first_line_indent", "value": 12.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "text_indent": 12.0}},
+        {"wrapper": {"text_align": "right", "text_indent": 12.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_space_before",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-before=\"3\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:space-before=\"9\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "space_before", "value": 7.0}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_space_before": 7.0}},
+        {"wrapper": {"text_align": "right", "jas_space_before": 7.0}}
+      ]
+    },
+    {
+      "name": "mixed_write_hyphenate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:hyphenate=\"true\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "hyphenate", "value": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_hyphenate": true}},
+        {"wrapper": {"text_align": "right", "jas_hyphenate": true}}
+      ]
+    },
+    {
+      "name": "mixed_write_hanging_punctuation",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:hanging-punctuation=\"true\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "hanging_punctuation", "value": true}
+      ],
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_hanging_punctuation": true}},
+        {"wrapper": {"text_align": "right", "jas_hanging_punctuation": true}}
+      ]
+    },
+    {
+      "name": "noop_write_pushes_zero_undo_steps",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-after=\"6\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:space-after=\"6\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "writes": [
+        {"field": "space_after", "value": 6.0},
+        {"field": "align_center", "value": false}
+      ],
+      "expect_undo_steps": 0,
+      "expect_elements": [
+        {"wrapper": {"text_align": "center", "jas_space_after": 6.0}},
+        {"wrapper": {"text_align": "right", "jas_space_after": 6.0}}
+      ]
+    },
+    {
+      "name": "mixed_alignment_clears_all_radios_and_align_left_applies",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" width=\"400\" height=\"200\"><g><text x=\"10\" y=\"30\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"center\" jas:space-after=\"6\"></tspan><tspan>one</tspan></text><text x=\"10\" y=\"80\" font-size=\"12\" style=\"inline-size: 200px\"><tspan jas:role=\"paragraph\" text-align=\"right\" jas:space-after=\"12\"></tspan><tspan>two</tspan></text></g></svg>",
+      "select": [0, 1],
+      "expect_live_before": {
+        "align_left": false,
+        "align_center": false,
+        "align_right": false,
+        "justify_left": false,
+        "justify_center": false,
+        "justify_right": false,
+        "justify_all": false
+      },
+      "writes": [
+        {"field": "align_left", "value": true}
+      ],
+      "expect_live_after": {
+        "align_left": true,
+        "align_center": false,
+        "align_right": false,
+        "justify_left": false,
+        "justify_center": false,
+        "justify_right": false,
+        "justify_all": false
+      },
+      "expect_elements": [
+        {"wrapper": {"jas_space_after": 6.0}},
+        {"wrapper": {"jas_space_after": 12.0}}
+      ]
+    }
+  ]
+}

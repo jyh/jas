@@ -55,6 +55,40 @@ private func selPaths(_ selection: Selection) -> Set<ElementPath> {
     #expect(ctrl.document.layers[0].name == "B")
 }
 
+@Test func controllerRemoveLayerRemapsSelectionFocusAndUndo() {
+    let mask = Mask(
+        subtreeElement: .group(Group(children: [.rect(Rect(x: 0, y: 0, width: 5, height: 5, id: "m"))])),
+        clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
+    )
+    let r0 = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10, id: "r0"))
+    let r1 = Element.rect(Rect(x: 20, y: 0, width: 10, height: 10, mask: mask, id: "r1"))
+    let doc = Document(
+        layers: [Layer(name: "A", children: [r0]), Layer(name: "B", children: [r1])],
+        selectedLayer: 1,
+        selection: [ElementSelection.all([1, 0])]
+    )
+    let model = Model(document: doc)
+    model.editingTarget = .mask([1, 0])
+    model.maskIsolationPath = [1, 0]
+    let marker: [String: Any] = ["__path__": [1, 0]]
+    model.stateStore.initPanel("align_panel_content", defaults: [:])
+    model.stateStore.set("align_key_object_path", marker)
+    model.stateStore.setPanel("align_panel_content", "key_object_path", marker)
+    let ctrl = Controller(model: model)
+    ctrl.removeLayer(at: 0)
+    #expect(model.document.selectedLayer == 0)
+    #expect(model.document.selection.map(\.path) == [[0, 0]])
+    #expect(model.editingTarget == .mask([0, 0]))
+    #expect(model.maskIsolationPath == [0, 0])
+    #expect(alignPathValue(model.stateStore.getPanel("align_panel_content", "key_object_path")) == [0, 0])
+    model.undo()
+    #expect(model.document.selectedLayer == 1)
+    #expect(model.document.selection.map(\.path) == [[1, 0]])
+    #expect(model.editingTarget == .mask([1, 0]))
+    #expect(model.maskIsolationPath == [1, 0])
+    #expect(alignPathValue(model.stateStore.getPanel("align_panel_content", "key_object_path")) == [1, 0])
+}
+
 @Test func controllerSetDocument() {
     let ctrl = Controller()
     ctrl.setDocument(Document(layers: []))
@@ -2049,4 +2083,88 @@ private func setupTwoRectSelection() -> Controller {
     #expect(pg1.isEmpty && pg2.isEmpty)
     let (pgl1, pgl2) = runBoth(grp([lock, seenFar]), (0, 0, 18, 40))
     #expect(pgl1.isEmpty && pgl2.isEmpty)
+}
+
+@Test func staleSelectionAndSelectedLayerCrashGuards() {
+    let r0 = Element.rect(Rect(x: 0, y: 0, width: 20, height: 20, id: "r0"))
+    let r1 = Element.rect(Rect(x: 30, y: 0, width: 20, height: 20, id: "r1"))
+
+    // 1. deleteSelection skips stale paths, deletes valid ones, clears selection,
+    // and clamps selectedLayer when the active last layer is deleted.
+    let docStale = Document(
+        layers: [Layer(name: "L1", children: [r0, r1])],
+        selection: [ElementSelection.all([0, 0]), ElementSelection.all([0, 5])]
+    )
+    let afterDel = docStale.deleteSelection()
+    #expect(afterDel.layers[0].children.count == 1)
+    #expect(afterDel.layers[0].children[0].id == "r1")
+    #expect(afterDel.selection.isEmpty)
+
+    let docLastLayer = Document(
+        layers: [Layer(name: "L1", children: [r0]), Layer(name: "L2", children: [r1])],
+        selectedLayer: 1,
+        selection: [ElementSelection.all([1]), ElementSelection.all([1, 0])]
+    )
+    let afterLayer = docLastLayer.deleteSelection()
+    #expect(afterLayer.layers.count == 1)
+    #expect(afterLayer.selectedLayer == 0)
+
+    // 2. addElement clamps OOB selectedLayer and no-ops on empty layers.
+    let mOob = Model(document: Document(layers: [Layer(name: "L1", children: [r0])], selectedLayer: 5))
+    Controller(model: mOob).addElement(r1)
+    #expect(mOob.document.selectedLayer == 0)
+    #expect(mOob.document.layers[0].children.count == 2)
+
+    let mEmpty = Model(document: Document(layers: [], selectedLayer: 0))
+    Controller(model: mEmpty).addElement(r1)
+    #expect(mEmpty.document.layers.isEmpty)
+
+    // 3. Stale selection paths do not trap in selection verbs or mask/paint summaries.
+    let staleOnly = Document(
+        layers: [Layer(name: "L1", children: [r0])],
+        selection: [ElementSelection.all([0, 5])]
+    )
+    #expect(firstMask(staleOnly) == nil)
+    #expect(!selectionHasMask(staleOnly))
+    #expect(selectionFillSummary(staleOnly) == .uniform(nil))
+    #expect(selectionEffectiveStrokes(staleOnly).strokes.isEmpty)
+    #expect(selectionPanelStrokes(staleOnly).strokes.isEmpty)
+
+    let m = Model(document: Document(
+        layers: [Layer(name: "L1", children: [r0])],
+        selection: [ElementSelection.all([0, 0]), ElementSelection.all([0, 5])]
+    ))
+    let c = Controller(model: m)
+    c.moveSelection(dx: 10, dy: 5)
+    if case .rect(let moved) = m.document.getElement([0, 0]) {
+        #expect(moved.x == 10)
+    } else {
+        Issue.record("expected rect at [0, 0]")
+    }
+    c.setSelectionFill(Fill(color: Color.rgb(r: 1, g: 0, b: 0, a: 1)))
+    #expect(m.document.getElement([0, 0]).fill != nil)
+    c.mapSelectionFill { _ in Fill(color: Color.rgb(r: 0, g: 1, b: 0, a: 1)) }
+    #expect(m.document.getElement([0, 0]).fill != nil)
+    c.setSelectionStroke(Stroke(color: Color.rgb(r: 0, g: 0, b: 1, a: 1), width: 2))
+    #expect(m.document.getElement([0, 0]).stroke != nil)
+    c.makeMaskOnSelection(clip: true, invert: false)
+    #expect(m.document.getElement([0, 0]).mask != nil)
+    c.toggleMaskDisabledOnSelection()
+    #expect(m.document.getElement([0, 0]).mask?.disabled == true)
+    c.toggleMaskLinkedOnSelection()
+    #expect(m.document.getElement([0, 0]).mask?.linked == false)
+    c.releaseMaskOnSelection()
+    #expect(m.document.getElement([0, 0]).mask == nil)
+    c.copySelection(dx: 5, dy: 5)
+    #expect(m.document.layers[0].children.count == 2)
+}
+
+@Test func addElementWithStaleMaskTargetDoesNotTrap() {
+    let r0 = Element.rect(Rect(x: 0, y: 0, width: 20, height: 20, id: "r0"))
+    let r1 = Element.rect(Rect(x: 30, y: 0, width: 20, height: 20, id: "r1"))
+    let m = Model(document: Document(layers: [Layer(name: "L1", children: [r0])]))
+    m.editingTarget = .mask([0, 99])
+    Controller(model: m).addElement(r1)
+    #expect(m.document.layers[0].children.count == 2)
+    #expect(m.document.layers[0].children[1].id == "r1")
 }

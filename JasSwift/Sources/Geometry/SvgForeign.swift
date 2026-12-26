@@ -2837,6 +2837,39 @@ private struct Above {
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
 
+/// Hoist `id` from a legacy `<g data-jas-live="transformed">` child onto the
+/// wrapper before `openUses`, post-order so nested legacy wrappers hoist all
+/// the way out and both canvas targets and `<defs>` symbol masters stay live.
+/// Mirrors Python `_hoist_legacy_transformed_ids` and Rust `hoist_legacy_transformed_ids`.
+private func hoistLegacyTransformedIds(_ root: XMLElement) {
+    var post: [XMLElement] = []
+    var stack: [XMLElement] = [root]
+    while let nd = stack.popLast() {
+        post.append(nd)
+        stack.append(contentsOf: elements(nd))
+    }
+    for nd in post.reversed() {
+        guard nd.tag.utf8.elementsEqual("g".utf8),
+              nd.said("data-jas-live")?.utf8.elementsEqual("transformed".utf8) == true,
+              nd.said("id") == nil else { continue }
+        let src = elements(nd).first {
+            $0.tag.utf8.elementsEqual("g".utf8)
+                && $0.said("data-jas-transformed-source")?.utf8.elementsEqual("true".utf8) == true
+        }
+        let container = src ?? nd
+        let kids = elements(container).filter {
+            let t = $0.tag
+            return !t.utf8.elementsEqual("title".utf8)
+                && !t.utf8.elementsEqual("desc".utf8)
+                && !t.utf8.elementsEqual("metadata".utf8)
+        }
+        if kids.count == 1, let cid = kids[0].said("id") {
+            nd.say("id", cid)
+            kids[0].say("id", nil)
+        }
+    }
+}
+
 /// Settle a whole file, its style sheet already applied.
 func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext? = nil) {
     let initVp = rootViewportSize(root, 16.0)
@@ -2849,6 +2882,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext
         here.wide = root.said("width").flatMap { lengthVp($0, 300, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 300
         here.tall = root.said("height").flatMap { lengthVp($0, 150, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 150
     }
+    hoistLegacyTransformedIds(root)
     openUses(root, here)
     if let ctx = useCssCtx {
         reapplyCssVarsInOpenedUses(root, ctx)
