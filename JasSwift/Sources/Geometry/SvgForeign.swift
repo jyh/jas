@@ -2387,7 +2387,7 @@ private final class Opening {
             // letter `width="100%" height="100%"` of a symbol that is `visible`,
             // and that letter is one shape, not a shape in a group.
             let sized = [useNode, copy].contains { $0.said("width") != nil || $0.said("height") != nil }
-            let cuts = nestedSvgClips(copy, copy.said("style").map(flattenParseStyleMap))
+            let cuts = nestedSvgClips(copy)
             let hasBoxAttr = copy.said("viewBox") != nil || copy.said("x") != nil || copy.said("y") != nil
             let softCut = copy.tag == "symbol" && !hasBoxAttr && !sized && cuts
             let boxed = copy.tag == "svg"
@@ -4342,13 +4342,12 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 if node.said(clipSkipAttr) != nil { here.inClip = false }
                 takeNamed(node, &here)
                 let tag = node.tag
-                let nodeSm = node.said("style").map(flattenParseStyleMap)
-                let ovRaw = flattenAttrOrStyle(node, nodeSm, "overflow")
+                let ovRaw = node.said("overflow")
                 let ovLow = ovRaw.map { cssAsciiLower(trimSvgWs($0)) } ?? ""
                 if ovLow != "inherit" {
                     here.overflowClips = overflowClipsFromRaw(ovRaw) ?? (cssSame(tag, "svg") && !nodeIsRoot)
                 }
-                let isoRaw = flattenAttrOrStyle(node, nodeSm, "isolation")
+                let isoRaw = node.said("isolation")
                 let isoLow = isoRaw.map { cssAsciiLower(trimSvgWs($0)) } ?? ""
                 if isoLow == "inherit" {
                     node.say("isolation", above.isolated ? "isolate" : nil)
@@ -4391,12 +4390,11 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                     let kids = elements(node)
                     if kids.count == 1 {
                         let onlyCh = kids[0]
-                        let onlySm = onlyCh.said("style").map(flattenParseStyleMap)
-                        if let onlyOv = flattenAttrOrStyle(onlyCh, onlySm, "overflow"),
+                        if let onlyOv = onlyCh.said("overflow"),
                            cssAsciiLower(trimSvgWs(onlyOv)) == "inherit" {
                             onlyCh.say("overflow", here.overflowClips ? "hidden" : "visible")
                         }
-                        if let onlyIso = flattenAttrOrStyle(onlyCh, onlySm, "isolation"),
+                        if let onlyIso = onlyCh.said("isolation"),
                            cssAsciiLower(trimSvgWs(onlyIso)) == "inherit" {
                             onlyCh.say("isolation", here.isolated ? "isolate" : "auto")
                         }
@@ -5390,13 +5388,16 @@ private func isNumber(_ node: XMLElement, _ p: String, _ unit: String) -> Bool {
     node.said(p).map { $0.hasSuffix(unit) && parseSvgNumberStrict(String($0.dropLast(unit.count))) != nil } ?? true
 }
 
+/// Half the font height of Helvetica, Times, and Courier in Chrome 159 (40->23, 80->46, 120->69).
+private let bsSuperSubRatio: Double = 0.575
+
 private func settleBsPx(_ raw: String?, _ here: Above) -> Double {
     guard let raw else { return 0.0 }
     let s = cssAsciiLower(trimSvgWs(raw))
     switch s {
     case "", "baseline", "initial", "inherit", "unset", "revert": return 0.0
-    case "super": return here.font / 3.0
-    case "sub": return -here.font / 5.0
+    case "super": return here.font * bsSuperSubRatio
+    case "sub": return -here.font * bsSuperSubRatio
     default:
         if let v = lengthVp(s, here.font, here.font, here.rootFont, here.rootVw, here.rootVh), v.isFinite {
             return v
@@ -6686,8 +6687,8 @@ private func tspanSpacing(_ node: XMLElement, _ here: Above, _ around: Double, _
     }
     remake(node, "baseline-shift") {
         switch $0 {
-        case "super": return here.font / 3
-        case "sub": return -here.font / 5
+        case "super": return here.font * bsSuperSubRatio
+        case "sub": return -here.font * bsSuperSubRatio
         default: return lengthVp($0, here.font, here.font, here.rootFont, here.rootVw, here.rootVh).flatMap { $0 != 0 ? $0 : nil }
         }
     }

@@ -16511,6 +16511,10 @@ def _settle_take_place(
     )
 
 
+# Half the font height of Helvetica, Times, and Courier in Chrome 159 (40->23, 80->46, 120->69).
+_SETTLE_BS_SUPER_SUB_RATIO = 0.575
+
+
 def _settle_tspan_spacing(
     node: ET.Element,
     here: _SettleAbove,
@@ -16544,9 +16548,9 @@ def _settle_tspan_spacing(
 
     def _read_bs(s: str) -> float | None:
         if s == "super":
-            return here.font / 3.0
+            return here.font * _SETTLE_BS_SUPER_SUB_RATIO
         if s == "sub":
-            return -here.font / 5.0
+            return -here.font * _SETTLE_BS_SUPER_SUB_RATIO
         v = _flatten_svg_length_px(s, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
         return v if (v is not None and v != 0.0) else None
 
@@ -17117,9 +17121,9 @@ def _settle_bs_px(raw: str | None, here: _SettleAbove) -> float:
     if s in ("", "baseline", "initial", "inherit", "unset", "revert"):
         return 0.0
     if s == "super":
-        return here.font / 3.0
+        return here.font * _SETTLE_BS_SUPER_SUB_RATIO
     if s == "sub":
-        return -here.font / 5.0
+        return -here.font * _SETTLE_BS_SUPER_SUB_RATIO
     v = _flatten_svg_length_px(s, here.font, here.font, here.root_font, here.root_vw, here.root_vh)
     return v if (v is not None and math.isfinite(v)) else 0.0
 
