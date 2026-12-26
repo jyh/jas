@@ -2768,6 +2768,15 @@ class SettleTextFullTest(absltest.TestCase):
         # Without an external DTD, or with a truncated root after skipped entity, still refused.
         self.assertIsNone(try_svg_to_document('<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg"><text>a&g;b</text></svg>'))
         self.assertIsNone(try_svg_to_document('<!DOCTYPE svg SYSTEM "x.dtd"><svg xmlns="http://www.w3.org/2000/svg"><text>a&g;b</text>'))
+        # Encoding declaration ISO-8859-1 on a decoded str must still decode UTF-8 bytes as UTF-8.
+        latin1_decl = (
+            '<?xml version="1.0" encoding="ISO-8859-1"?>'
+            '<!DOCTYPE svg SYSTEM "x.dtd">'
+            '<svg xmlns="http://www.w3.org/2000/svg"><text x="10" y="20">caf\u00e9&g;</text></svg>'
+        )
+        doc_l1 = try_svg_to_document(latin1_decl)
+        self.assertIsNotNone(doc_l1)
+        self.assertEqual(doc_l1.layers[0].children[0].content, "caf\u00e9")
 
 
 if __name__ == "__main__":

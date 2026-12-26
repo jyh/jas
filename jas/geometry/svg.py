@@ -19185,7 +19185,7 @@ def _expat_fromstring_skipping_ext_entities(src: str) -> ET.Element:
     import xml.parsers.expat as expat
 
     tb = ET.TreeBuilder()
-    p = expat.ParserCreate(namespace_separator="\x01")
+    p = expat.ParserCreate("utf-8", "\x01")
     p.buffer_text = True
 
     def _fix(name: str) -> str:
