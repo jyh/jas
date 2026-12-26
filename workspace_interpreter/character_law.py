@@ -751,3 +751,88 @@ def letter_with_field(
     lands = attrs_over(base, piece_a_letter_joins(pieces, at))
     return {**waiting,
             **_group_on_a_piece(attrs_over(lands, waiting), panel, field)}
+
+
+# ---------------------------------------------------------------------------
+# What the panel shows
+# ---------------------------------------------------------------------------
+
+def shown_values(attrs: dict[str, Any] | None) -> dict[str, Any]:
+    """The panel's fields for letters drawn with ``attrs``, in the panel's
+    units: every field that owns an attribute. The inverse of the law."""
+    a = normalize_character(attrs)
+    size = a["font_size"]
+    underline, strikethrough = decoration_flags(a["text_decoration"])
+    all_caps, small_caps = case_flags(a["text_transform"], a["font_variant"])
+    superscript, subscript, shift = baseline_shift_state(a["baseline_shift"])
+    leading = _parse_pt_opt(a["line_height"])
+    weight = a["font_weight"]
+    bold = weight == "bold" or (weight.isdecimal() and int(weight) >= 600)
+    italic = a["font_style"] in ("italic", "oblique")
+    kerning = a["kerning"]
+    if kerning not in ("", "Auto", "Optical", "Metrics"):
+        em = _number_opt(kerning.strip().removesuffix("em"))
+        kerning = kerning if em is None else fmt_num(em * 1000.0)
+    return {
+        "font_family": a["font_family"],
+        "style_name": {(True, True): "Bold Italic", (True, False): "Bold",
+                       (False, True): "Italic"}.get((bold, italic), "Regular"),
+        "font_size": size,
+        "leading": size * 1.2 if leading is None else leading,
+        "kerning": kerning or "Auto",
+        "tracking": _number_or(
+            a["letter_spacing"].strip().removesuffix("em"), 0.0) * 1000.0,
+        "vertical_scale": _number_or(a["vertical_scale"], 100.0),
+        "horizontal_scale": _number_or(a["horizontal_scale"], 100.0),
+        "baseline_shift": shift,
+        "character_rotation": _number_or(a["rotate"], 0.0),
+        "all_caps": all_caps,
+        "small_caps": small_caps,
+        "superscript": superscript,
+        "subscript": subscript,
+        "underline": underline,
+        "strikethrough": strikethrough,
+        "language": a["xml_lang"],
+        "anti_aliasing": a["aa_mode"] or "Sharp",
+    }
+
+
+def _number_opt(word: str) -> float | None:
+    try:
+        return float(word)
+    except ValueError:
+        return None
+
+
+def _number_or(word: str, otherwise: float) -> float:
+    n = _number_opt(word)
+    return otherwise if n is None else n
+
+
+def shown_on_range(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]], lo: int, hi: int,
+) -> dict[str, Any]:
+    """What the panel shows of the letters ``lo`` to ``hi``: a field what all
+    of them share, else ``None``, a blank field; a button on only if every
+    letter has it. Pieces are compared as SHOWN, so a weight of 700 and a
+    ``bold`` agree."""
+    out: dict[str, Any] | None = None
+    at = 0
+    for p in pieces:
+        start, at = at, at + len(p["content"])
+        if max(lo, start) >= min(hi, at):
+            continue
+        own = shown_values(attrs_over(base, p))
+        out = own if out is None else {
+            k: v if v == own[k] else (False if isinstance(own[k], bool) else None)
+            for k, v in out.items()}
+    return shown_values(base) if out is None else out
+
+
+def shown_at_caret(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]], at: int,
+    waiting: dict[str, Any],
+) -> dict[str, Any]:
+    """What the panel shows at a caret: what a letter typed there gets."""
+    lands = attrs_over(base, piece_a_letter_joins(pieces, at))
+    return shown_values(attrs_over(lands, waiting))

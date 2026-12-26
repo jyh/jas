@@ -735,6 +735,8 @@ pub fn format_style_name(font_weight: &str, font_style: &str) -> String {
 /// One law for the web's panel body (`dock_panel::build_live_panel_overrides`),
 /// the web's menu (`panel_menu::live_panel_state`) and the engine's scope
 /// (`panel_scope::engine_scope`). Swift's is `characterPanelLiveOverrides`.
+/// While a text is being typed in the web asks [`shown_on_letters`] or
+/// [`shown_at_caret`] instead (`AppState::shown_character_values`).
 ///
 /// ⛔ The fields describe the selection, so a scope read from the STORE is
 /// wrong for them, and visibly so for the two exclusive pairs (STATUS-flask
@@ -743,14 +745,56 @@ pub fn format_style_name(font_weight: &str, font_style: &str) -> String {
 /// element carries no transform. Since a toggle writes the NEGATION of what
 /// it reads, that stale key also turns the next All Caps into a dead click.
 /// It is W2b-7's law again (`paragraph_host::live_values`).
-pub fn live_values(doc: &crate::document::document::Document)
-    -> serde_json::Map<String, serde_json::Value> {
+pub fn live_values(doc: &crate::document::document::Document) -> ShownValues {
+    doc.selection.first()
+        .and_then(|es| doc.get_element(&es.path))
+        .and_then(character_attrs_of)
+        .map_or_else(ShownValues::new, |a| shown_values(&a))
+}
+
+/// The panel's fields by name; a null is a blank field (the letters differ).
+pub type ShownValues = serde_json::Map<String, serde_json::Value>;
+
+/// What the panel shows of the letters `lo..hi`: a field what all of them
+/// share, else null; a button on only if every letter has it. Pieces are
+/// compared as SHOWN, so a weight of 700 and a `bold` agree.
+pub fn shown_on_letters(
+    base: &CharacterAttrs, pieces: &[crate::geometry::tspan::Tspan], lo: usize, hi: usize,
+) -> ShownValues {
+    use serde_json::Value as J;
+    let mut out: Option<ShownValues> = None;
+    let mut end = 0;
+    for t in pieces {
+        let start = end;
+        end += t.content.chars().count();
+        if lo.max(start) >= hi.min(end) { continue; }
+        let own = shown_values(&attrs_over(base, t));
+        match &mut out {
+            None => out = Some(own),
+            Some(all) => for (k, v) in all.iter_mut().filter(|(k, v)| own[*k] != **v) {
+                *v = if own[k].is_boolean() { J::Bool(false) } else { J::Null };
+            },
+        }
+    }
+    out.unwrap_or_else(|| shown_values(base))
+}
+
+/// What the panel shows at a caret: what a letter typed there gets.
+pub fn shown_at_caret(
+    base: &CharacterAttrs, pieces: &[crate::geometry::tspan::Tspan], at: usize,
+    waiting: Option<&crate::geometry::tspan::Tspan>,
+) -> ShownValues {
+    let lands = piece_a_letter_joins(pieces, at)
+        .map_or_else(|| base.clone(), |t| attrs_over(base, t));
+    shown_values(&waiting.map_or_else(|| lands.clone(), |w| attrs_over(&lands, w)))
+}
+
+/// What the panel shows of letters drawn with `a`, in the panel's units: every
+/// field that owns an attribute. The reference's `shown_values`.
+pub fn shown_values(a: &CharacterAttrs) -> ShownValues {
     use crate::geometry::tspan::{parse_em_as_thousandths, parse_pt};
     use serde_json::{json, Value as J};
-    let mut m = serde_json::Map::new();
-    let Some(a) = doc.selection.first()
-        .and_then(|es| doc.get_element(&es.path))
-        .and_then(character_attrs_of) else { return m };
+    let mut m = ShownValues::new();
     let (u, s) = text_decoration_flags(&a.text_decoration);
     // Numeric baseline-shift: only read when super/sub isn't set.
     let bshift_pt = if a.baseline_shift == "super" || a.baseline_shift == "sub" {

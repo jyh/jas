@@ -1887,11 +1887,34 @@ impl AppState {
         }
     }
 
-    /// The Auto leading value for the selected element: 120% of ITS font
-    /// size, falling back to the panel's when the selection holds no text.
+    /// The Auto leading value: 120% of the size the panel SHOWS. Letters of
+    /// several sizes show none, and then it is the text's own size; with no
+    /// text selected, the panel's.
     pub(crate) fn character_auto_leading(&self) -> f64 {
-        self.character_element_font_size()
+        self.shown_character_values().get("font_size").and_then(|v| v.as_f64())
+            .or_else(|| self.character_element_font_size())
             .unwrap_or(self.character_panel.font_size) * 1.2
+    }
+
+    /// The Character panel's fields as shown (CHARACTER.md, Selection model):
+    /// while a text is being typed in, of the letters selected or of the
+    /// letter typed next; else of the selected text. Empty with no text.
+    pub(crate) fn shown_character_values(&self) -> crate::interpreter::character_host::ShownValues {
+        use crate::geometry::element::{Element, TextElem, TextPathElem};
+        use crate::interpreter::character_host::{live_values, shown_at_caret, shown_on_letters};
+        let Some(tab) = self.tab() else { return Default::default() };
+        let doc = tab.model.document();
+        let Some(session) = tab.tools.get(&self.active_tool).and_then(|t| t.edit_session())
+            else { return live_values(doc) };
+        let Some(elem) = doc.get_element(&session.current_path()) else { return Default::default() };
+        let (Some(base), Element::Text(TextElem { tspans, .. }) | Element::TextPath(TextPathElem { tspans, .. }))
+            = (character_attrs_of(elem), elem) else { return Default::default() };
+        if session.has_selection() {
+            let (lo, hi) = session.selection_range();
+            shown_on_letters(&base, tspans, lo, hi)
+        } else {
+            shown_at_caret(&base, tspans, session.insertion, session.pending_override.as_ref())
+        }
     }
 
     /// Post-write hook for Character-panel field dispatches. When the
@@ -4499,7 +4522,7 @@ mod character_panel_apply_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "character_apply/panel_presses.json"));
         let data: serde_json::Value = serde_json::from_str(raw).unwrap();
         let cases = data["cases"].as_array().unwrap();
-        assert!(cases.len() >= 21);
+        assert!(cases.len() >= 51);
         let letters = |st: &mut AppState, word: &str| {
             let tab = &mut st.tabs[0];
             tab.tools.get_mut(&ToolKind::Type).unwrap()
@@ -4526,13 +4549,18 @@ mod character_panel_apply_tests {
             t.tspans = c["pieces"].as_array().unwrap().iter().enumerate()
                 .map(|(i, p)| crate::geometry::tspan::Tspan { id: i as u32, ..piece_from(p) }).collect();
             let at = |v: &serde_json::Value| v.as_u64().unwrap() as usize;
-            let (lo, hi) = match c["range"].as_array() {
-                Some(r) => (at(&r[0]), at(&r[1])),
-                None => (at(&c["caret"]), at(&c["caret"])),
+            let mut st = match (c["range"].as_array(), &c["caret"]) {
+                (Some(r), _) => state_with_text_range(t, at(&r[0]), at(&r[1])),
+                (None, serde_json::Value::Null) => state_with_element(Element::Text(t), true),
+                (None, caret) => state_with_text_range(t, at(caret), at(caret)),
             };
-            let mut st = state_with_text_range(t, lo, hi);
+            let shown = |st: &AppState, k: &str|
+                crate::workspace::dock_panel::build_live_panel_overrides(st)[k].clone();
             for press in c["presses"].as_array().unwrap() {
-                let (field, value) = (press[0].as_str().unwrap(), &press[1]);
+                let field = press[0].as_str().unwrap();
+                // A button writes the opposite of what the panel shows.
+                let value = &press.get(1).cloned()
+                    .unwrap_or_else(|| serde_json::json!(shown(&st, field) != true));
                 if field == "type" {
                     letters(&mut st, value.as_str().unwrap());
                 } else if value.is_null() {
@@ -4545,11 +4573,18 @@ mod character_panel_apply_tests {
                 }
             }
             let got: serde_json::Value = get_text(&st).tspans.iter().map(piece_to).collect();
-            if got != c["expected"] {
-                wrong.push(format!("{}\n   got  {got}\n   want {}", c["name"], c["expected"]));
+            let want = c.get("expected").unwrap_or(&c["pieces"]);
+            if &got != want {
+                wrong.push(format!("{}\n   got  {got}\n   want {want}", c["name"]));
+            }
+            for (k, want) in c["shown"].as_object().into_iter().flatten() {
+                let got = shown(&st, k);
+                if got.as_f64().zip(want.as_f64()).map_or(&got != want, |(a, b)| (a - b).abs() > 1e-9) {
+                    wrong.push(format!("{}: {k} shows {got}, want {want}", c["name"]));
+                }
             }
         }
-        assert!(wrong.is_empty(), "{} of {} cases:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+        assert!(wrong.is_empty(), "{} wrong in {} cases:\n{}", wrong.len(), cases.len(), wrong.join("\n"));
     }
 
     #[test]

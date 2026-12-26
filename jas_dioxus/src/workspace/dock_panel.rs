@@ -206,24 +206,15 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     // (`build_active_document_view`), not a panel key.
 
     // ── Character panel overrides ───────────────────────────
-    // Read font_family / font_size from the first selected
-    // Text / TextPath element; fall back to panel state when no
-    // text element is selected. Matches the stroke-panel pattern
-    // above; the Character panel dropdowns then show the current
-    // selection's attributes rather than stale panel-local values.
-    // Read the first selected Text / TextPath's character attributes
-    // into the panel eval context, so Character-panel controls reflect
-    // the selection. Falls back to panel-local state when nothing is
-    // selected.
-    // The law is the shared host's (`character_host::live_values`), so the
-    // panel body, the menu and the engine read one derivation.
+    // The controls show the selected text's settings, or, while it is being
+    // typed in, those of the letters selected or of the letter typed next
+    // (`AppState::shown_character_values`, which the menu reads too). With no
+    // text selected the panel's own state stands.
     let cp = &st.character_panel;
     // A panel-local UI flag, not a text attribute, so it stands whatever is
     // selected: the Snap to Glyph section's `visible` reads it (row 215).
     m.insert("snap_to_glyph_visible".into(), J::Bool(cp.snap_to_glyph_visible));
-    let live = st.tab()
-        .map(|tab| crate::interpreter::character_host::live_values(tab.model.document()))
-        .unwrap_or_default();
+    let live = st.shown_character_values();
     if !live.is_empty() {
         m.extend(live);
     } else {
