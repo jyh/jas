@@ -2045,6 +2045,7 @@ private let liveDepth = 32
 /// The mark on a use that was opened, until the walk has put it in its place:
 /// empty, then `placed`.
 let openedMark = "data-jas-opened"
+let cssHiddenMark = "data-jas-css-hidden"
 let clipSkipAttr = "data-jas-clip-skip"
 
 private func isClipShapeTag(_ t: String) -> Bool {
@@ -4325,7 +4326,10 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
                 }
                 // A group's `visibility` is for what is in it: here, each shape is hidden
                 // or it is not.
-                if here.hidden, shapeTags.contains(tag) || cssSame(tag, "use") { node.say("display", "none") }
+                if here.hidden, shapeTags.contains(tag) || cssSame(tag, "use") {
+                    if !isDisplayNone(node) { node.say(cssHiddenMark, "1") }
+                    node.say("display", "none")
+                }
                 outerWide = here.wide
                 outerTall = here.tall
                 switch tag {
@@ -6180,6 +6184,7 @@ private func writeText(_ node: XMLElement, _ path: XMLElement?, _ here: Above, _
             let hasNonEmpty = runs.contains { !$0.text.isEmpty }
             let allHidden = !hasNonEmpty ? here.hidden : runs.filter { !$0.text.isEmpty }.allSatisfy { $0.hidden }
             if allHidden {
+                node.say(cssHiddenMark, "1")
                 node.say("display", "none")
             } else if runs.contains(where: { $0.hidden }) {
                 let td = named["text-decoration"]

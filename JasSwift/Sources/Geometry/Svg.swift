@@ -1126,6 +1126,45 @@ func gradientBBox(_ elem: Element) -> GradientBBox {
     }
 }
 
+private typealias ObbAabb = (Double, Double, Double, Double)
+
+private func rectToAabb(_ r: GradientBBox?) -> ObbAabb? {
+    guard let (x, y, w, h) = r else { return nil }
+    return (x, y, x + w, y + h)
+}
+
+private func aabbToRect(_ b: ObbAabb?) -> GradientBBox {
+    guard let (x0, y0, x1, y1) = b else { return (0, 0, 0, 0) }
+    return (x0, y0, x1 - x0, y1 - y0)
+}
+
+private func transformAabb(_ b: ObbAabb, _ tf: Transform?) -> ObbAabb {
+    guard let t = tf else { return b }
+    let (x0, y0, x1, y1) = b
+    let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+    var cx0 = Double.infinity, cy0 = Double.infinity
+    var cx1 = -Double.infinity, cy1 = -Double.infinity
+    for (x, y) in corners {
+        let wx = t.a * x + t.c * y + t.e
+        let wy = t.b * x + t.d * y + t.f
+        cx0 = min(cx0, wx); cy0 = min(cy0, wy)
+        cx1 = max(cx1, wx); cy1 = max(cy1, wy)
+    }
+    return (cx0, cy0, cx1, cy1)
+}
+
+private func unionAabb(_ a: ObbAabb?, _ b: ObbAabb?) -> ObbAabb? {
+    switch (a, b) {
+    case (nil, let b): return b
+    case (let a, nil): return a
+    case (let a?, let b?): return (min(a.0, b.0), min(a.1, b.1), max(a.2, b.2), max(a.3, b.3))
+    }
+}
+
+private func hasCssHidden(_ node: XMLElement) -> Bool {
+    node.attribute(forName: cssHiddenMark)?.stringValue.map { cssSame($0, "1") } ?? false
+}
+
 private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
     func pts(_ p: [(Double, Double)]) -> GradientBBox? {
         guard let f = p.first else { return nil }
@@ -1134,8 +1173,8 @@ private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
         return (x0, y0, x1 - x0, y1 - y0)
     }
     switch elem {
-    case .rect(let v): return (v.x, v.y, v.width, v.height)
-    case .ellipse(let v): return (v.cx - v.rx, v.cy - v.ry, v.rx * 2, v.ry * 2)
+    case .rect(let v): return (v.width > 0 && v.height > 0) ? (v.x, v.y, v.width, v.height) : nil
+    case .ellipse(let v): return (v.rx > 0 && v.ry > 0) ? (v.cx - v.rx, v.cy - v.ry, v.rx * 2, v.ry * 2) : nil
     case .line(let v): return (min(v.x1, v.x2), min(v.y1, v.y2), abs(v.x2 - v.x1), abs(v.y2 - v.y1))
     case .polyline(let v): return pts(v.points)
     case .polygon(let v): return pts(v.points)
@@ -1148,6 +1187,7 @@ private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
         let b = pathBounds(v.d)
         return (b.x, b.y, b.width, b.height)
     case .text(let v):
+        if !v.isAreaText && v.tspans.allSatisfy({ $0.content.isEmpty }) { return nil }
         let b = v.bounds
         return (b.x, b.y, b.width, b.height)
     case .live(.compoundShape(let cs)):
@@ -1161,61 +1201,44 @@ private func leafObjectBBox(_ elem: Element) -> GradientBBox? {
 }
 
 /// Unstroked SVG 2 geometric `objectBoundingBox` in `elem`'s own local
-/// coordinate space (ignoring stroke width, empty child groups, and
-/// `display="none"` children; iterative for deep groups).
+/// coordinate space. A container's box is the union of its children's boxes,
+/// each mapped level-by-level into its parent (a box of boxes, matching
+/// Chrome 159 `getBBox()`; iterative for deep groups).
 private func objectBoundingBox(_ elem: Element) -> GradientBBox {
-    var stack: [(Element, Transform?)]
-    switch elem {
-    case .group(let g):
-        stack = g.children.reversed().map { ($0, nil) }
-    case .layer(let l):
-        stack = l.children.reversed().map { ($0, nil) }
-    case .live(.transformed(let t)):
-        stack = [(t.child, t.matrix)]
-    default:
-        return leafObjectBBox(elem) ?? (0, 0, 0, 0)
-    }
-    var minX = Double.infinity, minY = Double.infinity
-    var maxX = -Double.infinity, maxY = -Double.infinity
-    while let (cur, parentTf) = stack.popLast() {
-        if cur.visibility == .invisible { continue }
-        let accTf: Transform?
-        if let p = parentTf, let c = cur.transform {
-            accTf = p.multiply(c)
-        } else {
-            accTf = parentTf ?? cur.transform
-        }
+    var order: [(Element, Int?)] = [(elem, nil)]
+    var i = 0
+    while i < order.count {
+        let cur = order[i].0
         switch cur {
         case .group(let g):
-            for c in g.children.reversed() { stack.append((c, accTf)) }
+            for c in g.children { order.append((c, i)) }
         case .layer(let l):
-            for c in l.children.reversed() { stack.append((c, accTf)) }
+            for c in l.children { order.append((c, i)) }
         case .live(.transformed(let t)):
-            let childTf = accTf.map { $0.multiply(t.matrix) } ?? t.matrix
-            stack.append((t.child, childTf))
+            order.append((t.child, i))
         default:
-            guard let (lx, ly, lw, lh) = leafObjectBBox(cur) else { continue }
-            let x0: Double, y0: Double, x1: Double, y1: Double
-            if let t = accTf {
-                let corners = [(lx, ly), (lx + lw, ly), (lx, ly + lh), (lx + lw, ly + lh)]
-                var cx0 = Double.infinity, cy0 = Double.infinity
-                var cx1 = -Double.infinity, cy1 = -Double.infinity
-                for (x, y) in corners {
-                    let wx = t.a * x + t.c * y + t.e
-                    let wy = t.b * x + t.d * y + t.f
-                    cx0 = min(cx0, wx); cy0 = min(cy0, wy)
-                    cx1 = max(cx1, wx); cy1 = max(cy1, wy)
-                }
-                (x0, y0, x1, y1) = (cx0, cy0, cx1, cy1)
-            } else {
-                (x0, y0, x1, y1) = (lx, ly, lx + lw, ly + lh)
-            }
-            minX = min(minX, x0); minY = min(minY, y0)
-            maxX = max(maxX, x1); maxY = max(maxY, y1)
+            break
         }
+        i += 1
     }
-    if minX > maxX || minY > maxY { return (0, 0, 0, 0) }
-    return (minX, minY, maxX - minX, maxY - minY)
+    var boxes: [ObbAabb?] = Array(repeating: nil, count: order.count)
+    for k in stride(from: order.count - 1, through: 0, by: -1) {
+        let (cur, up) = order[k]
+        switch cur {
+        case .group, .layer, .live(.transformed):
+            break
+        default:
+            boxes[k] = rectToAabb(leafObjectBBox(cur))
+        }
+        guard let up else { break }
+        guard var b = boxes[k], cur.visibility != .invisible else { continue }
+        b = transformAabb(b, cur.transform)
+        if case .live(.transformed(let t)) = order[up].0 {
+            b = transformAabb(b, t.matrix)
+        }
+        boxes[up] = unionAabb(boxes[up], b)
+    }
+    return aabbToRect(boxes[0])
 }
 
 private enum StdGradientPaint {
@@ -1770,7 +1793,9 @@ private func gradientAttrs(_ elem: Element) -> String {
 
 /// The inverse of ``gradientAttrs(_:)``: an attribute that does not parse is
 /// ignored, as every other unreadable `jas:` attribute is.
-private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element {
+private func applyGradientAttrs(
+    _ node: XMLElement, _ elem: Element, targetObb: GradientBBox? = nil
+) -> Element {
     func read(_ key: String) -> Gradient? {
         guard let raw = node.attribute(forName: key)?.stringValue,
               let data = raw.data(using: .utf8),
@@ -1783,7 +1808,7 @@ private func applyGradientAttrs(_ node: XMLElement, _ elem: Element) -> Element 
         if textNoSlot {
             return (resolveStdGradient(def, nil, emptyObb: false), raw)
         }
-        return (resolveStdGradient(def, gradientBBox(e), emptyObb: hasEmptyObjectBBox(e), obbBBox: objectBoundingBox(e)), raw)
+        return (resolveStdGradient(def, gradientBBox(e), emptyObb: hasEmptyObjectBBox(e), obbBBox: targetObb ?? objectBoundingBox(e)), raw)
     }
     var out = elem
     let isText: Bool
@@ -4099,7 +4124,9 @@ private func maskOutside(_ subtree: Element, mask: Mask) -> Element {
     return .group(Group(children: [subtree], mask: mask))
 }
 
-private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
+private func resolveClipPath(
+    _ clipId: String, target: Element, targetObb: GradientBBox? = nil
+) -> Mask? {
     guard let state = SvgMaskDefs.state,
           let cpNode = state.clipPaths[clipId],
           state.visitingClips.insert(clipId).inserted else { return nil }
@@ -4138,7 +4165,7 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
 
     let combinedTransform: Transform?
     if isObb {
-        let (bx, by, bw, bh) = objectBoundingBox(target)
+        let (bx, by, bw, bh) = targetObb ?? objectBoundingBox(target)
         if !(bw > 0 && bh > 0) {
             return Mask(subtreeElement: .group(Group(children: [])),
                         clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
@@ -4161,7 +4188,7 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
     // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
     if let parentVal = cpNode.attribute(forName: "clip-path")?.stringValue,
        let parentCid = paintUrlId(parentVal),
-       let parentMask = resolveClipPath(parentCid, target: target) {
+       let parentMask = resolveClipPath(parentCid, target: target, targetObb: targetObb) {
         subtree = maskOutside(subtree, mask: parentMask)
     }
 
@@ -4259,7 +4286,9 @@ private func maskHasAlphaType(_ node: XMLElement) -> Bool {
     return false
 }
 
-private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Double, Double, Double, Double)? {
+private func resolveMaskCropRect(
+    _ mNode: XMLElement, target: Element, targetObb: GradientBBox? = nil
+) -> (Double, Double, Double, Double)? {
     let hasExplicit = ["x", "y", "width", "height"].contains { mNode.attribute(forName: $0) != nil }
     guard hasExplicit else { return nil }
     let usu = mNode.attribute(forName: "maskUnits")?.stringValue == "userSpaceOnUse"
@@ -4270,7 +4299,7 @@ private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Doubl
     if usu {
         (rx, ry, rw, rh) = (toPt(x), toPt(y), toPt(w), toPt(h))
     } else {
-        let (bx, by, bw, bh) = objectBoundingBox(target)
+        let (bx, by, bw, bh) = targetObb ?? objectBoundingBox(target)
         (rx, ry, rw, rh) = (bx + x * bw, by + y * bh, w * bw, h * bh)
     }
     return (rw >= 0 && rh >= 0) ? (rx, ry, rw, rh) : nil
@@ -4290,7 +4319,9 @@ private func transformedElementBounds(_ elem: Element) -> (Double, Double, Doubl
     return (x0, y0, max(x1 - x0, 0), max(y1 - y0, 0))
 }
 
-private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: Bool) -> Mask? {
+private func resolveMaskNode(
+    _ maskId: String, target: Element, forceDisabled: Bool, targetObb: GradientBBox? = nil
+) -> Mask? {
     guard let state = SvgMaskDefs.state,
           let mNode = state.savedMasks[maskId],
           state.visitingMasks.insert(maskId).inserted else { return nil }
@@ -4324,7 +4355,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
     let isObb = mNode.attribute(forName: "maskContentUnits")?.stringValue == "objectBoundingBox"
     let combinedTransform: Transform?
     if isObb {
-        let (bx, by, bw, bh) = objectBoundingBox(target)
+        let (bx, by, bw, bh) = targetObb ?? objectBoundingBox(target)
         if !(bw > 0 && bh > 0) {
             return Mask(subtreeElement: .group(Group(children: [])),
                         clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
@@ -4358,7 +4389,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
         subtree = .group(Group(children: children, transform: combinedTransform))
     }
 
-    if let (rx, ry, rw, rh) = resolveMaskCropRect(mNode, target: target) {
+    if let (rx, ry, rw, rh) = resolveMaskCropRect(mNode, target: target, targetObb: targetObb) {
         let (sx, sy, sw, sh) = transformedElementBounds(subtree)
         if rx > sx + 1e-3 || ry > sy + 1e-3 || rx + rw < sx + sw - 1e-3 || ry + rh < sy + sh - 1e-3 {
             let cropMask = Mask(
@@ -4464,10 +4495,12 @@ private func resolveVpClip(_ node: XMLElement) -> Mask? {
     return Mask(subtreeElement: rect, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
 }
 
-private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Element {
+private func applyClipAndMaskAttrs(
+    _ node: XMLElement, _ elem: Element, targetObb: GradientBBox? = nil
+) -> Element {
     let explicitClip: Mask? = node.attribute(forName: "clip-path")?.stringValue
         .flatMap(paintUrlId)
-        .flatMap { resolveClipPath($0, target: elem) }
+        .flatMap { resolveClipPath($0, target: elem, targetObb: targetObb) }
     let vpClip = resolveVpClip(node)
     let clipMask: Mask?
     if var vp = vpClip, let ex = explicitClip {
@@ -4480,9 +4513,9 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     }
     let savedMask: Mask?
     if let jv = node.attribute(forName: "jas:mask")?.stringValue, let id = paintUrlId(jv) {
-        savedMask = resolveMaskNode(id, target: elem, forceDisabled: true)
+        savedMask = resolveMaskNode(id, target: elem, forceDisabled: true, targetObb: targetObb)
     } else if let sv = node.attribute(forName: "mask")?.stringValue, let id = paintUrlId(sv) {
-        savedMask = resolveMaskNode(id, target: elem, forceDisabled: false)
+        savedMask = resolveMaskNode(id, target: elem, forceDisabled: false, targetObb: targetObb)
     } else {
         savedMask = nil
     }
@@ -4505,27 +4538,38 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
 }
 
 private func parseElement(_ node: XMLNode) -> Element? {
+    parseElementWithObb(node)?.0
+}
+
+private func parseElementWithObb(_ node: XMLNode) -> (Element, ObbAabb?)? {
     guard let elem = node as? XMLElement else { return nil }
-    let parsed: Element?
+    let parsedPair: (Element, ObbAabb?)?
     if elem.localName == "g" {
-        parsed = parseGroupElement(elem)
+        parsedPair = parseGroupElementWithObb(elem)
+    } else if let body = parseElementBody(elem) {
+        parsedPair = (body, rectToAabb(leafObjectBBox(body)))
     } else {
-        parsed = parseElementBody(elem)
+        parsedPair = nil
     }
-    guard let parsed else { return nil }
+    guard let (parsed, ownObb) = parsedPair else { return nil }
+    let ownRect = aabbToRect(ownObb)
     let locked = elem.attribute(forName: "jas:locked")?.stringValue == "true"
-    let base = applyGradientAttrs(elem, wearKept(elem, parsed.withLocked(locked)))
-    return applyClipAndMaskAttrs(elem, base)
+    let base = applyGradientAttrs(elem, wearKept(elem, parsed.withLocked(locked)), targetObb: ownRect)
+    let finalElem = applyClipAndMaskAttrs(elem, base, targetObb: ownRect)
+    let counts = finalElem.visibility != .invisible || hasCssHidden(elem)
+    return (finalElem, counts ? ownObb : nil)
 }
 
 @inline(never)
-private func parseGroupElement(_ elem: XMLElement) -> Element? {
+private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)? {
     let opacity = parseOpacity(elem)
     let transform = parseTransform(elem)
     let name = parseName(elem)
     let id = parseId(elem)
     if let live = keptLive(elem, name: name, id: id, transform: transform, opacity: opacity,
-                           fill: parseFill(elem), stroke: parseStroke(elem)) { return live }
+                           fill: parseFill(elem), stroke: parseStroke(elem)) {
+        return (live, rectToAabb(leafObjectBBox(live)))
+    }
     // Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign viewers
     // beside `<g display="none" data-jas-transformed-source="true">` holding
     // the original child. Parse ONLY the source child so the drawn fallback is
@@ -4535,24 +4579,28 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
        let srcGroup = kids.compactMap({ $0 as? XMLElement }).first(where: {
            $0.tag == "g" && $0.attribute(forName: "data-jas-transformed-source")?.stringValue == "true"
        }) {
-        let srcChildren = (srcGroup.children ?? []).compactMap { parseElement($0) }
-        if srcChildren.count == 1 {
+        let srcPairs = (srcGroup.children ?? []).compactMap { parseElementWithObb($0) }
+        if srcPairs.count == 1 {
+            let (srcElem, srcObb) = srcPairs[0]
             let matrix = parseMatrixAttr(elem, "data-jas-matrix") ?? transform ?? .identity
             let own = parseMatrixAttr(elem, "data-jas-own-transform") ?? transform
             let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
-            return .live(.transformed(TransformedElem(
-                child: srcChildren[0], matrix: matrix, scaleStrokes: scaleStrokes,
-                name: name, id: id, transform: own, opacity: opacity)))
+            let ownObb = srcObb.map { transformAabb(transformAabb($0, srcElem.transform), matrix) }
+            return (.live(.transformed(TransformedElem(
+                child: srcElem, matrix: matrix, scaleStrokes: scaleStrokes,
+                name: name, id: id, transform: own, opacity: opacity))), ownObb)
         }
     }
     var children: [Element] = []
+    var childObbs: [ObbAabb?] = []
     // What each child wears AS SAVED: a compound shape of the old schema
     // has had its own transform rewritten by the time it is a child.
     var wornAsSaved: [Transform?] = []
     if let childNodes = elem.children {
         for child in childNodes {
-            if let parsed = parseElement(child) {
+            if let (parsed, cObb) = parseElementWithObb(child) {
                 children.append(parsed)
+                childObbs.append(cObb)
                 if case .live(.compoundShape) = parsed, let node = child as? XMLElement {
                     wornAsSaved.append(parseTransform(node))
                 } else {
@@ -4574,10 +4622,11 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
         // `name` came off inkscape:label in the common read above, the
         // same attribute that names a rect or a group. It used to be
         // discarded here for want of a slot.
-        return .live(.compoundShape(CompoundShape(
+        let cs: Element = .live(.compoundShape(CompoundShape(
             operation: operation, operands: children, name: name, id: id,
             fill: parseFill(elem), stroke: parseStroke(elem),
             opacity: opacity, transform: worn)))
+        return (cs, rectToAabb(leafObjectBBox(cs)))
     }
     // A Transformed wrapper is <g data-jas-live="transformed"> around
     // exactly ONE child (route 4). Its `transform` is W·M; the split rides
@@ -4596,9 +4645,16 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
             own = nil
         }
         let scaleStrokes = elem.attribute(forName: "data-jas-scale-strokes")?.stringValue == "true"
-        return .live(.transformed(TransformedElem(
+        let ownObb = childObbs[0].map { transformAabb(transformAabb($0, children[0].transform), matrix) }
+        return (.live(.transformed(TransformedElem(
             child: children[0], matrix: matrix, scaleStrokes: scaleStrokes,
-            name: name, id: id, transform: own, opacity: opacity)))
+            name: name, id: id, transform: own, opacity: opacity))), ownObb)
+    }
+    var ownObb: ObbAabb? = nil
+    for (c, cObb) in zip(children, childObbs) {
+        if let b = cObb {
+            ownObb = unionAabb(ownObb, transformAabb(b, c.transform))
+        }
     }
     // Layer detection: only explicit inkscape:groupmode="layer"
     // marks a Layer. Plain naming (inkscape:label) on a <g> means
@@ -4611,17 +4667,17 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
     let iso = elem.attribute(forName: "jas:isolated-blending")?.stringValue == "true"
     let ko = elem.attribute(forName: "jas:knockout-group")?.stringValue == "true"
     if groupMode == "layer" {
-        return .layer(Layer(name: name ?? "", children: children,
-                                opacity: opacity, transform: transform,
-                                isolatedBlending: iso, knockoutGroup: ko,
-                                id: id,
-                                color: normalizeLayerColor(
-                                    elem.attribute(forName: "jas:layer-color")?.stringValue)))
+        return (.layer(Layer(name: name ?? "", children: children,
+                             opacity: opacity, transform: transform,
+                             isolatedBlending: iso, knockoutGroup: ko,
+                             id: id,
+                             color: normalizeLayerColor(
+                                 elem.attribute(forName: "jas:layer-color")?.stringValue))), ownObb)
     }
-    return .group(Group(children: children,
-                            opacity: opacity, transform: transform,
-                            isolatedBlending: iso, knockoutGroup: ko,
-                            name: name, id: id))
+    return (.group(Group(children: children,
+                         opacity: opacity, transform: transform,
+                         isolatedBlending: iso, knockoutGroup: ko,
+                         name: name, id: id)), ownObb)
 }
 
 @inline(never)
