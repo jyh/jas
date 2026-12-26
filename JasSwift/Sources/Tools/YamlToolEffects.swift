@@ -1853,6 +1853,7 @@ private func anchorIndexNear(
         case .moveTo(let px, let py): pt = (px, py)
         case .lineTo(let px, let py): pt = (px, py)
         case .curveTo(_, _, _, _, let px, let py): pt = (px, py)
+        case .quadTo(_, _, let px, let py): pt = (px, py)
         default: continue
         }
         let a = drawnPoint(frame, pt)
@@ -2051,9 +2052,10 @@ private func projectionDistance(
     _ d: [PathCommand], segIdx: Int, x: Double, y: Double
 ) -> Double {
     var cx: Double = 0, cy: Double = 0
+    var sx: Double = 0, sy: Double = 0
     for (i, cmd) in d.enumerated() {
         switch cmd {
-        case .moveTo(let mx, let my): cx = mx; cy = my
+        case .moveTo(let mx, let my): cx = mx; cy = my; sx = mx; sy = my
         case .lineTo(let lx, let ly):
             if i == segIdx {
                 let (dist, _) = closestOnLine(cx, cy, lx, ly, x, y)
@@ -2066,7 +2068,20 @@ private func projectionDistance(
                 return dist
             }
             cx = ex; cy = ey
-        default: break
+        case .quadTo(let x1, let y1, let ex, let ey):
+            if i == segIdx {
+                let (dist, _) = closestOnQuad(cx, cy, x1, y1, ex, ey, x, y)
+                return dist
+            }
+            cx = ex; cy = ey
+        case .closePath:
+            if i == segIdx && hypot(sx - cx, sy - cy) > 1e-12 {
+                let (dist, _) = closestOnLine(cx, cy, sx, sy, x, y)
+                return dist
+            }
+            cx = sx; cy = sy
+        default:
+            if let (ex, ey) = cmdEndpoint(cmd) { cx = ex; cy = ey }
         }
     }
     return .infinity

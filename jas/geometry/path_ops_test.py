@@ -319,3 +319,75 @@ class TestPolygonSetAdapters:
         cmds2 = path_ops.polygon_set_to_path(ps1)
         ps2 = path_ops.path_to_polygon_set(cmds2)
         assert ps1 == ps2
+
+
+def _cmd_from_json(c: dict):
+    op = c["op"]
+    if op == "M":
+        return MoveTo(c["x"], c["y"])
+    if op == "L":
+        return LineTo(c["x"], c["y"])
+    if op == "C":
+        return CurveTo(x1=c["x1"], y1=c["y1"], x2=c["x2"], y2=c["y2"], x=c["x"], y=c["y"])
+    if op == "Q":
+        return QuadTo(x1=c["x1"], y1=c["y1"], x=c["x"], y=c["y"])
+    if op == "Z":
+        return ClosePath()
+    raise AssertionError(f"unexpected op {op!r}")
+
+
+def _assert_cmds_close(got, want, label: str, tol: float = 1e-6):
+    assert len(got) == len(want), f"{label}: len {len(got)} != {len(want)} ({got!r})"
+    for idx, (g, w) in enumerate(zip(got, want)):
+        assert type(g) is type(w), f"{label}[{idx}]: {type(g).__name__} != {type(w).__name__}"
+        if isinstance(g, (MoveTo, LineTo)):
+            assert abs(g.x - w.x) < tol and abs(g.y - w.y) < tol, f"{label}[{idx}]: {g} != {w}"
+        elif isinstance(g, QuadTo):
+            assert (
+                abs(g.x1 - w.x1) < tol and abs(g.y1 - w.y1) < tol
+                and abs(g.x - w.x) < tol and abs(g.y - w.y) < tol
+            ), f"{label}[{idx}]: {g} != {w}"
+        elif isinstance(g, CurveTo):
+            assert (
+                abs(g.x1 - w.x1) < tol and abs(g.y1 - w.y1) < tol
+                and abs(g.x2 - w.x2) < tol and abs(g.y2 - w.y2) < tol
+                and abs(g.x - w.x) < tol and abs(g.y - w.y) < tol
+            ), f"{label}[{idx}]: {g} != {w}"
+
+
+def test_path_anchor_ops_corpus():
+    import json
+    path = os.path.join(_REPO_ROOT, "test_fixtures", "algorithms", "path_anchor_ops.json")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+
+    for case in data["delete_cases"]:
+        name = case["name"]
+        cmds = [_cmd_from_json(c) for c in case["commands"]]
+        got = path_ops.delete_anchor_from_path(cmds, case["anchor_idx"])
+        if case["expect"] is None:
+            assert got is None, f"{name}: expected None, got {got!r}"
+        else:
+            assert got is not None, f"{name}: unexpectedly returned None"
+            want = [_cmd_from_json(c) for c in case["expect"]]
+            _assert_cmds_close(got, want, name)
+
+    for case in data["closest_and_insert_cases"]:
+        name = case["name"]
+        cmds = [_cmd_from_json(c) for c in case["commands"]]
+        px, py = case["click"]
+        hit = path_ops.closest_segment_and_t(cmds, px, py)
+        assert hit is not None, f"{name}: closest_segment_and_t returned None"
+        seg_idx, t = hit
+        assert seg_idx == case["expect_seg_idx"], f"{name}: seg_idx={seg_idx}, expected {case['expect_seg_idx']}"
+        assert abs(t - case["expect_t"]) < 1e-4, f"{name}: t={t}, expected {case['expect_t']}"
+        ins = path_ops.insert_point_in_path(cmds, seg_idx, t)
+        assert ins.first_new_idx == case["expect_first_new_idx"], (
+            f"{name}: first_new_idx={ins.first_new_idx}, expected {case['expect_first_new_idx']}"
+        )
+        wx, wy = case["expect_anchor"]
+        assert abs(ins.anchor_x - wx) < 1e-2 and abs(ins.anchor_y - wy) < 1e-2, (
+            f"{name}: anchor=({ins.anchor_x}, {ins.anchor_y}), expected ({wx}, {wy})"
+        )
+        want = [_cmd_from_json(c) for c in case["expect_commands"]]
+        _assert_cmds_close(ins.commands, want, name, tol=1e-2)

@@ -456,6 +456,19 @@ pub fn eval_cubic(
     (x, y)
 }
 
+/// Evaluate a quadratic Bezier at parameter `t`.
+pub fn eval_quad(
+    x0: f64, y0: f64,
+    x1: f64, y1: f64,
+    x2: f64, y2: f64,
+    t: f64,
+) -> (f64, f64) {
+    let mt = 1.0 - t;
+    let x = mt * mt * x0 + 2.0 * mt * t * x1 + t * t * x2;
+    let y = mt * mt * y0 + 2.0 * mt * t * y1 + t * t * y2;
+    (x, y)
+}
+
 /// Closest-point projection onto a line segment from (x0, y0) to
 /// (x1, y1). Returns (distance, t) where t is clamped to [0, 1].
 pub fn closest_on_line(
@@ -520,6 +533,48 @@ pub fn closest_on_cubic(
     (best_dist, best_t)
 }
 
+/// Closest-point projection onto a quadratic Bezier. Returns
+/// `(distance, t)`. Uses a coarse 50-sample pass followed by 20-iter
+/// trisection refinement, matching [`closest_on_cubic`].
+pub fn closest_on_quad(
+    x0: f64, y0: f64,
+    x1: f64, y1: f64,
+    x2: f64, y2: f64,
+    px: f64, py: f64,
+) -> (f64, f64) {
+    let steps = 50;
+    let mut best_dist = f64::INFINITY;
+    let mut best_t = 0.0;
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        let (bx, by) = eval_quad(x0, y0, x1, y1, x2, y2, t);
+        let d = (px - bx).hypot(py - by);
+        if d < best_dist {
+            best_dist = d;
+            best_t = t;
+        }
+    }
+    let mut lo = (best_t - 1.0 / steps as f64).max(0.0);
+    let mut hi = (best_t + 1.0 / steps as f64).min(1.0);
+    for _ in 0..20 {
+        let t1 = lo + (hi - lo) / 3.0;
+        let t2 = hi - (hi - lo) / 3.0;
+        let (bx1, by1) = eval_quad(x0, y0, x1, y1, x2, y2, t1);
+        let (bx2, by2) = eval_quad(x0, y0, x1, y1, x2, y2, t2);
+        let d1 = (px - bx1).hypot(py - by1);
+        let d2 = (px - bx2).hypot(py - by2);
+        if d1 < d2 {
+            hi = t2;
+        } else {
+            lo = t1;
+        }
+    }
+    best_t = (lo + hi) / 2.0;
+    let (bx, by) = eval_quad(x0, y0, x1, y1, x2, y2, best_t);
+    best_dist = (px - bx).hypot(py - by);
+    (best_dist, best_t)
+}
+
 /// Split a cubic Bezier at parameter `t`. Returns the two half-cubics
 /// as `((a1x, a1y, b1x, b1y, mx, my), (b2x, b2y, a3x, a3y, endX, endY))`
 /// — control handles of the first half, then control handles and
@@ -564,11 +619,15 @@ pub fn closest_segment_and_t(
     let mut best_t: f64 = 0.0;
     let mut cx = 0.0_f64;
     let mut cy = 0.0_f64;
+    let mut sx = 0.0_f64;
+    let mut sy = 0.0_f64;
     for (i, cmd) in d.iter().enumerate() {
         match cmd {
             PathCommand::MoveTo { x, y } => {
                 cx = *x;
                 cy = *y;
+                sx = *x;
+                sy = *y;
             }
             PathCommand::LineTo { x, y } => {
                 let (dist, t) = closest_on_line(cx, cy, *x, *y, px, py);
@@ -591,7 +650,34 @@ pub fn closest_segment_and_t(
                 cx = *x;
                 cy = *y;
             }
-            _ => {}
+            PathCommand::QuadTo { x1, y1, x, y } => {
+                let (dist, t) = closest_on_quad(cx, cy, *x1, *y1, *x, *y, px, py);
+                if dist < best_dist {
+                    best_dist = dist;
+                    best_seg = i;
+                    best_t = t;
+                }
+                cx = *x;
+                cy = *y;
+            }
+            PathCommand::ClosePath => {
+                if (sx - cx).hypot(sy - cy) > 1e-12 {
+                    let (dist, t) = closest_on_line(cx, cy, sx, sy, px, py);
+                    if dist < best_dist {
+                        best_dist = dist;
+                        best_seg = i;
+                        best_t = t;
+                    }
+                }
+                cx = sx;
+                cy = sy;
+            }
+            other => {
+                if let Some((ex, ey)) = cmd_endpoint(other) {
+                    cx = ex;
+                    cy = ey;
+                }
+            }
         }
     }
     if best_dist.is_finite() {
@@ -615,14 +701,16 @@ pub struct InsertAnchorResult {
 /// Insert an anchor at parameter `t` along the segment at
 /// `seg_idx`. Returns the new command list plus metadata. For a
 /// LineTo segment, inserts a LineTo + LineTo (splits at lerp). For
-/// a CurveTo, uses `split_cubic` to produce two CurveTos that match
-/// the original curve shape, splitting at `t`.
+/// a CurveTo, uses `split_cubic`; for a QuadTo, uses `split_quad_cmd_at`;
+/// for a ClosePath, inserts a LineTo at the split point before ClosePath.
 pub fn insert_point_in_path(
     d: &[PathCommand], seg_idx: usize, t: f64,
 ) -> InsertAnchorResult {
     let mut result = Vec::new();
     let mut cx = 0.0_f64;
     let mut cy = 0.0_f64;
+    let mut sx = 0.0_f64;
+    let mut sy = 0.0_f64;
     let mut first_new_idx = 0;
     let mut anchor_x = 0.0;
     let mut anchor_y = 0.0;
@@ -649,6 +737,19 @@ pub fn insert_point_in_path(
                     cy = *y;
                     continue;
                 }
+                PathCommand::QuadTo { x1, y1, x, y } => {
+                    let (q1, q2) = split_quad_cmd_at((cx, cy), *x1, *y1, *x, *y, t);
+                    first_new_idx = result.len();
+                    if let Some((mx, my)) = cmd_endpoint(&q1) {
+                        anchor_x = mx;
+                        anchor_y = my;
+                    }
+                    result.push(q1);
+                    result.push(q2);
+                    cx = *x;
+                    cy = *y;
+                    continue;
+                }
                 PathCommand::LineTo { x, y } => {
                     let mx = lerp(cx, *x, t);
                     let my = lerp(cy, *y, t);
@@ -661,14 +762,30 @@ pub fn insert_point_in_path(
                     cy = *y;
                     continue;
                 }
+                PathCommand::ClosePath => {
+                    let mx = lerp(cx, sx, t);
+                    let my = lerp(cy, sy, t);
+                    first_new_idx = result.len();
+                    anchor_x = mx;
+                    anchor_y = my;
+                    result.push(PathCommand::LineTo { x: mx, y: my });
+                    result.push(PathCommand::ClosePath);
+                    cx = sx;
+                    cy = sy;
+                    continue;
+                }
                 _ => {}
             }
         }
         match cmd {
-            PathCommand::MoveTo { x, y } => { cx = *x; cy = *y; }
-            PathCommand::LineTo { x, y }
-            | PathCommand::CurveTo { x, y, .. } => { cx = *x; cy = *y; }
-            _ => {}
+            PathCommand::MoveTo { x, y } => { cx = *x; cy = *y; sx = *x; sy = *y; }
+            PathCommand::ClosePath => { cx = sx; cy = sy; }
+            other => {
+                if let Some((ex, ey)) = cmd_endpoint(other) {
+                    cx = ex;
+                    cy = ey;
+                }
+            }
         }
         result.push(*cmd);
     }
@@ -680,150 +797,198 @@ pub fn insert_point_in_path(
     }
 }
 
+fn is_anchor_cmd(cmd: &PathCommand) -> bool {
+    matches!(
+        cmd,
+        PathCommand::MoveTo { .. }
+            | PathCommand::LineTo { .. }
+            | PathCommand::CurveTo { .. }
+            | PathCommand::QuadTo { .. }
+    )
+}
+
+fn pen_before(d: &[PathCommand], idx: usize) -> (f64, f64) {
+    let (mut px, mut py) = (0.0_f64, 0.0_f64);
+    let (mut sx, mut sy) = (0.0_f64, 0.0_f64);
+    for c in &d[..idx] {
+        match c {
+            PathCommand::MoveTo { x, y } => { px = *x; py = *y; sx = *x; sy = *y; }
+            PathCommand::ClosePath => { px = sx; py = sy; }
+            other => {
+                if let Some((ex, ey)) = cmd_endpoint(other) {
+                    px = ex;
+                    py = ey;
+                }
+            }
+        }
+    }
+    (px, py)
+}
+
+fn merge_segments(
+    prev_pt: (f64, f64),
+    cmd_at: &PathCommand,
+    cmd_after: &PathCommand,
+) -> PathCommand {
+    if let (PathCommand::LineTo { .. }, PathCommand::LineTo { x, y }) = (cmd_at, cmd_after) {
+        return PathCommand::LineTo { x: *x, y: *y };
+    }
+    let (px, py) = prev_pt;
+    let (c1x, c1y) = match cmd_at {
+        PathCommand::CurveTo { x1, y1, .. } => (*x1, *y1),
+        PathCommand::QuadTo { x1, y1, .. } => (
+            px + (2.0 / 3.0) * (*x1 - px),
+            py + (2.0 / 3.0) * (*y1 - py),
+        ),
+        _ => (px, py),
+    };
+    let (c2x, c2y, ex, ey) = match cmd_after {
+        PathCommand::CurveTo { x2, y2, x, y, .. } => (*x2, *y2, *x, *y),
+        PathCommand::QuadTo { x1, y1, x, y } => (
+            *x + (2.0 / 3.0) * (*x1 - *x),
+            *y + (2.0 / 3.0) * (*y1 - *y),
+            *x,
+            *y,
+        ),
+        PathCommand::LineTo { x, y } => (*x, *y, *x, *y),
+        _ => (px, py, px, py),
+    };
+    PathCommand::CurveTo {
+        x1: c1x,
+        y1: c1y,
+        x2: c2x,
+        y2: c2y,
+        x: ex,
+        y: ey,
+    }
+}
+
+fn is_segment_cmd(cmd: &PathCommand) -> bool {
+    matches!(
+        cmd,
+        PathCommand::LineTo { .. }
+            | PathCommand::CurveTo { .. }
+            | PathCommand::QuadTo { .. }
+    )
+}
+
 /// Delete the anchor at `anchor_idx` from `d`. Returns `None` if the
 /// result would have < 2 anchors (caller should remove the element
 /// entirely).
 ///
-/// Interior deletion merges the two adjacent segments, preserving
-/// the outer handles:
-/// - curve + curve → single curve keeping (prev.out, next.in)
-/// - curve + line  → curve with collapsed outgoing = next endpoint
-/// - line  + curve → curve with collapsed incoming = prev endpoint
-/// - line  + line  → single line
-///
-/// Deleting the first anchor (MoveTo) promotes the next command's
-/// endpoint to the new MoveTo. Deleting the last anchor trims the
-/// trailing segment and preserves any ClosePath that followed.
+/// A subpath that falls below 2 distinct anchors is removed whole (with its
+/// `ClosePath`), leaving other subpaths intact. In a closed subpath whose
+/// closing segment returns to the starting `MoveTo`, start and closing
+/// return count as one anchor and deleting either joins the last segment
+/// to the first by their outer handles.
 pub fn delete_anchor_from_path(
     d: &[PathCommand],
     anchor_idx: usize,
 ) -> Option<Vec<PathCommand>> {
-    let anchor_count = d
+    if anchor_idx >= d.len() || !is_anchor_cmd(&d[anchor_idx]) {
+        return Some(d.to_vec());
+    }
+
+    let mut s_start = anchor_idx;
+    while s_start > 0 && !matches!(d[s_start], PathCommand::MoveTo { .. }) {
+        s_start -= 1;
+    }
+    let mut s_end = anchor_idx + 1;
+    while s_end < d.len() && !matches!(d[s_end], PathCommand::MoveTo { .. }) {
+        s_end += 1;
+    }
+
+    let sub = &d[s_start..s_end];
+    let local_idx = anchor_idx - s_start;
+    let sub_anchors: Vec<usize> = sub
         .iter()
-        .filter(|cmd| {
-            matches!(
-                cmd,
-                PathCommand::MoveTo { .. }
-                    | PathCommand::LineTo { .. }
-                    | PathCommand::CurveTo { .. }
-            )
-        })
-        .count();
+        .enumerate()
+        .filter_map(|(i, c)| if is_anchor_cmd(c) { Some(i) } else { None })
+        .collect();
 
-    if anchor_count <= 2 {
-        return None;
-    }
-
-    // First anchor: promote command[1] into the new MoveTo.
-    if anchor_idx == 0 {
-        let mut result = Vec::new();
-        if d.len() > 1 {
-            let (nx, ny) = match d[1] {
-                PathCommand::LineTo { x, y } => (x, y),
-                PathCommand::CurveTo { x, y, .. } => (x, y),
-                _ => return None,
-            };
-            result.push(PathCommand::MoveTo { x: nx, y: ny });
-            for cmd in &d[2..] {
-                result.push(*cmd);
+    let has_close = matches!(sub.last(), Some(PathCommand::ClosePath));
+    let mut closed_return = false;
+    if has_close && sub_anchors.len() >= 2 && sub_anchors[sub_anchors.len() - 1] == sub.len() - 2 {
+        if let PathCommand::MoveTo { x: sx, y: sy } = sub[0] {
+            let last_cmd = &sub[sub_anchors[sub_anchors.len() - 1]];
+            if is_segment_cmd(last_cmd) {
+                if let Some((lx, ly)) = cmd_endpoint(last_cmd) {
+                    if (lx - sx).hypot(ly - sy) <= 1e-6 {
+                        closed_return = true;
+                    }
+                }
             }
         }
-        return Some(result);
     }
 
-    // Last anchor: trim the trailing segment, keep any ClosePath.
-    let last_cmd_idx = d.len() - 1;
-    let effective_last = if matches!(d[last_cmd_idx], PathCommand::ClosePath) {
-        if last_cmd_idx > 0 {
-            last_cmd_idx - 1
+    let effective_count = sub_anchors.len() - usize::from(closed_return);
+    let last_anchor_idx = *sub_anchors.last().unwrap_or(&0);
+    let new_sub: Vec<PathCommand> = if effective_count <= 2 {
+        Vec::new()
+    } else if closed_return && (local_idx == 0 || local_idx == last_anchor_idx) {
+        let first_seg = &sub[1];
+        let last_seg = &sub[last_anchor_idx];
+        if is_segment_cmd(first_seg) {
+            if let Some((nx, ny)) = cmd_endpoint(first_seg) {
+                let prev_pt = pen_before(sub, last_anchor_idx);
+                let merged_close = merge_segments(prev_pt, last_seg, first_seg);
+                let mut out = Vec::with_capacity(sub.len().saturating_sub(1));
+                out.push(PathCommand::MoveTo { x: nx, y: ny });
+                out.extend_from_slice(&sub[2..last_anchor_idx]);
+                out.push(merged_close);
+                out.extend_from_slice(&sub[last_anchor_idx + 1..]);
+                out
+            } else {
+                Vec::new()
+            }
         } else {
-            last_cmd_idx
+            Vec::new()
         }
-    } else {
-        last_cmd_idx
-    };
-    if anchor_idx == effective_last {
-        let mut result: Vec<PathCommand> = d[..anchor_idx].to_vec();
-        if effective_last < last_cmd_idx {
-            result.push(PathCommand::ClosePath);
-        }
-        return Some(result);
-    }
-
-    // Interior: merge this command with the next.
-    let mut result = Vec::new();
-    let cmd_at = &d[anchor_idx];
-    let cmd_after = &d[anchor_idx + 1];
-    for (i, cmd) in d.iter().enumerate() {
-        if i == anchor_idx {
-            match (cmd_at, cmd_after) {
-                (
-                    PathCommand::CurveTo { x1, y1, .. },
-                    PathCommand::CurveTo { x2, y2, x, y, .. },
-                ) => {
-                    result.push(PathCommand::CurveTo {
-                        x1: *x1,
-                        y1: *y1,
-                        x2: *x2,
-                        y2: *y2,
-                        x: *x,
-                        y: *y,
-                    });
-                }
-                (
-                    PathCommand::CurveTo { x1, y1, .. },
-                    PathCommand::LineTo { x, y },
-                ) => {
-                    result.push(PathCommand::CurveTo {
-                        x1: *x1,
-                        y1: *y1,
-                        x2: *x,
-                        y2: *y,
-                        x: *x,
-                        y: *y,
-                    });
-                }
-                (
-                    PathCommand::LineTo { .. },
-                    PathCommand::CurveTo { x2, y2, x, y, .. },
-                ) => {
-                    // Use the previous anchor's position as the new
-                    // outgoing handle — matches native behavior.
-                    let (px, py) = if anchor_idx > 0 {
-                        match d[anchor_idx - 1] {
-                            PathCommand::MoveTo { x, y }
-                            | PathCommand::LineTo { x, y }
-                            | PathCommand::CurveTo { x, y, .. } => (x, y),
-                            _ => (0.0, 0.0),
-                        }
-                    } else {
-                        (0.0, 0.0)
-                    };
-                    result.push(PathCommand::CurveTo {
-                        x1: px,
-                        y1: py,
-                        x2: *x2,
-                        y2: *y2,
-                        x: *x,
-                        y: *y,
-                    });
-                }
-                (
-                    PathCommand::LineTo { .. },
-                    PathCommand::LineTo { x, y },
-                ) => {
-                    result.push(PathCommand::LineTo { x: *x, y: *y });
-                }
-                _ => {
-                    // Unhandled pairing — leave a gap.
-                }
+    } else if local_idx == 0 && matches!(sub[0], PathCommand::MoveTo { .. }) {
+        if sub.len() > 1 && is_segment_cmd(&sub[1]) {
+            if let Some((nx, ny)) = cmd_endpoint(&sub[1]) {
+                let mut out = Vec::with_capacity(sub.len() - 1);
+                out.push(PathCommand::MoveTo { x: nx, y: ny });
+                out.extend_from_slice(&sub[2..]);
+                out
+            } else {
+                Vec::new()
             }
-            continue;
+        } else {
+            Vec::new()
         }
-        if i == anchor_idx + 1 {
-            continue;
+    } else if local_idx == last_anchor_idx
+        || (local_idx + 1 < sub.len()
+            && matches!(
+                sub[local_idx + 1],
+                PathCommand::ClosePath | PathCommand::MoveTo { .. }
+            ))
+    {
+        let mut out = sub[..local_idx].to_vec();
+        out.extend_from_slice(&sub[local_idx + 1..]);
+        out
+    } else {
+        let cmd_at = &sub[local_idx];
+        let cmd_after = &sub[local_idx + 1];
+        if is_segment_cmd(cmd_at) && is_segment_cmd(cmd_after) {
+            let merged = merge_segments(pen_before(sub, local_idx), cmd_at, cmd_after);
+            let mut out = sub[..local_idx].to_vec();
+            out.push(merged);
+            out.extend_from_slice(&sub[local_idx + 2..]);
+            out
+        } else {
+            let mut out = sub[..local_idx].to_vec();
+            out.extend_from_slice(&sub[local_idx + 1..]);
+            out
         }
-        result.push(*cmd);
+    };
+
+    let mut result = Vec::with_capacity(s_start + new_sub.len() + (d.len() - s_end));
+    result.extend_from_slice(&d[..s_start]);
+    result.extend_from_slice(&new_sub);
+    result.extend_from_slice(&d[s_end..]);
+    if result.iter().filter(|cmd| is_anchor_cmd(cmd)).count() < 2 {
+        return None;
     }
     Some(result)
 }
@@ -1222,5 +1387,115 @@ mod tests {
         let cmds2 = polygon_set_to_path(&ps1);
         let ps2 = path_to_polygon_set(&cmds2);
         assert_eq!(ps1, ps2);
+    }
+
+    fn cmd_from_json(c: &serde_json::Value) -> PathCommand {
+        match c["op"].as_str().unwrap() {
+            "M" => PathCommand::MoveTo {
+                x: c["x"].as_f64().unwrap(),
+                y: c["y"].as_f64().unwrap(),
+            },
+            "L" => PathCommand::LineTo {
+                x: c["x"].as_f64().unwrap(),
+                y: c["y"].as_f64().unwrap(),
+            },
+            "C" => PathCommand::CurveTo {
+                x1: c["x1"].as_f64().unwrap(),
+                y1: c["y1"].as_f64().unwrap(),
+                x2: c["x2"].as_f64().unwrap(),
+                y2: c["y2"].as_f64().unwrap(),
+                x: c["x"].as_f64().unwrap(),
+                y: c["y"].as_f64().unwrap(),
+            },
+            "Q" => PathCommand::QuadTo {
+                x1: c["x1"].as_f64().unwrap(),
+                y1: c["y1"].as_f64().unwrap(),
+                x: c["x"].as_f64().unwrap(),
+                y: c["y"].as_f64().unwrap(),
+            },
+            "Z" => PathCommand::ClosePath,
+            other => panic!("unexpected op {other:?}"),
+        }
+    }
+
+    fn assert_cmds_close(got: &[PathCommand], want: &[PathCommand], label: &str, tol: f64) {
+        assert_eq!(got.len(), want.len(), "{label}: len {} != {}", got.len(), want.len());
+        for (i, (g, w)) in got.iter().zip(want.iter()).enumerate() {
+            match (g, w) {
+                (PathCommand::MoveTo { x: gx, y: gy }, PathCommand::MoveTo { x: wx, y: wy })
+                | (PathCommand::LineTo { x: gx, y: gy }, PathCommand::LineTo { x: wx, y: wy }) => {
+                    assert!((gx - wx).abs() < tol && (gy - wy).abs() < tol, "{label}[{i}]: {g:?} != {w:?}");
+                }
+                (
+                    PathCommand::QuadTo { x1: gx1, y1: gy1, x: gx, y: gy },
+                    PathCommand::QuadTo { x1: wx1, y1: wy1, x: wx, y: wy },
+                ) => {
+                    assert!(
+                        (gx1 - wx1).abs() < tol && (gy1 - wy1).abs() < tol
+                            && (gx - wx).abs() < tol && (gy - wy).abs() < tol,
+                        "{label}[{i}]: {g:?} != {w:?}"
+                    );
+                }
+                (
+                    PathCommand::CurveTo { x1: gx1, y1: gy1, x2: gx2, y2: gy2, x: gx, y: gy },
+                    PathCommand::CurveTo { x1: wx1, y1: wy1, x2: wx2, y2: wy2, x: wx, y: wy },
+                ) => {
+                    assert!(
+                        (gx1 - wx1).abs() < tol && (gy1 - wy1).abs() < tol
+                            && (gx2 - wx2).abs() < tol && (gy2 - wy2).abs() < tol
+                            && (gx - wx).abs() < tol && (gy - wy).abs() < tol,
+                        "{label}[{i}]: {g:?} != {w:?}"
+                    );
+                }
+                (PathCommand::ClosePath, PathCommand::ClosePath) => {}
+                _ => panic!("{label}[{i}]: {g:?} != {w:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn path_anchor_ops_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/path_anchor_ops.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid path_anchor_ops.json");
+
+        for case in data["delete_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let cmds: Vec<PathCommand> = case["commands"].as_array().unwrap().iter().map(cmd_from_json).collect();
+            let anchor_idx = case["anchor_idx"].as_u64().unwrap() as usize;
+            let got = delete_anchor_from_path(&cmds, anchor_idx);
+            if case["expect"].is_null() {
+                assert!(got.is_none(), "{name}: expected None, got {got:?}");
+            } else {
+                let got_cmds = got.unwrap_or_else(|| panic!("{name}: unexpectedly returned None"));
+                let want: Vec<PathCommand> = case["expect"].as_array().unwrap().iter().map(cmd_from_json).collect();
+                assert_cmds_close(&got_cmds, &want, name, 1e-6);
+            }
+        }
+
+        for case in data["closest_and_insert_cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let cmds: Vec<PathCommand> = case["commands"].as_array().unwrap().iter().map(cmd_from_json).collect();
+            let click = case["click"].as_array().unwrap();
+            let (px, py) = (click[0].as_f64().unwrap(), click[1].as_f64().unwrap());
+            let (seg_idx, t) = closest_segment_and_t(&cmds, px, py)
+                .unwrap_or_else(|| panic!("{name}: closest_segment_and_t returned None"));
+            let want_seg = case["expect_seg_idx"].as_u64().unwrap() as usize;
+            let want_t = case["expect_t"].as_f64().unwrap();
+            assert_eq!(seg_idx, want_seg, "{name}: seg_idx");
+            assert!((t - want_t).abs() < 1e-4, "{name}: t={t}, expected {want_t}");
+            let ins = insert_point_in_path(&cmds, seg_idx, t);
+            let want_first = case["expect_first_new_idx"].as_u64().unwrap() as usize;
+            assert_eq!(ins.first_new_idx, want_first, "{name}: first_new_idx");
+            let wa = case["expect_anchor"].as_array().unwrap();
+            let (wx, wy) = (wa[0].as_f64().unwrap(), wa[1].as_f64().unwrap());
+            assert!(
+                (ins.anchor_x - wx).abs() < 1e-2 && (ins.anchor_y - wy).abs() < 1e-2,
+                "{name}: anchor=({}, {}), expected ({wx}, {wy})",
+                ins.anchor_x,
+                ins.anchor_y
+            );
+            let want: Vec<PathCommand> = case["expect_commands"].as_array().unwrap().iter().map(cmd_from_json).collect();
+            assert_cmds_close(&ins.commands, &want, name, 1e-2);
+        }
     }
 }

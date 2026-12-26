@@ -40,6 +40,7 @@ from geometry.element import (
     MoveTo,
     Path as PathElem,
     Polygon,
+    QuadTo,
     Rect as RectElem,
     Stroke,
     Transform,
@@ -985,9 +986,7 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
 
     def _anchor_index_near(cmds, x, y, radius):
         for i, cmd in enumerate(cmds):
-            if isinstance(cmd, (MoveTo, LineTo)):
-                pt = (cmd.x, cmd.y)
-            elif isinstance(cmd, CurveTo):
+            if isinstance(cmd, (MoveTo, LineTo, CurveTo, QuadTo)):
                 pt = (cmd.x, cmd.y)
             else:
                 continue
@@ -1044,9 +1043,12 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
     def _projection_distance(cmds, seg_idx, x, y):
         cx = 0.0
         cy = 0.0
+        sx = 0.0
+        sy = 0.0
         for i, cmd in enumerate(cmds):
             if isinstance(cmd, MoveTo):
                 cx, cy = cmd.x, cmd.y
+                sx, sy = cmd.x, cmd.y
             elif isinstance(cmd, LineTo):
                 if i == seg_idx:
                     d, _ = path_ops.closest_on_line(cx, cy, cmd.x, cmd.y, x, y)
@@ -1059,6 +1061,21 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
                         cmd.x, cmd.y, x, y)
                     return d
                 cx, cy = cmd.x, cmd.y
+            elif isinstance(cmd, QuadTo):
+                if i == seg_idx:
+                    d, _ = path_ops.closest_on_quad(
+                        cx, cy, cmd.x1, cmd.y1, cmd.x, cmd.y, x, y)
+                    return d
+                cx, cy = cmd.x, cmd.y
+            elif isinstance(cmd, ClosePath):
+                if i == seg_idx:
+                    d, _ = path_ops.closest_on_line(cx, cy, sx, sy, x, y)
+                    return d
+                cx, cy = sx, sy
+            else:
+                ep = path_ops.cmd_endpoint(cmd)
+                if ep is not None:
+                    cx, cy = ep
         return float("inf")
 
     def doc_path_insert_anchor_on_segment_near(spec, ctx, store):
