@@ -1216,6 +1216,8 @@ def _collect_children_for_wrap(doc, paths: list[tuple[int, ...]]):
     ids: list[str] = []
     resolved: list[tuple[int, ...]] = []
     for p in sorted_paths:
+        if any(len(p) >= len(r) and p[:len(r)] == r for r in resolved):
+            continue
         try:
             elem = doc.get_element(p)
         except (ValueError, IndexError, KeyError):

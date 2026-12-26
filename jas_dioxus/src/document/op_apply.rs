@@ -1260,6 +1260,9 @@ fn collect_children_for_wrap(
     let mut ids: Vec<String> = Vec::new();
     let mut resolved: Vec<ElementPath> = Vec::new();
     for p in sorted {
+        if resolved.iter().any(|r| p.starts_with(r.as_slice())) {
+            continue;
+        }
         if let Some(elem) = doc.get_element(&p) {
             if let Some(id) = element_id(elem) {
                 ids.push(id);
@@ -5263,6 +5266,59 @@ mod scale_wrap_corpus_tests {
             failures.join("\n")
         );
     }
+
+    #[test]
+    fn wrap_nested_paths_corpus() {
+        use crate::geometry::element::for_each_part;
+        use crate::geometry::svg::svg_to_document;
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/wrap_nested_paths.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let svg = data["svg"].as_str().unwrap();
+        for tc in data["cases"].as_array().unwrap() {
+            let name = tc["name"].as_str().unwrap();
+            let mut model = Model::new(svg_to_document(svg), None);
+            model.begin_txn();
+            op_apply(&mut model, &tc["op"]).unwrap_or_else(|e| panic!("{name}: op_apply failed: {e:?}"));
+            model.commit_txn();
+            let doc = model.document();
+            let want_layers = tc["expect_layer_count"].as_u64().unwrap() as usize;
+            assert_eq!(doc.layers.len(), want_layers, "{name}: layer count");
+            let cpath: Vec<usize> = tc["expect_new_container_path"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap() as usize)
+                .collect();
+            let container = doc
+                .get_element(&cpath)
+                .unwrap_or_else(|| panic!("{name}: container at {cpath:?} missing"));
+            let got_ids: Vec<String> = container
+                .children()
+                .unwrap()
+                .iter()
+                .filter_map(|c| c.common().id.clone())
+                .collect();
+            let want_ids: Vec<String> = tc["expect_child_ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
+            assert_eq!(got_ids, want_ids, "{name}: container child ids");
+            let mut p_count = 0usize;
+            for layer in &doc.layers {
+                for_each_part(layer, &mut |e| {
+                    if e.common().id.as_deref() == Some("p") {
+                        p_count += 1;
+                    }
+                });
+            }
+            let want_p = tc["expect_total_p_count"].as_u64().unwrap() as usize;
+            assert_eq!(p_count, want_p, "{name}: total count of id='p'");
+        }
+    }
+
     #[test]
     fn wrapped_child_ops_corpus() {
         use crate::document::document::{Document, ElementSelection};

@@ -562,6 +562,58 @@ struct ScaleWrapCorpusTests {
             }
         }
     }
+
+    @Test func wrapNestedPathsCorpus() throws {
+        let path = Self.fixturesRoot().appendingPathComponent("algorithms/wrap_nested_paths.json")
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let svg = try #require(corpus["svg"] as? String)
+        let cases = try #require(corpus["cases"] as? [[String: Any]])
+
+        func countIdP(_ elem: Element) -> Int {
+            var total = elem.id == "p" ? 1 : 0
+            switch elem {
+            case .group(let g):
+                for c in g.children { total += countIdP(c) }
+            case .layer(let l):
+                for c in l.children { total += countIdP(c) }
+            default:
+                break
+            }
+            return total
+        }
+
+        for tc in cases {
+            let name = try #require(tc["name"] as? String)
+            let op = try #require(tc["op"] as? [String: Any])
+            let model = Model(document: svgToDocument(svg))
+            let ctrl = Controller(model: model)
+            model.beginTxn()
+            let err = opApply(model, ctrl, op)
+            #expect(err == nil, "\(name): opApply failed: \(String(describing: err))")
+            model.commitTxn()
+
+            let doc = model.document
+            let wantLayers = try #require((tc["expect_layer_count"] as? NSNumber)?.intValue)
+            #expect(doc.layers.count == wantLayers, "\(name): layer count")
+            let cpath = try #require((tc["expect_new_container_path"] as? [NSNumber])?.map { $0.intValue })
+            let container = try #require(doc.tryGetElement(cpath), "\(name): container missing at \(cpath)")
+            let childElems: [Element]
+            switch container {
+            case .group(let g): childElems = g.children
+            case .layer(let l): childElems = l.children
+            default: childElems = []
+            }
+            let gotIds = childElems.compactMap(\.id)
+            let wantIds = try #require(tc["expect_child_ids"] as? [String])
+            #expect(gotIds == wantIds, "\(name): container child ids")
+
+            let pCount = doc.layers.reduce(0) { $0 + countIdP(.layer($1)) }
+            let wantP = try #require((tc["expect_total_p_count"] as? NSNumber)?.intValue)
+            #expect(pCount == wantP, "\(name): total count of id='p'")
+        }
+    }
+
     @Test func wrappedChildOpsCorpus() throws {
         let path = Self.fixturesRoot().appendingPathComponent("algorithms/wrapped_child_ops.json")
         let data = try Data(contentsOf: URL(fileURLWithPath: path))

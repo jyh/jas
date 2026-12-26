@@ -1164,6 +1164,7 @@ private func collectChildrenForWrap(
     var ids: [String] = []
     var resolved: [ElementPath] = []
     for p in sorted {
+        if resolved.contains(where: { p.starts(with: $0) }) { continue }
         if let elem = doc.tryGetElement(p) {
             if let id = elementId(elem) { ids.append(id) }
             children.append(elem)

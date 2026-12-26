@@ -1,0 +1,46 @@
+{
+  "_doc": "Shared parity fixture for item 268: wrap_in_group and wrap_in_layer drop descendant paths when an ancestor is also in paths (matching move_elements / _drop_roots), avoiding duplicate elements and duplicate ids.",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 100 100\" width=\"100\" height=\"100\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L1\" id=\"L1\"><rect id=\"a\" x=\"1\" y=\"1\" width=\"9\" height=\"9\"/><g id=\"g\"><rect id=\"p\" x=\"20\" y=\"1\" width=\"9\" height=\"9\"/><rect id=\"q\" x=\"40\" y=\"1\" width=\"9\" height=\"9\"/></g></g></svg>",
+  "cases": [
+    {
+      "name": "wrap_in_layer_group_and_child",
+      "op": {"op": "wrap_in_layer", "paths": [[0, 1], [0, 1, 0]], "name": "W"},
+      "expect_layer_count": 2,
+      "expect_new_container_path": [1],
+      "expect_child_ids": ["g"],
+      "expect_total_p_count": 1
+    },
+    {
+      "name": "wrap_in_layer_child_then_group_reversed",
+      "op": {"op": "wrap_in_layer", "paths": [[0, 1, 0], [0, 1]], "name": "W"},
+      "expect_layer_count": 2,
+      "expect_new_container_path": [1],
+      "expect_child_ids": ["g"],
+      "expect_total_p_count": 1
+    },
+    {
+      "name": "wrap_in_group_group_and_child",
+      "op": {"op": "wrap_in_group", "paths": [[0, 1], [0, 1, 0]]},
+      "expect_layer_count": 1,
+      "expect_new_container_path": [0, 1],
+      "expect_child_ids": ["g"],
+      "expect_total_p_count": 1
+    },
+    {
+      "name": "wrap_in_group_duplicate_path",
+      "op": {"op": "wrap_in_group", "paths": [[0, 0], [0, 0]]},
+      "expect_layer_count": 1,
+      "expect_new_container_path": [0, 0],
+      "expect_child_ids": ["a"],
+      "expect_total_p_count": 1
+    },
+    {
+      "name": "control_wrap_in_layer_two_siblings",
+      "op": {"op": "wrap_in_layer", "paths": [[0, 1, 0], [0, 1, 1]], "name": "W"},
+      "expect_layer_count": 2,
+      "expect_new_container_path": [1],
+      "expect_child_ids": ["p", "q"],
+      "expect_total_p_count": 1
+    }
+  ]
+}
