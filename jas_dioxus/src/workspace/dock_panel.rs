@@ -2165,7 +2165,7 @@ mod stroke_panel_override_tests {
         assert!((m.get("prop_shear").and_then(|v| v.as_f64()).unwrap() + 45.0).abs() < 0.01,
             "prop_shear={:?}", m.get("prop_shear"));
         // Shear Options horizontal +30deg (c = -tan(30deg)) must read back +30.0.
-        let e2 = Element::Rect(RectElem {
+        let e2 = GeoEl::Rect(RectElem {
             x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
             fill: None, stroke: None,
             common: CommonProps {
