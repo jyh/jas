@@ -3044,18 +3044,20 @@ public class Controller {
     /// honest as the document moves underneath them, and the sort is then a sort
     /// of the right paths rather than a tidy list of the wrong ones.
     public func copySelection(dx: Double, dy: Double) {
-        var doc = model.document
+        let baseDoc = model.document
+        var doc = baseDoc
         // Copy paths only: copying always selects the new element AS A WHOLE,
         // so the `kind` is `.all` for every entry and the running state is a
         // plain path list that stays rewritable as the document shifts.
         var copyPaths: [ElementPath] = []
         // Sort paths in reverse so insertions don't shift the sources not yet read.
-        let sortedSels = doc.selection.sorted { $0.path.lexicographicallyPrecedes($1.path) }.reversed()
+        let sortedSels = baseDoc.selection.sorted { $0.path.lexicographicallyPrecedes($1.path) }.reversed()
         for es in sortedSels {
-            let elem = doc.getElement(es.path)
+            let elem = baseDoc.getElement(es.path)
+            let (ldx, ldy) = documentDeltaToLocal(baseDoc, es.path, dx: dx, dy: dy, elem, es.kind)
             // A copy must not inherit the source's stable id (no two
             // elements may share an identity); it is born id-less.
-            let copied = elem.moveControlPoints(es.kind, dx: dx, dy: dy).clearingIds()
+            let copied = elem.moveControlPoints(es.kind, dx: ldx, dy: ldy).clearingIds()
             doc = doc.insertElementAfter(es.path, element: copied)
             var copyPath = es.path
             copyPath[copyPath.count - 1] += 1

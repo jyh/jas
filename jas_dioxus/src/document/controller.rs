@@ -1848,7 +1848,8 @@ impl Controller {
         sorted_sels.sort_by(|a, b| b.path.cmp(&a.path));
         for es in &sorted_sels {
             if let Some(elem) = doc.get_element(&es.path) {
-                let mut copied = move_control_points(elem, &es.kind, dx, dy);
+                let (ldx, ldy) = Self::document_delta_to_local(&doc, &es.path, dx, dy, elem, &es.kind);
+                let mut copied = move_control_points(elem, &es.kind, ldx, ldy);
                 // A copy must not inherit the source's stable id (no two
                 // elements may share an identity); it is born id-less.
                 crate::geometry::element::clear_ids(&mut copied);

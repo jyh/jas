@@ -24,7 +24,7 @@ def moves_of(moved) -> dict[str, tuple[float, float]]:
     elements each with how far it goes as its parent sees it. Empty where none of
     them is, or holds, a live copy: there is nothing to give back."""
     from document.op_apply import _parts
-    from geometry.element import ReferenceElem
+    from geometry.element import ReferenceElem, TransformedElem
     out: dict[str, tuple[float, float]] = {}
 
     def note(e, by) -> None:
@@ -49,7 +49,7 @@ def moves_on_page(doc, moved) -> dict[str, tuple[float, float]]:
     the PAGE."""
     from document.controller import _accumulated_transform, _find_element_by_id
     from document.op_apply import _parts
-    from geometry.element import ReferenceElem
+    from geometry.element import ReferenceElem, TransformedElem
     moved = [
         (doc.get_element(path), _inside(_accumulated_transform(doc, path, include_own=False), *by))
         for path, by in moved]
@@ -64,9 +64,21 @@ def moves_on_page(doc, moved) -> dict[str, tuple[float, float]]:
             return None
         seen.add(name)
         copy = _find_element_by_id(doc, name)
+        wrappers = []
+        while isinstance(copy, TransformedElem):
+            # A scaled copy wears its name on the wrapper; the copy is inside.
+            wrappers.append(copy)
+            copy = copy.child
         by = follow(copy.target, seen) if isinstance(copy, ReferenceElem) else None
         if by is not None:
-            out[name] = _brings(copy, *by)
+            by = _brings(copy, *by)
+            for w in reversed(wrappers):
+                m = w.matrix
+                by = (m.a * by[0] + m.c * by[1], m.b * by[0] + m.d * by[1])
+                own = w.transform
+                if own is not None:
+                    by = (own.a * by[0] + own.c * by[1], own.b * by[0] + own.d * by[1])
+            out[name] = by
         return out.get(name)
 
     if out:
@@ -90,7 +102,7 @@ def _brings(copy, dx: float, dy: float) -> tuple[float, float]:
 def settle_copies(elem, moves: dict[str, tuple[float, float]]):
     """``elem``, already moved, with every live copy it is or holds giving back
     what its original brings it."""
-    from geometry.element import ReferenceElem, Transform
+    from geometry.element import ReferenceElem, TransformedElem, Transform
     if not moves:
         return elem
     if isinstance(elem, ReferenceElem):

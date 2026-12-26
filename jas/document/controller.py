@@ -1736,7 +1736,8 @@ class Controller:
         sorted_sels = sorted(doc.selection, key=lambda es: es.path, reverse=True)
         for es in sorted_sels:
             elem = doc.get_element(es.path)
-            copied = move_control_points(elem, es.kind, dx, dy)
+            ldx, ldy = _document_delta_to_local(doc, es.path, dx, dy, elem, es.kind)
+            copied = move_control_points(elem, es.kind, ldx, ldy)
             # A copy must not inherit the source's stable id (no two elements
             # may share an identity); it is born id-less.
             copied = clear_ids(copied)

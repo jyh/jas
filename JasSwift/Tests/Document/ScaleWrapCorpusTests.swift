@@ -431,4 +431,77 @@ struct ScaleWrapCorpusTests {
             "\(failures.count) failures across \(cases.count) cases:\n\(failures.joined(separator: "\n"))"
         )
     }
+
+    @Test func copySelectionTransformAndTogetherCorpus() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("test_fixtures")
+            .appendingPathComponent("algorithms/copy_selection_transform_and_together.json")
+        let data = try Data(contentsOf: url)
+        let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+        func boxOnPage(_ doc: Document, _ path: ElementPath) throws -> BBox {
+            try #require(
+                elementBoxOnPage(doc, path, RebuildResolver(document: doc)) { $0.geometricBounds },
+                "empty bounds at \(path)"
+            )
+        }
+
+        let copyCases = try #require(corpus["copy_cases"] as? [[String: Any]])
+        for tc in copyCases {
+            let name = try #require(tc["name"] as? String)
+            let selPath = try #require((tc["select_path"] as? [NSNumber])?.map { $0.intValue })
+            let dx = try #require((tc["dx"] as? NSNumber)?.doubleValue)
+            let dy = try #require((tc["dy"] as? NSNumber)?.doubleValue)
+            let doc = svgToDocument(try #require(tc["svg"] as? String))
+            let before = try boxOnPage(doc, selPath)
+            let model = Model(document: doc.replacing(selection: [ElementSelection.all(selPath)]))
+            let ctrl = Controller(model: model)
+            model.beginTxn()
+            let err = opApply(model, ctrl, ["op": "copy_selection", "dx": dx, "dy": dy])
+            model.commitTxn()
+            #expect(err == nil, "\(name): copy_selection failed: \(String(describing: err))")
+            var copyPath = selPath
+            copyPath[copyPath.count - 1] += 1
+            let after = try boxOnPage(model.document, copyPath)
+            let gdx = after.x - before.x
+            let gdy = after.y - before.y
+            #expect(abs(gdx - dx) < 1e-3 && abs(gdy - dy) < 1e-3,
+                    "\(name): copy shifted by (\(gdx), \(gdy)), expected (\(dx), \(dy))")
+        }
+
+        let togetherCases = try #require(corpus["together_cases"] as? [[String: Any]])
+        for tc in togetherCases {
+            let name = try #require(tc["name"] as? String)
+            let doc = svgToDocument(try #require(tc["svg"] as? String))
+            let model = Model(document: doc)
+            let ctrl = Controller(model: model)
+            let setupOps = try #require(tc["setup_ops"] as? [[String: Any]])
+            for op in setupOps {
+                model.beginTxn()
+                let err = opApply(model, ctrl, op)
+                model.commitTxn()
+                #expect(err == nil, "\(name): setup op failed: \(String(describing: err))")
+            }
+            let measure = try #require((tc["measure_path"] as? [NSNumber])?.map { $0.intValue })
+            let before = try boxOnPage(model.document, measure)
+            let movePaths = try #require(tc["move_paths"] as? [[NSNumber]]).map { $0.map { $0.intValue } }
+            model.setDocumentUnbracketed(
+                model.document.replacing(selection: movePaths.map(ElementSelection.all)),
+                intent: .selection
+            )
+            let dx = try #require((tc["dx"] as? NSNumber)?.doubleValue)
+            let dy = try #require((tc["dy"] as? NSNumber)?.doubleValue)
+            model.beginTxn()
+            let err = opApply(model, ctrl, ["op": "move_selection", "dx": dx, "dy": dy])
+            model.commitTxn()
+            #expect(err == nil, "\(name): move_selection failed: \(String(describing: err))")
+            let after = try boxOnPage(model.document, measure)
+            let gdx = after.x - before.x
+            let gdy = after.y - before.y
+            #expect(abs(gdx - dx) < 1e-3 && abs(gdy - dy) < 1e-3,
+                    "\(name): moved by (\(gdx), \(gdy)), expected (\(dx), \(dy))")
+        }
+    }
 }
