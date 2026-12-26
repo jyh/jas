@@ -5164,4 +5164,45 @@ private func visName(_ v: Visibility) -> String {
     Controller(model: m5).copySelection(dx: 0, dy: 50)
     #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0]]) == ["/0/1/mask/1"])
     #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0], [0, 1]]) == [])
+
+    // 6. Order 345(a): pasting a shape (or group member) whose mask holds a
+    // live copy brings its symbol master into an empty target, and renames both
+    // master and mask live copy when the target already holds another symbol of that id.
+    func collectRefTargets(_ e: Element) -> [String] {
+        var out: [String] = []
+        e.forEachPartIncludingMasks { part in
+            if case .live(.reference(let r)) = part { out.append(r.target.id) }
+        }
+        return out
+    }
+    let conflictTargetSvg = try #require(fixture["paste_mask_ref_conflict_target_svg"] as? String)
+    for key in ["paste_mask_ref_shape_svg", "paste_mask_ref_group_member_svg"] {
+        let payload = try #require(fixture[key] as? String)
+        // (i) empty target
+        let mEmpty = Model(document: Document(layers: [Layer(name: "L", children: [])]))
+        #expect(applyPaste(mEmpty, svg: payload, offset: 24.0, preserveLayers: false), "\(key) empty paste")
+        #expect(mEmpty.document.symbols.map(\.id) == ["msym"], "\(key) empty symbols")
+        let pastedElem = try #require(mEmpty.document.layers[0].children.last)
+        #expect(collectRefTargets(pastedElem) == ["msym"], "\(key) empty refs")
+
+        // (ii) target holding another symbol with id="msym"
+        let mConf = Model(document: svgToDocument(conflictTargetSvg))
+        #expect(applyPaste(mConf, svg: payload, offset: 24.0, preserveLayers: false), "\(key) conflict paste")
+        #expect(mConf.document.symbols.map(\.id) == ["msym", "msym-2"], "\(key) conflict symbols")
+        let pastedElemC = try #require(mConf.document.layers[0].children.last)
+        #expect(collectRefTargets(pastedElemC) == ["msym-2"], "\(key) conflict refs")
+    }
+
+    // Control: plain shape with unused symbol brings no symbol.
+    let mPlain = Model(document: Document(layers: [Layer(name: "L", children: [])]))
+    let plainPayload = try #require(fixture["paste_plain_shape_with_unused_sym_svg"] as? String)
+    #expect(applyPaste(mPlain, svg: plainPayload, offset: 24.0, preserveLayers: false), "plain paste")
+    #expect(mPlain.document.symbols.isEmpty)
+
+    // 7. Order 345(c): Scale Strokes OFF live copy whose original wears a mask
+    // with an id clears mask ids on the drawn stand-in so saved SVG holds it once.
+    let d7 = svgToDocument(try #require(fixture["scale_strokes_off_ref_masked_svg"] as? String))
+    let saved7 = documentToSvg(d7)
+    let midCount = saved7.components(separatedBy: #"id="mid""#).count - 1
+    #expect(midCount == 1, "expected id=\"mid\" once in saved SVG:\n\(saved7)")
 }

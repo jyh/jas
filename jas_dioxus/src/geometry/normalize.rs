@@ -41,10 +41,11 @@ pub fn normalize_document(doc: &Document) -> Document {
 /// documents round-trip unchanged; only ill-formed (e.g. foreign-SVG)
 /// duplicates are normalized. Called by every document reader.
 ///
-/// The walk descends into the operands a live `CompoundShape` OWNS as well as
-/// into group/layer children: an operand is a real element carrying its own
-/// `common.id`, so it is part of the one document-wide id space the invariant
-/// speaks about. Swift's `dedupeElementIds` is the twin.
+/// The walk descends into group/layer children, the operands a live
+/// `CompoundShape` owns, a `TransformedElem`'s child, and `Mask.subtree`:
+/// every owned part carries its own `common.id`, so it is part of the one
+/// document-wide id space the invariant speaks about. Swift's
+/// `dedupeElementIds` is the twin.
 pub fn dedupe_element_ids(doc: &Document) -> Document {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut layers: Vec<Element> = doc.layers.clone();
@@ -341,5 +342,87 @@ mod mask_normalize_and_ids_tests {
             )
             .is_empty()
         );
+
+        // 6. Order 345(a): pasting a shape (or group member) whose mask holds a
+        // live copy brings its symbol master into an empty target, and renames
+        // both master and mask live copy when the target already holds a
+        // different symbol of that id.
+        let collect_ref_targets = |e: &Element| -> Vec<String> {
+            let mut out = Vec::new();
+            for_each_part_including_masks(e, &mut |part| {
+                if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = part {
+                    out.push(r.target.0.clone());
+                }
+            });
+            out
+        };
+        for key in ["paste_mask_ref_shape_svg", "paste_mask_ref_group_member_svg"] {
+            let payload = data[key].as_str().unwrap();
+            // (i) empty target
+            let empty_doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![],
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                    common: CommonProps { name: Some("L".into()), ..Default::default() },
+                })],
+                ..Document::default()
+            };
+            let mut m_empty = crate::document::model::Model::new(empty_doc, None);
+            assert!(
+                crate::document::op_apply::apply_paste(&mut m_empty, payload, 24.0, false),
+                "{key} empty paste failed"
+            );
+            let sym_ids: Vec<Option<&str>> =
+                m_empty.document().symbols.iter().map(|s| s.common().id.as_deref()).collect();
+            assert_eq!(sym_ids, vec![Some("msym")], "{key} empty symbols");
+            let pasted_elem = m_empty.document().layers[0].children().unwrap().last().unwrap().as_ref();
+            assert_eq!(collect_ref_targets(pasted_elem), vec!["msym".to_string()], "{key} empty refs");
+
+            // (ii) target holding another symbol with id="msym"
+            let conf_doc = crate::geometry::svg::svg_to_document(
+                data["paste_mask_ref_conflict_target_svg"].as_str().unwrap(),
+            );
+            let mut m_conf = crate::document::model::Model::new(conf_doc, None);
+            assert!(
+                crate::document::op_apply::apply_paste(&mut m_conf, payload, 24.0, false),
+                "{key} conflict paste failed"
+            );
+            let sym_ids_c: Vec<Option<&str>> =
+                m_conf.document().symbols.iter().map(|s| s.common().id.as_deref()).collect();
+            assert_eq!(sym_ids_c, vec![Some("msym"), Some("msym-2")], "{key} conflict symbols");
+            let pasted_elem_c = m_conf.document().layers[0].children().unwrap().last().unwrap().as_ref();
+            assert_eq!(collect_ref_targets(pasted_elem_c), vec!["msym-2".to_string()], "{key} conflict refs");
+        }
+
+        // Control: plain shape with unused symbol brings no symbol.
+        let empty_ctrl = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+            })],
+            ..Document::default()
+        };
+        let mut m_plain = crate::document::model::Model::new(empty_ctrl, None);
+        assert!(crate::document::op_apply::apply_paste(
+            &mut m_plain,
+            data["paste_plain_shape_with_unused_sym_svg"].as_str().unwrap(),
+            24.0,
+            false,
+        ));
+        assert!(m_plain.document().symbols.is_empty());
+
+        // 7. Order 345(c): Scale Strokes OFF live copy whose original wears a
+        // mask with an id clears mask ids on the drawn stand-in so the saved
+        // SVG holds that id once.
+        let d7 = crate::geometry::svg::svg_to_document(
+            data["scale_strokes_off_ref_masked_svg"].as_str().unwrap(),
+        );
+        let saved7 = crate::geometry::svg::document_to_svg(&d7);
+        assert_eq!(saved7.matches(r#"id="mid""#).count(), 1, "expected id=\"mid\" once:\n{saved7}");
     }
 }

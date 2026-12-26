@@ -1511,19 +1511,19 @@ public func pasteFragmentInto(
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────
 // SYMBOLS.md §7, Copy and paste. The family is operations/paste_live_copies.json.
 
-/// The ids the live copies in `elems` name, in order. A recording names its
-/// sources too, but no file holds its recipe, so none is ever pasted.
+/// The ids the live copies in `elems` name, in order (including inside masks).
+/// A recording names its sources too, but no file holds its recipe, so none is ever pasted.
 private func originalsNamed(_ elems: [Element]) -> [String] {
     var out: [String] = []
     for top in elems {
-        top.forEachPart { if case .live(.reference(let r)) = $0 { out.append(r.target.id) } }
+        top.forEachPartIncludingMasks { if case .live(.reference(let r)) = $0 { out.append(r.target.id) } }
     }
     return out
 }
 
 private func idsIn(_ elems: [Element]) -> Set<String> {
     var out: Set<String> = []
-    for top in elems { top.forEachPart { if let id = $0.id { out.insert(id) } } }
+    for top in elems { top.forEachPartIncludingMasks { if let id = $0.id { out.insert(id) } } }
     return out
 }
 

@@ -114,6 +114,13 @@ def test_path_handle_behind_non_cubic_corpus():
         _, sl_out = path_handle_positions(smooth_line.d, 1)
         _pt_close(sl_out, (90.0, 70.0), f"{name}.smooth_line.out")
 
+        # Order 345(b): convert_corner_to_smooth on a LineTo that stands AFTER
+        # Q/S/T/A (anchor_idx = 2) must read its first control point from inc's endpoint.
+        smooth_after = convert_corner_to_smooth(p_line, 2, 140.0, 75.0)
+        assert isinstance(smooth_after.d[2], CurveTo), f"{name}.after_line expected CurveTo"
+        _pt_close((smooth_after.d[2].x1, smooth_after.d[2].y1), case["expect_line_after_incoming_c1"], f"{name}.after_line.c1")
+        _pt_close((smooth_after.d[2].x2, smooth_after.d[2].y2), case["expect_line_after_incoming_c2"], f"{name}.after_line.c2")
+
     for case in data["controller_rotated_cases"]:
         name = case["name"]
         doc = svg_to_document(case["svg"])

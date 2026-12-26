@@ -148,3 +148,41 @@ def test_mask_normalize_and_ids_corpus():
     Controller(m5).copy_selection(0.0, 50.0)
     assert orphaned_references(m5.document, [[0, 0]]) == ["/0/1/mask/1"]
     assert orphaned_references(m5.document, [[0, 0], [0, 1]]) == []
+
+    # 6. Order 345(a): pasting a shape (or group member) whose mask holds a live
+    # copy brings its symbol master into an empty target, and renames both master
+    # and mask live copy when the target already holds a different symbol of that id.
+    from geometry.element import ReferenceElem
+
+    for key in ("paste_mask_ref_shape_svg", "paste_mask_ref_group_member_svg"):
+        payload = data[key]
+        # (i) empty target
+        m_empty = Model(document=Document(layers=(Layer(name="L", children=()),)))
+        assert apply_paste(m_empty, payload, 24.0, False), f"{key} empty paste failed"
+        sym_ids = [s.id for s in m_empty.document.symbols]
+        assert sym_ids == ["msym"], f"{key} empty symbols={sym_ids}"
+        pasted_elem = m_empty.document.layers[0].children[-1]
+        refs = [e for e in _walk_all_with_masks(pasted_elem) if isinstance(e, ReferenceElem)]
+        assert [r.target for r in refs] == ["msym"], f"{key} empty refs={refs}"
+
+        # (ii) target holding another symbol with id="msym"
+        m_conf = Model(document=svg_to_document(data["paste_mask_ref_conflict_target_svg"]))
+        assert apply_paste(m_conf, payload, 24.0, False), f"{key} conflict paste failed"
+        sym_ids_c = [s.id for s in m_conf.document.symbols]
+        assert sym_ids_c == ["msym", "msym-2"], f"{key} conflict symbols={sym_ids_c}"
+        pasted_elem_c = m_conf.document.layers[0].children[-1]
+        refs_c = [e for e in _walk_all_with_masks(pasted_elem_c) if isinstance(e, ReferenceElem)]
+        assert [r.target for r in refs_c] == ["msym-2"], f"{key} conflict refs={refs_c}"
+
+    # Control: plain shape with unused symbol in payload brings no symbol.
+    m_plain = Model(document=Document(layers=(Layer(name="L", children=()),)))
+    assert apply_paste(m_plain, data["paste_plain_shape_with_unused_sym_svg"], 24.0, False)
+    assert [s.id for s in m_plain.document.symbols] == []
+
+    # 7. Order 345(c): Scale Strokes OFF live copy whose original wears a mask
+    # with an id clears mask ids on the drawn stand-in so the saved SVG holds
+    # that id once.
+    d7 = svg_to_document(data["scale_strokes_off_ref_masked_svg"])
+    saved7 = document_to_svg(d7)
+    assert saved7.count('id="mid"') == 1, f"expected id='mid' once in saved SVG:\n{saved7}"
+

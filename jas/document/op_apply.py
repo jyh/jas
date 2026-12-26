@@ -1838,9 +1838,9 @@ def _parts(elem):
 
 
 def _originals_named(elems) -> list[str]:
-    """The ids the live copies in ``elems`` name, in order."""
+    """The ids the live copies in ``elems`` name, in order (including inside masks)."""
     from geometry.element import ReferenceElem
-    return [e.target for top in elems for e in _parts(top) if isinstance(e, ReferenceElem)]
+    return [e.target for top in elems for e in _parts_with_masks(top) if isinstance(e, ReferenceElem)]
 
 
 def _parts_with_masks(elem):
@@ -1901,7 +1901,7 @@ def _settle_names(doc, drawing):
                 waiting += _originals_named([theirs])
         return True
 
-    held = {e.id for layer in drawing.layers for e in _parts(layer) if getattr(e, "id", None) is not None}
+    held = {e.id for layer in drawing.layers for e in _parts_with_masks(layer) if getattr(e, "id", None) is not None}
     brought, seen, waiting = set(), set(held), _originals_named(drawing.layers)
     while waiting:
         name = waiting.pop()
@@ -1911,7 +1911,7 @@ def _settle_names(doc, drawing):
         if name in here and (ours or is_the_documents(name)):
             continue
         for i, original in enumerate(drawing.symbols):
-            if i not in brought and any(getattr(e, "id", None) == name for e in _parts(original)):
+            if i not in brought and any(getattr(e, "id", None) == name for e in _parts_with_masks(original)):
                 brought.add(i)
                 waiting += _originals_named([original])
     pasted = [*drawing.layers, *(drawing.symbols[i] for i in sorted(brought))]

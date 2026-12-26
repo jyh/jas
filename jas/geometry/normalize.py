@@ -34,7 +34,8 @@ def dedupe_element_ids(doc: Document) -> Document:
     normalized. Called by every document reader.
 
     Elements are frozen dataclasses, so this rebuilds via dataclasses.replace,
-    recursing into Group/Layer children only (mirroring the Rust reference).
+    recursing into Group/Layer children, CompoundShape operands,
+    TransformedElem children, and Mask subtrees (mirroring the Rust reference).
     """
     seen: set[str] = set()
     layers = tuple(_dedupe_walk(l, seen) for l in doc.layers)

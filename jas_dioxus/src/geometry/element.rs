@@ -7579,6 +7579,14 @@ mod closed_path_twin_handle_tests {
             let smooth_line = convert_corner_to_smooth(&p_line, 1, 90.0, 70.0);
             let (_, sl_out) = path_handle_positions(&smooth_line.d, 1);
             assert_eq!(sl_out, Some((90.0, 70.0)), "{name}.smooth_line.out");
+
+            // Order 345(b): convert_corner_to_smooth on a LineTo after Q/S/T/A (anchor_idx = 2).
+            let smooth_after = convert_corner_to_smooth(&p_line, 2, 140.0, 75.0);
+            let PathCommand::CurveTo { x1, y1, x2, y2, .. } = smooth_after.d[2] else {
+                panic!("{name}.after_line expected CurveTo")
+            };
+            pt_close(Some((x1, y1)), &case["expect_line_after_incoming_c1"], &format!("{name}.after_line.c1"), 1e-6);
+            pt_close(Some((x2, y2)), &case["expect_line_after_incoming_c2"], &format!("{name}.after_line.c2"), 1e-6);
         }
 
         for case in data["controller_rotated_cases"].as_array().unwrap() {

@@ -146,6 +146,15 @@ private func movePathFixtureURL() -> URL {
         let smoothLine = convertCornerToSmooth(dLine, anchorIdx: 1, hx: 90.0, hy: 70.0)
         let (_, slOut) = pathHandlePositions(smoothLine, anchorIdx: 1)
         expectPt(slOut, [NSNumber(value: 90.0), NSNumber(value: 70.0)], "\(name).smooth_line.out")
+
+        // Order 345(b): convertCornerToSmooth on a LineTo after Q/S/T/A (anchorIdx = 2).
+        let smoothAfter = convertCornerToSmooth(dLine, anchorIdx: 2, hx: 140.0, hy: 75.0)
+        if case .curveTo(let x1, let y1, let x2, let y2, _, _) = smoothAfter[2] {
+            expectPt((x1, y1), c["expect_line_after_incoming_c1"], "\(name).after_line.c1")
+            expectPt((x2, y2), c["expect_line_after_incoming_c2"], "\(name).after_line.c2")
+        } else {
+            Issue.record("\(name).after_line: expected curveTo at smoothAfter[2]")
+        }
     }
 
     let ctrlCases = try #require(root["controller_rotated_cases"] as? [[String: Any]])

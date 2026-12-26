@@ -1700,13 +1700,13 @@ pub fn paste_fragment_into(
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────
 // SYMBOLS.md §7, Copy and paste. The family is operations/paste_live_copies.json.
 
-/// The ids the live copies in `elems` name, in order. A recording names its
-/// sources too, but no file holds its recipe, so none is ever pasted.
+/// The ids the live copies in `elems` name, in order (including inside masks).
+/// A recording names its sources too, but no file holds its recipe, so none is ever pasted.
 fn originals_named<'a>(elems: impl IntoIterator<Item = &'a crate::geometry::element::Element>) -> Vec<String> {
-    use crate::geometry::element::{for_each_part, Element};
+    use crate::geometry::element::{for_each_part_including_masks, Element};
     let mut out = Vec::new();
     for top in elems {
-        for_each_part(top, &mut |e| {
+        for_each_part_including_masks(top, &mut |e| {
             if let Element::Live(crate::geometry::live::LiveVariant::Reference(r)) = e {
                 out.push(r.target.0.clone());
             }
@@ -1722,10 +1722,10 @@ fn originals_needed(
     doc: &crate::document::document::Document,
     elems: &[std::rc::Rc<crate::geometry::element::Element>],
 ) -> Vec<crate::geometry::element::Element> {
-    use crate::geometry::element::{for_each_part, Element};
+    use crate::geometry::element::{for_each_part_including_masks, Element};
     let ids = |e: &Element| {
         let mut out = std::collections::HashSet::new();
-        for_each_part(e, &mut |p| out.extend(p.common().id.clone()));
+        for_each_part_including_masks(e, &mut |p| out.extend(p.common().id.clone()));
         out
     };
     let mut held: std::collections::HashSet<String> = elems.iter().flat_map(|e| ids(e)).collect();
@@ -1766,7 +1766,7 @@ fn settle_names(
 ) -> (Vec<crate::geometry::element::Element>, Vec<crate::geometry::element::Element>) {
     use crate::document::controller::find_element_by_id;
     use crate::geometry::element::{
-        for_each_part, for_each_part_including_masks, for_each_part_including_masks_mut, Element,
+        for_each_part_including_masks, for_each_part_including_masks_mut, Element,
     };
     use std::collections::{HashMap, HashSet};
     let here = doc.element_ids();
@@ -1787,7 +1787,7 @@ fn settle_names(
     };
     let mut seen: HashSet<String> = HashSet::new();
     for layer in &drawing.layers {
-        for_each_part(layer, &mut |e| seen.extend(e.common().id.clone()));
+        for_each_part_including_masks(layer, &mut |e| seen.extend(e.common().id.clone()));
     }
     let mut brought = vec![false; drawing.symbols.len()];
     let mut waiting = originals_named(&drawing.layers);
@@ -1797,7 +1797,7 @@ fn settle_names(
         }
         for (original, brought) in drawing.symbols.iter().zip(&mut brought) {
             let mut holds = false;
-            for_each_part(original, &mut |e| holds |= e.common().id.as_ref() == Some(&id));
+            for_each_part_including_masks(original, &mut |e| holds |= e.common().id.as_ref() == Some(&id));
             if holds && !*brought {
                 *brought = true;
                 waiting.extend(originals_named([original]));

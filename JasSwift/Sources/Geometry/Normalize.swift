@@ -29,10 +29,10 @@ public func normalizeDocument(_ doc: Document) -> Document {
 /// duplicates are normalized. Called by every document reader. Mirrors the
 /// reference implementation's `dedupe_element_ids`.
 ///
-/// The walk descends into the operands a live `CompoundShape` OWNS as well as
-/// into group/layer children: an operand is a real element carrying its own
-/// `common.id`, so it is part of the one document-wide id space the invariant
-/// speaks about.
+/// The walk descends into group/layer children, the operands a live
+/// `CompoundShape` owns, a `TransformedElem`'s child, and `Mask.subtree`:
+/// every owned part carries its own `id`, so it is part of the one
+/// document-wide id space the invariant speaks about.
 public func dedupeElementIds(_ doc: Document) -> Document {
     var seen = Set<String>()
     let layers: [Layer] = doc.layers.map { layer in

@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A pasted shape whose mask holds a live copy stays visible (every app)
+
+**Affects:** a shape, or a group with such a shape in it, whose mask holds a live copy of a symbol, copied from one document and pasted into another.
+
+**Before:** the symbol did not come along, so the mask was empty and the pasted shape was invisible, and nothing was said. Where the other document had a symbol of the same name, the mask took that one.
+
+**Now:** the symbol comes with the shape, as it does for a live copy that stands on the canvas, and it gets a new name where the name is taken.
+
+**Not changed:** a paste into the same document, and a shape with no live copy in it, which still brings no symbol.
+
+**Pinned by** the paste cases of `mask_normalize_and_ids.json`.
+
 ## 2026-12-26 — Stroke-first text keeps its lines, `bolder` and `lighter` are settled, and two more losses are named (every app)
 
 **Affects:** an opened or pasted SVG whose `<text>` or `<tspan>` says `paint-order="stroke"` and has a text decoration, or says it in every `<tspan>` that is seen; one with a relative `font-weight`; one with a `text-decoration-style` or `text-decoration-thickness`.

@@ -1074,8 +1074,10 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
                 cx, cy = cmd.x, cmd.y
             elif isinstance(cmd, ClosePath):
                 if i == seg_idx:
-                    d, _ = path_ops.closest_on_line(cx, cy, sx, sy, x, y)
-                    return d
+                    import math
+                    if math.hypot(sx - cx, sy - cy) > 1e-12:
+                        d, _ = path_ops.closest_on_line(cx, cy, sx, sy, x, y)
+                        return d
                 cx, cy = sx, sy
             else:
                 ep = path_ops.cmd_endpoint(cmd)
