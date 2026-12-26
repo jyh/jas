@@ -595,10 +595,18 @@ def _accumulated_transform(doc, path, include_own: bool = True
         node = layers[path[0]]
     except (IndexError, TypeError):
         return None
+    from geometry.element import TransformedElem
     ancestors = []  # outermost (layer) first
     if len(path) > 1:
         ancestors.append(getattr(node, "transform", None))
         for idx in path[1:-1]:
+            if isinstance(node, TransformedElem):
+                if idx != 0:
+                    return None
+                ancestors.append(node.matrix)
+                node = node.child
+                ancestors.append(getattr(node, "transform", None))
+                continue
             children = getattr(node, "children", None)
             if children is None:
                 return None
@@ -607,13 +615,19 @@ def _accumulated_transform(doc, path, include_own: bool = True
             except (IndexError, TypeError):
                 return None
             ancestors.append(getattr(node, "transform", None))
-        children = getattr(node, "children", None)
-        if children is None:
-            return None
-        try:
-            node = children[path[-1]]
-        except (IndexError, TypeError):
-            return None
+        if isinstance(node, TransformedElem):
+            if path[-1] != 0:
+                return None
+            ancestors.append(node.matrix)
+            node = node.child
+        else:
+            children = getattr(node, "children", None)
+            if children is None:
+                return None
+            try:
+                node = children[path[-1]]
+            except (IndexError, TypeError):
+                return None
     # Innermost first, then each ancestor outward — the painter's CTM.
     own = getattr(node, "transform", None) if include_own else None
     chain = [own] + list(reversed(ancestors))
@@ -1819,7 +1833,9 @@ class Controller:
         doc = self._model.document
         if not doc.selection:
             return
-        paths = sorted({es.path for es in doc.selection})
+        if any(doc.get_element_opt(es.path) is None for es in doc.selection):
+            return
+        paths = sorted({doc.deletion_target(es.path) for es in doc.selection})
         roots = [p for p in paths
                  if not any(q != p and p[:len(q)] == q for q in paths)]
         if len(roots) < 2:
@@ -1882,11 +1898,20 @@ class Controller:
             g_anc = ancestor_transforms(new_doc, gpath)
             child_anc = g_anc + ([group.transform] if group.transform is not None else [])
             n = len(group.children)
-            parent, idx = gpath[:-1], gpath[-1]
+            target = new_doc.deletion_target(gpath)
+            if len(target) < 2:
+                continue
+            parent, idx = target[:-1], target[-1]
             new_doc = new_doc.delete_element(gpath)
             for j, child in enumerate(group.children):
                 new_doc = _insert_element_at(new_doc, parent + (idx + j,), child)
-            steps.append(PathRemap.unpack_group(gpath, n))
+            if target == gpath:
+                steps.append(PathRemap.unpack_group(gpath, n))
+            else:
+                steps.append(PathRemap.sequence(
+                    [PathRemap.delete(target)]
+                    + [PathRemap.insert(parent, idx + j) for j in range(n)]
+                ))
             new_moved: dict[tuple[int, ...], list] = {}
             for p, anc in moved.items():
                 if len(p) > len(gpath) and p[:len(gpath)] == gpath:

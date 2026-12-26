@@ -562,4 +562,100 @@ struct ScaleWrapCorpusTests {
             }
         }
     }
+    @Test func wrappedChildOpsCorpus() throws {
+        let path = Self.fixturesRoot().appendingPathComponent("algorithms/wrapped_child_ops.json")
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let corpus = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cases = try #require(corpus["cases"] as? [[String: Any]])
+
+        func rect(_ x: Double, _ id: String) -> Element {
+            .rect(Rect(x: x, y: 0, width: 10, height: 10, id: id))
+        }
+
+        func leaves(_ doc: Document) -> [(String?, Double, Double)] {
+            var out: [(String?, Double, Double)] = []
+            func walk(_ e: Element, _ parentM: Transform) {
+                let m = e.transform.map { parentM.multiply($0) } ?? parentM
+                switch e {
+                case .live(.transformed(let t)):
+                    walk(t.child, m.multiply(t.matrix))
+                case .group(let g):
+                    for c in g.children { walk(c, m) }
+                case .layer(let l):
+                    for c in l.children { walk(c, m) }
+                case .rect(let r):
+                    let px = ((m.a * r.x + m.c * r.y + m.e) * 1000.0).rounded() / 1000.0
+                    let pw = ((m.a * r.width) * 1000.0).rounded() / 1000.0
+                    out.append((r.id, px, pw))
+                default:
+                    break
+                }
+            }
+            for l in doc.layers { walk(.layer(l), .identity) }
+            return out
+        }
+
+        for tc in cases {
+            let name = try #require(tc["name"] as? String)
+            let subject = try #require(tc["subject"] as? String)
+            let op = try #require(tc["op"] as? [String: Any])
+            let child: Element = subject == "rect"
+                ? rect(10, "in")
+                : .group(Group(children: [rect(10, "a"), rect(30, "b")]))
+            let w: Element = .live(.transformed(TransformedElem(
+                child: child, matrix: Transform.scale(2.0, 2.0), scaleStrokes: true
+            )))
+            let initSel = try #require((tc["initial_selection"] as? [[NSNumber]])?.map {
+                ElementSelection.all($0.map { $0.intValue })
+            })
+            let doc = Document(
+                layers: [Layer(name: "L", children: [rect(500, "before"), w, rect(900, "after")])],
+                selectedLayer: 0,
+                selection: initSel
+            )
+            let beforeLeaves = leaves(doc)
+            let beforeSel = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
+
+            let model = Model(document: doc)
+            let ctrl = Controller(model: model)
+            model.beginTxn()
+            let err = opApply(model, ctrl, op)
+            #expect(err == nil, "\(name): opApply failed: \(String(describing: err))")
+            model.commitTxn()
+
+            let gotLeaves = leaves(model.document)
+            let wantRows = try #require(tc["expect_leaves"] as? [[Any]])
+            #expect(gotLeaves.count == wantRows.count, "\(name): leaf count")
+            for (i, row) in wantRows.enumerated() where i < gotLeaves.count {
+                let wid = row[0] as? String
+                let wx = (row[1] as! NSNumber).doubleValue
+                let ww = (row[2] as! NSNumber).doubleValue
+                #expect(gotLeaves[i].0 == wid && gotLeaves[i].1 == wx && gotLeaves[i].2 == ww,
+                        "\(name): leaf[\(i)] got \(gotLeaves[i]) want (\(String(describing: wid)), \(wx), \(ww))")
+            }
+
+            let gotSel = model.document.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
+            let wantSel = try #require((tc["expect_selection"] as? [[NSNumber]])?.map {
+                $0.map { $0.intValue }
+            }).sorted { $0.lexicographicallyPrecedes($1) }
+            #expect(gotSel == wantSel, "\(name): selection got \(gotSel) want \(wantSel)")
+            for p in gotSel {
+                #expect(model.document.tryGetElement(p) != nil, "\(name): dangling selection \(p)")
+            }
+
+            if model.canUndo {
+                model.undo()
+                let undoLeaves = leaves(model.document)
+                #expect(undoLeaves.count == beforeLeaves.count, "\(name): undo leaf count")
+                for i in 0..<min(undoLeaves.count, beforeLeaves.count) {
+                    #expect(undoLeaves[i].0 == beforeLeaves[i].0
+                            && undoLeaves[i].1 == beforeLeaves[i].1
+                            && undoLeaves[i].2 == beforeLeaves[i].2,
+                            "\(name): undo leaf[\(i)] mismatch")
+                }
+                let undoSel = model.document.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
+                #expect(undoSel == beforeSel, "\(name): undo selection mismatch")
+            }
+        }
+    }
 }

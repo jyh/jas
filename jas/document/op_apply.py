@@ -1083,8 +1083,12 @@ def insert_element_at(model: Model, parent_path: tuple[int, ...], index: int, el
         )
         model.edit_document_with_remap(remapped, remap)
     else:
-        parent_elem = doc.get_element(parent_path)
-        actual_idx = min(index, len(parent_elem.children))
+        parent_elem = doc.get_element_opt(parent_path)
+        parent_kids = getattr(parent_elem, "children", None)
+        if parent_kids is None:
+            model.edit_document(doc)
+            return targets
+        actual_idx = min(index, len(parent_kids))
         # Build the full path to the insertion slot, then reuse the Document's
         # insert-at-path semantics (insert BEFORE the element currently there).
         insert_path = parent_path + (index,)
@@ -1200,7 +1204,14 @@ def _collect_children_for_wrap(doc, paths: list[tuple[int, ...]]):
     """Collect (in sorted document order) clones of the elements at ``paths``,
     their ids, and the resolved sorted paths. A path that resolves to nothing is dropped.
     Mirrors the Rust ``collect_children_for_wrap``."""
-    sorted_paths = sorted(paths)
+    lifted: list[tuple[int, ...]] = []
+    for p in paths:
+        try:
+            doc.get_element(p)
+        except (ValueError, IndexError, KeyError):
+            continue
+        lifted.append(doc.deletion_target(p))
+    sorted_paths = sorted(lifted)
     children = []
     ids: list[str] = []
     resolved: list[tuple[int, ...]] = []
@@ -1448,8 +1459,9 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
         return (False, [])
     children = list(target.children)
     targets = [eid for c in children if (eid := _element_id(c)) is not None]
+    del_target = doc.deletion_target(path)
     new_doc = doc.delete_element(path)
-    insert_path = list(path)
+    insert_path = list(del_target)
     moves = []
     for j, child in enumerate(children):
         landed = tuple(insert_path)
@@ -1457,9 +1469,15 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
         moves.append((path + (j,), landed))
         insert_path[-1] += 1
     new_doc = keep_place_from_moves(doc, new_doc, moves)
-    remapped, remap = _remap_selection_and_layer(
-        doc, new_doc, PathRemap.unpack_group(path, len(children))
-    )
+    if del_target == path:
+        unpack_remap = PathRemap.unpack_group(path, len(children))
+    else:
+        parent, idx = del_target[:-1], del_target[-1]
+        unpack_remap = PathRemap.sequence(
+            [PathRemap.delete(del_target)]
+            + [PathRemap.insert(parent, idx + j) for j in range(len(children))]
+        )
+    remapped, remap = _remap_selection_and_layer(doc, new_doc, unpack_remap)
     model.edit_document_with_remap(remapped, remap)
     return (True, targets)
 

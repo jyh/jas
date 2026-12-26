@@ -1043,7 +1043,7 @@ func applyInsertElementAt(
         )
         model.editDocument(newDoc, remap: remap)
     } else {
-        let parentLen = doc.tryGetElement(parentPath)?.pathChildren.count
+        let parentLen = doc.tryGetElement(parentPath)?.members?.count
         let newDoc = insertElementAtPath(doc, parentPath, index, element)
         if let len = parentLen {
             let actualIdx = min(max(0, index), len)
@@ -1156,7 +1156,10 @@ private func parsePathList(_ v: Any?) -> [ElementPath]? {
 private func collectChildrenForWrap(
     _ doc: Document, _ paths: [ElementPath]
 ) -> ([Element], [String], [ElementPath]) {
-    let sorted = paths.sorted { $0.lexicographicallyPrecedes($1) }
+    let sorted = paths
+        .filter { doc.tryGetElement($0) != nil }
+        .map { doc.deletionTarget($0) }
+        .sorted { $0.lexicographicallyPrecedes($1) }
     var children: [Element] = []
     var ids: [String] = []
     var resolved: [ElementPath] = []
@@ -1832,8 +1835,9 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
     let children = g.children
     let targets = children.compactMap { elementId($0) }
     let n = children.count
+    let delTarget = doc.deletionTarget(path)
     var newDoc = doc.deleteElement(path)
-    var insertPath = path
+    var insertPath = delTarget
     var moves: [(ElementPath, ElementPath)] = []
     moves.reserveCapacity(children.count)
     for (j, child) in children.enumerated() {
@@ -1842,10 +1846,20 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
         insertPath[insertPath.count - 1] += 1
     }
     newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
-    if !path.isEmpty {
-        let (remapped, remap) = remapSelectionAndLayer(
-            doc, newDoc, .unpackGroup(path: path, childCount: n)
-        )
+    if !delTarget.isEmpty {
+        let unpackRemap: PathRemap
+        if delTarget == path {
+            unpackRemap = .unpackGroup(path: path, childCount: n)
+        } else {
+            let parent = Array(delTarget.dropLast())
+            let idx = delTarget[delTarget.count - 1]
+            var seq: [PathRemap] = [.delete(delPath: delTarget)]
+            for j in 0..<n {
+                seq.append(.insert(parent: parent, index: idx + j))
+            }
+            unpackRemap = .sequence(seq)
+        }
+        let (remapped, remap) = remapSelectionAndLayer(doc, newDoc, unpackRemap)
         model.editDocument(remapped, remap: remap)
     } else {
         model.setDocument(newDoc)

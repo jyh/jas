@@ -1981,7 +1981,14 @@ impl Controller {
         if doc.selection.is_empty() {
             return;
         }
-        let mut paths: Vec<ElementPath> = doc.selection.iter().map(|es| es.path.clone()).collect();
+        if !doc.selection.iter().all(|es| doc.get_element(&es.path).is_some()) {
+            return;
+        }
+        let mut paths: Vec<ElementPath> = doc
+            .selection
+            .iter()
+            .map(|es| doc.deletion_target(&es.path))
+            .collect();
         paths.sort();
         paths.dedup();
         // An ancestor carries its own children, so a selected path that sits
@@ -2125,18 +2132,35 @@ impl Controller {
                 child_anc.push(tf);
             }
             let n = children.len();
-            let (parent, idx) = (&gpath[..gpath.len() - 1], gpath[gpath.len() - 1]);
-            // Splice the members into the group's own parent at its index.
+            let target = new_doc.deletion_target(gpath);
+            if target.len() < 2 {
+                continue;
+            }
+            let (parent, idx) = (&target[..target.len() - 1], target[target.len() - 1]);
+            // Splice the members into the group's own parent (or its enclosing
+            // TransformedElem's parent when wrapped) at its index.
             new_doc = new_doc.delete_element(gpath);
             for (j, child) in children.into_iter().enumerate() {
                 let mut at = parent.to_vec();
                 at.push(idx + j);
                 new_doc = new_doc.insert_element_at(&at, (*child).clone());
             }
-            steps.push(crate::document::op_apply::PathRemap::UnpackGroup {
-                path: gpath.clone(),
-                child_count: n,
-            });
+            if target == *gpath {
+                steps.push(crate::document::op_apply::PathRemap::UnpackGroup {
+                    path: gpath.clone(),
+                    child_count: n,
+                });
+            } else {
+                let mut seq = Vec::with_capacity(n + 1);
+                seq.push(crate::document::op_apply::PathRemap::Delete { del_path: target.clone() });
+                for j in 0..n {
+                    seq.push(crate::document::op_apply::PathRemap::Insert {
+                        parent: parent.to_vec(),
+                        index: idx + j,
+                    });
+                }
+                steps.push(crate::document::op_apply::PathRemap::Sequence(seq));
+            }
             let mut next_moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
                 std::collections::HashMap::with_capacity(moved.len() + n);
             for (mut p, anc) in moved.drain() {

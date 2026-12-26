@@ -1797,11 +1797,12 @@ public class Controller {
     public func groupSelection() {
         let doc = model.document
         guard !doc.selection.isEmpty else { return }
+        guard doc.selection.allSatisfy({ doc.tryGetElement($0.path) != nil }) else { return }
         // Group in DOCUMENT order, whatever order the selection was made in:
-        // Rust's `group_selection` sorts its paths the same way. (This said
-        // "`Selection` is a Set here" until 2026-11-09; it has been an array
-        // since D6, LAYER_STRUCTURE.md.)
-        let sorted = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
+        // Rust's `group_selection` sorts its paths the same way. Lifting each
+        // path through `deletionTarget` keeps any enclosing TransformedElem
+        // wrapper intact rather than stripping its matrix.
+        let sorted = doc.selection.map { doc.deletionTarget($0.path) }.sorted { $0.lexicographicallyPrecedes($1) }
         var paths: [ElementPath] = []
         for p in sorted where paths.last != p { paths.append(p) }
         // An ancestor carries its own children, so a selected path that sits
@@ -1889,14 +1890,7 @@ public class Controller {
     /// Option and its callers no-op on None; this is the Swift equivalent of
     /// that check, kept local to the one caller that needs it.
     private func pathResolves(_ doc: Document, _ path: ElementPath) -> Bool {
-        guard let first = path.first, first >= 0, first < doc.layers.count else { return false }
-        var node: Element = .layer(doc.layers[first])
-        for idx in path.dropFirst() {
-            let kids = groupChildContainer(node)
-            guard idx >= 0, idx < kids.count else { return false }
-            node = kids[idx]
-        }
-        return true
+        return doc.tryGetElement(path) != nil
     }
 
     /// The children of `elem` if it is a container, else []. Mirrors the same
@@ -1939,15 +1933,25 @@ public class Controller {
             var childAnc = KeepPlace.ancestorTransforms(newDoc, gpath)
             if let tf = g.transform { childAnc.append(tf) }
             let n = g.children.count
-            let parent = Array(gpath.dropLast())
-            let idx = gpath[gpath.count - 1]
+            let target = newDoc.deletionTarget(gpath)
+            guard target.count >= 2 else { continue }
+            let parent = Array(target.dropLast())
+            let idx = target[target.count - 1]
             newDoc = newDoc.deleteElement(gpath)
             var siblings = childrenOfPath(newDoc, parent)
             siblings.insert(contentsOf: g.children, at: idx)
             // setChildrenOfPath rebuilds the container with withChildren, so a
             // layer keeps every field (the T4 bystander clause).
             newDoc = setChildrenOfPath(newDoc, parent, siblings)
-            steps.append(.unpackGroup(path: gpath, childCount: n))
+            if target == gpath {
+                steps.append(.unpackGroup(path: gpath, childCount: n))
+            } else {
+                var seq: [PathRemap] = [.delete(delPath: target)]
+                for j in 0..<n {
+                    seq.append(.insert(parent: parent, index: idx + j))
+                }
+                steps.append(.sequence(seq))
+            }
             var nextMoved: [ElementPath: [Transform]] = [:]
             nextMoved.reserveCapacity(moved.count + n)
             for (p, anc) in moved {

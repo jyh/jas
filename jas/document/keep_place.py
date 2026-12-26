@@ -40,7 +40,9 @@ def _is_finite(t: Transform) -> bool:
 
 
 def ancestor_transforms(doc, path: ElementPath) -> list[Transform]:
-    """Non-None transforms of all proper ancestors of ``path`` in ``doc``."""
+    """Non-None transforms of all proper ancestors of ``path`` in ``doc``,
+    including each enclosing ``TransformedElem``'s ``matrix``."""
+    from geometry.element import TransformedElem
     out: list[Transform] = []
     for depth in range(1, len(path)):
         anc = doc.get_element_opt(path[:depth])
@@ -49,6 +51,8 @@ def ancestor_transforms(doc, path: ElementPath) -> list[Transform]:
         tf = getattr(anc, "transform", None)
         if tf is not None:
             out.append(tf)
+        if isinstance(anc, TransformedElem):
+            out.append(anc.matrix)
     return out
 
 
@@ -177,13 +181,19 @@ def keep_place(doc, moved: dict[ElementPath, list[Transform]]):
         else:
             child_anc = new_anc + ([own_tf] if own_tf is not None else [])
 
-        if path in ancestor_prefixes and isinstance(updated, (Group, Layer)):
-            kids = updated.children
-            new_kids = tuple(
-                walk(c, path + (i,), child_anc) for i, c in enumerate(kids)
-            )
-            if any(a is not b for a, b in zip(new_kids, kids)):
-                updated = dataclasses.replace(updated, children=new_kids)
+        if path in ancestor_prefixes:
+            from geometry.element import TransformedElem
+            if isinstance(updated, (Group, Layer)):
+                kids = updated.children
+                new_kids = tuple(
+                    walk(c, path + (i,), child_anc) for i, c in enumerate(kids)
+                )
+                if any(a is not b for a, b in zip(new_kids, kids)):
+                    updated = dataclasses.replace(updated, children=new_kids)
+            elif isinstance(updated, TransformedElem):
+                new_child = walk(updated.child, path + (0,), child_anc + [updated.matrix])
+                if new_child is not updated.child:
+                    updated = dataclasses.replace(updated, child=new_child)
         return updated
 
     new_layers = tuple(

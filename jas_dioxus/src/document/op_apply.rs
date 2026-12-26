@@ -1250,7 +1250,11 @@ fn collect_children_for_wrap(
     Vec<ElementPath>,
 ) {
     use std::rc::Rc;
-    let mut sorted = paths.to_vec();
+    let mut sorted: Vec<ElementPath> = paths
+        .iter()
+        .filter(|p| doc.get_element(p).is_some())
+        .map(|p| doc.deletion_target(p))
+        .collect();
     sorted.sort();
     let mut children: Vec<Rc<crate::geometry::element::Element>> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
@@ -2161,10 +2165,11 @@ pub fn apply_unpack_group_at(
     };
     let targets: Vec<String> = children.iter().filter_map(element_id).collect();
     let n = children.len();
+    let del_target = doc.deletion_target(path);
     let mut new_doc = doc.delete_element(path);
     // Insert children at the vacated position, ascending the final index so they
     // land in their original document order at the group's former slot.
-    let mut insert_path = path.clone();
+    let mut insert_path = del_target.clone();
     let mut moves: Vec<(ElementPath, ElementPath)> = Vec::with_capacity(children.len());
     for (j, child) in children.into_iter().enumerate() {
         let mut old_p = path.clone();
@@ -2175,12 +2180,20 @@ pub fn apply_unpack_group_at(
         insert_path[last] += 1;
     }
     new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
-    if !path.is_empty() {
-        let (remapped, remap) = remap_selection_and_layer(
-            &doc,
-            new_doc,
-            PathRemap::UnpackGroup { path: path.clone(), child_count: n },
-        );
+    if !del_target.is_empty() {
+        let unpack_remap = if del_target == *path {
+            PathRemap::UnpackGroup { path: path.clone(), child_count: n }
+        } else {
+            let parent = del_target[..del_target.len() - 1].to_vec();
+            let idx = del_target[del_target.len() - 1];
+            let mut seq = Vec::with_capacity(n + 1);
+            seq.push(PathRemap::Delete { del_path: del_target });
+            for j in 0..n {
+                seq.push(PathRemap::Insert { parent: parent.clone(), index: idx + j });
+            }
+            PathRemap::Sequence(seq)
+        };
+        let (remapped, remap) = remap_selection_and_layer(&doc, new_doc, unpack_remap);
         model.edit_document_with_remap(remapped, remap);
     } else {
         model.edit_document(new_doc);
@@ -5249,5 +5262,137 @@ mod scale_wrap_corpus_tests {
             cases.len(),
             failures.join("\n")
         );
+    }
+    #[test]
+    fn wrapped_child_ops_corpus() {
+        use crate::document::document::{Document, ElementSelection};
+        use crate::geometry::element::{CommonProps, Element, GroupElem, LayerElem, RectElem, Transform};
+        use crate::geometry::live::{LiveVariant, TransformedElem};
+        use std::rc::Rc;
+
+        fn rect(x: f64, id: &str) -> Element {
+            Element::Rect(RectElem {
+                x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+                common: CommonProps { id: Some(id.to_string()), ..Default::default() },
+            })
+        }
+
+        fn leaves(doc: &Document) -> Vec<(Option<String>, f64, f64)> {
+            fn walk(e: &Element, mut m: Transform, out: &mut Vec<(Option<String>, f64, f64)>) {
+                if let Some(t) = e.transform() {
+                    m = m.multiply(t);
+                }
+                match e {
+                    Element::Live(LiveVariant::Transformed(t)) => {
+                        walk(&t.child, m.multiply(&t.matrix), out);
+                    }
+                    Element::Group(g) => {
+                        for c in &g.children { walk(c, m, out); }
+                    }
+                    Element::Layer(l) => {
+                        for c in &l.children { walk(c, m, out); }
+                    }
+                    Element::Rect(r) => {
+                        let px = ((m.a * r.x + m.c * r.y + m.e) * 1000.0).round() / 1000.0;
+                        let pw = ((m.a * r.width) * 1000.0).round() / 1000.0;
+                        out.push((r.common.id.clone(), px, pw));
+                    }
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for l in &doc.layers {
+                walk(l, Transform::IDENTITY, &mut out);
+            }
+            out
+        }
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/wrapped_child_ops.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        for tc in data["cases"].as_array().unwrap() {
+            let name = tc["name"].as_str().unwrap();
+            let child = if tc["subject"].as_str().unwrap() == "rect" {
+                rect(10.0, "in")
+            } else {
+                Element::Group(GroupElem {
+                    children: vec![Rc::new(rect(10.0, "a")), Rc::new(rect(30.0, "b"))],
+                    common: CommonProps::default(),
+                    isolated_blending: false,
+                    knockout_group: false,
+                })
+            };
+            let w = Element::Live(LiveVariant::Transformed(TransformedElem {
+                child: Rc::new(child),
+                matrix: Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 0.0, f: 0.0 },
+                scale_strokes: true,
+                common: CommonProps::default(),
+            }));
+            let sel: Vec<ElementSelection> = tc["initial_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    ElementSelection::all(
+                        p.as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect(),
+                    )
+                })
+                .collect();
+            let doc = Document {
+                layers: vec![Element::Layer(LayerElem {
+                    children: vec![Rc::new(rect(500.0, "before")), Rc::new(w), Rc::new(rect(900.0, "after"))],
+                    common: CommonProps { name: Some("L".into()), ..Default::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                    color: None,
+                })],
+                selected_layer: 0,
+                selection: sel,
+                ..Document::default()
+            };
+            let before_leaves = leaves(&doc);
+            let mut before_sel: Vec<Vec<usize>> = doc.selection.iter().map(|es| es.path.clone()).collect();
+            before_sel.sort();
+
+            let mut model = Model::new(doc, None);
+            model.begin_txn();
+            op_apply(&mut model, &tc["op"]).unwrap_or_else(|e| panic!("{name}: op_apply failed: {e:?}"));
+            model.commit_txn();
+
+            let got_leaves = leaves(model.document());
+            let want_leaves: Vec<(Option<String>, f64, f64)> = tc["expect_leaves"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    let a = row.as_array().unwrap();
+                    (a[0].as_str().map(|s| s.to_string()), a[1].as_f64().unwrap(), a[2].as_f64().unwrap())
+                })
+                .collect();
+            assert_eq!(got_leaves, want_leaves, "{name}: leaves");
+
+            let mut got_sel: Vec<Vec<usize>> = model.document().selection.iter().map(|es| es.path.clone()).collect();
+            got_sel.sort();
+            let mut want_sel: Vec<Vec<usize>> = tc["expect_selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as usize).collect())
+                .collect();
+            want_sel.sort();
+            assert_eq!(got_sel, want_sel, "{name}: selection");
+            for p in &got_sel {
+                assert!(model.document().get_element(p).is_some(), "{name}: dangling selection {p:?}");
+            }
+
+            if model.can_undo() {
+                model.undo();
+                assert_eq!(leaves(model.document()), before_leaves, "{name}: undo leaves");
+                let mut undone_sel: Vec<Vec<usize>> =
+                    model.document().selection.iter().map(|es| es.path.clone()).collect();
+                undone_sel.sort();
+                assert_eq!(undone_sel, before_sel, "{name}: undo selection");
+            }
+        }
     }
 }

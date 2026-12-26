@@ -47,7 +47,8 @@ fn transform_is_finite(t: &Transform) -> bool {
         && t.f.is_finite()
 }
 
-/// Non-None transforms of all proper ancestors of `path` in `doc`.
+/// Non-None transforms of all proper ancestors of `path` in `doc`, including
+/// each enclosing `TransformedElem`'s `matrix`.
 pub fn ancestor_transforms(doc: &Document, path: &ElementPath) -> Vec<Transform> {
     let mut out = Vec::new();
     for depth in 1..path.len() {
@@ -57,6 +58,9 @@ pub fn ancestor_transforms(doc: &Document, path: &ElementPath) -> Vec<Transform>
         };
         if let Some(tf) = anc.transform() {
             out.push(*tf);
+        }
+        if let Element::Live(LiveVariant::Transformed(t)) = anc {
+            out.push(t.matrix);
         }
     }
     out
@@ -228,13 +232,25 @@ pub fn keep_place(mut doc: Document, moved: &HashMap<ElementPath, Vec<Transform>
             child_anc.push(tf);
         }
 
-        if ancestor_prefixes.contains(path)
-            && let Some(kids) = elem.children_mut()
-        {
-            for (i, c) in kids.iter_mut().enumerate() {
-                path.push(i);
-                walk(Rc::make_mut(c), path, &child_anc, moved, ancestor_prefixes, named);
+        if ancestor_prefixes.contains(path) {
+            if let Element::Live(LiveVariant::Transformed(t)) = elem {
+                child_anc.push(t.matrix);
+                path.push(0);
+                walk(
+                    Rc::make_mut(&mut t.child),
+                    path,
+                    &child_anc,
+                    moved,
+                    ancestor_prefixes,
+                    named,
+                );
                 path.pop();
+            } else if let Some(kids) = elem.children_mut() {
+                for (i, c) in kids.iter_mut().enumerate() {
+                    path.push(i);
+                    walk(Rc::make_mut(c), path, &child_anc, moved, ancestor_prefixes, named);
+                    path.pop();
+                }
             }
         }
     }

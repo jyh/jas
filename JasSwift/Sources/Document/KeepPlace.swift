@@ -34,7 +34,8 @@ enum KeepPlace {
             && t.d.isFinite && t.e.isFinite && t.f.isFinite
     }
 
-    /// Non-nil transforms of all proper ancestors of `path` in `doc`.
+    /// Non-nil transforms of all proper ancestors of `path` in `doc`, including
+    /// each enclosing `TransformedElem`'s `matrix`.
     static func ancestorTransforms(_ doc: Document, _ path: ElementPath) -> [Transform] {
         guard path.count > 1 else { return [] }
         var out: [Transform] = []
@@ -42,6 +43,9 @@ enum KeepPlace {
             guard let anc = doc.tryGetElement(Array(path.prefix(depth))) else { break }
             if let tf = anc.transform {
                 out.append(tf)
+            }
+            if case .live(.transformed(let t)) = anc {
+                out.append(t.matrix)
             }
         }
         return out
@@ -221,6 +225,14 @@ enum KeepPlace {
                     }
                     if newKids != l.children {
                         updated = .layer(l.withChildren(newKids))
+                    }
+                case .live(.transformed(var t)):
+                    var innerAnc = childAnc
+                    innerAnc.append(t.matrix)
+                    let newChild = walk(t.child, path + [0], innerAnc)
+                    if newChild != t.child {
+                        t.child = newChild
+                        updated = .live(.transformed(t))
                     }
                 default:
                     break
