@@ -237,17 +237,20 @@ def _layer_color_attr(color: str | None) -> str:
 
 
 # An attribute value is double-quoted, so double quotes must be escaped too.
-_QUOTE = {'"': "&quot;"}
+# Carriage returns must be written as `&#13;`, because XML 1.0 §2.11 normalizes
+# raw CR / CRLF to LF on read.
+_QUOTE = {'"': "&quot;", "\r": "&#13;"}
 
 
 def _link_to(target: str) -> str:
     """The `#id` of a saved link, such that :func:`_link_fragment_id` (and a
     browser) reads the id back: a `%` before two hex digits would be decoded,
-    and a space at the end would be trimmed. Every other id is written as it is.
+    a CR is preserved as `&#13;` in `id="..."` (so `%0D` in the URL), and a
+    space at the end would be trimmed. Every other id is written as it is.
     Mirrors Rust ``link_to``."""
-    link = re.sub(r"%(?=[0-9A-Fa-f]{2})", "%25", target)
-    if link.endswith((" ", "\t", "\n", "\r")):
-        link = link[:-1] + "%20"  # XML reads a tab or a line end in an id as a space
+    link = re.sub(r"%(?=[0-9A-Fa-f]{2})", "%25", target).replace("\r", "%0D")
+    if link.endswith((" ", "\t", "\n")):
+        link = link[:-1] + "%20"  # XML reads a tab or LF in an id as a space
     return "#" + _escape_xml(link)
 
 

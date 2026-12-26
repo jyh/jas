@@ -2545,6 +2545,79 @@ class SettleTextFullTest(absltest.TestCase):
         self.assertIsNotNone(t.tspans[1].fill)
         self.assertAlmostEqual(t.tspans[1].fill.color.r, 1.0, places=6)
 
+    def test_kept_carriage_return_escaped_and_round_tripped(self):
+        import xml.etree.ElementTree as ET
+        from geometry.svg import _escape_xml
+
+        self.assertEqual(_escape_xml("a\r\nb"), "a&#13;\nb")
+        self.assertEqual(_escape_xml("a\rb"), "a&#13;b")
+        self.assertEqual(_escape_xml('&\r"'), "&amp;&#13;&quot;")
+
+        for body, want in [
+            ('<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b</text>', "a\r\nb"),
+            ('<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;b</text>', "a\rb"),
+            ('<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve">a&#13;&#10;b&#10;c</text>', "a\r\nb\nc"),
+            ('<text font-family="sans-serif" font-size="16" xml:space="preserve"><textPath path="M10,50 L180,50">a&#13;&#10;b</textPath></text>', "a\r\nb"),
+            ('<text x="10" y="50" font-family="sans-serif" font-size="16" xml:space="preserve"><tspan>a&#13;&#10;b</tspan><tspan fill="rgb(255,0,0)">c</tspan></text>', "a\r\nbc"),
+        ]:
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">{body}</svg>'
+            d1 = svg_to_document(svg)
+            self.assertEqual(d1.layers[0].children[0].content, want)
+            s1 = document_to_svg(d1)
+            self.assertNotIn("\r", s1)
+            self.assertIn("&#13;", s1)
+            ET.fromstring(s1)
+            d2 = svg_to_document(s1)
+            self.assertEqual(d2.layers[0].children[0].content, want)
+            self.assertEqual(document_to_svg(d2), s1)
+
+        attr_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" viewBox="0 0 100 100">'
+            '<g inkscape:groupmode="layer" inkscape:label="a&#13;b"><rect width="10" height="10"/></g></svg>'
+        )
+        ad1 = svg_to_document(attr_svg)
+        self.assertEqual(ad1.layers[0].name, "a\rb")
+        as1 = document_to_svg(ad1)
+        self.assertNotIn("\r", as1)
+        self.assertIn('inkscape:label="a&#13;b"', as1)
+        ET.fromstring(as1)
+        ad2 = svg_to_document(as1)
+        self.assertEqual(ad2.layers[0].name, "a\rb")
+        self.assertEqual(document_to_svg(ad2), as1)
+
+        from geometry.element import ReferenceElem
+        from geometry.svg import _link_to, _link_fragment_id
+        for tid, want_href in [
+            ("a\r", "#a%0D"),
+            ("a\rb", "#a%0Db"),
+            ("a%0Db", "#a%250Db"),
+            ("a\t", "#a%20"),
+            ("a\n", "#a%20"),
+        ]:
+            self.assertEqual(_link_to(tid), want_href)
+            xml = f'<svg xmlns="http://www.w3.org/2000/svg"><rect id="{_escape_xml(tid)}"/><use href="{_link_to(tid)}"/></svg>'
+            root = ET.fromstring(xml)
+            self.assertEqual(root[0].attrib["id"], _link_fragment_id(root[1].attrib["href"]))
+
+        link_doc = Document(layers=(Layer(name="Layer 1", children=(
+            Rect(x=10, y=10, width=20, height=20, id="a\rb"),
+            ReferenceElem(target="a\rb"),
+            Rect(x=10, y=40, width=20, height=20, id="c\r"),
+            ReferenceElem(target="c\r"),
+        )),))
+        ls1 = document_to_svg(link_doc)
+        self.assertNotIn("\r", ls1)
+        self.assertIn('id="a&#13;b"', ls1)
+        self.assertIn('href="#a%0Db"', ls1)
+        self.assertIn('id="c&#13;"', ls1)
+        self.assertIn('href="#c%0D"', ls1)
+        ld2 = svg_to_document(ls1)
+        self.assertEqual(ld2.layers[0].children[0].id, "a\rb")
+        self.assertEqual(ld2.layers[0].children[1].target, "a\rb")
+        self.assertEqual(ld2.layers[0].children[2].id, "c\r")
+        self.assertEqual(ld2.layers[0].children[3].target, "c\r")
+        self.assertEqual(document_to_svg(ld2), ls1)
+
 
 if __name__ == "__main__":
     absltest.main()
