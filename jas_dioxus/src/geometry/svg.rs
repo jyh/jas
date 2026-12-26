@@ -3753,25 +3753,8 @@ fn is_tier1_container_attrs(local: &str, attrs: &HashMap<String, String>) -> boo
     }
 }
 
-fn attr_or_style_prop<'a>(
-    attrs: &'a HashMap<String, String>,
-    style_map: &'a Option<HashMap<String, String>>,
-    name: &str,
-) -> Option<&'a str> {
-    if let Some(sm) = style_map {
-        if let Some(v) = sm.get(name) {
-            return Some(v.as_str());
-        }
-    }
-    attrs.get(name).map(|s| s.as_str())
-}
-
-fn has_non_none_prop(
-    attrs: &HashMap<String, String>,
-    style_map: &Option<HashMap<String, String>>,
-    name: &str,
-) -> Option<String> {
-    let raw = trim_svg_ws(attr_or_style_prop(attrs, style_map, name)?);
+fn has_non_none_prop(attrs: &HashMap<String, String>, name: &str) -> Option<String> {
+    let raw = trim_svg_ws(attrs.get(name)?);
     if raw.is_empty() || raw.eq_ignore_ascii_case("none") {
         None
     } else {
@@ -3801,8 +3784,8 @@ fn overflow_clips_from_raw(raw: Option<&str>) -> Option<bool> {
 
 /// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
 /// `auto`, `initial`, or `unset` (taking the first word of a pair).
-fn nested_svg_clips(attrs: &HashMap<String, String>, style_map: &Option<HashMap<String, String>>) -> bool {
-    overflow_clips_from_raw(attr_or_style_prop(attrs, style_map, "overflow")).unwrap_or(true)
+fn nested_svg_clips(attrs: &HashMap<String, String>) -> bool {
+    overflow_clips_from_raw(attrs.get("overflow").map(String::as_str)).unwrap_or(true)
 }
 
 fn parse_inline_style_map(style: &str) -> HashMap<String, String> {
@@ -3816,23 +3799,6 @@ fn parse_inline_style_map(style: &str) -> HashMap<String, String> {
         }
     }
     map
-}
-
-fn strip_style_prop(style: &str, prop: &str) -> String {
-    let mut kept = Vec::new();
-    for item in split_css_declarations(style) {
-        let trimmed = trim_svg_ws(&item);
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Some((k, _)) = trimmed.split_once(':') {
-            if trim_svg_ws(k).eq_ignore_ascii_case(prop) {
-                continue;
-            }
-        }
-        kept.push(trimmed.to_string());
-    }
-    kept.join("; ")
 }
 
 fn parse_flatten_opacity(s: &str) -> Option<f64> {
@@ -3934,7 +3900,6 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             outcome: &mut FlattenOutcome,
         ) -> UndoOpened {
             let attrs = &node.attrs;
-            let style_map = attrs.get("style").map(|s| parse_inline_style_map(s));
 
             let mut transform_count = 0usize;
             if let Some(t) = attrs.get("transform").map(|s| trim_svg_ws(s)).filter(|s| !s.is_empty()) {
@@ -3948,8 +3913,9 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
 
             let mut pushed_attrs = Vec::new();
             for &attr in FLATTEN_INHERITED_ATTRS {
-                if let Some(v) = attr_or_style_prop(attrs, &style_map, attr)
-                    .map(trim_svg_ws)
+                if let Some(v) = attrs
+                    .get(attr)
+                    .map(|s| trim_svg_ws(s))
                     .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("inherit"))
                 {
                     self.inherited.entry(attr).or_default().push(foreign::carried(attr, v, node.font, root_font, root_vw, root_vh));
@@ -3958,7 +3924,7 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             }
 
             let prev_opacity = self.opacity;
-            if let Some(op_s) = attr_or_style_prop(attrs, &style_map, "opacity") {
+            if let Some(op_s) = attrs.get("opacity") {
                 if let Some(op) = parse_flatten_opacity(op_s) {
                     // Multiplying opacity when opening a group is exact for a single child
                     // and not for siblings that lie over one another; the Row 552 notice covers it.
@@ -3967,7 +3933,8 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             }
 
             let mut had_display_none = false;
-            if attr_or_style_prop(attrs, &style_map, "display")
+            if attrs
+                .get("display")
                 .is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none"))
             {
                 self.display_none_depth += 1;
@@ -3977,15 +3944,15 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
             if node.svg_clips {
                 outcome.dropped_clip = true;
             }
-            if has_non_none_prop(attrs, &style_map, "mask").is_some() {
+            if has_non_none_prop(attrs, "mask").is_some() {
                 outcome.dropped_mask = true;
             }
-            if has_non_none_prop(attrs, &style_map, "filter").is_some() {
+            if has_non_none_prop(attrs, "filter").is_some() {
                 outcome.dropped_filter = true;
             }
 
             let prev_clip_path = self.clip_path.clone();
-            let my_clip = has_non_none_prop(attrs, &style_map, "clip-path");
+            let my_clip = has_non_none_prop(attrs, "clip-path");
             let visual_children: Vec<usize> = node
                 .children
                 .iter()
@@ -4084,39 +4051,17 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
                 attrs.insert("display".to_string(), "none".to_string());
             }
             if self.opacity < 1.0 {
-                let mut own_op = 1.0;
-                let mut from_style = false;
-                if let Some(style) = attrs.get("style") {
-                    let sm = parse_inline_style_map(style);
-                    if let Some(op_s) = sm.get("opacity") {
-                        if let Some(v) = parse_flatten_opacity(op_s) {
-                            own_op = v;
-                            from_style = true;
-                        }
-                    }
-                }
-                if !from_style {
-                    if let Some(op_s) = attrs.get("opacity") {
-                        if let Some(v) = parse_flatten_opacity(op_s) {
-                            own_op = v;
-                        }
-                    }
-                } else if let Some(style) = attrs.get("style").cloned() {
-                    let cleaned = strip_style_prop(&style, "opacity");
-                    if cleaned.is_empty() {
-                        attrs.remove("style");
-                    } else {
-                        attrs.insert("style".to_string(), cleaned);
-                    }
-                }
+                let own_op = attrs
+                    .get("opacity")
+                    .and_then(|op_s| parse_flatten_opacity(op_s))
+                    .unwrap_or(1.0);
                 // Multiplying opacity when opening a group is exact for a single child
                 // and not for siblings that lie over one another; the Row 552 notice covers it.
                 let combined = (self.opacity * own_op).clamp(0.0, 1.0);
                 attrs.insert("opacity".to_string(), combined.to_string());
             }
             if let Some(cp) = &self.clip_path {
-                let style_map = attrs.get("style").map(|s| parse_inline_style_map(s));
-                let existing = has_non_none_prop(attrs, &style_map, "clip-path");
+                let existing = has_non_none_prop(attrs, "clip-path");
                 if had_own_tf {
                     outcome.dropped_clip = true;
                 } else if let Some(ex) = existing {
@@ -4156,7 +4101,6 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         }
         let local = strip_ns(&node.tag).to_string();
         let is_container = is_deep_container(&local, depth, in_text);
-        let style_map = node.attrs.get("style").map(|s| parse_inline_style_map(s));
 
         if depth > 0 {
             if matches!(local.as_str(), "defs" | "symbol") { font = f64::NAN; }
@@ -4165,7 +4109,7 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         let (svg_vp_tf, child_vp_w, child_vp_h, svg_clips) = if local == "svg" && depth > 0 {
             let known = if font.is_finite() { font } else { root_font };
             let (tf, cw, ch, _) = foreign::inner_svg_viewport(&node.attrs, vp_w, vp_h, known, root_font, root_vw, root_vh);
-            (tf, cw, ch, nested_svg_clips(&node.attrs, &style_map))
+            (tf, cw, ch, nested_svg_clips(&node.attrs))
         } else {
             (None, vp_w, vp_h, false)
         };
@@ -4173,10 +4117,12 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
         let is_tier1 = is_container && is_tier1_container_attrs(&local, &node.attrs);
         let svg_needs_use_font = local == "svg" && depth > 0 && !font.is_finite();
         let has_protected = is_container
-            && (has_non_none_prop(&node.attrs, &style_map, "clip-path").is_some()
-                || has_non_none_prop(&node.attrs, &style_map, "mask").is_some()
-                || has_non_none_prop(&node.attrs, &style_map, "filter").is_some()
-                || attr_or_style_prop(&node.attrs, &style_map, "isolation")
+            && (has_non_none_prop(&node.attrs, "clip-path").is_some()
+                || has_non_none_prop(&node.attrs, "mask").is_some()
+                || has_non_none_prop(&node.attrs, "filter").is_some()
+                || node
+                    .attrs
+                    .get("isolation")
                     .is_some_and(|s| trim_svg_ws(s).eq_ignore_ascii_case("isolate"))
                 || node.attrs.get("class").is_some_and(|s| !trim_svg_ws(s).is_empty())
                 || svg_clips
@@ -7433,19 +7379,9 @@ fn has_unresolved_bounds_elem(elem: &Element) -> bool {
 }
 
 fn isolation_isolate(node: &XmlNode) -> bool {
-    if let Some(v) = node.attrs.get("isolation") {
-        let t = trim_svg_ws(v);
-        if !t.is_empty() {
-            return t.eq_ignore_ascii_case("isolate");
-        }
-    }
-    if let Some(style) = node.attrs.get("style") {
-        let sm = parse_inline_style_map(style);
-        if let Some(v) = sm.get("isolation") {
-            return trim_svg_ws(v).eq_ignore_ascii_case("isolate");
-        }
-    }
-    false
+    node.attrs
+        .get("isolation")
+        .is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("isolate"))
 }
 
 fn resolve_vp_clip(node: &XmlNode, elem: &Element) -> Option<Mask> {
@@ -24886,14 +24822,18 @@ mod clip_path_and_mask_save_tests {
         let parsed: serde_json::Value = serde_json::from_str(raw).expect("valid bad_values.json");
         let cases = parsed["cases"].as_array().expect("cases array");
         assert!(cases.len() >= 20);
+        let mut wrong = Vec::new();
         for c in cases {
             let name = c["name"].as_str().unwrap();
             let svg = c["svg"].as_str().unwrap();
             let twin = c["twin"].as_str().unwrap();
             let got = crate::geometry::test_json::document_to_test_json(&svg_to_document(svg));
             let want = crate::geometry::test_json::document_to_test_json(&svg_to_document(twin));
-            assert_eq!(got, want, "Item 287 case {name}");
+            if got != want {
+                wrong.push(format!("{name}:\n  got:  {got}\n  want: {want}"));
+            }
         }
+        assert!(wrong.is_empty(), "Item 287 {} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]

@@ -4956,17 +4956,8 @@ private func hasUnresolvedBoundsElem(_ elem: Element) -> Bool {
 }
 
 private func isolationIsolate(_ node: XMLElement) -> Bool {
-    if let v = node.attribute(forName: "isolation")?.stringValue {
-        let t = trimSvgWs(v)
-        if !t.isEmpty { return cssAsciiLower(t) == "isolate" }
-    }
-    if let style = node.attribute(forName: "style")?.stringValue {
-        let sm = flattenParseStyleMap(style)
-        if let v = sm["isolation"] {
-            return cssAsciiLower(trimSvgWs(v)) == "isolate"
-        }
-    }
-    return false
+    guard let v = node.attribute(forName: "isolation")?.stringValue else { return false }
+    return cssAsciiLower(trimSvgWs(v)) == "isolate"
 }
 
 private func resolveVpClip(_ node: XMLElement, _ elem: Element) -> Mask? {
@@ -5619,21 +5610,6 @@ func flattenParseStyleMap(_ style: String) -> [String: String] {
     return map
 }
 
-private func flattenStripStyleProp(_ style: String, _ prop: String) -> String {
-    let propLow = cssAsciiLower(prop)
-    var kept: [String] = []
-    for item in splitCssDeclarations(style) {
-        let trimmed = trimSvgWs(item)
-        if trimmed.isEmpty { continue }
-        if let colon = trimmed.firstIndex(of: ":") {
-            let k = cssAsciiLower(trimSvgWs(String(trimmed[..<colon])))
-            if k == propLow { continue }
-        }
-        kept.append(trimmed)
-    }
-    return kept.joined(separator: "; ")
-}
-
 private func flattenParseOpacity(_ raw: String) -> Double? {
     guard let v = parseSvgNumberOrPct(raw) else { return nil }
     return min(1.0, max(0.0, v))
@@ -5678,13 +5654,8 @@ private func isTier1ContainerAttrs(_ local: String, _ elem: XMLElement) -> Bool 
     }
 }
 
-func flattenAttrOrStyle(_ elem: XMLElement, _ styleMap: [String: String]?, _ name: String) -> String? {
-    if let sm = styleMap, let v = sm[name] { return v }
-    return elem.said(name)
-}
-
-private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]?, _ name: String) -> String? {
-    guard let raw = flattenAttrOrStyle(elem, styleMap, name).map(trimSvgWs),
+private func flattenNonNoneProp(_ elem: XMLElement, _ name: String) -> String? {
+    guard let raw = elem.said(name).map(trimSvgWs),
           !raw.isEmpty, cssAsciiLower(raw) != "none" else { return nil }
     return raw
 }
@@ -5705,8 +5676,8 @@ func overflowClipsFromRaw(_ raw: String?) -> Bool? {
 
 /// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
 /// `auto`, `initial`, or `unset` (taking the first word of a pair).
-func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
-    return overflowClipsFromRaw(flattenAttrOrStyle(elem, styleMap, "overflow")) ?? true
+func nestedSvgClips(_ elem: XMLElement) -> Bool {
+    return overflowClipsFromRaw(elem.said("overflow")) ?? true
 }
 
 private func hasDeepGroup(_ root: XMLElement) -> Bool {
@@ -5787,7 +5758,6 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             _ outcome: inout FlattenOutcome
         ) -> UndoOpened {
             let elem = node.elem
-            let styleMap = elem.said("style").map(flattenParseStyleMap)
 
             var transformCount = 0
             if let t = elem.said("transform").map(trimSvgWs), !t.isEmpty {
@@ -5801,7 +5771,7 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
             var pushedAttrs: [String] = []
             for attr in flattenInheritedAttrs {
-                if let raw = flattenAttrOrStyle(elem, styleMap, attr).map(trimSvgWs),
+                if let raw = elem.said(attr).map(trimSvgWs),
                    !raw.isEmpty && cssAsciiLower(raw) != "inherit" {
                     inherited[attr, default: []].append(carriedLength(attr, raw, node.font, rootFont, rootVw, rootVh))
                     pushedAttrs.append(attr)
@@ -5809,25 +5779,25 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             }
 
             let prevOpacity = opacity
-            if let opS = flattenAttrOrStyle(elem, styleMap, "opacity"), let op = flattenParseOpacity(opS) {
+            if let opS = elem.said("opacity"), let op = flattenParseOpacity(opS) {
                 // Multiplying opacity when opening a group is exact for a single child
                 // and not for siblings that lie over one another; the Row 552 notice covers it.
                 opacity *= op
             }
 
             var hadDisplayNone = false
-            if let disp = flattenAttrOrStyle(elem, styleMap, "display"),
+            if let disp = elem.said("display"),
                cssAsciiLower(trimSvgWs(disp)) == "none" {
                 displayNoneDepth += 1
                 hadDisplayNone = true
             }
 
             if node.svgClips { outcome.droppedClip = true }
-            if flattenNonNoneProp(elem, styleMap, "mask") != nil { outcome.droppedMask = true }
-            if flattenNonNoneProp(elem, styleMap, "filter") != nil { outcome.droppedFilter = true }
+            if flattenNonNoneProp(elem, "mask") != nil { outcome.droppedMask = true }
+            if flattenNonNoneProp(elem, "filter") != nil { outcome.droppedFilter = true }
 
             let prevClipPath = clipPath
-            let myClip = flattenNonNoneProp(elem, styleMap, "clip-path")
+            let myClip = flattenNonNoneProp(elem, "clip-path")
             let visualChildren = node.elemChildren.filter { !flattenNonVisualTags.contains(nodes[$0].local) }
             let hasOwnTf = transformCount > 0
 
@@ -5902,31 +5872,14 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
                 elem.say("display", "none")
             }
             if opacity < 1.0 {
-                var ownOp = 1.0
-                var fromStyle = false
-                if let style = elem.said("style") {
-                    let sm = flattenParseStyleMap(style)
-                    if let opS = sm["opacity"], let v = flattenParseOpacity(opS) {
-                        ownOp = v
-                        fromStyle = true
-                    }
-                }
-                if !fromStyle {
-                    if let opS = elem.said("opacity"), let v = flattenParseOpacity(opS) {
-                        ownOp = v
-                    }
-                } else if let style = elem.said("style") {
-                    let cleaned = flattenStripStyleProp(style, "opacity")
-                    elem.say("style", cleaned.isEmpty ? nil : cleaned)
-                }
+                let ownOp = elem.said("opacity").flatMap(flattenParseOpacity) ?? 1.0
                 // Multiplying opacity when opening a group is exact for a single child
                 // and not for siblings that lie over one another; the Row 552 notice covers it.
                 let combined = min(1.0, max(0.0, opacity * ownOp))
                 elem.say("opacity", String(combined))
             }
             if let cp = clipPath {
-                let styleMap = elem.said("style").map(flattenParseStyleMap)
-                let existing = flattenNonNoneProp(elem, styleMap, "clip-path")
+                let existing = flattenNonNoneProp(elem, "clip-path")
                 if hadOwnTf {
                     outcome.droppedClip = true
                 } else if let ex = existing {
@@ -5963,7 +5916,6 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         }
         let local = elem.tag
         let isContainer = isDeepContainer(local, depth: depth, inText: inText)
-        let styleMap = elem.said("style").map(flattenParseStyleMap)
 
         var font = outerFont
         if depth > 0 {
@@ -5978,7 +5930,7 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             svgVpTf = vp.tf
             childVpW = vp.childW
             childVpH = vp.childH
-            svgClips = nestedSvgClips(elem, styleMap)
+            svgClips = nestedSvgClips(elem)
         } else {
             svgVpTf = nil
             childVpW = vpW
@@ -5990,10 +5942,10 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         let hasClass = !(elem.said("class").map(trimSvgWs)?.isEmpty ?? true)
         let svgNeedsUseFont = local == "svg" && depth > 0 && !font.isFinite
         let hasProtected = isContainer && (
-            flattenNonNoneProp(elem, styleMap, "clip-path") != nil
-                || flattenNonNoneProp(elem, styleMap, "mask") != nil
-                || flattenNonNoneProp(elem, styleMap, "filter") != nil
-                || flattenAttrOrStyle(elem, styleMap, "isolation").map({ cssAsciiLower(trimSvgWs($0)) == "isolate" }) == true
+            flattenNonNoneProp(elem, "clip-path") != nil
+                || flattenNonNoneProp(elem, "mask") != nil
+                || flattenNonNoneProp(elem, "filter") != nil
+                || elem.said("isolation").map({ cssAsciiLower(trimSvgWs($0)) == "isolate" }) == true
                 || hasClass
                 || svgClips
                 || svgNeedsUseFont

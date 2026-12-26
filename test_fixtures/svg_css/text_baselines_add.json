@@ -34,7 +34,7 @@
     {
       "name": "nested_bs_super_and_sub_add_at_own_font_size",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Helvetica\" font-size=\"24\" fill=\"#111\"><tspan baseline-shift=\"super\">A<tspan font-size=\"30\" baseline-shift=\"sub\">BC</tspan></tspan></text></svg>",
-      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Helvetica\" font-size=\"24\" fill=\"#111\"><tspan baseline-shift=\"8\">A</tspan><tspan font-size=\"30\" baseline-shift=\"2\">BC</tspan></text></svg>"
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"60\" y=\"80\" font-family=\"Helvetica\" font-size=\"24\" fill=\"#111\"><tspan baseline-shift=\"13.8\">A</tspan><tspan font-size=\"30\" baseline-shift=\"-3.45\">BC</tspan></text></svg>"
     },
     {
       "name": "nested_bs_inside_textpath_adds",

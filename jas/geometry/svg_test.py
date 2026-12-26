@@ -2501,7 +2501,7 @@ class SettleTextFullTest(absltest.TestCase):
         ts = doc.layers[0].children[0].tspans[0]
         self.assertAlmostEqual(ts.letter_spacing, 0.125, places=6)
         self.assertAlmostEqual(ts.line_height, 1.5, places=6)
-        self.assertAlmostEqual(ts.baseline_shift, 4.0, places=6)  # (16/3)px * 0.75 = 4pt
+        self.assertAlmostEqual(ts.baseline_shift, 6.9, places=6)  # (16 * 0.575)px * 0.75 = 6.9pt
 
     def test_multiline_join_split_and_unanimous_fill_hoist(self):
         # Uniform pitch -> single Text with \n and line-height, unanimous fill hoisted.
@@ -2829,6 +2829,21 @@ class SettleTextFullTest(absltest.TestCase):
         doc_l1 = try_svg_to_document(latin1_decl)
         self.assertIsNotNone(doc_l1)
         self.assertEqual(doc_l1.layers[0].children[0].content, "caf\u00e9")
+
+    def test_foreign_text_and_plain_twin_match_expected_golden(self):
+        import json
+        from pathlib import Path
+        from geometry.test_json import document_to_test_json
+
+        fixtures = Path(__file__).resolve().parents[2] / "test_fixtures"
+        exp_text = (fixtures / "expected" / "foreign_text.json").read_text(encoding="utf-8")
+        exp_plain = (fixtures / "expected" / "foreign_text_plain.json").read_text(encoding="utf-8")
+        self.assertEqual(exp_text, exp_plain)
+        expected = json.loads(exp_text)
+        for name in ("foreign_text", "foreign_text_plain"):
+            svg = (fixtures / "svg" / f"{name}.svg").read_text(encoding="utf-8")
+            got = json.loads(document_to_test_json(svg_to_document(svg)))
+            self.assertEqual(got, expected, name)
 
 
 if __name__ == "__main__":

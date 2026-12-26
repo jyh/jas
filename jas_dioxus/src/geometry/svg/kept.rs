@@ -613,6 +613,7 @@ mod tests {
             _ if at.ends_with("/font_family") => vec![json!("Source Sans 3")],
             _ if at.ends_with("/font_style") => vec![json!("italic")],
             _ if at.ends_with("/font_variant") => vec![json!("small-caps")],
+            _ if at.ends_with("/text_transform") => vec![json!("lowercase"), json!("uppercase")],
             _ if at.ends_with("/text_decoration") => vec![json!("underline"), json!(["underline"])],
             _ if at.ends_with("/Layer/color") => vec![json!("#112233")],
             // In the units the panels write.
