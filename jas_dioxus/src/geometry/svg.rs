@@ -7052,7 +7052,7 @@ fn apply_clip_and_mask_attrs(node: &XmlNode, mut elem: Element) -> Element {
 
     let jas_mask_val = jas_attr(&node.attrs, "mask");
     let std_mask_val = node.attrs.get("mask").map(String::as_str);
-    let saved_mask = if let Some(id) = jas_mask_val.and_then(paint_url_id) {
+    let saved_mask = if let Some(id) = jas_mask_val.and_then(|v| paint_url_id(v)) {
         resolve_mask_node(id.as_str(), &elem, true, None)
     } else if let Some(raw_mask) = std_mask_val {
         if let Some(id) = mask_url_id(raw_mask) {
