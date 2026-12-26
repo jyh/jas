@@ -41,3 +41,21 @@ private func moveLinkedMaskFixtureURL() -> URL {
         #expect(got == want, "\(name): document mismatch")
     }
 }
+
+@Test func polylineControlPointCountAndPositions() {
+    let pts5: [(Double, Double)] = [(0, 0), (10, 7), (20, 0), (30, 7), (40, 0)]
+    let pl5 = Element.polyline(Polyline(points: pts5))
+    #expect(pl5.controlPointCount == 5)
+    #expect(pl5.controlPointPositions.count == 5)
+    for (got, want) in zip(pl5.controlPointPositions, pts5) {
+        #expect(got.0 == want.0 && got.1 == want.1)
+    }
+
+    let pts3: [(Double, Double)] = [(1, 2), (5, 9), (12, 3)]
+    let pl3 = Element.polyline(Polyline(points: pts3))
+    #expect(pl3.controlPointCount == 3)
+    #expect(pl3.controlPointPositions.count == 3)
+    for (got, want) in zip(pl3.controlPointPositions, pts3) {
+        #expect(got.0 == want.0 && got.1 == want.1)
+    }
+}

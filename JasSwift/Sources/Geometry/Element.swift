@@ -1666,6 +1666,7 @@ public enum Element: Equatable {
         case .line: return 2
         case .rect, .ellipse: return 4
         case .polygon(let v): return v.points.count
+        case .polyline(let v): return v.points.count
         case .path(let v): return pathAnchorPoints(v.d).count
         case .textPath(let v): return pathAnchorPoints(v.d).count
         default: return 4
@@ -1683,6 +1684,8 @@ public enum Element: Equatable {
             return [(v.cx, v.cy - v.ry), (v.cx + v.rx, v.cy),
                     (v.cx, v.cy + v.ry), (v.cx - v.rx, v.cy)]
         case .polygon(let v):
+            return v.points
+        case .polyline(let v):
             return v.points
         case .path(let v):
             return pathAnchorPoints(v.d)

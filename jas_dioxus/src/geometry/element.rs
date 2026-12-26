@@ -2421,6 +2421,7 @@ pub fn control_point_count(elem: &Element) -> usize {
         Element::Line(_) => 2,
         Element::Rect(_) | Element::Ellipse(_) => 4,
         Element::Polygon(e) => e.points.len(),
+        Element::Polyline(e) => e.points.len(),
         Element::Path(e) => path_anchor_points(&e.d).len(),
         Element::TextPath(e) => path_anchor_points(&e.d).len(),
         _ => 4, // bounding box corners
@@ -2444,6 +2445,7 @@ pub fn control_points(elem: &Element) -> Vec<(f64, f64)> {
             (e.cx - e.rx, e.cy),
         ],
         Element::Polygon(e) => e.points.clone(),
+        Element::Polyline(e) => e.points.clone(),
         Element::Path(e) => path_anchor_points(&e.d),
         Element::TextPath(e) => path_anchor_points(&e.d),
         _ => bbox_corners(elem.bounds()),
@@ -4944,6 +4946,33 @@ mod tests {
             let got = document_to_test_json(model.document());
             assert_eq!(got, want, "{name}: document mismatch");
         }
+    }
+
+    #[test]
+    fn polyline_control_point_count_and_positions() {
+        let pts5 = vec![(0.0, 0.0), (10.0, 7.0), (20.0, 0.0), (30.0, 7.0), (40.0, 0.0)];
+        let pl5 = Element::Polyline(PolylineElem {
+            points: pts5.clone(),
+            fill: None,
+            stroke: None,
+            common: CommonProps::default(),
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        assert_eq!(control_point_count(&pl5), 5);
+        assert_eq!(control_points(&pl5), pts5);
+
+        let pts3 = vec![(1.0, 2.0), (5.0, 9.0), (12.0, 3.0)];
+        let pl3 = Element::Polyline(PolylineElem {
+            points: pts3.clone(),
+            fill: None,
+            stroke: None,
+            common: CommonProps::default(),
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        assert_eq!(control_point_count(&pl3), 3);
+        assert_eq!(control_points(&pl3), pts3);
     }
 
     #[test]

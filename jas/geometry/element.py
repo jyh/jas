@@ -2920,9 +2920,7 @@ def move_control_points(elem: Element, kind, dx: float, dy: float) -> Element:
     )
     if isinstance(kind, _SelectionPartial) and len(kind.cps) == 0:
         return elem
-    if _is_all(kind, control_point_count(elem)) or (
-        isinstance(elem, Text) and (_is_all(kind, 4) or _is_all(kind, 1))
-    ):
+    if _is_all(kind, control_point_count(elem)):
         return translate_own_points(elem, dx, dy)
     match elem:
         case Line(x1=x1, y1=y1, x2=x2, y2=y2):
@@ -2988,14 +2986,14 @@ def move_control_points(elem: Element, kind, dx: float, dy: float) -> Element:
             return replace(elem, points=tuple(
                 (x + dx, y + dy) if _contains(kind, i) else (x, y)
                 for i, (x, y) in enumerate(pts)))
-        case Text(x=tx, y=ty):
+        case Text():
             # Text supports two CPs: (x, y) for point text, or four
             # corners (x, y), (x+w, y), (x+w, y+h), (x, y+h) for area
             # text. SelectionKind.all translates as a whole; partials
             # would mean resizing the area frame, which is a separate
             # concern (TYPE_TOOL.md §Resize) and not handled here.
             if _is_all(kind, 4) or _is_all(kind, 1):
-                return replace(elem, x=tx + dx, y=ty + dy)
+                return translate_own_points(elem, dx, dy)
             return elem
         case Path(d=d) | TextPath(d=d):
             return replace(elem, d=_move_path_command_points(d, kind, dx, dy))
@@ -3354,7 +3352,7 @@ def control_point_count(elem: Element) -> int:
         return 2
     if isinstance(elem, (Rect, Circle, Ellipse)):
         return 4
-    if isinstance(elem, Polygon):
+    if isinstance(elem, (Polygon, Polyline)):
         return len(elem.points)
     if isinstance(elem, (Path, TextPath)):
         return len(_path_anchor_points(elem.d))
@@ -3407,7 +3405,7 @@ def control_points(elem: Element, resolver: ElementResolver | None = None) -> li
             return [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
         case Ellipse(cx=cx, cy=cy, rx=rx, ry=ry):
             return [(cx, cy - ry), (cx + rx, cy), (cx, cy + ry), (cx - rx, cy)]
-        case Polygon(points=pts):
+        case Polygon(points=pts) | Polyline(points=pts):
             return list(pts)
         case Path(d=d) | TextPath(d=d):
             return _path_anchor_points(d)
