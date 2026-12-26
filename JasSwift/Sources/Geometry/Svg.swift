@@ -14571,96 +14571,6 @@ private func unreadIsRtlScalar(_ sc: UnicodeScalar) -> Bool {
         || (0x1E800...0x1EFFF).contains(cp)
 }
 
-private func unreadIsNumber(_ node: XMLElement, _ p: String, _ unit: String) -> Bool {
-    guard let v = node.attribute(forName: p)?.stringValue else { return true }
-    guard v.hasSuffix(unit) else { return false }
-    return parseSvgNumberStrict(String(v.dropLast(unit.count))) != nil
-}
-
-private func unreadPaintsAsWeDo(_ node: XMLElement) -> Bool {
-    func ourPaint(_ v: String) -> Bool {
-        v == "none"
-            || (v.hasPrefix("url(#") && !cssAsciiLower(v).contains("currentcolor"))
-            || (v.hasPrefix("rgb") && !v.unicodeScalars.contains { $0 == " " || $0 == "%" })
-    }
-    func oneOf(_ p: String, _ words: [String]) -> Bool {
-        node.attribute(forName: p)?.stringValue.map { words.contains($0) } ?? true
-    }
-    for p in ["fill", "stroke"] {
-        if let v = node.attribute(forName: p)?.stringValue, !ourPaint(v) { return false }
-    }
-    for p in ["fill-opacity", "stroke-width", "stroke-opacity", "stroke-miterlimit", "stroke-dashoffset"] {
-        if !unreadIsNumber(node, p, "") { return false }
-    }
-    if let da = node.attribute(forName: "stroke-dasharray")?.stringValue, da != "none" {
-        if !da.split(separator: ",", omittingEmptySubsequences: false).allSatisfy({ parseSvgNumberStrict(String($0)) != nil }) {
-            return false
-        }
-    }
-    return oneOf("stroke-linecap", ["butt", "round", "square"])
-        && oneOf("stroke-linejoin", ["miter", "round", "bevel"])
-}
-
-private func unreadTextIsOurs(_ node: XMLElement, _ ctx: UnreadTextCtx) -> Bool {
-    if ctx.visHidden || node.attribute(forName: "visibility") != nil { return false }
-    for p in ["fill", "stroke", "font-family", "font-size"] {
-        if node.attribute(forName: p) == nil { return false }
-    }
-    guard unreadPaintsAsWeDo(node),
-          node.attribute(forName: "class") == nil,
-          node.attribute(forName: "style")?.stringValue.map(isOurTextStyle) ?? true,
-          !ctx.hasDomBl, !ctx.hasDir, !ctx.paintStroke else { return false }
-    var hasTp = false
-    var stack: [XMLElement] = (node.children ?? []).compactMap { $0 as? XMLElement }
-    while let c = stack.popLast() {
-        let t = c.localName ?? c.name ?? ""
-        if t == "textPath" {
-            hasTp = true
-            if c.attribute(forName: "visibility") != nil
-                || c.attribute(forName: "dominant-baseline") != nil
-                || c.attribute(forName: "baseline-shift") != nil
-                || c.attribute(forName: "direction") != nil
-                || c.attribute(forName: "text-anchor") != nil { return false }
-            stack.append(contentsOf: (c.children ?? []).compactMap { $0 as? XMLElement })
-        } else if t == "tspan" || t == "a" {
-            if c.attribute(forName: "visibility") != nil
-                || c.attribute(forName: "direction") != nil
-                || c.attribute(forName: "text-anchor") != nil { return false }
-            stack.append(contentsOf: (c.children ?? []).compactMap { $0 as? XMLElement })
-        }
-    }
-    if hasTp && (node.attribute(forName: "x") != nil || node.attribute(forName: "y") != nil) { return false }
-    guard unreadIsNumber(node, "x", ""), unreadIsNumber(node, "y", ""),
-          node.attribute(forName: "dx") == nil, node.attribute(forName: "dy") == nil,
-          unreadIsNumber(node, "letter-spacing", "em"), unreadIsNumber(node, "line-height", "pt")
-    else { return false }
-    let strokeProps = [
-        "stroke-width", "stroke-opacity", "stroke-linecap",
-        "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
-    ]
-    func checkTspan(_ c: XMLElement) -> Bool {
-        let kids = (c.children ?? []).compactMap { $0 as? XMLElement }
-        return unreadIsNumber(c, "letter-spacing", "em")
-            && unreadIsNumber(c, "line-height", "")
-            && (unreadIsNumber(c, "baseline-shift", "pt") || unreadIsNumber(c, "baseline-shift", ""))
-            && unreadPaintsAsWeDo(c)
-            && c.attribute(forName: "style") == nil
-            && c.attribute(forName: "class") == nil
-            && (c.attribute(forName: "stroke") != nil || !strokeProps.contains(where: { c.attribute(forName: $0) != nil }))
-            && !kids.contains(where: { ($0.localName ?? $0.name ?? "") == "tspan" })
-    }
-    for c in (node.children ?? []).compactMap({ $0 as? XMLElement }) {
-        let ct = c.localName ?? c.name ?? ""
-        if ct == "tspan" && !checkTspan(c) { return false }
-        if ct == "textPath" {
-            for k in (c.children ?? []).compactMap({ $0 as? XMLElement }) {
-                if (k.localName ?? k.name ?? "") == "tspan" && !checkTspan(k) { return false }
-            }
-        }
-    }
-    return true
-}
-
 private struct UnreadTextNodeMeta {
     var parent: Int?
     var tag: String
@@ -14689,7 +14599,7 @@ private func unreadScanText(
     _ ctx: UnreadTextCtx,
     found: inout Set<String>
 ) {
-    let ours = unreadTextIsOurs(textNode, ctx)
+    let ours = !(ctx.visHidden || ctx.hasDomBl || ctx.hasDir || ctx.paintStroke) && isOurText(textNode)
     var nodesMeta: [UnreadTextNodeMeta] = []
     var rawChars: [(UnicodeScalar, Int, Bool, Bool)] = []
 
