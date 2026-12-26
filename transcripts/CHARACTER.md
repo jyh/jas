@@ -612,30 +612,11 @@ the two shapes agree: with a stale 12pt panel over a 30pt element, the
 panel-derived value (14.4) would have been written out as an explicit
 `14.4pt` while the other ports wrote nothing.
 
-The law governs both routes that write the document. The
-**whole-element** route lifts each selected element's own sixteen
-attributes, overwrites the edited group, and writes back — per
-element, so a mixed selection keeps each element's values, and each
-element supplies its own siblings. The **per-range** route (an active
-edit session with a character range) builds the same panel override
-template and then clears every field outside the group, so
-`merge_tspan_overrides` leaves the range's other attributes alone;
-groups with no tspan-level representation (the glyph scales, kerning)
-now **return before touching the document** rather than splitting the
-tspans and pushing an undo step that changes nothing. The **caret**
-route primes the edit session's pending next-typed-character override
-and touches no document, so its replace-the-whole-template semantics
-are unchanged and remain banked below.
-
-Both tspan routes reach the sibling rule through a *second spelling* of
-it, and deliberately so: a tspan stores these attributes in a different
-shape (an optional numeric baseline shift, a token-array decoration), so
-its override BUILDERS read panel state rather than a base. The panel
-state is therefore normalised once — `cp_with_element_siblings` in Rust,
-`characterPanelWithElementSiblings` in Swift — before the builder sees
-it, and each port carries a test asserting the normalised path returns
-exactly what the law returns directly. One rule, two representations,
-pinned equal.
+The law governs every route. The **whole-element** route lifts each
+selected element's own sixteen attributes, overwrites the edited group,
+and writes back: per element, so a mixed selection keeps each element's
+values, and each element supplies its own siblings. While a text is being
+typed in, the edit is for a part of it, and the next section says how.
 
 The law is stated in the live reference
 (`workspace_interpreter/character_law.py`: `CHARACTER_EDIT_GROUPS` is
@@ -664,6 +645,51 @@ is the one field where the arms differ by design: the two nullable arms
 omit it, because absence is the sentinel for Auto; Rust must carry the
 declared 14.4, because its `f64` has no absence to offer.
 
+### The same law on a part of a text
+
+While a text is being typed in, an edit in the panel is for the letters
+selected, or, with a bare caret, for the letter typed next. There is no
+second law for these. A text is made of pieces, and a piece holds a
+setting of its own only where it differs from the text's; so a piece is
+**drawn with** its own settings, laid over the text's. The law is asked
+with those as the base, and what it answers for the edited group is
+written on the piece. Every other setting of the piece stays as it is.
+
+- **On a range**, each piece in it is asked by itself. Underline over
+  `ab` (struck through) and `cd` (plain) gives `ab` both lines and `cd`
+  one. A setting that comes out equal to the text's own is taken off the
+  piece again, and neighbours that are then the same become one piece.
+- **At a caret**, the answer waits for the next letter. The letter is
+  drawn with what the piece it joins is drawn with (between two pieces,
+  the one before the caret), and with what earlier edits left waiting. So
+  edits add up: Bold, then a size, then a letter gives a bold letter of
+  that size. An edit that equals the text's own setting waits too, for
+  the letter may join a piece that has another: Underline given back in
+  the middle of underlined letters gives a letter with no line. Nothing
+  of the document changes until the letter is typed, and moving the caret
+  drops what waits.
+- **A letter already typed keeps what it has.** Bold, `x`, Underline,
+  `y` gives a bold `x` and a bold, underlined `y`. A colour picked while
+  typing follows the same rule.
+- **What a piece can not hold is not written.** The glyph scales and the
+  kerning have no place on a piece, so an edit of one while typing does
+  nothing at all, not even an undo step. Superscript and Subscript are in
+  the follow-ups below.
+
+One case differs between the apps. A Leading that is cleared (Auto) on a
+piece with a size of its own, in a text with a leading of its own, takes
+120% of the TEXT's size in Rust, whose panel state must hold a number,
+and of the piece's size in the reference and in Swift, which can hold
+none.
+
+The reference states it as `attrs_over` (what a piece is drawn with),
+`range_with_field` and `letter_with_field`; the apps as `attrs_over` /
+`attrsOver`, `press_on_piece` / `pressOnPiece` and `piece_a_letter_joins`
+/ `pieceALetterJoins`. Two shared files pin it:
+`test_fixtures/character_apply/panel_presses.json`, whole presses in a
+typing session with every piece at the end, and `panel_edit_routes.json`,
+one press on one piece in a text whose value the panel can not write.
+
 ### Follow-ups banked here
 
 1. **The sibling apply that is still whole-rebuild.**
@@ -676,21 +702,12 @@ declared 14.4, because its `f64` has no absence to offer.
    `sync_paragraph_panel_from_selection` in Rust. Paragraph is the next
    panel in line; the STROKE → CHARACTER → PARAGRAPH baton is handed
    over in `transcripts/STROKE.md`'s follow-ups.
-2. **The caret route is not field-scoped.** It rebuilds the WHOLE
-   pending next-typed-character template from panel state (diffed
-   against the element) and replaces the session's override wholesale.
-   Its siblings now come from the element like everywhere else, but a
-   click still primes all sixteen attributes rather than the edited
-   group. The fix is to restrict the template to the group and MERGE
-   instead of replacing, so successive clicks accumulate per group; it
-   touches no document either way, which is why it is banked and not
-   rushed.
-3. **A range write cannot express three groups.** `Tspan` carries no
+2. **A range write cannot express three groups.** `Tspan` carries no
    glyph scales and no kerning mode, so per-range Kerning / Horizontal
    Scale / Vertical Scale write nothing at all (deliberately: stamping
    the panel's OTHER attributes instead is what this law forbids).
    Unblocked by adding those fields to the tspan model.
-4. **Super / sub on a RANGE is a live equivalence gap.** The two ports'
+3. **Super / sub on a RANGE is a live equivalence gap.** The two ports'
    tspan builders disagree, and did before this wave: Swift encodes
    super / sub as a baseline offset *plus* a 0.7× font-size shrink,
    while Rust writes no baseline shift at all when a toggle is on
@@ -701,49 +718,6 @@ declared 14.4, because its `f64` has no absence to offer.
    right: the honest fix is a keyword-capable tspan baseline shift,
    after which both ports write the keyword and the canvas applies the
    shrink at render time as it does for element-level super / sub.
-5. **The same defect class, one level down: a RANGE's siblings still
-   come from the ELEMENT.** This wave fixed "the sibling comes from the
-   element, not from panel state" — but on the two tspan routes the
-   base handed to the normaliser is `character_attrs_of(elem)` /
-   `CharacterAttrs(element: elem)`, i.e. the ELEMENT's attributes, not
-   the range's own effective tspan values (`app_state.rs:2393` and
-   `Effects.swift:1621` for the range route; the caret route at
-   `app_state.rs:2344` / `Effects.swift:1586` reads the same base).
-   So the destructive case the wave was about survives one level down.
-   Reproduced live, in two clicks a user can actually make: select a
-   range and click Strikethrough (the range's tspan gets
-   `["line-through"]`, the element stays `"none"`), then click Underline
-   on the same range. The sibling strikethrough is read as `false` from
-   the ELEMENT, the group writes a bare `underline`, and the range's own
-   decoration is gone — `["line-through"]` → `["underline"]`, the
-   identical failure the element-level rule was written to stop.
-   Symmetric in both ports (same base, same outcome), so it is not an
-   equivalence break, which is the only reason it is banked rather than
-   fixed here.
-
-   It is also UNTESTED. Swift's
-   `charRangeDecorationEditKeepsTheElementsStrikethrough` reads as
-   coverage but is not: its fixture puts the decoration on the ELEMENT
-   (`modelWithTextRange(decoration: "line-through")`), which is the case
-   that already works. No arm has a vector where the range's tspan
-   carries a decoration the element lacks.
-
-   The fix shape is the one follow-up 2 needs as well: build the base
-   from the range's EFFECTIVE values (the tspan's own attribute where it
-   has one, the element's where it does not), and MERGE the group's
-   result into the range rather than replacing the token list. Naming it
-   here rather than leaving it implicit, per the corner-case doctrine —
-   a corner case that destroys user data is not allowed to be silent.
-6. **`buildPanelFullOverrides` builds a whole tspan to throw most of it
-   away.** Swift's per-range route constructs the full sixteen-attribute
-   override tspan (`Effects.swift:1172`) and then clears everything
-   outside the edited group with `restrictTspanOverrides`. Correct, and
-   Rust does the same, but it means every per-range edit pays for
-   deriving fifteen values it will discard — including the super / sub
-   font-size shrink whose clearing is load-bearing (follow-up 4). A
-   group-directed builder would make the restriction structural instead
-   of subtractive, and would remove the class of bug where a newly added
-   attribute is derived but forgotten by the restrict table.
 
 ## Panel-to-selection wiring status
 
