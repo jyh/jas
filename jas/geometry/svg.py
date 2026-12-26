@@ -14153,6 +14153,8 @@ def _css_validate_std_prop(prop: str, value: str, parent_geom: dict[str, str]) -
             if low in _CSS_WIDE_KEYWORDS or low == "revert-layer":
                 return (prop, low)
             return (prop, low) if _unread_eval_fv_longhand(lh_idx, low) is not None else None
+        if not _unread_is_valid_css_box_prop(prop[3:], t):
+            return None
         return (prop, t)
     if prop in _CSS_GEOMETRY_PROPERTIES:
         norm = _resolve_css_geometry_value(prop, value, parent_geom)
@@ -14892,6 +14894,8 @@ def _prenormalize_css_rule_decls(prop: str, value: str, include_unread_css: bool
         vlow = _ascii_lower(t_val)
         if vlow == "revert-layer":
             return [(dest_u, "revert-layer", False, False, False)]
+        if not _unread_is_valid_css_box_prop(prop, t_val):
+            return []
         out_u: list[tuple[str, str, bool, bool, bool]] = [(dest_u, t_val, False, False, False)]
         if prop == "outline":
             out_u.append(("_u_outline-style", "", False, False, False))
@@ -20560,27 +20564,126 @@ _UNREAD_TEXT_FEAT_TABLE: tuple[tuple[str, int, tuple[str, ...], str], ...] = (
 )
 
 
-def _unread_len_is_zero(tok: str) -> bool:
+def _unread_css_len_px(tok: str, allow_pct: bool = True, allow_neg: bool = False) -> float | None:
+    """Parse a CSS `<length>` (or `<length-percentage>` when `allow_pct`) for CSS box
+    properties. Non-zero lengths require a CSS unit, including inside `calc()`."""
     low = _ascii_lower(_trim_svg_ws(tok))
     if not low:
-        return False
-    if low == "0":
-        return True
+        return None
+    if _is_css_calc(low):
+        v = _eval_css_calc(
+            low, mode="length", whole=100.0, font=16.0, root_font=16.0,
+            root_vw=300.0, root_vh=150.0, allow_unitless=False, allow_pct=allow_pct,
+        )
+        if v is None:
+            return None
+        return v if allow_neg else max(0.0, v)
     parsed = _split_css_number_and_unit(low)
-    return parsed is not None and parsed[0] == 0.0 and (parsed[1] == "" or parsed[1] in _CSS_LENGTH_UNITS)
+    if parsed is None:
+        return None
+    val, unit = parsed
+    if not allow_neg and val < 0.0:
+        return None
+    if unit == "":
+        return 0.0 if val == 0.0 else None
+    if unit == "%":
+        return val if allow_pct else None
+    if unit in _CSS_LENGTH_UNITS:
+        return val
+    return None
+
+
+def _unread_is_line_width(tok: str) -> bool:
+    low = _ascii_lower(_trim_svg_ws(tok))
+    if low in ("thin", "medium", "thick"):
+        return True
+    return _unread_css_len_px(tok, allow_pct=False, allow_neg=False) is not None
+
+
+def _unread_is_valid_css_box_prop(prop: str, raw: str) -> bool:
+    """Validate CSS length-bearing box properties (`padding*`, `border-width*`,
+    `outline-width`, `border*`, `outline`, `box-shadow`) so unitless non-zero
+    lengths and unitless `calc(...)` declarations are dropped as in CSS."""
+    low = _ascii_lower(_trim_svg_ws(raw))
+    if not low:
+        return False
+    if low in _CSS_WIDE_KEYWORDS or low == "revert-layer":
+        return True
+    if prop in ("padding", "padding-top", "padding-right", "padding-bottom", "padding-left"):
+        toks = _split_css_top_level_ws(raw)
+        max_n = 4 if prop == "padding" else 1
+        return 1 <= len(toks) <= max_n and all(
+            _unread_css_len_px(t, allow_pct=True, allow_neg=False) is not None for t in toks
+        )
+    if prop in ("border-width", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "outline-width"):
+        toks = _split_css_top_level_ws(raw)
+        max_n = 4 if prop == "border-width" else 1
+        return 1 <= len(toks) <= max_n and all(_unread_is_line_width(t) for t in toks)
+    if prop in ("border", "border-top", "border-right", "border-bottom", "border-left", "outline"):
+        toks = _split_css_top_level_ws(raw)
+        if not (1 <= len(toks) <= 3):
+            return False
+        is_outline = prop == "outline"
+        seen_w = seen_s = seen_c = False
+        for t in toks:
+            tl = _ascii_lower(t)
+            is_st = (tl == "none" or tl in _UNREAD_OUTLINE_STYLES) if is_outline else (tl in ("none", "hidden") or tl in _UNREAD_LINE_STYLES)
+            if not seen_s and is_st:
+                seen_s = True
+            elif not seen_w and _unread_is_line_width(t):
+                seen_w = True
+            elif not seen_c and ((is_outline and tl == "invert") or _parse_color_opt(t, current_color=_BLACK_CSS, allow_transparent=True) is not None):
+                seen_c = True
+            else:
+                return False
+        return True
+    if prop == "box-shadow":
+        if low == "none":
+            return True
+        layers = _split_css_top_level(raw, ",")
+        if not layers:
+            return False
+        for layer in layers:
+            toks = _split_css_top_level_ws(layer)
+            if not toks:
+                return False
+            seen_inset = seen_color = in_lens = done_lens = False
+            len_count = 0
+            for t in toks:
+                tl = _ascii_lower(t)
+                if tl == "inset":
+                    if seen_inset:
+                        return False
+                    seen_inset = True
+                    if in_lens:
+                        done_lens = True
+                        in_lens = False
+                elif _unread_css_len_px(t, allow_pct=False, allow_neg=(len_count != 2)) is not None:
+                    if done_lens or len_count >= 4:
+                        return False
+                    in_lens = True
+                    len_count += 1
+                elif not seen_color and _parse_color_opt(t, current_color=_BLACK_CSS, allow_transparent=True) is not None:
+                    seen_color = True
+                    if in_lens:
+                        done_lens = True
+                        in_lens = False
+                else:
+                    return False
+            if not (2 <= len_count <= 4):
+                return False
+        return True
+    return True
+
+
+def _unread_len_is_zero(tok: str) -> bool:
+    v = _unread_css_len_px(tok, allow_pct=False, allow_neg=False)
+    return v is not None and v == 0.0
 
 
 def _unread_len_is_pos(tok: str) -> bool:
-    low = _ascii_lower(_trim_svg_ws(tok))
-    if not low:
-        return False
-    parsed = _split_css_number_and_unit(low)
-    if parsed is not None:
-        return parsed[0] > 0.0 and (parsed[1] == "" or parsed[1] in _CSS_LENGTH_UNITS)
-    if _is_css_calc(low):
-        v = _flatten_svg_length_px(low, 100.0, 16.0, 16.0, 300.0, 150.0)
-        return v is not None and v > 0.0
-    return False
+    v = _unread_css_len_px(tok, allow_pct=True, allow_neg=False)
+    return v is not None and v > 0.0
 
 
 def _unread_update_text_feat_mask(node: ET.Element, mask: int) -> int:
@@ -20797,7 +20900,8 @@ def _unread_root_box_is_visible(node: ET.Element) -> bool:
         if bsv and any(t in _UNREAD_LINE_STYLES for t in _split_svg_ws(bsv)):
             bw_key = bsp.replace("-style", "-width")
             bw_v = _ascii_lower(_trim_svg_ws(node.attrib.get(bw_key) or node.attrib.get("_u_border-width") or ""))
-            if not (bw_v and all(_unread_len_is_zero(t) for t in _split_svg_ws(bw_v))):
+            bw_toks = _split_css_top_level_ws(bw_v) if bw_v else []
+            if not (bw_toks and all(_unread_len_is_zero(t) for t in bw_toks)):
                 return True
     for pp in ("_u_padding", "_u_padding-top", "_u_padding-right", "_u_padding-bottom", "_u_padding-left"):
         pv = _trim_svg_ws(node.attrib.get(pp) or "")

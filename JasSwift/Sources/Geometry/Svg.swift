@@ -12012,6 +12012,9 @@ private func cssValidateStdProp(_ prop: String, _ value: String, _ parentGeom: [
             }
             return unreadEvalFvLonghand(lhIdx, low) != nil ? (prop, low) : nil
         }
+        if !unreadIsValidCssBoxProp(String(prop.dropFirst(3)), t) {
+            return nil
+        }
         return (prop, t)
     }
     if geometryProperties.contains(prop) {
@@ -12793,6 +12796,9 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String, includeUnrea
         if trimmed.isEmpty { return [] }
         if cssSame(cssAsciiLower(trimmed), "revert-layer") {
             return [(destU, "revert-layer", false, false, false)]
+        }
+        if !unreadIsValidCssBoxProp(prop, trimmed) {
+            return []
         }
         var out: [(String, String, Bool, Bool, Bool)] = [(destU, trimmed, false, false, false)]
         switch prop {
@@ -14797,31 +14803,115 @@ private func unreadIsClipBoxWord(_ tok: String) -> Bool {
     }
 }
 
-private func unreadLenIsZero(_ tok: String) -> Bool {
+private func unreadCssLenPx(_ tok: String, allowPct: Bool, allowNeg: Bool) -> Double? {
     let low = cssAsciiLower(trimSvgWs(tok))
-    if low.isEmpty { return false }
-    if low == "0" { return true }
-    if let (v, u) = splitCssNumberAndUnit(low) {
-        return v == 0.0 && (u.isEmpty || cssLengthUnits.contains(u))
+    if low.isEmpty { return nil }
+    if isCssCalc(low) {
+        guard let v = evalCssCalc(
+            low, mode: .length, whole: 100.0, font: 16.0, rootFont: 16.0,
+            rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: allowPct, pctAsNumber: false
+        ) else { return nil }
+        return allowNeg ? v : max(0.0, v)
     }
-    return false
+    guard let (val, unit) = splitCssNumberAndUnit(low) else { return nil }
+    if !allowNeg && val < 0.0 { return nil }
+    if unit.isEmpty { return val == 0.0 ? 0.0 : nil }
+    if unit == "%" { return allowPct ? val : nil }
+    return cssLengthUnits.contains(unit) ? val : nil
+}
+
+private func unreadIsLineWidth(_ tok: String) -> Bool {
+    let low = cssAsciiLower(trimSvgWs(tok))
+    if low == "thin" || low == "medium" || low == "thick" { return true }
+    return unreadCssLenPx(tok, allowPct: false, allowNeg: false) != nil
+}
+
+private func unreadIsValidCssBoxProp(_ prop: String, _ raw: String) -> Bool {
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty { return false }
+    if cssWideKeyword(low) != nil || low == "revert-layer" { return true }
+    switch prop {
+    case "padding", "padding-top", "padding-right", "padding-bottom", "padding-left":
+        let toks = splitCssTopLevelWs(raw)
+        let maxN = (prop == "padding") ? 4 : 1
+        return toks.count >= 1 && toks.count <= maxN
+            && toks.allSatisfy { unreadCssLenPx($0, allowPct: true, allowNeg: false) != nil }
+    case "border-width", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "outline-width":
+        let toks = splitCssTopLevelWs(raw)
+        let maxN = (prop == "border-width") ? 4 : 1
+        return toks.count >= 1 && toks.count <= maxN && toks.allSatisfy(unreadIsLineWidth)
+    case "border", "border-top", "border-right", "border-bottom", "border-left", "outline":
+        let toks = splitCssTopLevelWs(raw)
+        guard toks.count >= 1 && toks.count <= 3 else { return false }
+        let isOutline = (prop == "outline")
+        var seenW = false
+        var seenS = false
+        var seenC = false
+        for t in toks {
+            let tl = cssAsciiLower(t)
+            let isSt = isOutline
+                ? (tl == "none" || unreadIsOutlineStyle(tl))
+                : (tl == "none" || tl == "hidden" || unreadIsLineStyle(tl))
+            if !seenS && isSt {
+                seenS = true
+            } else if !seenW && unreadIsLineWidth(t) {
+                seenW = true
+            } else if !seenC
+                && ((isOutline && tl == "invert")
+                    || parseCssColor4WithCurrent(t, allowTransparent: true, currentColor: c4BlackCss) != nil)
+            {
+                seenC = true
+            } else {
+                return false
+            }
+        }
+        return true
+    case "box-shadow":
+        if low == "none" { return true }
+        let layers = splitCssTopLevel(raw, sep: ",")
+        if layers.isEmpty { return false }
+        for layer in layers {
+            let toks = splitCssTopLevelWs(layer)
+            if toks.isEmpty { return false }
+            var seenInset = false
+            var seenColor = false
+            var inLens = false
+            var doneLens = false
+            var lenCount = 0
+            for t in toks {
+                let tl = cssAsciiLower(t)
+                if tl == "inset" {
+                    if seenInset { return false }
+                    seenInset = true
+                    if inLens { doneLens = true; inLens = false }
+                } else if unreadCssLenPx(t, allowPct: false, allowNeg: lenCount != 2) != nil {
+                    if doneLens || lenCount >= 4 { return false }
+                    inLens = true
+                    lenCount += 1
+                } else if !seenColor
+                    && parseCssColor4WithCurrent(t, allowTransparent: true, currentColor: c4BlackCss) != nil
+                {
+                    seenColor = true
+                    if inLens { doneLens = true; inLens = false }
+                } else {
+                    return false
+                }
+            }
+            if lenCount < 2 || lenCount > 4 { return false }
+        }
+        return true
+    default:
+        return true
+    }
+}
+
+private func unreadLenIsZero(_ tok: String) -> Bool {
+    unreadCssLenPx(tok, allowPct: false, allowNeg: false) == 0.0
 }
 
 private func unreadLenIsPos(_ tok: String) -> Bool {
-    let low = cssAsciiLower(trimSvgWs(tok))
-    if low.isEmpty { return false }
-    if let (v, u) = splitCssNumberAndUnit(low) {
-        return v > 0.0 && (u.isEmpty || cssLengthUnits.contains(u))
-    }
-    if isCssCalc(low) {
-        if let v = evalCssCalc(
-            low, mode: .length, whole: 100.0, font: 16.0, rootFont: 16.0,
-            rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: true, pctAsNumber: false
-        ) {
-            return v > 0.0
-        }
-    }
-    return false
+    guard let v = unreadCssLenPx(tok, allowPct: true, allowNeg: false) else { return false }
+    return v > 0.0
 }
 
 private func unreadUpdateTextFeatMask(_ node: XMLElement, _ startMask: UInt32) -> UInt32 {
@@ -15086,7 +15176,7 @@ private func unreadRootBoxIsVisible(_ node: XMLElement) -> Bool {
                     ?? node.attribute(forName: "_u_border-width")?.stringValue
                     ?? ""
             ))
-            let bwToks = splitSvgWs(bwV)
+            let bwToks = bwV.isEmpty ? [] : splitCssTopLevelWs(bwV)
             let allZero = !bwToks.isEmpty && bwToks.allSatisfy(unreadLenIsZero)
             if !allZero { return true }
         }

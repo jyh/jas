@@ -14132,6 +14132,9 @@ fn css_validate_std_prop(prop: &str, value: &str, parent_geom: &HashMap<String, 
             }
             return unread_eval_fv_longhand(lh_idx, &low).map(|_| ("_u_", low));
         }
+        if !unread_is_valid_css_box_prop(&prop[3..], t) {
+            return None;
+        }
         return Some(("_u_", t.to_string()));
     }
     if GEOMETRY_PROPERTIES.contains(&prop) {
@@ -15019,6 +15022,9 @@ fn prenormalize_css_rule_decls(prop: &str, value: &str, include_unread_css: bool
         if trimmed.is_empty() { return Vec::new(); }
         if trimmed.eq_ignore_ascii_case("revert-layer") {
             return vec![(dest_u, "revert-layer".to_string(), false, false, false)];
+        }
+        if !unread_is_valid_css_box_prop(prop, trimmed) {
+            return Vec::new();
         }
         let mut out = vec![(dest_u, trimmed.to_string(), false, false, false)];
         match prop {
@@ -17010,28 +17016,13 @@ fn unread_is_clip_box_word(tok: &str) -> bool {
     matches!(tok, "border-box" | "padding-box" | "content-box" | "margin-box" | "fill-box" | "stroke-box" | "view-box")
 }
 
-fn unread_len_is_zero(tok: &str) -> bool {
+fn unread_css_len_px(tok: &str, allow_pct: bool, allow_neg: bool) -> Option<f64> {
     let low = trim_svg_ws(tok).to_ascii_lowercase();
     if low.is_empty() {
-        return false;
-    }
-    if low == "0" {
-        return true;
-    }
-    foreign::split_css_number_and_unit(&low)
-        .is_some_and(|(v, u)| v == 0.0 && (u.is_empty() || CSS_LENGTH_UNITS.contains(&u)))
-}
-
-fn unread_len_is_pos(tok: &str) -> bool {
-    let low = trim_svg_ws(tok).to_ascii_lowercase();
-    if low.is_empty() {
-        return false;
-    }
-    if let Some((v, u)) = foreign::split_css_number_and_unit(&low) {
-        return v > 0.0 && (u.is_empty() || CSS_LENGTH_UNITS.contains(&u));
+        return None;
     }
     if foreign::is_css_calc(&low) {
-        return foreign::eval_css_calc(
+        let v = foreign::eval_css_calc(
             &low,
             foreign::CalcMode::Length,
             100.0,
@@ -17040,12 +17031,146 @@ fn unread_len_is_pos(tok: &str) -> bool {
             300.0,
             150.0,
             false,
-            true,
+            allow_pct,
             false,
-        )
-        .is_some_and(|v| v > 0.0);
+        )?;
+        return Some(if allow_neg { v } else { v.max(0.0) });
     }
-    false
+    let (val, unit) = foreign::split_css_number_and_unit(&low)?;
+    if !allow_neg && val < 0.0 {
+        return None;
+    }
+    if unit.is_empty() {
+        return (val == 0.0).then_some(0.0);
+    }
+    if unit == "%" {
+        return allow_pct.then_some(val);
+    }
+    CSS_LENGTH_UNITS.contains(&unit).then_some(val)
+}
+
+fn unread_is_line_width(tok: &str) -> bool {
+    let low = trim_svg_ws(tok).to_ascii_lowercase();
+    if matches!(low.as_str(), "thin" | "medium" | "thick") {
+        return true;
+    }
+    unread_css_len_px(tok, false, false).is_some()
+}
+
+fn unread_is_valid_css_box_prop(prop: &str, raw: &str) -> bool {
+    let low = trim_svg_ws(raw).to_ascii_lowercase();
+    if low.is_empty() {
+        return false;
+    }
+    if is_css_wide_keyword(&low) || low == "revert-layer" {
+        return true;
+    }
+    match prop {
+        "padding" | "padding-top" | "padding-right" | "padding-bottom" | "padding-left" => {
+            let toks = split_css_top_level_ws(raw);
+            let max_n = if prop == "padding" { 4 } else { 1 };
+            (1..=max_n).contains(&toks.len())
+                && toks.iter().all(|t| unread_css_len_px(t, true, false).is_some())
+        }
+        "border-width"
+        | "border-top-width"
+        | "border-right-width"
+        | "border-bottom-width"
+        | "border-left-width"
+        | "outline-width" => {
+            let toks = split_css_top_level_ws(raw);
+            let max_n = if prop == "border-width" { 4 } else { 1 };
+            (1..=max_n).contains(&toks.len()) && toks.iter().all(|t| unread_is_line_width(t))
+        }
+        "border" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" => {
+            let toks = split_css_top_level_ws(raw);
+            if !(1..=3).contains(&toks.len()) {
+                return false;
+            }
+            let is_outline = prop == "outline";
+            let (mut seen_w, mut seen_s, mut seen_c) = (false, false, false);
+            for t in toks {
+                let tl = t.to_ascii_lowercase();
+                let is_st = if is_outline {
+                    tl == "none" || unread_is_outline_style(&tl)
+                } else {
+                    matches!(tl.as_str(), "none" | "hidden") || unread_is_line_style(&tl)
+                };
+                if !seen_s && is_st {
+                    seen_s = true;
+                } else if !seen_w && unread_is_line_width(t) {
+                    seen_w = true;
+                } else if !seen_c
+                    && ((is_outline && tl == "invert")
+                        || color4::parse_css_color4_with_current(t, true, Some(color4::BLACK_CSS)).is_some())
+                {
+                    seen_c = true;
+                } else {
+                    return false;
+                }
+            }
+            true
+        }
+        "box-shadow" => {
+            if low == "none" {
+                return true;
+            }
+            let layers = split_css_top_level(raw, b',');
+            if layers.is_empty() {
+                return false;
+            }
+            for layer in layers {
+                let toks = split_css_top_level_ws(layer);
+                if toks.is_empty() {
+                    return false;
+                }
+                let (mut seen_inset, mut seen_color, mut in_lens, mut done_lens) = (false, false, false, false);
+                let mut len_count = 0usize;
+                for t in toks {
+                    let tl = t.to_ascii_lowercase();
+                    if tl == "inset" {
+                        if seen_inset {
+                            return false;
+                        }
+                        seen_inset = true;
+                        if in_lens {
+                            done_lens = true;
+                            in_lens = false;
+                        }
+                    } else if unread_css_len_px(t, false, len_count != 2).is_some() {
+                        if done_lens || len_count >= 4 {
+                            return false;
+                        }
+                        in_lens = true;
+                        len_count += 1;
+                    } else if !seen_color
+                        && color4::parse_css_color4_with_current(t, true, Some(color4::BLACK_CSS)).is_some()
+                    {
+                        seen_color = true;
+                        if in_lens {
+                            done_lens = true;
+                            in_lens = false;
+                        }
+                    } else {
+                        return false;
+                    }
+                }
+                if !(2..=4).contains(&len_count) {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+fn unread_len_is_zero(tok: &str) -> bool {
+    unread_css_len_px(tok, false, false).is_some_and(|v| v == 0.0)
+}
+
+fn unread_len_is_pos(tok: &str) -> bool {
+    unread_css_len_px(tok, true, false).is_some_and(|v| v > 0.0)
 }
 
 fn unread_update_text_feat_mask(node: &XmlNode, mut mask: u32) -> u32 {
@@ -17347,8 +17472,8 @@ fn unread_root_box_is_visible(node: &XmlNode) -> bool {
                 .or_else(|| node.attrs.get("_u_border-width"))
                 .map(|s| trim_svg_ws(s).to_ascii_lowercase())
                 .unwrap_or_default();
-            let all_zero = !bw_v.is_empty()
-                && bw_v.split(is_svg_ws_char).filter(|t| !t.is_empty()).all(unread_len_is_zero);
+            let bw_toks = if bw_v.is_empty() { Vec::new() } else { split_css_top_level_ws(&bw_v) };
+            let all_zero = !bw_toks.is_empty() && bw_toks.iter().all(|t| unread_len_is_zero(t));
             if !all_zero {
                 return true;
             }

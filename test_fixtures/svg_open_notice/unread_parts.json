@@ -2224,6 +2224,134 @@
       "expected_kinds": [],
       "expected_sentence": null,
       "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_padding_unitless_nonzero_dropped_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"padding:5\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_padding_calc_unitless_dropped_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"padding:calc(5)\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_padding_mixed_unit_and_unitless_dropped_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"padding:10px 5\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_padding_valid_then_unitless_keeps_valid_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"padding:10px;padding:5\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: CSS box styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "css_box_padding_calc_px_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"padding:calc(2px + 3px)\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: CSS box styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "css_box_padding_zero_and_percent_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"padding:0 10%\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: CSS box styles.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "css_box_padding_var_unitless_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"--p:10px 5;padding:var(--p)\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_border_unitless_width_dropped_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"border:5 solid red\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_border_calc_unitless_width_dropped_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"border:calc(5) solid red\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_border_width_zero_then_unitless_keeps_zero_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"border-style:solid;border-width:0;border-width:5\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_border_width_calc_zero_px_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"border-style:solid;border-width:calc(0px + 0px)\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_outline_unitless_width_dropped_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\" style=\"outline:5 solid red\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_outline_width_zero_then_calc_unitless_keeps_zero_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\" style=\"outline-style:solid;outline-width:0;outline-width:calc(5)\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_shadow_unitless_dropped_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"box-shadow:5 5 red\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "css_box_shadow_valid_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" style=\"box-shadow:2px 2px 4px rgba(0, 0, 0, 0.3)\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"60\" fill=\"#06c\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "css_box"
+      ],
+      "expected_sentence": "This file has things that were left out: CSS box styles.",
+      "expected_overwrite_visible": true
     }
   ]
 }
