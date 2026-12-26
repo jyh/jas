@@ -58,16 +58,15 @@ public enum TransformApply {
         let base: Transform
         switch axis {
         case "horizontal":
-            base = Transform.shear(k, 0)
+            base = Transform.shear(-k, 0)
         case "vertical":
-            base = Transform.shear(0, k)
+            base = Transform.shear(0, -k)
         case "custom":
-            // Custom-axis shear = R(-axisAngle) * shear(k, 0) * R(axisAngle).
-            // The selection is rotated so the custom axis becomes
-            // horizontal, sheared horizontally, then rotated back.
-            let rBack = Transform.rotate(axisAngleDeg)
-            let rFwd = Transform.rotate(-axisAngleDeg)
-            let s = Transform.shear(k, 0)
+            // Custom-axis shear = R_ccw(axisAngle) * shear(-k, 0) * R_ccw(-axisAngle).
+            // On a y-down document Transform.rotate(-a) turns CCW by a.
+            let rBack = Transform.rotate(-axisAngleDeg)
+            let rFwd = Transform.rotate(axisAngleDeg)
+            let s = Transform.shear(-k, 0)
             base = rBack.multiply(s).multiply(rFwd)
         default:
             base = Transform.identity

@@ -5376,9 +5376,9 @@ fn render_slider(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
-    let min = el.get("min").and_then(|m| m.as_i64()).unwrap_or(0);
-    let max = el.get("max").and_then(|m| m.as_i64()).unwrap_or(100);
-    let step = el.get("step").and_then(|s| s.as_i64()).unwrap_or(1);
+    let min = super::widget_commit::resolved_bound(el, "min", Some(&**ctx)).map(|v| v as i64).unwrap_or(0);
+    let max = super::widget_commit::resolved_bound(el, "max", Some(&**ctx)).map(|v| v as i64).unwrap_or(100);
+    let step = super::widget_commit::resolved_bound(el, "step", Some(&**ctx)).map(|v| v as i64).unwrap_or(1);
     let style = build_style(el, ctx);
 
     let slider_panel_kind = rctx.panel_kind;
@@ -5593,16 +5593,15 @@ fn render_number_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
     // Row 318: the leaf's accessible name, on the control itself.
     let ax_name = crate::interpreter::foreach::leaf_ax_label(el, ctx);
     let id = get_id(el);
-    let min = el.get("min").and_then(|m| m.as_f64()).unwrap_or(0.0);
-    let max = el.get("max").and_then(|m| m.as_f64()).unwrap_or(100.0);
-    // Declared bounds drive clamp-on-commit. Undeclared → no clamp (e.g.
-    // Tracking is signed and has no yaml-declared min/max).
-    let min_clamp = el.get("min").and_then(|m| m.as_f64());
-    let max_clamp = el.get("max").and_then(|m| m.as_f64());
+    // Declared or bound (`bind.min` / `bind.max`) bounds drive clamp-on-commit (Item 272).
+    let min_clamp = super::widget_commit::resolved_bound(el, "min", Some(&**ctx));
+    let max_clamp = super::widget_commit::resolved_bound(el, "max", Some(&**ctx));
+    let min = min_clamp.unwrap_or(0.0);
+    let max = max_clamp.unwrap_or(100.0);
     // HTML <input type="number"> defaults to step=1 (integers only).
     // Read the YAML step if present; fall back to "any" so fields
     // without an explicit step accept arbitrary decimals.
-    let step_attr: String = match el.get("step").and_then(|s| s.as_f64()) {
+    let step_attr: String = match super::widget_commit::resolved_bound(el, "step", Some(&**ctx)) {
         Some(n) => format!("{n}"),
         None => "any".to_string(),
     };
@@ -5796,8 +5795,8 @@ fn render_length_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) ->
         .unwrap_or(2);
     let placeholder = el.get("placeholder").and_then(|p| p.as_str()).unwrap_or("").to_string();
     let nullable = el.get("nullable").and_then(|n| n.as_bool()).unwrap_or(false);
-    let min_clamp = el.get("min").and_then(|m| m.as_f64());
-    let max_clamp = el.get("max").and_then(|m| m.as_f64());
+    let min_clamp = super::widget_commit::resolved_bound(el, "min", Some(&**ctx));
+    let max_clamp = super::widget_commit::resolved_bound(el, "max", Some(&**ctx));
     let style = build_style(el, ctx);
 
     let bind_expr = el
@@ -15144,21 +15143,22 @@ mod tests {
 
     // ── SHEAR-FIELD: shear apply (single / preserves-shear / multi) ────────
     /// Decompose a transform's shear angle (degrees) directly, mirroring the
-    /// reference read-back: shear = atan((a*c + b*d) / (a*d - b*c)).
+    /// reference read-back: shear = -atan((a*c + b*d) / (a*d - b*c)).
     fn decomposed_shear_deg(t: &crate::geometry::element::Transform) -> f64 {
         let det = t.a * t.d - t.b * t.c;
-        ((t.a * t.c + t.b * t.d) / det).atan().to_degrees()
+        -(((t.a * t.c + t.b * t.d) / det).atan().to_degrees())
     }
 
     #[test]
     fn props_apply_shear() {
-        // T2: rect 100x50 at origin, apply shear 30 -> decomposed shear ~= 30.
+        // T2: rect 100x50 at origin, apply shear 30 -> c = -tan(30deg), decomposed shear ~= +30.
         let mut st = AppState::new();
         select_first_rect(&mut st, None); // rect (0,0,100,50)
         apply_properties_panel_field(&mut st, "prop_shear", &serde_json::json!(30.0));
         let doc = st.tab().unwrap().model.document();
         let e = doc.get_element(&vec![0, 0]).unwrap();
         let t = e.transform().expect("transform set by shear");
+        assert!((t.c + 30.0_f64.to_radians().tan()).abs() < 1e-6, "c={}", t.c);
         assert!((decomposed_shear_deg(t) - 30.0).abs() < 1e-4,
             "shear={}", decomposed_shear_deg(t));
     }
@@ -15166,7 +15166,7 @@ mod tests {
     #[test]
     fn props_rotation_preserves_shear() {
         // T3: apply shear 30 THEN rotation 45 -> decomposed shear ~= 30 AND
-        // rotation atan2(b,a) ~= 45 (the rotation upgrade keeps the shear).
+        // CCW rotation -atan2(b,a) ~= 45 (the rotation upgrade keeps the shear).
         let mut st = AppState::new();
         select_first_rect(&mut st, None); // rect (0,0,100,50)
         apply_properties_panel_field(&mut st, "prop_shear", &serde_json::json!(30.0));
@@ -15176,7 +15176,7 @@ mod tests {
         let t = e.transform().expect("transform set");
         assert!((decomposed_shear_deg(t) - 30.0).abs() < 1e-4,
             "shear={}", decomposed_shear_deg(t));
-        let rot = t.b.atan2(t.a).to_degrees();
+        let rot = -t.b.atan2(t.a).to_degrees();
         assert!((rot - 45.0).abs() < 1e-4, "rot={}", rot);
     }
 

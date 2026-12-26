@@ -9,7 +9,7 @@ description: >
   `6` a hexagon, and so on. It is the simplest concept: a pure parametric
   generator with no inputs and no constraints.
 params:
-  - { name: sides,  type: number, default: 6 }
+  - { name: sides,  type: number, default: 6, min: 3, max: 1000 }
   - { name: radius, type: number, default: 50 }
 closed: true
 generator: |

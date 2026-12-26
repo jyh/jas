@@ -944,7 +944,7 @@ private func pathLetters() -> Double {
 /// on the left half of the final `E` types before `e`.
 @Test func row625CaretAndPressAfterSharpSInCapitals() throws {
     // 1. TypeTool
-    let textSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#
+    let textSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#
     let doc = svgToDocument(textSvg)
     let model = Model(document: doc), ctx = context(model)
     guard case .text(let t) = doc.getElement([0, 0]) else { Issue.record("no text"); return }
@@ -974,7 +974,7 @@ private func pathLetters() -> Double {
     }
 
     // Multi-line Home/End and ArrowUp/ArrowDown keep source indices exact across `ß` -> `SS`.
-    let multiSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">straße\nstraße</text></g></svg>"
+    let multiSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" style=\"text-transform: uppercase;\" fill=\"rgb(0,0,0)\" stroke=\"none\">straße\nstraße</text></g></svg>"
     let model3 = Model(document: svgToDocument(multiSvg)), ctx3 = context(model3)
     let tool3 = TypeTool()
     click(tool3, ctx3, (t.x + 1.0, midY))
@@ -990,7 +990,7 @@ private func pathLetters() -> Double {
     #expect(s3.insertion == 0, "ArrowUp from start of line 2 lands at source index 0")
 
     // 2. TypeOnPathTool
-    let pathSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#
+    let pathSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#
     let pDoc = svgToDocument(pathSvg)
     guard case .textPath(let tp) = pDoc.getElement([0, 0]) else { Issue.record("no textPath"); return }
     let pLay = layoutPathElement(tp, letters: pathLetterWidths(tp))
@@ -1067,7 +1067,7 @@ private func pathLetters() -> Double {
     #expect(both.toDrawn(-1) == 0 && both.toDrawn(9) == 4 && both.toSource(-1) == 0 && both.toSource(9) == 4)
 
     // 2. Mid-line ArrowUp / ArrowDown on "ßab\nßab" in capitals.
-    let udSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">ßab\nßab</text></g></svg>"
+    let udSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" style=\"text-transform: uppercase;\" fill=\"rgb(0,0,0)\" stroke=\"none\">ßab\nßab</text></g></svg>"
     let udDoc = svgToDocument(udSvg)
     guard case .text(let udT) = udDoc.getElement([0, 0]) else { Issue.record("no ud text"); return }
     let udLay = anchored(udT, textAsDrawn(udT).layout)
@@ -1082,7 +1082,7 @@ private func pathLetters() -> Double {
     #expect(udS.insertion == 6, "ArrowDown after 'a' on line 1 must land after 'a' on line 2 (source 6)")
 
     // 3. Plain TypeTool drawn selection for last letter 'e' (source 5..6): blue under 'E' alone.
-    let plainSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#
+    let plainSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#
     let pDoc = svgToDocument(plainSvg)
     guard case .text(let pt) = pDoc.getElement([0, 0]) else { Issue.record("no plain text"); return }
     let pLay = anchored(pt, textAsDrawn(pt).layout)
@@ -1101,7 +1101,7 @@ private func pathLetters() -> Double {
     // 4. Moved text (`dx` on second tspan): measured in cased letters ("STR" + "ASSE"),
     //    caret at source 6 at right of 'E', drawn selection (5, 6) under moved 'E',
     //    and press on left half of moved 'E' types before 'e'.
-    let movedSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">str<tspan dx="0.5em">aße</tspan></text></g></svg>"#
+    let movedSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none">str<tspan dx="0.5em">aße</tspan></text></g></svg>"#
     let mDoc = svgToDocument(movedSvg)
     guard case .text(let mt) = mDoc.getElement([0, 0]) else { Issue.record("no moved text"); return }
     #expect(isNudged(mt), "tspan with dx must be nudged")
@@ -1136,7 +1136,7 @@ private func pathLetters() -> Double {
     }
 
     // 5. TypeOnPathTool drawn selection (5, 6) and drawn caret at 6.
-    let pathSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#
+    let pathSvg = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#
     let tpDoc = svgToDocument(pathSvg)
     guard case .textPath(let tp) = tpDoc.getElement([0, 0]) else { Issue.record("no textPath"); return }
     let tpLay = layoutPathElement(tp, letters: pathLetterWidths(tp))

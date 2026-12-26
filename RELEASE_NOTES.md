@@ -22,6 +22,10 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — SVG import, text, mask, CSS, and blending batch (trial, not for merging)
+
+This trial compile branch bundles the 19 Part B SVG import, CSS cascade, text baseline and shift, alpha mask, blending isolation, and panel expression changes so the Rust and Swift test suites can be compiled on CI before the settled batch replaces it. Saved drawings with nested `<svg>` viewports, CSS math functions, text baselines, transparent `<tspan>` runs, alpha masks, or isolated blending now render more closely to browsers instead of dropping or miscomputing those properties.
+
 ## 2026-12-25 — Saved masks on scaled shapes and live copies match the canvas picture (every app)
 
 **Affects:** a saved SVG containing a masked shape scaled with Scale Strokes on, or an inverted or Clip-off mask on a live copy, a group or layer holding a live copy, or a scaled shape.

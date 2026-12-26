@@ -1,0 +1,75 @@
+{
+  "description": "Item 301: transparent on <tspan> fill/stroke resolves to explicit none rather than inheriting the parent <text> paint.",
+  "cases": [
+    {
+      "name": "tspan_fill_attr_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan fill=\"transparent\">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan fill=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_fill_upper_ws_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan fill=\" TRANSPARENT \">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan fill=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_fill_style_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan style=\"fill:transparent\">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan fill=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_fill_rule_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><style>.k{fill:transparent}</style><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan class=\"k\">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan fill=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_stroke_attr_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#fff\" stroke=\"#c03020\" stroke-width=\"3\">AB<tspan stroke=\"transparent\">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#fff\" stroke=\"#c03020\" stroke-width=\"3\">AB<tspan stroke=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_stroke_upper_ws_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#fff\" stroke=\"#c03020\" stroke-width=\"3\">AB<tspan stroke=\" TRANSPARENT \">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#fff\" stroke=\"#c03020\" stroke-width=\"3\">AB<tspan stroke=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_stroke_style_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#fff\" stroke=\"#c03020\" stroke-width=\"3\">AB<tspan style=\"stroke:transparent\">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#fff\" stroke=\"#c03020\" stroke-width=\"3\">AB<tspan stroke=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_stroke_rule_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><style>.k{stroke:transparent}</style><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#fff\" stroke=\"#c03020\" stroke-width=\"3\">AB<tspan class=\"k\">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#fff\" stroke=\"#c03020\" stroke-width=\"3\">AB<tspan stroke=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_current_color_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan color=\"transparent\" fill=\"currentColor\">CD</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan fill=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_nested_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">A<tspan fill=\"transparent\">B<tspan fill=\"#06c\">C</tspan>D</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">A<tspan fill=\"none\">B<tspan fill=\"#06c\">C</tspan>D</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_nested_bold_inherits_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">A<tspan fill=\"transparent\">B<tspan font-weight=\"bold\">C</tspan></tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">A<tspan fill=\"none\">B<tspan font-weight=\"bold\">C</tspan></tspan></text></svg>"
+    },
+    {
+      "name": "tspan_text_path_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><path id=\"p\" d=\"M10 80H200\" fill=\"none\"/><text font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\"><textPath href=\"#p\">AB<tspan fill=\"transparent\">CD</tspan></textPath></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><path id=\"p\" d=\"M10 80H200\" fill=\"none\"/><text font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\"><textPath href=\"#p\">AB<tspan fill=\"none\">CD</tspan></textPath></text></svg>"
+    },
+    {
+      "name": "tspan_anchor_transparent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<a fill=\"transparent\">CD</a></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">AB<tspan fill=\"none\">CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_fill_transparent_with_stroke",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">A<tspan fill=\"transparent\" stroke=\"#06c\" stroke-width=\"2\">B</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"10\" y=\"60\" font-family=\"Arial\" font-size=\"40\" fill=\"#c03020\">A<tspan fill=\"none\" stroke=\"#06c\" stroke-width=\"2\">B</tspan></text></svg>"
+    }
+  ]
+}

@@ -111,19 +111,31 @@ class PropertiesPanelAttrsSyncTest(absltest.TestCase):
         return store.get_panel("properties_panel_content", key)
 
     def test_shear_from_transform(self):
-        # ShearX(45deg): matrix (a=1,b=0,c=1,d=1) -> shear angle atan(1) = 45.
+        from algorithms.transform_apply import shear_matrix
+        # SHEAR_TOOL.md: c = -tan(angle), so c=+1 reads -45deg and shear_matrix(+30, "horizontal") reads +30deg.
         store = self._store()
         m = _model([Rect(x=0, y=0, width=10, height=10,
                          transform=Transform(a=1, b=0, c=1, d=1, e=0, f=0))], [0])
         sync_properties_panel_from_selection(store, m)
-        self.assertAlmostEqual(self._panel(store, "prop_shear"), 45.0, places=3)
+        self.assertAlmostEqual(self._panel(store, "prop_shear"), -45.0, places=3)
+        m2 = _model([Rect(x=0, y=0, width=10, height=10,
+                          transform=shear_matrix(30.0, "horizontal", 0.0, 5.0, 5.0))], [0])
+        sync_properties_panel_from_selection(store, m2)
+        self.assertAlmostEqual(self._panel(store, "prop_shear"), 30.0, places=3)
 
     def test_rotation_from_transform(self):
+        from algorithms.transform_apply import rotate_matrix
         store = self._store()
+        # SVG Transform.rotate(90) is CW in y-down space, so CCW display is -90.
         m = _model([Rect(x=0, y=0, width=10, height=10,
                          transform=Transform.rotate(90))], [0])
         sync_properties_panel_from_selection(store, m)
-        self.assertAlmostEqual(self._panel(store, "prop_rotation"), 90.0, places=3)
+        self.assertAlmostEqual(self._panel(store, "prop_rotation"), -90.0, places=3)
+        # Rotate Options rotate_matrix(+45) must display as +45.0 in Properties.
+        m2 = _model([Rect(x=0, y=0, width=10, height=10,
+                          transform=rotate_matrix(45.0, 5.0, 5.0))], [0])
+        sync_properties_panel_from_selection(store, m2)
+        self.assertAlmostEqual(self._panel(store, "prop_rotation"), 45.0, places=3)
 
     def test_opacity_as_percent(self):
         store = self._store()

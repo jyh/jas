@@ -1230,7 +1230,7 @@ mod tests {
     /// the end of the drawn letters.
     #[test]
     fn row625_path_caret_and_press_after_sharp_s_in_capitals() {
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#;
         let doc = crate::geometry::svg::svg_to_document(svg);
         let mut model = Model::new(doc, None);
         let Element::TextPath(tp) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no textpath") };
@@ -1273,7 +1273,7 @@ mod tests {
         use crate::geometry::element::Transform;
         use crate::painter::recording::{Command, RecordingPainter};
 
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none"><textPath path="M20,60 L380,60">straße</textPath></text></g></svg>"#;
         let doc = crate::geometry::svg::svg_to_document(svg);
         let mut model = Model::new(doc, None);
         let Element::TextPath(tp) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no textpath") };

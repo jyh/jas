@@ -2189,12 +2189,14 @@ fn draw_bbox_ghost(
             let dy = cy - py;
             if shift {
                 if dx.abs() >= dy.abs() {
-                    let denom = (py - ry).abs().max(1e-9);
-                    let k = dx / denom;
+                    let dy_ref = py - ry;
+                    let denom = if dy_ref < 0.0 { -(-dy_ref).max(1e-9) } else { dy_ref.max(1e-9) };
+                    let k = -dx / denom;
                     transform_apply::shear_matrix(k.atan().to_degrees(), "horizontal", 0.0, rx, ry)
                 } else {
-                    let denom = (px - rx).abs().max(1e-9);
-                    let k = dy / denom;
+                    let dx_ref = px - rx;
+                    let denom = if dx_ref < 0.0 { -(-dx_ref).max(1e-9) } else { dx_ref.max(1e-9) };
+                    let k = -dy / denom;
                     transform_apply::shear_matrix(k.atan().to_degrees(), "vertical", 0.0, rx, ry)
                 }
             } else {
@@ -2204,8 +2206,8 @@ fn draw_bbox_ghost(
                 let perp_x = -ay / axis_len;
                 let perp_y = ax / axis_len;
                 let perp_dist = (cx - px) * perp_x + (cy - py) * perp_y;
-                let k = perp_dist / axis_len;
-                let axis_angle_deg = ay.atan2(ax).to_degrees();
+                let k = -perp_dist / axis_len;
+                let axis_angle_deg = (-ay).atan2(ax).to_degrees();
                 transform_apply::shear_matrix(k.atan().to_degrees(), "custom", axis_angle_deg, rx, ry)
             }
         }

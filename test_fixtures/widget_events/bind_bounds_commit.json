@@ -1,0 +1,210 @@
+{
+  "_doc": "Shared bind-bound clamping corpus (Item 272, Half 1). Verifies that parse_commit / parseCommit resolves min/max/step bounds under widget.bind (both constant expressions and context-bound expressions like Concepts panel p.min/p.max), falling back to literal widget bounds when present.",
+  "cases": [
+    {
+      "name": "literal_bounds_clamp_high",
+      "widget": {
+        "type": "number_input",
+        "min": 3,
+        "max": 1000
+      },
+      "ctx": {},
+      "text": "1000000000",
+      "expect": 1000.0
+    },
+    {
+      "name": "bind_const_bounds_clamp_high",
+      "widget": {
+        "type": "number_input",
+        "bind": {
+          "min": "3",
+          "max": "1000"
+        }
+      },
+      "ctx": {},
+      "text": "1000000000",
+      "expect": 1000.0
+    },
+    {
+      "name": "bind_const_bounds_clamp_low",
+      "widget": {
+        "type": "number_input",
+        "bind": {
+          "min": "3",
+          "max": "1000"
+        }
+      },
+      "ctx": {},
+      "text": "1",
+      "expect": 3.0
+    },
+    {
+      "name": "bind_const_bounds_clamp_negative",
+      "widget": {
+        "type": "number_input",
+        "bind": {
+          "min": "3",
+          "max": "1000"
+        }
+      },
+      "ctx": {},
+      "text": "-5",
+      "expect": 3.0
+    },
+    {
+      "name": "bind_expr_concepts_sides_clamp_high",
+      "widget": {
+        "type": "number_input",
+        "bind": {
+          "value": "p.value",
+          "min": "p.min",
+          "max": "p.max"
+        }
+      },
+      "ctx": {
+        "p": {
+          "name": "sides",
+          "value": 6,
+          "min": 3,
+          "max": 1000
+        }
+      },
+      "text": "1000000000",
+      "expect": 1000.0
+    },
+    {
+      "name": "bind_expr_concepts_sides_clamp_low",
+      "widget": {
+        "type": "number_input",
+        "bind": {
+          "value": "p.value",
+          "min": "p.min",
+          "max": "p.max"
+        }
+      },
+      "ctx": {
+        "p": {
+          "name": "sides",
+          "value": 6,
+          "min": 3,
+          "max": 1000
+        }
+      },
+      "text": "2",
+      "expect": 3.0
+    },
+    {
+      "name": "bind_expr_concepts_steps_clamp_high",
+      "widget": {
+        "type": "number_input",
+        "bind": {
+          "value": "p.value",
+          "min": "p.min",
+          "max": "p.max"
+        }
+      },
+      "ctx": {
+        "p": {
+          "name": "steps",
+          "value": 64,
+          "min": 2,
+          "max": 10000
+        }
+      },
+      "text": "9999999",
+      "expect": 10000.0
+    },
+    {
+      "name": "bind_expr_missing_max_unbounded",
+      "widget": {
+        "type": "number_input",
+        "bind": {
+          "value": "p.value",
+          "min": "p.min",
+          "max": "p.max"
+        }
+      },
+      "ctx": {
+        "p": {
+          "name": "radius",
+          "value": 50
+        }
+      },
+      "text": "120",
+      "expect": 120.0
+    },
+    {
+      "name": "bind_expr_length_input_clamp",
+      "widget": {
+        "type": "length_input",
+        "unit": "pt",
+        "bind": {
+          "min": "p.min",
+          "max": "p.max"
+        }
+      },
+      "ctx": {
+        "p": {
+          "min": 1,
+          "max": 500
+        }
+      },
+      "text": "999pt",
+      "expect": 500.0
+    },
+    {
+      "name": "bind_expr_slider_clamp_and_step",
+      "widget": {
+        "type": "slider",
+        "bind": {
+          "min": "p.min",
+          "max": "p.max",
+          "step": "p.step"
+        }
+      },
+      "ctx": {
+        "p": {
+          "min": 0,
+          "max": 100,
+          "step": 10
+        }
+      },
+      "text": "137",
+      "expect": 100.0
+    },
+    {
+      "name": "bind_numeric_literal_in_bind_map",
+      "widget": {
+        "type": "number_input",
+        "bind": {
+          "min": 3,
+          "max": 1000
+        }
+      },
+      "ctx": {},
+      "text": "5000",
+      "expect": 1000.0
+    },
+    {
+      "name": "bind_expr_slider_step_in_range",
+      "widget": {
+        "type": "slider",
+        "id": "s_step",
+        "bind": {
+          "min": "p.min",
+          "max": "p.max",
+          "step": "p.step"
+        }
+      },
+      "ctx": {
+        "p": {
+          "min": 0,
+          "max": 100,
+          "step": 10
+        }
+      },
+      "text": "37",
+      "expect": 40.0
+    }
+  ]
+}

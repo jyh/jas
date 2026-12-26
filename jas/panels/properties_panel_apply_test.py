@@ -95,7 +95,8 @@ class ApplyPropertiesFieldTest(absltest.TestCase):
         ctrl = _ctrl([Rect(x=0, y=0, width=100, height=50)], [0])
         apply_properties_field(ctrl, "rotation", 90)
         t = _elem(ctrl).transform
-        self.assertAlmostEqual(math.degrees(math.atan2(t.b, t.a)), 90.0, places=4)
+        # CCW +90deg on y-down screen gives atan2(b, a) == -90deg (b < 0).
+        self.assertAlmostEqual(-math.degrees(math.atan2(t.b, t.a)), 90.0, places=4)
         # evaluated bbox swaps to 50 x 100
         _, _, w, h = selection_evaluated_bounds(ctrl.model.document)
         self.assertAlmostEqual(w, 50.0, places=6)
@@ -138,12 +139,23 @@ class ApplyPropertiesFieldTest(absltest.TestCase):
         _, _, w, h = selection_evaluated_bounds(ctrl.model.document)
         self.assertAlmostEqual(w, 10.0, places=4)
         self.assertAlmostEqual(h, 110.0, places=4)
+        # CCW +90deg on y-down screen: b == -1 on both elements.
+        self.assertAlmostEqual(_elem(ctrl, 0).transform.b, -1.0, places=6)
+        self.assertAlmostEqual(_elem(ctrl, 1).transform.b, -1.0, places=6)
+        # Multi-selection delta from a non-zero starting rotation (30deg CCW -> 90deg CCW).
+        from geometry.element import Transform
+        ctrl2 = _ctrl([Rect(x=0, y=0, width=10, height=10, transform=Transform.rotate(-30)),
+                       Rect(x=100, y=0, width=10, height=10)], [0, 1])
+        apply_properties_field(ctrl2, "rotation", 90)
+        self.assertAlmostEqual(_elem(ctrl2, 0).transform.b, -1.0, places=6)
+        self.assertAlmostEqual(_elem(ctrl2, 1).transform.b, -math.sin(math.radians(60)), places=6)
 
     def test_shear_sets_angle(self):
         from workspace_interpreter.effects import _shear_angle_deg
         ctrl = _ctrl([Rect(x=0, y=0, width=100, height=50)], [0])
         apply_properties_field(ctrl, "shear", 30)
         t = _elem(ctrl).transform
+        self.assertAlmostEqual(t.c, -math.tan(math.radians(30)), places=6)
         self.assertAlmostEqual(
             _shear_angle_deg((t.a, t.b, t.c, t.d, t.e, t.f)), 30.0, places=4)
 
@@ -157,7 +169,7 @@ class ApplyPropertiesFieldTest(absltest.TestCase):
         t = _elem(ctrl).transform
         self.assertAlmostEqual(
             _shear_angle_deg((t.a, t.b, t.c, t.d, t.e, t.f)), 30.0, places=4)
-        self.assertAlmostEqual(math.degrees(math.atan2(t.b, t.a)),
+        self.assertAlmostEqual(-math.degrees(math.atan2(t.b, t.a)),
                                45.0, places=4)
 
     def test_shear_multi_selection_shears_group(self):
@@ -171,6 +183,8 @@ class ApplyPropertiesFieldTest(absltest.TestCase):
         self.assertAlmostEqual(w, 120.0, places=4)
         self.assertAlmostEqual(h, 10.0, places=4)
         self.assertAlmostEqual(x, -5.0, places=4)
+        self.assertAlmostEqual(_elem(ctrl, 0).transform.c, -1.0, places=6)
+        self.assertAlmostEqual(_elem(ctrl, 1).transform.c, -1.0, places=6)
 
     def test_no_selection_does_not_raise(self):
         ctrl = _ctrl([Rect(x=0, y=0, width=10, height=10)], [])

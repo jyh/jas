@@ -181,7 +181,31 @@ pub fn allowed_events(kind: &str) -> Vec<&'static str> {
 
 /// A declared bound, or `None`. A bool is not a number here (serde agrees).
 fn declared_bound(widget: &serde_json::Value, key: &str) -> Option<f64> {
-    widget.get(key).and_then(serde_json::Value::as_f64)
+    widget.get(key).and_then(serde_json::Value::as_f64).filter(|n| n.is_finite())
+}
+
+/// Resolve a numeric bound (`min` / `max` / `step`) from `widget[key]`, or
+/// else from `widget["bind"][key]` evaluated against `ctx` (Item 272).
+pub fn resolved_bound(
+    widget: &serde_json::Value,
+    key: &str,
+    ctx: Option<&serde_json::Value>,
+) -> Option<f64> {
+    if let Some(v) = declared_bound(widget, key) {
+        return Some(v);
+    }
+    let bind = widget.get("bind")?.as_object()?;
+    let raw = bind.get(key)?;
+    if let Some(n) = raw.as_f64().filter(|n| n.is_finite()) {
+        return Some(n);
+    }
+    let expr_str = raw.as_str()?;
+    let empty = serde_json::json!({});
+    let scope = ctx.unwrap_or(&empty);
+    match crate::interpreter::expr::eval(expr_str, scope) {
+        crate::interpreter::expr_types::Value::Number(n) if n.is_finite() => Some(n),
+        _ => None,
+    }
 }
 
 /// An option's declared value, written as the reference's `str()` writes it,
@@ -257,8 +281,18 @@ pub fn option_rows(options: &serde_json::Value) -> Option<Vec<serde_json::Value>
 /// The text a person committed, parsed by the widget's kind. `None` is a
 /// refusal (`BadValue`); `Some(Value::Null)` is a cleared nullable length.
 pub fn parse_commit(widget: &serde_json::Value, text: &str) -> Option<serde_json::Value> {
+    parse_commit_with_ctx(widget, text, None)
+}
+
+/// Same as [`parse_commit`] with an optional evaluation scope so bounds under
+/// `widget["bind"]` (e.g. `min: "p.min"`, `max: "p.max"`) reach the clamp (Item 272).
+pub fn parse_commit_with_ctx(
+    widget: &serde_json::Value,
+    text: &str,
+    ctx: Option<&serde_json::Value>,
+) -> Option<serde_json::Value> {
     use serde_json::{json, Value};
-    let (lo, hi) = (declared_bound(widget, "min"), declared_bound(widget, "max"));
+    let (lo, hi) = (resolved_bound(widget, "min", ctx), resolved_bound(widget, "max", ctx));
     match widget.get("type").and_then(Value::as_str).unwrap_or("") {
         "number_input" => number_input_commit(text, lo, hi).map(|v| json!(v)),
         "length_input" => {
@@ -273,7 +307,7 @@ pub fn parse_commit(widget: &serde_json::Value, text: &str) -> Option<serde_json
         // A number, clamped; snapped to `step` from `min`; clamped again, so a
         // `max` off the step grid is unreachable, as on an HTML range input.
         "slider" => number_input_commit(text, lo, hi).map(|v| {
-            json!(clamp_to_declared(snap_to_step(v, lo, declared_bound(widget, "step")), lo, hi))
+            json!(clamp_to_declared(snap_to_step(v, lo, resolved_bound(widget, "step", ctx)), lo, hi))
         }),
         // ONE number v, clamped (finding 13, step 2b): the Color Picker strip's
         // pick (`color_util::strip_value`) never reads a u.
@@ -412,6 +446,20 @@ fn json_value_eq(a: &serde_json::Value, b: &serde_json::Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+
+    #[test]
+    fn bind_bounds_commit_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "widget_events/bind_bounds_commit.json"));
+        let data: Value = serde_json::from_str(raw).expect("valid bind_bounds_commit.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 10);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let got = parse_commit_with_ctx(&c["widget"], c["text"].as_str().unwrap(), Some(&c["ctx"]));
+            let want = c["expect"].as_f64().unwrap();
+            assert_eq!(got.and_then(|v| v.as_f64()), Some(want), "{name}");
+        }
+    }
 
     #[test]
     fn only_a_bare_state_init_is_a_two_way_bind() {

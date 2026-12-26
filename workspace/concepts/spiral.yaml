@@ -9,7 +9,7 @@ description: >
   the concept that exercises the `closed: false` path of the format. Unlike a
   closed polygon, the first and last samples are not joined.
 params:
-  - { name: steps,      type: number, default: 64 }
+  - { name: steps,      type: number, default: 64, min: 2, max: 10000 }
   - { name: angle_step, type: number, default: 30 }
   - { name: r0,         type: number, default: 5 }
   - { name: growth,     type: number, default: 2 }

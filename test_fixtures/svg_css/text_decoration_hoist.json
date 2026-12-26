@@ -1,0 +1,65 @@
+{
+  "description": "Item 298: do not hoist uniform child tspan paint onto a <text> carrying underline/overline/line-through text-decoration.",
+  "cases": [
+    {
+      "name": "underline_single_tspan_keeps_text_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"#e04020\"><tspan fill=\"#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"rgb(224,64,32)\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(16,160,96)\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "underline_css_style_keeps_text_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" style=\"text-decoration:underline;fill:#e04020\"><tspan style=\"fill:#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"rgb(224,64,32)\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(16,160,96)\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "overline_keeps_text_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"overline\" fill=\"#e04020\"><tspan fill=\"#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"overline\" fill=\"rgb(224,64,32)\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(16,160,96)\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "line_through_keeps_text_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"line-through\" fill=\"#e04020\"><tspan fill=\"#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"line-through\" fill=\"rgb(224,64,32)\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(16,160,96)\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "underline_uppercase_keeps_text_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"UNDERLINE\" fill=\"#e04020\"><tspan fill=\"#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"rgb(224,64,32)\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(16,160,96)\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "underline_default_black_keeps_text_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\"><tspan fill=\"#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"rgb(0,0,0)\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(16,160,96)\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "underline_text_fill_none_keeps_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"none\"><tspan fill=\"#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"none\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(16,160,96)\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "underline_fill_opacity_keeps_text_opacity",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"#e04020\"><tspan fill-opacity=\"0.2\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"rgb(224,64,32)\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(224,64,32)\" fill-opacity=\"0.2\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "underline_keeps_text_stroke_when_tspan_stroke_none",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"#e04020\" stroke=\"#2060d0\" stroke-width=\"3\"><tspan stroke=\"none\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"rgb(224,64,32)\" stroke=\"rgb(32,96,208)\" stroke-width=\"3\" stroke-miterlimit=\"4\" xml:space=\"preserve\"><tspan stroke=\"none\">ABC</tspan></text></g></svg>"
+    },
+    {
+      "name": "underline_two_tspans_keeps_text_fill",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"#e04020\"><tspan fill=\"#10a060\">A</tspan><tspan fill=\"#10a060\">BC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"underline\" fill=\"rgb(224,64,32)\" stroke=\"none\" xml:space=\"preserve\"><tspan fill=\"rgb(16,160,96)\">A</tspan><tspan fill=\"rgb(16,160,96)\">BC</tspan></text></g></svg>"
+    },
+    {
+      "name": "control_no_text_decoration_still_hoists",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" fill=\"#e04020\"><tspan fill=\"#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" fill=\"rgb(16,160,96)\" stroke=\"none\" xml:space=\"preserve\">ABC</text></g></svg>"
+    },
+    {
+      "name": "control_text_decoration_none_still_hoists",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" text-decoration=\"none\" fill=\"#e04020\"><tspan fill=\"#10a060\">ABC</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\"><g inkscape:groupmode=\"layer\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"32\" fill=\"rgb(16,160,96)\" stroke=\"none\" xml:space=\"preserve\">ABC</text></g></svg>"
+    }
+  ]
+}

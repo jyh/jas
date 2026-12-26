@@ -43,7 +43,8 @@ pub(crate) use crate::interpreter::character_host::{
     character_attrs_for, set_character_attrs,
 };
 pub(crate) use crate::interpreter::character_host::{
-    fmt_num, parse_style_name, text_decoration_flags, text_decoration_from_flags,
+    fmt_num, is_known_baseline_shift, parse_style_name, text_decoration_flags,
+    text_decoration_from_flags, text_decoration_with_flags,
 };
 
 // W2b-7: the Paragraph apply law lives in the ungated `paragraph_host` so the
@@ -2033,11 +2034,12 @@ impl AppState {
             // over it — the same clobber as the whole-element route. The
             // edited group's SIBLING fields come from the ELEMENT, never from
             // panel state (`cp_with_element_siblings`).
-            let cp = match doc.get_element(&path).and_then(character_attrs_of) {
-                Some(base) => cp_with_element_siblings(&cp, &base, group),
+            let base_opt = doc.get_element(&path).and_then(character_attrs_of);
+            let cp = match &base_opt {
+                Some(base) => cp_with_element_siblings(&cp, base, group),
                 None => cp.clone(),
             };
-            let mut overrides = build_panel_full_overrides(&cp);
+            let mut overrides = build_panel_full_overrides_with_base(&cp, base_opt.as_ref());
             group.restrict_tspan_overrides(&mut overrides);
             if let Some(elem) = doc.get_element(&path) {
                 let new_elem = match elem {
@@ -2406,6 +2408,16 @@ impl AppState {
 pub(crate) fn build_panel_full_overrides(
     cp: &CharacterPanelState,
 ) -> crate::geometry::tspan::Tspan {
+    build_panel_full_overrides_with_base(cp, None)
+}
+
+/// Same as [`build_panel_full_overrides`] but preserves foreign element values
+/// (`overline`, `lowercase`/`capitalize`, foreign `font-variant`, unreadable
+/// `baseline-shift` like `4px`/`30%`) matching `character_with_group` (Item 271).
+pub(crate) fn build_panel_full_overrides_with_base(
+    cp: &CharacterPanelState,
+    base: Option<&CharacterAttrs>,
+) -> crate::geometry::tspan::Tspan {
     use crate::geometry::tspan::Tspan;
     let mut t = Tspan::default_tspan();
     t.font_family = Some(cp.font_family.clone());
@@ -2416,29 +2428,42 @@ pub(crate) fn build_panel_full_overrides(
         t.font_weight = Some(fw);
         t.font_style = Some(fst);
     }
-    let td_str = text_decoration_from_flags(cp.underline, cp.strikethrough);
+    let base_td = base.map(|b| b.text_decoration.as_str()).unwrap_or("");
+    let td_str = text_decoration_with_flags(base_td, cp.underline, cp.strikethrough);
     let parts: Vec<String> = td_str
         .split_whitespace()
+        .filter(|tok| *tok != "none")
         .map(String::from)
         .collect();
     t.text_decoration = Some(parts);
-    t.text_transform = Some(
-        if cp.all_caps { "uppercase".into() } else { "".into() }
-    );
-    t.font_variant = Some(
-        if cp.small_caps && !cp.all_caps { "small-caps".into() } else { "".into() }
-    );
+    t.text_transform = Some(if cp.all_caps {
+        "uppercase".into()
+    } else if let Some(b) = base {
+        if b.text_transform == "uppercase" { String::new() } else { b.text_transform.clone() }
+    } else {
+        String::new()
+    });
+    t.font_variant = Some(if cp.small_caps && !cp.all_caps {
+        "small-caps".into()
+    } else if let Some(b) = base {
+        if b.font_variant == "small-caps" { String::new() } else { b.font_variant.clone() }
+    } else {
+        String::new()
+    });
     t.xml_lang = Some(cp.language.clone());
     t.rotate = Some(cp.character_rotation);
     // Leading → line_height (pt). No explicit Auto state in the tspan
     // model, so always emit the value; identity-omission is a follow-up.
     t.line_height = Some(cp.leading);
-    // Tracking (panel units: 1/1000 em) → letter_spacing (em).
-    t.letter_spacing = Some(cp.tracking / 1000.0);
-    // Baseline shift numeric (pt). Super/sub flags and kerning modes
-    // stay element-level for now — Tspan.baseline_shift is Option<f64>
-    // and can't express "super" / "sub" strings.
-    if !cp.superscript && !cp.subscript {
+    // Tracking (panel units: 1/1000 em) → letter_spacing (em); sub-4dp rounds to +0.0.
+    let raw_ls = cp.tracking / 1000.0;
+    t.letter_spacing = Some(if raw_ls.abs() < 0.00005 { 0.0 } else { raw_ls });
+    // Baseline shift numeric (pt). Keep unreadable element shifts (4px/30%)
+    // when numeric shift is 0 and super/sub are off (Item 271).
+    if !cp.superscript && !cp.subscript
+        && (cp.baseline_shift != 0.0
+            || base.is_none_or(|b| is_known_baseline_shift(&b.baseline_shift)))
+    {
         t.baseline_shift = Some(cp.baseline_shift);
     }
     // Anti-aliasing: "Sharp" (and empty) are the panel default; write
@@ -2557,14 +2582,17 @@ pub(crate) fn build_panel_pending_template(
             any = true;
         }
     }
-    // text-decoration: parse both sides into sorted sets, so CSS
-    // "none" and "" (no decoration) collapse to the same value.
-    let panel_td: Vec<String> = {
-        let s = text_decoration_from_flags(cp.underline, cp.strikethrough);
-        let mut v: Vec<String> = s.split_whitespace().map(String::from).collect();
-        v.sort();
-        v
-    };
+    // text-decoration: preserve foreign element tokens (e.g. `overline`)
+    // via `text_decoration_with_flags`, comparing sorted sets so "none" and
+    // "" collapse while keeping token order on emit (Item 271).
+    let panel_td_ordered: Vec<String> =
+        text_decoration_with_flags(elem_td, cp.underline, cp.strikethrough)
+            .split_whitespace()
+            .filter(|tok| *tok != "none")
+            .map(String::from)
+            .collect();
+    let mut panel_td = panel_td_ordered.clone();
+    panel_td.sort();
     let elem_td_parsed: Vec<String> = {
         let mut v: Vec<String> = elem_td
             .split_whitespace()
@@ -2575,17 +2603,29 @@ pub(crate) fn build_panel_pending_template(
         v
     };
     if panel_td != elem_td_parsed {
-        t.text_decoration = Some(panel_td);
+        t.text_decoration = Some(panel_td_ordered);
         any = true;
     }
-    // text-transform: All Caps flag → "uppercase" or "".
-    let tt = if cp.all_caps { "uppercase" } else { "" };
+    // text-transform: preserve foreign values (e.g. `lowercase`/`capitalize`).
+    let tt = if cp.all_caps {
+        "uppercase"
+    } else if elem_tt == "uppercase" {
+        ""
+    } else {
+        elem_tt.as_str()
+    };
     if tt != elem_tt.as_str() {
         t.text_transform = Some(tt.to_string());
         any = true;
     }
-    // font-variant: Small Caps flag → "small-caps" (when All Caps is off).
-    let fv = if cp.small_caps && !cp.all_caps { "small-caps" } else { "" };
+    // font-variant: preserve foreign values (e.g. `petite-caps`).
+    let fv = if cp.small_caps && !cp.all_caps {
+        "small-caps"
+    } else if elem_fv == "small-caps" {
+        ""
+    } else {
+        elem_fv.as_str()
+    };
     if fv != elem_fv.as_str() {
         t.font_variant = Some(fv.to_string());
         any = true;
@@ -2615,15 +2655,24 @@ pub(crate) fn build_panel_pending_template(
         t.line_height = Some(cp.leading);
         any = true;
     }
-    // Tracking → letter_spacing. Element stores as "Nem"; empty
-    // means 0. Panel units are 1/1000 em, so convert.
+    // Tracking → letter_spacing. Leave untouched element letter-spacing alone
+    // (including sub-4dp values like 0.00004em on unrelated presses); when the
+    // panel value differs, clamp sub-4dp values to +0.0 (Item 269/271).
     let elem_tracking = parse_em_as_thousandths(elem_ls_str).unwrap_or(0.0);
     if (cp.tracking - elem_tracking).abs() > 1e-6 {
-        t.letter_spacing = Some(cp.tracking / 1000.0);
-        any = true;
+        let raw_ls = cp.tracking / 1000.0;
+        let panel_ls = if raw_ls.abs() < 0.00005 { 0.0 } else { raw_ls };
+        let elem_ls = elem_tracking / 1000.0;
+        if (panel_ls - elem_ls).abs() > 1e-9 {
+            t.letter_spacing = Some(panel_ls);
+            any = true;
+        }
     }
-    // Baseline shift numeric. Super / sub stay element-level.
-    if !cp.superscript && !cp.subscript {
+    // Baseline shift numeric. Preserve unreadable element shifts (4px/30%)
+    // when numeric shift is 0 and super/sub are off (Item 271).
+    if !cp.superscript && !cp.subscript
+        && (cp.baseline_shift != 0.0 || is_known_baseline_shift(elem_bs_str))
+    {
         let elem_bs = parse_pt(elem_bs_str).unwrap_or(0.0);
         if (cp.baseline_shift - elem_bs).abs() > 1e-6 {
             t.baseline_shift = Some(cp.baseline_shift);
@@ -4983,6 +5032,143 @@ mod character_panel_apply_tests {
                     let via = character_with_group(base.clone(), &normalized, group);
                     assert_eq!(direct, via,
                                "{field} (flag={flag}) disagrees for {base:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn foreign_values_agree_across_all_three_routes() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "character_apply/panel_edit_routes.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid panel_edit_routes.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 21);
+
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let route = c["route"].as_str().unwrap();
+            let field = c["field"].as_str().unwrap();
+            let group = CharacterEditGroup::from_field(field).expect(name);
+
+            let mut t = rich_text();
+            t.text_decoration = String::new();
+            t.text_transform = String::new();
+            t.font_variant = String::new();
+            t.baseline_shift = String::new();
+            t.letter_spacing = String::new();
+            t.line_height = String::new();
+            t.rotate = String::new();
+            t.aa_mode = String::new();
+            t.font_family = "Helvetica".into();
+            t.font_size = 12.0;
+            t.font_weight = "normal".into();
+            t.font_style = "normal".into();
+            t.xml_lang = String::new();
+            if let Some(b) = c["base"].as_object() {
+                if let Some(v) = b.get("text_decoration").and_then(|v| v.as_str()) { t.text_decoration = v.into(); }
+                if let Some(v) = b.get("text_transform").and_then(|v| v.as_str()) { t.text_transform = v.into(); }
+                if let Some(v) = b.get("font_variant").and_then(|v| v.as_str()) { t.font_variant = v.into(); }
+                if let Some(v) = b.get("baseline_shift").and_then(|v| v.as_str()) { t.baseline_shift = v.into(); }
+                if let Some(v) = b.get("letter_spacing").and_then(|v| v.as_str()) { t.letter_spacing = v.into(); }
+            }
+            let elem = Element::Text(t);
+            let base = character_attrs_of(&elem).unwrap();
+
+            let mut cp = CharacterPanelState::default();
+            cp.font_family = "Helvetica".into();
+            cp.style_name = "Regular".into();
+            cp.font_size = 12.0;
+            cp.leading = 12.0 * 1.2;
+            cp.language = String::new();
+            cp.anti_aliasing = "Sharp".into();
+            if let Some(p) = c["panel"].as_object() {
+                if let Some(v) = p.get("font_size").and_then(|v| v.as_f64()) { cp.font_size = v; }
+                if let Some(v) = p.get("tracking").and_then(|v| v.as_f64()) { cp.tracking = v; }
+                if let Some(v) = p.get("underline").and_then(|v| v.as_bool()) { cp.underline = v; }
+                if let Some(v) = p.get("strikethrough").and_then(|v| v.as_bool()) { cp.strikethrough = v; }
+                if let Some(v) = p.get("all_caps").and_then(|v| v.as_bool()) { cp.all_caps = v; }
+                if let Some(v) = p.get("small_caps").and_then(|v| v.as_bool()) { cp.small_caps = v; }
+                if let Some(v) = p.get("superscript").and_then(|v| v.as_bool()) { cp.superscript = v; }
+                if let Some(v) = p.get("subscript").and_then(|v| v.as_bool()) { cp.subscript = v; }
+                if let Some(v) = p.get("baseline_shift").and_then(|v| v.as_f64()) { cp.baseline_shift = v; }
+            }
+            let norm_cp = cp_with_element_siblings(&cp, &base, group);
+
+            if route == "range" {
+                let mut ov = build_panel_full_overrides_with_base(&norm_cp, Some(&base));
+                group.restrict_tspan_overrides(&mut ov);
+                if let Some(want) = c.get("expect_text_decoration").and_then(|v| v.as_array()) {
+                    let w: Vec<String> = want.iter().map(|x| x.as_str().unwrap().to_string()).collect();
+                    assert_eq!(ov.text_decoration, Some(w), "{name}: range text_decoration");
+                }
+                if let Some(want) = c.get("expect_text_transform").and_then(|v| v.as_str()) {
+                    assert_eq!(ov.text_transform.as_deref(), Some(want), "{name}: range text_transform");
+                }
+                if let Some(want) = c.get("expect_font_variant").and_then(|v| v.as_str()) {
+                    assert_eq!(ov.font_variant.as_deref(), Some(want), "{name}: range font_variant");
+                }
+                if let Some(want) = c.get("expect_letter_spacing").and_then(|v| v.as_f64()) {
+                    let got = ov.letter_spacing.unwrap_or_else(|| panic!("{name}: expected Some letter_spacing"));
+                    assert!((got - want).abs() <= 1e-12, "{name}: range letter_spacing got={got} want={want}");
+                    if want == 0.0 {
+                        assert!(got.is_sign_positive(), "{name}: range letter_spacing should be +0.0");
+                    }
+                }
+                if c.get("expect_letter_spacing_none").and_then(|v| v.as_bool()) == Some(true) {
+                    assert_eq!(ov.letter_spacing, None, "{name}: range letter_spacing should stay None");
+                }
+                if let Some(want) = c.get("expect_baseline_shift").and_then(|v| v.as_f64()) {
+                    let got = ov.baseline_shift.unwrap_or_else(|| panic!("{name}: expected Some baseline_shift"));
+                    assert!((got - want).abs() <= 1e-12, "{name}: range baseline_shift got={got} want={want}");
+                }
+                if c.get("expect_baseline_shift_none").and_then(|v| v.as_bool()) == Some(true) {
+                    assert_eq!(ov.baseline_shift, None, "{name}: range baseline_shift should stay None");
+                }
+            } else {
+                let tpl = build_panel_pending_template(&norm_cp, &elem);
+                if c.get("expect_template_none").and_then(|v| v.as_bool()) == Some(true) {
+                    assert!(tpl.is_none(), "{name}: expected None template, got {tpl:?}");
+                    continue;
+                }
+                let tpl = tpl.unwrap_or_else(|| panic!("{name}: expected Some template"));
+                if let Some(want) = c.get("expect_font_size").and_then(|v| v.as_f64()) {
+                    assert_eq!(tpl.font_size, Some(want), "{name}: caret font_size");
+                }
+                if let Some(want) = c.get("expect_text_decoration").and_then(|v| v.as_array()) {
+                    let w: Vec<String> = want.iter().map(|x| x.as_str().unwrap().to_string()).collect();
+                    assert_eq!(tpl.text_decoration, Some(w), "{name}: caret text_decoration");
+                }
+                if c.get("expect_text_decoration_none").and_then(|v| v.as_bool()) == Some(true) {
+                    assert_eq!(tpl.text_decoration, None, "{name}: caret text_decoration should stay None");
+                }
+                if let Some(want) = c.get("expect_text_transform").and_then(|v| v.as_str()) {
+                    assert_eq!(tpl.text_transform.as_deref(), Some(want), "{name}: caret text_transform");
+                }
+                if c.get("expect_text_transform_none").and_then(|v| v.as_bool()) == Some(true) {
+                    assert_eq!(tpl.text_transform, None, "{name}: caret text_transform should stay None");
+                }
+                if let Some(want) = c.get("expect_font_variant").and_then(|v| v.as_str()) {
+                    assert_eq!(tpl.font_variant.as_deref(), Some(want), "{name}: caret font_variant");
+                }
+                if c.get("expect_font_variant_none").and_then(|v| v.as_bool()) == Some(true) {
+                    assert_eq!(tpl.font_variant, None, "{name}: caret font_variant should stay None");
+                }
+                if let Some(want) = c.get("expect_letter_spacing").and_then(|v| v.as_f64()) {
+                    let got = tpl.letter_spacing.unwrap_or_else(|| panic!("{name}: expected Some letter_spacing"));
+                    assert!((got - want).abs() <= 1e-12, "{name}: caret letter_spacing got={got} want={want}");
+                    if want == 0.0 {
+                        assert!(got.is_sign_positive(), "{name}: caret letter_spacing should be +0.0");
+                    }
+                }
+                if c.get("expect_letter_spacing_none").and_then(|v| v.as_bool()) == Some(true) {
+                    assert_eq!(tpl.letter_spacing, None, "{name}: caret letter_spacing should stay None");
+                }
+                if let Some(want) = c.get("expect_baseline_shift").and_then(|v| v.as_f64()) {
+                    let got = tpl.baseline_shift.unwrap_or_else(|| panic!("{name}: expected Some baseline_shift"));
+                    assert!((got - want).abs() <= 1e-12, "{name}: caret baseline_shift got={got} want={want}");
+                }
+                if c.get("expect_baseline_shift_none").and_then(|v| v.as_bool()) == Some(true) {
+                    assert_eq!(tpl.baseline_shift, None, "{name}: caret baseline_shift should stay None");
                 }
             }
         }

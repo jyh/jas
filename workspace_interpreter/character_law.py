@@ -307,7 +307,7 @@ def fmt_num(n: float) -> str:
     if n == int(n):
         return str(int(n))
     s = f"{n:.4f}".rstrip("0").rstrip(".")
-    return s
+    return "0" if s == "-0" else s
 
 
 def parse_style_name(name: str) -> tuple[str, str] | None:
@@ -328,6 +328,22 @@ def text_decoration_from_flags(underline: bool, strikethrough: bool) -> str:
     alphabetical order so equality never depends on which toggle the user
     hit first."""
     parts = []
+    if strikethrough:
+        parts.append("line-through")
+    if underline:
+        parts.append("underline")
+    return " ".join(parts)
+
+
+def text_decoration_with_flags(
+    existing: str, underline: bool, strikethrough: bool,
+) -> str:
+    """Update only ``underline`` and ``line-through`` in ``existing``, keeping
+    any foreign tokens (e.g. ``overline``) in their original order."""
+    parts = [
+        tok for tok in str(existing or "").split()
+        if tok not in ("none", "underline", "line-through")
+    ]
     if strikethrough:
         parts.append("line-through")
     if underline:
@@ -374,15 +390,29 @@ def baseline_shift_state(baseline_shift: str) -> tuple[bool, bool, float]:
     return (False, False, parse_pt(val))
 
 
-def parse_pt(s: str) -> float:
-    """``"4pt"`` / ``"4"`` -> 4.0; anything unparseable -> 0.0."""
+def _parse_pt_opt(s: str) -> float | None:
     val = str(s or "").strip()
+    if not val:
+        return None
     if val.endswith("pt"):
         val = val[:-2]
     try:
         return float(val)
     except ValueError:
-        return 0.0
+        return None
+
+
+def is_known_baseline_shift(baseline_shift: str) -> bool:
+    """Whether ``baseline_shift`` is empty or a form the Character panel can
+    read back (``baseline``, ``super``, ``sub``, or a pt/bare number)."""
+    val = str(baseline_shift or "").strip()
+    return val in ("", "baseline", "super", "sub") or _parse_pt_opt(val) is not None
+
+
+def parse_pt(s: str) -> float:
+    """``"4pt"`` / ``"4"`` -> 4.0; anything unparseable -> 0.0."""
+    v = _parse_pt_opt(s)
+    return 0.0 if v is None else v
 
 
 def kerning_attr(raw: str) -> str:
@@ -401,7 +431,10 @@ def kerning_attr(raw: str) -> str:
         n = float(val)
     except ValueError:
         return ""
-    return "" if n == 0.0 else f"{fmt_num(n / 1000.0)}em"
+    if n == 0.0:
+        return ""
+    em = fmt_num(n / 1000.0)
+    return "" if em == "0" else f"{em}em"
 
 
 # ---------------------------------------------------------------------------
@@ -457,8 +490,11 @@ def character_with_field(
         c["kerning"] = kerning_attr(str(_field(panel, "kerning")))
     elif group == TRACKING:
         tracking = _num(panel, "tracking")
-        c["letter_spacing"] = (
-            "" if tracking == 0.0 else f"{fmt_num(tracking / 1000.0)}em")
+        if tracking == 0.0:
+            c["letter_spacing"] = ""
+        else:
+            em = fmt_num(tracking / 1000.0)
+            c["letter_spacing"] = "" if em == "0" else f"{em}em"
     elif group == VERTICAL_SCALE:
         v = _num(panel, "vertical_scale")
         c["vertical_scale"] = "" if v == 100.0 else fmt_num(v)
@@ -470,7 +506,9 @@ def character_with_field(
         # from the element. A toggle turned OFF therefore falls back to the
         # element's other keyword or its own numeric shift instead of wiping
         # the attribute with the panel's 0.
-        sup, sub, num = baseline_shift_state(c["baseline_shift"])
+        orig_bs = c["baseline_shift"]
+        foreign_bs = not is_known_baseline_shift(orig_bs)
+        sup, sub, num = baseline_shift_state(orig_bs)
         if field == "superscript":
             sup = _flag(panel, "superscript")
             sub = False if sup else sub
@@ -487,8 +525,12 @@ def character_with_field(
             c["baseline_shift"] = "super"
         elif sub:
             c["baseline_shift"] = "sub"
+        elif num != 0.0:
+            c["baseline_shift"] = f"{fmt_num(num)}pt"
+        elif foreign_bs:
+            c["baseline_shift"] = orig_bs
         else:
-            c["baseline_shift"] = "" if num == 0.0 else f"{fmt_num(num)}pt"
+            c["baseline_shift"] = ""
     elif group == ROTATION:
         rot = _num(panel, "character_rotation")
         c["rotate"] = "" if rot == 0.0 else fmt_num(rot)
@@ -496,24 +538,33 @@ def character_with_field(
         # The sibling toggle comes from the element, so turning one off
         # cannot clear the other's attribute; the committed toggle turned ON
         # still wins the exclusion.
-        all_caps, small_caps = case_flags(c["text_transform"], c["font_variant"])
+        orig_tt = c["text_transform"]
+        orig_fv = c["font_variant"]
+        all_caps, small_caps = case_flags(orig_tt, orig_fv)
         if field == "all_caps":
             all_caps = _flag(panel, "all_caps")
         else:
             small_caps = _flag(panel, "small_caps")
             all_caps = False if small_caps else all_caps
-        c["text_transform"] = "uppercase" if all_caps else ""
-        c["font_variant"] = "small-caps" if (small_caps and not all_caps) else ""
+        if all_caps:
+            c["text_transform"] = "uppercase"
+        elif orig_tt == "uppercase":
+            c["text_transform"] = ""
+        if small_caps and not all_caps:
+            c["font_variant"] = "small-caps"
+        elif orig_fv == "small-caps":
+            c["font_variant"] = ""
     elif group == DECORATION:
         # One token list, two fields: the token the user did not commit is
-        # read off the element, so underlining never un-strikes.
-        underline, strikethrough = decoration_flags(c["text_decoration"])
+        # read off the element, and foreign tokens (e.g. overline) stay in order.
+        orig_td = c["text_decoration"]
+        underline, strikethrough = decoration_flags(orig_td)
         if field == "underline":
             underline = _flag(panel, "underline")
         else:
             strikethrough = _flag(panel, "strikethrough")
-        c["text_decoration"] = text_decoration_from_flags(
-            underline, strikethrough)
+        c["text_decoration"] = text_decoration_with_flags(
+            orig_td, underline, strikethrough)
     elif group == LANGUAGE:
         c["xml_lang"] = str(_field(panel, "language"))
     elif group == AA_MODE:

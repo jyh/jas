@@ -158,7 +158,7 @@ def test_b_shift_shear_drag_mostly_horizontal():
 # (c) The custom-axis drag reads the perpendicular displacement.
 def test_c_custom_axis_shear_drag_reads_perpendicular():
     angle, axis, axis_angle = drag_to_shear_params(100.0, 20.0, 100.0, 40.0, 50.0, 20.0, False)
-    assert angle == pytest.approx(math.degrees(math.atan(0.4)))
+    assert angle == pytest.approx(math.degrees(math.atan(-0.4)))
     assert axis == "custom"
     assert axis_angle == pytest.approx(0.0)
 
@@ -242,9 +242,9 @@ def test_i_shear_confirm_reads_vertical_axis():
     x1, y1 = t.apply_point(100.0, 20.0)
     x2, y2 = t.apply_point(0.0, 20.0)
     assert x1 == pytest.approx(100.0)
-    assert y1 == pytest.approx(70.0)
+    assert y1 == pytest.approx(-30.0)
     assert x2 == pytest.approx(0.0)
-    assert y2 == pytest.approx(-30.0)
+    assert y2 == pytest.approx(70.0)
 
 
 # (j) A zero angle with copy: true copies nothing and journals nothing.
@@ -277,8 +277,8 @@ def test_k_shear_confirm_without_axis_is_identity():
 @pytest.mark.parametrize(
     "axis_field,expected_x",
     [
-        (None, 100.0 - math.tan(math.radians(30.0)) * 20.0),
-        (7, 100.0 - math.tan(math.radians(30.0)) * 20.0),
+        (None, 100.0 + math.tan(math.radians(30.0)) * 20.0),
+        (7, 100.0 + math.tan(math.radians(30.0)) * 20.0),
         ("", 100.0),
     ],
     ids=["absent", "non_string", "empty"],
@@ -429,17 +429,38 @@ def test_s_shear_confirm_custom_axis_angle():
     x1, y1 = t.apply_point(100.0, 20.0)
     x2, y2 = t.apply_point(0.0, 20.0)
     assert x1 == pytest.approx(100.0)
-    assert y1 == pytest.approx(-30.0)
+    assert y1 == pytest.approx(70.0)
     assert x2 == pytest.approx(0.0)
-    assert y2 == pytest.approx(70.0)
+    assert y2 == pytest.approx(-30.0)
 
 
-# (t) A custom-axis shear drag computes axis_angle from press minus pivot.
+# (t) A custom-axis shear drag computes CCW axis_angle from press minus pivot.
 def test_t_custom_axis_shear_drag_axis_angle():
     angle, axis, axis_angle = drag_to_shear_params(50.0, 70.0, 30.0, 70.0, 50.0, 20.0, False)
-    assert angle == pytest.approx(math.degrees(math.atan(0.4)))
+    assert angle == pytest.approx(math.degrees(math.atan(-0.4)))
     assert axis == "custom"
-    assert axis_angle == pytest.approx(90.0)
+    assert axis_angle == pytest.approx(-90.0)
+
+
+# (t2) Item 296: Shift shear drag tracks the cursor on BOTH sides of the pivot
+# (above/below horizontal and left/right vertical).
+@pytest.mark.parametrize(
+    "press,cursor,want_axis",
+    [
+        ((0.0, -10.0), (10.0, -10.0), "horizontal"),
+        ((0.0, 10.0), (10.0, 10.0), "horizontal"),
+        ((10.0, 0.0), (10.0, -10.0), "vertical"),
+        ((-10.0, 0.0), (-10.0, -10.0), "vertical"),
+        ((10.0, 0.0), (10.0, 10.0), "vertical"),
+    ],
+)
+def test_t2_shift_shear_drag_follows_cursor_all_sides(press, cursor, want_axis):
+    from algorithms.transform_apply import shear_matrix
+    ang, axis, axis_ang = drag_to_shear_params(press[0], press[1], cursor[0], cursor[1], 0.0, 0.0, True)
+    assert axis == want_axis
+    x, y = shear_matrix(ang, axis, axis_ang, 0.0, 0.0).apply_point(press[0], press[1])
+    assert x == pytest.approx(cursor[0])
+    assert y == pytest.approx(cursor[1])
 
 
 # (u) Unjournaled doc.rotate.apply with copy: true duplicates and re-renders.

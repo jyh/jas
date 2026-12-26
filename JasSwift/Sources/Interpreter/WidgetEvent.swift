@@ -137,7 +137,8 @@ enum WidgetEvent {
         guard let text = text else {
             return Result(outcome: "refused", reason: missingValue)
         }
-        let parsed = parseCommit(widget: widget, text: text)
+        let parsed = parseCommit(widget: widget, text: text,
+                                 context: host.scope ?? store.evalContext())
         guard parsed.accepted else {
             return Result(outcome: "refused", reason: badValue)
         }
@@ -536,10 +537,26 @@ enum WidgetEvent {
     /// Parse committed text by the widget's kind. A refused parse is
     /// `(false, nil)`; an accepted one may still carry a `nil` value (a
     /// cleared nullable length).
-    static func parseCommit(widget: [String: Any], text: String) -> (accepted: Bool, value: Any?) {
+    /// Resolve a numeric bound (`min` / `max` / `step`) from `widget[key]`, or
+    /// else evaluate `widget["bind"][key]` against `context` (Item 272).
+    static func resolvedBound(_ widget: [String: Any], _ key: String,
+                              context: [String: Any]? = nil) -> Double? {
+        if let v = declaredBound(widget[key]), v.isFinite { return v }
+        guard let bind = widget["bind"] as? [String: Any], let raw = bind[key] else { return nil }
+        if let v = declaredBound(raw), v.isFinite { return v }
+        if let expr = raw as? String {
+            if case .number(let n) = evaluate(expr, context: context ?? [:]), n.isFinite {
+                return n
+            }
+        }
+        return nil
+    }
+
+    static func parseCommit(widget: [String: Any], text: String,
+                            context: [String: Any]? = nil) -> (accepted: Bool, value: Any?) {
         let refused: (accepted: Bool, value: Any?) = (false, nil)
-        let lo = declaredBound(widget["min"])
-        let hi = declaredBound(widget["max"])
+        let lo = resolvedBound(widget, "min", context: context)
+        let hi = resolvedBound(widget, "max", context: context)
         switch widget["type"] as? String {
         case "number_input":
             guard let v = numberInputCommit(text: text, min: lo, max: hi) else { return refused }
@@ -558,7 +575,7 @@ enum WidgetEvent {
             // so a `max` off the step grid is unreachable (the reference's
             // `_snap`, WIDGET_EVENTS.md Parsing).
             guard let v = numberInputCommit(text: text, min: lo, max: hi) else { return refused }
-            return (true, clampToDeclared(snapToStep(v, min: lo, step: declaredBound(widget["step"])),
+            return (true, clampToDeclared(snapToStep(v, min: lo, step: resolvedBound(widget, "step", context: context)),
                                           min: lo, max: hi))
         case "color_hue_bar":
             // ONE number v, clamped (finding 13, step 2b): the Color Picker

@@ -263,6 +263,24 @@
       "expected": { "kerning": "" }
     },
     {
+      "name": "kerning_sub_4dp_positive_omits_zero_em",
+      "_comment": "Item 275 (386 LOW): numeric kerning below four decimal places of an em (0.01 / 1000 = 0.00001em) rounds to 0 under fmt_num and omits the attribute instead of emitting 0em (sibling of tracking_sub_4dp_positive_omits_zero_em).",
+      "op": "panel_edit",
+      "base": "rich_run",
+      "panel": { "kerning": "0.01" },
+      "edited": "kerning",
+      "expected": { "kerning": "" }
+    },
+    {
+      "name": "kerning_sub_4dp_negative_omits_minus_zero_em",
+      "_comment": "Item 275 (386 LOW): negative sub-4dp kerning (-0.01 / 1000 = -0.00001em) rounds to 0 under fmt_num and omits the attribute instead of emitting -0em.",
+      "op": "panel_edit",
+      "base": "rich_run",
+      "panel": { "kerning": "-0.01" },
+      "edited": "kerning",
+      "expected": { "kerning": "" }
+    },
+    {
       "name": "horizontal_scale_edit_leaves_the_vertical_scale",
       "_comment": "The two scales are SEPARATE groups. The panel's vertical_scale sits at the 100 default while the element's is 90; a horizontal edit must not stamp the identity over it.",
       "op": "panel_edit",
@@ -524,6 +542,301 @@
       "panel": { },
       "edited": "snap_anchor_point",
       "expected": null
+    },
+    {
+      "name": "underline_on_keeps_foreign_overline",
+      "op": "panel_edit",
+      "base": {
+        "text_decoration": "overline"
+      },
+      "panel": {
+        "underline": true
+      },
+      "edited": "underline",
+      "expected": {
+        "text_decoration": "overline underline"
+      }
+    },
+    {
+      "name": "underline_off_keeps_foreign_overline",
+      "op": "panel_edit",
+      "base": {
+        "text_decoration": "overline"
+      },
+      "panel": {
+        "underline": false
+      },
+      "edited": "underline",
+      "expected": {
+        "text_decoration": "overline"
+      }
+    },
+    {
+      "name": "strikethrough_on_keeps_foreign_overline",
+      "op": "panel_edit",
+      "base": {
+        "text_decoration": "overline"
+      },
+      "panel": {
+        "strikethrough": true
+      },
+      "edited": "strikethrough",
+      "expected": {
+        "text_decoration": "overline line-through"
+      }
+    },
+    {
+      "name": "strikethrough_off_keeps_foreign_overline",
+      "op": "panel_edit",
+      "base": {
+        "text_decoration": "overline"
+      },
+      "panel": {
+        "strikethrough": false
+      },
+      "edited": "strikethrough",
+      "expected": {
+        "text_decoration": "overline"
+      }
+    },
+    {
+      "name": "underline_off_on_overline_underline_keeps_overline",
+      "op": "panel_edit",
+      "base": {
+        "text_decoration": "overline underline"
+      },
+      "panel": {
+        "underline": false
+      },
+      "edited": "underline",
+      "expected": {
+        "text_decoration": "overline"
+      }
+    },
+    {
+      "name": "strikethrough_on_on_overline_underline_keeps_both",
+      "op": "panel_edit",
+      "base": {
+        "text_decoration": "overline underline"
+      },
+      "panel": {
+        "strikethrough": true
+      },
+      "edited": "strikethrough",
+      "expected": {
+        "text_decoration": "overline line-through underline"
+      }
+    },
+    {
+      "name": "strikethrough_off_on_overline_underline_keeps_both",
+      "op": "panel_edit",
+      "base": {
+        "text_decoration": "overline underline"
+      },
+      "panel": {
+        "strikethrough": false
+      },
+      "edited": "strikethrough",
+      "expected": {
+        "text_decoration": "overline underline"
+      }
+    },
+    {
+      "name": "small_caps_on_keeps_foreign_lowercase",
+      "op": "panel_edit",
+      "base": {
+        "text_transform": "lowercase"
+      },
+      "panel": {
+        "small_caps": true
+      },
+      "edited": "small_caps",
+      "expected": {
+        "text_transform": "lowercase",
+        "font_variant": "small-caps"
+      }
+    },
+    {
+      "name": "small_caps_off_keeps_foreign_lowercase",
+      "op": "panel_edit",
+      "base": {
+        "text_transform": "lowercase"
+      },
+      "panel": {
+        "small_caps": false
+      },
+      "edited": "small_caps",
+      "expected": {
+        "text_transform": "lowercase",
+        "font_variant": ""
+      }
+    },
+    {
+      "name": "small_caps_on_keeps_foreign_capitalize",
+      "op": "panel_edit",
+      "base": {
+        "text_transform": "capitalize"
+      },
+      "panel": {
+        "small_caps": true
+      },
+      "edited": "small_caps",
+      "expected": {
+        "text_transform": "capitalize",
+        "font_variant": "small-caps"
+      }
+    },
+    {
+      "name": "small_caps_off_keeps_foreign_capitalize",
+      "op": "panel_edit",
+      "base": {
+        "text_transform": "capitalize"
+      },
+      "panel": {
+        "small_caps": false
+      },
+      "edited": "small_caps",
+      "expected": {
+        "text_transform": "capitalize",
+        "font_variant": ""
+      }
+    },
+    {
+      "name": "all_caps_off_keeps_foreign_lowercase",
+      "op": "panel_edit",
+      "base": {
+        "text_transform": "lowercase"
+      },
+      "panel": {
+        "all_caps": false
+      },
+      "edited": "all_caps",
+      "expected": {
+        "text_transform": "lowercase"
+      }
+    },
+    {
+      "name": "all_caps_on_replaces_foreign_lowercase",
+      "op": "panel_edit",
+      "base": {
+        "text_transform": "lowercase"
+      },
+      "panel": {
+        "all_caps": true
+      },
+      "edited": "all_caps",
+      "expected": {
+        "text_transform": "uppercase",
+        "font_variant": ""
+      }
+    },
+    {
+      "name": "superscript_off_keeps_foreign_px_baseline_shift",
+      "op": "panel_edit",
+      "base": {
+        "baseline_shift": "4px"
+      },
+      "panel": {
+        "superscript": false
+      },
+      "edited": "superscript",
+      "expected": {
+        "baseline_shift": "4px"
+      }
+    },
+    {
+      "name": "superscript_off_keeps_foreign_percent_baseline_shift",
+      "op": "panel_edit",
+      "base": {
+        "baseline_shift": "30%"
+      },
+      "panel": {
+        "superscript": false
+      },
+      "edited": "superscript",
+      "expected": {
+        "baseline_shift": "30%"
+      }
+    },
+    {
+      "name": "baseline_shift_zero_keeps_foreign_px_baseline_shift",
+      "op": "panel_edit",
+      "base": {
+        "baseline_shift": "4px"
+      },
+      "panel": {
+        "baseline_shift": 0
+      },
+      "edited": "baseline_shift",
+      "expected": {
+        "baseline_shift": "4px"
+      }
+    },
+    {
+      "name": "superscript_on_replaces_foreign_px_baseline_shift",
+      "op": "panel_edit",
+      "base": {
+        "baseline_shift": "4px"
+      },
+      "panel": {
+        "superscript": true
+      },
+      "edited": "superscript",
+      "expected": {
+        "baseline_shift": "super"
+      }
+    },
+    {
+      "name": "superscript_off_keeps_bare_number_baseline_shift_as_pt",
+      "op": "panel_edit",
+      "base": {
+        "baseline_shift": "4"
+      },
+      "panel": {
+        "superscript": false
+      },
+      "edited": "superscript",
+      "expected": {
+        "baseline_shift": "4pt"
+      }
+    },
+    {
+      "name": "small_caps_off_keeps_foreign_font_variant_petite_caps",
+      "op": "panel_edit",
+      "base": {
+        "font_variant": "petite-caps"
+      },
+      "panel": {
+        "small_caps": false
+      },
+      "edited": "small_caps",
+      "expected": {
+        "font_variant": "petite-caps"
+      }
+    },
+    {
+      "name": "tracking_sub_4dp_positive_omits_zero_em",
+      "op": "panel_edit",
+      "base": "rich_run",
+      "panel": {
+        "tracking": 0.01
+      },
+      "edited": "tracking",
+      "expected": {
+        "letter_spacing": ""
+      }
+    },
+    {
+      "name": "tracking_sub_4dp_negative_omits_minus_zero_em",
+      "op": "panel_edit",
+      "base": "rich_run",
+      "panel": {
+        "tracking": -0.01
+      },
+      "edited": "tracking",
+      "expected": {
+        "letter_spacing": ""
+      }
     }
   ]
 }

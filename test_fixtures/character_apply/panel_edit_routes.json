@@ -1,0 +1,304 @@
+{
+  "_doc": "Shared Character-panel range & caret route parity corpus (Item 271 rev 2, over 269). Verifies that build_panel_full_overrides_with_base (selected range) and build_panel_pending_template (bare caret) follow the same foreign-value preservation law as character_with_group (whole element): foreign text-decoration tokens (overline, including tab-separated tokens), foreign text-transform (lowercase/capitalize), foreign font-variant (petite-caps), unreadable baseline-shift (4px/30%), and sub-4dp tracking (\u00b10.01 clamped to +0.0 while untouched sub-4dp element letter-spacing like 0.00004em is preserved on unrelated caret presses).",
+  "cases": [
+    {
+      "name": "range_underline_on_preserves_overline",
+      "route": "range",
+      "base": {
+        "text_decoration": "overline"
+      },
+      "panel": {
+        "underline": true,
+        "strikethrough": false
+      },
+      "field": "underline",
+      "expect_text_decoration": [
+        "overline",
+        "underline"
+      ]
+    },
+    {
+      "name": "range_underline_off_preserves_overline",
+      "route": "range",
+      "base": {
+        "text_decoration": "overline underline"
+      },
+      "panel": {
+        "underline": false,
+        "strikethrough": false
+      },
+      "field": "underline",
+      "expect_text_decoration": [
+        "overline"
+      ]
+    },
+    {
+      "name": "range_small_caps_on_preserves_lowercase",
+      "route": "range",
+      "base": {
+        "text_transform": "lowercase",
+        "font_variant": ""
+      },
+      "panel": {
+        "all_caps": false,
+        "small_caps": true
+      },
+      "field": "small_caps",
+      "expect_text_transform": "lowercase",
+      "expect_font_variant": "small-caps"
+    },
+    {
+      "name": "range_all_caps_off_preserves_capitalize",
+      "route": "range",
+      "base": {
+        "text_transform": "capitalize",
+        "font_variant": ""
+      },
+      "panel": {
+        "all_caps": false,
+        "small_caps": false
+      },
+      "field": "all_caps",
+      "expect_text_transform": "capitalize",
+      "expect_font_variant": ""
+    },
+    {
+      "name": "range_small_caps_off_preserves_petite_caps",
+      "route": "range",
+      "base": {
+        "text_transform": "",
+        "font_variant": "petite-caps"
+      },
+      "panel": {
+        "all_caps": false,
+        "small_caps": false
+      },
+      "field": "small_caps",
+      "expect_font_variant": "petite-caps"
+    },
+    {
+      "name": "range_superscript_off_preserves_4px_baseline_shift",
+      "route": "range",
+      "base": {
+        "baseline_shift": "4px"
+      },
+      "panel": {
+        "superscript": false,
+        "subscript": false,
+        "baseline_shift": 0.0
+      },
+      "field": "superscript",
+      "expect_baseline_shift_none": true
+    },
+    {
+      "name": "range_baseline_shift_0_preserves_30pct",
+      "route": "range",
+      "base": {
+        "baseline_shift": "30%"
+      },
+      "panel": {
+        "superscript": false,
+        "subscript": false,
+        "baseline_shift": 0.0
+      },
+      "field": "baseline_shift",
+      "expect_baseline_shift_none": true
+    },
+    {
+      "name": "caret_font_size_preserves_overline_lowercase_petite_4px",
+      "route": "caret",
+      "base": {
+        "text_decoration": "overline",
+        "text_transform": "lowercase",
+        "font_variant": "petite-caps",
+        "baseline_shift": "4px"
+      },
+      "panel": {
+        "font_size": 24.0,
+        "underline": false,
+        "strikethrough": false,
+        "all_caps": false,
+        "small_caps": false,
+        "superscript": false,
+        "subscript": false,
+        "baseline_shift": 0.0
+      },
+      "field": "font_size",
+      "expect_font_size": 24.0,
+      "expect_text_decoration_none": true,
+      "expect_text_transform_none": true,
+      "expect_font_variant_none": true,
+      "expect_baseline_shift_none": true
+    },
+    {
+      "name": "caret_underline_on_preserves_overline",
+      "route": "caret",
+      "base": {
+        "text_decoration": "overline"
+      },
+      "panel": {
+        "underline": true,
+        "strikethrough": false
+      },
+      "field": "underline",
+      "expect_text_decoration": [
+        "overline",
+        "underline"
+      ]
+    },
+    {
+      "name": "caret_all_caps_on_overrides_lowercase",
+      "route": "caret",
+      "base": {
+        "text_transform": "lowercase"
+      },
+      "panel": {
+        "all_caps": true,
+        "small_caps": false
+      },
+      "field": "all_caps",
+      "expect_text_transform": "uppercase"
+    },
+    {
+      "name": "caret_small_caps_on_preserves_lowercase",
+      "route": "caret",
+      "base": {
+        "text_transform": "lowercase"
+      },
+      "panel": {
+        "all_caps": false,
+        "small_caps": true
+      },
+      "field": "small_caps",
+      "expect_text_transform_none": true,
+      "expect_font_variant": "small-caps"
+    },
+    {
+      "name": "caret_unchanged_foreign_attrs_yields_none_template",
+      "route": "caret",
+      "base": {
+        "text_decoration": "overline",
+        "text_transform": "lowercase",
+        "font_variant": "petite-caps",
+        "baseline_shift": "4px"
+      },
+      "panel": {},
+      "field": "underline",
+      "expect_template_none": true
+    },
+    {
+      "name": "range_tracking_sub4dp_neg_clamps_to_pos_zero",
+      "route": "range",
+      "base": {},
+      "panel": {
+        "tracking": -0.01
+      },
+      "field": "tracking",
+      "expect_letter_spacing": 0.0
+    },
+    {
+      "name": "caret_tracking_sub4dp_neg_on_nonzero_base_clamps_to_pos_zero",
+      "route": "caret",
+      "base": {
+        "letter_spacing": "0.1em"
+      },
+      "panel": {
+        "tracking": -0.01
+      },
+      "field": "tracking",
+      "expect_letter_spacing": 0.0
+    },
+    {
+      "name": "caret_tracking_sub4dp_neg_on_zero_base_stays_none",
+      "route": "caret",
+      "base": {
+        "letter_spacing": ""
+      },
+      "panel": {
+        "tracking": -0.01
+      },
+      "field": "tracking",
+      "expect_template_none": true
+    },
+    {
+      "name": "caret_font_size_preserves_sub4dp_elem_letter_spacing",
+      "route": "caret",
+      "base": {
+        "letter_spacing": "0.00004em"
+      },
+      "panel": {
+        "font_size": 24.0,
+        "tracking": 0.04
+      },
+      "field": "font_size",
+      "expect_font_size": 24.0,
+      "expect_letter_spacing_none": true
+    },
+    {
+      "name": "caret_font_size_preserves_30pct_baseline_shift_and_tab_td",
+      "route": "caret",
+      "base": {
+        "text_decoration": "overline\tunderline",
+        "baseline_shift": "30%"
+      },
+      "panel": {
+        "font_size": 24.0,
+        "underline": true,
+        "strikethrough": false,
+        "baseline_shift": 0.0
+      },
+      "field": "font_size",
+      "expect_font_size": 24.0,
+      "expect_text_decoration_none": true,
+      "expect_baseline_shift_none": true
+    },
+    {
+      "name": "range_baseline_shift_pos3_is_up",
+      "route": "range",
+      "base": {},
+      "panel": {
+        "superscript": false,
+        "subscript": false,
+        "baseline_shift": 3.0
+      },
+      "field": "baseline_shift",
+      "expect_baseline_shift": 3.0
+    },
+    {
+      "name": "range_baseline_shift_neg3_is_down",
+      "route": "range",
+      "base": {},
+      "panel": {
+        "superscript": false,
+        "subscript": false,
+        "baseline_shift": -3.0
+      },
+      "field": "baseline_shift",
+      "expect_baseline_shift": -3.0
+    },
+    {
+      "name": "caret_baseline_shift_pos3_is_up",
+      "route": "caret",
+      "base": {},
+      "panel": {
+        "superscript": false,
+        "subscript": false,
+        "baseline_shift": 3.0
+      },
+      "field": "baseline_shift",
+      "expect_baseline_shift": 3.0
+    },
+    {
+      "name": "caret_baseline_shift_neg3_is_down",
+      "route": "caret",
+      "base": {},
+      "panel": {
+        "superscript": false,
+        "subscript": false,
+        "baseline_shift": -3.0
+      },
+      "field": "baseline_shift",
+      "expect_baseline_shift": -3.0
+    }
+  ]
+}

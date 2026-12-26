@@ -1973,7 +1973,7 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
         import math
         theta_press = math.atan2(py - ry, px - rx)
         theta_cursor = math.atan2(cy - ry, cx - rx)
-        theta_deg = math.degrees(theta_cursor - theta_press)
+        theta_deg = math.degrees(theta_press - theta_cursor)
         if shift:
             theta_deg = round(theta_deg / 45.0) * 45.0
         return theta_deg
@@ -1984,11 +1984,13 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
         dy = cy - py
         if shift:
             if abs(dx) >= abs(dy):
-                denom = max(abs(py - ry), 1e-9)
-                k = dx / denom
+                dy_ref = py - ry
+                denom = -max(-dy_ref, 1e-9) if dy_ref < 0.0 else max(dy_ref, 1e-9)
+                k = -dx / denom
                 return (math.degrees(math.atan(k)), "horizontal", 0.0)
-            denom = max(abs(px - rx), 1e-9)
-            k = dy / denom
+            dx_ref = px - rx
+            denom = -max(-dx_ref, 1e-9) if dx_ref < 0.0 else max(dx_ref, 1e-9)
+            k = -dy / denom
             return (math.degrees(math.atan(k)), "vertical", 0.0)
         ax = px - rx
         ay = py - ry
@@ -1996,8 +1998,8 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
         perp_x = -ay / axis_len
         perp_y = ax / axis_len
         perp_dist = (cx - px) * perp_x + (cy - py) * perp_y
-        k = perp_dist / axis_len
-        axis_angle_deg = math.degrees(math.atan2(ay, ax))
+        k = -perp_dist / axis_len
+        axis_angle_deg = math.degrees(math.atan2(-ay, ax))
         return (math.degrees(math.atan(k)), "custom", axis_angle_deg)
 
     def _apply_matrix_to_selection(

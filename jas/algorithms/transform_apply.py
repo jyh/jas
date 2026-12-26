@@ -43,12 +43,15 @@ def rotate_matrix(theta_deg: float, rx: float, ry: float) -> Transform:
 def shear_matrix(angle_deg: float, axis: str, axis_angle_deg: float,
                  rx: float, ry: float) -> Transform:
     """Shear matrix: angle_deg degrees of slant along `axis` around
-    (rx, ry).
+    (rx, ry), following SHEAR_TOOL.md on a y-down document.
 
     Axis values:
-      "horizontal" — points slide horizontally; y-axis fixed.
-      "vertical"   — points slide vertically; x-axis fixed.
-      "custom"     — axis_angle_deg degrees from horizontal.
+      "horizontal" — x-axis fixed; positive angle slides points ABOVE
+                     the reference point RIGHT (x' = x - k*y).
+      "vertical"   — y-axis fixed; positive angle slides points RIGHT
+                     of the reference point UP (y' = y - k*x).
+      "custom"     — axis_angle_deg degrees counter-clockwise from
+                     horizontal (matching rotate_matrix).
 
     The shear factor is tan(angle_deg). Angles approaching ±90°
     become unstable; callers clamp to a reasonable range (the
@@ -56,16 +59,15 @@ def shear_matrix(angle_deg: float, axis: str, axis_angle_deg: float,
     """
     k = math.tan(math.radians(angle_deg))
     if axis == "horizontal":
-        base = Transform.shear(k, 0.0)
+        base = Transform.shear(-k, 0.0)
     elif axis == "vertical":
-        base = Transform.shear(0.0, k)
+        base = Transform.shear(0.0, -k)
     elif axis == "custom":
-        # Custom-axis shear = R(-axis_angle) · shear(k, 0) · R(axis_angle).
-        # Rotate the selection so the custom axis becomes horizontal,
-        # shear horizontally, rotate back.
-        r_back = Transform.rotate(axis_angle_deg)
-        r_fwd = Transform.rotate(-axis_angle_deg)
-        s = Transform.shear(k, 0.0)
+        # Custom-axis shear = R_ccw(axis_angle) · shear(-k, 0) · R_ccw(-axis_angle).
+        # On a y-down document Transform.rotate(-a) turns CCW by a.
+        r_back = Transform.rotate(-axis_angle_deg)
+        r_fwd = Transform.rotate(axis_angle_deg)
+        s = Transform.shear(-k, 0.0)
         base = r_back.multiply(s).multiply(r_fwd)
     else:
         base = Transform()

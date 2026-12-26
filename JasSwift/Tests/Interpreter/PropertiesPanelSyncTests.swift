@@ -91,7 +91,8 @@ private func rectT(_ x: Double, _ y: Double, _ w: Double, _ h: Double,
                                  transform: Transform.rotate(90),
                                  blendMode: .multiply))
     let o = propertiesPanelLiveOverrides(model: propModel([rect], selected: [[0, 0]]))
-    #expect(abs((o["prop_rotation"] as? Double ?? 0) - 90) < 0.01)
+    // Transform.rotate(90) is CW in SVG y-down space, so CCW display is -90.
+    #expect(abs((o["prop_rotation"] as? Double ?? 0) + 90) < 0.01)
     #expect((o["prop_opacity"] as? Double) == 50)
     #expect((o["prop_blend"] as? String) == "multiply")
 }
@@ -108,12 +109,17 @@ private func rectT(_ x: Double, _ y: Double, _ w: Double, _ h: Double,
 // MARK: - SHEAR-FIELD display (first selected element)
 
 @Test func propertiesShearFromFirstSelected() {
-    // T1: element transform (a=1,b=0,c=1,d=1,e=0,f=0) -> prop_shear ~= 45.
+    // T1: SHEAR_TOOL.md c = -tan(angle), so c=+1 reads -45 and shearMatrix(+30, "horizontal") reads +30.
     let rect = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10,
                                  transform: Transform(a: 1, b: 0, c: 1, d: 1,
                                                       e: 0, f: 0)))
     let o = propertiesPanelLiveOverrides(model: propModel([rect], selected: [[0, 0]]))
-    #expect(abs((o["prop_shear"] as? Double ?? 0) - 45) < 0.01)
+    #expect(abs((o["prop_shear"] as? Double ?? 0) + 45) < 0.01)
+    let rect2 = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10,
+                                  transform: shearMatrix(angleDeg: 30, axis: "horizontal",
+                                                         axisAngleDeg: 0, refX: 5, refY: 5)))
+    let o2 = propertiesPanelLiveOverrides(model: propModel([rect2], selected: [[0, 0]]))
+    #expect(abs((o2["prop_shear"] as? Double ?? 0) - 30) < 0.01)
 }
 
 @Test func propertiesShearDefaultNoTransform() {

@@ -1488,7 +1488,7 @@ fn commit_value(
         Some(Value::String(t)) => t,
         Some(_) => return Err(Refusal::new("BadValue", ev.widget.clone())),
     };
-    let Some(value) = widget_commit::parse_commit(node, text) else {
+    let Some(value) = widget_commit::parse_commit_with_ctx(node, text, Some(scope)) else {
         return Err(Refusal::new("BadValue", ev.widget.clone()));
     };
     let kind = node.get("type").and_then(Value::as_str).unwrap_or("");

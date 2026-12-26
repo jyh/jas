@@ -84,14 +84,15 @@ private func pointApprox(_ p: (Double, Double),
 @Test func shearHorizontalAt45AroundOrigin() {
     let m = TransformApply.shearMatrix(
         angleDeg: 45, axis: "horizontal", axisAngleDeg: 0, rx: 0, ry: 0)
-    pointApprox(m.applyPoint(0, 10), (10, 10))
+    pointApprox(m.applyPoint(0, -10), (10, -10))
+    pointApprox(m.applyPoint(0, 10), (-10, 10))
     pointApprox(m.applyPoint(5, 0), (5, 0))
 }
 
 @Test func shearVerticalAt45AroundOrigin() {
     let m = TransformApply.shearMatrix(
         angleDeg: 45, axis: "vertical", axisAngleDeg: 0, rx: 0, ry: 0)
-    pointApprox(m.applyPoint(10, 0), (10, 10))
+    pointApprox(m.applyPoint(10, 0), (10, -10))
     pointApprox(m.applyPoint(0, 5), (0, 5))
 }
 
@@ -99,7 +100,7 @@ private func pointApprox(_ p: (Double, Double),
     let m = TransformApply.shearMatrix(
         angleDeg: 45, axis: "horizontal", axisAngleDeg: 0, rx: 50, ry: 50)
     pointApprox(m.applyPoint(50, 50), (50, 50))
-    pointApprox(m.applyPoint(50, 49), (49, 49))
+    pointApprox(m.applyPoint(50, 49), (51, 49))
 }
 
 @Test func shearCustomAxisAtZeroMatchesHorizontal() {

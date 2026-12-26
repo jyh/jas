@@ -1,0 +1,226 @@
+{
+  "_doc": "Shared CSS-only property corpus (Item 281, over 273): (a) text-transform serialized in style on text/tspan/textPath/area-text while foreign XML text-transform is ignored and old-jas XML text-transform is preserved; (b) mix-blend-mode and mask-mode ignored as XML attributes while CSS style/rules work; (c) invalid CSS mask shorthands (alpha alpha, alpha luminance, frog) rejected so valid XML mask stays.",
+  "cases": [
+    {
+      "name": "text_transform_plain_text_writes_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" style=\"text-transform:uppercase\">Hxg Mn</text></svg>",
+      "require_saved": [
+        "style=\"text-transform: uppercase;\""
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_uppercase_case_insensitive_css",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" style=\"text-transform:UPPERCASE\">Hxg Mn</text></svg>",
+      "require_saved": [
+        "style=\"text-transform: uppercase;\""
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_tspan_writes_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\">Hxg <tspan style=\"text-transform:uppercase\">Mn</tspan></text></svg>",
+      "require_saved": [
+        "<tspan style=\"text-transform: uppercase;\">Mn</tspan>"
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_nested_tspan_none_writes_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\"><tspan style=\"text-transform:uppercase\">hx <tspan style=\"text-transform:none\">mn</tspan></tspan></text></svg>",
+      "require_saved": [
+        "text-transform: uppercase;",
+        "text-transform: none;"
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_path_text_writes_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><path id=\"p\" d=\"M10 90H230\"/></defs><text font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" style=\"text-transform:uppercase\"><textPath href=\"#p\">Hxg mn</textPath></text></svg>",
+      "require_saved": [
+        "style=\"text-transform: uppercase;\""
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_area_text_merges_into_inline_size_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Arial\" font-size=\"24\" fill=\"#06c\" style=\"text-transform:uppercase;inline-size:120px\" x=\"10\" y=\"40\">hxg mn abc</text></svg>",
+      "require_saved": [
+        "inline-size:",
+        "white-space: pre-wrap; text-transform: uppercase;\""
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_with_blend_mode_shares_one_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" style=\"text-transform:uppercase;mix-blend-mode:multiply\">Hxg</text></svg>",
+      "require_saved": [
+        "style=\"text-transform: uppercase; mix-blend-mode: multiply\""
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_invalid_keyword_frog_dropped",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" style=\"text-transform:frog\">Hxg</text></svg>",
+      "forbid_saved": [
+        "text-transform"
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_foreign_xml_attr_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" text-transform=\"uppercase\">Hxg</text></svg>",
+      "forbid_saved": [
+        "text-transform"
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_old_jas_xml_attr_preserved_as_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><g inkscape:groupmode=\"layer\"><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"rgb(0,0,0)\" stroke=\"none\" text-transform=\"uppercase\">Hxg</text></g></svg>",
+      "require_saved": [
+        "style=\"text-transform: uppercase;\""
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "text_transform_stylesheet_rule_preserved_in_style",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>.u{text-transform:uppercase}</style><text x=\"10\" y=\"90\" font-family=\"Arial\" font-size=\"30\" fill=\"#06c\" class=\"u\">Hxg</text></svg>",
+      "require_saved": [
+        "style=\"text-transform: uppercase;\""
+      ],
+      "forbid_saved": [
+        "text-transform=\""
+      ],
+      "check_idempotent": true
+    },
+    {
+      "name": "mix_blend_mode_xml_attr_ignored_rect",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect x=\"80\" y=\"40\" width=\"120\" height=\"80\" fill=\"#e90\" mix-blend-mode=\"multiply\"/></svg>",
+      "expect_blend_mode": "normal",
+      "forbid_saved": [
+        "mix-blend-mode"
+      ]
+    },
+    {
+      "name": "mix_blend_mode_xml_attr_ignored_group",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><g mix-blend-mode=\"multiply\"><rect x=\"80\" y=\"40\" width=\"120\" height=\"80\" fill=\"#e90\"/></g></svg>",
+      "expect_blend_mode": "normal",
+      "forbid_saved": [
+        "mix-blend-mode"
+      ]
+    },
+    {
+      "name": "mix_blend_mode_inline_style_kept",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><rect x=\"80\" y=\"40\" width=\"120\" height=\"80\" fill=\"#e90\" style=\"mix-blend-mode:multiply\"/></svg>",
+      "expect_blend_mode": "multiply",
+      "require_saved": [
+        "style=\"mix-blend-mode: multiply\""
+      ]
+    },
+    {
+      "name": "mix_blend_mode_sheet_rule_beats_ignored_xml_attr",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><style>.b{mix-blend-mode:multiply}</style><rect class=\"b\" x=\"80\" y=\"40\" width=\"120\" height=\"80\" fill=\"#e90\" mix-blend-mode=\"normal\"/></svg>",
+      "expect_blend_mode": "multiply",
+      "require_saved": [
+        "style=\"mix-blend-mode: multiply\""
+      ]
+    },
+    {
+      "name": "mask_mode_xml_attr_alpha_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"120\" fill=\"#000\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#06c\" mask=\"url(#m)\" mask-mode=\"alpha\"/></svg>",
+      "target_id": "t",
+      "expect_mask_leaf_rgb": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "mask_mode_xml_attr_luminance_cannot_override_mask_alpha",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"120\" fill=\"#000\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#06c\" mask=\"url(#m) alpha\" mask-mode=\"luminance\"/></svg>",
+      "target_id": "t",
+      "expect_mask_leaf_rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "name": "mask_mode_css_style_alpha_works",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"120\" fill=\"#000\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#06c\" mask=\"url(#m)\" style=\"mask-mode:alpha\"/></svg>",
+      "target_id": "t",
+      "expect_mask_leaf_rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "name": "mask_shorthand_duplicate_alpha_invalid_keeps_xml_attr",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"120\" fill=\"#000\"/></mask></defs><style>.r{mask:url(#m) alpha alpha}</style><rect id=\"t\" class=\"r\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#06c\" mask=\"url(#m) alpha\"/></svg>",
+      "target_id": "t",
+      "expect_mask_leaf_rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "name": "mask_shorthand_inline_duplicate_alpha_invalid_keeps_xml_attr",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"120\" fill=\"#000\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#06c\" mask=\"url(#m) alpha\" style=\"mask:url(#m) alpha alpha\"/></svg>",
+      "target_id": "t",
+      "expect_mask_leaf_rgb": [
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "name": "mask_xml_attr_alpha_luminance_invalid_draws_unmasked",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"120\" fill=\"#000\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#06c\" mask=\"url(#m) alpha luminance\"/></svg>",
+      "target_id": "t",
+      "expect_no_mask": true
+    },
+    {
+      "name": "mask_xml_attr_unknown_token_frog_invalid_draws_unmasked",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"120\" fill=\"#000\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#06c\" mask=\"url(#m) frog\"/></svg>",
+      "target_id": "t",
+      "expect_no_mask": true
+    },
+    {
+      "name": "mask_quoted_non_ascii_url_id_resolves",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"caf\u00e9\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"120\" height=\"120\" fill=\"#000\"/></mask></defs><rect id=\"t\" x=\"10\" y=\"10\" width=\"220\" height=\"140\" fill=\"#06c\" style=\"mask: url(&quot;#caf\u00e9&quot;) alpha\"/></svg>",
+      "target_id": "t",
+      "expect_mask_leaf_rgb": [
+        255,
+        255,
+        255
+      ]
+    }
+  ]
+}

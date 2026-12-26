@@ -139,45 +139,45 @@
     {
       "name": "shear_horizontal_forty_five",
       "function": "shear_matrix",
-      "derivation": "k = tan 45 = 1. shear(kx=1, ky=0) puts the factor in `c`: m = [1, 0, 1, 1, 0, 0]. (100,40) slides horizontally by 1*40 to (140, 40); the y coordinate does not move, which is what `horizontal` means.",
+      "derivation": "SHEAR_TOOL.md: points above the reference (y < 0) slide right with positive angle. k = tan 45 = 1, so shear(kx=-1, ky=0) puts -1 in `c`: m = [1, 0, -1, 1, 0, 0]. (0,-10) slides right to (10,-10); (100,40) (below ref) slides left by 1*40 to (60, 40).",
       "angle_deg": 45.0, "axis": "horizontal", "axis_angle_deg": 0.0, "rx": 0.0, "ry": 0.0,
       "expected": {
-        "m": [1.0, 0.0, 1.0, 1.0, 0.0, 0.0],
+        "m": [1.0, 0.0, -1.0, 1.0, 0.0, 0.0],
         "origin_image": [0.0, 0.0],
-        "probe_image": [140.0, 40.0]
+        "probe_image": [60.0, 40.0]
       }
     },
     {
       "name": "shear_vertical_forty_five",
       "function": "shear_matrix",
-      "derivation": "THE AXIS SWAP, which the horizontal row cannot see: shear(kx=0, ky=1) puts the factor in `b` instead. m = [1, 1, 0, 1, 0, 0], and (100,40) slides vertically by 1*100 to (100, 140).",
+      "derivation": "SHEAR_TOOL.md: points right of the reference (x > 0) slide up (smaller y) with positive angle. shear(kx=0, ky=-1) puts -1 in `b`: m = [1, -1, 0, 1, 0, 0]. (100,40) slides up by 1*100 to (100, -60).",
       "angle_deg": 45.0, "axis": "vertical", "axis_angle_deg": 0.0, "rx": 0.0, "ry": 0.0,
       "expected": {
-        "m": [1.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+        "m": [1.0, -1.0, 0.0, 1.0, 0.0, 0.0],
         "origin_image": [0.0, 0.0],
-        "probe_image": [100.0, 140.0]
+        "probe_image": [100.0, -60.0]
       }
     },
     {
       "name": "shear_horizontal_thirty_about_a_reference_point",
       "function": "shear_matrix",
-      "derivation": "k = tan 30 = 1/sqrt(3) = 0.5773502691896258. a=1, b=0, c=k, d=1. e = rx - a*rx - c*ry = 20 - 20 - 10k = -10k = -5.773502691896258; f = ry - b*rx - d*ry = 10 - 0 - 10 = 0. (0,0) maps to (-10k, 0). (100,40) maps to (100 + 40k - 10k, 40) = (100 + 30k, 40) = (117.32050807568878, 40).",
+      "derivation": "k = tan 30 = 1/sqrt(3) = 0.5773502691896258. a=1, b=0, c=-k, d=1. e = rx - a*rx - c*ry = 20 - 20 + 10k = +10k = 5.773502691896258; f = ry - b*rx - d*ry = 10 - 0 - 10 = 0. (0,0) (above ref) slides right to (+10k, 0). (100,40) maps to (100 - 40k + 10k, 40) = (100 - 30k, 40) = (82.67949192431122, 40).",
       "angle_deg": 30.0, "axis": "horizontal", "axis_angle_deg": 0.0, "rx": 20.0, "ry": 10.0,
       "expected": {
-        "m": [1.0, 0.0, 0.5773502691896258, 1.0, -5.773502691896258, 0.0],
-        "origin_image": [-5.773502691896258, 0.0],
-        "probe_image": [117.32050807568878, 40.0]
+        "m": [1.0, 0.0, -0.5773502691896258, 1.0, 5.773502691896258, 0.0],
+        "origin_image": [5.773502691896258, 0.0],
+        "probe_image": [82.67949192431122, 40.0]
       }
     },
     {
       "name": "shear_custom_axis_at_ninety_is_a_negated_vertical_shear",
       "function": "shear_matrix",
-      "derivation": "THE CUSTOM-AXIS BRANCH, which neither port's tests reach and whose answer is not obvious. base = R(90) * shear(k,0) * R(-90). Writing each as [[a,c],[b,d]]: R(90) = [[0,-1],[1,0]], shear(k,0) = [[1,k],[0,1]], R(-90) = [[0,1],[-1,0]]. R(90)*shear = [[0,-1],[1,k]]; times R(-90) = [[1,0],[-k,1]]. So the custom axis at 90 degrees is shear(0, -k) -- a VERTICAL shear with the factor NEGATED, not shear(0, +k). With k = tan 30 = 0.5773502691896258, (100,40) maps to (100, 40 - 100k) = (100, -17.735026918962582).",
+      "derivation": "base = R_ccw(90) * shear(-k,0) * R_ccw(-90) = R(-90) * shear(-k,0) * R(90) in SVG y-down. Writing [[a,c],[b,d]]: R(-90)=[[0,1],[-1,0]], shear(-k,0)=[[1,-k],[0,1]], R(90)=[[0,-1],[1,0]]. Product = [[1,0],[+k,1]] (conjugating horizontal shear by any 90deg rotation preserves the skew invariant (c-b)/2 = -k/2, so points left slide up / points right slide down, opposite to SHEAR_TOOL.md vertical). With k = tan 30 = 0.5773502691896258, (100,40) maps to (100, 40 + 100k) = (100, 97.73502691896258).",
       "angle_deg": 30.0, "axis": "custom", "axis_angle_deg": 90.0, "rx": 0.0, "ry": 0.0,
       "expected": {
-        "m": [1.0, -0.5773502691896258, 0.0, 1.0, 0.0, 0.0],
+        "m": [1.0, 0.5773502691896258, 0.0, 1.0, 0.0, 0.0],
         "origin_image": [0.0, 0.0],
-        "probe_image": [100.0, -17.735026918962582]
+        "probe_image": [100.0, 97.73502691896258]
       }
     },
     {

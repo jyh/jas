@@ -1,0 +1,68 @@
+{
+  "_doc": "Shared range() cardinality-cap corpus (Item 272, Half 2). Verifies that range(start, end[, step]) returns null when the item count exceeds RANGE_CAP (1,000,000) or when floating-point addition stalls (n + step == n), while preserving normal and empty ranges.",
+  "cases": [
+    {
+      "name": "over_cap_by_one_pos",
+      "expr": "range(0, 1000001)",
+      "expect_null": true
+    },
+    {
+      "name": "over_cap_billion_pos",
+      "expr": "range(0, 1000000000)",
+      "expect_null": true
+    },
+    {
+      "name": "over_cap_by_one_neg",
+      "expr": "range(1000001, 0, -1)",
+      "expect_null": true
+    },
+    {
+      "name": "over_cap_tiny_step",
+      "expr": "range(0, 1, 0.000000001)",
+      "expect_null": true
+    },
+    {
+      "name": "ulp_stall_large_float",
+      "expr": "range(100000000000000000, 100000000000000010)",
+      "expect_null": true
+    },
+    {
+      "name": "zero_step_null",
+      "expr": "range(0, 10, 0)",
+      "expect_null": true
+    },
+    {
+      "name": "empty_reversed",
+      "expr": "range(5, 1)",
+      "expect_len": 0
+    },
+    {
+      "name": "empty_equal",
+      "expr": "range(0, 0)",
+      "expect_len": 0
+    },
+    {
+      "name": "small_pos",
+      "expr": "range(0, 3)",
+      "expect_list": [
+        0.0,
+        1.0,
+        2.0
+      ]
+    },
+    {
+      "name": "small_neg",
+      "expr": "range(3, 0, -1)",
+      "expect_list": [
+        3.0,
+        2.0,
+        1.0
+      ]
+    },
+    {
+      "name": "within_cap_1000",
+      "expr": "range(0, 1000)",
+      "expect_len": 1000
+    }
+  ]
+}
