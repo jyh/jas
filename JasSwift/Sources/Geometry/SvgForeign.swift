@@ -3194,6 +3194,18 @@ private let nonInheritedFoldDrop: [String] = [
     "lighting-color",
 ]
 
+/// Attributes that do not belong on an opened `<use>` wrapper and must not
+/// copy onto its sole child on fold (row 914). Mirrors Rust `USE_FOLD_DROP`.
+private let useFoldDrop: [String] = [
+    "overflow",
+    "preserveAspectRatio",
+    "dx",
+    "dy",
+    "rotate",
+    "textLength",
+    "lengthAdjust",
+]
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -3243,8 +3255,7 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
     only.say("transform", moved.isEmpty ? nil : moved.joined(separator: " "))
     node.say("transform", nil)
-    node.say("overflow", nil)
-    node.say("preserveAspectRatio", nil)
+    for p in useFoldDrop { node.say(p, nil) }
     wear(only, node)
     only.detach()
     become(node, only)

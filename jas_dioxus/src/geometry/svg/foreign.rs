@@ -2350,6 +2350,20 @@ const NON_INHERITED_FOLD_DROP: &[&str] = &[
     "lighting-color",
 ];
 
+/// Attributes that do not belong on an opened `<use>` wrapper and must not
+/// copy onto its sole child on fold (row 914: `<use>` takes no text
+/// placement/length attributes, and `overflow`/`preserveAspectRatio` belong to
+/// the child alone).
+const USE_FOLD_DROP: &[&str] = &[
+    "overflow",
+    "preserveAspectRatio",
+    "dx",
+    "dy",
+    "rotate",
+    "textLength",
+    "lengthAdjust",
+];
+
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
 /// `here` is what the group has taken.
@@ -2409,7 +2423,7 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     };
     only.attrs.extend(moved.map(|m| ("transform".to_string(), m)));
     for (p, v) in node.attrs.drain() {
-        if !matches!(p.as_str(), "overflow" | "preserveAspectRatio") {
+        if !USE_FOLD_DROP.contains(&p.as_str()) {
             only.attrs.entry(p).or_insert(v);
         }
     }

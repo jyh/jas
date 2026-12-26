@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A `dx`, `dy`, `rotate` or `textLength` on a `<use>` no longer reaches the text that it copies (every app)
+
+**Affects:** an opened or pasted SVG where a `<use>` of a `<text>` carries one of these, or `lengthAdjust`. SVG gives a `<use>` none of them.
+
+**Before:** the copy took it, and a `dx`, a `dy` or a `rotate` shifted or turned its letters.
+
+**Now:** the letters have the place and the angles that the text itself gives them. A `textLength` stretches no text in the apps, as before.
+
+**Not changed:** `x` and `y` of the `<use>` move the copy as before.
+
+**Pinned by** the six `r914_` pairs of `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-26 — The notice on opening names motion paths, extra text features and CSS box styles (every app)
 
 **Affects:** an opened SVG whose style uses what this app does not draw: `offset-path`; text features such as `font-feature-settings` or `text-shadow`; an `outline`, a `background` of the drawing, or `shape-rendering="crispEdges"`. Also one with `overflow-x`, `overflow-inline`, `overflow: revert`, `font-variant-caps: small-caps` or `white-space-collapse` in a style, or with a `clip-path` or `mask` whose bracket is not closed (`url(#c`).

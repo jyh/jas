@@ -15958,6 +15958,19 @@ _SETTLE_NON_INHERITED_FOLD_DROP: tuple[str, ...] = (
     "lighting-color",
 )
 
+# Attributes that do not belong on an opened `<use>` wrapper and must not copy
+# onto its sole child on fold (row 914: `<use>` takes no text placement/length
+# attributes, and `overflow`/`preserveAspectRatio` belong to the child alone).
+_SETTLE_USE_FOLD_DROP: frozenset[str] = frozenset((
+    "overflow",
+    "preserveAspectRatio",
+    "dx",
+    "dy",
+    "rotate",
+    "textLength",
+    "lengthAdjust",
+))
+
 
 def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_vw: float, root_vh: float) -> bool:
     """Fold an opened `<use>` `<g>` wrapper into its sole readable child when lossless
@@ -16011,7 +16024,7 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
     elif inner_tf is not None:
         only.attrib["transform"] = inner_tf
     for k, v in node.attrib.items():
-        if k not in only.attrib and k not in ("overflow", "preserveAspectRatio"):
+        if k not in only.attrib and k not in _SETTLE_USE_FOLD_DROP:
             only.attrib[k] = v
     node.tag = only.tag
     node.attrib.clear()
