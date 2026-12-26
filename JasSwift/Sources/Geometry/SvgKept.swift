@@ -52,25 +52,51 @@ func sayBlend(_ elem: Element, _ out: String, nameEnd: String.Index) -> String {
     return out[..<nameEnd] + " style=\"" + said + "\"" + out[nameEnd...]
 }
 
+private func isOurTextTransform(_ v: String) -> Bool {
+    if cssSame(v, "none") { return true }
+    let toks = splitSvgWs(v)
+    if toks.isEmpty || toks.count > 3 { return false }
+    var nCase = 0, nFw = 0, nFsk = 0
+    for t in toks {
+        if cssSame(t, "uppercase") || cssSame(t, "lowercase") || cssSame(t, "capitalize") {
+            nCase += 1
+            if nCase > 1 { return false }
+        } else if cssSame(t, "full-width") {
+            nFw += 1
+            if nFw > 1 { return false }
+        } else if cssSame(t, "full-size-kana") {
+            nFsk += 1
+            if nFsk > 1 { return false }
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
 /// Whether a `style` is one this app writes on a text: an area text's width and
-/// its wrapping, and a blend mode, and no more.
+/// its wrapping, a `text-transform`, and a blend mode, and no more.
 func isOurTextStyle(_ style: String) -> Bool {
     style.split(separator: ";").allSatisfy { said in
         let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
-        switch halves[0] {
-        case "", "inline-size", "mix-blend-mode", "text-transform": return true
-        case "white-space": return halves.last == "pre-wrap"
-        default: return false
-        }
+        let p = halves[0]
+        if p.isEmpty || cssSame(p, "inline-size") || cssSame(p, "mix-blend-mode") { return true }
+        if cssSame(p, "text-transform") { return halves.count == 2 && isOurTextTransform(halves[1]) }
+        return cssSame(p, "white-space") && halves.count == 2 && cssSame(halves[1], "pre-wrap")
     }
 }
 
-/// Whether a `<tspan>` `style` carries only properties this app writes (`text-transform`).
+/// Whether a `style` is one this app writes on a tspan: only `text-transform`.
 func isOurTspanStyle(_ style: String) -> Bool {
-    style.split(separator: ";").allSatisfy { said in
-        let p = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first.map { trimSvgWs(String($0)) } ?? ""
-        return p.isEmpty || p == "text-transform"
+    var saw = false
+    for said in style.split(separator: ";") {
+        let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
+        let p = halves[0]
+        if p.isEmpty { continue }
+        if !cssSame(p, "text-transform") || halves.count != 2 || !isOurTextTransform(halves[1]) { return false }
+        saw = true
     }
+    return saw
 }
 
 /// `elem` blending and hidden as its node says.

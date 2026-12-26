@@ -555,6 +555,12 @@ public func tspansFromSvgFragment(_ svg: String) -> [Tspan]? {
         return nil
     }
     guard let root = svgRootElement(svg), let text = findText(root) else { return nil }
+    for case let child as XMLElement in text.children ?? [] where child.localName == "tspan" {
+        if let style = child.attribute(forName: "style")?.stringValue,
+           let tt = flattenParseStyleMap(style)["text-transform"], !tt.isEmpty {
+            child.say("text-transform", tt)
+        }
+    }
     let tspans = collectTspanChildren(text)
     return tspans.isEmpty ? nil : tspans
 }

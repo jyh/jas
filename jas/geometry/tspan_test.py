@@ -747,6 +747,46 @@ class TestTspanFillThreeStates:
         bin_back = binary_to_document(document_to_binary(doc))
         assert [t.stroke for t in bin_back.layers[0].children[0].tspans] == [None, TSPAN_STROKE_NONE, red]
 
+    def test_svg_fragment_text_transform_style_round_trip(self):
+        from geometry.tspan import (
+            default_tspan, tspans_to_svg_fragment, tspans_from_svg_fragment,
+        )
+        from dataclasses import replace
+
+        t = replace(default_tspan(), content="hello", text_transform="uppercase")
+        svg = tspans_to_svg_fragment([t])
+        assert 'style="text-transform: uppercase;"' in svg
+        assert ' text-transform="' not in svg
+        back = tspans_from_svg_fragment(svg)
+        assert back is not None and len(back) == 1
+        assert back[0].text_transform == "uppercase"
+
+        # !important is stripped to match Rust/Swift inline style parsing.
+        imp = tspans_from_svg_fragment(
+            '<text xmlns="http://www.w3.org/2000/svg">'
+            '<tspan style="text-transform: uppercase !important;">hi</tspan></text>'
+        )
+        assert imp is not None and imp[0].text_transform == "uppercase"
+
+        # style always wins over a legacy bare text-transform attribute, regardless of order.
+        ord1 = tspans_from_svg_fragment(
+            '<text xmlns="http://www.w3.org/2000/svg">'
+            '<tspan style="text-transform: uppercase;" text-transform="lowercase">hi</tspan></text>'
+        )
+        ord2 = tspans_from_svg_fragment(
+            '<text xmlns="http://www.w3.org/2000/svg">'
+            '<tspan text-transform="lowercase" style="text-transform: uppercase;">hi</tspan></text>'
+        )
+        assert ord1 is not None and ord1[0].text_transform == "uppercase"
+        assert ord2 is not None and ord2[0].text_transform == "uppercase"
+
+        # Legacy bare text-transform still reads when no style sets it.
+        legacy = tspans_from_svg_fragment(
+            '<text xmlns="http://www.w3.org/2000/svg">'
+            '<tspan text-transform="lowercase">hi</tspan></text>'
+        )
+        assert legacy is not None and legacy[0].text_transform == "lowercase"
+
     def test_svg_fragment_carriage_return_round_trip(self):
         from geometry.tspan import (
             default_tspan, tspans_to_svg_fragment, tspans_from_svg_fragment,

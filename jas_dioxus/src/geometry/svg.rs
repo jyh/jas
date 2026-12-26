@@ -4914,7 +4914,17 @@ pub fn tspans_from_svg_fragment(svg: &str) -> Option<Vec<crate::geometry::tspan:
         .children
         .iter()
         .filter(|c| strip_ns(&c.tag) == "tspan")
-        .flat_map(|c| parse_tspan(c, None))
+        .flat_map(|c| {
+            if let Some(style) = c.attrs.get("style")
+                && let Some(tt) = parse_inline_style_map(style).get("text-transform")
+                && !tt.is_empty()
+            {
+                let mut node = c.clone();
+                node.attrs.insert("text-transform".to_string(), tt.clone());
+                return parse_tspan(&node, None);
+            }
+            parse_tspan(c, None)
+        })
         .enumerate()
         .map(|(idx, mut t)| { t.id = idx as u32; t })
         .collect();

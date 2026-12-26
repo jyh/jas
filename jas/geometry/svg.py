@@ -16164,6 +16164,34 @@ def _update_keep_spaces(node: ET.Element, parent_keep: bool) -> bool:
     return keep
 
 
+def _is_our_text_transform(v: str) -> bool:
+    """Whether `v` is an exact lowercase `text-transform` value this app writes."""
+    if v == "none":
+        return True
+    toks = _split_svg_ws(v)
+    if not toks or len(toks) > 3:
+        return False
+    n_case = 0
+    n_fw = 0
+    n_fsk = 0
+    for t in toks:
+        if t in ("uppercase", "lowercase", "capitalize"):
+            n_case += 1
+            if n_case > 1:
+                return False
+        elif t == "full-width":
+            n_fw += 1
+            if n_fw > 1:
+                return False
+        elif t == "full-size-kana":
+            n_fsk += 1
+            if n_fsk > 1:
+                return False
+        else:
+            return False
+    return True
+
+
 def _is_our_text_style(style: str) -> bool:
     """Mirror Rust `kept::is_our_text_style`."""
     for part in style.split(";"):
@@ -16173,24 +16201,32 @@ def _is_our_text_style(style: str) -> bool:
             p, v = part, ""
         p = _trim_svg_ws(p)
         v = _trim_svg_ws(v)
-        if p == "" or p in ("inline-size", "mix-blend-mode", "text-transform") or (p == "white-space" and v == "pre-wrap"):
+        if (
+            p == ""
+            or p in ("inline-size", "mix-blend-mode")
+            or (p == "text-transform" and _is_our_text_transform(v))
+            or (p == "white-space" and v == "pre-wrap")
+        ):
             continue
         return False
     return True
 
 
 def _is_our_tspan_style(style: str) -> bool:
-    """Whether a `<tspan>` `style` carries only properties this app writes (`text-transform`)."""
+    """Mirror Rust `kept::is_our_tspan_style`: only our `text-transform` declaration."""
+    saw = False
     for part in style.split(";"):
         if ":" in part:
-            p, _ = part.split(":", 1)
+            p, v = part.split(":", 1)
         else:
-            p = part
+            p, v = part, ""
         p = _trim_svg_ws(p)
-        if p == "" or p == "text-transform":
+        if p == "":
             continue
-        return False
-    return True
+        if p != "text-transform" or not _is_our_text_transform(_trim_svg_ws(v)):
+            return False
+        saw = True
+    return saw
 
 
 def _strip_css_only_xml_attrs(root: ET.Element, keep_text_transform: bool = False) -> None:
