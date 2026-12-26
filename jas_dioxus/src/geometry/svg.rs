@@ -3062,6 +3062,12 @@ fn is_xml_name_char(c: char) -> bool {
         || matches!(c as u32, 0xB7 | 0x0300..=0x036F | 0x203F..=0x2040)
 }
 
+/// Whether `s` is a valid non-empty XML 1.0 `Name` (which may hold `:` anywhere).
+fn is_valid_xml_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(is_xml_name_start) && chars.all(is_xml_name_char)
+}
+
 /// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (`Name` with no `:`).
 fn is_valid_xml_ncname(s: &str) -> bool {
     let mut chars = s.chars();
@@ -4472,7 +4478,7 @@ fn unescape_xml(s: &str, skip_undef_entities: bool) -> Option<String> {
                         return None;
                     }
                     char::from_u32(code)?
-                } else if skip_undef_entities && !n.contains(':') && is_valid_xml_name(n) {
+                } else if skip_undef_entities && is_valid_xml_ncname(n) {
                     rest = &rest[end + 1..];
                     continue;
                 } else {

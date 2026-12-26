@@ -5060,7 +5060,9 @@ private func targetAabb(_ target: String) -> ObbAabb? {
         case .some(let b): return b
         }
     }
-    state.targetAabbs[key] = .none
+    // `= .none` alone would be Optional's own, and take the key out: then a `<use>` that
+    // reaches itself is never seen to be open.
+    state.targetAabbs[key] = CachedObbAabb.none
     guard let node = state.byId[key] else { return nil }
     if let (elem, obb) = parseElementWithObb(node), let b = obb {
         let res = transformObbAabb(b, elem.transform)
@@ -5507,7 +5509,7 @@ private func parseElementBody(_ elem: XMLElement) -> Element? {
             name: name, id: id))
 
     case "g":
-        return parseGroupElement(elem)
+        return parseGroupElementWithObb(elem)?.0
 
     case "use":
         // Native SVG <use href="#id"> imports as a live reference

@@ -846,12 +846,13 @@ private func isXmlWsChar(_ c: Character) -> Bool {
     c.unicodeScalars.count == 1 && isXmlWsScalar(c.unicodeScalars.first!)
 }
 
-/// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (by Unicode scalar values).
-private func isValidXmlNcName(_ s: Substring) -> Bool {
+/// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (by Unicode scalar values);
+/// with `colonAllowed`, an XML 1.0 `Name`.
+private func isValidXmlNcName(_ s: Substring, colonAllowed: Bool = false) -> Bool {
     var it = s.unicodeScalars.makeIterator()
     guard let first = it.next() else { return false }
     func isStart(_ u: UInt32) -> Bool {
-        u == 0x5F
+        u == 0x5F || (colonAllowed && u == 0x3A)
             || (0x41...0x5A).contains(u) || (0x61...0x7A).contains(u)
             || (0xC0...0xD6).contains(u) || (0xD8...0xF6).contains(u)
             || (0xF8...0x2FF).contains(u) || (0x370...0x37D).contains(u)
@@ -869,6 +870,11 @@ private func isValidXmlNcName(_ s: Substring) -> Bool {
         if !isChar(sc.value) { return false }
     }
     return true
+}
+
+/// Whether `s` is a valid non-empty XML 1.0 `Name` (which may hold `:` anywhere).
+private func isValidXmlName(_ s: Substring) -> Bool {
+    isValidXmlNcName(s, colonAllowed: true)
 }
 
 /// Whether `s` is a valid XML Namespaces 1.0 `QName` (`NCName` or `NCName ':' NCName`).
@@ -960,11 +966,6 @@ private func afterProlog(_ svg: String, _ entities: inout [(String, String)], _ 
             return rest
         }
     }
-}
-
-/// Whether `s` is a valid XML Namespaces `NCName` (a `Name` without `:`).
-private func isValidXmlNcname(_ s: Substring) -> Bool {
-    isValidXmlName(s) && !s.unicodeScalars.contains(where: { $0.value == 0x3A })
 }
 
 private func isXmlWsByte(_ b: UInt8) -> Bool {
@@ -1161,7 +1162,7 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
         }
         if let afterPct = stripUtf8Prefix(rest, "%") {
             guard let semi = afterPct.utf8.firstIndex(of: 0x3B),
-                  isValidXmlNcname(afterPct[..<semi]) else { return nil }
+                  isValidXmlNcName(afterPct[..<semi]) else { return nil }
             hasExternalDtd = true
             rest = afterPct[afterPct.utf8.index(after: semi)...]
         } else if let after = stripUtf8Prefix(rest, "<!--") {
@@ -1174,7 +1175,7 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
             let body = after[..<end]
             let targetEnd = body.utf8.firstIndex(where: isXmlWsByte) ?? body.endIndex
             let target = body[..<targetEnd]
-            guard isValidXmlNcname(target) else { return nil }
+            guard isValidXmlNcName(target) else { return nil }
             let isXmlCI = target.utf8.count == 3 && cssAsciiLower(String(target)).utf8.elementsEqual("xml".utf8)
             if isXmlCI { return nil }
             rest = after[after.utf8.index(end, offsetBy: 2)...]
@@ -1185,13 +1186,13 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
                 let afterPctWs = dropXmlWsUtf8(afterPct)
                 guard afterPctWs.startIndex != afterPct.startIndex,
                       let end = afterPctWs.utf8.firstIndex(where: isXmlWsByte),
-                      isValidXmlNcname(afterPctWs[..<end]),
+                      isValidXmlNcName(afterPctWs[..<end]),
                       let tail = skipDtdDeclTail(afterPctWs[end...]) else { return nil }
                 rest = tail
             } else {
                 guard let end = afterWs.utf8.firstIndex(where: isXmlWsByte) else { return nil }
                 let name = afterWs[..<end]
-                guard isValidXmlNcname(name) else { return nil }
+                guard isValidXmlNcName(name) else { return nil }
                 let value = dropXmlWsUtf8(afterWs[end...])
                 if let q = value.utf8.first, q == 0x22 || q == 0x27 {
                     let inner = value[value.utf8.index(after: value.utf8.startIndex)...]
@@ -1210,7 +1211,7 @@ private func skipDoctype(_ input: Substring, _ entities: inout [(String, String)
             let afterWs = dropXmlWsUtf8(after)
             guard afterWs.startIndex != after.startIndex,
                   let end = afterWs.utf8.firstIndex(where: isXmlWsByte),
-                  isValidXmlNcname(afterWs[..<end]),
+                  isValidXmlNcName(afterWs[..<end]),
                   let tail = skipDtdDeclTail(afterWs[end...]) else { return nil }
             rest = tail
         } else if let after = stripUtf8Prefix(rest, "<!ELEMENT") {
@@ -1277,11 +1278,11 @@ private func stripSkippedEntities(_ body: String) -> String {
         }
         guard j < n && bytes[j] == 0x3B && j > pos + 1 && bytes[pos + 1] != 0x23 else { return nil }
         let nameBytes = bytes[(pos + 1)..<j]
-        if builtins.contains(where: { $0.elementsEqual(nameBytes) }) || nameBytes.contains(0x3A) {
+        if builtins.contains(where: { $0.elementsEqual(nameBytes) }) {
             return nil
         }
         let nameStr = String(decoding: nameBytes, as: UTF8.self)
-        return isValidXmlName(Substring(nameStr)) ? (j + 1) : nil
+        return isValidXmlNcName(Substring(nameStr)) ? (j + 1) : nil
     }
     var depth = 0
     var seenRoot = false
