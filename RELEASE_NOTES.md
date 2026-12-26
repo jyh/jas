@@ -56,15 +56,15 @@ here.*
 
 **Pinned by** `o343_clip_child_mask_attr_ignored` through `o343_mask_with_clipped_child_keeps_outer_mask`, and `o350_clip_inside_shape_child_mask_ignored`, in `test_fixtures/svg_css/spellings.json`.
 
-## 2026-12-26 — Negative `width` or `height` on nested `<svg>` or `<use>` `<symbol>` counts as not given (every app)
+## 2026-12-26 — A negative `width` or `height` of a nested `<svg>`, or of a `<use>` of a `<symbol>` or an `<svg>`, counts as not given (every app)
 
-**Affects:** an opened or pasted SVG whose nested `<svg>` or `<use>` targeting a `<symbol>` carries a negative `width` or `height` attribute.
+**Affects:** an opened or pasted SVG whose nested `<svg>` carries a negative `width` or `height` attribute, or whose `<use>` of a `<symbol>` or of an `<svg>` carries one that is negative or can not be read.
 
-**Before:** negative `width` or `height` produced a negative viewport scale (flipping the inner drawing upside-down or mirrored), and in the Python reference `calc()` evaluating negative did not clamp to `0`.
+**Before:** negative `width` or `height` produced a negative viewport scale (flipping the inner drawing upside-down or mirrored), and in the Python reference `calc()` evaluating negative did not clamp to `0`. A `<use>` wrote its negative or unreadable size over the size of the `<svg>` that it copies.
 
-**Now:** per SVG 2, a literal negative `width` or `height` is treated as not given: a nested `<svg>` takes `100%` of the parent viewport, and a `<use>` of a `<symbol>` leaves the symbol the size that it names itself, or `100%` where it names none. `0` (and `calc()` clamped to `0`) continues to disable rendering.
+**Now:** per SVG 2, a literal negative `width` or `height`, and on a `<use>` one that can not be read, is treated as not given: a nested `<svg>` takes `100%` of the parent viewport, and a `<use>` leaves the `<symbol>` or the `<svg>` that it copies the size that it names itself, or `100%` where it names none. `0` (and `calc()` clamped to `0`) continues to disable rendering.
 
-**Pinned by** `svg_negative_width_counts_as_not_given_visible` through `svg_calc_negative_width_clamps_to_zero`, and for a symbol with a size of its own `symbol_use_negative_width_keeps_symbol_width` and `symbol_use_negative_height_keeps_symbol_height`, in `test_fixtures/svg_css/nested_drawing.json`.
+**Pinned by** `svg_negative_width_counts_as_not_given_visible` through `svg_calc_negative_width_clamps_to_zero`, for a symbol with a size of its own `symbol_use_negative_width_keeps_symbol_width` and `symbol_use_negative_height_keeps_symbol_height`, and for an `<svg>` `svg_use_negative_width_keeps_svg_width` and `svg_use_unreadable_height_keeps_svg_height`, in `test_fixtures/svg_css/nested_drawing.json`.
 
 ## 2026-12-26 — Masks, clips, and gradients inside `<defs><g>` survive `<use>` expansion (every app)
 

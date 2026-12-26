@@ -2836,7 +2836,7 @@ private final class Opening {
                 return
             }
             for p in ["href", svgXlinkHrefAttr] { useNode.removeAttribute(forName: p) }
-            if copy.tag == "symbol" {
+            if copy.tag == "symbol" || copy.tag == "svg" {
                 copy.removeAttribute(forName: svgUseWidthAttr)
                 copy.removeAttribute(forName: svgUseHeightAttr)
                 if let w = useNode.said("width") { copy.say(svgUseWidthAttr, w) }
@@ -2844,9 +2844,7 @@ private final class Opening {
                 useNode.removeAttribute(forName: "width")
                 useNode.removeAttribute(forName: "height")
             } else {
-                let isSvg = copy.tag == "svg"
                 for p in ["width", "height"] {
-                    if isSvg, let v = useNode.said(p) { copy.say(p, v) }
                     useNode.removeAttribute(forName: p)
                 }
             }

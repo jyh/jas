@@ -1867,7 +1867,7 @@ impl<'a> Opening<'a> {
                 return nothing();
             }
             for p in ["href", super::XLINK_HREF_ATTR] { use_node.attrs.remove(p); }
-            if tag == "symbol" {
+            if tag == "symbol" || tag == "svg" {
                 for (p, stash) in [("width", USE_WIDTH), ("height", USE_HEIGHT)] {
                     copy.attrs.remove(stash);
                     if let Some(v) = use_node.attrs.remove(p) {
@@ -1875,11 +1875,8 @@ impl<'a> Opening<'a> {
                     }
                 }
             } else {
-                let is_svg = tag == "svg";
                 for p in ["width", "height"] {
-                    if let Some(v) = use_node.attrs.remove(p).filter(|_| is_svg) {
-                        copy.attrs.insert(p.into(), v);
-                    }
+                    use_node.attrs.remove(p);
                 }
             }
             use_node.tag = "g".into();

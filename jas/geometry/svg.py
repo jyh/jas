@@ -16138,18 +16138,15 @@ def _open_uses(root: ET.Element) -> bool:
             return None
         for p in ("href", f"{{{_XLINK_NS}}}href", "xlink:href"):
             use_node.attrib.pop(p, None)
-        if ctag == "symbol":
+        if ctag in ("symbol", "svg"):
             for p, stash in (("width", _USE_WIDTH_ATTR), ("height", _USE_HEIGHT_ATTR)):
                 copy_node.attrib.pop(stash, None)
                 v = use_node.attrib.pop(p, None)
                 if v is not None:
                     copy_node.attrib[stash] = v
         else:
-            is_svg = ctag == "svg"
             for p in ("width", "height"):
-                v = use_node.attrib.pop(p, None)
-                if v is not None and is_svg:
-                    copy_node.attrib[p] = v
+                use_node.attrib.pop(p, None)
         use_node.tag = g_tag
         use_node.text = ""
         use_node[:] = [copy_node]
