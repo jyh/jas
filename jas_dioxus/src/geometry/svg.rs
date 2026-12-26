@@ -7463,8 +7463,9 @@ fn apply_clip_and_mask_attrs(
         (vp, ex) => vp.or(ex),
     };
 
-    let jas_mask_val = jas_attr(&node.attrs, "mask");
-    let std_mask_val = node.attrs.get("mask").map(String::as_str);
+    let in_clip = SVG_MASK_DEFS.with(|c| !c.borrow().visiting_clips.is_empty());
+    let jas_mask_val = if in_clip { None } else { jas_attr(&node.attrs, "mask") };
+    let std_mask_val = if in_clip { None } else { node.attrs.get("mask").map(String::as_str) };
     let saved_mask = if let Some(id) = jas_mask_val.and_then(|v| paint_url_id(v)) {
         resolve_mask_node(id.as_str(), &elem, true, None, target_obb)
     } else if let Some(raw_mask) = std_mask_val {

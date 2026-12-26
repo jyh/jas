@@ -4822,6 +4822,11 @@ private func settleNode(_ root: XMLElement, _ rootAbove: Above, root isRoot: Boo
             while true {
                 here = above
                 if node.said(clipSkipAttr) != nil { here.inClip = false }
+                if here.inClip {
+                    node.say("mask", nil)
+                    node.say("mask-mode", nil)
+                    node.say("jas:mask", nil)
+                }
                 takeNamed(node, &here)
                 let tag = node.tag
                 let ovRaw = node.said("overflow")

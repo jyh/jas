@@ -2850,6 +2850,31 @@
       "name": "o343_defs_g_named_master_opened_keeps_server",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><g id=\"wrap\"><rect x=\"180\" y=\"120\" width=\"30\" height=\"20\" fill=\"#e90\"/><rect x=\"180\" y=\"90\" width=\"30\" height=\"20\" fill=\"#090\"/><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"80\" fill=\"#fff\"/></mask></g></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" mask=\"url(#m)\"/><use href=\"#wrap\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><g id=\"wrap\"><rect x=\"180\" y=\"120\" width=\"30\" height=\"20\" fill=\"#e90\"/><rect x=\"180\" y=\"90\" width=\"30\" height=\"20\" fill=\"#090\"/></g><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"80\" fill=\"#fff\"/></mask></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" mask=\"url(#m)\"/><use href=\"#wrap\"/></svg>"
+    },
+    {
+      "name": "o343_clip_child_mask_attr_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"30\" height=\"80\" fill=\"#fff\"/></mask><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"80\" mask=\"url(#m)\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"80\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>"
+    },
+    {
+      "name": "o343_clip_child_mask_style_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"30\" height=\"80\" fill=\"#fff\"/></mask><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"80\" style=\"mask: url(#m)\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"80\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>"
+    },
+    {
+      "name": "o343_clip_child_mask_ignored_own_clip_kept",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"20\" height=\"80\" fill=\"#fff\"/></mask><clipPath id=\"c2\"><rect x=\"20\" y=\"20\" width=\"45\" height=\"80\"/></clipPath><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"80\" mask=\"url(#m)\" clip-path=\"url(#c2)\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><clipPath id=\"c2\"><rect x=\"20\" y=\"20\" width=\"45\" height=\"80\"/></clipPath><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"60\" height=\"80\" clip-path=\"url(#c2)\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>"
+    },
+    {
+      "name": "o343_clip_use_child_mask_ignored",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"30\" height=\"80\" fill=\"#fff\"/></mask><rect id=\"r\" x=\"20\" y=\"20\" width=\"60\" height=\"80\" mask=\"url(#m)\"/><clipPath id=\"c\"><use href=\"#r\" mask=\"url(#m)\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><rect id=\"r\" x=\"20\" y=\"20\" width=\"60\" height=\"80\"/><clipPath id=\"c\"><use href=\"#r\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" clip-path=\"url(#c)\"/></svg>"
+    },
+    {
+      "name": "o343_mask_with_clipped_child_keeps_outer_mask",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m1\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"80\" fill=\"#fff\" clip-path=\"url(#c)\"/></mask><mask id=\"m2\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"20\" height=\"80\" fill=\"#fff\"/></mask><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"50\" height=\"80\" mask=\"url(#m2)\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" mask=\"url(#m1)\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><defs><mask id=\"m1\" maskUnits=\"userSpaceOnUse\" x=\"0\" y=\"0\" width=\"240\" height=\"160\"><rect x=\"20\" y=\"20\" width=\"80\" height=\"80\" fill=\"#fff\" clip-path=\"url(#c)\"/></mask><clipPath id=\"c\"><rect x=\"20\" y=\"20\" width=\"50\" height=\"80\"/></clipPath></defs><rect x=\"20\" y=\"20\" width=\"120\" height=\"80\" fill=\"#06c\" mask=\"url(#m1)\"/></svg>"
     }
   ]
 }

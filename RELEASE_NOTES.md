@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — `mask` on a child of `<clipPath>` is ignored (every app)
+
+**Affects:** an opened or pasted SVG whose `<clipPath>` contains a shape or `<use>` that carries a `mask` attribute or CSS `mask` property.
+
+**Before:** a `mask` on a child of `<clipPath>` was resolved and applied to the clipping geometry.
+
+**Now:** per CSS Masking 1, `mask` on descendants of `<clipPath>` is ignored (raw geometry alone defines the clip), while `clip-path` on a `<clipPath>` child and outer masks containing clipped children remain applied.
+
+**Pinned by** `o343_clip_child_mask_attr_ignored` through `o343_mask_with_clipped_child_keeps_outer_mask` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-26 — Negative `width` or `height` on nested `<svg>` or `<use>` `<symbol>` counts as not given (every app)
 
 **Affects:** an opened or pasted SVG whose nested `<svg>` or `<use>` targeting a `<symbol>` carries a negative `width` or `height` attribute.

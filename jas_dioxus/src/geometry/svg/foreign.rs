@@ -4095,6 +4095,11 @@ fn settle_node(root: &mut XmlNode, root_above: &Above, is_root: bool, soft_depth
         loop {
             let mut here = above.clone();
             if node.attrs.contains_key(CLIP_SKIP) { here.in_clip = false; }
+            if here.in_clip {
+                node.attrs.remove("mask");
+                node.attrs.remove("mask-mode");
+                node.attrs.remove("jas:mask");
+            }
             take_named(node, &mut here);
             let tag = strip_ns(&node.tag).to_string();
             let ov_raw = node.attrs.get("overflow").map(String::as_str);

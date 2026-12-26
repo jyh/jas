@@ -5003,8 +5003,9 @@ private func applyClipAndMaskAttrs(
     } else {
         clipMask = vpClip ?? explicitClip
     }
-    let jasMaskVal = node.attribute(forName: "jas:mask")?.stringValue
-    let stdMaskVal = node.attribute(forName: "mask")?.stringValue
+    let inClip = !(SvgMaskDefs.state?.visitingClips.isEmpty ?? true)
+    let jasMaskVal = inClip ? nil : node.attribute(forName: "jas:mask")?.stringValue
+    let stdMaskVal = inClip ? nil : node.attribute(forName: "mask")?.stringValue
     let savedMask: Mask?
     if let jv = jasMaskVal, let id = paintUrlId(jv) {
         savedMask = resolveMaskNode(id, target: elem, forceDisabled: true, targetObb: targetObb)

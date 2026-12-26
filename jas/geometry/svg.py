@@ -5078,8 +5078,9 @@ def _apply_clip_and_mask_attrs(
         )
     else:
         clip_mask = vp_clip if vp_clip is not None else explicit_clip
-    jas_mask_val = _jas_get(node, "mask")
-    std_mask_val = styles.get("mask") or node.get("mask")
+    in_clip = bool(_VISITING_CLIPS)
+    jas_mask_val = None if in_clip else _jas_get(node, "mask")
+    std_mask_val = None if in_clip else (styles.get("mask") or node.get("mask"))
     saved_mask: Mask | None = None
     if jas_mask_val:
         mid = _paint_url_id(jas_mask_val)
@@ -18228,6 +18229,11 @@ def _settle_node(
             here = above.clone()
             if _CLIP_SKIP_ATTR in node.attrib:
                 here.in_clip = False
+            if here.in_clip:
+                node.attrib.pop("mask", None)
+                node.attrib.pop("mask-mode", None)
+                node.attrib.pop("jas:mask", None)
+                node.attrib.pop(f"{{{_JAS_NS}}}mask", None)
             _settle_take_named(node, here)
 
             local = _strip_ns(node.tag)
