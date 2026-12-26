@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — `fill-rule="evenodd"` on polygons and polylines is kept when opening and saving SVG (every app)
+
+**Affects:** an opened or pasted SVG in which a `<polygon>` or `<polyline>` uses `fill-rule="evenodd"` directly, through CSS, inherited from an ancestor, or via `<use>`.
+
+**Before:** `fill-rule="evenodd"` on `<polygon>` and `<polyline>` was ignored, so self-intersecting stars and similar shapes filled solid under the nonzero rule instead of leaving even-odd holes.
+
+**Now:** even-odd polygons and polylines are imported as even-odd paths (closed for polygons, open for polylines so strokes stay open) and saved with `fill-rule="evenodd"`, matching Chrome.
+
+**Not changed:** polygons and polylines with `fill-rule="nonzero"` or no `fill-rule`, and `clip-rule` precedence inside `<clipPath>`.
+
+**Pinned by** `item190_polygon_fill_rule_evenodd` and `item190_polyline_fill_rule_evenodd` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — A `<use>` inside an empty-id `<defs>` wrapper now draws when opened (every app)
 
 Opening an SVG whose `<defs>` holds a wrapper with an empty `id=""` around a referenced child previously dropped the wrapper and left the `<use>` blank. Every app now treats empty-id `<defs>` children as unnamed, expanding the referenced child so it renders as in Chrome, and ignores unnamed `<defs>` children consistently.

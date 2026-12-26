@@ -7419,27 +7419,53 @@ fn parse_element_body(node: &XmlNode) -> Option<Element> {
                     fill_gradient: None,
             stroke_gradient: None,
         })),
-        "polyline" => {
+        "polyline" | "polygon" => {
             let pts = parse_points(get_s(node, "points", ""));
-            Some(Element::Polyline(PolylineElem {
-                points: pts,
-                fill: parse_fill(node),
-                stroke: parse_stroke(node),
-                common,
-                            fill_gradient: None,
-                stroke_gradient: None,
-            }))
-        }
-        "polygon" => {
-            let pts = parse_points(get_s(node, "points", ""));
-            Some(Element::Polygon(PolygonElem {
-                points: pts,
-                fill: parse_fill(node),
-                stroke: parse_stroke(node),
-                common,
-                            fill_gradient: None,
-                stroke_gradient: None,
-            }))
+            let fill = parse_fill(node);
+            let stroke = parse_stroke(node);
+            if get_s(node, "fill-rule", "") == "evenodd" {
+                let mut d = Vec::with_capacity(pts.len() + usize::from(tag == "polygon"));
+                if let Some(&(x0, y0)) = pts.first() {
+                    d.push(PathCommand::MoveTo { x: x0, y: y0 });
+                    for &(x, y) in &pts[1..] {
+                        d.push(PathCommand::LineTo { x, y });
+                    }
+                    if tag == "polygon" {
+                        d.push(PathCommand::ClosePath);
+                    }
+                }
+                return Some(Element::Path(PathElem {
+                    d,
+                    fill,
+                    stroke,
+                    width_points: Vec::new(),
+                    common,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                    stroke_brush: None,
+                    stroke_brush_overrides: None,
+                    fill_rule: crate::geometry::element::FillRule::EvenOdd,
+                }));
+            }
+            if tag == "polyline" {
+                Some(Element::Polyline(PolylineElem {
+                    points: pts,
+                    fill,
+                    stroke,
+                    common,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                }))
+            } else {
+                Some(Element::Polygon(PolygonElem {
+                    points: pts,
+                    fill,
+                    stroke,
+                    common,
+                    fill_gradient: None,
+                    stroke_gradient: None,
+                }))
+            }
         }
         "path" => {
             let d = parse_path_d(get_s(node, "d", ""));
@@ -24321,5 +24347,83 @@ mod clip_path_and_mask_save_tests {
         let kids = empty_wrap.layers[0].children().unwrap();
         assert_eq!(kids.len(), 1);
         assert!(matches!(*kids[0], Element::Rect(_)));
+    }
+
+    #[test]
+    fn polygon_and_polyline_fill_rule_evenodd() {
+        let pg_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="60,10 100,105 15,45 105,45 20,105" fill="#d33" fill-rule="evenodd"/></svg>"##;
+        assert!(svg_unread_parts(pg_svg).is_empty());
+        let pg_doc = svg_to_document(pg_svg);
+        let Element::Path(pg) = pg_doc.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("expected Path for evenodd polygon, got {:?}", pg_doc.layers[0].children().unwrap()[0]);
+        };
+        assert_eq!(pg.fill_rule, FillRule::EvenOdd);
+        assert_eq!(pg.d.len(), 6);
+        assert!(matches!(pg.d[0], PathCommand::MoveTo { .. }));
+        assert!(matches!(pg.d[5], PathCommand::ClosePath));
+        let pg_saved = document_to_svg(&pg_doc);
+        assert!(pg_saved.contains(r#"fill-rule="evenodd""#), "saved: {pg_saved}");
+        let pg_rt = svg_to_document(&pg_saved);
+        let Element::Path(pg2) = pg_rt.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("expected Path after round-trip");
+        };
+        assert_eq!(pg2.fill_rule, FillRule::EvenOdd);
+        assert!(matches!(pg2.d.last(), Some(PathCommand::ClosePath)));
+
+        let pl_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polyline points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="#115" stroke-width="4" fill-rule="evenodd"/></svg>"##;
+        assert!(svg_unread_parts(pl_svg).is_empty());
+        let pl_doc = svg_to_document(pl_svg);
+        let Element::Path(pl) = pl_doc.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("expected Path for evenodd polyline, got {:?}", pl_doc.layers[0].children().unwrap()[0]);
+        };
+        assert_eq!(pl.fill_rule, FillRule::EvenOdd);
+        assert_eq!(pl.d.len(), 5);
+        assert!(matches!(pl.d[0], PathCommand::MoveTo { .. }));
+        assert!(matches!(pl.d[4], PathCommand::LineTo { .. }));
+        let pl_saved = document_to_svg(&pl_doc);
+        assert!(pl_saved.contains(r#"fill-rule="evenodd""#), "saved: {pl_saved}");
+        assert!(!pl_saved.contains('Z'), "saved polyline path must stay open: {pl_saved}");
+        let pl_rt = svg_to_document(&pl_saved);
+        let Element::Path(pl2) = pl_rt.layers[0].children().unwrap()[0].as_ref() else {
+            panic!("expected Path after polyline round-trip");
+        };
+        assert_eq!(pl2.fill_rule, FillRule::EvenOdd);
+        assert!(!pl2.d.iter().any(|c| matches!(c, PathCommand::ClosePath)));
+
+        // Nonzero / omitted fill-rule stays Polygon / Polyline.
+        let keep_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="0,0 10,0 10,10" fill="#d33" fill-rule="nonzero"/><polyline points="0,0 10,0 10,10" fill="#d33"/></svg>"##;
+        let keep_doc = svg_to_document(keep_svg);
+        assert!(matches!(keep_doc.layers[0].children().unwrap()[0].as_ref(), Element::Polygon(_)));
+        assert!(matches!(keep_doc.layers[0].children().unwrap()[1].as_ref(), Element::Polyline(_)));
+
+        // Empty and single-point evenodd polygon/polyline do not panic.
+        let edge_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><polygon points="" fill-rule="evenodd"/><polyline points="" fill-rule="evenodd"/><polygon points="10,20" fill-rule="evenodd"/><polyline points="10,20" fill-rule="evenodd"/></svg>"##;
+        let edge_doc = svg_to_document(edge_svg);
+        let edge_kids = edge_doc.layers[0].children().unwrap();
+        for (i, want_len) in [(0, 0), (1, 0), (2, 2), (3, 1)] {
+            let Element::Path(p) = edge_kids[i].as_ref() else { panic!("edge {i}: expected Path"); };
+            assert_eq!(p.fill_rule, FillRule::EvenOdd);
+            assert_eq!(p.d.len(), want_len);
+        }
+
+        // Inside <clipPath>, clip-rule (default nonzero) still overrides fill-rule="evenodd".
+        let clip_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><defs><clipPath id="c"><polygon points="60,10 100,105 15,45 105,45 20,105" fill-rule="evenodd"/></clipPath></defs><rect width="120" height="120" fill="#d33" clip-path="url(#c)"/></svg>"##;
+        let clip_doc = svg_to_document(clip_svg);
+        let Element::Rect(r) = clip_doc.layers[0].children().unwrap()[0].as_ref() else { panic!("expected Rect"); };
+        let mask = r.common.mask.as_ref().expect("clip mask");
+        let Element::Path(cp) = mask.subtree.as_ref() else { panic!("expected Path in clip mask"); };
+        assert_eq!(cp.fill_rule, FillRule::NonZero);
+
+        // Live <defs> polygon master with fill-rule="evenodd" keeps evenodd on the symbol master,
+        // and inherited fill-rule="evenodd" on <g> lowers its child polygon inside Layer/Group.
+        let sym_svg = r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="120" height="120"><defs><polygon id="star" points="60,10 100,105 15,45 105,45 20,105" fill="#d33" stroke="none" fill-rule="evenodd"/></defs><g inkscape:groupmode="layer"><use href="#star"/><g id="grp" fill-rule="evenodd"><polygon points="60,10 100,105 15,45 105,45 20,105" fill="#d33"/></g></g></svg>"##;
+        let sym_doc = svg_to_document(sym_svg);
+        assert_eq!(sym_doc.symbols.len(), 1);
+        let Element::Path(sp) = &sym_doc.symbols[0] else { panic!("expected Path symbol master"); };
+        assert_eq!(sp.fill_rule, FillRule::EvenOdd);
+        let Element::Layer(layer) = &sym_doc.layers[0] else { panic!("expected Layer"); };
+        let Element::Group(grp) = layer.children[1].as_ref() else { panic!("expected Group"); };
+        let Element::Path(gp) = grp.children[0].as_ref() else { panic!("expected Path inside Group"); };
+        assert_eq!(gp.fill_rule, FillRule::EvenOdd);
     }
 }

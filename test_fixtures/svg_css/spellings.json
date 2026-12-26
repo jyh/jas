@@ -2705,6 +2705,36 @@
       "name": "r759_empty_id_defs_wrapper_with_used_child",
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><defs><g id=\"\"><rect id=\"inner\" width=\"20\" height=\"20\" fill=\"#f00\" stroke=\"none\"/></g></defs><use href=\"#inner\"/></svg>",
       "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><rect width=\"20\" height=\"20\" fill=\"#f00\" stroke=\"none\"/></svg>"
+    },
+    {
+      "name": "item190_polygon_fill_rule_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><polygon points=\"60,10 100,105 15,45 105,45 20,105\" fill=\"#d33\" stroke=\"#115\" stroke-width=\"3\" fill-rule=\"evenodd\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><path d=\"M 60 10 L 100 105 L 15 45 L 105 45 L 20 105 Z\" fill=\"#d33\" stroke=\"#115\" stroke-width=\"3\" fill-rule=\"evenodd\"/></svg>"
+    },
+    {
+      "name": "item190_polyline_fill_rule_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><polyline points=\"60,10 100,105 15,45 105,45 20,105\" fill=\"#d33\" stroke=\"#115\" stroke-width=\"4\" fill-rule=\"evenodd\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><path d=\"M 60 10 L 100 105 L 15 45 L 105 45 L 20 105\" fill=\"#d33\" stroke=\"#115\" stroke-width=\"4\" fill-rule=\"evenodd\"/></svg>"
+    },
+    {
+      "name": "item190_polygon_inherited_fill_rule_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><g fill-rule=\"evenodd\"><polygon points=\"60,10 100,105 15,45 105,45 20,105\" fill=\"#d33\"/></g></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><g><path d=\"M 60 10 L 100 105 L 15 45 L 105 45 L 20 105 Z\" fill=\"#d33\" fill-rule=\"evenodd\"/></g></svg>"
+    },
+    {
+      "name": "item190_polyline_css_fill_rule_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><style>.s { fill-rule: evenodd; }</style><polyline class=\"s\" points=\"60,10 100,105 15,45 105,45 20,105\" fill=\"#d33\" stroke=\"#115\" stroke-width=\"4\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><path d=\"M 60 10 L 100 105 L 15 45 L 105 45 L 20 105\" fill=\"#d33\" stroke=\"#115\" stroke-width=\"4\" fill-rule=\"evenodd\"/></svg>"
+    },
+    {
+      "name": "item190_polygon_use_override_fill_rule_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><defs><polygon id=\"star\" points=\"60,10 100,105 15,45 105,45 20,105\" fill=\"#d33\"/></defs><use href=\"#star\" fill-rule=\"evenodd\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><path d=\"M 60 10 L 100 105 L 15 45 L 105 45 L 20 105 Z\" fill=\"#d33\" fill-rule=\"evenodd\"/></svg>"
+    },
+    {
+      "name": "item190_polygon_paint_order_stroke_evenodd",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><polygon points=\"60,10 100,105 15,45 105,45 20,105\" fill=\"#d33\" stroke=\"#115\" stroke-width=\"8\" paint-order=\"stroke\" fill-rule=\"evenodd\"/></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"120\" height=\"120\" viewBox=\"0 0 120 120\"><g><polygon points=\"60,10 100,105 15,45 105,45 20,105\" fill=\"none\" stroke=\"#115\" stroke-width=\"8\"/><path d=\"M 60 10 L 100 105 L 15 45 L 105 45 L 20 105 Z\" fill=\"#d33\" stroke=\"none\" fill-rule=\"evenodd\"/></g></svg>"
     }
   ]
 }
