@@ -646,5 +646,43 @@
     },
     "expected_can_undo": false,
     "expected_can_redo": false
+  },
+  {
+    "_doc": [
+      "The box that fit_in_window fits: each edge of it is held by one shape, and",
+      "each stroke is 6 wide.",
+      "  left   30: a closed rect at 30, its stroke INSIDE, which adds nothing.",
+      "  top    12: an open line at 15. An open path has no inside, so the stroke",
+      "             that says inside is on the middle and adds half, 3.",
+      "  right 150: a rect that ends at 144, its stroke OUTSIDE, which adds its",
+      "             whole width. The rect is HIDDEN, and counts all the same.",
+      "  bottom 60: the first rect, and the hidden one with its stroke.",
+      "So the frame is 120 x 48 about (90, 36), and with padding 20:",
+      "  z = min(760 / 120, 560 / 48) = 6.333333333333333",
+      "  px = 400 - 90 * z = -170, py = 300 - 36 * z = 72"
+    ],
+    "name": "fit_in_window_reads_the_side_of_a_stroke_and_counts_the_hidden",
+    "setup_svg": "strokes_at_the_edges.svg",
+    "view": {
+      "zoom_level": 3.0,
+      "view_offset_x": 500.0,
+      "view_offset_y": 400.0,
+      "viewport_w": 800.0,
+      "viewport_h": 600.0
+    },
+    "actions": [
+      {
+        "action": "fit_in_window",
+        "params": {}
+      }
+    ],
+    "expected_json": "view_state_strokes_at_the_edges_unchanged_expected.json",
+    "expected_view": {
+      "zoom_level": 6.333333333333333,
+      "view_offset_x": -170.0,
+      "view_offset_y": 72.0
+    },
+    "expected_can_undo": false,
+    "expected_can_redo": false
   }
 ]
