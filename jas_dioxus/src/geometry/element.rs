@@ -3386,10 +3386,12 @@ pub fn closed_path_twins(d: &[PathCommand]) -> Vec<(usize, usize)> {
                 start = Some((anchor_idx, (x, y)));
                 (x, y)
             }
-            PathCommand::LineTo { x, y } | PathCommand::CurveTo { x, y, .. } => (x, y),
-            // Any other command is an anchor whose endpoint the movers below
-            // do not move, so it can never be a twin.
-            _ => (f64::NAN, f64::NAN),
+            PathCommand::LineTo { x, y }
+            | PathCommand::CurveTo { x, y, .. }
+            | PathCommand::SmoothCurveTo { x, y, .. }
+            | PathCommand::QuadTo { x, y, .. }
+            | PathCommand::SmoothQuadTo { x, y }
+            | PathCommand::ArcTo { x, y, .. } => (x, y),
         };
         last = Some((anchor_idx, end));
         anchor_idx += 1;
@@ -3403,105 +3405,99 @@ fn move_path_command_points(
     dx: f64,
     dy: f64,
 ) -> Vec<PathCommand> {
+    let anchor_count = d
+        .iter()
+        .filter(|c| !matches!(c, PathCommand::ClosePath))
+        .count();
+    if kind.is_all(anchor_count) {
+        return translate_path_commands(d, dx, dy);
+    }
     let twins = closed_path_twins(d);
     let selected = |i: usize| {
         kind.contains(i)
-            || twins.iter().any(|&(a, b)| (i == a && kind.contains(b)) || (i == b && kind.contains(a)))
+            || twins
+                .iter()
+                .any(|&(a, b)| (i == a && kind.contains(b)) || (i == b && kind.contains(a)))
     };
-    let mut new_cmds: Vec<PathCommand> = d.to_vec();
+    let mut out = Vec::with_capacity(d.len());
     let mut anchor_idx = 0usize;
-    for ci in 0..d.len() {
-        if matches!(d[ci], PathCommand::ClosePath) {
+    let mut before = false;
+    for &cmd in d {
+        if matches!(cmd, PathCommand::ClosePath) {
+            out.push(PathCommand::ClosePath);
+            before = false;
             continue;
         }
-        if selected(anchor_idx) {
-            match d[ci] {
-                PathCommand::MoveTo { x, y } => {
-                    new_cmds[ci] = PathCommand::MoveTo {
-                        x: x + dx,
-                        y: y + dy,
-                    };
-                    // Move outgoing handle
-                    if ci + 1 < d.len()
-                        && let PathCommand::CurveTo {
-                            x1, y1, x2, y2, x, y,
-                        } = d[ci + 1]
-                        {
-                            new_cmds[ci + 1] = PathCommand::CurveTo {
-                                x1: x1 + dx,
-                                y1: y1 + dy,
-                                x2,
-                                y2,
-                                x,
-                                y,
-                            };
-                        }
-                }
-                PathCommand::CurveTo {
-                    x1: _, y1: _, x2, y2, x, y,
-                } => {
-                    // Preserve x1,y1 from new_cmds — a previous anchor's
-                    // outgoing-handle logic may have already adjusted them.
-                    let (cur_x1, cur_y1) = match new_cmds[ci] {
-                        PathCommand::CurveTo { x1, y1, .. } => (x1, y1),
-                        _ => unreachable!(),
-                    };
-                    new_cmds[ci] = PathCommand::CurveTo {
-                        x1: cur_x1,
-                        y1: cur_y1,
-                        x2: x2 + dx,
-                        y2: y2 + dy,
-                        x: x + dx,
-                        y: y + dy,
-                    };
-                    // Move outgoing handle
-                    if ci + 1 < d.len()
-                        && let PathCommand::CurveTo {
-                            x1,
-                            y1,
-                            x2,
-                            y2,
-                            x,
-                            y,
-                        } = d[ci + 1]
-                        {
-                            new_cmds[ci + 1] = PathCommand::CurveTo {
-                                x1: x1 + dx,
-                                y1: y1 + dy,
-                                x2,
-                                y2,
-                                x,
-                                y,
-                            };
-                        }
-                }
-                PathCommand::LineTo { x, y } => {
-                    new_cmds[ci] = PathCommand::LineTo {
-                        x: x + dx,
-                        y: y + dy,
-                    };
-                    // Move outgoing handle
-                    if ci + 1 < d.len()
-                        && let PathCommand::CurveTo {
-                            x1, y1, x2, y2, x, y,
-                        } = d[ci + 1]
-                        {
-                            new_cmds[ci + 1] = PathCommand::CurveTo {
-                                x1: x1 + dx,
-                                y1: y1 + dy,
-                                x2,
-                                y2,
-                                x,
-                                y,
-                            };
-                        }
-                }
-                _ => {}
-            }
-        }
+        let here = selected(anchor_idx);
         anchor_idx += 1;
+        let (ax, ay) = if here { (dx, dy) } else { (0.0, 0.0) };
+        let (bx, by) = if before { (dx, dy) } else { (0.0, 0.0) };
+        let moved = match cmd {
+            PathCommand::MoveTo { x, y } => PathCommand::MoveTo {
+                x: x + ax,
+                y: y + ay,
+            },
+            PathCommand::LineTo { x, y } => PathCommand::LineTo {
+                x: x + ax,
+                y: y + ay,
+            },
+            PathCommand::CurveTo {
+                x1,
+                y1,
+                x2,
+                y2,
+                x,
+                y,
+            } => PathCommand::CurveTo {
+                x1: x1 + bx,
+                y1: y1 + by,
+                x2: x2 + ax,
+                y2: y2 + ay,
+                x: x + ax,
+                y: y + ay,
+            },
+            PathCommand::SmoothCurveTo { x2, y2, x, y } => PathCommand::SmoothCurveTo {
+                x2: x2 + ax,
+                y2: y2 + ay,
+                x: x + ax,
+                y: y + ay,
+            },
+            PathCommand::QuadTo { x1, y1, x, y } => {
+                let (qx, qy) = if here && before { (dx, dy) } else { (0.0, 0.0) };
+                PathCommand::QuadTo {
+                    x1: x1 + qx,
+                    y1: y1 + qy,
+                    x: x + ax,
+                    y: y + ay,
+                }
+            }
+            PathCommand::SmoothQuadTo { x, y } => PathCommand::SmoothQuadTo {
+                x: x + ax,
+                y: y + ay,
+            },
+            PathCommand::ArcTo {
+                rx,
+                ry,
+                x_rotation,
+                large_arc,
+                sweep,
+                x,
+                y,
+            } => PathCommand::ArcTo {
+                rx,
+                ry,
+                x_rotation,
+                large_arc,
+                sweep,
+                x: x + ax,
+                y: y + ay,
+            },
+            PathCommand::ClosePath => PathCommand::ClosePath,
+        };
+        out.push(moved);
+        before = here;
     }
-    new_cmds
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -4770,6 +4766,10 @@ mod tests {
     #[test]
     fn move_all_equals_translate_for_every_kind() {
         use std::rc::Rc;
+        use crate::geometry::live::{
+            CompoundOperation, CompoundShape, ElementRef, GeneratedElem, LiveVariant,
+            RecordedElem, ReferenceElem, TransformedElem,
+        };
         let leaf = Element::Rect(RectElem {
             x: 3.0, y: 4.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
             fill: None, stroke: None, common: CommonProps::default(),
@@ -4780,14 +4780,54 @@ mod tests {
             width_points: Vec::new(), common: CommonProps::default(),
             stroke_gradient: None,
         });
+        let all8 = vec![
+            PathCommand::MoveTo { x: 0.0, y: 0.0 },
+            PathCommand::LineTo { x: 10.0, y: 0.0 },
+            PathCommand::CurveTo { x1: 15.0, y1: 5.0, x2: 20.0, y2: 5.0, x: 25.0, y: 0.0 },
+            PathCommand::SmoothCurveTo { x2: 30.0, y2: -5.0, x: 35.0, y: 0.0 },
+            PathCommand::QuadTo { x1: 40.0, y1: 10.0, x: 45.0, y: 0.0 },
+            PathCommand::SmoothQuadTo { x: 55.0, y: 0.0 },
+            PathCommand::ArcTo {
+                rx: 20.0, ry: 10.0, x_rotation: 0.0,
+                large_arc: false, sweep: true, x: 70.0, y: 5.0,
+            },
+            PathCommand::ClosePath,
+        ];
         let kinds: Vec<(&str, Element)> = vec![
             ("rect", leaf.clone()),
             ("line", line.clone()),
+            ("ellipse", Element::Ellipse(EllipseElem {
+                cx: 10.0, cy: 12.0, rx: 8.0, ry: 4.0,
+                fill: None, stroke: None, common: CommonProps::default(),
+                fill_gradient: None, stroke_gradient: None,
+            })),
             ("polyline", Element::Polyline(PolylineElem {
                 points: vec![(0.0, 0.0), (1.0, 2.0)], stroke: None,
                 common: CommonProps::default(),
                 fill: None, fill_gradient: None, stroke_gradient: None,
             })),
+            ("polygon", Element::Polygon(PolygonElem {
+                points: vec![(0.0, 0.0), (10.0, 0.0), (5.0, 10.0)],
+                fill: None, stroke: None, common: CommonProps::default(),
+                fill_gradient: None, stroke_gradient: None,
+            })),
+            ("path", Element::Path(PathElem {
+                d: all8.clone(),
+                ..PathElem::default()
+            })),
+            ("point_text", Element::Text(TextElem::from_string(
+                10.0, 20.0, "hi", "sans-serif", 16.0, "normal", "normal", "none",
+                0.0, 0.0, None, None, CommonProps::default(),
+            ))),
+            ("area_text", Element::Text(TextElem::from_string(
+                10.0, 20.0, "hi", "sans-serif", 16.0, "normal", "normal", "none",
+                50.0, 30.0, None, None, CommonProps::default(),
+            ))),
+            ("text_path", Element::TextPath(TextPathElem::from_string(
+                all8[..all8.len() - 1].to_vec(), "arc", 0.0,
+                "sans-serif", 16.0, "normal", "normal", "none",
+                None, None, CommonProps::default(),
+            ))),
             ("group", Element::Group(GroupElem {
                 children: vec![Rc::new(leaf.clone()), Rc::new(line.clone())],
                 isolated_blending: false, knockout_group: false,
@@ -4808,6 +4848,23 @@ mod tests {
                 isolated_blending: false, knockout_group: false,
                 common: CommonProps::default(),
             })),
+            ("compound_shape", Element::Live(LiveVariant::CompoundShape(CompoundShape {
+                operation: CompoundOperation::Union,
+                operands: vec![Rc::new(leaf.clone()), Rc::new(line.clone())],
+                fill: None, stroke: None, common: CommonProps::default(),
+            }))),
+            ("reference", Element::Live(LiveVariant::Reference(ReferenceElem::new(
+                ElementRef("a".to_string()), CommonProps::default(),
+            )))),
+            ("recorded", Element::Live(LiveVariant::Recorded(RecordedElem::new(
+                Vec::new(), vec![ElementRef("a".to_string())], CommonProps::default(),
+            )))),
+            ("generated", Element::Live(LiveVariant::Generated(GeneratedElem::new(
+                "star".to_string(), serde_json::json!({}), CommonProps::default(),
+            )))),
+            ("transformed", Element::Live(LiveVariant::Transformed(TransformedElem::new(
+                Rc::new(leaf.clone()), Transform::scale(2.0, 2.0), false,
+            )))),
         ];
         let (dx, dy) = (10.0, 20.0);
         let mut disagreed = Vec::new();
@@ -4827,6 +4884,43 @@ mod tests {
             "moving with an ALL selection must equal translating:\n{}",
             disagreed.join("\n")
         );
+    }
+
+    #[test]
+    fn move_path_command_points_corpus() {
+        use crate::document::model::Model;
+        use crate::document::op_apply::op_apply;
+        use crate::geometry::test_json::{document_to_test_json, test_json_to_document};
+
+        let raw = include_str!(concat!(
+            "../../../test_fixtures/",
+            "algorithms/move_path_command_points.json"
+        ));
+        let root: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let cases = root["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let doc = test_json_to_document(&serde_json::to_string(&case["doc"]).unwrap());
+            let want = document_to_test_json(&test_json_to_document(
+                &serde_json::to_string(&case["expected"]).unwrap(),
+            ));
+            let dx = case["dx"].as_f64().unwrap();
+            let dy = case["dy"].as_f64().unwrap();
+
+            let mut model = Model::new(doc, None);
+            model.begin_txn();
+            op_apply(
+                &mut model,
+                &serde_json::json!({ "op": "move_selection", "dx": dx, "dy": dy }),
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            model.commit_txn();
+
+            let got = document_to_test_json(model.document());
+            assert_eq!(got, want, "{name}: document mismatch");
+        }
     }
 
     /// `first_paintable` is `for_each_paintable`'s first visit, and the two are

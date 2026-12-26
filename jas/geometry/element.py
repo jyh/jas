@@ -2963,6 +2963,10 @@ def move_control_points(elem: Element, kind, dx: float, dy: float) -> Element:
                 if _contains(kind, i):
                     new_pts[i] = (new_pts[i][0] + dx, new_pts[i][1] + dy)
             return replace(elem, points=tuple(new_pts))
+        case Polyline(points=pts):
+            return replace(elem, points=tuple(
+                (x + dx, y + dy) if _contains(kind, i) else (x, y)
+                for i, (x, y) in enumerate(pts)))
         case Text(x=tx, y=ty):
             # Text supports two CPs: (x, y) for point text, or four
             # corners (x, y), (x+w, y), (x+w, y+h), (x, y+h) for area
@@ -2973,36 +2977,7 @@ def move_control_points(elem: Element, kind, dx: float, dy: float) -> Element:
                 return replace(elem, x=tx + dx, y=ty + dy)
             return elem
         case Path(d=d) | TextPath(d=d):
-            # Map each anchor index to its command index
-            new_cmds = list(d)
-            anchor_idx = 0
-            for ci, cmd in enumerate(d):
-                if isinstance(cmd, ClosePath):
-                    continue
-                if _contains(kind, anchor_idx):
-                    match cmd:
-                        case MoveTo(x, y):
-                            new_cmds[ci] = MoveTo(x + dx, y + dy)
-                            # Move outgoing handle (x1,y1 of next CurveTo)
-                            if ci + 1 < len(d) and isinstance(d[ci + 1], CurveTo):
-                                nc = d[ci + 1]
-                                new_cmds[ci + 1] = CurveTo(nc.x1 + dx, nc.y1 + dy,
-                                                            nc.x2, nc.y2, nc.x, nc.y)
-                        case CurveTo(x1, y1, x2, y2, x, y):
-                            # Move anchor and incoming handle together
-                            new_cmds[ci] = CurveTo(x1, y1, x2 + dx, y2 + dy,
-                                                    x + dx, y + dy)
-                            # Move outgoing handle (x1,y1 of next CurveTo)
-                            if ci + 1 < len(d) and isinstance(d[ci + 1], CurveTo):
-                                nc = d[ci + 1]
-                                new_cmds[ci + 1] = CurveTo(nc.x1 + dx, nc.y1 + dy,
-                                                            nc.x2, nc.y2, nc.x, nc.y)
-                        case LineTo(x, y):
-                            new_cmds[ci] = LineTo(x + dx, y + dy)
-                        case _:
-                            pass
-                anchor_idx += 1
-            return replace(elem, d=tuple(new_cmds))
+            return replace(elem, d=_move_path_command_points(d, kind, dx, dy))
         case ReferenceElem() if _is_all(kind, 0):
             # A reference has no geometry of its own, so a whole-element
             # move (kind=all) rides on its ``transform`` — the only thing
@@ -3034,6 +3009,86 @@ def move_control_points(elem: Element, kind, dx: float, dy: float) -> Element:
             return translate_own_points(elem, dx, dy)
         case _:
             return elem
+
+
+def closed_path_twins(d: tuple[PathCommand, ...]) -> list[tuple[int, int]]:
+    """Anchor-index pairs ``(start, closing)`` of every subpath closed by a
+    segment ending exactly on its own ``MoveTo``, then ``ClosePath``.
+    Mirrors Rust ``closed_path_twins`` and Swift ``closedPathTwins``."""
+    out: list[tuple[int, int]] = []
+    anchor_idx = 0
+    start: tuple[int, tuple[float, float]] | None = None
+    last: tuple[int, tuple[float, float]] | None = None
+    for cmd in d:
+        if isinstance(cmd, ClosePath):
+            if start is not None and last is not None and last[0] != start[0] and last[1] == start[1]:
+                out.append((start[0], last[0]))
+            start = None
+            last = None
+            continue
+        if isinstance(cmd, MoveTo):
+            end = (cmd.x, cmd.y)
+            start = (anchor_idx, end)
+        else:
+            end = (cmd.x, cmd.y)
+        last = (anchor_idx, end)
+        anchor_idx += 1
+    return out
+
+
+def _move_path_command_points(d: tuple[PathCommand, ...], kind, dx: float, dy: float) -> tuple[PathCommand, ...]:
+    """Translate the selected anchors of ``d`` by ``(dx, dy)``.
+
+    All anchors selected delegates directly to ``_translate_path_commands``.
+    Otherwise each selected anchor (including closed-path twins) moves with its
+    own handles, and a ``QuadTo`` control point moves when both its start and
+    end anchors move. Mirrors Rust ``move_path_command_points`` and Swift
+    ``movePathCommandPoints``."""
+    from document.document import (
+        selection_kind_contains as _contains,
+        selection_kind_is_all as _is_all,
+    )
+    anchor_count = sum(1 for cmd in d if not isinstance(cmd, ClosePath))
+    if _is_all(kind, anchor_count):
+        return _translate_path_commands(d, dx, dy)
+    twins = closed_path_twins(d)
+
+    def _selected(i: int) -> bool:
+        return _contains(kind, i) or any(
+            (i == a and _contains(kind, b)) or (i == b and _contains(kind, a))
+            for a, b in twins
+        )
+
+    out = []
+    anchor_idx = 0
+    before = False
+    for cmd in d:
+        if isinstance(cmd, ClosePath):
+            out.append(cmd)
+            before = False
+            continue
+        here = _selected(anchor_idx)
+        anchor_idx += 1
+        ax, ay = (dx, dy) if here else (0.0, 0.0)
+        bx, by = (dx, dy) if before else (0.0, 0.0)
+        match cmd:
+            case MoveTo(x, y):
+                out.append(MoveTo(x + ax, y + ay))
+            case LineTo(x, y):
+                out.append(LineTo(x + ax, y + ay))
+            case CurveTo(x1, y1, x2, y2, x, y):
+                out.append(CurveTo(x1 + bx, y1 + by, x2 + ax, y2 + ay, x + ax, y + ay))
+            case SmoothCurveTo(x2, y2, x, y):
+                out.append(SmoothCurveTo(x2 + ax, y2 + ay, x + ax, y + ay))
+            case QuadTo(x1, y1, x, y):
+                qx, qy = (dx, dy) if here and before else (0.0, 0.0)
+                out.append(QuadTo(x1 + qx, y1 + qy, x + ax, y + ay))
+            case SmoothQuadTo(x, y):
+                out.append(SmoothQuadTo(x + ax, y + ay))
+            case ArcTo(rx, ry, x_rotation, large_arc, sweep, x, y):
+                out.append(ArcTo(rx, ry, x_rotation, large_arc, sweep, x + ax, y + ay))
+        before = here
+    return tuple(out)
 
 
 def _path_anchor_points(d: tuple[PathCommand, ...]) -> list[tuple[float, float]]:
