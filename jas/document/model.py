@@ -90,6 +90,9 @@ class Model:
         self._filename_listeners: list[Callable[[str], None]] = []
         self._undo_stack: list[Document] = []
         self._redo_stack: list[Document] = []
+        self._undo_remaps: list[list] = []
+        self._redo_remaps: list[list] = []
+        self._pending_remaps: list = []
         # OP_LOG.md Increment 2: the journal-head cursor. An uncapped count of
         # undoable edits applied (snapshot increments it, undo/redo move it),
         # so is_modified is journal_head != saved_journal_head — undo back to the
@@ -143,6 +146,8 @@ class Model:
         # MASK_PREVIEW; exited by Alt-clicking again.
         # OPACITY.md §Preview interactions.
         self.mask_isolation_path: tuple[int, ...] | None = None
+        # Align key object path (ALIGN.md §Panel state).
+        self.align_key_object_path: tuple[int, ...] | None = None
         # Per-document view state (per ZOOM_TOOL.md §State persistence).
         # Persists across tab switches within a session; reset to
         # defaults on document open. Not serialized to disk in Phase 1.
@@ -236,8 +241,135 @@ class Model:
         notify listeners. Both ``set_document`` and ``set_document_unbracketed``
         funnel here so there is exactly one place document content is committed.
         Mirrors the Rust private ``write_document``."""
+        old = self._document
         self._document = document
+        if self.align_key_object_path is not None and old.selection != self._document.selection:
+            kp = tuple(self.align_key_object_path)
+            still_sel = any(es.path == kp for es in self._document.selection)
+            same_el = old.get_element_opt(kp) == self._document.get_element_opt(kp)
+            if not (still_sel and same_el):
+                self.align_key_object_path = None
         self._notify()
+
+    def _open_focus_paths(self) -> list[tuple[int, ...]]:
+        """Collect all currently open focus paths across the four focus fields."""
+        paths: list[tuple[int, ...]] = []
+        if self.editing_target.is_mask and self.editing_target.mask_path is not None:
+            paths.append(tuple(self.editing_target.mask_path))
+        if self.mask_isolation_path is not None:
+            paths.append(tuple(self.mask_isolation_path))
+        sess = self.current_edit_session
+        if sess is not None and getattr(sess, "is_open", True):
+            paths.append(tuple(sess.path))
+        if self.align_key_object_path is not None:
+            paths.append(tuple(self.align_key_object_path))
+        return paths
+
+    def _plain_write_moved_open_focus(self, old_doc: Document, new_doc: Document) -> bool:
+        """True if a plain (unremapped) document write moved, removed, wrapped,
+        or unwrapped an open focus path (or shifted its ancestor container in a
+        way that is not a pure end-append). Mirrors Rust
+        ``Model::plain_write_moved_open_focus`` and Swift ``plainWriteMovedOpenFocus``."""
+        from geometry.element import Group, Layer, ReferenceElem, TransformedElem
+
+        open_paths = self._open_focus_paths()
+        if not open_paths:
+            return False
+
+        def _path_children(el):
+            if isinstance(el, TransformedElem):
+                return (el.child,)
+            if isinstance(el, Group):
+                return el.children
+            return ()
+
+        def _doc_has_id(doc: Document, target_id: str) -> bool:
+            def _walk(el) -> bool:
+                if getattr(el, "id", None) == target_id:
+                    return True
+                if isinstance(el, TransformedElem):
+                    return _walk(el.child)
+                if isinstance(el, Group):
+                    return any(_walk(c) for c in el.children)
+                return False
+            return any(_walk(layer) for layer in doc.layers) or any(_walk(sym) for sym in doc.symbols)
+
+        def _slot_unchanged_or_appended(old_el, new_el) -> bool:
+            if old_el == new_el:
+                return True
+            if type(old_el) is not type(new_el):
+                return False
+            if getattr(old_el, "id", None) != getattr(new_el, "id", None):
+                return False
+            if isinstance(old_el, Layer):
+                if old_el.name != new_el.name:
+                    return False
+                if len(new_el.children) < len(old_el.children):
+                    return False
+                return all(
+                    _slot_unchanged_or_appended(oc, nc)
+                    for oc, nc in zip(old_el.children, new_el.children)
+                )
+            if isinstance(old_el, Group):
+                if len(new_el.children) < len(old_el.children):
+                    return False
+                return all(
+                    _slot_unchanged_or_appended(oc, nc)
+                    for oc, nc in zip(old_el.children, new_el.children)
+                )
+            return False
+
+        for p in open_paths:
+            old_el = old_doc.get_element_opt(p)
+            if old_el is None:
+                continue
+            new_el = new_doc.get_element_opt(p)
+            if new_el is None:
+                return True
+            for d in range(len(p)):
+                if d == 0:
+                    old_kids = old_doc.layers
+                    new_kids = new_doc.layers
+                else:
+                    old_kids = _path_children(old_doc.get_element_opt(p[:d]))
+                    new_kids = _path_children(new_doc.get_element_opt(p[:d]))
+                if len(new_kids) < len(old_kids):
+                    return True
+                if len(new_kids) > len(old_kids):
+                    idx = p[d]
+                    for i in range(idx):
+                        if not _slot_unchanged_or_appended(old_kids[i], new_kids[i]):
+                            return True
+                    if d < len(p) - 1:
+                        oi, ni = old_kids[idx], new_kids[idx]
+                        if (
+                            type(oi) is not type(ni)
+                            or getattr(oi, "id", None) != getattr(ni, "id", None)
+                            or (isinstance(oi, Layer) and oi.name != ni.name)
+                        ):
+                            return True
+                    else:
+                        if not _slot_unchanged_or_appended(old_kids[idx], new_kids[idx]):
+                            oid = getattr(old_kids[idx], "id", None)
+                            if oid is None or getattr(new_kids[idx], "id", None) != oid:
+                                return True
+            for d in range(1, len(p) + 1):
+                q = p[:d]
+                oe = old_doc.get_element_opt(q)
+                ne = new_doc.get_element_opt(q)
+                if oe is None or ne is None:
+                    return True
+                if isinstance(oe, TransformedElem) != isinstance(ne, TransformedElem):
+                    return True
+                oe_is_group = isinstance(oe, Group) and not isinstance(oe, Layer)
+                ne_is_group = isinstance(ne, Group) and not isinstance(ne, Layer)
+                if oe_is_group != ne_is_group and not isinstance(oe, ReferenceElem):
+                    return True
+            old_id = getattr(old_el, "id", None)
+            if old_id is not None and getattr(new_el, "id", None) != old_id:
+                if _doc_has_id(new_doc, old_id):
+                    return True
+        return False
 
     def set_document(self, document: Document) -> None:
         """Replace the document — the committing write for UNDOABLE mutations.
@@ -253,6 +385,10 @@ class Model:
             "non-undoable writes (selection, preview, live-drag, view-state, "
             "undo/redo, test setup) use set_document_unbracketed."
         )
+        assert not self._plain_write_moved_open_focus(self._document, document), (
+            "set_document moved or removed an open focus path without a PathRemap: "
+            "use edit_document_with_remap for structural edits."
+        )
         self._write_document(document)
 
     def edit_document(self, document: Document) -> None:
@@ -266,6 +402,10 @@ class Model:
         bracket. Distinct from ``set_document`` (which asserts a transaction is
         already open) and ``set_document_unbracketed`` (non-undoable). Mirrors
         the Rust ``edit_document``."""
+        assert not self._plain_write_moved_open_focus(self._document, document), (
+            "edit_document moved or removed an open focus path without a PathRemap: "
+            "use edit_document_with_remap for structural edits."
+        )
         opened = not self._in_txn
         if opened:
             self.begin_txn()
@@ -286,12 +426,103 @@ class Model:
         ``Selection.outermost`` (LAYER_STRUCTURE.md, 16.4), whoever built it."""
         self._write_document(replace(document, selection=Selection.of(document.selection).outermost()))
 
+    def edit_document_with_remap(self, document: Document, remap) -> None:
+        """Structural edit write: apply ``remap`` to focus paths
+        (``editing_target``, ``mask_isolation_path``, ``current_edit_session``)
+        and record it on the active transaction so undo/redo keep them aligned."""
+        opened = not self._in_txn
+        if opened:
+            self.begin_txn()
+        old = self._document
+        self._pending_remaps.append(remap)
+        self._document = document
+        self._apply_focus_remaps(old, [remap])
+        self._notify()
+        if opened:
+            self.commit_txn()
+
+    def _apply_focus_remaps(self, old_doc: Document, remaps: list) -> None:
+        """Remap (or close when deleted, never clamp) ``editing_target``,
+        ``mask_isolation_path``, and ``current_edit_session`` across ``remaps``."""
+        from geometry.element import Text, TextPath, Visibility
+
+        def _chain(path: tuple[int, ...]) -> tuple[int, ...] | None:
+            cur: tuple[int, ...] | None = path
+            for rm in remaps:
+                if cur is None:
+                    return None
+                cur = rm.map_path(cur)
+            return cur
+
+        if self.editing_target.is_mask and self.editing_target.mask_path is not None:
+            mapped = _chain(self.editing_target.mask_path)
+            if mapped is None:
+                self.editing_target = EditingTarget.content()
+            else:
+                el = self._document.get_element_opt(mapped)
+                if el is None or getattr(el, "mask", None) is None:
+                    self.editing_target = EditingTarget.content()
+                else:
+                    self.editing_target = EditingTarget.mask(mapped)
+
+        if self.mask_isolation_path is not None:
+            mapped = _chain(self.mask_isolation_path)
+            if mapped is None:
+                self.mask_isolation_path = None
+            else:
+                el = self._document.get_element_opt(mapped)
+                if el is None or getattr(el, "mask", None) is None:
+                    self.mask_isolation_path = None
+                else:
+                    self.mask_isolation_path = mapped
+
+        sess = self.current_edit_session
+        if sess is not None:
+            old_path = tuple(sess.path)
+            mapped = _chain(old_path)
+            if mapped is None:
+                if hasattr(sess, "is_open"):
+                    sess.is_open = False
+                self.current_edit_session = None
+            else:
+                el = self._document.get_element_opt(mapped)
+                old_el = old_doc.get_element_opt(old_path)
+                same_letters = (
+                    isinstance(el, (Text, TextPath))
+                    and isinstance(old_el, (Text, TextPath))
+                    and el.content == old_el.content
+                )
+                hidden = self._document.effective_visibility(mapped) == Visibility.INVISIBLE
+                locked = self._document.effective_locked(mapped)
+                if same_letters and not hidden and not locked:
+                    sess.path = mapped
+                else:
+                    if hasattr(sess, "is_open"):
+                        sess.is_open = False
+                    self.current_edit_session = None
+
+        if self.align_key_object_path is not None:
+            old_kp = tuple(self.align_key_object_path)
+            mapped_kp = _chain(old_kp)
+            if mapped_kp is None:
+                self.align_key_object_path = None
+            else:
+                still_sel = any(es.path == mapped_kp for es in self._document.selection)
+                if remaps:
+                    same_el = self._document.get_element_opt(mapped_kp) is not None
+                else:
+                    same_el = old_doc.get_element_opt(old_kp) == self._document.get_element_opt(mapped_kp)
+                self.align_key_object_path = mapped_kp if (still_sel and same_el) else None
+
     def snapshot(self) -> None:
         """Save the current document state for undo."""
         self._undo_stack.append(self._document)
+        self._undo_remaps.append([])
         if len(self._undo_stack) > _MAX_UNDO:
             self._undo_stack.pop(0)
+            self._undo_remaps.pop(0)
         self._redo_stack.clear()
+        self._redo_remaps.clear()
         # Advance the journal cursor: one undoable edit (OP_LOG.md §5). The
         # counter is uncapped, unlike the MAX_UNDO-capped stack, so is_modified
         # stays correct past the cap.
@@ -324,8 +555,13 @@ class Model:
         """Restore the previous document state."""
         if not self._undo_stack:
             return
+        old = self._document
         self._redo_stack.append(self._document)
+        remaps = self._undo_remaps.pop() if self._undo_remaps else []
+        self._redo_remaps.append(remaps)
         self._document = self._undo_stack.pop()
+        inv_remaps = [rm.inverse() for rm in reversed(remaps)]
+        self._apply_focus_remaps(old, inv_remaps)
         if self._journal_head > 0:
             self._journal_head -= 1
         self._notify()
@@ -334,8 +570,12 @@ class Model:
         """Re-apply a previously undone document state."""
         if not self._redo_stack:
             return
+        old = self._document
         self._undo_stack.append(self._document)
+        remaps = self._redo_remaps.pop() if self._redo_remaps else []
+        self._undo_remaps.append(remaps)
         self._document = self._redo_stack.pop()
+        self._apply_focus_remaps(old, remaps)
         self._journal_head += 1
         self._notify()
 
@@ -389,9 +629,12 @@ class Model:
         if self._in_txn:
             return
         self._undo_stack.append(self._document)
+        self._undo_remaps.append([])
         if len(self._undo_stack) > _MAX_UNDO:
             self._undo_stack.pop(0)
+            self._undo_remaps.pop(0)
         self._in_txn = True
+        self._pending_remaps = []
         # A transaction OPENED inside an action's batch takes the action's name,
         # by any bracket (``edit_document``, ``with_txn``, or direct
         # ``begin_txn``, row 415). Named at the open so a later explicit
@@ -411,6 +654,8 @@ class Model:
         self._in_txn = False
         pending = self._pending_txn
         self._pending_txn = None
+        remaps = list(self._pending_remaps)
+        self._pending_remaps = []
         checkpoint = self._undo_stack[-1] if self._undo_stack else None
         # No-op rule + P6 hardening (OP_LOG.md §9): a transaction whose net
         # document change is byte-identical is dropped. The canonical
@@ -431,6 +676,8 @@ class Model:
         if no_net_change:
             if self._undo_stack:
                 self._undo_stack.pop()
+            if self._undo_remaps:
+                self._undo_remaps.pop()
             return
 
         # ── Per-frame drag coalescing (OP_LOG.md §9 follow-up) ─────────────
@@ -468,7 +715,10 @@ class Model:
             # the journal cursor stay in lock-step (one drag == one undo step).
             return
 
+        if self._undo_remaps:
+            self._undo_remaps[-1] = remaps
         self._redo_stack.clear()
+        self._redo_remaps.clear()
         del self._op_journal[self._journal_head:]
         parent = self._op_journal[-1].txn_id if self._op_journal else None
         self._op_journal.append(Transaction(
@@ -576,6 +826,8 @@ class Model:
             # Drop the per-frame checkpoint — this frame adds no undo step.
             if self._undo_stack:
                 self._undo_stack.pop()
+            if self._undo_remaps:
+                self._undo_remaps.pop()
             return True
 
         # ── Branch B: the original move+move fold (same verb). ────────────
@@ -608,6 +860,8 @@ class Model:
         # this pop, ``_undo_stack[-1]`` is T_prev's ORIGIN checkpoint.
         if self._undo_stack:
             self._undo_stack.pop()
+        if self._undo_remaps:
+            self._undo_remaps.pop()
 
         # ── NET-ZERO WHOLE-DRAG: the coalesced run round-tripped. ─────────
         # If the merged delta is exactly (0,0) AND the live document now
@@ -627,6 +881,8 @@ class Model:
                 self._op_journal.pop()
                 self._journal_head = len(self._op_journal)
                 self._undo_stack.pop()
+                if self._undo_remaps:
+                    self._undo_remaps.pop()
         return True
 
     def _drop_round_tripped_move_before_copy(
@@ -699,6 +955,8 @@ class Model:
         self._op_journal.pop()
         self._journal_head = len(self._op_journal)
         del self._undo_stack[n - 1]
+        if n - 1 < len(self._undo_remaps):
+            del self._undo_remaps[n - 1]
         return True
 
     def abort_txn(self) -> None:
@@ -708,8 +966,15 @@ class Model:
             return
         self._in_txn = False
         self._pending_txn = None
+        pending = list(self._pending_remaps)
+        self._pending_remaps.clear()
         if self._undo_stack:
+            old = self._document
             self._document = self._undo_stack.pop()
+            if self._undo_remaps:
+                self._undo_remaps.pop()
+            inv_remaps = [rm.inverse() for rm in reversed(pending)]
+            self._apply_focus_remaps(old, inv_remaps)
             self._notify()
 
     def with_txn(self, body: Callable[[], None]) -> None:

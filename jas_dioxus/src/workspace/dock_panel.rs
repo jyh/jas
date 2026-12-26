@@ -270,7 +270,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
     // blank state on combos.
     let mut any_text = false;
     let mut all_area = true;
-    let mut wrappers: Vec<&crate::geometry::tspan::Tspan> = Vec::new();
+    let mut wrappers: Vec<crate::geometry::tspan::Tspan> = Vec::new();
     if let Some(tab) = st.tab() {
         let doc = tab.model.document();
         for es in doc.selection.iter() {
@@ -281,11 +281,6 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
                         if !(t.width > 0.0 && t.height > 0.0) {
                             all_area = false;
                         }
-                        for tspan in t.tspans.iter() {
-                            if tspan.jas_role.as_deref() == Some("paragraph") {
-                                wrappers.push(tspan);
-                            }
-                        }
                     }
                     crate::geometry::element::Element::TextPath(_) => {
                         any_text = true;
@@ -295,6 +290,7 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
                 }
             }
         }
+        wrappers = crate::interpreter::paragraph_host::effective_selected_wrappers(doc);
     }
     m.insert("text_selected".into(), J::Bool(any_text));
     m.insert("area_text_selected".into(), J::Bool(any_text && all_area));
@@ -383,17 +379,18 @@ pub(crate) fn build_live_panel_overrides(st: &AppState) -> serde_json::Map<Strin
                 m.insert("numbered_list".into(), J::String("".into()));
             }
         }
-        // Aggregate alignment from text_align + text_align_last.
+        // Aggregate alignment from text_align + text_align_last. Reset all 7
+        // first so a mixed selection shows all seven off (PARAGRAPH.md rule 3)
+        // and clicking Align Left sends true.
         let tas: Vec<String> = wrappers.iter()
             .map(|w| w.text_align.clone().unwrap_or_else(|| "left".into())).collect();
         let tals: Vec<String> = wrappers.iter()
             .map(|w| w.text_align_last.clone().unwrap_or_default()).collect();
+        for k in &["align_left", "align_center", "align_right",
+                   "justify_left", "justify_center", "justify_right", "justify_all"] {
+            m.insert((*k).into(), J::Bool(false));
+        }
         if let (Some(ta), Some(tal)) = (agree(&tas), agree(&tals)) {
-            // Reset all 7, then set the matching one.
-            for k in &["align_left", "align_center", "align_right",
-                       "justify_left", "justify_center", "justify_right", "justify_all"] {
-                m.insert((*k).into(), J::Bool(false));
-            }
             let key = match (ta.as_str(), tal.as_str()) {
                 ("center", _) => "align_center",
                 ("right", _) => "align_right",

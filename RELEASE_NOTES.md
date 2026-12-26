@@ -22,6 +22,52 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A paste lands where its copy stood, in a layer that is moved or scaled too (every app)
+
+**Affects:** Copy, Cut and Paste of a shape in a turned, moved or scaled group, and a paste into a layer that has a transform of its own (many programs write one on every layer).
+
+**Before:** the shape left its group's transform behind and landed elsewhere.
+
+**Now:** what is copied is what stands on the page, and a paste takes out what the layer it lands in wears, so Paste in Place lands on the original. The offset of a plain Paste is measured on the page, not in the layer.
+
+**Not changed:** a paste into a layer without a transform of a shape that no group moves.
+
+**Pinned by** the `paste_into_` cases of `test_fixtures/algorithms/reparent_compose_transform.json`.
+
+## 2026-12-25 — Saved masks on scaled shapes and live copies match the canvas picture (every app)
+
+**Affects:** a saved SVG containing a masked shape scaled with Scale Strokes on, or an inverted or Clip-off mask on a live copy, a group or layer holding a live copy, or a scaled shape.
+
+**Before:** saving a Scale Strokes on wrapper placed its mask inside the scale matrix without compensating (`M^-1` for linked, `(W·M)^-1·U` for unlinked) and projected Clip-off reveal holes through `W·M` instead of `W`, shifting the mask relative to the canvas picture; inverted and Clip-off masks on live copies measured `0x0` bounds and clipped off the copy in other viewers.
+
+**Now:** saved masks compensate for the wrapper's scale matrix, project Clip-off reveal holes from `W`, and measure the resolved drawn bounds of live copies and scaled wrappers so other SVG viewers match the canvas picture.
+
+**Not changed:** masks on unscaled plain shapes save byte for byte as before.
+
+**Pinned by** `svg_mask_cases` in `test_fixtures/algorithms/scaled_shape_mask.json`.
+
+## 2026-12-25 — Live copies follow their original after a scale, including saved drawings (every app)
+
+**Affects:** any live copy (`<use>`) targeting a shape or symbol master that was scaled with the Scale tool or dialog (with Scale Strokes on or off), including previously saved files where the target's `id` sat on the child inside `<g data-jas-live="transformed">`.
+
+**Before:** scaling an original wrapped it while leaving its `id` on the inner child, so live copies stopped drawing and delete-orphan warnings went silent.
+
+**Now:** the scaled wrapper carries the original's `id` (returning it on Release Transform), opening an older saved file hoists the child's `id` onto the wrapper, and live copies draw and save the scaled shape in every app and external SVG viewer.
+
+**Pinned by** `test_fixtures/algorithms/scaled_original_live_copy.json`.
+
+## 2026-12-25 — The opacity of a whole drawing, an escaped word in a style, and a transparent word of a text are read (every app)
+
+**Affects:** an opened or pasted SVG with `opacity` on its root `<svg>`; one whose style has an escape inside a word, as `fill: \72 ed`; one that writes `opacity: 50/**/%`; and a text with `fill="transparent"` or `stroke="transparent"` on a part of it.
+
+**Before:** the root's `opacity` was not read. A value with an escape was dropped. `50/**/%` was read as 50%. A transparent part of a text took the colour of the text round it.
+
+**Now:** each is as in Chrome. The root's opacity is on the drawing's one layer, or on a layer round them all when it has several. `\72 ed` is `red` and `#\66 00` is `#f00`; `50/**/%` is no value. A transparent part of a text paints nothing.
+
+**Not changed:** `opacity` on a `<tspan>` is still not read.
+
+**Pinned by** the ten cases `r874_...` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-25 — Words on a path begin where their own `x` says, past a blank before them (every app)
 
 **Affects:** an opened or pasted SVG with a `<textPath>` whose first span is a blank with an `x` and whose words have another `x`; and a saved text that holds a line end it was told to keep.

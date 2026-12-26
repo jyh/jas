@@ -1,0 +1,384 @@
+{
+  "_doc": "Shared parity corpus for Item 263: a live copy (<use>/ReferenceElem) follows its original across wrapped scales (Scale Strokes OFF and ON), double scale (absorb and nest), scale then rotate (and scale-rotate-scale), Release Transform, undo, SVG save/open (new and legacy child-id forms), symbol masters, and walkers through TransformedElem (dependency_index, orphaned_references, id_index, subtree_has_reference). Readers: workspace_interpreter/tests/test_scaled_original_live_copy.py (Python), jas_dioxus/src/document/op_apply.rs::scaled_original_live_copy_corpus (Rust), JasSwift/Tests/Document/ScaleWrapCorpusTests.swift::scaledOriginalLiveCopyCorpus (Swift).",
+  "cases": [
+    {
+      "name": "scale_wrap_strokes_off",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"#000000\" stroke-width=\"2\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "copy_bbox": {"path": [0, 1], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}],
+        "svg_wrapper_has_id": "t"
+      }
+    },
+    {
+      "name": "scale_wrap_strokes_on",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"#000000\" stroke-width=\"2\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "copy_bbox": {"path": [0, 1], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}],
+        "svg_wrapper_has_id": "t"
+      }
+    },
+    {
+      "name": "scale_twice_same_flag_absorbs",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "copy_bbox": {"path": [0, 1], "bbox": [45.0, 45.0, 180.0, 135.0]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}]
+      }
+    },
+    {
+      "name": "scale_twice_opposite_flag_nests",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "copy_bbox": {"path": [0, 1], "bbox": [45.0, 45.0, 180.0, 135.0]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}]
+      }
+    },
+    {
+      "name": "scale_then_rotate_then_scale",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 1.0, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}},
+        {"kind": "op", "op": {"op": "rotate_transform", "theta_deg": 90.0, "angle": 90.0, "rx": 0.0, "ry": 0.0}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.0, "sy": 0.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "copy_bbox": {"path": [0, 1], "bbox": [15.0, -60.0, 45.0, -15.0]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}]
+      }
+    },
+    {
+      "name": "release_transform_off_returns_id_and_preserves_copy",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}},
+        {"kind": "release_transform"}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": false, "id": "t"},
+        "copy_bbox": {"path": [0, 1], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}]
+      }
+    },
+    {
+      "name": "release_transform_on_and_undo_restores_wrapper",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}},
+        {"kind": "release_transform"},
+        {"kind": "undo"}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "copy_bbox": {"path": [0, 1], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}]
+      }
+    },
+    {
+      "name": "undo_scale_restores_original_rect_and_copy",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}},
+        {"kind": "undo"}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": false, "id": "t"},
+        "copy_bbox": {"path": [0, 1], "bbox": [15.0, 15.0, 60.0, 45.0]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}]
+      }
+    },
+    {
+      "name": "save_and_open_scale_off_and_on",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"#000000\" stroke-width=\"2\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}},
+        {"kind": "save_and_open"}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "copy_bbox": {"path": [0, 1], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}],
+        "svg_wrapper_has_id": "t"
+      }
+    },
+    {
+      "name": "open_legacy_svg_id_on_child_on_and_off",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" data-jas-matrix=\"matrix(1.5,0,0,1.5,0,0)\" transform=\"matrix(1.5,0,0,1.5,0,0)\"><rect id=\"t1\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/></g><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"matrix(2,0,0,2,0,0)\"><rect x=\"40\" y=\"40\" width=\"120\" height=\"80\" fill=\"#2040c0\" stroke=\"none\"/><g display=\"none\" data-jas-transformed-source=\"true\"><rect id=\"t2\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#2040c0\" stroke=\"none\"/></g></g><use href=\"#t1\" id=\"r1\"/><use href=\"#t2\" id=\"r2\"/></g></svg>",
+      "steps": [],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t1", "child_id": null},
+        "copy_bbox": {"path": [0, 2], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "copy_bbox_2": {"path": [0, 3], "bbox": [30.0, 30.0, 120.0, 90.0]},
+        "dangling": [],
+        "rdeps": {"t1": ["r1"], "t2": ["r2"]},
+        "orphaned": [
+          {"delete": [[0, 0]], "expected": ["r1"]},
+          {"delete": [[0, 1]], "expected": ["r2"]}
+        ]
+      }
+    },
+    {
+      "name": "symbol_master_scaled_save_and_open",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}},
+        {"kind": "make_symbol", "path": [0, 0], "master_id": "m", "ref_id": "inst"},
+        {"kind": "save_and_open"}
+      ],
+      "checks": {
+        "symbol_master": {"id": "t", "is_transformed": true, "child_id": null},
+        "copy_bbox": {"path": [0, 0], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "copy_bbox_2": {"path": [0, 1], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "dangling": [],
+        "rdeps": {"t": ["inst", "r"]},
+        "svg_wrapper_has_id": "t"
+      }
+    },
+    {
+      "name": "open_legacy_symbol_master_id_on_child",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><defs><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" data-jas-matrix=\"matrix(1.5,0,0,1.5,0,0)\" transform=\"matrix(1.5,0,0,1.5,0,0)\"><rect id=\"m\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/></g></defs><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><use href=\"#m\" id=\"inst\"/></g></svg>",
+      "steps": [],
+      "checks": {
+        "symbol_master": {"id": "m", "is_transformed": true, "child_id": null},
+        "copy_bbox": {"path": [0, 0], "bbox": [22.5, 22.5, 90.0, 67.5]},
+        "dangling": [],
+        "rdeps": {"m": ["inst"]},
+        "svg_wrapper_has_id": "m"
+      }
+    },
+    {
+      "name": "release_nested_wrappers_twice_preserves_id_and_copy",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}},
+        {"kind": "release_transform"},
+        {"kind": "release_transform"}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": false, "id": "t"},
+        "copy_bbox": {"path": [0, 1], "bbox": [45.0, 45.0, 180.0, 135.0]},
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}]
+      }
+    },
+    {
+      "name": "scaled_group_child_remains_targetable_and_orphan_tracked",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g id=\"g\"><rect id=\"a\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/></g><use href=\"#a\" id=\"ra\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "g", "child_id": null},
+        "copy_bbox": {"path": [0, 1], "bbox": [15.0, 15.0, 60.0, 45.0]},
+        "dangling": [],
+        "rdeps": {"a": ["ra"]},
+        "orphaned": [{"delete": [[0, 0]], "expected": ["ra"]}]
+      }
+    },
+    {
+      "name": "scaled_live_copy_tracks_target_and_nested_copy_evaluates",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/><use href=\"#r\" id=\"r2\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 1]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 1], "is_transformed": true, "id": "r", "child_id": null},
+        "copy_bbox": {"path": [0, 2], "bbox": [30.0, 30.0, 120.0, 90.0]},
+        "dangling": [],
+        "rdeps": {"r": ["r2"], "t": ["r"]},
+        "orphaned": [
+          {"delete": [[0, 0]], "expected": ["r"]},
+          {"delete": [[0, 0], [0, 1]], "expected": ["r2"]},
+          {"delete": [[0, 1]], "expected": ["r2"]}
+        ]
+      }
+    },
+    {
+      "name": "scaled_text_keeps_doc_bounds",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><text id=\"t\" x=\"20\" y=\"60\" font-size=\"32\">AB</text></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "doc_bounds_matches_unwrapped": true,
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "scaled_text_group_and_live_copy_keeps_doc_bounds",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g id=\"t\"><text x=\"20\" y=\"60\" font-size=\"32\">AB</text></g></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "create_reference", "target_path": [0, 0], "target_id": "t", "ref_id": "r"}},
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "doc_bounds_matches_unwrapped": true,
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "scaled_live_copy_of_text_keeps_doc_bounds",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><text id=\"t\" x=\"20\" y=\"60\" font-size=\"32\">AB</text></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "create_reference", "target_path": [0, 0], "target_id": "t", "ref_id": "r"}},
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 1]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 1], "is_transformed": true, "id": "r", "child_id": null},
+        "doc_bounds_matches_unwrapped": true,
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "scaled_line_keeps_doc_bounds",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><line id=\"t\" x1=\"10\" y1=\"20\" x2=\"70\" y2=\"50\" stroke=\"#000000\" stroke-width=\"2\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "create_reference", "target_path": [0, 0], "target_id": "t", "ref_id": "r"}},
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "t", "child_id": null},
+        "doc_bounds_matches_unwrapped": true,
+        "dangling": [],
+        "rdeps": {"t": ["r"]},
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "copy_selection_wrapped_group_clears_child_ids",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g id=\"g\"><rect id=\"a\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><text id=\"b\" x=\"20\" y=\"60\" font-size=\"32\">AB</text></g><use href=\"#a\" id=\"ra\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}},
+        {"kind": "op", "op": {"op": "copy_selection", "dx": 30.0, "dy": 40.0}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "g", "child_id": null},
+        "dangling": [],
+        "rdeps": {"a": ["ra"]},
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "scaled_live_copy_chain_preserves_topo_and_orphan",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><rect id=\"t\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/><use href=\"#t\" id=\"r\"/><use href=\"#r\" id=\"r2\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 1]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 1], "is_transformed": true, "id": "r", "child_id": null},
+        "dangling": [],
+        "rdeps": {"r": ["r2"], "t": ["r"]},
+        "topo_order": ["t", "r", "r2"],
+        "orphaned": [{"delete": [[0, 0]], "expected": ["r"]}]
+      }
+    },
+    {
+      "name": "scaled_live_copy_cycle_detected",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g data-jas-live=\"reference\" data-jas-target=\"b\" id=\"a\"/><g data-jas-live=\"reference\" data-jas-target=\"a\" id=\"b\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 1.5, "sy": 1.5, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "a", "child_id": null},
+        "dangling": [],
+        "cycles": ["a", "b"]
+      }
+    },
+    {
+      "name": "move_and_select_by_ids_wrapped_group_inner_id_safe",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><g id=\"g\"><rect id=\"a\" x=\"20\" y=\"20\" width=\"60\" height=\"40\" fill=\"#c03020\" stroke=\"none\"/></g><use href=\"#a\" id=\"ra\"/></g></svg>",
+      "steps": [
+        {"kind": "op", "op": {"op": "select_path", "path": [0, 0]}},
+        {"kind": "op", "op": {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true}},
+        {"kind": "op", "op": {"op": "move_by_ids", "ids": ["a"], "dx": 10.0, "dy": 5.0}},
+        {"kind": "op", "op": {"op": "select_by_ids", "ids": ["a"]}},
+        {"kind": "op", "op": {"op": "delete_selection"}},
+        {"kind": "op", "op": {"op": "move_by_ids", "ids": ["g"], "dx": 10.0, "dy": 5.0}}
+      ],
+      "checks": {
+        "wrapper_at": {"path": [0, 0], "is_transformed": true, "id": "g", "child_id": null},
+        "find_by_id": ["g", "a"],
+        "dangling": [],
+        "rdeps": {"a": ["ra"]},
+        "unique_ids": true
+      }
+    },
+    {
+      "name": "legacy_transformed_defs_master_with_desc_stays_live",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" viewBox=\"0 0 400 300\"><defs><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"true\" transform=\"matrix(2 0 0 2 0 0)\"><desc>info</desc><rect id=\"m\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#f00\" stroke=\"none\"/></g></defs><g inkscape:groupmode=\"layer\" inkscape:label=\"L\"><use href=\"#m\" id=\"r\"/></g></svg>",
+      "steps": [],
+      "checks": {
+        "symbol_master": {"id": "m", "is_transformed": true, "child_id": null},
+        "copy_bbox": {"path": [0, 0], "bbox": [15.0, 15.0, 45.0, 45.0]},
+        "dangling": [],
+        "rdeps": {"m": ["r"]}
+      }
+    }
+  ]
+}

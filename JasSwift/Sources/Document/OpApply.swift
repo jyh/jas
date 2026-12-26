@@ -643,13 +643,333 @@ private func serdeChildrenToTestJson(_ v: Any?) -> [[String: Any]] {
 /// The element's common.id, or nil. For `targets` (Fork 4 merge metadata).
 private func elementId(_ el: Element) -> String? { el.id }
 
+private func remapPathAfterDelete(_ path: ElementPath, _ delPath: ElementPath) -> ElementPath? {
+    if path.starts(with: delPath) { return nil }
+    guard let d = delPath.last else { return path }
+    let parent = Array(delPath.dropLast())
+    let k = parent.count
+    if path.count > k && path.starts(with: parent) && path[k] > d {
+        var out = path
+        out[k] -= 1
+        return out
+    }
+    return path
+}
+
+private func remapPathAfterInsert(_ path: ElementPath, _ parent: ElementPath, _ index: Int) -> ElementPath {
+    let k = parent.count
+    if path.count > k && path.starts(with: parent) && path[k] >= index {
+        var out = path
+        out[k] += 1
+        return out
+    }
+    return path
+}
+
+/// Map from old document paths to new document paths after a structural edit,
+/// with an exact ``inverse()`` for undo. Mirrors Rust `op_apply::PathRemap`.
+public enum PathRemap: Sendable {
+    case delete(delPath: ElementPath)
+    case insert(parent: ElementPath, index: Int)
+    case unpackGroup(path: ElementPath, childCount: Int)
+    case rewrapGroup(path: ElementPath, childCount: Int)
+    case wrapInGroup(removed: [ElementPath], deletedRev: [ElementPath], insertParent: ElementPath, insertIndex: Int)
+    case unwrapGroup(removed: [ElementPath], deletedRev: [ElementPath], insertParent: ElementPath, insertIndex: Int)
+    case wrapInLayer(removed: [ElementPath], deletedRev: [ElementPath], newLayerIndex: Int)
+    case unwrapLayer(removed: [ElementPath], deletedRev: [ElementPath], newLayerIndex: Int)
+    case moveElements(roots: [ElementPath], at: ElementPath, index: Int)
+    case unmoveElements(roots: [ElementPath], at: ElementPath, index: Int)
+    case deleteMany(deletedPaths: [ElementPath])
+    case undeleteMany(deletedPaths: [ElementPath])
+    case insertMany(insertedPaths: [ElementPath])
+    case uninsertMany(insertedPaths: [ElementPath])
+    case sequence([PathRemap])
+    case clearAll
+    case clearSubtree(path: ElementPath)
+
+    /// Exact inverse map for undo.
+    public func inverse() -> PathRemap {
+        switch self {
+        case .delete(let delPath):
+            guard let d = delPath.last else { return self }
+            return .insert(parent: Array(delPath.dropLast()), index: d)
+        case .insert(let parent, let index):
+            return .delete(delPath: parent + [index])
+        case .unpackGroup(let path, let childCount):
+            return .rewrapGroup(path: path, childCount: childCount)
+        case .rewrapGroup(let path, let childCount):
+            return .unpackGroup(path: path, childCount: childCount)
+        case .wrapInGroup(let removed, let deletedRev, let insertParent, let insertIndex):
+            return .unwrapGroup(removed: removed, deletedRev: deletedRev, insertParent: insertParent, insertIndex: insertIndex)
+        case .unwrapGroup(let removed, let deletedRev, let insertParent, let insertIndex):
+            return .wrapInGroup(removed: removed, deletedRev: deletedRev, insertParent: insertParent, insertIndex: insertIndex)
+        case .wrapInLayer(let removed, let deletedRev, let newLayerIndex):
+            return .unwrapLayer(removed: removed, deletedRev: deletedRev, newLayerIndex: newLayerIndex)
+        case .unwrapLayer(let removed, let deletedRev, let newLayerIndex):
+            return .wrapInLayer(removed: removed, deletedRev: deletedRev, newLayerIndex: newLayerIndex)
+        case .moveElements(let roots, let at, let index):
+            return .unmoveElements(roots: roots, at: at, index: index)
+        case .unmoveElements(let roots, let at, let index):
+            return .moveElements(roots: roots, at: at, index: index)
+        case .deleteMany(let deletedPaths):
+            return .undeleteMany(deletedPaths: deletedPaths)
+        case .undeleteMany(let deletedPaths):
+            return .deleteMany(deletedPaths: deletedPaths)
+        case .insertMany(let insertedPaths):
+            return .uninsertMany(insertedPaths: insertedPaths)
+        case .uninsertMany(let insertedPaths):
+            return .insertMany(insertedPaths: insertedPaths)
+        case .sequence(let steps):
+            return .sequence(steps.reversed().map { $0.inverse() })
+        case .clearAll:
+            return .clearAll
+        case .clearSubtree(let path):
+            return .clearSubtree(path: path)
+        }
+    }
+
+    /// Map an old document path to its new path, or `nil` if deleted.
+    public func mapPath(_ path: ElementPath) -> ElementPath? {
+        switch self {
+        case .delete(let delPath):
+            return remapPathAfterDelete(path, delPath)
+        case .insert(let parent, let index):
+            return remapPathAfterInsert(path, parent, index)
+        case .unpackGroup(let gpath, let childCount):
+            guard let g = gpath.last else { return path }
+            if path == gpath { return nil }
+            let parent = Array(gpath.dropLast())
+            let k = parent.count
+            if path.count > gpath.count && path.starts(with: gpath) {
+                return parent + [g + path[k + 1]] + path.dropFirst(k + 2)
+            }
+            if path.count > k && path.starts(with: parent) && path[k] > g {
+                var out = path
+                out[k] = out[k] - 1 + childCount
+                return out
+            }
+            return path
+        case .rewrapGroup(let gpath, let childCount):
+            guard let g = gpath.last else { return path }
+            let parent = Array(gpath.dropLast())
+            let k = parent.count
+            if path.count > k && path.starts(with: parent) {
+                if path[k] >= g && path[k] < g + childCount {
+                    return gpath + [path[k] - g] + path.dropFirst(k + 1)
+                }
+                if path[k] >= g + childCount {
+                    var out = path
+                    out[k] = out[k] + 1 - childCount
+                    return out
+                }
+            }
+            return path
+        case .wrapInGroup(let removed, let deletedRev, let insertParent, let insertIndex):
+            let groupPath = insertParent + [insertIndex]
+            for (j, r) in removed.enumerated() {
+                if path.starts(with: r) {
+                    return groupPath + [j] + path.dropFirst(r.count)
+                }
+            }
+            var q = path
+            for d in deletedRev {
+                guard let next = remapPathAfterDelete(q, d) else { return nil }
+                q = next
+            }
+            return remapPathAfterInsert(q, insertParent, insertIndex)
+        case .unwrapGroup(let removed, let deletedRev, let insertParent, let insertIndex):
+            let groupPath = insertParent + [insertIndex]
+            if path == groupPath { return nil }
+            if path.count > groupPath.count && path.starts(with: groupPath) {
+                let j = path[groupPath.count]
+                guard j >= 0 && j < removed.count else { return nil }
+                return removed[j] + path.dropFirst(groupPath.count + 1)
+            }
+            guard var q = remapPathAfterDelete(path, groupPath) else { return nil }
+            for d in deletedRev.reversed() {
+                if let idx = d.last {
+                    q = remapPathAfterInsert(q, Array(d.dropLast()), idx)
+                }
+            }
+            return q
+        case .wrapInLayer(let removed, let deletedRev, let newLayerIndex):
+            for (j, r) in removed.enumerated() {
+                if path.starts(with: r) {
+                    return [newLayerIndex, j] + path.dropFirst(r.count)
+                }
+            }
+            var q = path
+            for d in deletedRev {
+                guard let next = remapPathAfterDelete(q, d) else { return nil }
+                q = next
+            }
+            return q
+        case .unwrapLayer(let removed, let deletedRev, let newLayerIndex):
+            let layerPath = [newLayerIndex]
+            if path == layerPath { return nil }
+            if path.count >= 2 && path[0] == newLayerIndex {
+                let j = path[1]
+                guard j >= 0 && j < removed.count else { return nil }
+                return removed[j] + path.dropFirst(2)
+            }
+            guard var q = remapPathAfterDelete(path, layerPath) else { return nil }
+            for d in deletedRev.reversed() {
+                if let idx = d.last {
+                    q = remapPathAfterInsert(q, Array(d.dropLast()), idx)
+                }
+            }
+            return q
+        case .moveElements(let roots, let at, let index):
+            let k = at.count
+            for (j, r) in roots.enumerated() {
+                if path.starts(with: r) {
+                    return at + [index + j] + path.dropFirst(r.count)
+                }
+            }
+            var q = path
+            for r in roots.reversed() {
+                guard let next = remapPathAfterDelete(q, r) else { return nil }
+                q = next
+            }
+            if q.count > k && q.starts(with: at) && q[k] >= index {
+                q[k] += roots.count
+            }
+            return q
+        case .unmoveElements(let roots, let at, let index):
+            let landed = (0..<roots.count).map { at + [index + $0] }
+            for (j, lp) in landed.enumerated() {
+                if path.starts(with: lp) {
+                    return roots[j] + path.dropFirst(lp.count)
+                }
+            }
+            var q = path
+            for lp in landed.reversed() {
+                guard let next = remapPathAfterDelete(q, lp) else { return nil }
+                q = next
+            }
+            for r in roots {
+                if let idx = r.last {
+                    q = remapPathAfterInsert(q, Array(r.dropLast()), idx)
+                }
+            }
+            return q
+        case .deleteMany(let deletedPaths):
+            var q = path
+            for d in deletedPaths {
+                guard let next = remapPathAfterDelete(q, d) else { return nil }
+                q = next
+            }
+            return q
+        case .undeleteMany(let deletedPaths):
+            var q = path
+            for d in deletedPaths.reversed() {
+                if let idx = d.last {
+                    q = remapPathAfterInsert(q, Array(d.dropLast()), idx)
+                }
+            }
+            return q
+        case .insertMany(let insertedPaths):
+            var q = path
+            for ip in insertedPaths {
+                if let idx = ip.last {
+                    q = remapPathAfterInsert(q, Array(ip.dropLast()), idx)
+                }
+            }
+            return q
+        case .uninsertMany(let insertedPaths):
+            var q = path
+            for ip in insertedPaths.reversed() where !ip.isEmpty {
+                guard let next = remapPathAfterDelete(q, ip) else { return nil }
+                q = next
+            }
+            return q
+        case .sequence(let steps):
+            var q = path
+            for step in steps {
+                guard let next = step.mapPath(q) else { return nil }
+                q = next
+            }
+            return q
+        case .clearAll:
+            return nil
+        case .clearSubtree(let prefix):
+            return path.starts(with: prefix) ? nil : path
+        }
+    }
+}
+
+private func moveElementsRemap(
+    _ doc: Document, _ paths: [ElementPath], _ parent: ElementPath, _ index: Int
+) -> PathRemap {
+    func panelRow(_ p: ElementPath) -> ElementPath {
+        if p.count > 1 {
+            for n in 1..<p.count {
+                let pref = Array(p.prefix(n))
+                if case .live(.transformed)? = doc.tryGetElement(pref) { return pref }
+            }
+        }
+        return p
+    }
+    var named = paths.map(panelRow).sorted { $0.lexicographicallyPrecedes($1) }
+    var unique: [ElementPath] = []
+    for p in named {
+        if unique.last != p { unique.append(p) }
+    }
+    named = unique
+    var roots: [ElementPath] = []
+    for p in named {
+        if !roots.contains(where: { p.starts(with: $0) }) {
+            roots.append(p)
+        }
+    }
+    let parentRow = parent.isEmpty ? [] : panelRow(parent)
+    let at: ElementPath = parentRow.enumerated().map { (k, i) in
+        let before = roots.filter { $0.count == k + 1 && Array($0.prefix(k)) == Array(parentRow.prefix(k)) && $0[k] < i }.count
+        return i - before
+    }
+    return .moveElements(roots: roots, at: at, index: index)
+}
+
+/// Carry `oldDoc.selection` and `oldDoc.selectedLayer` onto `newDoc` via
+/// `remap`: surviving selected elements keep their new paths, deleted ones
+/// leave the selection, and `selectedLayer` tracks its top-level layer
+/// (clamped if that layer was deleted). Returns `(updatedDoc, remap)`.
+/// Mirrors Rust `remap_selection_and_layer`.
+func remapSelectionAndLayer(
+    _ oldDoc: Document,
+    _ newDoc: Document,
+    _ remap: PathRemap
+) -> (Document, PathRemap) {
+    let newSel = oldDoc.selection.compactMap { es -> ElementSelection? in
+        guard let mapped = remap.mapPath(es.path) else { return nil }
+        return ElementSelection(path: mapped, kind: es.kind)
+    }
+    let newLayer: Int
+    if newDoc.layers.isEmpty {
+        newLayer = 0
+    } else {
+        let maxLayer = newDoc.layers.count - 1
+        if let mapped = remap.mapPath([oldDoc.selectedLayer]), let top = mapped.first {
+            newLayer = min(top, maxLayer)
+        } else {
+            newLayer = min(oldDoc.selectedLayer, maxLayer)
+        }
+    }
+    return (newDoc.replacing(selectedLayer: newLayer, selection: newSel), remap)
+}
+
 /// Delete the element at `path`. Returns (changed, targets): `changed` is false
 /// (no-op) when the path resolves to nothing. Mirrors Rust
 /// `apply_delete_element_at`.
 func applyDeleteElementAt(_ model: Model, _ path: ElementPath) -> (Bool, [String]) {
-    guard let existing = model.document.tryGetElement(path) else { return (false, []) }
+    let doc = model.document
+    guard let existing = doc.tryGetElement(path) else { return (false, []) }
     let targets = elementId(existing).map { [$0] } ?? []
-    model.setDocument(model.document.deleteElement(path))
+    let actualDel = doc.deletionTarget(path)
+    let (newDoc, remap) = remapSelectionAndLayer(
+        doc, doc.deleteElement(path), .delete(delPath: actualDel)
+    )
+    model.editDocument(newDoc, remap: remap)
     return (true, targets)
 }
 
@@ -657,9 +977,21 @@ func applyDeleteElementAt(_ model: Model, _ path: ElementPath) -> (Bool, [String
 /// ids and `true` iff the selection was non-empty. Mirrors Rust
 /// `apply_delete_selection`.
 func applyDeleteSelection(_ model: Model) -> (Bool, [String]) {
-    if model.document.selection.isEmpty { return (false, []) }
-    let targets = selectionToIds(model.document)
-    model.setDocument(model.document.deleteSelection())
+    let doc = model.document
+    if doc.selection.isEmpty { return (false, []) }
+    let targets = selectionToIds(doc)
+    let sortedPaths = Set(
+        doc.selection.filter { doc.tryGetElement($0.path) != nil }.map { doc.deletionTarget($0.path) }
+    )
+        .sorted { $0.lexicographicallyPrecedes($1) }.reversed()
+    var sim = doc
+    var deleted: [ElementPath] = []
+    for path in sortedPaths where sim.tryGetElement(path) != nil {
+        let actual = sim.deletionTarget(path)
+        sim = sim.deleteElement(path)
+        deleted.append(actual)
+    }
+    model.editDocument(doc.deleteSelection(), remap: .deleteMany(deletedPaths: deleted))
     return (true, targets)
 }
 
@@ -668,7 +1000,25 @@ func applyDeleteSelection(_ model: Model) -> (Bool, [String]) {
 /// `apply_insert_element_after`.
 func applyInsertElementAfter(_ model: Model, _ path: ElementPath, _ element: Element) -> [String] {
     let targets = elementId(element).map { [$0] } ?? []
-    model.setDocument(model.document.insertElementAfter(path, element: element))
+    let doc = model.document
+    let newDoc = doc.insertElementAfter(path, element: element)
+    if let last = path.last {
+        let parent = Array(path.dropLast())
+        let parentLen: Int? = parent.isEmpty
+            ? doc.layers.count
+            : doc.tryGetElement(parent)?.members?.count
+        if let len = parentLen {
+            let insIdx = min(max(0, last + 1), len)
+            let (remapped, remap) = remapSelectionAndLayer(
+                doc, newDoc, .insert(parent: parent, index: insIdx)
+            )
+            model.editDocument(remapped, remap: remap)
+        } else {
+            model.editDocument(newDoc)
+        }
+    } else {
+        model.editDocument(newDoc)
+    }
     return targets
 }
 
@@ -678,18 +1028,32 @@ func applyInsertElementAt(
     _ model: Model, _ parentPath: ElementPath, _ index: Int, _ element: Element
 ) -> [String] {
     let targets = elementId(element).map { [$0] } ?? []
+    let doc = model.document
     if parentPath.isEmpty {
         // Top-level layers insert. The element must be a Layer; if it is not,
         // this mirrors Rust's `layers.insert` over an Element vec — but Swift's
         // top level is [Layer], so a non-layer top-level insert is a no-op (the
         // fixtures always carry a Layer for an empty parent_path).
         guard case .layer(let l) = element else { return targets }
-        var layers = model.document.layers
-        let idx = min(index, layers.count)
+        var layers = doc.layers
+        let idx = min(max(0, index), layers.count)
         layers.insert(l, at: idx)
-        model.setDocument(withLayers(model.document, layers))
+        let (newDoc, remap) = remapSelectionAndLayer(
+            doc, withLayers(doc, layers), .insert(parent: [], index: idx)
+        )
+        model.editDocument(newDoc, remap: remap)
     } else {
-        model.setDocument(insertElementAtPath(model.document, parentPath, index, element))
+        let parentLen = doc.tryGetElement(parentPath)?.pathChildren.count
+        let newDoc = insertElementAtPath(doc, parentPath, index, element)
+        if let len = parentLen {
+            let actualIdx = min(max(0, index), len)
+            let (remapped, remap) = remapSelectionAndLayer(
+                doc, newDoc, .insert(parent: parentPath, index: actualIdx)
+            )
+            model.editDocument(remapped, remap: remap)
+        } else {
+            model.editDocument(newDoc)
+        }
     }
     return targets
 }
@@ -795,13 +1159,15 @@ private func collectChildrenForWrap(
     let sorted = paths.sorted { $0.lexicographicallyPrecedes($1) }
     var children: [Element] = []
     var ids: [String] = []
+    var resolved: [ElementPath] = []
     for p in sorted {
         if let elem = doc.tryGetElement(p) {
             if let id = elementId(elem) { ids.append(id) }
             children.append(elem)
+            resolved.append(p)
         }
     }
-    return (children, ids, sorted)
+    return (children, ids, resolved)
 }
 
 /// Wrap the elements at `paths` in a new Group, inserting it at the TOPMOST
@@ -811,14 +1177,19 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
     let doc = model.document
     let (children, childIds, sorted) = collectChildrenForWrap(doc, paths)
     if children.isEmpty { return (false, []) }
-    let first = sorted[0]
+    let first = doc.deletionTarget(sorted[0])
     if first.isEmpty { return (false, []) }
     let insertParent = Array(first.dropLast())
     let insertIndex = first[first.count - 1]
     // Reverse-delete the sources (descending paths keep indices valid).
     var newDoc = doc
+    var deletedRev: [ElementPath] = []
     for p in sorted.reversed() {
-        newDoc = newDoc.deleteElement(p)
+        if newDoc.tryGetElement(p) != nil {
+            let actual = newDoc.deletionTarget(p)
+            newDoc = newDoc.deleteElement(p)
+            deletedRev.append(actual)
+        }
     }
     let group = Element.group(Group(
         children: children, opacity: 1.0, transform: nil,
@@ -837,10 +1208,21 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
         _ = layers
         return (false, [])
     } else {
+        let actualIdx = min(max(0, insertIndex), newDoc.tryGetElement(insertParent)?.members?.count ?? insertIndex)
         newDoc = insertElementAtPath(newDoc, insertParent, insertIndex, group)
+        let groupPath = insertParent + [actualIdx]
+        let moves: [(ElementPath, ElementPath)] = sorted.enumerated().map { j, oldP in
+            (oldP, groupPath + [j])
+        }
+        newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
+        let (remapped, remap) = remapSelectionAndLayer(
+            doc,
+            newDoc,
+            .wrapInGroup(removed: sorted, deletedRev: deletedRev, insertParent: insertParent, insertIndex: actualIdx)
+        )
+        model.editDocument(remapped, remap: remap)
+        return (true, targets)
     }
-    model.setDocument(newDoc)
-    return (true, targets)
 }
 
 /// The Layers panel's drop: the elements at `paths` under `parent`, by
@@ -854,7 +1236,8 @@ func applyMoveElements(
     case .notThere: return nil
     case .refused: return (false, [])
     case .moved(let doc, let landed):
-        model.setDocument(doc)
+        let remap = moveElementsRemap(model.document, paths, parent, index)
+        model.editDocument(doc, remap: remap)
         return (true, landed.compactMap { doc.tryGetElement($0).flatMap(elementId) })
     }
 }
@@ -867,8 +1250,13 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     let (children, childIds, sorted) = collectChildrenForWrap(doc, paths)
     if children.isEmpty { return (false, []) }
     var newDoc = doc
+    var deletedRev: [ElementPath] = []
     for p in sorted.reversed() {
-        newDoc = newDoc.deleteElement(p)
+        if newDoc.tryGetElement(p) != nil {
+            let actual = newDoc.deletionTarget(p)
+            newDoc = newDoc.deleteElement(p)
+            deletedRev.append(actual)
+        }
     }
     let newLayer = Layer(
         name: name, children: children, opacity: 1.0, transform: nil,
@@ -876,8 +1264,18 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     var targets = childIds
     if let lid = id { targets.append(lid) }
     var layers = newDoc.layers
+    let newLayerIdx = layers.count
     layers.append(newLayer)
-    model.setDocument(withLayers(newDoc, layers))
+    let moves: [(ElementPath, ElementPath)] = sorted.enumerated().map { j, oldP in
+        (oldP, [newLayerIdx, j])
+    }
+    let wrapped = KeepPlace.keepPlaceFromMoves(doc, withLayers(newDoc, layers), moves)
+    let (remapped, remap) = remapSelectionAndLayer(
+        doc,
+        wrapped,
+        .wrapInLayer(removed: sorted, deletedRev: deletedRev, newLayerIndex: newLayerIdx)
+    )
+    model.editDocument(remapped, remap: remap)
     return (true, targets)
 }
 
@@ -1100,7 +1498,10 @@ public func pasteFragmentInto(
     // `replacing(...)` so artboards / artboardOptions / documentSetup /
     // printPreferences survive — the designated initializer's empty defaults
     // silently drop unset fields.
-    return doc.replacing(layers: layers, selection: newSelection)
+    // A payload stands on the page: what the layer it lands in wears is taken out.
+    var moved: [ElementPath: [Transform]] = [:]
+    for es in newSelection { moved[es.path] = [] }
+    return KeepPlace.keepPlace(doc.replacing(layers: layers, selection: newSelection), moved: moved)
 }
 
 // ── A LIVE COPY COMES WITH ITS ORIGINAL, AND NO TWO THINGS SHARE AN ID ──────
@@ -1433,13 +1834,25 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
     guard let elem = doc.tryGetElement(path), case .group(let g) = elem else { return (false, []) }
     let children = g.children
     let targets = children.compactMap { elementId($0) }
+    let n = children.count
     var newDoc = doc.deleteElement(path)
     var insertPath = path
-    for child in children {
+    var moves: [(ElementPath, ElementPath)] = []
+    moves.reserveCapacity(children.count)
+    for (j, child) in children.enumerated() {
+        moves.append((path + [j], insertPath))
         newDoc = insertElementAtPath(newDoc, Array(insertPath.dropLast()), insertPath[insertPath.count - 1], child)
         insertPath[insertPath.count - 1] += 1
     }
-    model.setDocument(newDoc)
+    newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
+    if !path.isEmpty {
+        let (remapped, remap) = remapSelectionAndLayer(
+            doc, newDoc, .unpackGroup(path: path, childCount: n)
+        )
+        model.editDocument(remapped, remap: remap)
+    } else {
+        model.setDocument(newDoc)
+    }
     return (true, targets)
 }
 
@@ -1598,10 +2011,10 @@ func composeMatrixOverPaths(
 /// at most a translation ABSORBS the scale (matrix S·W·M, own transform
 /// cleared), any other wrapper is wrapped again; a layer path wraps its
 /// children; a wrapped path's selection entry becomes `.all`.
-func wrapScaleOverPaths(
+func wrapScaleOverPathsWithRemap(
     _ doc: Document, _ paths: [ElementPath], _ matrix: Transform,
     scaleStrokes: Bool, corners: (Double, Double)?
-) -> Document {
+) -> (Document, PathRemap?) {
     var targets: [ElementPath] = []
     for path in paths {
         if path.count == 1 {
@@ -1612,10 +2025,13 @@ func wrapScaleOverPaths(
         }
     }
     var newDoc = doc
+    var steps: [PathRemap] = []
     for path in targets {
         guard let elem = newDoc.tryGetElement(path) else { continue }
         let wrapped: Element
         if case .live(.transformed(var t)) = elem, t.scaleStrokes == scaleStrokes,
+           // A linked mask scales with the element, so wrap outside both.
+           !(t.mask?.linked ?? false),
            t.transform.map({ $0.a == 1 && $0.b == 0 && $0.c == 0 && $0.d == 1 }) ?? true {
             let w = t.transform ?? Transform()
             t.transform = nil
@@ -1625,14 +2041,25 @@ func wrapScaleOverPaths(
         } else {
             var child = elem
             if let (sxAbs, syAbs) = corners { child = scaleElemCorners(child, sxAbs, syAbs) }
-            wrapped = .live(.transformed(TransformedElem(child: child, matrix: matrix, scaleStrokes: scaleStrokes)))
+            steps.append(.rewrapGroup(path: path, childCount: 1))
+            let liftedId = child.id
+            if liftedId != nil { child = child.withId(nil) }
+            wrapped = .live(.transformed(TransformedElem(child: child, matrix: matrix, scaleStrokes: scaleStrokes, id: liftedId)))
         }
         newDoc = newDoc.replaceElement(path, with: wrapped)
     }
     let selection = newDoc.selection.map { es in
         targets.contains(es.path) ? ElementSelection.all(es.path) : es
     }
-    return newDoc.replacing(selection: selection)
+    let remap: PathRemap? = steps.isEmpty ? nil : .sequence(steps)
+    return (newDoc.replacing(selection: selection), remap)
+}
+
+func wrapScaleOverPaths(
+    _ doc: Document, _ paths: [ElementPath], _ matrix: Transform,
+    scaleStrokes: Bool, corners: (Double, Double)?
+) -> Document {
+    wrapScaleOverPathsWithRemap(doc, paths, matrix, scaleStrokes: scaleStrokes, corners: corners).0
 }
 
 func cornerCompensation(sx: Double, sy: Double, scaleCorners: Bool) -> (Double, Double)? {
@@ -1699,8 +2126,6 @@ private func selectionPaths(_ doc: Document) -> [ElementPath] {
     doc.selection.map { $0.path }
 }
 
-/// Apply a scale around `(rx, ry)` with RESOLVED factors + flags. Returns
-/// (changed, targets); false (no-op) for an IDENTITY scale. Mirrors Rust `apply_scale`.
 func applyScale(
     _ model: Model, sx: Double, sy: Double, rx: Double, ry: Double,
     scaleStrokes: Bool, scaleCorners: Bool, wrap: Bool = false
@@ -1712,9 +2137,17 @@ func applyScale(
     let corners = cornerCompensation(sx: sx, sy: sy, scaleCorners: scaleCorners)
     let paths = selectionPaths(model.document)
     // `wrap` (route 4 slice 5, opt-in on the op): a wrapper, no stroke compensation.
-    model.setDocument(wrap
-        ? wrapScaleOverPaths(model.document, paths, matrix, scaleStrokes: scaleStrokes, corners: corners)
-        : composeMatrixOverPaths(model.document, paths, matrix, strokeFactor: strokeFactor, corners: corners))
+    if wrap {
+        let (newDoc, remap) = wrapScaleOverPathsWithRemap(
+            model.document, paths, matrix, scaleStrokes: scaleStrokes, corners: corners)
+        if let rm = remap {
+            model.editDocument(newDoc, remap: rm)
+        } else {
+            model.setDocument(newDoc)
+        }
+    } else {
+        model.setDocument(composeMatrixOverPaths(model.document, paths, matrix, strokeFactor: strokeFactor, corners: corners))
+    }
     return (true, targets)
 }
 
@@ -1903,12 +2336,13 @@ public func opApply(
         targets = applySelectByIds(model, controller, ids)
         controller.moveSelection(dx: numField(op, "dx"), dy: numField(op, "dy"))
     case "copy_by_ids":
-        // Set the working selection from the OP's `from` ids, then run the SAME
-        // mutator `copy_selection` uses. targets = the source ids (the produced
-        // copies are born id-less, so the source is the operand).
+        // Resolve source selection directly without an intermediate
+        // unbracketed selection write so focus/typing state stays aligned until
+        // the single remapped copy edit runs.
         let from = strListField(op, "from")
-        targets = applySelectByIds(model, controller, from)
-        controller.copySelection(dx: numField(op, "dx"), dy: numField(op, "dy"))
+        let srcSel = outermost(selectionForIds(model.document, from))
+        targets = srcSel.compactMap { model.document.tryGetElement($0.path)?.id }
+        controller.copySelection(of: srcSel, dx: numField(op, "dx"), dy: numField(op, "dy"))
     case "select_rect":
         // `root` (G11): the innermost isolation entry, written by the marquee
         // effect ONLY while isolated. A present root must be an array of

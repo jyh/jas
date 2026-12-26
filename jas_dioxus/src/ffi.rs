@@ -11993,7 +11993,11 @@ mod tests {
         let e = untransformed_engine();
         let before = doc_json(e);
         let mut model = engine_of(e).with_model(|m| m.clone());
-        let store = engine_of(e).store.borrow();
+        let mut store = engine_of(e).store.borrow().clone();
+        if store.panel_scope(PARAGRAPH).is_none() {
+            store.init_panel(PARAGRAPH, std::collections::HashMap::new());
+        }
+        store.set_panel(PARAGRAPH, "align_center", serde_json::json!(true));
         // The host refuses it for a caller that reaches the store key directly,
         // which is the layer this guard is load-bearing at.
         assert!(!crate::interpreter::paragraph_host::apply_field(
@@ -12003,7 +12007,6 @@ mod tests {
         // Anti-vacuity: a real key through the same door DOES write.
         assert!(crate::interpreter::paragraph_host::apply_field(
                     &mut model, &store, "align_center"));
-        drop(store);
         assert_eq!(doc_json(e), before, "the engine's own document was disturbed");
         unsafe { jas_engine_free(e) };
     }

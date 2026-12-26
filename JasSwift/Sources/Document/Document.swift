@@ -698,15 +698,22 @@ public struct Document: Equatable {
     }
 
     public func deleteSelection() -> Document {
-        let sortedPaths = Set(selection.map { deletionTarget($0.path) })
+        let sortedPaths = Set(
+            selection.filter { tryGetElement($0.path) != nil }.map { deletionTarget($0.path) }
+        )
             .sorted { $0.lexicographicallyPrecedes($1) }.reversed()
         var doc = self
-        for path in sortedPaths {
+        var activeLayer = doc.selectedLayer
+        for path in sortedPaths where doc.tryGetElement(path) != nil {
             doc = doc.deleteElement(path)
+            if path.count == 1 && path[0] < activeLayer {
+                activeLayer -= 1
+            }
         }
+        let newLayer = doc.layers.isEmpty ? 0 : min(max(0, activeLayer), doc.layers.count - 1)
         return Document(layers: doc.layers,
                            symbols: symbols,
-                           selectedLayer: doc.selectedLayer,
+                           selectedLayer: newLayer,
                            selection: [],
                            artboards: artboards,
                            artboardOptions: artboardOptions,
@@ -772,6 +779,7 @@ private func collectRefIds(_ elem: Element, into index: inout IdIndex) {
     switch elem {
     case .group(let g): for c in g.children { collectRefIds(c, into: &index) }
     case .layer(let l): for c in l.children { collectRefIds(c, into: &index) }
+    case .live(.transformed(let t)): collectRefIds(t.child, into: &index)
     default: break
     }
 }

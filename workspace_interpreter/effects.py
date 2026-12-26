@@ -1109,9 +1109,8 @@ def _run_one(effect: dict, ctx: dict, store: StateStore,
         model = store._held_model()
         pp = panel_from_document(model.document)
         new_val = not getattr(pp, field)
-        pp.set_field(field, new_val)
         store.set_panel(PARAGRAPH_PANEL, field, new_val)
-        store.apply_paragraph_panel(pp)
+        store.apply_paragraph_field(field, new_val)
         return None
 
     if "reset_paragraph_panel" in effect:
@@ -2456,21 +2455,21 @@ def apply_paragraph_panel_to_selection(store: StateStore, controller) -> bool:
 
 
 def apply_paragraph_field(store: StateStore, controller, key: str) -> bool:
-    """Apply a write to one Paragraph-panel ``key``, deriving untouched fields
-    from the selection first (mirrors Rust ``paragraph_host::apply_field``).
+    """Apply a write to one Paragraph-panel ``key``, writing ONLY the
+    attribute(s) owned by ``key`` so every other attribute on each selected
+    text is preserved (mirrors Rust ``paragraph_host::apply_field``).
     Derived predicates (``text_selected``, ``area_text_selected``) are refused.
     """
     from workspace_interpreter.paragraph_law import (
-        PARAGRAPH_PANEL, apply_to_document, is_field_key, panel_from_document,
+        PARAGRAPH_PANEL, PARAGRAPH_PANEL_FIELDS, apply_field_to_document, is_field_key,
     )
     if not is_field_key(key):
         return False
     model = controller.model
-    pp = panel_from_document(model.document)
     val = store.get_panel(PARAGRAPH_PANEL, key)
-    if val is not None:
-        pp.set_field(key, val)
-    new_doc, changed = apply_to_document(model.document, pp)
+    if val is None:
+        val = PARAGRAPH_PANEL_FIELDS[key]
+    new_doc, changed = apply_field_to_document(model.document, key, val)
     if changed:
         model.edit_document(new_doc)
     return changed
@@ -2910,7 +2909,7 @@ def _resolved_bounds_with(node, doc, resolver_box, leaf):
     ``geometry.live`` when one is actually met); a container (``Group`` /
     ``Layer``) unions the children that occupy something; any other element
     answers with ``leaf``."""
-    from geometry.element import ReferenceElem
+    from geometry.element import ReferenceElem, TransformedElem, aabb_through
     if isinstance(node, ReferenceElem):
         from geometry.element import Within
         from geometry.live import resolver_from_document
@@ -2919,6 +2918,9 @@ def _resolved_bounds_with(node, doc, resolver_box, leaf):
         original = node.drawn(resolver_box[0])
         own = None if original is None else _resolved_bounds_with(original, doc, [Within(resolver_box[0], node.target)], leaf)
         return None if own is None else _box_in_parent(original, own)
+    if isinstance(node, TransformedElem):
+        own = _resolved_bounds_with(node.child, doc, resolver_box, leaf)
+        return None if own is None else aabb_through(own, node.child_to_wrapper())
     if _is_resolver_live(node):
         from geometry.live import DEFAULT_PRECISION, resolver_from_document
         if resolver_box[0] is None:

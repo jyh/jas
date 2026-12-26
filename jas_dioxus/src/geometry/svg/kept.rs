@@ -240,6 +240,91 @@ impl ElementResolver for Lookup {
     fn resolve_concept(&self, concept_id: &str) -> Option<ConceptDef> { crate::geometry::live::workspace_concept(concept_id) }
 }
 
+/// What `elem` draws inside the `<g>` that wears its mask: a live copy its
+/// original and a scaled shape its child, which `bounds` alone does not follow.
+/// Mirrors Python `_drawn_inside` and Swift `drawnInside`.
+pub(super) fn drawn_inside(elem: &Element) -> Element {
+    match elem {
+        Element::Live(LiveVariant::Transformed(t)) => {
+            use crate::geometry::transformed::{keeps_its_operation, map_element_geometry};
+            let child = if t.scale_strokes {
+                drawn_under(&t.child)
+            } else if !keeps_its_operation(&t.child) {
+                drawn_under(&map_element_geometry(&t.child, &t.matrix))
+            } else {
+                Element::Group(GroupElem {
+                    children: vec![Rc::new(drawn_under(&t.child))],
+                    common: CommonProps { transform: Some(t.matrix), ..CommonProps::default() },
+                    isolated_blending: false,
+                    knockout_group: false,
+                })
+            };
+            Element::Group(GroupElem {
+                children: vec![Rc::new(child)],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+            })
+        }
+        Element::Live(LiveVariant::Reference(r)) => {
+            let Some(drawn) = r.drawn(&Lookup) else {
+                return elem.clone();
+            };
+            ORIGINALS.with(|s| {
+                if let Some(s) = s.borrow_mut().as_mut() {
+                    s.inside.push(r.target.clone());
+                }
+            });
+            let inner = drawn_under(&drawn);
+            ORIGINALS.with(|s| {
+                if let Some(s) = s.borrow_mut().as_mut() {
+                    s.inside.pop();
+                }
+            });
+            Element::Group(GroupElem {
+                children: vec![Rc::new(inner)],
+                common: CommonProps::default(),
+                isolated_blending: false,
+                knockout_group: false,
+            })
+        }
+        Element::Group(g) => Element::Group(GroupElem {
+            children: g.children.iter().map(|c| Rc::new(drawn_under(c))).collect(),
+            ..g.clone()
+        }),
+        Element::Layer(l) => Element::Layer(LayerElem {
+            children: l.children.iter().map(|c| Rc::new(drawn_under(c))).collect(),
+            ..l.clone()
+        }),
+        _ => elem.clone(),
+    }
+}
+
+/// [`drawn_inside`] under the transform that `elem`'s `<g>` wears.
+fn drawn_under(elem: &Element) -> Element {
+    let mut inside = drawn_inside(elem);
+    match elem {
+        Element::Live(LiveVariant::Transformed(t)) => {
+            let tf = if t.scale_strokes {
+                Some(match t.common.transform {
+                    Some(w) => w.multiply(&t.matrix),
+                    None => t.matrix,
+                })
+            } else {
+                t.common.transform
+            };
+            inside.common_mut().transform = tf;
+            inside
+        }
+        Element::Live(LiveVariant::Reference(r)) => {
+            inside.common_mut().transform = r.common.transform;
+            inside
+        }
+        Element::Group(_) | Element::Layer(_) => inside,
+        _ => inside,
+    }
+}
+
 /// Whether a `<use>` draws the copy right in every program: it has no paint of
 /// its own, no instance transform (a `<use>` cannot carry a second transform in
 /// foreign viewers; row 579), and its original is not hidden (a `<use>` of a

@@ -1396,15 +1396,20 @@ public func resolvedGeometricBounds(_ elem: Element, _ resolver: ElementResolver
 /// — fixing an instance's box by breaking every stroked sibling's.
 ///
 /// **A live copy's box is the box of what it draws**, its original's, stroke
-/// and all. A recorded or generated shape answers with its resolved rings under
-/// EITHER leaf choice, because evaluated rings carry no stroke: a bounded,
-/// stated shortfall.
+/// and all. A `TransformedElem` resolves its child's box and maps it through
+/// `childToWrapper` so non-polygon children such as `Text` and `Line` keep
+/// their bounds under a scale wrapper. A recorded or generated shape answers
+/// with its resolved rings under EITHER leaf choice, because evaluated rings
+/// carry no stroke: a bounded, stated shortfall.
 public func resolvedBoundsWith(_ elem: Element,
                                _ resolver: ElementResolver,
                                _ leaf: (Element) -> BBox) -> BBox? {
     if case .live(.reference(let r)) = elem {
         guard let original = r.drawn(resolver) else { return nil }
         return resolvedBoundsWith(original, Within(outside: resolver, original: r.target), leaf).map { boxInParent(original, $0) }
+    }
+    if case .live(.transformed(let t)) = elem {
+        return resolvedBoundsWith(t.child, resolver, leaf).map { aabbThrough($0, t.childToWrapper) }
     }
     if let rings = resolvedRings(elem, resolver) {
         return ringsBBox(rings)
@@ -1487,11 +1492,13 @@ public func closedPathTwins(_ d: [PathCommand]) -> [(Int, Int)] {
         case .moveTo(let x, let y):
             start = (anchorIdx, x, y)
             end = (x, y)
-        case .lineTo(let x, let y), .curveTo(_, _, _, _, let x, let y):
+        case .lineTo(let x, let y),
+             .curveTo(_, _, _, _, let x, let y),
+             .smoothCurveTo(_, _, let x, let y),
+             .quadTo(_, _, let x, let y),
+             .smoothQuadTo(let x, let y),
+             .arcTo(_, _, _, _, _, let x, let y):
             end = (x, y)
-        default:
-            // An anchor whose endpoint the mover does not move can never be a twin.
-            end = (.nan, .nan)
         }
         last = (anchorIdx, end.0, end.1)
         anchorIdx += 1
@@ -1499,51 +1506,97 @@ public func closedPathTwins(_ d: [PathCommand]) -> [(Int, Int)] {
     return out
 }
 
+fileprivate func translatePathCommandsList(
+    _ d: [PathCommand], dx: Double, dy: Double
+) -> [PathCommand] {
+    d.map { cmd in
+        switch cmd {
+        case .moveTo(let x, let y): return .moveTo(x + dx, y + dy)
+        case .lineTo(let x, let y): return .lineTo(x + dx, y + dy)
+        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            return .curveTo(
+                x1: x1 + dx, y1: y1 + dy,
+                x2: x2 + dx, y2: y2 + dy,
+                x: x + dx, y: y + dy)
+        case .smoothCurveTo(let x2, let y2, let x, let y):
+            return .smoothCurveTo(
+                x2: x2 + dx, y2: y2 + dy,
+                x: x + dx, y: y + dy)
+        case .quadTo(let x1, let y1, let x, let y):
+            return .quadTo(
+                x1: x1 + dx, y1: y1 + dy,
+                x: x + dx, y: y + dy)
+        case .smoothQuadTo(let x, let y): return .smoothQuadTo(x + dx, y + dy)
+        case .arcTo(let rx, let ry, let rot, let la, let sw, let x, let y):
+            return .arcTo(
+                rx: rx, ry: ry, rotation: rot,
+                largeArc: la, sweep: sw,
+                x: x + dx, y: y + dy)
+        case .closePath: return .closePath
+        }
+    }
+}
+
 fileprivate func movePathCommandPoints(_ d: [PathCommand], _ kind: SelectionKind,
                                        dx: Double, dy: Double) -> [PathCommand] {
+    let anchorCount = d.reduce(0) { acc, cmd in
+        if case .closePath = cmd { return acc }
+        return acc + 1
+    }
+    if kind.isAll(total: anchorCount) {
+        return translatePathCommandsList(d, dx: dx, dy: dy)
+    }
     let twins = closedPathTwins(d)
     func selected(_ i: Int) -> Bool {
         kind.contains(i)
             || twins.contains { (i == $0.0 && kind.contains($0.1)) || (i == $0.1 && kind.contains($0.0)) }
     }
-    var cmds = d
+    var out: [PathCommand] = []
+    out.reserveCapacity(d.count)
     var anchorIdx = 0
-    for ci in 0..<cmds.count {
-        switch cmds[ci] {
-        case .closePath:
+    var before = false
+    for cmd in d {
+        if case .closePath = cmd {
+            out.append(.closePath)
+            before = false
             continue
-        default:
-            break
         }
-        if selected(anchorIdx) {
-            switch cmds[ci] {
-            case .moveTo(let x, let y):
-                cmds[ci] = .moveTo(x + dx, y + dy)
-                if ci + 1 < cmds.count,
-                   case .curveTo(let x1, let y1, let x2, let y2, let ex, let ey) = cmds[ci + 1] {
-                    cmds[ci + 1] = .curveTo(x1: x1 + dx, y1: y1 + dy, x2: x2, y2: y2, x: ex, y: ey)
-                }
-            case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
-                cmds[ci] = .curveTo(x1: x1, y1: y1, x2: x2 + dx, y2: y2 + dy, x: x + dx, y: y + dy)
-                if ci + 1 < cmds.count,
-                   case .curveTo(let nx1, let ny1, let nx2, let ny2, let nx, let ny) = cmds[ci + 1] {
-                    cmds[ci + 1] = .curveTo(x1: nx1 + dx, y1: ny1 + dy, x2: nx2, y2: ny2, x: nx, y: ny)
-                }
-            case .lineTo(let x, let y):
-                cmds[ci] = .lineTo(x + dx, y + dy)
-                // The anchor's out-handle is the next CurveTo's (x1, y1), as
-                // for the other two arms (Rust moves it too).
-                if ci + 1 < cmds.count,
-                   case .curveTo(let nx1, let ny1, let nx2, let ny2, let nx, let ny) = cmds[ci + 1] {
-                    cmds[ci + 1] = .curveTo(x1: nx1 + dx, y1: ny1 + dy, x2: nx2, y2: ny2, x: nx, y: ny)
-                }
-            default:
-                break
-            }
-        }
+        let here = selected(anchorIdx)
         anchorIdx += 1
+        let (ax, ay) = here ? (dx, dy) : (0.0, 0.0)
+        let (bx, by) = before ? (dx, dy) : (0.0, 0.0)
+        switch cmd {
+        case .moveTo(let x, let y):
+            out.append(.moveTo(x + ax, y + ay))
+        case .lineTo(let x, let y):
+            out.append(.lineTo(x + ax, y + ay))
+        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            out.append(.curveTo(
+                x1: x1 + bx, y1: y1 + by,
+                x2: x2 + ax, y2: y2 + ay,
+                x: x + ax, y: y + ay))
+        case .smoothCurveTo(let x2, let y2, let x, let y):
+            out.append(.smoothCurveTo(
+                x2: x2 + ax, y2: y2 + ay,
+                x: x + ax, y: y + ay))
+        case .quadTo(let x1, let y1, let x, let y):
+            let (qx, qy) = (here && before) ? (dx, dy) : (0.0, 0.0)
+            out.append(.quadTo(
+                x1: x1 + qx, y1: y1 + qy,
+                x: x + ax, y: y + ay))
+        case .smoothQuadTo(let x, let y):
+            out.append(.smoothQuadTo(x + ax, y + ay))
+        case .arcTo(let rx, let ry, let rot, let la, let sw, let x, let y):
+            out.append(.arcTo(
+                rx: rx, ry: ry, rotation: rot,
+                largeArc: la, sweep: sw,
+                x: x + ax, y: y + ay))
+        case .closePath:
+            out.append(.closePath)
+        }
+        before = here
     }
-    return cmds
+    return out
 }
 
 /// An SVG document element. All elements are immutable value types.
@@ -1618,6 +1671,7 @@ public enum Element: Equatable {
         case .line: return 2
         case .rect, .ellipse: return 4
         case .polygon(let v): return v.points.count
+        case .polyline(let v): return v.points.count
         case .path(let v): return pathAnchorPoints(v.d).count
         case .textPath(let v): return pathAnchorPoints(v.d).count
         default: return 4
@@ -1635,6 +1689,8 @@ public enum Element: Equatable {
             return [(v.cx, v.cy - v.ry), (v.cx + v.rx, v.cy),
                     (v.cx, v.cy + v.ry), (v.cx - v.rx, v.cy)]
         case .polygon(let v):
+            return v.points
+        case .polyline(let v):
             return v.points
         case .path(let v):
             return pathAnchorPoints(v.d)
@@ -1678,6 +1734,9 @@ public enum Element: Equatable {
         // any visible movement.
         if case .partial(let cps) = kind, cps.isEmpty {
             return self
+        }
+        if kind.isAll(total: controlPointCount) {
+            return ownPointsTranslated(dx: dx, dy: dy)
         }
         switch self {
         // PRESERVATION (EDIT_SEMANTICS_FREEZE.md §3.1): a control-point drag
@@ -2361,7 +2420,30 @@ public enum Element: Equatable {
     /// their parent's offset, so a turned one goes the same way as a flat one.
     /// A live element with no coordinates moves on its `transform`.
     /// Mirrors Rust `translate_own_points`.
+    /// A linked mask is in the element's own space (OPACITY.md), so where the
+    /// element's points move by `(dx, dy)` its artwork moves too. An unlinked
+    /// mask stays fixed on the page; an element that moves by its transform
+    /// already carries its linked mask along.
+    private func maskGoesAlong(_ moved: Element, dx: Double, dy: Double) -> Element {
+        guard !movesByItsTransform, let mask = moved.mask, mask.linked else {
+            return moved
+        }
+        let updatedMask = Mask(
+            subtreeElement: mask.subtreeElement.translated(dx: dx, dy: dy),
+            clip: mask.clip,
+            invert: mask.invert,
+            disabled: mask.disabled,
+            linked: mask.linked,
+            unlinkTransform: mask.unlinkTransform
+        )
+        return withMask(moved, mask: updatedMask)
+    }
+
     func ownPointsTranslated(dx: Double, dy: Double) -> Element {
+        maskGoesAlong(ownPointsTranslatedInner(dx: dx, dy: dy), dx: dx, dy: dy)
+    }
+
+    private func ownPointsTranslatedInner(dx: Double, dy: Double) -> Element {
         // PRESERVATION (EDIT_SEMANTICS_FREEZE.md §3.1): a translation speaks
         // to POSITION only, so every arm is clone-then-mutate — the Swift
         // counterpart of Rust `translate_element`'s `..e.clone()`. These arms
@@ -2458,6 +2540,12 @@ public enum Element: Equatable {
     /// the same shape as five arms that were not, and no battery watched it.
     /// `TransformAndStrokeTheseusTests.swift` watches it now.
     func withTransformSet(_ t: Transform) -> Element {
+        withTransformOpt(t)
+    }
+
+    /// Replace the element's optional transform with `t` (`nil` clears to identity),
+    /// preserving every other field via clone-then-mutate.
+    func withTransformOpt(_ t: Transform?) -> Element {
         switch self {
         case .line(var v): v.transform = t; return .line(v)
         case .rect(var v): v.transform = t; return .rect(v)
@@ -3330,8 +3418,12 @@ public func withStrokeBrushOverrides(_ element: Element, overrides: String?) -> 
 /// (disable, unlink, and the MAKE_MASK_BUTTON label flip per
 /// OPACITY.md § States).
 public func firstMask(_ document: Document) -> Mask? {
-    guard let first = document.selection.first else { return nil }
-    return document.getElement(first.path).mask
+    for es in document.selection {
+        if let elem = document.tryGetElement(es.path) {
+            return elem.mask
+        }
+    }
+    return nil
 }
 
 /// True when **every** selected element has an opacity mask attached.
@@ -3339,7 +3431,7 @@ public func firstMask(_ document: Document) -> Mask? {
 /// OPACITY.md § States.
 public func selectionHasMask(_ document: Document) -> Bool {
     if document.selection.isEmpty { return false }
-    return document.selection.allSatisfy { document.getElement($0.path).mask != nil }
+    return document.selection.allSatisfy { document.tryGetElement($0.path)?.mask != nil }
 }
 
 /// Return a copy of `element` with its opacity mask replaced. Passing

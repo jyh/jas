@@ -184,9 +184,13 @@ public enum LayersPanel {
         }
         var out = doc
         for r in roots.reversed() { out = out.deleteElement(r) }
+        var moves: [(ElementPath, ElementPath)] = []
+        moves.reserveCapacity(roots.count)
         for (r, to) in zip(roots, landed) {
             out = insertElementAtPath(out, at, to[at.count], doc.getElement(r))
+            moves.append((r, to))
         }
+        out = KeepPlace.keepPlaceFromMoves(doc, out, moves)
         return .moved(out.replacing(
             selectedLayer: after([doc.selectedLayer])[0],
             selection: doc.selection.map { ElementSelection(path: after($0.path), kind: $0.kind) }), landed)

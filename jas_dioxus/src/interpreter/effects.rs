@@ -669,7 +669,7 @@ pub fn revert_document(model: &mut Model, saved_svg: Option<&str>) -> bool {
         return false;
     }
     let Some(saved) = saved_svg.and_then(crate::geometry::svg::try_open_svg_document) else { return false };
-    model.edit_document(saved);
+    model.edit_document_with_remap(saved, crate::document::op_apply::PathRemap::ClearAll);
     model.mark_saved();
     true
 }
@@ -1336,7 +1336,7 @@ fn run_one<'h>(
     if let Some(field) = effect.get("toggle_paragraph_field").and_then(|v| v.as_str()) {
         use super::paragraph_host;
         if let Some(m) = model.as_deref_mut() {
-            let mut pp = paragraph_host::panel_from_document(m.document());
+            let pp = paragraph_host::panel_from_document(m.document());
             let cur = match field {
                 "hyphenate" => pp.hyphenate,
                 "hanging_punctuation" => pp.hanging_punctuation,
@@ -1345,8 +1345,8 @@ fn run_one<'h>(
                     return;
                 }
             };
-            pp.set_field(field, &serde_json::json!(!cur));
-            paragraph_host::apply_to_selection(m, &pp);
+            let new_val = serde_json::json!(!cur);
+            paragraph_host::apply_field_value(m, field, &new_val);
         }
         return;
     }

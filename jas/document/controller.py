@@ -45,14 +45,14 @@ def first_mask(document) -> Mask | None:
     """
     if not document.selection:
         return None
-    # The selection is ordered (D6), so "first" is its first entry, as Rust's
-    # `doc.selection.first()`. Until 2026-11-09 it was a frozenset and this
-    # took the least path.
-    first = Selection.of(document.selection)[0]
-    try:
-        return document.get_element(first.path).mask
-    except Exception:
-        return None
+    # The selection is ordered (D6), so "first" is its first entry that
+    # resolves, as Rust's `first_mask`. Until 2026-11-09 it was a frozenset
+    # and this took the least path.
+    for es in Selection.of(document.selection):
+        elem = document.get_element_opt(es.path)
+        if elem is not None:
+            return elem.mask
+    return None
 
 
 def selection_has_mask(document) -> bool:
@@ -91,6 +91,8 @@ def _find_element_by_id(document, id: str) -> Element | None:
                 found = walk(child)
                 if found is not None:
                     return found
+        elif isinstance(elem, TransformedElem):
+            return walk(elem.child)
         return None
 
     # Symbols first, in sorted-by-id order (the §2 deterministic-order rule).
@@ -721,11 +723,16 @@ class Controller:
 
     def remove_layer(self, index: int) -> None:
         """Remove the layer at the given index."""
-        layers = list(self._model.document.layers)
+        from document.op_apply import PathRemap, _remap_selection_and_layer
+        doc = self._model.document
+        layers = list(doc.layers)
+        actual_idx = index if index >= 0 else len(layers) + index
         del layers[index]
-        self._model.edit_document(replace(
-            self._model.document, layers=tuple(layers),
-        ))
+        remap = PathRemap.delete((actual_idx,))
+        new_doc, remap = _remap_selection_and_layer(
+            doc, replace(doc, layers=tuple(layers)), remap
+        )
+        self._model.edit_document_with_remap(new_doc, remap)
 
     def add_element(self, element: Element) -> None:
         """Append ``element`` to the current editing target and
@@ -746,13 +753,16 @@ class Controller:
             if self._add_element_to_mask(element, target.mask_path):
                 return
         doc = self._model.document
-        idx = doc.selected_layer
+        if not doc.layers:
+            return
+        idx = min(max(0, doc.selected_layer), len(doc.layers) - 1)
         layer = doc.layers[idx]
         child_idx = len(layer.children)
         new_layer = replace(layer, children=layer.children + (element,))
         new_layers = doc.layers[:idx] + (new_layer,) + doc.layers[idx + 1:]
         es = ElementSelection.all((idx, child_idx))
         self._model.edit_document(replace(doc, layers=new_layers,
+                                       selected_layer=idx,
                                        selection=frozenset({es})))
 
     def set_character_attribute(self, path: ElementPath, char_start: int,
@@ -870,10 +880,14 @@ class Controller:
         # The in-place instance targets the master id, with its own ref_id.
         reference = ReferenceElem(target=resolved_id, id=ref_id)
         # Replace the element in place with the instance, then push the master
-        # into the off-canvas store.
+        # into the off-canvas store. The target subtree moved off-canvas, so any
+        # open focus on path or its descendants closes cleanly.
+        from document.op_apply import PathRemap
         new_doc = doc.replace_element(path, reference)
-        self._model.edit_document(replace(
-            new_doc, symbols=new_doc.symbols + (master,)))
+        self._model.edit_document_with_remap(
+            replace(new_doc, symbols=new_doc.symbols + (master,)),
+            PathRemap.clear_subtree(tuple(path)),
+        )
 
     def place_instance(self, master_id: str, ref_id: str) -> None:
         """Place Instance: append a ``ReferenceElem`` targeting an existing
@@ -1606,7 +1620,8 @@ class Controller:
         # further than it. Mirrors the Rust `move_selection`.
         moves = moves_on_page(doc, [
             (es.path, (dx, dy)) for es in doc.selection
-            if selection_kind_is_all(es.kind, control_point_count(doc.get_element(es.path)))])
+            if (e := doc.get_element_opt(es.path)) is not None
+            and selection_kind_is_all(es.kind, control_point_count(e))])
         selected_paths = {es.path for es in doc.selection}
         replacements: list[tuple[ElementPath, Element]] = []
         new_selection = list(doc.selection)
@@ -1619,7 +1634,9 @@ class Controller:
             # the whole move. Mirrors the Rust and Swift `move_selection`.
             if any(es.path[:k] in selected_paths for k in range(len(es.path))):
                 continue
-            elem = doc.get_element(es.path)
+            elem = doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             ldx, ldy = _document_delta_to_local(
                 doc, es.path, dx, dy, elem, es.kind)
             new_elem = settle_copies(move_control_points(elem, es.kind, ldx, ldy), moves)
@@ -1662,7 +1679,9 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             if isinstance(elem, Polygon):
                 pts = [(p[0], p[1]) for p in elem.points]
                 cmds = simplify_polyline(pts, precision, True)
@@ -1723,32 +1742,61 @@ class Controller:
 
     def copy_selection(self, dx: float, dy: float) -> None:
         """Duplicate selected elements, offset by (dx, dy), leaving originals unchanged."""
+        self.copy_selection_of(self._model.document.selection, dx, dy)
+
+    def copy_selection_of(self, source_selection, dx: float, dy: float) -> None:
+        """Duplicate ``source_selection``, offset by ``(dx, dy)``, committing a
+        single remapped edit so focus paths track every shifted sibling."""
+        from document.op_apply import PathRemap
+        from geometry.element import Group
         doc = self._model.document
         new_doc = doc
         # Copying always selects the new element as a whole, so the running
         # state is a plain path list that stays rewritable as the document
-        # shifts.
+        # shifts. A wrapped child takes its wrapper with it (matching
+        # deletion_target), since a TransformedElem cannot hold a second child.
         copy_paths: list[ElementPath] = []
+        inserted_paths: list[ElementPath] = []
+        seen_targets: set[ElementPath] = set()
+        normalized: list[tuple[ElementPath, object]] = []
+        for es in source_selection:
+            if doc.get_element_opt(es.path) is None:
+                continue
+            target_path = doc.deletion_target(es.path)
+            if target_path in seen_targets:
+                continue
+            if len(target_path) > 1 and not isinstance(doc.get_element_opt(target_path[:-1]), Group):
+                continue
+            seen_targets.add(target_path)
+            kind = selection_all() if target_path != es.path else es.kind
+            normalized.append((target_path, kind))
         # Sort paths in reverse so insertions don't shift the SOURCE paths
         # still to be walked.
-        sorted_sels = sorted(doc.selection, key=lambda es: es.path, reverse=True)
-        for es in sorted_sels:
-            elem = doc.get_element(es.path)
-            copied = move_control_points(elem, es.kind, dx, dy)
+        normalized.sort(key=lambda item: item[0], reverse=True)
+        for target_path, kind in normalized:
+            elem = doc.get_element_opt(target_path)
+            if elem is None:
+                continue
+            ldx, ldy = _document_delta_to_local(doc, target_path, dx, dy, elem, kind)
+            copied = move_control_points(elem, kind, ldx, ldy)
             # A copy must not inherit the source's stable id (no two elements
             # may share an identity); it is born id-less.
             copied = clear_ids(copied)
-            new_doc = new_doc.insert_element_after(es.path, copied)
+            new_doc = new_doc.insert_element_after(target_path, copied)
             # The copy is at path with last index incremented by 1
-            copy_path = es.path[:-1] + (es.path[-1] + 1,)
+            copy_path = target_path[:-1] + (target_path[-1] + 1,)
+            inserted_paths.append(copy_path)
             # This insertion moves every copy path already recorded that sits
             # at or after it under the same parent (section 19); without the
             # rewrite a recorded path comes to name a SOURCE.
             copy_paths = [_shift_path_for_insertion(p, copy_path)
                           for p in copy_paths]
             copy_paths.append(copy_path)
-        self._model.edit_document(replace(new_doc, selection=frozenset(
-            ElementSelection.all(p) for p in copy_paths)))
+        self._model.edit_document_with_remap(
+            replace(new_doc, selection=frozenset(
+                ElementSelection.all(p) for p in copy_paths)),
+            PathRemap.insert_many(inserted_paths),
+        )
 
     def group_selection(self) -> None:
         """Group the selection into ONE new Group, selected, as one edit.
@@ -1761,6 +1809,7 @@ class Controller:
         in the same container; and the group is a fresh container that never
         wears a member's identity.
         """
+        from document.op_apply import PathRemap
         doc = self._model.document
         if not doc.selection:
             return
@@ -1772,25 +1821,36 @@ class Controller:
         elements = [doc.get_element_opt(p) for p in roots]
         if any(e is None for e in elements):
             return
-        front = roots[-1]
-        insert_path = list(front)
-        for k in range(len(front)):
+        front_target = doc.deletion_target(roots[-1])
+        deleted_targets = sorted({doc.deletion_target(p) for p in roots})
+        insert_path = list(front_target)
+        for k in range(len(front_target)):
             insert_path[k] -= sum(
-                1 for d in roots
-                if d != front and len(d) == k + 1 and d[:k] == front[:k] and d[k] < front[k])
+                1 for d in deleted_targets
+                if d != front_target and len(d) == k + 1
+                and d[:k] == front_target[:k] and d[k] < front_target[k])
         insert_path = tuple(insert_path)
         new_doc = doc
+        deleted_rev: list[ElementPath] = []
         for p in reversed(roots):
+            deleted_rev.append(new_doc.deletion_target(p))
             new_doc = new_doc.delete_element(p)
         new_doc = _insert_element_at(new_doc, insert_path, Group(children=tuple(elements)))
-        self._model.edit_document(replace(
-            new_doc, selection=frozenset({ElementSelection.all(insert_path)})))
+        from document.keep_place import keep_place_from_moves
+        moves = [(r, insert_path + (j,)) for j, r in enumerate(roots)]
+        new_doc = keep_place_from_moves(doc, new_doc, moves)
+        remap = PathRemap.wrap_in_group(roots, insert_path[:-1], insert_path[-1], deleted_rev=deleted_rev)
+        self._model.edit_document_with_remap(
+            replace(new_doc, selection=frozenset({ElementSelection.all(insert_path)})),
+            remap,
+        )
 
     def ungroup_selection(self) -> None:
         """Replace each selected Group with its children, which become the
         selection, as one edit: the children land in the group's own parent at its
         index (MENU.md). Mirrors Rust ``Controller::ungroup_selection``.
         """
+        from document.op_apply import PathRemap
         doc = self._model.document
         if not doc.selection:
             return
@@ -1802,19 +1862,37 @@ class Controller:
             return
         # Reverse path order ungroups a descendant before its ancestor; the
         # selection is remapped in the same walk (STATUS-jas item 20).
+        from document.keep_place import ancestor_transforms, keep_place
         new_doc = doc
         recorded: list[tuple[int, ...]] = []
+        steps: list[PathRemap] = []
+        moved: dict[tuple[int, ...], list] = {}
         for gpath in reversed(group_paths):
             if len(gpath) < 2:
                 continue
             group = new_doc.get_element_opt(gpath)
             if not isinstance(group, Group):
                 continue
+            g_anc = ancestor_transforms(new_doc, gpath)
+            child_anc = g_anc + ([group.transform] if group.transform is not None else [])
             n = len(group.children)
             parent, idx = gpath[:-1], gpath[-1]
             new_doc = new_doc.delete_element(gpath)
             for j, child in enumerate(group.children):
                 new_doc = _insert_element_at(new_doc, parent + (idx + j,), child)
+            steps.append(PathRemap.unpack_group(gpath, n))
+            new_moved: dict[tuple[int, ...], list] = {}
+            for p, anc in moved.items():
+                if len(p) > len(gpath) and p[:len(gpath)] == gpath:
+                    p = parent + (idx + p[len(gpath)],) + p[len(gpath) + 1:]
+                elif len(p) > len(parent) and p[:len(parent)] == parent and p[len(parent)] > idx:
+                    p = p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:]
+                new_moved[p] = anc
+            for j in range(n):
+                landed = parent + (idx + j,)
+                if landed not in new_moved:
+                    new_moved[landed] = child_anc
+            moved = new_moved
             remapped = []
             for p in recorded:
                 if len(p) > len(gpath) and p[:len(gpath)] == gpath:
@@ -1823,9 +1901,15 @@ class Controller:
                     p = p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:]
                 remapped.append(p)
             recorded = remapped + [parent + (idx + j,) for j in range(n)]
+        if not steps:
+            return
+        new_doc = keep_place(new_doc, moved)
         new_selection = [ElementSelection.all(p) for p in sorted(set(recorded))
                          if new_doc.get_element_opt(p) is not None]
-        self._model.edit_document(replace(new_doc, selection=frozenset(new_selection)))
+        self._model.edit_document_with_remap(
+            replace(new_doc, selection=frozenset(new_selection)),
+            PathRemap.sequence(steps),
+        )
 
     def ungroup_all(self) -> None:
         """Flatten every Group that is not locked, where "locked" is INHERITED
@@ -1835,28 +1919,98 @@ class Controller:
         group was flattened. A layer in a layer stays, and its groups go.
         Mirrors Rust ``Controller::ungroup_all``.
         """
+        from document.keep_place import keep_place
+        from document.op_apply import PathRemap
         doc = self._model.document
         changed = False
+        steps: list[PathRemap] = []
+        moved: dict[tuple[int, ...], list] = {}
 
-        def _flatten(children, ancestor_locked: bool) -> tuple:
+        def _collect_steps(children, prefix: ElementPath, ancestor_locked: bool) -> int:
+            total = 0
+            for i in range(len(children) - 1, -1, -1):
+                child = children[i]
+                path = prefix + (i,)
+                locked = ancestor_locked or child.locked
+                if isinstance(child, Group) and not isinstance(child, Layer) and not locked:
+                    flat_n = _collect_steps(child.children, path, locked)
+                    steps.append(PathRemap.unpack_group(path, flat_n))
+                    total += flat_n
+                elif isinstance(child, Group):
+                    _collect_steps(child.children, path, locked)
+                    total += 1
+                else:
+                    total += 1
+            return total
+
+        def _flatten(children, ancestor_locked: bool, old_anc: list,
+                     parent_path: tuple[int, ...]) -> tuple:
             nonlocal changed
             result = []
             for child in children:
                 locked = ancestor_locked or child.locked
                 if isinstance(child, Group) and not isinstance(child, Layer) and not locked:
                     changed = True
-                    result.extend(_flatten(child.children, locked))
+                    child_anc = old_anc + ([child.transform] if child.transform is not None else [])
+                    for item, item_anc in _flatten_items(child.children, locked, child_anc, parent_path, len(result)):
+                        moved[parent_path + (len(result),)] = item_anc
+                        result.append(item)
                 elif isinstance(child, Group):
-                    result.append(replace(child, children=_flatten(child.children, locked)))
+                    my_path = parent_path + (len(result),)
+                    child_anc = old_anc + ([child.transform] if child.transform is not None else [])
+                    result.append(replace(
+                        child,
+                        children=_flatten(child.children, locked, child_anc, my_path),
+                    ))
                 else:
                     result.append(child)
             return tuple(result)
 
-        new_layers = tuple(replace(layer, children=_flatten(layer.children, layer.locked))
-                           for layer in doc.layers)
+        def _flatten_items(children, ancestor_locked: bool, old_anc: list,
+                           parent_path: tuple[int, ...], base_idx: int) -> list:
+            nonlocal changed
+            items = []
+            for child in children:
+                locked = ancestor_locked or child.locked
+                if isinstance(child, Group) and not isinstance(child, Layer) and not locked:
+                    changed = True
+                    child_anc = old_anc + ([child.transform] if child.transform is not None else [])
+                    items.extend(_flatten_items(
+                        child.children, locked, child_anc, parent_path, base_idx + len(items)))
+                elif isinstance(child, Group):
+                    my_path = parent_path + (base_idx + len(items),)
+                    child_anc = old_anc + ([child.transform] if child.transform is not None else [])
+                    rebuilt = replace(
+                        child,
+                        children=_flatten(child.children, locked, child_anc, my_path),
+                    )
+                    items.append((rebuilt, old_anc))
+                else:
+                    items.append((child, old_anc))
+            return items
+
+        for li in range(len(doc.layers) - 1, -1, -1):
+            layer = doc.layers[li]
+            _collect_steps(layer.children, (li,), layer.locked)
+        new_layers = tuple(
+            replace(
+                layer,
+                children=_flatten(
+                    layer.children,
+                    layer.locked,
+                    [layer.transform] if layer.transform is not None else [],
+                    (i,),
+                ),
+            )
+            for i, layer in enumerate(doc.layers)
+        )
         if not changed:
             return
-        self._model.edit_document(replace(doc, layers=new_layers, selection=frozenset()))
+        new_doc = keep_place(replace(doc, layers=new_layers), moved)
+        self._model.edit_document_with_remap(
+            replace(new_doc, selection=frozenset()),
+            PathRemap.sequence(steps),
+        )
 
     def lock_selection(self) -> None:
         """Lock all selected elements and clear the selection.
@@ -1873,7 +2027,9 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_doc = new_doc.replace_element(es.path, replace(elem, locked=True))
         self._model.edit_document(replace(new_doc, selection=frozenset()))
 
@@ -1918,7 +2074,9 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             hidden = replace(elem, visibility=Visibility.INVISIBLE)
             new_doc = new_doc.replace_element(es.path, hidden)
         self._model.edit_document(replace(new_doc, selection=frozenset()))
@@ -1965,7 +2123,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_fill(e, fill))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -1977,7 +2137,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_stroke(e, stroke))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -1994,7 +2156,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(
                 elem, lambda e: _with_fill(e, fn(_element_fill(e))))
             if new_elem is not elem:
@@ -2056,7 +2220,9 @@ class Controller:
         from geometry.element import map_element_strokes
         new_doc = doc
         for es in doc.selection:
-            elem = doc.get_element(es.path)  # as it was: a member named beside its group changes once
+            elem = doc.get_element_opt(es.path)  # as it was: a member named beside its group changes once
+            if elem is None:
+                continue
             if fill_on_top:
                 new_elem = map_paintable(
                     elem, lambda e: map_element_fills(e, _edit_fill))
@@ -2089,7 +2255,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = doc.get_element(es.path)
+            elem = doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, fn)
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2114,7 +2282,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(
                 elem, lambda e: map_element_strokes_opt(e, fn, clear_none=clear_none))
             if new_elem is not elem:
@@ -2137,7 +2307,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _put_stroke_brush_on(e, slug))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2148,7 +2320,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_stroke_brush_overrides(e, overrides))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2163,7 +2337,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_fill_gradient(e, gradient))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2178,7 +2354,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: promote_leaf_to_gradient(e, fill_on_top))
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2193,7 +2371,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: demote_leaf_to_solid(e, fill_on_top))
             if new_elem != elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2205,7 +2385,9 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(elem, lambda e: _with_stroke_gradient(e, gradient))
             if new_elem is not elem:
                 new_doc = new_doc.replace_element(es.path, new_elem)
@@ -2222,7 +2404,9 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None:
+                continue
             new_elem = map_paintable(
                 elem, lambda leaf: _with_width_points(leaf, points_for(leaf)))
             if new_elem is not elem:
@@ -2243,8 +2427,8 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
-            if elem.mask is not None:
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None or elem.mask is not None:
                 continue
             m = Mask(
                 subtree=Group(),
@@ -2264,8 +2448,8 @@ class Controller:
             return
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
-            if elem.mask is None:
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None or elem.mask is None:
                 continue
             new_doc = new_doc.replace_element(es.path, _with_mask(elem, None))
         self._model.edit_document(new_doc)
@@ -2277,8 +2461,8 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
-            if elem.mask is None:
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None or elem.mask is None:
                 continue
             new_doc = new_doc.replace_element(es.path, _with_mask(elem, transform(elem.mask)))
         self._model.edit_document(new_doc)
@@ -2314,8 +2498,8 @@ class Controller:
         doc = self._model.document
         new_doc = doc
         for es in doc.selection:
-            elem = new_doc.get_element(es.path)
-            if elem.mask is None:
+            elem = new_doc.get_element_opt(es.path)
+            if elem is None or elem.mask is None:
                 continue
             capture = None if new_linked else getattr(elem, 'transform', None)
             new_mask = dataclasses.replace(
@@ -2345,13 +2529,60 @@ class Controller:
                 _wrappers(elem, es.path)
         if not paths:
             return
-        unique_paths = sorted(set(paths))
+        unique_paths = sorted(set(paths), reverse=True)
+        from document.op_apply import PathRemap
+        from geometry.element import BlendMode
+        from geometry.transformed import keeps_its_operation
+
+        def _wearing_wraps_in_group(worn: TransformedElem, child_blend: BlendMode) -> bool:
+            blends = child_blend != BlendMode.NORMAL
+            return worn.mask is not None or (
+                blends and (worn.opacity < 1.0 or worn.blend_mode != BlendMode.NORMAL)
+            )
+
+        def _collect_release_steps(elem: Element, path: ElementPath, baking: bool, out: list[PathRemap]) -> BlendMode:
+            if isinstance(elem, TransformedElem):
+                if baking:
+                    if elem.scale_strokes:
+                        child_mode = _collect_release_steps(elem.child, path + (0,), True, out)
+                        if _wearing_wraps_in_group(elem, child_mode):
+                            return elem.blend_mode
+                        out.append(PathRemap.unpack_group(path, 1))
+                        return child_mode if child_mode != BlendMode.NORMAL else elem.blend_mode
+                    return elem.blend_mode
+                if not elem.scale_strokes and keeps_its_operation(elem.child):
+                    return elem.blend_mode
+                if elem.scale_strokes:
+                    child_mode = elem.child.blend_mode
+                else:
+                    child_mode = _collect_release_steps(elem.child, path + (0,), True, out)
+                if _wearing_wraps_in_group(elem, child_mode):
+                    return elem.blend_mode
+                out.append(PathRemap.unpack_group(path, 1))
+                return child_mode if child_mode != BlendMode.NORMAL else elem.blend_mode
+            if baking:
+                if isinstance(elem, Group):
+                    for i in range(len(elem.children) - 1, -1, -1):
+                        _collect_release_steps(elem.children[i], path + (i,), True, out)
+                    return elem.blend_mode
+                if keeps_its_operation(elem):
+                    # map_element_geometry wraps Reference/Recorded/Generated in a new TransformedElem.
+                    out.append(PathRemap.unpack_group(path, 1).inverse())
+                    return BlendMode.NORMAL
+                # CompoundShape operands are not path-addressable.
+            return elem.blend_mode
+
+        steps: list[PathRemap] = []
         new_doc = doc
         for path in unique_paths:
             elem = new_doc.get_element_opt(path)
             if isinstance(elem, TransformedElem):
+                _collect_release_steps(elem, path, False, steps)
                 new_doc = new_doc.replace_element(path, elem.released())
-        self._model.edit_document(new_doc)
+        if steps:
+            self._model.edit_document_with_remap(new_doc, PathRemap.sequence(steps))
+        else:
+            self._model.edit_document(new_doc)
 
 
 # -- Fill/Stroke summary types --
@@ -2423,7 +2654,10 @@ def selection_fill_summary(doc: Document) -> FillSummary:
     first = None
     first_set = False
     for es in doc.selection:
-        for leaf in paintable_leaves(doc.get_element(es.path)):
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
+            continue
+        for leaf in paintable_leaves(elem):
             for fill in _leaf_fills(leaf):
                 if not first_set:
                     first = fill
@@ -2442,7 +2676,10 @@ def _selection_effective_strokes(doc: Document) -> tuple[list[Stroke | None], bo
     out: list[Stroke | None] = []
     has_text = False
     for es in doc.selection:
-        for leaf in _painted_leaves(doc.get_element(es.path)):
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
+            continue
+        for leaf in _painted_leaves(elem):
             strokes, is_text = _leaf_strokes(leaf)
             out += strokes
             has_text = has_text or is_text
@@ -2474,7 +2711,10 @@ def selection_panel_strokes(doc: Document) -> tuple[list[Stroke | None], bool]:
     text that differ (STROKE.md, "The display side has its own rule"): those of
     the first selected element, in a group its first member with a stroke."""
     for es in doc.selection:
-        leaves = [_leaf_strokes(x) for x in _painted_leaves(doc.get_element(es.path))]
+        elem = doc.get_element_opt(es.path)
+        if elem is None:
+            continue
+        leaves = [_leaf_strokes(x) for x in _painted_leaves(elem)]
         if leaves:
             strokes, is_text = next(
                 (x for x in leaves if any(s is not None for s in x[0])), leaves[0])

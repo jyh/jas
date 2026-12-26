@@ -1,0 +1,1939 @@
+{
+  "cases": [
+    {
+      "name": "path_all_8_commands_whole",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 20.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 40.0,
+                    "x1": 25.0,
+                    "x2": 35.0,
+                    "y": 0.0,
+                    "y1": 10.0,
+                    "y2": 10.0
+                  },
+                  {
+                    "cmd": "S",
+                    "x": 60.0,
+                    "x2": 55.0,
+                    "y": 0.0,
+                    "y2": -10.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 80.0,
+                    "x1": 70.0,
+                    "y": 0.0,
+                    "y1": 20.0
+                  },
+                  {
+                    "cmd": "T",
+                    "x": 100.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "A",
+                    "large_arc": false,
+                    "rx": 30.0,
+                    "ry": 20.0,
+                    "sweep": true,
+                    "x": 120.0,
+                    "x_rotation": 15.0,
+                    "y": 10.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 35.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 55.0,
+                    "x1": 40.0,
+                    "x2": 50.0,
+                    "y": -8.0,
+                    "y1": 2.0,
+                    "y2": 2.0
+                  },
+                  {
+                    "cmd": "S",
+                    "x": 75.0,
+                    "x2": 70.0,
+                    "y": -8.0,
+                    "y2": -18.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 95.0,
+                    "x1": 85.0,
+                    "y": -8.0,
+                    "y1": 12.0
+                  },
+                  {
+                    "cmd": "T",
+                    "x": 115.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "A",
+                    "large_arc": false,
+                    "rx": 30.0,
+                    "ry": 20.0,
+                    "sweep": true,
+                    "x": 135.0,
+                    "x_rotation": 15.0,
+                    "y": 2.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "textpath_all_commands_whole",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "baseline_shift": null,
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 20.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 40.0,
+                    "x1": 25.0,
+                    "x2": 35.0,
+                    "y": 0.0,
+                    "y1": 10.0,
+                    "y2": 10.0
+                  },
+                  {
+                    "cmd": "S",
+                    "x": 60.0,
+                    "x2": 55.0,
+                    "y": 0.0,
+                    "y2": -10.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 80.0,
+                    "x1": 70.0,
+                    "y": 0.0,
+                    "y1": 20.0
+                  },
+                  {
+                    "cmd": "T",
+                    "x": 100.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "A",
+                    "large_arc": false,
+                    "rx": 30.0,
+                    "ry": 20.0,
+                    "sweep": true,
+                    "x": 120.0,
+                    "x_rotation": 15.0,
+                    "y": 10.0
+                  }
+                ],
+                "dx": null,
+                "fill": null,
+                "font_family": "sans-serif",
+                "font_size": 16.0,
+                "font_style": "normal",
+                "font_variant": null,
+                "font_weight": "normal",
+                "horizontal_scale": null,
+                "id": "tp",
+                "jas_aa_mode": null,
+                "jas_fractional_widths": null,
+                "jas_kerning_mode": null,
+                "jas_no_break": null,
+                "letter_spacing": null,
+                "line_height": null,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rotate": null,
+                "start_offset": 0.0,
+                "stroke": null,
+                "style_name": null,
+                "text_decoration": [],
+                "text_rendering": null,
+                "text_transform": null,
+                "transform": null,
+                "tspans": [
+                  {
+                    "baseline_shift": null,
+                    "content": "hello",
+                    "dx": null,
+                    "font_family": null,
+                    "font_size": null,
+                    "font_style": null,
+                    "font_variant": null,
+                    "font_weight": null,
+                    "id": 0,
+                    "jas_aa_mode": null,
+                    "jas_auto_leading": null,
+                    "jas_fractional_widths": null,
+                    "jas_glyph_scaling_desired": null,
+                    "jas_glyph_scaling_max": null,
+                    "jas_glyph_scaling_min": null,
+                    "jas_hanging_punctuation": null,
+                    "jas_hyphenate": null,
+                    "jas_hyphenate_bias": null,
+                    "jas_hyphenate_capitalized": null,
+                    "jas_hyphenate_limit": null,
+                    "jas_hyphenate_min_after": null,
+                    "jas_hyphenate_min_before": null,
+                    "jas_hyphenate_min_word": null,
+                    "jas_hyphenate_zone": null,
+                    "jas_kerning_mode": null,
+                    "jas_left_indent": null,
+                    "jas_letter_spacing_desired": null,
+                    "jas_letter_spacing_max": null,
+                    "jas_letter_spacing_min": null,
+                    "jas_list_style": null,
+                    "jas_no_break": null,
+                    "jas_right_indent": null,
+                    "jas_role": null,
+                    "jas_single_word_justify": null,
+                    "jas_space_after": null,
+                    "jas_space_before": null,
+                    "jas_word_spacing_desired": null,
+                    "jas_word_spacing_max": null,
+                    "jas_word_spacing_min": null,
+                    "letter_spacing": null,
+                    "line_height": null,
+                    "rotate": null,
+                    "style_name": null,
+                    "text_align": null,
+                    "text_align_last": null,
+                    "text_decoration": null,
+                    "text_indent": null,
+                    "text_rendering": null,
+                    "text_transform": null,
+                    "transform": null,
+                    "xml_lang": null
+                  }
+                ],
+                "type": "text_path",
+                "vertical_scale": null,
+                "visibility": "preview",
+                "xml_lang": null
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "baseline_shift": null,
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 35.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 55.0,
+                    "x1": 40.0,
+                    "x2": 50.0,
+                    "y": -8.0,
+                    "y1": 2.0,
+                    "y2": 2.0
+                  },
+                  {
+                    "cmd": "S",
+                    "x": 75.0,
+                    "x2": 70.0,
+                    "y": -8.0,
+                    "y2": -18.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 95.0,
+                    "x1": 85.0,
+                    "y": -8.0,
+                    "y1": 12.0
+                  },
+                  {
+                    "cmd": "T",
+                    "x": 115.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "A",
+                    "large_arc": false,
+                    "rx": 30.0,
+                    "ry": 20.0,
+                    "sweep": true,
+                    "x": 135.0,
+                    "x_rotation": 15.0,
+                    "y": 2.0
+                  }
+                ],
+                "dx": null,
+                "fill": null,
+                "font_family": "sans-serif",
+                "font_size": 16.0,
+                "font_style": "normal",
+                "font_variant": null,
+                "font_weight": "normal",
+                "horizontal_scale": null,
+                "id": "tp",
+                "jas_aa_mode": null,
+                "jas_fractional_widths": null,
+                "jas_kerning_mode": null,
+                "jas_no_break": null,
+                "letter_spacing": null,
+                "line_height": null,
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "rotate": null,
+                "start_offset": 0.0,
+                "stroke": null,
+                "style_name": null,
+                "text_decoration": [],
+                "text_rendering": null,
+                "text_transform": null,
+                "transform": null,
+                "tspans": [
+                  {
+                    "baseline_shift": null,
+                    "content": "hello",
+                    "dx": null,
+                    "font_family": null,
+                    "font_size": null,
+                    "font_style": null,
+                    "font_variant": null,
+                    "font_weight": null,
+                    "id": 0,
+                    "jas_aa_mode": null,
+                    "jas_auto_leading": null,
+                    "jas_fractional_widths": null,
+                    "jas_glyph_scaling_desired": null,
+                    "jas_glyph_scaling_max": null,
+                    "jas_glyph_scaling_min": null,
+                    "jas_hanging_punctuation": null,
+                    "jas_hyphenate": null,
+                    "jas_hyphenate_bias": null,
+                    "jas_hyphenate_capitalized": null,
+                    "jas_hyphenate_limit": null,
+                    "jas_hyphenate_min_after": null,
+                    "jas_hyphenate_min_before": null,
+                    "jas_hyphenate_min_word": null,
+                    "jas_hyphenate_zone": null,
+                    "jas_kerning_mode": null,
+                    "jas_left_indent": null,
+                    "jas_letter_spacing_desired": null,
+                    "jas_letter_spacing_max": null,
+                    "jas_letter_spacing_min": null,
+                    "jas_list_style": null,
+                    "jas_no_break": null,
+                    "jas_right_indent": null,
+                    "jas_role": null,
+                    "jas_single_word_justify": null,
+                    "jas_space_after": null,
+                    "jas_space_before": null,
+                    "jas_word_spacing_desired": null,
+                    "jas_word_spacing_max": null,
+                    "jas_word_spacing_min": null,
+                    "letter_spacing": null,
+                    "line_height": null,
+                    "rotate": null,
+                    "style_name": null,
+                    "text_align": null,
+                    "text_align_last": null,
+                    "text_decoration": null,
+                    "text_indent": null,
+                    "text_rendering": null,
+                    "text_transform": null,
+                    "transform": null,
+                    "xml_lang": null
+                  }
+                ],
+                "type": "text_path",
+                "vertical_scale": null,
+                "visibility": "preview",
+                "xml_lang": null
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "polyline_whole",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    10.0,
+                    20.0
+                  ],
+                  [
+                    30.0,
+                    5.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    15.0,
+                    -8.0
+                  ],
+                  [
+                    25.0,
+                    12.0
+                  ],
+                  [
+                    45.0,
+                    -3.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": "all",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "polyline_partial_middle",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    10.0,
+                    20.0
+                  ],
+                  [
+                    30.0,
+                    5.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                1
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "fill": null,
+                "id": "pl",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "points": [
+                  [
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    25.0,
+                    12.0
+                  ],
+                  [
+                    30.0,
+                    5.0
+                  ]
+                ],
+                "stroke": null,
+                "transform": null,
+                "type": "polyline",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                1
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "curve_adjacent_anchors_preserve_out_handle",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 50.0,
+                    "x1": 10.0,
+                    "x2": 30.0,
+                    "y": 0.0,
+                    "y1": 20.0,
+                    "y2": 40.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 90.0,
+                    "x1": 60.0,
+                    "x2": 80.0,
+                    "y": 0.0,
+                    "y1": -10.0,
+                    "y2": -10.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 65.0,
+                    "x1": 25.0,
+                    "x2": 45.0,
+                    "y": -8.0,
+                    "y1": 12.0,
+                    "y2": 32.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 90.0,
+                    "x1": 75.0,
+                    "x2": 80.0,
+                    "y": 0.0,
+                    "y1": -18.0,
+                    "y2": -10.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "lineto_anchor_moves_next_curve_out_handle",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 20.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 50.0,
+                    "x1": 30.0,
+                    "x2": 40.0,
+                    "y": 0.0,
+                    "y1": 10.0,
+                    "y2": 10.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                1
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "L",
+                    "x": 35.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 50.0,
+                    "x1": 45.0,
+                    "x2": 40.0,
+                    "y": 0.0,
+                    "y1": 2.0,
+                    "y2": 10.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                1
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "quad_start_only_keeps_control",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 100.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": 40.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 200.0,
+                    "x1": 150.0,
+                    "y": 0.0,
+                    "y1": -40.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 100.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": 40.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 200.0,
+                    "x1": 150.0,
+                    "y": 0.0,
+                    "y1": -40.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "quad_both_anchors_move_control",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 100.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": 40.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 200.0,
+                    "x1": 150.0,
+                    "y": 0.0,
+                    "y1": -40.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 115.0,
+                    "x1": 65.0,
+                    "y": -8.0,
+                    "y1": 32.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 200.0,
+                    "x1": 150.0,
+                    "y": 0.0,
+                    "y1": -40.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "quad_all_partial_indices_equals_translate",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 100.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": 40.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 200.0,
+                    "x1": 150.0,
+                    "y": 0.0,
+                    "y1": -40.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1,
+                2
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 115.0,
+                    "x1": 65.0,
+                    "y": -8.0,
+                    "y1": 32.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 215.0,
+                    "x1": 165.0,
+                    "y": -8.0,
+                    "y1": -48.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0,
+                1,
+                2
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "smooth_and_arc_partial",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "S",
+                    "x": 30.0,
+                    "x2": 10.0,
+                    "y": 0.0,
+                    "y2": 20.0
+                  },
+                  {
+                    "cmd": "T",
+                    "x": 60.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "A",
+                    "large_arc": true,
+                    "rx": 25.0,
+                    "ry": 15.0,
+                    "sweep": false,
+                    "x": 90.0,
+                    "x_rotation": 10.0,
+                    "y": 20.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                1,
+                3
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "S",
+                    "x": 45.0,
+                    "x2": 25.0,
+                    "y": -8.0,
+                    "y2": 12.0
+                  },
+                  {
+                    "cmd": "T",
+                    "x": 60.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "A",
+                    "large_arc": true,
+                    "rx": 25.0,
+                    "ry": 15.0,
+                    "sweep": false,
+                    "x": 105.0,
+                    "x_rotation": 10.0,
+                    "y": 12.0
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                1,
+                3
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "closed_quad_twins_move_start",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 100.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": 40.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 0.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": -40.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 100.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": 40.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 15.0,
+                    "x1": 50.0,
+                    "y": -8.0,
+                    "y1": -40.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "closed_quad_twins_move_closing",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 100.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": 40.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 0.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": -40.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                2
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 100.0,
+                    "x1": 50.0,
+                    "y": 0.0,
+                    "y1": 40.0
+                  },
+                  {
+                    "cmd": "Q",
+                    "x": 15.0,
+                    "x1": 50.0,
+                    "y": -8.0,
+                    "y1": -40.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                2
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "closed_curve_twins_move_start_and_both_handles",
+      "doc": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 0.0,
+                    "y": 0.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 100.0,
+                    "x1": 10.0,
+                    "x2": 90.0,
+                    "y": 0.0,
+                    "y1": 30.0,
+                    "y2": 30.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 0.0,
+                    "x1": 90.0,
+                    "x2": 10.0,
+                    "y": 0.0,
+                    "y1": -30.0,
+                    "y2": -30.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      "dx": 15.0,
+      "dy": -8.0,
+      "expected": {
+        "layers": [
+          {
+            "children": [
+              {
+                "d": [
+                  {
+                    "cmd": "M",
+                    "x": 15.0,
+                    "y": -8.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 100.0,
+                    "x1": 25.0,
+                    "x2": 90.0,
+                    "y": 0.0,
+                    "y1": 22.0,
+                    "y2": 30.0
+                  },
+                  {
+                    "cmd": "C",
+                    "x": 15.0,
+                    "x1": 90.0,
+                    "x2": 25.0,
+                    "y": -8.0,
+                    "y1": -30.0,
+                    "y2": -38.0
+                  },
+                  {
+                    "cmd": "Z"
+                  }
+                ],
+                "fill": null,
+                "id": "p",
+                "locked": false,
+                "name": null,
+                "opacity": 1.0,
+                "stroke": null,
+                "transform": null,
+                "type": "path",
+                "visibility": "preview"
+              }
+            ],
+            "id": "L0",
+            "locked": false,
+            "name": null,
+            "opacity": 1.0,
+            "transform": null,
+            "type": "layer",
+            "visibility": "preview"
+          }
+        ],
+        "selected_layer": 0,
+        "selection": [
+          {
+            "kind": {
+              "partial": [
+                0
+              ]
+            },
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

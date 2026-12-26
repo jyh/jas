@@ -38,6 +38,7 @@ on plain rects) do not reach:
 from __future__ import annotations
 
 import json
+import dataclasses
 import math
 import pathlib
 
@@ -137,8 +138,8 @@ def test_a_scaled_leaf_becomes_a_wrapper_around_the_untouched_element(scale_stro
     out = wrap_scale_over_paths(doc, [(0, 0)], s, scale_strokes, None)
     w = out.get_element((0, 0))
     assert isinstance(w, TransformedElem)
-    assert w.child == leaf
-    assert (w.matrix, w.scale_strokes, w.transform, w.id) == (s, scale_strokes, None, None)
+    assert w.child == dataclasses.replace(leaf, id=None)
+    assert (w.matrix, w.scale_strokes, w.transform, w.id) == (s, scale_strokes, None, "r")
     # ElementSelection.__eq__ compares path only; check (path, type(kind)) explicitly.
     assert [(es.path, type(es.kind)) for es in out.selection] == [((0, 0), _SelectionAll)]
 
@@ -217,7 +218,8 @@ def test_d_layer_path_wraps_each_child_never_the_layer():
     assert len(out.layers[0].children) == 2
     for child, orig in zip(out.layers[0].children, (r1, r2)):
         assert isinstance(child, TransformedElem)
-        assert child.child == orig
+        assert child.id == orig.id
+        assert child.child == dataclasses.replace(orig, id=None)
         assert child.matrix == s
         assert child.scale_strokes is True
 

@@ -8,29 +8,22 @@
 //! their halves. Nothing here is new behaviour; every rule was already
 //! implemented web-side and is moved, not re-authored.
 //!
-//! ## ⛔ Paragraph is NOT character, in two ways that decide this file's shape
+//! ## Paragraph apply law across all three ports
 //!
-//! 1. **There is no reference law to port.** `character_law.py` states the
-//!    Character law and both ports obey it, so W2b-6 was purely about
-//!    reachability. **The reference interpreter implements no paragraph law at
-//!    all** — `paragraph` does not occur anywhere under `workspace_interpreter/`
-//!    in any case, and the apparent hits on its field names are a different
-//!    subject wearing the same word (`test_align_panel.py` is the *Align
-//!    objects* panel, whose `align_left_button` is unrelated to this panel's
-//!    `pg_align_left`) plus arbitrary store-key fixtures in `test_effects.py`.
-//!    ⇒ **The only two implementations are Rust and Swift**
-//!    (`JasSwift/Sources/Interpreter/ParagraphPanelSync.swift`), which is
-//!    exactly the pair that carries this campaign's divergence base rate: both
-//!    confirmed `RO`-class divergences were Rust ↔ Swift. There is no third
-//!    voice to arbitrate, so equivalence here is a claim about two, not three.
+//! 1. **Shared reference law:** `workspace_interpreter/paragraph_law.py` states
+//!    the Paragraph panel's apply and display law alongside this Rust host and
+//!    Swift (`JasSwift/Sources/Interpreter/ParagraphPanelSync.swift` +
+//!    `Effects.swift`). All three ports share the fixtures under
+//!    `test_fixtures/paragraph_apply/` (`text_anchor.json` and
+//!    `single_field_write.json`).
 //!
-//! 2. **The apply is WHOLE-PANEL, not field-scoped.** Character's edited field
-//!    selects a group and only that group's attributes are written, which is
-//!    what its clobber guard exists to pin. A paragraph edit writes *every*
-//!    wrapper attribute from panel state on every call — so there is no group
-//!    table, no per-key restriction, and [`apply_to_selection`] takes no
-//!    `edited` key. The mutual exclusions live in [`ParagraphPanelState::set_field`]
-//!    (the alignment radio, and bullets ↔ numbered-list), upstream of the write.
+//! 2. **Single-field edits are field-scoped; Reset Panel is whole-panel.**
+//!    [`apply_field`] / [`apply_field_value`] writes ONLY the attribute(s) owned
+//!    by the edited panel key, preserving every other attribute on each selected
+//!    element (`transcripts/PARAGRAPH.md` Selection model rule 5).
+//!    [`apply_to_selection`] writes all ten panel-owned wrapper attributes (and
+//!    point-text `text-anchor`) from a full [`ParagraphPanelState`] and is used
+//!    for Reset Panel (`reset_paragraph_panel`) and explicit whole-panel tests.
 
 use crate::geometry::tspan::Tspan;
 
@@ -352,14 +345,14 @@ pub fn ensure_paragraph_wrapper(tspans: &mut Vec<Tspan>) -> Vec<usize> {
     vec![0]
 }
 
-/// **Push the Paragraph panel onto every Text / TextPath in the selection.**
+/// **Push a full Paragraph panel state onto every Text / TextPath in the selection.**
 /// Returns whether the document changed.
 ///
-/// This is the one route the engine has, and unlike Character's it is NOT
-/// field-scoped: every wrapper attribute is written from panel state on every
-/// call, which is what the web app has always done. Per the identity-value
-/// rule an attribute equal to its default is *omitted* (written as `None`)
-/// rather than written, so a default panel clears the wrapper.
+/// Whole-panel write used for Reset Panel (`reset_paragraph_panel`) and explicit
+/// full-state writes; single-field user edits go through [`apply_field`] /
+/// [`apply_field_value`] so untouched fields on a mixed selection are preserved.
+/// Per the identity-value rule an attribute equal to its default is *omitted*
+/// (written as `None`) rather than written, so a default panel clears the wrapper.
 ///
 /// One `edit_document` for the whole selection, so a multi-element paragraph
 /// change is ONE undo step (OP_LOG.md Increment 1).
@@ -461,6 +454,62 @@ pub fn selected_wrappers(doc: &crate::document::document::Document) -> Vec<Tspan
     out
 }
 
+/// Effective paragraph wrapper views for every selected Text / TextPath for
+/// panel display: a text without a wrapper contributes a default wrapper, and
+/// a point `Text` whose wrapper omits `text_align` (or has no wrapper) reflects
+/// its `text_anchor` (`"middle"` -> `"center"`, `"end"` -> `"right"`).
+pub fn effective_selected_wrappers(doc: &crate::document::document::Document) -> Vec<Tspan> {
+    use crate::geometry::element::Element;
+    let mut out: Vec<Tspan> = Vec::new();
+    for es in doc.selection.iter() {
+        match doc.get_element(&es.path) {
+            Some(Element::Text(t)) => {
+                let anchor_align: Option<String> = if !t.is_area_text() {
+                    match t.text_anchor.as_str() {
+                        "middle" => Some("center".into()),
+                        "end" => Some("right".into()),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let ws: Vec<Tspan> = t.tspans.iter()
+                    .filter(|ts| ts.jas_role.as_deref() == Some("paragraph"))
+                    .cloned()
+                    .collect();
+                if ws.is_empty() {
+                    let mut w = Tspan::default_tspan();
+                    w.jas_role = Some("paragraph".into());
+                    w.text_align = anchor_align;
+                    out.push(w);
+                } else {
+                    for mut w in ws {
+                        if w.text_align.is_none() && anchor_align.is_some() {
+                            w.text_align = anchor_align.clone();
+                        }
+                        out.push(w);
+                    }
+                }
+            }
+            Some(Element::TextPath(tp)) => {
+                let ws: Vec<Tspan> = tp.tspans.iter()
+                    .filter(|ts| ts.jas_role.as_deref() == Some("paragraph"))
+                    .cloned()
+                    .collect();
+                if ws.is_empty() {
+                    let mut w = Tspan::default_tspan();
+                    w.jas_role = Some("paragraph".into());
+                    out.push(w);
+                } else {
+                    out.extend(ws);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// **Read the selection's wrappers back into panel state**, taking a value
 /// only where EVERY wrapper agrees — a mixed selection leaves the field as it
 /// was, which is how a panel shows "no single value".
@@ -507,14 +556,22 @@ pub fn sync_from_wrappers(pp: &mut ParagraphPanelState, wrappers: &[Tspan]) {
         .map(|w| w.text_align_last.clone().unwrap_or_default()).collect();
     if let (Some(ta), Some(tal)) = (agree(&tas), agree(&tals)) {
         apply_align_radio(pp, &ta, &tal);
+    } else {
+        pp.align_left = false;
+        pp.align_center = false;
+        pp.align_right = false;
+        pp.justify_left = false;
+        pp.justify_center = false;
+        pp.justify_right = false;
+        pp.justify_all = false;
     }
 }
 
-/// The panel as the DOCUMENT says it is — the engine's base for a write.
+/// The panel as the DOCUMENT says it is (display read).
 pub fn panel_from_document(doc: &crate::document::document::Document)
     -> ParagraphPanelState {
     let mut pp = ParagraphPanelState::default();
-    sync_from_wrappers(&mut pp, &selected_wrappers(doc));
+    sync_from_wrappers(&mut pp, &effective_selected_wrappers(doc));
     pp
 }
 
@@ -651,34 +708,167 @@ fn text_selection_facts(doc: &crate::document::document::Document) -> (bool, boo
     (any_text, all_area)
 }
 
-/// **The engine's entry point: apply a write to `key`.** A key that owns no
-/// document attribute is refused — the panel's two derived predicates must not
-/// push an undo step that changes nothing.
-///
-/// ⛔ **THE BASE IS THE SELECTION, NOT THE STORE**, and this is the whole
-/// reason [`sync_from_wrappers`] is in this file. The apply is WHOLE-PANEL, so
-/// every field not being edited is written from the base — and the store's
-/// copy of those fields can be arbitrarily stale (it is only ever written by
-/// `bind_write`, one key per press, with no sibling ever cleared). Basing on
-/// the store would let one edit stamp stale values over the other fifteen, and
-/// would resolve the alignment radio by `FIELDS` array order rather than by
-/// what the user pressed. The web app avoids both by syncing first; this is
-/// the same act.
-///
-/// ⚠️ Note the asymmetry with [`super::character_host::apply_field`]: there
-/// the key selects the GROUP to write, here it only decides *whether* to
-/// write, because the paragraph apply is whole-panel.
+/// Write ONLY the attribute(s) owned by Paragraph-panel `key` with `value`
+/// onto every selected `Text` / `TextPath`, preserving every other attribute on
+/// each element (`transcripts/PARAGRAPH.md` Selection model rule 5).
+pub fn apply_field_value(
+    model: &mut crate::document::model::Model,
+    key: &str,
+    value: &serde_json::Value,
+) -> bool {
+    use crate::geometry::element::Element;
+    if !is_field_key(key) {
+        return false;
+    }
+
+    enum FieldWrite {
+        Align {
+            text_align: Option<String>,
+            text_align_last: Option<String>,
+            text_anchor: String,
+        },
+        ListStyle(Option<String>),
+        LeftIndent(Option<f64>),
+        RightIndent(Option<f64>),
+        FirstLineIndent(Option<f64>),
+        SpaceBefore(Option<f64>),
+        SpaceAfter(Option<f64>),
+        Hyphenate(Option<bool>),
+        HangingPunctuation(Option<bool>),
+    }
+
+    let opt_f = |v: f64| if v == 0.0 { None } else { Some(v) };
+    let opt_b = |v: bool| if !v { None } else { Some(true) };
+
+    let write_kind = match key {
+        "align_left" | "align_center" | "align_right"
+        | "justify_left" | "justify_center" | "justify_right" | "justify_all" => {
+            if value.as_bool() != Some(true) {
+                return false;
+            }
+            let mut pp = ParagraphPanelState::default();
+            pp.set_field(key, value);
+            let (text_align, text_align_last) = paragraph_align_attrs(&pp);
+            let text_anchor = paragraph_text_anchor(&pp).unwrap_or_default();
+            FieldWrite::Align { text_align, text_align_last, text_anchor }
+        }
+        "bullets" | "numbered_list" => {
+            let Some(s) = value.as_str() else { return false; };
+            FieldWrite::ListStyle(if s.is_empty() { None } else { Some(s.to_string()) })
+        }
+        "left_indent" => {
+            let Some(n) = value.as_f64() else { return false; };
+            FieldWrite::LeftIndent(opt_f(n))
+        }
+        "right_indent" => {
+            let Some(n) = value.as_f64() else { return false; };
+            FieldWrite::RightIndent(opt_f(n))
+        }
+        "first_line_indent" => {
+            let Some(n) = value.as_f64() else { return false; };
+            FieldWrite::FirstLineIndent(opt_f(n))
+        }
+        "space_before" => {
+            let Some(n) = value.as_f64() else { return false; };
+            FieldWrite::SpaceBefore(opt_f(n))
+        }
+        "space_after" => {
+            let Some(n) = value.as_f64() else { return false; };
+            FieldWrite::SpaceAfter(opt_f(n))
+        }
+        "hyphenate" => {
+            let Some(b) = value.as_bool() else { return false; };
+            FieldWrite::Hyphenate(opt_b(b))
+        }
+        "hanging_punctuation" => {
+            let Some(b) = value.as_bool() else { return false; };
+            FieldWrite::HangingPunctuation(opt_b(b))
+        }
+        _ => return false,
+    };
+
+    let mut doc = model.document().clone();
+    let paths: Vec<Vec<usize>> = doc.selection.iter()
+        .filter(|es| matches!(doc.get_element(&es.path),
+                              Some(Element::Text(_)) | Some(Element::TextPath(_))))
+        .map(|es| es.path.clone())
+        .collect();
+    let mut changed = false;
+    for path in paths {
+        let apply_tspans = |tspans: &Vec<Tspan>| -> Vec<Tspan> {
+            let mut tspans = tspans.clone();
+            for i in ensure_paragraph_wrapper(&mut tspans) {
+                let w = &mut tspans[i];
+                match &write_kind {
+                    FieldWrite::Align { text_align, text_align_last, .. } => {
+                        w.text_align = text_align.clone();
+                        w.text_align_last = text_align_last.clone();
+                    }
+                    FieldWrite::ListStyle(ls) => w.jas_list_style = ls.clone(),
+                    FieldWrite::LeftIndent(v) => w.jas_left_indent = *v,
+                    FieldWrite::RightIndent(v) => w.jas_right_indent = *v,
+                    FieldWrite::FirstLineIndent(v) => w.text_indent = *v,
+                    FieldWrite::SpaceBefore(v) => w.jas_space_before = *v,
+                    FieldWrite::SpaceAfter(v) => w.jas_space_after = *v,
+                    FieldWrite::Hyphenate(v) => w.jas_hyphenate = *v,
+                    FieldWrite::HangingPunctuation(v) => w.jas_hanging_punctuation = *v,
+                }
+            }
+            tspans
+        };
+        let new_elem = match doc.get_element(&path) {
+            Some(Element::Text(t)) => {
+                let mut nt = t.clone();
+                nt.tspans = apply_tspans(&t.tspans);
+                if let FieldWrite::Align { ref text_anchor, .. } = write_kind {
+                    if !nt.is_area_text() {
+                        nt.text_anchor = text_anchor.clone();
+                    }
+                }
+                Some(Element::Text(nt))
+            }
+            Some(Element::TextPath(tp)) => {
+                let mut ntp = tp.clone();
+                ntp.tspans = apply_tspans(&tp.tspans);
+                Some(Element::TextPath(ntp))
+            }
+            _ => None,
+        };
+        if let Some(e) = new_elem {
+            doc = doc.replace_element(&path, e);
+            changed = true;
+        }
+    }
+    if changed {
+        model.edit_document(doc);
+    }
+    changed
+}
+
+/// **The engine's entry point: apply a write to `key`.** Writes ONLY the
+/// attribute(s) owned by `key`, preserving every other attribute on each
+/// selected text element. Derived predicates (`text_selected`,
+/// `area_text_selected`) are refused.
 pub fn apply_field(
     model: &mut crate::document::model::Model,
     store: &crate::interpreter::state_store::StateStore,
     key: &str,
 ) -> bool {
-    if !is_field_key(key) { return false; }
-    let mut pp = panel_from_document(model.document());
-    // The edited key LAST, so its mutual exclusions are applied over a base
-    // that already agrees with the document.
-    pp.set_field(key, store.get_panel(PARAGRAPH_PANEL, key));
-    apply_to_selection(model, &pp)
+    let raw = store.get_panel(PARAGRAPH_PANEL, key);
+    if !raw.is_null() {
+        return apply_field_value(model, key, raw);
+    }
+    let default_val = match key {
+        "align_left" => serde_json::json!(true),
+        "align_center" | "align_right"
+        | "justify_left" | "justify_center" | "justify_right" | "justify_all"
+        | "hyphenate" | "hanging_punctuation" => serde_json::json!(false),
+        "bullets" | "numbered_list" => serde_json::json!(""),
+        "left_indent" | "right_indent" | "first_line_indent"
+        | "space_before" | "space_after" => serde_json::json!(0.0),
+        _ => return false,
+    };
+    apply_field_value(model, key, &default_val)
 }
 
 #[cfg(test)]

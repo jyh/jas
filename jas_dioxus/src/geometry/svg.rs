@@ -1621,10 +1621,27 @@ fn export_mask_attr(elem: &Element) -> String {
     };
     let id = format!("jas-m{seq}");
 
-    // Compensating local transform for unlinked masks: E * undo = mask_xf.
-    let elem_tf = elem.common().transform.as_ref();
+    // Compensating local transform for masks:
+    // - The `<g>` of a Scale Strokes ON `TransformedElem` wears W·M, while the
+    //   painter draws its mask under W (linked) or U (unlinked).
+    // - Linked: M^-1 when under W·M, else None.
+    // - Unlinked: inv(E) * U where E = W·M (under_matrix) or W.
+    let own_tf = elem.common().transform.as_ref();
+    let under_matrix = match elem {
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) if t.scale_strokes => Some(&t.matrix),
+        _ => None,
+    };
+    let elem_tf_owned: Option<Transform> = match (own_tf, under_matrix) {
+        (Some(w), Some(m)) => Some(w.multiply(m)),
+        (None, Some(m)) => Some(*m),
+        (Some(w), None) => Some(*w),
+        (None, None) => None,
+    };
+    let elem_tf = elem_tf_owned.as_ref();
     let undo_tf: Option<Transform> = if mask.linked {
-        None
+        under_matrix
+            .and_then(invert_svg_transform)
+            .filter(|t| !is_identity_transform(t))
     } else {
         let raw = match elem_tf {
             Some(e) => invert_svg_transform(e).map(|e_inv| match &mask.unlink_transform {
@@ -1636,9 +1653,11 @@ fn export_mask_attr(elem: &Element) -> String {
         raw.filter(|t| !is_identity_transform(t))
     };
 
-    // Element local visual bbox (inflated for unstroked gradient_bbox primitives).
-    let (mut ex, mut ey, mut ew, mut eh) = crate::painter::element_render::gradient_bbox(elem);
-    let pad = mask_stroke_pad(elem);
+    // Element local visual bbox (inflated for unstroked gradient_bbox primitives),
+    // resolving live copies and scaled wrappers into what `<g>` actually draws.
+    let seen = kept::drawn_inside(elem);
+    let (mut ex, mut ey, mut ew, mut eh) = crate::painter::element_render::gradient_bbox(&seen);
+    let pad = mask_stroke_pad(&seen);
     if pad > 0.0 && ew >= 0.0 && eh >= 0.0 {
         ex -= pad;
         ey -= pad;
@@ -1662,7 +1681,7 @@ fn export_mask_attr(elem: &Element) -> String {
     let mut reveal_box_local: Option<(f64, f64, f64, f64)> = None;
     let mut reveal_hole_xml: Option<String> = None;
     if !mask.clip && !mask.invert {
-        let mask_xf = if mask.linked { elem_tf } else { mask.unlink_transform.as_ref() };
+        let mask_xf = if mask.linked { own_tf } else { mask.unlink_transform.as_ref() };
         let (pbx, pby, pbw, pbh) = crate::geometry::element::mask_reveal_box(
             sub_bounds,
             mask.subtree.common().transform.as_ref(),
@@ -2368,6 +2387,8 @@ const SODIPODI_LEGACY_NS: &str = "http://sodipodi.sourceforge.net/DTD/sodipodi-0
 const JAS_NS: &str = "urn:jas:1";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
 pub(super) const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 pub(super) const XLINK_HREF_ATTR: &str = "{http://www.w3.org/1999/xlink}href";
 
@@ -2381,40 +2402,62 @@ pub(super) fn svg_href_in(attrs: &HashMap<String, String>) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// Canonicalize XLink `href` attributes (`<p>:href` where `<p>` is bound to
-/// `http://www.w3.org/1999/xlink` in scope, or undeclared `xlink:href` for
-/// row 860 compatibility) to Clark-notation `XLINK_HREF_ATTR` so every reader
-/// asks by namespace URI rather than literal `"xlink:href"` and survives tree
-/// cloning/flattening (rows 869, 882 MED-3).
-fn resolve_xlink_hrefs(root: &mut XmlNode) {
+/// Whether every element under `root` keeps the rules of XML Namespaces 1.0
+/// (row 892): no prefix is bound to the empty name, `xml` and `xmlns` and
+/// their two names belong to each other alone, no element has the prefix
+/// `xmlns`, and no element gives one attribute twice under two prefixes (an
+/// undeclared prefix has the name it would be mended to, row 860).
+///
+/// On the way an XLink `href`, whatever its prefix, is renamed to
+/// `XLINK_HREF_ATTR`, so that every reader asks for it by its namespace and
+/// it survives a copy of the tree (rows 869, 882 MED-3).
+fn validate_namespaces_and_resolve_xlink(root: &mut XmlNode) -> bool {
     let mut stack: Vec<(&mut XmlNode, XmlNsMap)> = vec![(root, XmlNsMap::default())];
     while let Some((node, above)) = stack.pop() {
-        let ns_map = xml_ns_inside(node, &above);
-        let mut rename: Option<(String, String)> = None;
+        if node.tag.starts_with("xmlns:") {
+            return false;
+        }
         for (k, v) in &node.attrs {
-            if let Some((pfx, local)) = k.split_once(':')
-                && local == "href"
-                && pfx != "xml"
-                && pfx != "xmlns"
-            {
-                let is_xlink = match ns_map.get(pfx) {
-                    Some(uri) => uri == XLINK_NS,
-                    None => pfx == "xlink",
-                };
-                if is_xlink {
-                    rename = Some((k.clone(), v.clone()));
-                    break;
-                }
+            let reserved = v == XML_NS || v == XMLNS_NS;
+            let ok = match k.split_once(':') {
+                None => k != "xmlns" || !reserved,
+                Some(("xmlns", "xml")) => v == XML_NS,
+                Some(("xmlns", pfx)) => pfx != "xmlns" && !v.is_empty() && !reserved,
+                Some(_) => true,
+            };
+            if !ok {
+                return false;
             }
         }
-        if let Some((old_key, val)) = rename {
-            node.attrs.remove(&old_key);
-            node.attrs.insert(XLINK_HREF_ATTR.to_string(), val);
+        let ns_map = xml_ns_inside(node, &above);
+        let mut names: Vec<(std::borrow::Cow<'_, str>, &str)> = Vec::new();
+        let mut xlink_href: Option<String> = None;
+        for k in node.attrs.keys() {
+            let Some((pfx, local)) = k.split_once(':') else { continue };
+            let ns = match pfx {
+                "xmlns" | "xml" => continue,
+                _ => match ns_map.get(pfx) {
+                    Some(uri) => std::borrow::Cow::Borrowed(uri.as_str()),
+                    None => std::borrow::Cow::Owned(undeclared_prefix_uri(pfx)),
+                },
+            };
+            if local == "href" && ns == XLINK_NS {
+                xlink_href = Some(k.clone());
+            }
+            names.push((ns, local));
         }
-        for c in node.children.iter_mut().rev() {
+        names.sort_unstable();
+        if names.windows(2).any(|w| w[0] == w[1]) {
+            return false;
+        }
+        if let Some(v) = xlink_href.and_then(|k| node.attrs.remove(&k)) {
+            node.attrs.insert(XLINK_HREF_ATTR.to_string(), v);
+        }
+        for c in &mut node.children {
             stack.push((c, std::rc::Rc::clone(&ns_map)));
         }
     }
+    true
 }
 
 fn q_pt(v: f64) -> f64 {
@@ -2860,10 +2903,19 @@ fn is_xml_name_char(c: char) -> bool {
         || matches!(c as u32, 0xB7 | 0x0300..=0x036F | 0x203F..=0x2040)
 }
 
-/// Whether `s` is a valid non-empty XML 1.0 `Name`.
-fn is_valid_xml_name(s: &str) -> bool {
+/// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (`Name` with no `:`).
+fn is_valid_xml_ncname(s: &str) -> bool {
     let mut chars = s.chars();
-    chars.next().is_some_and(is_xml_name_start) && chars.all(is_xml_name_char)
+    chars.next().is_some_and(|c| c != ':' && is_xml_name_start(c))
+        && chars.all(|c| c != ':' && is_xml_name_char(c))
+}
+
+/// Whether `s` is a valid XML Namespaces 1.0 `QName` (`NCName` or `NCName ':' NCName`).
+fn is_valid_xml_qname(s: &str) -> bool {
+    match s.split_once(':') {
+        Some((prefix, local)) => is_valid_xml_ncname(prefix) && is_valid_xml_ncname(local),
+        None => is_valid_xml_ncname(s),
+    }
 }
 
 /// Whether what follows the root element is valid XML `Misc*` (whitespace,
@@ -2886,7 +2938,7 @@ fn is_valid_epilog(mut rest: &str) -> bool {
             let body = &after[..end];
             let target_end = body.find(XML_WS).unwrap_or(body.len());
             let target = &body[..target_end];
-            if !is_valid_xml_name(target) || target.eq_ignore_ascii_case("xml") {
+            if !is_valid_xml_ncname(target) || target.eq_ignore_ascii_case("xml") {
                 return false;
             }
             rest = &after[end + 2..];
@@ -2915,18 +2967,16 @@ fn parse_xml(input: &str) -> Option<XmlNode> {
     let rest = after_prolog(one_line_end.as_deref().unwrap_or(input), &mut entities)?;
     if entities.is_empty() {
         let (mut root, trailing) = parse_xml_node(rest, false)?;
-        if !is_valid_epilog(trailing) {
+        if !is_valid_epilog(trailing) || !validate_namespaces_and_resolve_xlink(&mut root) {
             return None;
         }
-        resolve_xlink_hrefs(&mut root);
         return Some(root);
     }
     let body = expand_entities(rest, &entities)?;
     let (mut root, trailing) = parse_xml_node(&body, false)?;
-    if !is_valid_epilog(trailing) {
+    if !is_valid_epilog(trailing) || !validate_namespaces_and_resolve_xlink(&mut root) {
         return None;
     }
-    resolve_xlink_hrefs(&mut root);
     Some(root)
 }
 
@@ -2954,7 +3004,7 @@ fn after_prolog<'a>(input: &'a str, entities: &mut Vec<(String, String)>) -> Opt
             let body = &after[..end];
             let target_end = body.find(XML_WS).unwrap_or(body.len());
             let target = &body[..target_end];
-            if !is_valid_xml_name(target) {
+            if !is_valid_xml_ncname(target) {
                 return None;
             }
             if target.eq_ignore_ascii_case("xml") && (!at_start || target != "xml") {
@@ -3188,7 +3238,7 @@ fn parse_xml_node(input: &str, initial_in_text: bool) -> Option<(XmlNode, &str)>
             let body = &after[..pos];
             let target_end = body.find(XML_WS).unwrap_or(body.len());
             let target = &body[..target_end];
-            if !is_valid_xml_name(target) || target.eq_ignore_ascii_case("xml") {
+            if !is_valid_xml_ncname(target) || target.eq_ignore_ascii_case("xml") {
                 return None;
             }
             rest = &after[pos + 2..];
@@ -3944,7 +3994,7 @@ pub(super) fn flatten_deep_groups(root: &mut XmlNode) -> FlattenOutcome {
 fn parse_tag_name(input: &str) -> Option<(String, &str)> {
     let end = input.find(|c: char| XML_WS.contains(&c) || c == '/' || c == '>')?;
     let tag = &input[..end];
-    if !is_valid_xml_name(tag) {
+    if !is_valid_xml_qname(tag) {
         return None;
     }
     Some((tag.to_string(), &input[end..]))
@@ -3965,10 +4015,14 @@ fn parse_attributes(mut input: &str) -> Option<(HashMap<String, String>, &str, b
         if !had_ws {
             return None;
         }
-        // Parse attribute name (valid XML 1.0 Name)
+        // Parse attribute name (valid XML Namespaces 1.0 QName, plus the
+        // pre-2026-10-15 legacy `urn:jas:1:<NCName>` spelling this app wrote,
+        // matching Swift `normalizeLegacyJasAttributes`).
         let name_end = input.find(|c: char| !is_xml_name_char(c)).unwrap_or(input.len());
         let name = &input[..name_end];
-        if !is_valid_xml_name(name) {
+        if !is_valid_xml_qname(name)
+            && !name.strip_prefix("urn:jas:1:").is_some_and(is_valid_xml_ncname)
+        {
             return None;
         }
         input = input[name_end..].trim_start_matches(XML_WS);
@@ -4453,7 +4507,7 @@ fn em_value(s: &str) -> Option<f64> {
 
 fn parse_tspan_fill(node: &XmlNode) -> Option<crate::geometry::tspan::TspanFill> {
     let val = node.attrs.get("fill")?;
-    if trim_svg_ws(val).eq_ignore_ascii_case("none") {
+    if matches!(trim_svg_ws(val).to_ascii_lowercase().as_str(), "none" | "transparent") {
         return Some(crate::geometry::tspan::TspanFill::None);
     }
     if let Some(fill) = parse_text_fill(node) {
@@ -4516,7 +4570,7 @@ fn parse_tspan_stroke(node: &XmlNode, parent_stroke: Option<&Stroke>) -> Option<
     }
     let mut stop_alpha = 1.0f64;
     let color = if let Some(val) = node.attrs.get("stroke") {
-        if trim_svg_ws(val).eq_ignore_ascii_case("none") {
+        if matches!(trim_svg_ws(val).to_ascii_lowercase().as_str(), "none" | "transparent") {
             return Some(crate::geometry::tspan::TspanStroke::None);
         }
         if let Some(gid) = paint_url_id(val) {
@@ -6505,6 +6559,12 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
         worn_as_saved: Vec<Option<Transform>>,
     }
 
+    fn hoist_transformed_child_id(common: &mut CommonProps, child: &mut Rc<Element>) {
+        if common.id.is_none() && child.common().id.is_some() {
+            common.id = Rc::make_mut(child).common_mut().id.take();
+        }
+    }
+
     fn finish_group(frame: GFrame<'_>) -> Option<Element> {
         let node = frame.node;
         let common = frame.common;
@@ -6518,8 +6578,11 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         .unwrap_or(Transform::IDENTITY);
                     let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
-                    let mut t = crate::geometry::live::TransformedElem::new(children.remove(0), matrix, scale_strokes);
-                    t.common = CommonProps { transform: own, ..common };
+                    let mut child = children.remove(0);
+                    let mut wrap_common = CommonProps { transform: own, ..common };
+                    hoist_transformed_child_id(&mut wrap_common, &mut child);
+                    let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
+                    t.common = wrap_common;
                     Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
                 } else {
                     None
@@ -6552,8 +6615,11 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         None => (common.transform.unwrap_or(Transform::IDENTITY), None),
                     };
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
-                    let mut t = crate::geometry::live::TransformedElem::new(children.remove(0), matrix, scale_strokes);
-                    t.common = CommonProps { transform: own, ..common };
+                    let mut child = children.remove(0);
+                    let mut wrap_common = CommonProps { transform: own, ..common };
+                    hoist_transformed_child_id(&mut wrap_common, &mut child);
+                    let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
+                    t.common = wrap_common;
                     Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
                 } else {
                     let group_mode = node.attrs.get("inkscape:groupmode").cloned();
@@ -6610,8 +6676,11 @@ fn parse_element(root: &XmlNode) -> Option<Element> {
                         .unwrap_or(Transform::IDENTITY);
                     let own = parse_matrix_attr(node, "data-jas-own-transform").or(common.transform);
                     let scale_strokes = node.attrs.get("data-jas-scale-strokes").map(|v| v == "true").unwrap_or(false);
-                    let mut t = crate::geometry::live::TransformedElem::new(src_children.remove(0), matrix, scale_strokes);
-                    t.common = CommonProps { transform: own, ..common };
+                    let mut child = src_children.remove(0);
+                    let mut wrap_common = CommonProps { transform: own, ..common };
+                    hoist_transformed_child_id(&mut wrap_common, &mut child);
+                    let mut t = crate::geometry::live::TransformedElem::new(child, matrix, scale_strokes);
+                    t.common = wrap_common;
                     return Err(Some(Element::Live(crate::geometry::live::LiveVariant::Transformed(t)))
                         .map(|e| apply_gradient_attrs(node, e))
                         .map(|e| apply_clip_and_mask_attrs(node, e)));
@@ -7930,7 +7999,7 @@ fn strip_css_comments(s: &str) -> String {
     let b = s.as_bytes();
     let n = b.len();
     let is_prev_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c >= 0x80;
-    let is_nxt_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c == b'\\' || c == b'(' || c >= 0x80;
+    let is_nxt_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-' || c == b'\\' || c == b'(' || c == b'%' || c >= 0x80;
     let mut i = 0;
     let mut copy_from = 0;
     while i < n {
@@ -11580,7 +11649,8 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
     let mut seen_variant = false;
     let mut seen_weight = false;
     let mut seen_stretch = false;
-    let mut normals = 0usize;
+    // Before the size: a style, a variant, a weight and a width, or `normal` for one.
+    let mut words = 0usize;
     let b = s.as_bytes();
     let n = b.len();
     let mut i = 0usize;
@@ -11593,12 +11663,7 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
             break tok;
         }
         match low.as_str() {
-            "normal" => {
-                let used = normals + seen_style as usize + seen_variant as usize + seen_weight as usize + seen_stretch as usize;
-                if used >= 4 { return None; }
-                normals += 1;
-                i = next_i;
-            }
+            "normal" => i = next_i,
             "italic" => {
                 if seen_style { return None; }
                 seen_style = true;
@@ -11654,7 +11719,9 @@ fn expand_css_font_shorthand(raw: &str) -> Option<[(&'static str, String); 6]> {
                 break tok;
             }
         }
+        words += 1;
     };
+    if words > 4 { return None; }
     let size_low = size_tok.to_ascii_lowercase();
     let size_norm = if matches!(
         size_low.as_str(),
@@ -11997,14 +12064,58 @@ fn is_valid_css_font_family(raw: &str) -> bool {
     true
 }
 
+/// Decodes the escapes of a CSS value inside its words, so that `\72 ed` is
+/// `red` and `#\66 00` is `#f00` (CSS Syntax 3 §4.3.7). A string and an
+/// unquoted `url()` stay as they are, and so does an escape that would not be a
+/// letter of a word: a sign, or a digit where a word can not hold one (first,
+/// after a first `-`, or in a number).
+fn css_unescape_words(s: &str) -> String {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || !c.is_ascii();
+    let mut out = String::with_capacity(s.len());
+    // Where the word that `out` ends with begins.
+    let mut run = 0;
+    let mut i = 0;
+    while let Some(c) = s[i..].chars().next() {
+        let mut end = i + c.len_utf8();
+        if c == '\'' || c == '"' {
+            end = css_string_end(s, i);
+        } else if let Some(e) = css_unquoted_url_end(s, i) {
+            end = e;
+        } else if c == '\\' && let Some((ch, next)) = css_decode_escape(s, i) {
+            let said = &out[run..];
+            let number = said.trim_start_matches('-').starts_with(|c: char| c.is_ascii_digit());
+            let no_digit = !out[..run].ends_with('#') && (said.is_empty() || said == "-" || number);
+            if word(ch) && !(ch.is_ascii_digit() && no_digit) {
+                out.push(ch);
+                i = next;
+                continue;
+            }
+            end = next;
+        }
+        out.push_str(&s[i..end]);
+        if end > i + c.len_utf8() || !word(c) {
+            run = out.len();
+        }
+        i = end;
+    }
+    out
+}
+
 /// Validate and normalize one CSS/SVG presentation property value against Chrome's
 /// grammar (Row 702). Lowercases accepted keywords while preserving family names,
 /// URLs, and IDs. For the SVG `font-family` attribute (`is_css == false`), any
 /// non-blank value is preserved so files saved by our apps with unquoted names
 /// like `Source Sans 3` or `.SF NS` reopen with their font intact.
 fn normalize_css_presentation_value(prop: &str, raw: &str, allow_css_wide: bool, is_css: bool) -> Option<String> {
-    let s = trim_svg_ws(raw);
-    if s.is_empty() { return None; }
+    let s_raw = trim_svg_ws(raw);
+    if s_raw.is_empty() { return None; }
+    let unescaped;
+    let s = if prop != "font-family" && s_raw.contains('\\') {
+        unescaped = css_unescape_words(s_raw);
+        unescaped.as_str()
+    } else {
+        s_raw
+    };
     let low = s.to_ascii_lowercase();
     if allow_css_wide && matches!(low.as_str(), "inherit" | "initial" | "unset" | "revert") {
         return Some(low);
@@ -14420,6 +14531,22 @@ fn try_svg_to_document_with_sheet(
                     le.children.push(Rc::new(elem));
                 }
             }
+        }
+    }
+    // The root's own opacity is over the drawing as one picture: on its one
+    // layer, or on a layer round them all.
+    let root_opacity = parse_opacity(&root).clamp(0.0, 1.0);
+    if root_opacity < 1.0 {
+        if let [Element::Layer(only)] = layers.as_mut_slice() {
+            only.common.opacity *= root_opacity;
+        } else if !layers.is_empty() {
+            layers = vec![Element::Layer(LayerElem {
+                children: layers.into_iter().map(Rc::new).collect(),
+                common: CommonProps { opacity: root_opacity, ..CommonProps::default() },
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+            })];
         }
     }
     // SVG has no artboards concept. Parsed SVG documents produce
@@ -16947,7 +17074,15 @@ mod tests {
         assert!(svg.contains("stroke-width=\"4\""), "drawn rect must keep unscaled stroke width: {svg}");
         assert!(svg.contains("data-jas-transformed-source=\"true\""), "source child must ride hidden beside drawn shape: {svg}");
         assert_eq!(svg.matches("id=\"c\"").count(), 1, "drawn shape must not duplicate child id: {svg}");
-        assert_eq!(svg_to_document(&svg).layers, doc.layers, "round-trip must restore operation whole: {svg}");
+        let mut hoisted_child = child.clone();
+        hoisted_child.common_mut().id = None;
+        let mut expected_w = TransformedElem::new(Rc::new(hoisted_child.clone()), Transform::scale(2.0, 3.0), false);
+        expected_w.common.id = Some("c".into());
+        assert_eq!(
+            svg_to_document(&svg).layers,
+            make_doc(vec![Element::Live(LiveVariant::Transformed(expected_w))]).layers,
+            "round-trip must hoist legacy child id and restore operation whole: {svg}"
+        );
 
         // 2. With own transform W: outer <g> carries transform="W" (not W*M) and round-trips whole.
         let mut moved = TransformedElem::new(Rc::new(child.clone()), Transform::scale(2.0, 3.0), false);
@@ -16965,7 +17100,13 @@ mod tests {
         let doc3 = make_doc(vec![Element::Live(LiveVariant::Transformed(sheared))]);
         let svg3 = document_to_svg(&doc3);
         assert!(svg3.contains("<path d=\""), "sheared OFF rect draws as path for foreign viewers: {svg3}");
-        assert_eq!(svg_to_document(&svg3).layers, doc3.layers, "sheared OFF round-trip: {svg3}");
+        let mut expected_sheared = TransformedElem::new(Rc::new(hoisted_child.clone()), Transform::shear(0.5, 0.0), false);
+        expected_sheared.common.id = Some("c".into());
+        assert_eq!(
+            svg_to_document(&svg3).layers,
+            make_doc(vec![Element::Live(LiveVariant::Transformed(expected_sheared))]).layers,
+            "sheared OFF round-trip: {svg3}"
+        );
 
         // 4. Nested OFF inside OFF draws once without nested source bloat and reopens nested whole.
         let inner = Element::Live(LiveVariant::Transformed(
@@ -16977,7 +17118,16 @@ mod tests {
         let doc4 = make_doc(vec![outer]);
         let svg4 = document_to_svg(&doc4);
         assert!(svg4.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "nested OFF drawn geometry: {svg4}");
-        assert_eq!(svg_to_document(&svg4).layers, doc4.layers, "nested OFF round-trip: {svg4}");
+        let expected_inner = Element::Live(LiveVariant::Transformed(
+            TransformedElem::new(Rc::new(hoisted_child), Transform::scale(2.0, 1.0), false)
+        ));
+        let mut expected_outer = TransformedElem::new(Rc::new(expected_inner), Transform::scale(1.0, 3.0), false);
+        expected_outer.common.id = Some("c".into());
+        assert_eq!(
+            svg_to_document(&svg4).layers,
+            make_doc(vec![Element::Live(LiveVariant::Transformed(expected_outer))]).layers,
+            "nested OFF round-trip: {svg4}"
+        );
 
         // 5. OFF wrapping a live copy (<use href="#o"/>) resolves and maps the original for foreign viewers.
         let master = Element::Rect(RectElem {
@@ -19341,7 +19491,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/unread_parts.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid JSON");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 30);
+        assert!(cases.len() >= 32);
 
         let ws = crate::interpreter::workspace::Workspace::load().expect("workspace.json loads");
         let dlg_spec = ws.dialog("open_unread_notice").expect("open_unread_notice dialog exists");
@@ -19438,7 +19588,7 @@ mod damaged_path_data_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_open_notice/broken_xml.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid broken_xml.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert_eq!(cases.len(), 76);
+        assert_eq!(cases.len(), 112);
         let notice = &data["refused_notice"];
         let paste_notice = &data["paste_refused_notice"];
         let filename = notice["filename"].as_str().unwrap();
@@ -20455,7 +20605,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/spellings.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid spellings.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 463);
+        assert!(cases.len() >= 536);
         each_twin(cases);
     }
 
@@ -20655,7 +20805,7 @@ mod clip_path_and_mask_save_tests {
         let raw = include_str!(concat!("../../../test_fixtures/", "svg_css/css_transform.json"));
         let data: serde_json::Value = serde_json::from_str(raw).expect("valid css_transform.json");
         let cases = data["cases"].as_array().expect("cases array");
-        assert!(cases.len() >= 142);
+        assert!(cases.len() >= 143);
         each_twin(cases);
     }
 
@@ -21319,5 +21469,164 @@ mod clip_path_and_mask_save_tests {
         assert_eq!(sp_init.font_weight.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_style.as_deref(), Some("normal"));
         assert_eq!(sp_init.font_variant.as_deref(), Some("normal"));
+    }
+
+    #[test]
+    fn scaled_shape_mask_corpus() {
+        use crate::document::document::ElementPath;
+        use crate::document::op_apply::wrap_scale_over_paths;
+        use crate::geometry::test_json::{document_to_test_json, test_json_to_document};
+        use serde_json::Value;
+
+        fn find_mask<'a>(node: &'a XmlNode) -> Option<&'a XmlNode> {
+            if strip_ns(&node.tag) == "mask" && node.attrs.get("id").map(String::as_str) == Some("jas-m1") {
+                return Some(node);
+            }
+            for ch in &node.children {
+                if let Some(found) = find_mask(ch) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+
+        fn collect_helpers(node: &XmlNode, unlinks: &mut Vec<String>, bbox_rects: &mut Vec<(f64, f64, f64, f64)>) {
+            match node.attrs.get("data-jas-mask-helper").map(String::as_str) {
+                Some("unlink") => unlinks.push(node.attrs.get("transform").cloned().unwrap_or_default()),
+                Some("bbox") if strip_ns(&node.tag) == "rect" => {
+                    let g = |k: &str| node.attrs.get(k).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+                    bbox_rects.push((g("x"), g("y"), g("width"), g("height")));
+                }
+                _ => {}
+            }
+            for ch in &node.children {
+                collect_helpers(ch, unlinks, bbox_rects);
+            }
+        }
+
+        fn parse_matrix_nums(raw: &str) -> Vec<f64> {
+            let trimmed = raw.trim();
+            let inner = trimmed
+                .strip_prefix("matrix(")
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or_else(|| panic!("expected matrix(...), got {raw:?}"));
+            inner
+                .split(|c: char| c == ',' || c.is_ascii_whitespace())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.parse::<f64>().unwrap_or_else(|e| panic!("bad float {s:?}: {e}")))
+                .collect()
+        }
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/scaled_shape_mask.json"));
+        let root: Value = serde_json::from_str(raw).expect("parse scaled_shape_mask.json");
+
+        let wrap_cases = root["wrap_cases"].as_array().expect("wrap_cases array");
+        assert!(!wrap_cases.is_empty());
+        for case in wrap_cases {
+            let name = case["name"].as_str().unwrap_or("<unnamed>");
+            let doc = test_json_to_document(&serde_json::to_string(&case["document"]).unwrap());
+            let paths: Vec<ElementPath> = case["paths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| p.as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect())
+                .collect();
+            let m = &case["matrix"];
+            let matrix = Transform {
+                a: m["a"].as_f64().unwrap(),
+                b: m["b"].as_f64().unwrap(),
+                c: m["c"].as_f64().unwrap(),
+                d: m["d"].as_f64().unwrap(),
+                e: m["e"].as_f64().unwrap(),
+                f: m["f"].as_f64().unwrap(),
+            };
+            let scale_strokes = case["scale_strokes"].as_bool().unwrap();
+            let corners = match &case["corners"] {
+                Value::Null => None,
+                Value::Array(a) => Some((a[0].as_f64().unwrap(), a[1].as_f64().unwrap())),
+                other => panic!("{name}: unexpected corners {other}"),
+            };
+            let out = wrap_scale_over_paths(&doc, &paths, &matrix, scale_strokes, corners);
+            let got: Value = serde_json::from_str(&document_to_test_json(&out)).unwrap();
+            assert_eq!(got, case["expected"], "{name}: wrapped document mismatch");
+        }
+
+        let svg_cases = root["svg_mask_cases"].as_array().expect("svg_mask_cases array");
+        assert!(!svg_cases.is_empty());
+        for case in svg_cases {
+            let name = case["name"].as_str().unwrap_or("<unnamed>");
+            let doc = test_json_to_document(&serde_json::to_string(&case["document"]).unwrap());
+            let svg = document_to_svg(&doc);
+            let tree = parse_xml(&svg).unwrap_or_else(|| panic!("{name}: parse_xml failed"));
+            let mask_node = find_mask(&tree).unwrap_or_else(|| panic!("{name}: missing jas-m1"));
+            let attr_f = |k: &str| mask_node.attrs.get(k).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
+            let (mx, my, mw, mh) = (attr_f("x"), attr_f("y"), attr_f("width"), attr_f("height"));
+            let mut unlinks = Vec::new();
+            let mut bbox_rects = Vec::new();
+            collect_helpers(mask_node, &mut unlinks, &mut bbox_rects);
+
+            if case["expect_unlink_matrix_px"].is_null() {
+                assert!(unlinks.is_empty(), "{name}: expected no unlink helper, got {unlinks:?}");
+            } else {
+                let exp: Vec<f64> = case["expect_unlink_matrix_px"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_f64().unwrap())
+                    .collect();
+                assert_eq!(unlinks.len(), 1, "{name}: expected 1 unlink helper, got {unlinks:?}");
+                let got = parse_matrix_nums(&unlinks[0]);
+                assert_eq!(got.len(), 6, "{name}: matrix length");
+                for (idx, (gv, ev)) in got.iter().zip(exp.iter()).enumerate() {
+                    assert!((gv - ev).abs() <= 1e-3, "{name}: unlink[{idx}]={gv}, expected {ev}");
+                }
+            }
+
+            if let Some(cov) = case["expect_mask_covers_px"].as_array() {
+                let (x0, y0, x1, y1) = (
+                    cov[0].as_f64().unwrap(),
+                    cov[1].as_f64().unwrap(),
+                    cov[2].as_f64().unwrap(),
+                    cov[3].as_f64().unwrap(),
+                );
+                assert!(mx <= x0 + 0.05, "{name}: mask x={mx} > {x0}");
+                assert!(my <= y0 + 0.05, "{name}: mask y={my} > {y0}");
+                assert!(mx + mw >= x1 - 0.05, "{name}: mask x+w={} < {x1}", mx + mw);
+                assert!(my + mh >= y1 - 0.05, "{name}: mask y+h={} < {y1}", my + mh);
+            }
+
+            if let Some(hole) = case["expect_bbox_hole_rect_px"].as_array() {
+                assert_eq!(bbox_rects.len(), 1, "{name}: expected 1 bbox hole rect, got {bbox_rects:?}");
+                let (rx, ry, rw, rh) = bbox_rects[0];
+                let got = [rx, ry, rw, rh];
+                for (i, gv) in got.iter().enumerate() {
+                    let ev = hole[i].as_f64().unwrap();
+                    assert!((gv - ev).abs() <= 0.05, "{name}: hole[{i}]={gv}, expected {ev}");
+                }
+            }
+
+            if let Some(exp_rt) = case["expect_roundtrip_mask"].as_object() {
+                let reopened = svg_to_document(&svg);
+                let mask_on_layer = case["mask_on_layer"].as_bool().unwrap_or(false);
+                let (orig_m, back_m) = if mask_on_layer {
+                    (doc.layers[0].common().mask.as_deref(), reopened.layers[0].common().mask.as_deref())
+                } else {
+                    (
+                        doc.layers[0].children().unwrap()[0].common().mask.as_deref(),
+                        reopened.layers[0].children().unwrap()[0].common().mask.as_deref(),
+                    )
+                };
+                let orig_m = orig_m.unwrap_or_else(|| panic!("{name}: missing orig mask"));
+                let back_m = back_m.unwrap_or_else(|| panic!("{name}: mask lost on round-trip"));
+                assert_eq!(back_m.clip, exp_rt["clip"].as_bool().unwrap(), "{name}: clip");
+                assert_eq!(back_m.invert, exp_rt["invert"].as_bool().unwrap(), "{name}: invert");
+                assert_eq!(back_m.linked, exp_rt["linked"].as_bool().unwrap(), "{name}: linked");
+                assert_eq!(
+                    std::mem::discriminant(&*orig_m.subtree),
+                    std::mem::discriminant(&*back_m.subtree),
+                    "{name}: subtree kind changed on round-trip"
+                );
+            }
+        }
     }
 }

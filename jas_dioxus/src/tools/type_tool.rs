@@ -78,7 +78,7 @@ impl TypeTool {
         if session.target != EditTarget::Text {
             return None;
         }
-        let Element::Text(t) = model.document().get_element(&session.path)? else { return None };
+        let Element::Text(t) = model.document().get_element(&session.current_path())? else { return None };
         let mut t = t.clone();
         // The session's letters, where they are ahead of the document's.
         if t.content() != session.content {
@@ -122,7 +122,7 @@ impl TypeTool {
     /// element's text. Returns 0 if there is no active session.
     fn cursor_at(&self, model: &Model, x: f64, y: f64) -> usize {
         let Some((t, lay)) = self.build_layout(model) else { return 0; };
-        let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.path, x, y)) else { return 0; };
+        let Some((x, y)) = self.session.as_ref().and_then(|s| point_in_element(model.document(), &s.current_path(), x, y)) else { return 0; };
         let cm = crate::algorithms::text_runs::CaseMap::for_text(&t);
         if crate::algorithms::text_runs::is_nudged(&t) {
             let ranges = crate::algorithms::text_runs::moved_ranges(&t, &crate::text_measure::face_measurer);
@@ -144,7 +144,7 @@ impl TypeTool {
 
     fn select_editing_element(&self, model: &mut Model) {
         let Some(session) = self.session.as_ref() else { return; };
-        Controller::select_element(model, &session.path);
+        Controller::select_element(model, &session.current_path());
     }
 
     /// Begin a new editing session on the element at `path` (which must be
@@ -161,8 +161,8 @@ impl TypeTool {
     }
 
     fn open_session(&mut self, model: &mut Model, path: Vec<usize>, content: String, cursor: usize) {
-        let session = TextEditSession::new(path.clone(), EditTarget::Text, content, cursor, now_ms());
-        model.begin_typing(path, session.open.clone());
+        let session = TextEditSession::new(path, EditTarget::Text, content, cursor, now_ms());
+        model.begin_typing(session.shared_path.clone(), session.open.clone());
         self.session.set(session);
     }
 
@@ -208,7 +208,7 @@ impl TypeTool {
     /// than collapsing to a plain insert. Otherwise it falls through
     /// to the flat `insert` path.
     pub fn paste_text(&mut self, model: &mut Model, text: &str) -> bool {
-        let Some(path) = self.session.as_ref().map(|s| s.path.clone()) else { return false };
+        let Some(path) = self.session.as_ref().map(|s| s.current_path()) else { return false };
         // Nothing to paste is the session's to do nothing with.
         if text.is_empty() { return true; }
         // Rich-paste preference order:
@@ -364,7 +364,7 @@ impl CanvasTool for TypeTool {
         // or end the session and re-process the click.
         if let Some(session) = self.session.as_ref() {
             // Is the click inside the editing element's draw bounds?
-            let same_elem_path = session.path.clone();
+            let same_elem_path = session.current_path();
             let in_elem = if let Some(Element::Text(t)) = model.document().get_element(&same_elem_path)
                 && let Some((x, y)) = point_in_element(model.document(), &same_elem_path, x, y) {
                 let (tx, ty, tw, th) = text_draw_bounds(t);
@@ -750,7 +750,7 @@ impl CanvasTool for TypeTool {
 
         // The letters are drawn through every transform above them and their
         // own, so the caret and the highlights are too.
-        let frame = accumulated_transform(model.document(), &session.path, true);
+        let frame = accumulated_transform(model.document(), &session.current_path(), true);
         if let Some(m) = &frame { ctx.transform(m); }
 
         let sel_color = selection_color_css(&t);
@@ -1067,6 +1067,39 @@ mod tests {
         let mut model = model;
         model.edit_document(hidden(&model));
         assert!(!tool.is_editing(), "CONTROL: the same write to the document itself ends it");
+    }
+
+    #[test]
+    fn structural_edit_in_a_copy_does_not_shift_live_typing_path() {
+        use crate::document::op_apply::op_apply as apply_op;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg"><text id="t1" x="10" y="20" font-size="12">same</text><text id="t2" x="10" y="80" font-size="12">same</text><text id="t3" x="10" y="140" font-size="12">same</text></svg>"#;
+        let mut model = Model::new(crate::geometry::svg::svg_to_document(svg), None);
+        let mut tool = TypeTool::new();
+        let (tx, ty) = match model.document().get_element(&vec![0, 2]).unwrap() {
+            Element::Text(t) => (t.x + 2.0, t.y + 4.0),
+            other => panic!("expected Text, got {other:?}"),
+        };
+        tool.on_press(&mut model, tx, ty, false, false);
+        tool.on_release(&mut model, tx, ty, false, false);
+        assert!(tool.is_editing());
+        assert_eq!(tool.session.as_ref().unwrap().current_path(), vec![0, 2]);
+        // Pre-flight dry run on a clone (as panel_behavior.rs does) must NOT mutate the live session's path.
+        let mut dry = model.clone();
+        dry.begin_txn();
+        apply_op(&mut dry, &serde_json::json!({"op": "delete_at", "path": [0, 0]})).unwrap();
+        dry.commit_txn();
+        assert_eq!(tool.session.as_ref().unwrap().current_path(), vec![0, 2], "H1: dry-run clone must not shift live typing path");
+        // Now run the real delete on model: t3 moves [0, 2] -> [0, 1], not [0, 0].
+        model.begin_txn();
+        apply_op(&mut model, &serde_json::json!({"op": "delete_at", "path": [0, 0]})).unwrap();
+        model.commit_txn();
+        assert!(tool.is_editing());
+        assert_eq!(tool.session.as_ref().unwrap().current_path(), vec![0, 1]);
+        tool.on_key_event(&mut model, "!", KeyMods::default());
+        let Element::Text(t2) = model.document().get_element(&vec![0, 0]).unwrap() else { panic!() };
+        let Element::Text(t3) = model.document().get_element(&vec![0, 1]).unwrap() else { panic!() };
+        assert_eq!(t2.content(), "same", "t2 must remain untouched");
+        assert!(t3.content().contains('!'), "keystroke must land in t3, got {:?}", t3.content());
     }
 
     /// Typing that ended shows everywhere at once: no caret, no session for a

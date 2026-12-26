@@ -300,6 +300,9 @@ pub struct TextEditSession {
     /// out when another command leaves nothing to type in
     /// (`Model::begin_typing`); [`SessionSlot`] then reads as empty.
     pub open: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Live path of the edited text element, shared with `Model` so structural
+    /// edits can remap it in place without detaching the tool's session.
+    pub shared_path: std::rc::Rc<std::cell::RefCell<ElementPath>>,
 }
 
 /// What a type tool's press may open (TYPE_TOOL.md, What a click opens): the
@@ -385,7 +388,9 @@ impl SessionSlot {
         self.0.as_ref().filter(|s| s.open.get())
     }
     pub fn as_mut(&mut self) -> Option<&mut TextEditSession> {
-        self.0.as_mut().filter(|s| s.open.get())
+        let s = self.0.as_mut().filter(|s| s.open.get())?;
+        s.path = s.shared_path.borrow().clone();
+        Some(s)
     }
     pub fn is_some(&self) -> bool {
         self.as_ref().is_some()
@@ -399,6 +404,7 @@ impl TextEditSession {
     pub fn new(path: ElementPath, target: EditTarget, content: String, insertion: usize, blink_epoch_ms: f64) -> Self {
         let n = content.chars().count();
         let insertion = insertion.min(n);
+        let shared_path = std::rc::Rc::new(std::cell::RefCell::new(path.clone()));
         Self {
             path,
             target,
@@ -414,7 +420,13 @@ impl TextEditSession {
             pending_override: None,
             pending_char_start: None,
             open: std::rc::Rc::new(std::cell::Cell::new(true)),
+            shared_path,
         }
+    }
+
+    /// Current element path, reflecting any structural remaps applied by `Model`.
+    pub fn current_path(&self) -> ElementPath {
+        self.shared_path.borrow().clone()
     }
 
     /// Prime the next-typed-character state. Non-`None` fields of
@@ -709,7 +721,8 @@ impl TextEditSession {
     /// absorbs everything and everything else drops.
     pub fn apply_to_document(&self, doc: &Document) -> Option<Document> {
         use crate::geometry::tspan::reconcile_content;
-        let elem = doc.get_element(&self.path)?;
+        let path = self.current_path();
+        let elem = doc.get_element(&path)?;
         let new_elem = match (self.target, elem) {
             (EditTarget::Text, Element::Text(t)) => {
                 let reconciled = reconcile_content(&t.tspans, &self.content);
@@ -725,7 +738,7 @@ impl TextEditSession {
             }
             _ => return None,
         };
-        Some(doc.replace_element(&self.path, new_elem))
+        Some(doc.replace_element(&path, new_elem))
     }
 
     /// Apply the pending next-typed-character override to the range

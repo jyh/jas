@@ -220,7 +220,7 @@ def test_style_open_func_not_split_in_flatten_and_unread():
 
 
 def test_svg_spellings_corpus():
-    _each_twin(SPELLINGS_PATH, 461)
+    _each_twin(SPELLINGS_PATH, 536)
 
 
 def test_text_range_translucent_color_folds_alpha_into_opacity():
@@ -464,7 +464,7 @@ def test_color_from_hex_rejects_short_and_multi_hash():
 
 
 def test_svg_css_transform_corpus():
-    _each_twin(TRANSFORM_PATH, 142)
+    _each_twin(TRANSFORM_PATH, 143)
 
 
 def _in_family(attribute):

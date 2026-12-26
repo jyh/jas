@@ -400,6 +400,192 @@
       "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:日本=\"u\" xmlns:é=\"v\"><日本:g/><é:rect é:k=\"1\"/><rect width=\"10\" height=\"10\"/></svg>",
       "well_formed": true,
       "expected_elements": 1
+    },
+    {
+      "name": "tag_double_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><a:b:c/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "tag_trailing_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><a:/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "tag_leading_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><:a/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "tag_digit_after_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><a:1/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "attr_double_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect a:b:c=\"1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "attr_trailing_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect a:=\"1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "attr_leading_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect :a=\"1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "attr_digit_after_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect a:1=\"1\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "xmlns_trailing_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:=\"http://example.com/a\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "pi_colon_in_prolog",
+      "svg": "<?a:b x?><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "pi_colon_in_body",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><?a:b x?><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "pi_colon_in_epilog",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg><?a:b x?>",
+      "well_formed": false
+    },
+    {
+      "name": "tag_two_colons_together",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><a::b/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "pi_leading_colon_in_prolog",
+      "svg": "<?:a x?><svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "old_jas_attribute_with_a_second_colon",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><g urn:jas:1:a:b=\"1\"><rect width=\"10\" height=\"10\"/></g></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "duplicate_xlink_href_two_prefixes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" xmlns:n=\"http://www.w3.org/1999/xlink\"><defs><rect id=\"a\" width=\"10\" height=\"10\"/><rect id=\"b\" width=\"20\" height=\"20\"/></defs><use xlink:href=\"#a\" n:href=\"#b\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "duplicate_xlink_href_undeclared_and_alias",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:n=\"http://www.w3.org/1999/xlink\"><defs><rect id=\"a\" width=\"10\" height=\"10\"/><rect id=\"b\" width=\"20\" height=\"20\"/></defs><use xlink:href=\"#a\" n:href=\"#b\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "empty_xmlns_xlink_prefix",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"\"><defs><rect id=\"a\" width=\"10\" height=\"10\"/></defs><use xlink:href=\"#a\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "duplicate_expanded_attr_two_prefixes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:p=\"http://example.com/ns\" xmlns:q=\"http://example.com/ns\"><rect p:k=\"1\" q:k=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "empty_xmlns_custom_prefix",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "reserved_xmlns_xml_wrong_uri",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xml=\"http://example.com/x\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "reserved_xmlns_prefix_declared",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xmlns=\"http://example.com/x\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "valid_rebound_xlink_and_alias_distinct_ns",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://example.com/other\" xmlns:n=\"http://www.w3.org/1999/xlink\"><defs><rect id=\"a\" width=\"10\" height=\"10\"/></defs><use xlink:href=\"#b\" n:href=\"#a\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "valid_distinct_undeclared_prefixes_same_local",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect p:k=\"1\" q:k=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "valid_default_xmlns_empty_unbind",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"10\" height=\"10\"/><metadata xmlns=\"\"><a/></metadata></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "element_prefix_xmlns",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><xmlns:g/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "default_xmlns_is_the_xml_name",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><g xmlns=\"http://www.w3.org/XML/1998/namespace\"/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "default_xmlns_is_the_xmlns_name",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><g xmlns=\"http://www.w3.org/2000/xmlns/\"/><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "prefix_bound_to_the_xml_name",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"http://www.w3.org/XML/1998/namespace\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "prefix_bound_to_the_xmlns_name",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"http://www.w3.org/2000/xmlns/\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "valid_xml_prefix_declared_with_its_own_name",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xml=\"http://www.w3.org/XML/1998/namespace\"><rect width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "valid_two_prefixes_of_one_name_two_attributes",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"http://example.com/ns\" xmlns:b=\"http://example.com/ns\"><rect a:k=\"1\" b:j=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "duplicate_expanded_attr_among_thirty",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"http://example.com/ns\" xmlns:b=\"http://example.com/ns\"><rect a:k0=\"1\" a:k1=\"1\" a:k2=\"1\" a:k3=\"1\" a:k4=\"1\" a:k5=\"1\" a:k6=\"1\" a:k7=\"1\" a:k8=\"1\" a:k9=\"1\" a:k10=\"1\" a:k11=\"1\" a:k12=\"1\" a:k13=\"1\" a:k14=\"1\" a:k15=\"1\" a:k16=\"1\" a:k17=\"1\" a:k18=\"1\" a:k19=\"1\" a:k20=\"1\" a:k21=\"1\" a:k22=\"1\" a:k23=\"1\" a:k24=\"1\" a:k25=\"1\" a:k26=\"1\" a:k27=\"1\" a:k28=\"1\" a:k29=\"1\" b:k0=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "duplicate_expanded_attr_bound_again_inside",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"http://example.com/ns\" xmlns:b=\"http://example.com/other\"><rect xmlns:b=\"http://example.com/ns\" a:k=\"1\" b:k=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
+    },
+    {
+      "name": "valid_two_prefixes_bound_apart_inside",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"http://example.com/ns\" xmlns:b=\"http://example.com/ns\"><rect xmlns:b=\"http://example.com/other\" a:k=\"1\" b:k=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": true,
+      "expected_elements": 1
+    },
+    {
+      "name": "duplicate_expanded_attr_beside_an_entity",
+      "svg": "<!DOCTYPE svg [<!ENTITY e \"http://example.com/ns\">]><svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:a=\"http://example.com/ns\" xmlns:b=\"&e;\"><rect a:k=\"1\" b:k=\"2\" width=\"10\" height=\"10\"/></svg>",
+      "well_formed": false
     }
   ],
   "refused_notice": {
@@ -434,7 +620,7 @@
       "<!bang><svg>", "<!DOCTYPE svg [<!ENTITY a \"]>\">]><svg>", "<!DOCTYPE svg [<!-- ' ]> --> ]>\n<svg>"
     ],
     "begins_as_text": [
-      "<svg", " <svg", "<svgx>", "<SVG>", "< svg>", "</svg>", "<a:b:svg>", "<1:svg>", "<svg:g>", "<<s:svg>",
+      "<svg", " <svg", "<svgx>", "<SVG>", "< svg>", "</svg>", "<a:b:svg>", "<:svg>", "<svg:>", "<1:svg>", "<svg:g>", "<<s:svg>",
       "<svg\u00a0>", "<svg\f>", "\f<svg>", "\u00a0<svg>", "x<svg>", "<html><svg>",
       "<!-- <svg>", "<? <svg>", "<!DOCTYPE svg [ <svg>", "<!DOCTYPE svg \"><svg>"
     ]

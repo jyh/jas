@@ -1,0 +1,1064 @@
+{
+  "description": "Item 267: editing_target.mask_path, mask_isolation_path, and active text-typing session path must track their target element across all seven structural edit operations (and undo/redo), closing rather than clamping when the target is deleted.",
+  "cases": [
+    {
+      "name": "mask_moved_by_move_elements",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "move_elements", "paths": [[0, 2]], "parent": [0], "index": 1},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 2],
+        "mask_isolation": [0, 2],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "mask_shifted_by_delete_above",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0],
+        "mask_isolation": [0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "mask_target_itself_deleted",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 1]},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": null,
+        "mask_isolation": null,
+        "stroke_in_mask_of_id": null,
+        "stroke_in_layer_index": 0,
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "mask_target_deleted_last_no_crash",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 1]},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": null,
+        "mask_isolation": null,
+        "stroke_in_mask_of_id": null,
+        "stroke_in_layer_index": 0
+      }
+    },
+    {
+      "name": "mask_control_nothing_moves",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 2]},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "b"
+      }
+    },
+    {
+      "name": "mask_shifted_then_undo_and_redo",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]},
+        {"undo": true},
+        {"redo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0],
+        "mask_isolation": [0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "mask_undo_restores_original_path",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0, "masked": true},
+        {"type": "rect", "id": "b", "x": 20, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "a"
+      }
+    },
+    {
+      "name": "mask_wrapped_in_group_and_unpacked",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "wrap_in_group", "paths": [[0, 1]], "id": "g1"},
+        {"op": "unpack_group_at", "path": [0, 1]},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "b"
+      }
+    },
+    {
+      "name": "mask_insert_at_and_wrap_in_layer",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "insert_at", "parent_path": [0], "index": 0, "element": {"Rect": {"x": 0.0, "y": 0.0, "width": 5.0, "height": 5.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "fill_gradient": null, "stroke_gradient": null, "common": {"opacity": 1.0, "mode": "normal", "transform": null, "locked": false, "visibility": "Preview", "mask": null, "name": null, "id": "ins"}}}},
+        {"op": "wrap_in_layer", "paths": [[0, 2]], "name": "L2", "id": "l2"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [1, 0],
+        "mask_isolation": [1, 0],
+        "stroke_in_mask_of_id": "b"
+      }
+    },
+    {
+      "name": "typing_shifted_by_delete_above",
+      "kind": "typing",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "Hello"},
+        {"type": "text", "id": "t2", "x": 10, "y": 80, "content": "Hello"}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"typing_path": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": [0, 0],
+        "text_by_id": {"t1": "Hello!", "t2": "Hello"}
+      }
+    },
+    {
+      "name": "typing_moved_by_move_elements",
+      "kind": "typing",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "Hello"},
+        {"type": "text", "id": "t2", "x": 10, "y": 80, "content": "Hello"}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"typing_path": [0, 1]},
+      "steps": [
+        {"op": "move_elements", "paths": [[0, 2]], "parent": [0], "index": 1},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": [0, 2],
+        "text_by_id": {"t1": "Hello!", "t2": "Hello"}
+      }
+    },
+    {
+      "name": "typing_target_itself_deleted",
+      "kind": "typing",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "Hello"},
+        {"type": "text", "id": "t2", "x": 10, "y": 80, "content": "Hello"}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"typing_path": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 1]},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": null,
+        "text_by_id": {"t2": "Hello"}
+      }
+    },
+    {
+      "name": "typing_control_nothing_moves",
+      "kind": "typing",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "Hello"},
+        {"type": "text", "id": "t2", "x": 10, "y": 80, "content": "Hello"}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"typing_path": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 2]},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": [0, 1],
+        "text_by_id": {"t1": "Hello!"}
+      }
+    },
+    {
+      "name": "typing_shifted_undo_and_wrap",
+      "kind": "typing",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "Hello"},
+        {"type": "text", "id": "t2", "x": 10, "y": 80, "content": "Hello"}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"typing_path": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]},
+        {"undo": true},
+        {"op": "insert_after", "path": [0, 0], "element": {"Rect": {"x": 0.0, "y": 0.0, "width": 5.0, "height": 5.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "fill_gradient": null, "stroke_gradient": null, "common": {"opacity": 1.0, "mode": "normal", "transform": null, "locked": false, "visibility": "Preview", "mask": null, "name": null, "id": "ins"}}}},
+        {"op": "wrap_in_group", "paths": [[0, 2]], "id": "g1"},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": [0, 2, 0],
+        "text_by_id": {"t1": "Hello!", "t2": "Hello"}
+      }
+    },
+    {
+      "name": "align_key_shifted_by_delete_above",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]}
+      ],
+      "expect": {
+        "align_key": [0, 0]
+      }
+    },
+    {
+      "name": "align_key_moved_by_move_elements",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "move_elements", "paths": [[0, 2]], "parent": [0], "index": 1}
+      ],
+      "expect": {
+        "align_key": [0, 2]
+      }
+    },
+    {
+      "name": "align_key_itself_deleted",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 1]}
+      ],
+      "expect": {
+        "align_key": null
+      }
+    },
+    {
+      "name": "align_key_shifted_undo_and_redo",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0]},
+        {"undo": true},
+        {"redo": true}
+      ],
+      "expect": {
+        "align_key": [0, 0]
+      }
+    },
+    {
+      "name": "mask_shifted_by_delete_selection_above",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0],
+        "mask_isolation": [0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "mask_closed_by_delete_selection_of_self",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": null,
+        "mask_isolation": null,
+        "stroke_in_mask_of_id": null,
+        "stroke_in_layer_index": 0,
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "mask_delete_selection_undo_restores_path",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "typing_closed_by_delete_selection_of_self",
+      "kind": "typing",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "Hello"},
+        {"type": "text", "id": "t2", "x": 10, "y": 80, "content": "Hello"}
+      ],
+      "initial_selection": [[0, 1]],
+      "initial_focus": {"typing_path": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": null,
+        "text_by_id": {"t2": "Hello"}
+      }
+    },
+    {
+      "name": "align_key_closed_by_delete_selection",
+      "kind": "align_key",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 1], [0, 2]],
+      "initial_focus": {"align_key": [0, 1]},
+      "steps": [
+        {"op": "delete_selection"}
+      ],
+      "expect": {
+        "align_key": null
+      }
+    },
+    {
+      "name": "align_key_kept_when_child_added_inside_key_group",
+      "kind": "align_key",
+      "items": [
+        {"type": "group", "id": "g", "children": [
+          {"type": "rect", "id": "r1", "x": 0}
+        ]},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"align_key": [0, 0]},
+      "steps": [
+        {"op": "insert_at", "parent_path": [0, 0], "index": 0, "element": {"Rect": {"x": 5.0, "y": 0.0, "width": 5.0, "height": 5.0, "rx": 0.0, "ry": 0.0, "fill": null, "stroke": null, "fill_gradient": null, "stroke_gradient": null, "common": {"opacity": 1.0, "mode": "normal", "transform": null, "locked": false, "visibility": "Preview", "mask": null, "name": null, "id": "ins"}}}}
+      ],
+      "expect": {
+        "align_key": [0, 0]
+      }
+    },
+    {
+      "name": "align_key_kept_when_child_deleted_inside_key_group",
+      "kind": "align_key",
+      "items": [
+        {"type": "group", "id": "g", "children": [
+          {"type": "rect", "id": "r1", "x": 0},
+          {"type": "rect", "id": "r2", "x": 20}
+        ]},
+        {"type": "rect", "id": "c", "x": 100}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"align_key": [0, 0]},
+      "steps": [
+        {"op": "delete_at", "path": [0, 0, 0]}
+      ],
+      "expect": {
+        "align_key": [0, 0]
+      }
+    },
+    {
+      "name": "group_selection_moves_masked_member_into_group",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "group_selection"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 1],
+        "mask_isolation": [0, 0, 1],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "group_selection_shifts_sibling_and_drops_align_key",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 2], "mask_isolation": [0, 2], "align_key": [0, 1]},
+      "steps": [
+        {"op": "group_selection"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "align_key": null,
+        "stroke_in_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "group_selection_undo_restores_focus",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 2]},
+      "steps": [
+        {"op": "group_selection"},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 2],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "ungroup_selection_promotes_member_and_shifts_sibling",
+      "kind": "mask",
+      "items": [
+        {"type": "group", "id": "g0", "children": [
+          {"type": "rect", "id": "a", "x": 0},
+          {"type": "rect", "id": "b", "x": 20, "masked": true}
+        ]},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "ungroup_selection"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 2],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "ungroup_selection_closes_focus_on_destroyed_group",
+      "kind": "mask",
+      "items": [
+        {"type": "group", "id": "g0", "masked": true, "children": [
+          {"type": "rect", "id": "a", "x": 0, "masked": true},
+          {"type": "rect", "id": "b", "x": 20}
+        ]},
+        {"type": "rect", "id": "c", "x": 40}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 0], "mask_isolation": [0, 0], "align_key": [0, 0]},
+      "steps": [
+        {"op": "ungroup_selection"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": null,
+        "mask_isolation": null,
+        "align_key": null,
+        "stroke_in_mask_of_id": null,
+        "stroke_in_layer_index": 0,
+        "untouched_mask_of_id": "a"
+      }
+    },
+    {
+      "name": "ungroup_selection_undo_restores_nested_paths",
+      "kind": "mask",
+      "items": [
+        {"type": "group", "id": "g0", "children": [
+          {"type": "rect", "id": "a", "x": 0},
+          {"type": "rect", "id": "b", "x": 20, "masked": true}
+        ]},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "ungroup_selection"},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 1],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "ungroup_all_flattens_nested_groups_and_remaps_all_focus",
+      "kind": "mask",
+      "items": [
+        {"type": "group", "id": "g1", "children": [
+          {"type": "rect", "id": "a", "x": 0},
+          {"type": "group", "id": "g2", "children": [
+            {"type": "rect", "id": "b", "x": 20, "masked": true}
+          ]}
+        ]},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 1, 0], "mask_isolation": [0, 1], "align_key": [0, 0]},
+      "steps": [
+        {"op": "ungroup_all"},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 2],
+        "align_key": null,
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "ungroup_all_remaps_typing_path",
+      "kind": "typing",
+      "items": [
+        {"type": "group", "id": "g1", "children": [
+          {"type": "rect", "id": "a", "x": 0},
+          {"type": "group", "id": "g2", "children": [
+            {"type": "rect", "id": "b", "x": 20},
+            {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "Nested"}
+          ]}
+        ]}
+      ],
+      "initial_selection": [[0, 0, 1, 1]],
+      "initial_focus": {"typing_path": [0, 0, 1, 1]},
+      "steps": [
+        {"op": "ungroup_all"},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": [0, 2],
+        "text_by_id": {"t1": "Nested!"}
+      }
+    },
+    {
+      "name": "ungroup_all_undo_restores_nested_focus",
+      "kind": "mask",
+      "items": [
+        {"type": "group", "id": "g1", "children": [
+          {"type": "rect", "id": "a", "x": 0},
+          {"type": "group", "id": "g2", "children": [
+            {"type": "rect", "id": "b", "x": 20, "masked": true}
+          ]}
+        ]},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [],
+      "initial_focus": {"editing_target_mask": [0, 0, 1, 0], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "ungroup_all"},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 1, 0],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "copy_selection_shifts_following_mask_typing_and_drops_key",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0, "masked": true},
+        {"type": "rect", "id": "b", "x": 20, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1], "align_key": [0, 0]},
+      "steps": [
+        {"op": "copy_selection", "dx": 5.0, "dy": 5.0},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 2],
+        "mask_isolation": [0, 2],
+        "align_key": null,
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "a"
+      }
+    },
+    {
+      "name": "copy_selection_undo_restores_paths",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "copy_selection", "dx": 5.0, "dy": 5.0},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 1],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "b"
+      }
+    },
+    {
+      "name": "copy_by_ids_shifts_following_mask_typing_and_drops_key",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0, "masked": true},
+        {"type": "rect", "id": "b", "x": 20, "masked": true}
+      ],
+      "initial_selection": [[0, 0], [0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1], "align_key": [0, 1]},
+      "steps": [
+        {"op": "copy_by_ids", "from": ["a"], "dx": 5.0, "dy": 5.0},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 2],
+        "mask_isolation": [0, 2],
+        "align_key": null,
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "a"
+      }
+    },
+    {
+      "name": "copy_by_ids_remaps_typing_path",
+      "kind": "typing",
+      "items": [
+        {"type": "rect", "id": "a", "x": 0},
+        {"type": "rect", "id": "b", "x": 20},
+        {"type": "text", "id": "t1", "x": 10, "y": 20, "content": "ById"}
+      ],
+      "initial_selection": [[0, 2]],
+      "initial_focus": {"typing_path": [0, 2]},
+      "steps": [
+        {"op": "copy_by_ids", "from": ["a"], "dx": 5.0, "dy": 5.0},
+        {"type_key": "!"}
+      ],
+      "expect": {
+        "typing_path": [0, 3],
+        "text_by_id": {"t1": "ById!"}
+      }
+    },
+    {
+      "name": "release_transform_unwraps_child_mask_in_place",
+      "kind": "mask",
+      "items": [
+        {"type": "transformed", "id": "w0", "scale_strokes": true, "child": {
+          "type": "group", "id": "g0", "children": [
+            {"type": "rect", "id": "b", "x": 20, "masked": true}
+          ]
+        }},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 0, 0], "mask_isolation": [0, 0, 0, 0]},
+      "steps": [
+        {"release_transform": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 0],
+        "mask_isolation": [0, 0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "release_transform_undo_rewraps_child_mask",
+      "kind": "mask",
+      "items": [
+        {"type": "transformed", "id": "w0", "scale_strokes": true, "child": {
+          "type": "group", "id": "g0", "children": [
+            {"type": "rect", "id": "b", "x": 20, "masked": true}
+          ]
+        }},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 0, 0], "mask_isolation": [0, 0, 0, 0]},
+      "steps": [
+        {"release_transform": true},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 0, 0],
+        "mask_isolation": [0, 0, 0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "scale_wrap_shifts_child_mask_deeper",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0], "mask_isolation": [0, 0]},
+      "steps": [
+        {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 0],
+        "mask_isolation": [0, 0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "scale_wrap_undo_restores_child_mask",
+      "kind": "mask",
+      "items": [
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0], "mask_isolation": [0, 0]},
+      "steps": [
+        {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0],
+        "mask_isolation": [0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "make_symbol_closes_promoted_child_focus_and_keeps_sibling",
+      "kind": "mask",
+      "items": [
+        {"type": "group", "id": "g0", "children": [
+          {"type": "rect", "id": "a", "x": 0},
+          {"type": "rect", "id": "b", "x": 20, "masked": true}
+        ]},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "make_symbol", "path": [0, 0], "master_id": "m1", "ref_id": "i1"}
+      ],
+      "expect": {
+        "editing_target_mask": null,
+        "mask_isolation": [0, 1]
+      }
+    },
+    {
+      "name": "make_symbol_undo_keeps_closed_focus_closed_and_sibling_open",
+      "kind": "mask",
+      "items": [
+        {"type": "group", "id": "g0", "children": [
+          {"type": "rect", "id": "a", "x": 0},
+          {"type": "rect", "id": "b", "x": 20, "masked": true}
+        ]},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "make_symbol", "path": [0, 0], "master_id": "m1", "ref_id": "i1"},
+        {"undo": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": null,
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": null,
+        "stroke_in_layer_index": 0,
+        "untouched_mask_of_id": "b"
+      }
+    },
+    {
+      "name": "copy_selection_of_wrapped_child_copies_wrapper_and_shifts_sibling",
+      "kind": "mask",
+      "items": [
+        {"type": "transformed", "id": "w0", "scale_strokes": true, "child": {
+          "type": "rect", "id": "a", "x": 0
+        }},
+        {"type": "rect", "id": "b", "x": 20, "masked": true},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 1], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "copy_selection", "dx": 5.0, "dy": 5.0},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 2],
+        "mask_isolation": [0, 2],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "wrap_in_group_of_wrapped_child_lands_at_wrapper_slot",
+      "kind": "mask",
+      "items": [
+        {"type": "transformed", "id": "w0", "scale_strokes": true, "child": {
+          "type": "rect", "id": "a", "x": 0, "masked": true
+        }},
+        {"type": "rect", "id": "b", "x": 20, "masked": true}
+      ],
+      "initial_selection": [[0, 0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 0], "mask_isolation": [0, 1]},
+      "steps": [
+        {"op": "wrap_in_group", "paths": [[0, 0, 0]]},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 0],
+        "mask_isolation": [0, 1],
+        "stroke_in_mask_of_id": "a",
+        "untouched_mask_of_id": "b"
+      }
+    },
+    {
+      "name": "scale_wrap_ancestor_and_descendant_tracks_child_once",
+      "kind": "mask",
+      "items": [
+        {"type": "group", "id": "g0", "children": [
+          {"type": "rect", "id": "a", "x": 0},
+          {"type": "rect", "id": "b", "x": 20, "masked": true}
+        ]},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0], [0, 0, 1]],
+      "initial_focus": {"editing_target_mask": [0, 0, 1], "mask_isolation": [0, 0, 1]},
+      "steps": [
+        {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": false, "scale_corners": false, "wrap": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 0, 1],
+        "mask_isolation": [0, 0, 0, 1],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "scale_wrap_absorbing_existing_wrapper_keeps_child_depth",
+      "kind": "mask",
+      "items": [
+        {"type": "transformed", "id": "w0", "scale_strokes": true, "child": {
+          "type": "rect", "id": "b", "x": 20, "masked": true
+        }},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 0], "mask_isolation": [0, 0, 0]},
+      "steps": [
+        {"op": "scale_transform", "sx": 2.0, "sy": 2.0, "rx": 0.0, "ry": 0.0, "scale_strokes": true, "scale_corners": true, "wrap": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 0],
+        "mask_isolation": [0, 0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "release_transform_off_over_group_with_reference_keeps_ref_mask_path",
+      "kind": "mask",
+      "items": [
+        {"type": "transformed", "id": "w0", "scale_strokes": false, "child": {
+          "type": "group", "id": "g0", "children": [
+            {"type": "reference", "id": "r0", "target": "c", "masked": true}
+          ]
+        }},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 0, 0], "mask_isolation": [0, 0, 0, 0]},
+      "steps": [
+        {"release_transform": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 0, 0],
+        "mask_isolation": [0, 0, 0, 0],
+        "stroke_in_mask_of_id": "r0",
+        "untouched_mask_of_id": "c"
+      }
+    },
+    {
+      "name": "release_transform_off_over_nested_on_with_blended_leaf_wraps_in_group",
+      "kind": "mask",
+      "items": [
+        {"type": "transformed", "id": "w_out", "scale_strokes": false, "opacity": 0.5, "child": {
+          "type": "transformed", "id": "w_in", "scale_strokes": true, "child": {
+            "type": "rect", "id": "b", "x": 20, "mode": "multiply", "masked": true
+          }
+        }},
+        {"type": "rect", "id": "c", "x": 40, "masked": true}
+      ],
+      "initial_selection": [[0, 0]],
+      "initial_focus": {"editing_target_mask": [0, 0, 0, 0], "mask_isolation": [0, 0, 0, 0]},
+      "steps": [
+        {"release_transform": true},
+        {"add_stroke": {"id": "new_stroke"}}
+      ],
+      "expect": {
+        "editing_target_mask": [0, 0, 0],
+        "mask_isolation": [0, 0, 0],
+        "stroke_in_mask_of_id": "b",
+        "untouched_mask_of_id": "c"
+      }
+    }
+  ]
+}

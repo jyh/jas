@@ -2927,8 +2927,9 @@ fn run_yaml_effect(
             "hanging_punctuation" => pp.hanging_punctuation,
             _ => return deferred,
         };
-        set_paragraph_field(pp, name, &serde_json::json!(!cur));
-        st.apply_paragraph_panel_to_selection();
+        let new_v = serde_json::json!(!cur);
+        set_paragraph_field(pp, name, &new_v);
+        st.apply_paragraph_field_to_selection(name, &new_v);
         return deferred;
     }
 
@@ -5550,12 +5551,9 @@ fn commit_panel_field(
             st.apply_character_panel_to_selection(f);
         }
         Some(PanelKind::Paragraph) => {
-            // Sync first so untouched fields hold the selection's current
-            // values, not stale panel state, before the new field is set and
-            // the whole panel is re-applied.
             st.sync_paragraph_panel_from_selection();
             set_paragraph_field(&mut st.paragraph_panel, f, v);
-            st.apply_paragraph_panel_to_selection();
+            st.apply_paragraph_field_to_selection(f, v);
         }
         Some(PanelKind::Stroke) | None => {
             st.commit_stroke_field(f, v);
@@ -6343,9 +6341,10 @@ fn render_text_input(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> E
                                         st.apply_character_panel_to_selection(&f);
                                     }
                                     Some(PanelKind::Paragraph) => {
+                                        let jv = serde_json::json!(v);
                                         st.sync_paragraph_panel_from_selection();
-                                        set_paragraph_field(&mut st.paragraph_panel, &f, &serde_json::json!(v));
-                                        st.apply_paragraph_panel_to_selection();
+                                        set_paragraph_field(&mut st.paragraph_panel, &f, &jv);
+                                        st.apply_paragraph_field_to_selection(&f, &jv);
                                     }
                                     Some(PanelKind::Stroke) | None => {
                                         set_stroke_field(&mut st.stroke_panel, &f, &serde_json::json!(v));
@@ -7042,13 +7041,10 @@ fn render_toggle(el: &serde_json::Value, ctx: &Scope, rctx: &RenderCtx) -> Eleme
                                 st.apply_character_panel_to_selection(&f);
                             }
                             Some(PanelKind::Paragraph) => {
-                                // Sync first so untouched fields hold the
-                                // selection's current values, not stale
-                                // panel state, before the new field is set
-                                // and the whole panel is re-applied.
+                                let jv = serde_json::json!(new_val);
                                 st.sync_paragraph_panel_from_selection();
-                                set_paragraph_field(&mut st.paragraph_panel, &f, &serde_json::json!(new_val));
-                                st.apply_paragraph_panel_to_selection();
+                                set_paragraph_field(&mut st.paragraph_panel, &f, &jv);
+                                st.apply_paragraph_field_to_selection(&f, &jv);
                             }
                             Some(PanelKind::Stroke) | None => {
                                 set_stroke_field(&mut st.stroke_panel, &f, &serde_json::json!(new_val));

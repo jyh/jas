@@ -195,9 +195,8 @@ func mendSvgNamespaces(_ body: String) -> (text: String, added: Set<[UInt8]>, re
     }
     func isValidNcNameBytes(_ a: Int, _ b: Int) -> Bool {
         guard a < b else { return false }
-        for k in a..<b where bytes[k] == 0x3A { return false }
         let s = utf8Str(a, b)
-        return isValidXmlName(s[...])
+        return isValidXmlNcName(s[...])
     }
     func qnamePrefix(_ a: Int, _ b: Int) -> String? {
         var colon = -1
@@ -833,7 +832,7 @@ func beginsAnSvg(_ text: String) -> Bool {
     }) else { return false }
     let tag = rest[rest.utf8.index(after: rest.utf8.startIndex)..<end]
     let local = tag.utf8.split(separator: 0x3A, maxSplits: 1, omittingEmptySubsequences: false).last
-    return local?.elementsEqual("svg".utf8) == true && isValidXmlName(tag)
+    return local?.elementsEqual("svg".utf8) == true && isValidXmlQName(tag)
 }
 
 /// XML 1.0 §2.3 whitespace (`#x20 | #x9 | #xD | #xA`).
@@ -845,12 +844,12 @@ private func isXmlWsChar(_ c: Character) -> Bool {
     c.unicodeScalars.count == 1 && isXmlWsScalar(c.unicodeScalars.first!)
 }
 
-/// Whether `s` is a valid non-empty XML 1.0 `Name` (by Unicode scalar values).
-private func isValidXmlName(_ s: Substring) -> Bool {
+/// Whether `s` is a valid non-empty XML Namespaces 1.0 `NCName` (by Unicode scalar values).
+private func isValidXmlNcName(_ s: Substring) -> Bool {
     var it = s.unicodeScalars.makeIterator()
     guard let first = it.next() else { return false }
     func isStart(_ u: UInt32) -> Bool {
-        u == 0x3A || u == 0x5F
+        u == 0x5F
             || (0x41...0x5A).contains(u) || (0x61...0x7A).contains(u)
             || (0xC0...0xD6).contains(u) || (0xD8...0xF6).contains(u)
             || (0xF8...0x2FF).contains(u) || (0x370...0x37D).contains(u)
@@ -868,6 +867,15 @@ private func isValidXmlName(_ s: Substring) -> Bool {
         if !isChar(sc.value) { return false }
     }
     return true
+}
+
+/// Whether `s` is a valid XML Namespaces 1.0 `QName` (`NCName` or `NCName ':' NCName`).
+private func isValidXmlQName(_ s: Substring) -> Bool {
+    if let colon = s.utf8.firstIndex(of: 0x3A) {
+        let after = s.utf8.index(after: colon)
+        return isValidXmlNcName(s[..<colon]) && isValidXmlNcName(s[after...])
+    }
+    return isValidXmlNcName(s)
 }
 
 /// What follows the comments, instructions and DOCTYPE before a root.
@@ -897,7 +905,7 @@ private func afterProlog(_ svg: String, _ entities: inout [(String, String)]) ->
             let body = after[..<end.lowerBound]
             let targetEnd = body.firstIndex(where: isXmlWsChar) ?? body.endIndex
             let target = body[..<targetEnd]
-            if !isValidXmlName(target) { return nil }
+            if !isValidXmlNcName(target) { return nil }
             let isXml = target.utf8.elementsEqual("xml".utf8)
             let isXmlCI = target.utf8.count == 3 && target.lowercased().utf8.elementsEqual("xml".utf8)
             if isXmlCI && (!atStart || !isXml) { return nil }
@@ -2829,6 +2837,39 @@ private struct Above {
     var diagonal: Double { ((wide * wide + tall * tall) / 2).squareRoot() }
 }
 
+/// Hoist `id` from a legacy `<g data-jas-live="transformed">` child onto the
+/// wrapper before `openUses`, post-order so nested legacy wrappers hoist all
+/// the way out and both canvas targets and `<defs>` symbol masters stay live.
+/// Mirrors Python `_hoist_legacy_transformed_ids` and Rust `hoist_legacy_transformed_ids`.
+private func hoistLegacyTransformedIds(_ root: XMLElement) {
+    var post: [XMLElement] = []
+    var stack: [XMLElement] = [root]
+    while let nd = stack.popLast() {
+        post.append(nd)
+        stack.append(contentsOf: elements(nd))
+    }
+    for nd in post.reversed() {
+        guard nd.tag.utf8.elementsEqual("g".utf8),
+              nd.said("data-jas-live")?.utf8.elementsEqual("transformed".utf8) == true,
+              nd.said("id") == nil else { continue }
+        let src = elements(nd).first {
+            $0.tag.utf8.elementsEqual("g".utf8)
+                && $0.said("data-jas-transformed-source")?.utf8.elementsEqual("true".utf8) == true
+        }
+        let container = src ?? nd
+        let kids = elements(container).filter {
+            let t = $0.tag
+            return !t.utf8.elementsEqual("title".utf8)
+                && !t.utf8.elementsEqual("desc".utf8)
+                && !t.utf8.elementsEqual("metadata".utf8)
+        }
+        if kids.count == 1, let cid = kids[0].said("id") {
+            nd.say("id", cid)
+            kids[0].say("id", nil)
+        }
+    }
+}
+
 /// Settle a whole file, its style sheet already applied.
 func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext? = nil) {
     let initVp = rootViewportSize(root, 16.0)
@@ -2841,6 +2882,7 @@ func settleForeignSvg(_ root: XMLElement, unit: Double, useCssCtx: CssUseContext
         here.wide = root.said("width").flatMap { lengthVp($0, 300, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 300
         here.tall = root.said("height").flatMap { lengthVp($0, 150, rootFont, rootFont, rootVw, rootVh, clampNonNeg: true) } ?? 150
     }
+    hoistLegacyTransformedIds(root)
     openUses(root, here)
     if let ctx = useCssCtx {
         reapplyCssVarsInOpenedUses(root, ctx)
@@ -6165,7 +6207,9 @@ private let strokeInitialValues: [String: String] = [
 ]
 
 private func strokeKey(_ paint: [String: String]) -> [String?]? {
-    guard let st = paint["stroke"], cssAsciiLower(trimSvgWs(st)) != "none" else { return nil }
+    guard let st = paint["stroke"] else { return nil }
+    let low = cssAsciiLower(trimSvgWs(st))
+    guard low != "none" else { return nil }
     return strokePropNames.map { paint[$0] }
 }
 

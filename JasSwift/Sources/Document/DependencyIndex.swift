@@ -202,6 +202,8 @@ extension DependencyIndex {
             for (i, child) in g.children.enumerated() { collectIds(child, &ids, path + [i]) }
         case .layer(let l):
             for (i, child) in l.children.enumerated() { collectIds(child, &ids, path + [i]) }
+        case .live(.transformed(let t)):
+            collectIds(t.child, &ids, path + [0])
         default:
             break
         }
@@ -296,7 +298,9 @@ private func walk(_ elem: Element,
                   _ targetable: inout Set<String>,
                   _ outEdges: inout [String: [String]],
                   _ path: ElementPath,
-                  _ prefix: String) {
+                  _ prefix: String,
+                  _ inheritedId: String? = nil) {
+    var nextInherited = inheritedId
     if let id = elem.id {
         // Insert the node into the targetable set (first occurrence wins).
         let isFirst = targetable.insert(id).inserted
@@ -305,21 +309,29 @@ private func walk(_ elem: Element,
             if !edges.isEmpty {
                 outEdges[id] = edges
             }
+            nextInherited = id
+        } else {
+            nextInherited = nil
         }
     } else {
-        // Row 325: an ID-LESS referrer records its edges under its path key,
-        // and is never targetable (nothing can name it).
+        // Row 325: an ID-LESS referrer records its edges under its enclosing
+        // TransformedElem's id (if wrapped) or its path key.
         let edges = elementDependencies(elem).map { $0.id }
         if !edges.isEmpty {
-            outEdges[dependencyPathKey(path, prefix)] = edges
+            let key = inheritedId ?? dependencyPathKey(path, prefix)
+            if outEdges[key] == nil {
+                outEdges[key] = edges
+            }
         }
     }
-    // Recurse into Group/Layer children ONLY — never a compound's operands.
+    // Recurse into Group/Layer children and TransformedElem child — never a compound's operands.
     switch elem {
     case .group(let g):
-        for (i, child) in g.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix) }
+        for (i, child) in g.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil) }
     case .layer(let l):
-        for (i, child) in l.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix) }
+        for (i, child) in l.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil) }
+    case .live(.transformed(let t)):
+        walk(t.child, &targetable, &outEdges, path + [0], prefix, nextInherited)
     default:
         break
     }

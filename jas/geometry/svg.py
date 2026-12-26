@@ -758,6 +758,41 @@ def _mask_stroke_pad(elem: Element) -> float:
     return 0.0
 
 
+def _drawn_inside(elem: Element) -> Element:
+    """What ``elem`` draws inside the ``<g>`` that wears its mask: a live copy its
+    original and a scaled shape its child, which ``bounds`` alone does not follow."""
+    if isinstance(elem, TransformedElem):
+        from geometry.transformed import keeps_its_operation, map_element_geometry
+        if elem.scale_strokes:
+            return Group(children=(_drawn_under(elem.child),))
+        if not keeps_its_operation(elem.child):
+            return Group(children=(_drawn_under(map_element_geometry(elem.child, elem.matrix)),))
+        return Group(children=(Group(children=(_drawn_under(elem.child),), transform=elem.matrix),))
+    if isinstance(elem, ReferenceElem) and _EXPORT_ORIGINALS is not None:
+        drawn = elem.drawn(_EXPORT_ORIGINALS)
+        if drawn is None:
+            return elem
+        _EXPORT_ORIGINALS.inside.append(elem.target)
+        try:
+            return Group(children=(_drawn_under(drawn),))
+        finally:
+            _EXPORT_ORIGINALS.inside.pop()
+    if isinstance(elem, (Group, Layer)):
+        return dataclasses.replace(elem, children=tuple(_drawn_under(c) for c in elem.children))
+    return elem
+
+
+def _drawn_under(elem: Element) -> Element:
+    """``_drawn_inside(elem)`` under the transform that its ``<g>`` wears."""
+    inside = _drawn_inside(elem)
+    if inside is elem or isinstance(elem, (Group, Layer)):
+        return inside
+    tf = elem.transform
+    if isinstance(elem, TransformedElem) and elem.scale_strokes:
+        tf = elem.matrix if tf is None else tf.multiply(elem.matrix)
+    return dataclasses.replace(inside, transform=tf)
+
+
 def _export_mask_attr(elem: Element) -> str:
     """Serialize ``elem.mask`` as ``<mask id="jas-mN" ...>`` in ``<defs>``
     during ``document_to_svg`` and return `` mask="url(#jas-mN)"`` (enabled)
@@ -771,9 +806,17 @@ def _export_mask_attr(elem: Element) -> str:
     seq = seq_box[0]
     mid = f"jas-m{seq}"
 
-    elem_tf = getattr(elem, "transform", None)
+    own_tf = getattr(elem, "transform", None)
+    # The `<g>` of an operation that scales strokes wears W·M, and its mask goes
+    # by W alone, as the canvas paints it.
+    under_matrix = isinstance(elem, TransformedElem) and elem.scale_strokes
+    elem_tf = elem.matrix if under_matrix else own_tf
+    if under_matrix and own_tf is not None:
+        elem_tf = own_tf.multiply(elem.matrix)
     if mask.linked:
-        undo_tf: Transform | None = None
+        undo_tf: Transform | None = _invert_svg_transform(elem.matrix) if under_matrix else None
+        if undo_tf is not None and _is_identity_transform(undo_tf):
+            undo_tf = None
     else:
         if elem_tf is not None:
             e_inv = _invert_svg_transform(elem_tf)
@@ -787,8 +830,9 @@ def _export_mask_attr(elem: Element) -> str:
             raw = mask.unlink_transform
         undo_tf = None if (raw is None or _is_identity_transform(raw)) else raw
 
-    ex, ey, ew, eh = _gradient_bbox(elem)
-    pad = _mask_stroke_pad(elem)
+    seen = _drawn_inside(elem)
+    ex, ey, ew, eh = _gradient_bbox(seen)
+    pad = _mask_stroke_pad(seen)
     if pad > 0.0 and ew >= 0.0 and eh >= 0.0:
         ex -= pad
         ey -= pad
@@ -806,7 +850,7 @@ def _export_mask_attr(elem: Element) -> str:
     reveal_box_local: tuple[float, float, float, float] | None = None
     reveal_hole_xml: str | None = None
     if not mask.clip and not mask.invert:
-        mask_xf = elem_tf if mask.linked else mask.unlink_transform
+        mask_xf = own_tf if mask.linked else mask.unlink_transform
         if mask_xf is not None and sub_tf is not None:
             parent_tf: Transform | None = mask_xf.multiply(sub_tf)
         else:
@@ -3555,7 +3599,7 @@ def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -
     stop_alpha = 1.0
     if raw_stroke is not None:
         low = _ascii_lower(_trim_svg_ws(raw_stroke))
-        if low == "none":
+        if low in ("none", "transparent"):
             return "none"
         gid = _paint_url_id(raw_stroke)
         if gid is not None:
@@ -3688,7 +3732,7 @@ def _parse_tspan(node, parent_px: float = 16.0, parent_stroke: Stroke | None = N
     raw_fill = node.get("fill")
     if raw_fill is None:
         tspan_fill = None
-    elif _ascii_lower(_trim_svg_ws(raw_fill)) == "none":
+    elif _ascii_lower(_trim_svg_ws(raw_fill)) in ("none", "transparent"):
         tspan_fill = "none"
     else:
         tspan_fill = _parse_text_fill(node)
@@ -4658,11 +4702,16 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                         if own is None:
                             own = transform
                         scale_strokes = node.get("data-jas-scale-strokes") == "true"
+                        src_child = src_children[0]
+                        wrap_id = eid
+                        if wrap_id is None and getattr(src_child, "id", None) is not None:
+                            wrap_id = src_child.id
+                            src_child = dataclasses.replace(src_child, id=None)
                         return TransformedElem(
-                            child=src_children[0],
+                            child=src_child,
                             matrix=matrix,
                             scale_strokes=scale_strokes,
-                            id=eid,
+                            id=wrap_id,
                             name=name,
                             opacity=opacity,
                             transform=own,
@@ -4694,11 +4743,16 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 matrix = transform if transform is not None else Transform()
                 own = None
             scale_strokes = node.get("data-jas-scale-strokes") == "true"
+            wrap_child = children[0]
+            wrap_id = eid
+            if wrap_id is None and getattr(wrap_child, "id", None) is not None:
+                wrap_id = wrap_child.id
+                wrap_child = dataclasses.replace(wrap_child, id=None)
             return TransformedElem(
-                child=children[0],
+                child=wrap_child,
                 matrix=matrix,
                 scale_strokes=scale_strokes,
-                id=eid,
+                id=wrap_id,
                 name=name,
                 opacity=opacity,
                 transform=own,
@@ -7638,7 +7692,7 @@ def _resolve_css_transform_box_val(raw_box: str | None, parent_tbox: str) -> str
     if raw_box is None:
         return "view-box"
     s = _trim_svg_ws(raw_box)
-    if s.isascii() and s.lower() == "inherit":
+    if _ascii_lower(s) == "inherit":
         return parent_tbox
     return _parse_css_transform_box(s) or "view-box"
 
@@ -7650,7 +7704,7 @@ def _resolve_css_origin_token(
     if not s:
         return None
     if s.isascii():
-        low = s.lower()
+        low = _ascii_lower(s)
         if low in ("initial", "unset"):
             return ("initial",)
         if low == "revert":
@@ -7682,7 +7736,7 @@ def _resolve_css_translate_val(css_tr: str | None, font: float, parent_tr):
         return None
     s = _trim_svg_ws(css_tr)
     if s.isascii():
-        low = s.lower()
+        low = _ascii_lower(s)
         if low == "inherit":
             return parent_tr
         if low in ("none", "initial", "unset", "revert"):
@@ -7695,7 +7749,7 @@ def _resolve_css_rotate_val(css_rot: str | None, parent_rot):
         return None
     s = _trim_svg_ws(css_rot)
     if s.isascii():
-        low = s.lower()
+        low = _ascii_lower(s)
         if low == "inherit":
             return parent_rot
         if low in ("none", "initial", "unset", "revert"):
@@ -7708,7 +7762,7 @@ def _resolve_css_scale_val(css_sc: str | None, parent_sc):
         return None
     s = _trim_svg_ws(css_sc)
     if s.isascii():
-        low = s.lower()
+        low = _ascii_lower(s)
         if low == "inherit":
             return parent_sc
         if low in ("none", "initial", "unset", "revert"):
@@ -8121,7 +8175,7 @@ def _strip_css_comments(s: str) -> str:
             nxt_i = end + 2
             nxt_ch = s[nxt_i] if nxt_i < n else ""
             prev_word = bool(prev_ch) and (_is_ascii_alnum_or_us(prev_ch) or prev_ch == "-" or ord(prev_ch) >= 0x80)
-            nxt_word = bool(nxt_ch) and (_is_ascii_alnum_or_us(nxt_ch) or nxt_ch in ("-", "\\", "(") or ord(nxt_ch) >= 0x80)
+            nxt_word = bool(nxt_ch) and (_is_ascii_alnum_or_us(nxt_ch) or nxt_ch in ("-", "\\", "(", "%") or ord(nxt_ch) >= 0x80)
             if prev_word and nxt_word:
                 out.append("\x01")
             i = nxt_i
@@ -12074,7 +12128,7 @@ def _expand_css_font_shorthand(raw: str) -> list[tuple[str, str]] | None:
     seen_variant = False
     seen_weight = False
     seen_stretch = False
-    normals = 0
+    words = 0  # before the size: a style, a variant, a weight and a width, or `normal` for one
     n = len(s)
     i = 0
     while True:
@@ -12087,9 +12141,6 @@ def _expand_css_font_shorthand(raw: str) -> list[tuple[str, str]] | None:
             i = next_i
             break
         if low == "normal":
-            if normals + int(seen_style) + int(seen_variant) + int(seen_weight) + int(seen_stretch) >= 4:
-                return None
-            normals += 1
             i = next_i
         elif low == "italic":
             if seen_style:
@@ -12136,6 +12187,9 @@ def _expand_css_font_shorthand(raw: str) -> list[tuple[str, str]] | None:
             size_tok = tok
             i = next_i
             break
+        words += 1
+    if words > 4:
+        return None
     size_low = _ascii_lower(size_tok)
     if size_low in _CSS_FONT_SIZE_WORDS:
         size_norm = size_low
@@ -12442,6 +12496,42 @@ def _family_from_css(families: str) -> str:
     return ",".join(read(item) for item in _family_items(families))
 
 
+def _css_unescape_words(s: str) -> str:
+    """Decodes the escapes of a CSS value inside its words, so that `\72 ed` is
+    `red` and `#\66 00` is `#f00` (CSS Syntax 3 §4.3.7). A string and an
+    unquoted `url()` stay as they are, and so does an escape that would not be a
+    letter of a word: a sign, or a digit where a word can not hold one (first,
+    after a first `-`, or in a number)."""
+    out: list[str] = []
+    # The word that `out` ends with, and what stands before it.
+    said, before = "", ""
+    i = 0
+    while i < len(s):
+        c = s[i]
+        end = i + 1
+        dec = None
+        if c in ("'", '"'):
+            end = _css_string_end(s, i)
+        elif (url_end := _css_unquoted_url_end(s, i)) is not None:
+            end = url_end
+        elif c == "\\" and (dec := _css_decode_escape(s, i)) is not None:
+            end = dec[1]
+            number = said.lstrip("-")[:1] in tuple("0123456789")
+            no_digit = before != "#" and (said in ("", "-") or number)
+            if _is_css_ident_char(dec[0]) and not (dec[0] in "0123456789" and no_digit):
+                out.append(dec[0])
+                said += dec[0]
+                i = end
+                continue
+        out.append(s[i:end])
+        if end > i + 1 or not _is_css_ident_char(c):
+            said, before = "", s[end - 1]
+        else:
+            said += c
+        i = end
+    return "".join(out)
+
+
 def _normalize_css_presentation_value(
     prop: str,
     raw: str,
@@ -12456,6 +12546,8 @@ def _normalize_css_presentation_value(
     s = _trim_svg_ws(raw)
     if not s:
         return None
+    if prop != "font-family" and "\\" in s:
+        s = _css_unescape_words(s)
     low = _ascii_lower(s)
     if allow_css_wide and low in _CSS_WIDE_KEYWORDS:
         return low
@@ -14387,6 +14479,36 @@ def _clone_et_tree(root: ET.Element) -> ET.Element:
     return root_copy
 
 
+def _hoist_legacy_transformed_ids(root: ET.Element) -> None:
+    """Hoist `id` from a legacy `<g data-jas-live="transformed">` child onto the
+    wrapper before `_open_uses`, post-order so nested legacy wrappers hoist all
+    the way out and both canvas targets and `<defs>` symbol masters stay live.
+    Mirrors Rust `hoist_legacy_transformed_ids` and Swift `hoistLegacyTransformedIds`."""
+    post: list[ET.Element] = []
+    stack: list[ET.Element] = [root]
+    while stack:
+        nd = stack.pop()
+        post.append(nd)
+        stack.extend(nd)
+    for nd in reversed(post):
+        if _strip_ns(nd.tag) != "g" or nd.attrib.get("data-jas-live") != "transformed":
+            continue
+        if nd.attrib.get("id") is not None:
+            continue
+        src = None
+        for ch in nd:
+            if _strip_ns(ch.tag) == "g" and ch.attrib.get("data-jas-transformed-source") == "true":
+                src = ch
+                break
+        container = src if src is not None else nd
+        kids = [c for c in container if _strip_ns(c.tag) not in ("title", "desc", "metadata")]
+        if len(kids) == 1:
+            cid = kids[0].attrib.get("id")
+            if cid is not None:
+                nd.attrib["id"] = cid
+                del kids[0].attrib["id"]
+
+
 def _open_uses(root: ET.Element) -> bool:
     """Open `<use>` elements whose target cannot stay a live reference
     (mirroring Rust `foreign::open_uses`, Row 639). Returns True if any `<use>`
@@ -14556,7 +14678,7 @@ def _open_uses(root: ET.Element) -> bool:
             tag = _strip_ns(nd.tag)
             lengths = [nd.attrib[p] for p in _SETTLE_LENGTHS if p in nd.attrib]
             origin_takes_box = any(
-                _trim_svg_ws(nd.attrib[p]).lower() in ("initial", "unset")
+                _ascii_lower(_trim_svg_ws(nd.attrib[p])) in ("initial", "unset")
                 for p in (_CSS_TRANSFORM_ORIGIN_ATTR, "transform-origin")
                 if p in nd.attrib
             )
@@ -17833,6 +17955,7 @@ def _svg_root_to_document(
     _USER_UNIT_SCALE = _root_user_unit_pt(root)
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg, mended_svg=mended_svg, added_prefixes=added_prefixes) else 4.0
     try:
+        _hoist_legacy_transformed_ids(root)
         _opened_uses = _open_uses(root)
         if use_css_ctx is not None:
             _reapply_css_vars_in_opened_uses(root, use_css_ctx)
@@ -17894,6 +18017,13 @@ def _svg_root_to_document(
                 else:
                     layers[-1] = dataclasses.replace(
                         layers[-1], children=layers[-1].children + (elem,))
+        # The root's own opacity is over the drawing as one picture: on its one
+        # layer, or on a layer round them all.
+        root_opacity = max(0.0, min(1.0, _parse_opacity(root)))
+        if root_opacity < 1.0 and len(layers) == 1:
+            layers = [dataclasses.replace(layers[0], opacity=layers[0].opacity * root_opacity)]
+        elif root_opacity < 1.0 and layers:
+            layers = [Layer(children=tuple(layers), name="", opacity=root_opacity)]
         if not layers:
             layers = [Layer(name="Layer", children=())]
         return dedupe_element_ids(normalize_document(Document(

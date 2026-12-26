@@ -25,6 +25,10 @@ FIXTURE = os.path.join(
     os.path.dirname(__file__), "..", "..", "test_fixtures", "paragraph_apply",
     "text_anchor.json",
 )
+SINGLE_FIELD_FIXTURE = os.path.join(
+    os.path.dirname(__file__), "..", "..", "test_fixtures", "paragraph_apply",
+    "single_field_write.json",
+)
 
 WORKSPACE_JSON = os.path.join(
     os.path.dirname(__file__), "..", "..", "workspace", "workspace.json",
@@ -122,6 +126,87 @@ def test_paragraph_apply_text_anchor_corpus():
         assert got == vec["expected"], f"paragraph_apply text_anchor '{name}': {got!r} != {vec['expected']!r}"
         ran += 1
     assert ran >= 5, f"paragraph_apply corpus ran only {ran} vectors"
+
+
+def test_paragraph_apply_single_field_write_corpus():
+    from document.document import ElementSelection
+    from document.model import Model
+    from geometry.element import Text, TextPath
+    from geometry.svg import svg_to_document
+    from workspace_interpreter.effects import apply_paragraph_field
+    from workspace_interpreter.paragraph_law import (
+        PARAGRAPH_PANEL,
+        ParagraphPanelState,
+        apply_to_document,
+        live_values,
+    )
+    from workspace_interpreter.state_store import StateStore
+
+    wrapper_attrs = (
+        "text_align", "text_align_last", "text_indent",
+        "jas_left_indent", "jas_right_indent",
+        "jas_space_before", "jas_space_after",
+        "jas_hyphenate", "jas_hanging_punctuation", "jas_list_style",
+    )
+
+    def _wrapper_dict(elem):
+        ws = [t for t in elem.tspans if t.jas_role == "paragraph"]
+        assert ws, f"expected paragraph wrapper on {elem!r}"
+        w = ws[0]
+        return {a: getattr(w, a) for a in wrapper_attrs if getattr(w, a) is not None}
+
+    with open(SINGLE_FIELD_FIXTURE, encoding="utf-8") as f:
+        corpus = json.load(f)
+
+    ran = 0
+    for vec in corpus["vectors"]:
+        name = vec["name"]
+        doc = svg_to_document(vec["svg"])
+        sel = frozenset(ElementSelection.all((0, i)) for i in vec["select"])
+        doc = dataclasses.replace(doc, selection=sel)
+        model = Model()
+        model.set_document_unbracketed(doc)
+        store = StateStore()
+        store.init_panel(PARAGRAPH_PANEL, {})
+        for k, v in vec.get("seed_panel", {}).items():
+            store.set_panel(PARAGRAPH_PANEL, k, v)
+        if "expect_live_before" in vec:
+            lv = live_values(model.document)
+            for k, want in vec["expect_live_before"].items():
+                assert lv.get(k) == want, f"{name} live_before[{k}]: {lv.get(k)!r} != {want!r}"
+        for step in vec["writes"]:
+            if step.get("reset"):
+                new_doc, changed = apply_to_document(model.document, ParagraphPanelState())
+                if changed:
+                    model.edit_document(new_doc)
+            else:
+                field = step["field"]
+                store.set_panel(PARAGRAPH_PANEL, field, step["value"])
+                apply_paragraph_field(store, _FakeController(model), field)
+        if "expect_live_after" in vec:
+            lv = live_values(model.document)
+            for k, want in vec["expect_live_after"].items():
+                assert lv.get(k) == want, f"{name} live_after[{k}]: {lv.get(k)!r} != {want!r}"
+        for idx, exp in enumerate(vec["expect_elements"]):
+            el = model.document.layers[0].children[idx]
+            assert isinstance(el, (Text, TextPath)), f"{name}[{idx}]: expected Text/TextPath"
+            if "text_anchor" in exp:
+                assert isinstance(el, Text)
+                assert el.text_anchor == exp["text_anchor"], (
+                    f"{name}[{idx}] text_anchor: {el.text_anchor!r} != {exp['text_anchor']!r}"
+                )
+            got_w = _wrapper_dict(el)
+            assert got_w == exp["wrapper"], f"{name}[{idx}] wrapper: {got_w!r} != {exp['wrapper']!r}"
+        if "expect_undo_steps" in vec:
+            undo_steps = 0
+            while model.can_undo:
+                model.undo()
+                undo_steps += 1
+            assert undo_steps == vec["expect_undo_steps"], (
+                f"{name} undo_steps: {undo_steps} != {vec['expect_undo_steps']}"
+            )
+        ran += 1
+    assert ran >= 26, f"single_field_write corpus ran only {ran} vectors"
 
 
 # ── Workspace schema partition & defaults ────────────────────────────────────

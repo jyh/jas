@@ -1,0 +1,617 @@
+[
+  {
+    "_doc": [
+      "Item 255: every structural edit operation keeps selected elements at their new paths,",
+      "drops deleted elements from selection, and tracks/clamps selected_layer; undo restores both.",
+      "Control case: nothing moves."
+    ],
+    "name": "control_nothing_moves",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "setup",
+        "ops": [
+          {
+            "op": "set_target_layer",
+            "path": [
+              1
+            ]
+          },
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              2
+            ]
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_control_expected.json"
+  },
+  {
+    "name": "delete_at_shifts_sibling_then_delete_selection",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "name": "delete_at",
+        "ops": [
+          {
+            "op": "delete_at",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "name": "delete_selection",
+        "ops": [
+          {
+            "op": "delete_selection"
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_delete_sibling_then_del_sel_expected.json"
+  },
+  {
+    "name": "delete_at_only_selected_drops_then_delete_selection_noop",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              1,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "name": "delete_at",
+        "ops": [
+          {
+            "op": "delete_at",
+            "path": [
+              1,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "name": "delete_selection",
+        "ops": [
+          {
+            "op": "delete_selection"
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_delete_only_noop_expected.json"
+  },
+  {
+    "name": "delete_at_active_last_layer_clamps_selected_layer",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "setup",
+        "ops": [
+          {
+            "op": "set_target_layer",
+            "path": [
+              1
+            ]
+          },
+          {
+            "op": "select_path",
+            "path": [
+              1,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "name": "delete_at",
+        "ops": [
+          {
+            "op": "delete_at",
+            "path": [
+              1
+            ]
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_delete_active_layer_expected.json"
+  },
+  {
+    "name": "insert_after_shifts_sibling_and_active_layer",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "setup",
+        "ops": [
+          {
+            "op": "set_target_layer",
+            "path": [
+              1
+            ]
+          },
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "name": "insert_after_child",
+        "ops": [
+          {
+            "op": "insert_after",
+            "path": [
+              0,
+              0
+            ],
+            "element": {
+              "Rect": {
+                "x": 4.0,
+                "y": 4.0,
+                "width": 8.0,
+                "height": 8.0,
+                "rx": 0.0,
+                "ry": 0.0,
+                "fill": {
+                  "color": {
+                    "Rgb": {
+                      "r": 1.0,
+                      "g": 1.0,
+                      "b": 0.0,
+                      "a": 1.0
+                    }
+                  },
+                  "opacity": 1.0
+                },
+                "stroke": null,
+                "common": {
+                  "opacity": 1.0,
+                  "mode": "normal",
+                  "transform": null,
+                  "locked": false,
+                  "visibility": "Preview",
+                  "mask": null,
+                  "id": "ins-r"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "insert_after_layer",
+        "ops": [
+          {
+            "op": "insert_after",
+            "path": [
+              0
+            ],
+            "element": {
+              "Layer": {
+                "children": [],
+                "common": {
+                  "opacity": 1.0,
+                  "mode": "normal",
+                  "transform": null,
+                  "locked": false,
+                  "visibility": "Preview",
+                  "mask": null,
+                  "name": "Mid",
+                  "id": "ins-l"
+                },
+                "isolated_blending": false,
+                "knockout_group": false
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_insert_after_expected.json"
+  },
+  {
+    "name": "insert_at_top_level_shifts_selection_and_active_layer",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "setup",
+        "ops": [
+          {
+            "op": "set_target_layer",
+            "path": [
+              1
+            ]
+          },
+          {
+            "op": "select_path",
+            "path": [
+              1,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "name": "insert_at",
+        "ops": [
+          {
+            "op": "insert_at",
+            "parent_path": [],
+            "index": 0,
+            "element": {
+              "Layer": {
+                "children": [],
+                "common": {
+                  "opacity": 1.0,
+                  "mode": "normal",
+                  "transform": null,
+                  "locked": false,
+                  "visibility": "Preview",
+                  "mask": null,
+                  "name": "Top0",
+                  "id": "top-0"
+                },
+                "isolated_blending": false,
+                "knockout_group": false
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_insert_at_expected.json"
+  },
+  {
+    "name": "unpack_group_at_remaps_child",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              1,
+              1
+            ]
+          }
+        ]
+      },
+      {
+        "name": "unpack",
+        "ops": [
+          {
+            "op": "unpack_group_at",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_unpack_child_expected.json"
+  },
+  {
+    "name": "unpack_group_at_shifts_later_sibling",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "name": "unpack",
+        "ops": [
+          {
+            "op": "unpack_group_at",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_unpack_sibling_expected.json"
+  },
+  {
+    "name": "unpack_group_at_selected_group_drops_selection",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      {
+        "name": "unpack",
+        "ops": [
+          {
+            "op": "unpack_group_at",
+            "path": [
+              0,
+              1
+            ]
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_unpack_group_sel_expected.json"
+  },
+  {
+    "name": "wrap_in_group_shifts_unwrapped_sibling",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "name": "wrap",
+        "ops": [
+          {
+            "op": "wrap_in_group",
+            "paths": [
+              [
+                0,
+                0
+              ],
+              [
+                0,
+                1
+              ]
+            ],
+            "id": "wg-1"
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_wrap_group_sibling_expected.json"
+  },
+  {
+    "name": "wrap_in_group_tracks_wrapped_member",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              1,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "name": "wrap",
+        "ops": [
+          {
+            "op": "wrap_in_group",
+            "paths": [
+              [
+                0,
+                0
+              ],
+              [
+                0,
+                1
+              ]
+            ],
+            "id": "wg-1"
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_wrap_group_member_expected.json"
+  },
+  {
+    "name": "wrap_in_layer_shifts_unwrapped_sibling",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "name": "wrap",
+        "ops": [
+          {
+            "op": "wrap_in_layer",
+            "paths": [
+              [
+                0,
+                0
+              ]
+            ],
+            "name": "Wrapped",
+            "id": "wl-1"
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_wrap_layer_sibling_expected.json"
+  },
+  {
+    "name": "wrap_in_layer_tracks_wrapped_layer_and_member",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "select",
+        "ops": [
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      },
+      {
+        "name": "wrap",
+        "ops": [
+          {
+            "op": "wrap_in_layer",
+            "paths": [
+              [
+                0
+              ]
+            ],
+            "name": "Outer",
+            "id": "wl-2"
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_wrap_layer_top_expected.json"
+  },
+  {
+    "name": "move_elements_tracks_selection_and_active_layer",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "setup",
+        "ops": [
+          {
+            "op": "set_target_layer",
+            "path": [
+              1
+            ]
+          },
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "name": "move",
+        "ops": [
+          {
+            "op": "move_elements",
+            "paths": [
+              [
+                0,
+                0
+              ]
+            ],
+            "parent": [
+              1
+            ],
+            "index": 0
+          }
+        ]
+      }
+    ],
+    "expected_json": "sel_struct_move_elements_expected.json"
+  },
+  {
+    "name": "delete_at_undo_restores_selection_and_active_layer",
+    "setup_svg": "layers_drop.svg",
+    "txns": [
+      {
+        "name": "setup",
+        "ops": [
+          {
+            "op": "set_target_layer",
+            "path": [
+              1
+            ]
+          },
+          {
+            "op": "select_path",
+            "path": [
+              0,
+              2
+            ]
+          }
+        ]
+      },
+      {
+        "name": "delete_at",
+        "ops": [
+          {
+            "op": "delete_at",
+            "path": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    ],
+    "history": [
+      "undo"
+    ],
+    "expected_json": "sel_struct_control_expected.json"
+  }
+]
