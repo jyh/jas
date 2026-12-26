@@ -1403,6 +1403,232 @@
       "expected_kinds": [],
       "expected_sentence": null,
       "expected_overwrite_visible": false
+    },
+    {
+      "name": "tspan_opacity_partial_named_blending",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">A<tspan opacity=\"0.5\">BC</tspan>D</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "blending"
+      ],
+      "expected_sentence": "This file has things that were left out: blending.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "textpath_opacity_partial_named_blending",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100 H220\"/></defs><text font-family=\"Arial\" font-size=\"24\" fill=\"#111\"><textPath href=\"#p\" opacity=\"0.5\">ABCD</textPath></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "blending"
+      ],
+      "expected_sentence": "This file has things that were left out: blending.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "tspan_opacity_zero_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">A<tspan opacity=\"0\">BC</tspan>D</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "rtl_mixed_scripts_named_letter_order",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"150\" y=\"88\" direction=\"rtl\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">\u05d0\u05d1 AB</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "letter_order"
+      ],
+      "expected_sentence": "This file has things that were left out: reordered text.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "rtl_trailing_dot_named_letter_order",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"150\" y=\"88\" direction=\"rtl\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">AB.</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "letter_order"
+      ],
+      "expected_sentence": "This file has things that were left out: reordered text.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "rtl_single_direction_latin_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"150\" y=\"88\" direction=\"rtl\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">D E</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "combining_mark_last_x_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"24 60\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">e\u0301</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "combining_mark_third_x_named_text_places",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"24 60 120\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">e\u0301B</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_places"
+      ],
+      "expected_sentence": "This file has things that were left out: custom letter positions.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "textpath_text_y_list_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100 H220\"/></defs><text x=\"24\" y=\"70 88 100\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\"><textPath href=\"#p\">FGFG</textPath></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "font_size_zero_x_list_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"24 60\" y=\"88\" font-family=\"Arial\" font-size=\"0\" fill=\"#111\">AB</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "textlength_trailing_decorated_blank_tspan_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"28\" y=\"88\" font-family=\"Helvetica\" font-size=\"40\" fill=\"#111\" textLength=\"140\" xml:space=\"preserve\">A<tspan><tspan text-decoration=\"underline\"> </tspan></tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_length"
+      ],
+      "expected_sentence": "This file has things that were left out: fitted text lengths.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "long_dash_8_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><path d=\"M10 80H230\" stroke=\"#000\" stroke-width=\"6\" fill=\"none\" stroke-dasharray=\"20 10 5 10 40 10 5 10\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "long_dash_list"
+      ],
+      "expected_sentence": "This file has things that were left out: long dash patterns.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "long_dash_8_style_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><path d=\"M10 80H230\" stroke=\"#000\" stroke-width=\"6\" fill=\"none\" style=\"stroke-dasharray:20 10 5 10 40 10 5 10\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "long_dash_list"
+      ],
+      "expected_sentence": "This file has things that were left out: long dash patterns.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "long_dash_7_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><path d=\"M10 80H230\" stroke=\"#000\" stroke-width=\"6\" fill=\"none\" stroke-dasharray=\"20 10 5 10 40 10 5\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "long_dash_list"
+      ],
+      "expected_sentence": "This file has things that were left out: long dash patterns.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "long_dash_8_repeating_period_4_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><path d=\"M10 80H230\" stroke=\"#000\" stroke-width=\"6\" fill=\"none\" stroke-dasharray=\"20 10 5 10 20 10 5 10\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "long_dash_8_no_stroke_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><path d=\"M10 80H230\" stroke=\"none\" stroke-width=\"6\" fill=\"#000\" stroke-dasharray=\"20 10 5 10 40 10 5 10\"/></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "tspan_opacity_zero_descendant_visibility_visible_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">A<tspan opacity=\"0\"><tspan visibility=\"visible\">B</tspan></tspan>C</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "font_size_negative_invalid_not_zero_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"24 60\" y=\"88\" font-family=\"Arial\" font-size=\"-10\" fill=\"#111\">AB</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "text_places"
+      ],
+      "expected_sentence": "This file has things that were left out: custom letter positions.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "tspan_opacity_partial_unpainted_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"40\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"none\" stroke=\"none\"><tspan opacity=\"0.5\">BC</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "unicode_bidi_plaintext_ltr_lead_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"120\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" direction=\"rtl\" unicode-bidi=\"plaintext\">AB \u05d0\u05d1</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "unicode_bidi_plaintext_rtl_lead_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"120\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" direction=\"rtl\" unicode-bidi=\"plaintext\">\u05d0\u05d1 AB</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "letter_order"
+      ],
+      "expected_sentence": "This file has things that were left out: reordered text.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "text_y_list_matches_tspan_prev_eff_y_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"24\" y=\"60 90 90\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\">A<tspan y=\"90\">B</tspan>C</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "long_dash_8_tspan_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"20\" y=\"100\" font-family=\"Arial\" font-size=\"48\" fill=\"#06c\">A<tspan stroke=\"#000\" stroke-width=\"4\" stroke-dasharray=\"20 10 5 10 40 10 5 10\">B</tspan></text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "long_dash_list"
+      ],
+      "expected_sentence": "This file has things that were left out: long dash patterns.",
+      "expected_overwrite_visible": true
+    },
+    {
+      "name": "white_space_group_pre_not_inherited_x_list_silent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g style=\"white-space:pre\"><text x=\"10 20\" y=\"50\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\"> a</text></g></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [],
+      "expected_sentence": null,
+      "expected_overwrite_visible": false
+    },
+    {
+      "name": "unicode_bidi_plaintext_digit_before_rtl_named",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text x=\"120\" y=\"88\" font-family=\"Arial\" font-size=\"24\" fill=\"#111\" direction=\"rtl\" unicode-bidi=\"plaintext\">123 \u05d0\u05d1</text></svg>",
+      "can_overwrite": true,
+      "expected_kinds": [
+        "letter_order"
+      ],
+      "expected_sentence": "This file has things that were left out: reordered text.",
+      "expected_overwrite_visible": true
     }
   ]
 }

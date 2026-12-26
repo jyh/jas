@@ -1563,7 +1563,7 @@ private func standardGradientXml(_ id: String, _ g: Gradient, _ bbox: GradientBB
         // The circle at a part of the way from the focus out: its centre is on the
         // line between the two.
         let centre = (x: focus.x + (at.x - focus.x) * to, y: focus.y + (at.y - focus.y) * to)
-        xml = "    <radialGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" cx=\"\(fmtFull(px(centre.x)))\" cy=\"\(fmtFull(px(centre.y)))\" r=\"\(fmtFull(px(place.first * to)))\"\(spread)"
+        xml = "    <radialGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" cx=\"\(fmtFull(px(centre.x)))\" cy=\"\(fmtFull(px(centre.y)))\" r=\"\(fmtFull(px(place.first * to)))\""
         if g.focusX != nil || g.focusY != nil {
             xml += " fx=\"\(fmtFull(px(focus.x)))\" fy=\"\(fmtFull(px(focus.y)))\""
         }
@@ -1571,7 +1571,7 @@ private func standardGradientXml(_ id: String, _ g: Gradient, _ bbox: GradientBB
             let line = [m.a, m.b, m.c, m.d].map(fmtFull) + [fmtFull(px(m.e)), fmtFull(px(m.f))]
             xml += " gradientTransform=\"matrix(\(line.joined(separator: " ")))\""
         }
-        xml += ">\n"
+        xml += "\(spread)>\n"
     }
     for st in g.stops {
         let (r, gr, b, a) = (Color.fromHex(st.color) ?? .black).toRgba()
@@ -1928,12 +1928,12 @@ private func applyGradientAttrs(
 }
 
 public func elementSvg(_ elem: Element, indent: String) -> String {
-    let gradients = gradientAttrs(elem)
-    let maskAttr = exportMaskAttr(elem)
     var out = elementSvgBody(elem, indent: indent)
-    let attrs = keptAttrs(elem) + gradients + maskAttr
-    if attrs.isEmpty, elem.blendMode == .normal, !containerBlendFlags(elem).isolatedBlending { return out }
+    let gradients = gradientAttrs(elem)
     if !gradients.isEmpty { out = addStandardGradients(elem, out) }
+    let maskAttr = exportMaskAttr(elem)
+    let attrs = keptAttrs(elem) + maskAttr + gradients
+    if attrs.isEmpty, elem.blendMode == .normal, !containerBlendFlags(elem).isolatedBlending { return out }
     // Inserted right after the tag name, in both ports, so the two writers
     // agree on where the attribute sits.
     func nameEnd(_ s: String) -> String.Index {
@@ -2012,9 +2012,7 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))/>"
 
     case .path(let v):
-        let toolOriginAttr = v.toolOrigin.map {
-            " jas:tool-origin=\"\(escapeXml($0))\""
-        } ?? ""
+        let toolOriginAttr = (v.toolOrigin.flatMap { $0.isEmpty ? nil : " jas:tool-origin=\"\(escapeXml($0))\"" }) ?? ""
         // The carried rule leaves the document here. `nonzero` is the
         // SVG default and is written by omission; `evenodd` must be
         // stated or a re-import would silently change what the artwork
@@ -2859,7 +2857,7 @@ func splitCommaWsp(_ raw: String) -> [String]? {
 }
 
 /// Parse an SVG `<list-of-numbers>` (`rotate`, etc.). Mirrors Rust `parse_svg_number_list`.
-private func parseSvgNumberList(_ raw: String) -> [Double]? {
+func parseSvgNumberList(_ raw: String) -> [Double]? {
     let s = trimSvgWs(raw)
     if s.isEmpty { return [] }
     let bytes = Array(s.utf8)
@@ -3028,6 +3026,34 @@ private func parseTextStroke(_ node: XMLElement) -> Stroke? {
     )
 }
 
+private func dashFitSix(_ vals: [Double]) -> [Double] {
+    let n = vals.count
+    if n <= 6 { return vals }
+    let eff = (n % 2 == 0) ? vals : (vals + vals)
+    let effLen = eff.count
+    for p in 1...6 {
+        let cand = Array(vals[0..<p])
+        let cyc = (p % 2 == 0) ? cand : (cand + cand)
+        let c = cyc.count
+        if effLen % c == 0 && (0..<effLen).allSatisfy({ abs(eff[$0] - cyc[$0 % c]) <= 1e-9 }) {
+            return cand
+        }
+    }
+    return Array(vals[0..<6])
+}
+
+private func parseDashAttr(_ raw: String) -> [Double] {
+    if cssAsciiLower(trimSvgWs(raw)) == "none" { return [] }
+    guard let toks = splitCommaWsp(raw) else { return [] }
+    var vals: [Double] = []
+    vals.reserveCapacity(toks.count)
+    for tok in toks {
+        guard let v = parseSvgNumberStrict(tok) else { return [] }
+        vals.append(toPt(v))
+    }
+    return dashFitSix(vals)
+}
+
 private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil) -> TspanStroke? {
     let attrNames = [
         "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
@@ -3106,14 +3132,7 @@ private func parseTspanStroke(_ node: XMLElement, _ parentStroke: Stroke? = nil)
     let opacity = baseOp * stopAlpha
     let dashPattern: [Double]
     if let raw = node.attribute(forName: "stroke-dasharray")?.stringValue {
-        var dashes: [Double] = []
-        if cssAsciiLower(trimSvgWs(raw)) != "none", let toks = splitCommaWsp(raw) {
-            for tok in toks {
-                guard let v = parseSvgNumberStrict(tok) else { dashes = []; break }
-                if dashes.count < 6 { dashes.append(toPt(v)) }
-            }
-        }
-        dashPattern = dashes
+        dashPattern = parseDashAttr(raw)
     } else {
         dashPattern = parentStroke?.dashPattern ?? []
     }
@@ -3472,17 +3491,8 @@ private func parseStroke(_ node: XMLElement) -> Stroke? {
     // px and are stored in pt. The model holds at most SIX, so a longer list
     // from a foreign file is TRUNCATED rather than silently reinterpreted —
     // mirrors the Rust ceiling, which is a fixed [f64; 6].
-    var dashPattern: [Double] = []
     let dashRaw = (node.attribute(forName: "stroke-dasharray")?.stringValue ?? "")
-    if cssAsciiLower(trimSvgWs(dashRaw)) != "none",
-       let toks = splitCommaWsp(dashRaw) {
-        for tok in toks {
-            guard let v = parseSvgNumberStrict(tok) else { dashPattern = []; break }
-            if dashPattern.count < 6 {
-                dashPattern.append(toPt(v))
-            }
-        }
-    }
+    let dashPattern = parseDashAttr(dashRaw)
     let dashOffsetRaw = attrF(node, "stroke-dashoffset", 0.0)
     let dashOffset = dashOffsetRaw != 0.0 ? toPt(dashOffsetRaw) : 0.0
     let miterLimit = attrF(node, "stroke-miterlimit", SvgImportMiter.defaultLimit)
@@ -6238,6 +6248,7 @@ private func stripCssOnlyXmlAttrs(_ root: XMLElement, keepTextTransform: Bool) {
         node.removeAttribute(forName: "mask-mode")
         node.removeAttribute(forName: "text-decoration-style")
         node.removeAttribute(forName: "text-decoration-thickness")
+        node.removeAttribute(forName: "white-space")
         if !keepTextTransform {
             node.removeAttribute(forName: "text-transform")
         }
@@ -6331,7 +6342,7 @@ private let presentationProperties: Set<String> = [
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
     "text-decoration-line", "text-decoration-style", "text-decoration-thickness",
-    "text-rendering", "unicode-bidi", "visibility", "word-spacing",
+    "text-rendering", "unicode-bidi", "visibility", "white-space", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
     "text-transform",
@@ -8170,7 +8181,12 @@ private func parseSelectorExt(
                         var rel: [(CssComb, [CssStep])] = []
                         var maxW = 0
                         for arm in splitCssSelectorList(arg) {
-                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, allowLeadingCombinator: true, depth: depth + 1, inHas: true, inIsOrHas: true, forbidPseudoElem: true, parentSteps: parentSteps, parentWeight: parentWeight, flags: flags, forgiving: forgiving) else { return nil }
+                            let inFl: CssSelectorFlags? = flags != nil ? CssSelectorFlags() : nil
+                            guard let p = parseSelectorExt(arm, namespaces: namespaces, nextPseudoId: &nextPseudoId, allowLeadingCombinator: true, depth: depth + 1, inHas: true, inIsOrHas: true, forbidPseudoElem: true, parentSteps: parentSteps, parentWeight: parentWeight, flags: inFl, forgiving: forgiving) else { return nil }
+                            if let f = flags, let inf = inFl {
+                                f.hasAmp = f.hasAmp || inf.hasAmp
+                                f.hasScope = f.hasScope || inf.hasScope
+                            }
                             rel.append((p.lead, p.steps))
                             if p.weight > maxW { maxW = p.weight }
                         }
@@ -11549,6 +11565,11 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         default: return nil
         }
     case "visibility": return (low == "visible" || low == "hidden" || low == "collapse") ? low : nil
+    case "white-space":
+        switch low {
+        case "normal", "pre", "nowrap", "pre-wrap", "pre-line", "break-spaces": return low
+        default: return nil
+        }
     case "mix-blend-mode":
         switch low {
         case "normal", "multiply", "screen", "overlay", "darken", "lighten",
@@ -14198,6 +14219,7 @@ private let unreadFeatureOrder: [String] = [
     "blending",
     "paint_order",
     "text_line_style",
+    "long_dash_list",
 ]
 
 private let unreadNonRenderedContainers: Set<String> = [
@@ -14510,6 +14532,8 @@ private struct UnreadTextCtx: Hashable {
     var styledDecor: Bool = false
     var tdsNonDefault: Bool = false
     var tdtNonDefault: Bool = false
+    var fsZero: Bool = false
+    var daLong: Bool = false
 }
 
 private func unreadHasLineThrough(_ raw: String?) -> Bool {
@@ -14700,29 +14724,32 @@ private func unreadParseWsKw(_ raw: String) -> Bool? {
     }
 }
 
-private func unreadKeepWsUpdate(_ node: XMLElement, _ inherited: Bool) -> Bool {
-    if let st = node.attribute(forName: "style")?.stringValue {
-        var impRes: Bool? = nil
-        var normRes: Bool? = nil
-        for item in splitCssDeclarations(st) {
-            if let idx = item.firstIndex(of: ":") {
-                let k = cssAsciiLower(trimSvgWs(String(item[..<idx])))
-                if k == "white-space" {
-                    let vt = trimSvgWs(String(item[item.index(after: idx)...]))
-                    let stripped = unreadStripImportant(vt)
-                    let isImp = stripped != vt
-                    if let parsed = unreadParseWsKw(stripped) {
-                        if isImp { impRes = parsed } else { normRes = parsed }
+private func unreadKeepWsUpdate(_ node: XMLElement, _ inherited: Bool, _ inText: Bool) -> Bool {
+    let tag = node.localName ?? node.name ?? ""
+    if tag == "text" || tag == "tspan" || tag == "textPath" || (tag == "a" && inText) {
+        if let st = node.attribute(forName: "style")?.stringValue {
+            var impRes: Bool? = nil
+            var normRes: Bool? = nil
+            for item in splitCssDeclarations(st) {
+                if let idx = item.firstIndex(of: ":") {
+                    let k = cssAsciiLower(trimSvgWs(String(item[..<idx])))
+                    if k == "white-space" {
+                        let vt = trimSvgWs(String(item[item.index(after: idx)...]))
+                        let stripped = unreadStripImportant(vt)
+                        let isImp = stripped != vt
+                        if let parsed = unreadParseWsKw(stripped) {
+                            if isImp { impRes = parsed } else { normRes = parsed }
+                        }
                     }
                 }
             }
+            if let r = impRes { return r }
+            if let r = normRes { return r }
         }
-        if let r = impRes { return r }
-        if let r = normRes { return r }
-    }
-    if let w = node.attribute(forName: "white-space")?.stringValue,
-       let parsed = unreadParseWsKw(unreadStripImportant(w)) {
-        return parsed
+        if let w = node.attribute(forName: "white-space")?.stringValue,
+           let parsed = unreadParseWsKw(unreadStripImportant(w)) {
+            return parsed
+        }
     }
     if let xs = node.attribute(forName: "xml:space")?.stringValue {
         switch cssAsciiLower(trimSvgWs(xs)) {
@@ -14744,11 +14771,73 @@ private func unreadHasDecor(_ raw: String?) -> Bool {
     return false
 }
 
+private func unreadDasharrayIsLong(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    let s = trimSvgWs(raw)
+    let low = cssAsciiLower(s)
+    if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" { return inherited }
+    if low == "none" || low == "initial" { return false }
+    guard let toks = splitCommaWsp(s) else { return false }
+    var parsed: [(Double, String)] = []
+    parsed.reserveCapacity(toks.count)
+    for tok in toks {
+        guard let lv = unreadParseLen(tok), lv.0 >= 0.0 else { return false }
+        parsed.append(lv)
+    }
+    let n = parsed.count
+    if n <= 6 || !parsed.contains(where: { $0.0 > 0.0 }) { return false }
+    let eff = (n % 2 == 0) ? parsed : (parsed + parsed)
+    let effLen = eff.count
+    for p in 1...6 {
+        let cand = Array(parsed[0..<p])
+        let cyc = (p % 2 == 0) ? cand : (cand + cand)
+        let c = cyc.count
+        if effLen % c == 0 && (0..<effLen).allSatisfy({ unreadSameLen(eff[$0], cyc[$0 % c]) }) {
+            return false
+        }
+    }
+    return true
+}
+
+private func unreadOpacityIsPartial(_ raw: String?) -> Bool {
+    guard let raw else { return false }
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    guard let v = parseCssAlpha(s) else { return false }
+    return v > 0.0 && v < 1.0
+}
+
+private func unreadFsIsZero(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    let s = cssAsciiLower(trimSvgWs(raw))
+    if s.isEmpty || s == "inherit" || s == "unset" || s == "revert" { return inherited }
+    guard let parsed = unreadParseLen(s) else { return false }
+    if parsed.0 < 0.0 { return inherited }
+    return parsed.0 == 0.0
+}
+
+private func unreadIsCombiningMarkScalar(_ sc: UnicodeScalar) -> Bool {
+    let cp = sc.value
+    return (0x0300...0x036F).contains(cp)
+        || (0x0483...0x0489).contains(cp)
+        || (0x0591...0x05BD).contains(cp)
+        || cp == 0x05BF || cp == 0x05C1 || cp == 0x05C2 || cp == 0x05C4 || cp == 0x05C5 || cp == 0x05C7
+        || (0x0610...0x061A).contains(cp)
+        || (0x064B...0x065F).contains(cp)
+        || cp == 0x0670
+        || (0x06D6...0x06ED).contains(cp)
+        || (0x1AB0...0x1AFF).contains(cp)
+        || (0x1DC0...0x1DFF).contains(cp)
+        || (0x20D0...0x20FF).contains(cp)
+        || (0xFE20...0xFE2F).contains(cp)
+}
+
 private func unreadBidiOverrideUpdate(_ raw: String?, _ effectiveRtl: Bool, _ inherited: UInt8) -> UInt8 {
     guard let raw else { return inherited }
     switch cssAsciiLower(trimSvgWs(raw)) {
     case "bidi-override", "isolate-override": return effectiveRtl ? 2 : 1
-    case "embed", "isolate", "plaintext": return 0
+    case "plaintext": return 3
+    case "embed", "isolate": return 0
     default: return inherited
     }
 }
@@ -14762,15 +14851,28 @@ private func unreadIsRtlScalar(_ sc: UnicodeScalar) -> Bool {
         || (0x1E800...0x1EFFF).contains(cp)
 }
 
+private func unreadIsLtrScalar(_ sc: UnicodeScalar) -> Bool {
+    let cp = sc.value
+    return (0x0041...0x005A).contains(cp)
+        || (0x0061...0x007A).contains(cp)
+        || ((0x00C0...0x02AF).contains(cp) && cp != 0x00D7 && cp != 0x00F7)
+        || (0x0370...0x058F).contains(cp)
+        || (0x0900...0x1FFF).contains(cp)
+        || (0x3040...0xD7FF).contains(cp)
+}
+
 private struct UnreadTextNodeMeta {
     var parent: Int?
     var tag: String
     var inTp: Bool
     var vertWm: Bool
     var dirRtl: Bool
-    var bidiOv: UInt8 // 0=none, 1=ltr, 2=rtl
+    var bidiOv: UInt8 // 0=none, 1=ltr, 2=rtl, 3=plaintext
     var anchor: UInt8
     var hasDecor: Bool
+    var visHasDecor: Bool = false
+    var opLt1: Bool = false
+    var daLong: Bool = false
     var po: Bool
     var hasFill: Bool
     var hasStroke: Bool
@@ -14784,9 +14886,7 @@ private struct UnreadTextNodeMeta {
     var laGlyphs: Bool
     var firstI: Int? = nil
     var lastI: Int = 0
-    var firstVisI: Int? = nil
     var lastVisNonWsI: Int? = nil
-    var visCount: Int = 0
     var visNonWs: Int = 0
 }
 
@@ -14806,6 +14906,9 @@ private func unreadScanText(
         var inTp: Bool
         var vh: Bool
         var oz: Bool
+        var opLt1: Bool
+        var fsz: Bool
+        var dal: Bool
         var wm: Bool
         var dr: Bool
         var bov: UInt8
@@ -14828,7 +14931,8 @@ private func unreadScanText(
 
     var stack: [WalkFrame] = [WalkFrame(
         el: textNode, parent: nil, isRoot: true, inTp: false,
-        vh: ctx.visHidden, oz: false, wm: ctx.vertWm, dr: ctx.dirRtl,
+        vh: ctx.visHidden, oz: false, opLt1: false, fsz: ctx.fsZero, dal: ctx.daLong,
+        wm: ctx.vertWm, dr: ctx.dirRtl,
         bov: 0, anc: ctx.anchor, kws: ctx.keepWs, hdec: ctx.hasDecor,
         po: ctx.paintStroke, hf: ctx.hasFill, hs: ctx.hasStroke, sw: ctx.swPos,
         hst: ctx.hasStrike, sdec: ctx.styledDecor, etds: ctx.tdsNonDefault, etdt: ctx.tdtNonDefault
@@ -14851,10 +14955,12 @@ private func unreadScanText(
             if !stack[topIdx].isRoot {
                 stack[topIdx].vh = unreadVisUpdate(el.attribute(forName: "visibility")?.stringValue, stack[topIdx].vh)
                 stack[topIdx].oz = stack[topIdx].oz || unreadOpacityIsZero(el.attribute(forName: "opacity")?.stringValue)
+                stack[topIdx].opLt1 = stack[topIdx].opLt1 || unreadOpacityIsPartial(el.attribute(forName: "opacity")?.stringValue)
+                stack[topIdx].fsz = unreadFsIsZero(el.attribute(forName: "font-size")?.stringValue, stack[topIdx].fsz)
                 stack[topIdx].wm = stack[topIdx].wm || unreadWmUpdate(el.attribute(forName: "writing-mode")?.stringValue, stack[topIdx].wm)
                 stack[topIdx].dr = unreadDirUpdate(el.attribute(forName: "direction")?.stringValue, stack[topIdx].dr)
                 stack[topIdx].anc = unreadAnchorUpdate(el.attribute(forName: "text-anchor")?.stringValue, stack[topIdx].anc)
-                stack[topIdx].kws = unreadKeepWsUpdate(el, stack[topIdx].kws)
+                stack[topIdx].kws = unreadKeepWsUpdate(el, stack[topIdx].kws, true)
                 let tdRaw = el.attribute(forName: "text-decoration")?.stringValue
                 let ownDec = unreadHasDecor(tdRaw)
                 stack[topIdx].hdec = stack[topIdx].hdec || ownDec
@@ -14868,6 +14974,7 @@ private func unreadScanText(
                 stack[topIdx].hf = unreadFillActiveUpdate(el.attribute(forName: "fill")?.stringValue, stack[topIdx].hf)
                 stack[topIdx].hs = unreadStrokeActiveUpdate(el.attribute(forName: "stroke")?.stringValue, stack[topIdx].hs)
                 stack[topIdx].sw = unreadStrokeWPosUpdate(el.attribute(forName: "stroke-width")?.stringValue, stack[topIdx].sw)
+                stack[topIdx].dal = unreadDasharrayIsLong(el.attribute(forName: "stroke-dasharray")?.stringValue, stack[topIdx].dal)
             }
             stack[topIdx].bov = unreadBidiOverrideUpdate(el.attribute(forName: "unicode-bidi")?.stringValue, stack[topIdx].dr, stack[topIdx].bov)
             stack[topIdx].inTp = stack[topIdx].inTp || tag == "textPath"
@@ -14885,6 +14992,7 @@ private func unreadScanText(
                 parent: stack[topIdx].parent, tag: tag, inTp: stack[topIdx].inTp,
                 vertWm: stack[topIdx].wm, dirRtl: stack[topIdx].dr, bidiOv: stack[topIdx].bov,
                 anchor: stack[topIdx].anc, hasDecor: stack[topIdx].hdec,
+                visHasDecor: false, opLt1: stack[topIdx].opLt1, daLong: stack[topIdx].dal,
                 po: stack[topIdx].po, hasFill: stack[topIdx].hf,
                 hasStroke: stack[topIdx].hs && stack[topIdx].sw,
                 hasStrike: stack[topIdx].hst, styledDecor: stack[topIdx].sdec,
@@ -14897,7 +15005,7 @@ private func unreadScanText(
             stack[topIdx].cidx += 1
             // The mark before a gap is ours, and no letter of the file.
             if ch.kind == .text, let s = ch.stringValue?.replacingOccurrences(of: svgGapMark, with: "") {
-                let curVis = !stack[topIdx].vh && !stack[topIdx].oz
+                let curVis = !stack[topIdx].vh && !stack[topIdx].oz && !stack[topIdx].fsz
                 let nid = stack[topIdx].nid
                 let kws = stack[topIdx].kws
                 for sc in s.unicodeScalars {
@@ -14907,7 +15015,8 @@ private func unreadScanText(
                 let f = stack[topIdx]
                 stack.append(WalkFrame(
                     el: sub, parent: f.nid, isRoot: false, inTp: f.inTp,
-                    vh: f.vh, oz: f.oz, wm: f.wm, dr: f.dr,
+                    vh: f.vh, oz: f.oz, opLt1: f.opLt1, fsz: f.fsz, dal: f.dal,
+                    wm: f.wm, dr: f.dr,
                     bov: f.bov, anc: f.anc, kws: f.kws, hdec: f.hdec,
                     po: f.po, hf: f.hf, hs: f.hs, sw: f.sw,
                     hst: f.hst, sdec: f.sdec, etds: f.etds, etdt: f.etdt
@@ -14967,8 +15076,10 @@ private func unreadScanText(
         if nodesMeta[lnid].firstI == nil { nodesMeta[lnid].firstI = idx }
         nodesMeta[lnid].lastI = idx
         if vis {
-            if nodesMeta[lnid].firstVisI == nil { nodesMeta[lnid].firstVisI = idx }
-            nodesMeta[lnid].visCount += 1
+            if nodesMeta[lnid].hasDecor { nodesMeta[lnid].visHasDecor = true }
+            if nodesMeta[lnid].opLt1 && (nodesMeta[lnid].hasFill || nodesMeta[lnid].hasStroke) && (nonWs || nodesMeta[lnid].hasDecor) {
+                found.insert("blending")
+            }
             if nonWs {
                 nodesMeta[lnid].visNonWs += 1
                 nodesMeta[lnid].lastVisNonWsI = idx
@@ -14976,7 +15087,10 @@ private func unreadScanText(
                 if nodesMeta[lnid].styledDecor { found.insert("text_line_style") }
                 if nodesMeta[lnid].po { poSeenStroke = true } else { poSeenNormal = true }
                 if nodesMeta[lnid].hasFill { anyVisFill = true }
-                if nodesMeta[lnid].hasStroke { anyVisStroke = true }
+                if nodesMeta[lnid].hasStroke {
+                    anyVisStroke = true
+                    if nodesMeta[lnid].daLong { found.insert("long_dash_list") }
+                }
                 if nodesMeta[lnid].hasStrike { anyVisStrike = true }
                 if nodesMeta[lnid].po != ctx.paintStroke && nodesMeta[lnid].hasFill && nodesMeta[lnid].hasStroke {
                     poDiffPainted = true
@@ -15005,9 +15119,8 @@ private func unreadScanText(
         for nid in stride(from: nodesMeta.count - 1, through: 1, by: -1) {
             guard let fi = nodesMeta[nid].firstI, let pid = nodesMeta[nid].parent else { continue }
             let li = nodesMeta[nid].lastI
-            let fvi = nodesMeta[nid].firstVisI
             let lvnw = nodesMeta[nid].lastVisNonWsI
-            let vc = nodesMeta[nid].visCount
+            let vhd = nodesMeta[nid].visHasDecor
             let vnw = nodesMeta[nid].visNonWs
             if nodesMeta[pid].firstI == nil || fi < nodesMeta[pid].firstI! {
                 nodesMeta[pid].firstI = fi
@@ -15015,17 +15128,12 @@ private func unreadScanText(
             if nodesMeta[pid].lastI < li {
                 nodesMeta[pid].lastI = li
             }
-            if let fv = fvi {
-                if nodesMeta[pid].firstVisI == nil || fv < nodesMeta[pid].firstVisI! {
-                    nodesMeta[pid].firstVisI = fv
-                }
-            }
             if let lv = lvnw {
                 if nodesMeta[pid].lastVisNonWsI == nil || lv > nodesMeta[pid].lastVisNonWsI! {
                     nodesMeta[pid].lastVisNonWsI = lv
                 }
             }
-            nodesMeta[pid].visCount += vc
+            if vhd { nodesMeta[pid].visHasDecor = true }
             nodesMeta[pid].visNonWs += vnw
         }
     }
@@ -15052,12 +15160,15 @@ private func unreadScanText(
     var lineStartAt = Array(repeating: 0, count: nChars)
     var chunkFirstVnw: [Int?] = []
     var chunkLastVnw: [Int?] = []
+    // (hasRtlDir, hasRtlCh, hasLtrOrDig, firstNonwsNeutral, lastNonwsNeutral, ptFirstStrong)
+    var chunkRtlInfo: [(Bool, Bool, Bool, Bool, Bool, Int8)] = []
     var curLineStart = 0
-    for (idx, (sc, _, vis, _)) in chars.enumerated() {
+    for (idx, (sc, lnid, vis, _)) in chars.enumerated() {
         if startsX[idx] {
             curLineStart = idx
             chunkFirstVnw.append(nil)
             chunkLastVnw.append(nil)
+            chunkRtlInfo.append((false, false, false, false, false, 0))
         }
         let cid = chunkFirstVnw.count - 1
         chunkId[idx] = cid
@@ -15065,6 +15176,40 @@ private func unreadScanText(
         if vis && !isAsciiWs(sc) {
             if chunkFirstVnw[cid] == nil { chunkFirstVnw[cid] = idx }
             chunkLastVnw[cid] = idx
+            if !unreadIsCombiningMarkScalar(sc) {
+                let isR = unreadIsRtlScalar(sc)
+                let isLtrStrong = unreadIsLtrScalar(sc)
+                let isL = isLtrStrong || (sc.value >= 0x30 && sc.value <= 0x39)
+                if nodesMeta[lnid].bidiOv == 3 {
+                    if chunkRtlInfo[cid].5 == 0 {
+                        if isR {
+                            chunkRtlInfo[cid].5 = 1
+                        } else if isLtrStrong {
+                            chunkRtlInfo[cid].5 = -1
+                        }
+                    }
+                    if chunkRtlInfo[cid].5 == 1 {
+                        chunkRtlInfo[cid].0 = true
+                    }
+                } else if nodesMeta[lnid].dirRtl {
+                    chunkRtlInfo[cid].0 = true
+                }
+                let isNeut = !isR && !isL
+                if !chunkRtlInfo[cid].1 && !chunkRtlInfo[cid].2 && !chunkRtlInfo[cid].3 && !chunkRtlInfo[cid].4 {
+                    chunkRtlInfo[cid].3 = isNeut
+                }
+                chunkRtlInfo[cid].4 = isNeut
+                if isR { chunkRtlInfo[cid].1 = true }
+                if isL { chunkRtlInfo[cid].2 = true }
+            }
+        }
+    }
+    for (hasRtlDir, hasRtlCh, hasLtrOrDig, firstNeut, lastNeut, _) in chunkRtlInfo {
+        if hasRtlDir
+            && ((hasRtlCh && hasLtrOrDig)
+                || ((hasRtlCh || hasLtrOrDig) && (firstNeut || lastNeut)))
+        {
+            found.insert("letter_order")
         }
     }
 
@@ -15086,7 +15231,7 @@ private func unreadScanText(
                 } else if totalInM >= 2
                     && (m.visNonWs >= 2
                         || (m.lastVisNonWsI.map { $0 > fi } ?? false)
-                        || m.hasDecor
+                        || m.visHasDecor
                         || m.anchor != 0
                         || m.dirRtl)
                 {
@@ -15178,6 +15323,7 @@ private func unreadScanText(
                 }
             }
         }
+        let resetArr = (pIdx == 0 || pIdx == 2) ? startsX : startsY
         let hasVisArr = (pIdx == 0 || pIdx == 2) ? hasVisX : hasVisY
         for (nid, m) in nodesMeta.enumerated() {
             guard (m.tag == "text" || m.tag == "tspan"), let fi = m.firstI else { continue }
@@ -15187,13 +15333,26 @@ private func unreadScanText(
                 let idx = fi + k
                 if idx > m.lastI { break }
                 guard let ow = owner[idx], ow.0 == nid else { continue }
+                if unreadIsCombiningMarkScalar(chars[idx].0)
+                    && (pIdx == 0
+                        || pIdx == 1
+                        || idx + 1 >= nChars
+                        || resetArr[idx + 1]
+                        || !hasVisArr[idx + 1])
+                {
+                    continue
+                }
                 if !hasVisArr[idx] { continue }
                 if pIdx == 0 {
                     found.insert("text_places")
                 } else if pIdx == 1 {
-                    let diffPrev = prevEffY[idx].map { !unreadSameLen(vals[k], $0) } ?? false
-                    if !unreadSameLen(vals[k], vals[0])
-                        || diffPrev
+                    if nodesMeta[chars[idx].1].inTp { continue }
+                    let diffY: Bool = if let pv = prevEffY[idx] {
+                        !unreadSameLen(vals[k], pv)
+                    } else {
+                        !unreadSameLen(vals[k], vals[0])
+                    }
+                    if diffY
                         || prevYHasDy[idx]
                         || (!m.inTp && hasVisX[idx] && anchorResetsChunk(m, idx))
                     {
@@ -15302,11 +15461,13 @@ private func unreadScanIterative(
         if unreadOpacityIsZero(node.attribute(forName: "opacity")?.stringValue) {
             nextTctx.opZero = true
         }
+        nextTctx.fsZero = unreadFsIsZero(node.attribute(forName: "font-size")?.stringValue, tctx.fsZero)
+        nextTctx.daLong = unreadDasharrayIsLong(node.attribute(forName: "stroke-dasharray")?.stringValue, tctx.daLong)
         nextTctx.visHidden = unreadVisUpdate(node.attribute(forName: "visibility")?.stringValue, tctx.visHidden)
         nextTctx.vertWm = unreadWmUpdate(node.attribute(forName: "writing-mode")?.stringValue, tctx.vertWm)
         nextTctx.dirRtl = unreadDirUpdate(node.attribute(forName: "direction")?.stringValue, tctx.dirRtl)
         nextTctx.anchor = unreadAnchorUpdate(node.attribute(forName: "text-anchor")?.stringValue, tctx.anchor)
-        nextTctx.keepWs = unreadKeepWsUpdate(node, tctx.keepWs)
+        nextTctx.keepWs = unreadKeepWsUpdate(node, tctx.keepWs, nowInText)
         let tdRaw = node.attribute(forName: "text-decoration")?.stringValue
         let ownDec = unreadHasDecor(tdRaw)
         let etds = unreadTdsNonDefault(node.attribute(forName: "text-decoration-style")?.stringValue, tctx.tdsNonDefault)
@@ -15325,6 +15486,13 @@ private func unreadScanIterative(
         let isoAttr = cssAsciiLower(trimSvgWs(node.attribute(forName: "isolation")?.stringValue ?? ""))
         let effIso = (isoAttr == "inherit") ? tctx.isolated : (isoAttr == "isolate")
         nextTctx.isolated = effIso
+        if !nextTctx.dispNone && !nextTctx.opZero && !nextTctx.visHidden
+            && nextTctx.hasStroke && nextTctx.swPos && nextTctx.daLong
+            && (tag == "path" || tag == "rect" || tag == "circle" || tag == "ellipse"
+                || tag == "line" || tag == "polyline" || tag == "polygon")
+        {
+            found.insert("long_dash_list")
+        }
         if !nextTctx.dispNone && !nextTctx.opZero {
             let mbm = cssAsciiLower(trimSvgWs(node.attribute(forName: "mix-blend-mode")?.stringValue ?? ""))
             if mbm == "plus-lighter" {

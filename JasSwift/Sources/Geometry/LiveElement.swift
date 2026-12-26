@@ -716,16 +716,16 @@ func recordedStrIds(_ params: [String: Any], _ key: String) -> [String] {
     return arr.compactMap { $0 as? String }
 }
 
-/// Canonical-JSON float formatting for recorded recipes: 4-decimal rounding,
+/// Canonical-JSON float formatting for recorded recipes: 6-decimal rounding,
 /// always a decimal point, trailing zeros stripped. Mirrors the `fmt` used by
 /// the test_json codec so a recorded element's recipe `params` serialize
 /// byte-identically (RECORDED_ELEMENTS.md §8 / OP_LOG.md §5 canonicalization).
 private func recordedFmt(_ v: Double) -> String {
-    let rounded = (v * 10000.0).rounded() / 10000.0
+    let rounded = (v * 1000000.0).rounded() / 1000000.0 + 0.0
     if rounded == rounded.rounded(.towardZero) && rounded.truncatingRemainder(dividingBy: 1) == 0 {
         return String(format: "%.1f", rounded)
     }
-    var s = String(format: "%.4f", rounded)
+    var s = String(format: "%.6f", rounded)
     while s.hasSuffix("0") && !s.hasSuffix(".0") {
         s.removeLast()
     }

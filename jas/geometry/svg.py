@@ -2267,6 +2267,23 @@ def _parse_fill(node: ET.Element, val=_PAINT_UNSET) -> Fill | None:
     return Fill(c, opacity)
 
 
+def _dash_fit_six(vals: list[float]) -> list[float]:
+    """Fit a parsed dash-array list into the 6-entry model ceiling: keep any
+    exact repeating SVG period of length <= 6, otherwise truncate to 6."""
+    n = len(vals)
+    if n <= 6:
+        return vals
+    eff = vals if (n % 2 == 0) else (vals + vals)
+    eff_len = len(eff)
+    for p in range(1, 7):
+        cand = vals[:p]
+        cyc = cand if (p % 2 == 0) else (cand + cand)
+        c = len(cyc)
+        if eff_len % c == 0 and all(abs(eff[i] - cyc[i % c]) <= 1e-9 for i in range(eff_len)):
+            return cand
+    return vals[:6]
+
+
 def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
     if val is _PAINT_UNSET:
         val = node.get("stroke")
@@ -2302,8 +2319,8 @@ def _parse_stroke(node: ET.Element, val=_PAINT_UNSET) -> Stroke | None:
                 if v is None:
                     dashes = []
                     break
-                if len(dashes) < 6:
-                    dashes.append(_pt(v))
+                dashes.append(_pt(v))
+            dashes = _dash_fit_six(dashes)
     dash_offset_raw = _safe_float(node.get("stroke-dashoffset"), 0.0)
     dash_offset = (
         _pt(dash_offset_raw)
@@ -3855,8 +3872,8 @@ def _parse_tspan_stroke(node: ET.Element, parent_stroke: Stroke | None = None) -
                     if v is None:
                         dashes = []
                         break
-                    if len(dashes) < 6:
-                        dashes.append(_pt(v))
+                    dashes.append(_pt(v))
+                dashes = _dash_fit_six(dashes)
         dash_pattern = tuple(dashes)
     else:
         dash_pattern = parent_stroke.dash_pattern if parent_stroke is not None else ()
@@ -7267,7 +7284,7 @@ _CSS_PRESENTATION_PROPERTIES: frozenset[str] = frozenset({
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width", "text-anchor", "text-decoration",
     "text-decoration-line", "text-decoration-style", "text-decoration-thickness",
-    "text-rendering", "unicode-bidi", "visibility", "word-spacing",
+    "text-rendering", "unicode-bidi", "visibility", "white-space", "word-spacing",
     "writing-mode",
     "line-height", "text-align", "text-align-last", "text-indent",
     "text-transform",
@@ -9944,9 +9961,13 @@ def _parse_css_selector(
                         parsed_rel = []
                         max_w = 0
                         for arm in arms:
-                            p_arm = _parse_css_selector(arm, ns_map, allow_leading_combinator=True, depth=depth + 1, in_has=True, in_is_or_has=True, forbid_pseudo_elem=True, parent_steps=parent_steps, parent_weight=parent_weight, flags=flags, forgiving=forgiving)
+                            in_fl = [False, False, False] if flags is not None else None
+                            p_arm = _parse_css_selector(arm, ns_map, allow_leading_combinator=True, depth=depth + 1, in_has=True, in_is_or_has=True, forbid_pseudo_elem=True, parent_steps=parent_steps, parent_weight=parent_weight, flags=in_fl, forgiving=forgiving)
                             if p_arm is None:
                                 return None
+                            if flags is not None and in_fl is not None:
+                                flags[0] = flags[0] or in_fl[0]
+                                flags[1] = flags[1] or in_fl[1]
                             parsed_rel.append((p_arm[2], p_arm[0]))
                             if p_arm[1] > max_w:
                                 max_w = p_arm[1]
@@ -13661,6 +13682,8 @@ def _normalize_css_presentation_value(
         return low if low in _CSS_DISPLAY_WORDS else None
     if prop == "visibility":
         return low if low in ("visible", "hidden", "collapse") else None
+    if prop == "white-space":
+        return low if low in ("normal", "pre", "nowrap", "pre-wrap", "pre-line", "break-spaces") else None
     if prop == "mix-blend-mode":
         return low if low in _CSS_BLEND_WORDS else None
     if prop == "isolation":
@@ -16359,24 +16382,60 @@ def _box_opened_symbols(root: ET.Element) -> None:
             copy_node.attrib.pop(_USE_HEIGHT_ATTR, None)
 
 
-def _update_keep_spaces(node: ET.Element, parent_keep: bool) -> bool:
-    """Update `keep_spaces` from `xml:space` and inline `style` `white-space`
-    (mirroring Rust `foreign::take_named`)."""
+def _update_keep_spaces(
+    node: ET.Element,
+    parent_keep: bool,
+    parent_drop_ws: bool = False,
+    in_text: bool = False,
+) -> tuple[bool, bool]:
+    """Update `(keep_spaces, drop_ws_only)` from `xml:space`, CSS `white-space`,
+    and inline `style` `white-space` (mirroring Rust `foreign::take_named`).
+    CSS `white-space` only applies on text elements (`text`, `tspan`, `textPath`,
+    and `<a>` inside text); Chrome's UA `text { white-space: nowrap }` blocks
+    CSS inheritance from non-text ancestors."""
     keep = parent_keep
+    drop_ws = parent_drop_ws
     xml_space = node.attrib.get("{http://www.w3.org/XML/1998/namespace}space")
     if xml_space is None:
         xml_space = node.attrib.get("xml:space")
     if xml_space == "preserve":
         keep = True
+        drop_ws = False
     elif xml_space == "default":
         keep = False
-    style_raw = node.attrib.get("style")
-    if style_raw is not None:
-        at_ws = style_raw.find("white-space")
-        if at_ws != -1:
-            v_ws = style_raw[at_ws + 11:].lstrip(" :")
-            keep = v_ws.startswith("pre") and not v_ws.startswith("pre-line")
-    return keep
+        drop_ws = False
+    tag = _strip_ns(node.tag)
+    if tag in ("text", "tspan", "textPath") or (tag == "a" and in_text):
+        ws_attr = node.attrib.get("white-space")
+        if ws_attr is not None:
+            low_ws = _ascii_lower(_trim_svg_ws(ws_attr))
+            if low_ws == "pre":
+                keep = True
+                drop_ws = False
+            elif low_ws in ("pre-wrap", "break-spaces"):
+                keep = True
+                drop_ws = True
+            elif low_ws in ("normal", "nowrap", "pre-line", "initial"):
+                keep = False
+                drop_ws = False
+            elif low_ws in ("inherit", "unset", "revert"):
+                keep = parent_keep
+                drop_ws = parent_drop_ws
+        style_raw = node.attrib.get("style")
+        if style_raw is not None:
+            at_ws = style_raw.find("white-space")
+            if at_ws != -1:
+                v_ws = _ascii_lower(style_raw[at_ws + 11:].lstrip(" :"))
+                if v_ws.startswith("pre-wrap") or v_ws.startswith("break-spaces"):
+                    keep = True
+                    drop_ws = True
+                elif v_ws.startswith("pre") and not v_ws.startswith("pre-line"):
+                    keep = True
+                    drop_ws = False
+                else:
+                    keep = False
+                    drop_ws = False
+    return (keep, drop_ws)
 
 
 def _is_our_text_transform(v: str) -> bool:
@@ -16454,6 +16513,7 @@ def _strip_css_only_xml_attrs(root: ET.Element, keep_text_transform: bool = Fals
         node.attrib.pop("mask-mode", None)
         node.attrib.pop("text-decoration-style", None)
         node.attrib.pop("text-decoration-thickness", None)
+        node.attrib.pop("white-space", None)
         if not keep_text_transform:
             node.attrib.pop("text-transform", None)
 
@@ -16615,7 +16675,7 @@ def _ls_to_em(ls: tuple[str, float] | None, font: float) -> str:
 
 
 class _SettleAbove:
-    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "hidden", "unit", "parent_tf", "ls", "in_clip", "clip_rule_evenodd", "overflow_clips", "isolated", "ab")
+    __slots__ = ("named", "wide", "tall", "font", "root_font", "root_vw", "root_vh", "keep_spaces", "drop_ws_only", "in_text", "hidden", "op_zero", "unit", "parent_tf", "ls", "in_clip", "clip_rule_evenodd", "overflow_clips", "isolated", "ab")
 
     def __init__(
         self,
@@ -16636,6 +16696,9 @@ class _SettleAbove:
         overflow_clips: bool = False,
         isolated: bool = False,
         ab: str | None = None,
+        drop_ws_only: bool = False,
+        in_text: bool = False,
+        op_zero: bool = False,
     ) -> None:
         self.named = named
         self.wide = wide
@@ -16645,7 +16708,10 @@ class _SettleAbove:
         self.root_vw = root_vw
         self.root_vh = root_vh
         self.keep_spaces = keep_spaces
+        self.drop_ws_only = drop_ws_only
+        self.in_text = in_text
         self.hidden = hidden
+        self.op_zero = op_zero
         self.unit = unit
         self.parent_tf = parent_tf
         self.ls = ls
@@ -16661,6 +16727,7 @@ class _SettleAbove:
             self.keep_spaces, self.hidden, self.unit, self.root_font, self.parent_tf,
             self.root_vw, self.root_vh, self.ls, self.in_clip, self.clip_rule_evenodd,
             self.overflow_clips, self.isolated, self.ab,
+            self.drop_ws_only, self.in_text, self.op_zero,
         )
 
 
@@ -16677,7 +16744,7 @@ class _SettlePlace:
 
 
 class _SettleRun:
-    __slots__ = ("attrs", "named", "text", "bare", "keep_spaces", "at", "font", "hidden", "ab")
+    __slots__ = ("attrs", "named", "text", "bare", "keep_spaces", "drop_ws_only", "at", "font", "hidden", "ab", "rot_ancestors")
 
     def __init__(
         self,
@@ -16690,16 +16757,20 @@ class _SettleRun:
         font: float = 16.0,
         hidden: bool = False,
         ab: str | None = None,
+        rot_ancestors: tuple[int, ...] = (),
+        drop_ws_only: bool = False,
     ) -> None:
         self.attrs = attrs
         self.named = named
         self.text = text
         self.bare = bare
         self.keep_spaces = keep_spaces
+        self.drop_ws_only = drop_ws_only
         self.at = at
         self.font = font
         self.hidden = hidden
         self.ab = ab
+        self.rot_ancestors = rot_ancestors
 
 
 class _SettleLine:
@@ -16784,7 +16855,11 @@ def _settle_take_named(node: ET.Element, here: _SettleAbove) -> None:
     fs_v = _settle_plain_size(node, here.font, here.root_font, here.root_vw, here.root_vh)
     if fs_v is not None:
         here.font = fs_v
-    here.keep_spaces = _update_keep_spaces(node, here.keep_spaces)
+    if _strip_ns(node.tag) in ("text", "tspan", "textPath"):
+        here.in_text = True
+    here.keep_spaces, here.drop_ws_only = _update_keep_spaces(
+        node, here.keep_spaces, here.drop_ws_only, here.in_text
+    )
     raw_vis = node.attrib.get("visibility")
     if raw_vis is not None:
         vis_low = _ascii_lower(_trim_svg_ws(raw_vis))
@@ -16980,6 +17055,17 @@ def _settle_below_baseline(name: str) -> float:
     }.get(name, 0.0)
 
 
+def _settle_take_part_opacity(node: ET.Element, here: _SettleAbove) -> None:
+    """`opacity <= 0` on a `<tspan>`, `<a>`, or `<textPath>` hides its subtree
+    independently of descendant `visibility: visible`."""
+    raw_op = node.attrib.get("opacity")
+    if raw_op is not None:
+        op_v = _parse_svg_number_strict(_trim_svg_ws(raw_op))
+        if op_v is not None and op_v <= 0.0:
+            here.op_zero = True
+            node.attrib.pop("opacity", None)
+
+
 def _settle_take_place(
     node: ET.Element,
     here: _SettleAbove,
@@ -17136,6 +17222,42 @@ def _apply_run_dom_baseline(runs: list[_SettleRun], base_dom_b: str | None, base
         _add_run_bs(r, base_dom_dy - run_dom_dy)
 
 
+def _parse_rotate_tokens(raw: str | None) -> list[str] | None:
+    if not raw:
+        return None
+    vals = _parse_svg_number_list(raw)
+    if not vals:
+        return None
+    return [_fmt(v) for v in vals]
+
+
+def _slice_rotate_tokens(tokens: list[str], start: int, count: int) -> str:
+    if start >= len(tokens) - 1:
+        return tokens[-1]
+    if count <= 0:
+        return tokens[start]
+    return " ".join(tokens[start : min(len(tokens), start + count)])
+
+
+def _resolve_run_rotates(
+    runs: list[_SettleRun],
+    rot_lists: list[list[str]],
+    consumed: list[int],
+) -> None:
+    if not rot_lists:
+        return
+    for r in runs:
+        if not r.rot_ancestors:
+            continue
+        n = len(r.text)
+        if n > 0:
+            active = r.rot_ancestors[-1]
+            r.attrs["rotate"] = _slice_rotate_tokens(rot_lists[active], consumed[active], n)
+            r.bare = False
+            for aid in r.rot_ancestors:
+                consumed[aid] += n
+
+
 def _settle_gather_runs(
     holder: ET.Element,
     here: _SettleAbove,
@@ -17146,6 +17268,7 @@ def _settle_gather_runs(
     initial_outer: dict[str, str] | None = None,
     text_font_override: float | None = None,
     before_out: "_SettleRun | None" = None,
+    rot_lists: list[list[str]] | None = None,
 ) -> None:
     """Iterative mirror of Rust `foreign::gather` (zero Python recursion)."""
     def _stream(el: ET.Element) -> list[tuple[str, object]]:
@@ -17161,8 +17284,8 @@ def _settle_gather_runs(
     text_font = here.font if text_font_override is None else text_font_override
     prev_run = next((r for r in reversed(out) if r.text), None) or before_out
     after_space = prev_run is None or _settle_ends_in_space(prev_run.text, prev_run.keep_spaces)
-    # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty, the place before it]
-    stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None, None]]
+    # Frame: [outer_or_None, here, items, idx, is_root, before_len, emit_empty, says_if_empty, the place before it, rot_ancestors]
+    stack: list[list] = [[initial_outer, here.clone(), _stream(holder), 0, True, len(out), False, None, None, ()]]
     while stack:
         top = stack[-1]
         items = top[2]
@@ -17194,8 +17317,10 @@ def _settle_gather_runs(
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,
-                    hidden=top_here.hidden,
+                    hidden=top_here.hidden or top_here.op_zero,
                     ab=None if ours else top_here.ab,
+                    rot_ancestors=top[9],
+                    drop_ws_only=top_here.drop_ws_only,
                 ))
             else:
                 child = val  # type: ignore[assignment]
@@ -17219,6 +17344,7 @@ def _settle_gather_runs(
                     before = _SettlePlace(nxt.x, nxt.y, nxt.dx, nxt.dy, nxt.dom)
                     _settle_take_named(child, inner)
                     if not ours:
+                        _settle_take_part_opacity(child, inner)
                         _settle_tspan_spacing(
                             child,
                             inner,
@@ -17232,6 +17358,13 @@ def _settle_gather_runs(
                     says = _settle_span_says(child, link, ours)
                     if not ours:
                         _settle_say_lines(says, inner)
+                    child_rot: tuple[int, ...] = top[9]
+                    if not ours and not link and rot_lists is not None:
+                        own_rot = _parse_rotate_tokens(says.get("rotate"))
+                        if own_rot is not None:
+                            rid = len(rot_lists)
+                            rot_lists.append(own_rot)
+                            child_rot = child_rot + (rid,)
                     link_has_looks = link and bool(says)
                     parent_outer = top[0]
                     _merge_outer_says(says, parent_outer, ours)
@@ -17240,7 +17373,7 @@ def _settle_gather_runs(
                     emit_empty = parent_outer_none and not link
                     stack.append([
                         next_outer, inner, _stream(child), 0, False,
-                        len(out), emit_empty, says if emit_empty else None, before,
+                        len(out), emit_empty, says if emit_empty else None, before, child_rot,
                     ])
                 else:
                     if top[4]:  # is_root
@@ -17260,45 +17393,58 @@ def _settle_gather_runs(
                     keep_spaces=done_here.keep_spaces,
                     at=_SettlePlace(),
                     font=done_here.font,
-                    hidden=done_here.hidden,
+                    hidden=done_here.hidden or done_here.op_zero,
+                    drop_ws_only=done_here.drop_ws_only,
                 ))
 
 
-def _settle_fold_spaces_groups(groups: list[list[_SettleRun]], placed: bool) -> None:
+def _settle_fold_spaces_groups(groups: list[list[_SettleRun]], placed: bool, ours: bool = False) -> None:
     """Mirror Rust `foreign::fold_spaces` over one or more run groups."""
     after_space = True
-    alone = sum(len(g) for g in groups) == 1
-    for runs in groups:
-        for r in runs:
-            if r.keep_spaces:
-                if r.bare and not alone and not placed and "\n" in r.text and _trim_svg_ws(r.text) == "":
+    all_runs = [r for g in groups for r in g]
+    alone = len(all_runs) == 1
+    has_placed = any(
+        r.at.x is not None or r.at.y is not None or r.at.dy != 0.0
+        for r in all_runs
+    )
+    last_non_bare_ws = -1
+    for idx, r in enumerate(all_runs):
+        if not (r.bare and "\n" in r.text and _trim_svg_ws(r.text) == ""):
+            last_non_bare_ws = idx
+    for idx, r in enumerate(all_runs):
+        if r.keep_spaces:
+            if not ours and r.drop_ws_only and r.text != "" and _trim_svg_ws(r.text) == "":
+                r.text = ""
+            elif r.bare and not alone and not placed and "\n" in r.text and _trim_svg_ws(r.text) == "":
+                if ours or has_placed or (idx > last_non_bare_ws and not _unread_has_decor(r.named.get("text-decoration"))):
                     r.text = ""
-                if r.text:
-                    after_space = False
-                continue
-            folded_chars: list[str] = []
-            for ch in r.text:
-                is_sp = ch in (" ", "\t", "\n", "\r")
-                if not (is_sp and after_space):
-                    folded_chars.append(" " if is_sp else ch)
-                after_space = is_sp
-            folded = "".join(folded_chars)
-            if folded == "" and r.text != "":
-                r.bare = True
-            r.text = folded
-    for runs in reversed(groups):
-        for r in reversed(runs):
+                else:
+                    r.text = "".join(" " if ch in ("\n", "\r", "\t") else ch for ch in r.text)
             if r.text:
-                if not r.keep_spaces and r.text.endswith(" "):
-                    r.text = r.text[:-1]
-                    if r.text == "":
-                        r.bare = True
-                return
+                after_space = False
+            continue
+        folded_chars: list[str] = []
+        for ch in r.text:
+            is_sp = ch in (" ", "\t", "\n", "\r")
+            if not (is_sp and after_space):
+                folded_chars.append(" " if is_sp else ch)
+            after_space = is_sp
+        folded = "".join(folded_chars)
+        if folded == "" and r.text != "":
+            r.bare = True
+        r.text = folded
+    for r in reversed(all_runs):
+        if r.text:
+            if not r.keep_spaces and r.text.endswith(" "):
+                r.text = r.text[:-1]
+                if r.text == "":
+                    r.bare = True
+            return
 
 
-def _settle_fold_spaces(runs: list[_SettleRun], placed: bool) -> None:
+def _settle_fold_spaces(runs: list[_SettleRun], placed: bool, ours: bool = False) -> None:
     """Mirror Rust `foreign::fold_spaces` over gathered runs."""
-    _settle_fold_spaces_groups([runs], placed)
+    _settle_fold_spaces_groups([runs], placed, ours)
 
 
 def _settle_lines_of(
@@ -17316,8 +17462,12 @@ def _settle_lines_of(
         now = (r.at.y if r.at.y is not None else now) + r.at.dy
         if lines and r.at.x is None:
             line = lines[-1]
-            up = line.y - now
-            _add_run_bs(r, up)
+            if all(rr.text == "" for rr in line.runs):
+                line.x += r.at.dx
+                line.y = now
+            else:
+                up = line.y - now
+                _add_run_bs(r, up)
             line.runs.append(r)
         else:
             lx = (r.at.x if r.at.x is not None else x) + r.at.dx
@@ -17496,7 +17646,7 @@ def _settle_write_text(
         return _settle_paint_of(r.named, diagonal, rh)
     if not ours and _ascii_lower(_trim_svg_ws(node.attrib.get("display", ""))) != "none":
         non_empty = [r for r in runs if r.text != ""]
-        if (not non_empty and here.hidden) or (non_empty and all(r.hidden for r in non_empty)):
+        if (not non_empty and (here.hidden or here.op_zero)) or (non_empty and all(r.hidden for r in non_empty)):
             node.attrib[_CSS_HIDDEN_ATTR] = "1"
             node.attrib["display"] = "none"
         elif any(r.hidden for r in runs):
@@ -17731,6 +17881,8 @@ def _settle_apply_textpath_here(
     tp_own_lh_raw = text_path.attrib.get("line-height")
     tp_own_lh = tp_own_lh_raw is not None and _trim_svg_ws(tp_own_lh_raw) not in _SETTLE_TAKES
     _settle_take_named(text_path, here)
+    if not ours:
+        _settle_take_part_opacity(text_path, here)
     dom_b = here.named.pop("dominant-baseline", None)  # its own, or a link's round it
     if (not ours or tp_own_ls or here.font != tp_prev_font) and (here.ls is not None or "letter-spacing" in here.named):
         here.named["letter-spacing"] = _ls_to_em(here.ls, here.font)
@@ -17873,13 +18025,16 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     start.x = None
     start.y = None
     orig_start_dy = start.dy
+    rot_lists: list[list[str]] = []
+    text_rot = None if ours else _parse_rotate_tokens(node.attrib.get("rotate"))
+    has_multi_text_rot = text_rot is not None and len(text_rot) > 1
     if has_tp and ours:
         text_path = next(ch for ch in node if _strip_ns(ch.tag) == "textPath")
         _settle_apply_textpath_here(text_path, here, True, None)
         runs: list[_SettleRun] = []
         kept_non_text: list[ET.Element] = []
         _settle_gather_runs(text_path, here, True, start, runs, kept_non_text)
-        _settle_fold_spaces(runs, placed)
+        _settle_fold_spaces(runs, placed, True)
         runs = [r for r in runs if not (r.bare and r.text == "")]
         _settle_write_text(node, text_path, here, runs, True, kept_non_text, tspan_tag)
         return
@@ -17942,8 +18097,9 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     keep_spaces=top_here.keep_spaces,
                     at=at,
                     font=top_here.font,
-                    hidden=top_here.hidden,
+                    hidden=top_here.hidden or top_here.op_zero,
                     ab=top_here.ab,
+                    drop_ws_only=top_here.drop_ws_only,
                 ))
             else:
                 child = val  # type: ignore[assignment]
@@ -17970,7 +18126,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         tp_place = _SettlePlace(None, None, raw_start_dx, raw_start_dy)
                     _settle_gather_runs(
                         child, tp_here, False, tp_place, tp_runs, tp_kept,
-                        before_out=_last_run(),
+                        before_out=_last_run(), rot_lists=rot_lists,
                     )
                     # A last blank with an `x` of its own begins a new place: it is
                     # no part of the line on the path, which would move by it.
@@ -17991,6 +18147,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     top_here = top[1]
                     inner = top_here.clone()
                     _settle_take_named(child, inner)
+                    _settle_take_part_opacity(child, inner)
                     _settle_tspan_spacing(
                         child,
                         inner,
@@ -18012,7 +18169,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     _settle_gather_runs(
                         tmp, top[1], False, nxt, cur_runs, [],
                         initial_outer=top[0], text_font_override=text_font,
-                        before_out=_last_run(),
+                        before_out=_last_run(), rot_lists=rot_lists,
                     )
                     if not seen_letters and any(_run_has_letters(r) for r in cur_runs[prev_len:]):
                         seen_letters = True
@@ -18066,6 +18223,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             return
         if len(segments) == 1 and segments[0][0] == "tp":
             _, tp_node, tp_here, tp_runs, tp_kept, _, tp_x, tp_shift_up, tp_dom_b, tp_dom_dy = segments[0]
+            _resolve_run_rotates(tp_runs, rot_lists, [0] * len(rot_lists))
             _apply_run_dom_baseline(tp_runs, tp_dom_b, tp_dom_dy)
             _apply_textpath_runs_offsets(tp_node, tp_runs, tp_x)
             _apply_textpath_baseline_shift(node, tp_shift_up, tp_here)
@@ -18090,6 +18248,8 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
             own_y = y
             applied_start_dy = False
             after_tp = False
+            rot_consumed = [0] * len(rot_lists)
+            text_rot_consumed = 0
             for si, s in enumerate(segments):
                 if s[0] == "text":
                     seg_runs = s[1]
@@ -18121,14 +18281,20 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         keep_last_space=keep_last_space,
                         drop_first_anchor=goes_on,
                     )
+                    for line in lines:
+                        _resolve_run_rotates(line.runs, rot_lists, rot_consumed)
                     seg_here = here.clone()
-                    pitch = _settle_join_lines(lines, seg_here.font, seg_here.named)
+                    pitch = None if has_multi_text_rot else _settle_join_lines(lines, seg_here.font, seg_here.named)
                     if pitch is not None:
                         seg_here.named["line-height"] = _settle_points(pitch, seg_here)
                     for li, line in enumerate(lines):
                         t_el = ET.Element(text_tag, dict(each))
                         t_el.attrib["x"] = repr(line.x)
                         t_el.attrib["y"] = repr(line.y)
+                        if has_multi_text_rot and text_rot is not None:
+                            n_ch = sum(len(r.text) for r in line.runs)
+                            t_el.attrib["rotate"] = _slice_rotate_tokens(text_rot, text_rot_consumed, n_ch)
+                            text_rot_consumed += n_ch
                         _settle_write_text(
                             t_el, None, seg_here, line.runs, False, [], tspan_tag,
                             drop_anchor=goes_on and li == 0,
@@ -18139,9 +18305,14 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     if not applied_start_dy:
                         own_y += orig_start_dy
                         applied_start_dy = True
+                    _resolve_run_rotates(tp_runs, rot_lists, rot_consumed)
                     _apply_run_dom_baseline(tp_runs, tp_dom_b, tp_dom_dy)
                     _apply_textpath_runs_offsets(tp_node, tp_runs, tp_x)
                     t_el = ET.Element(text_tag, dict(each))
+                    if has_multi_text_rot and text_rot is not None:
+                        n_ch = sum(len(r.text) for r in tp_runs)
+                        t_el.attrib["rotate"] = _slice_rotate_tokens(text_rot, text_rot_consumed, n_ch)
+                        text_rot_consumed += n_ch
                     _apply_textpath_baseline_shift(t_el, tp_shift_up, tp_here)
                     tp_node.tail = None
                     t_el.append(tp_node)
@@ -18158,15 +18329,18 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     else:
         runs = []
         kept_non_text = []
-        _settle_gather_runs(node, here, ours, start, runs, kept_non_text)
-        _settle_fold_spaces(runs, placed)
+        _settle_gather_runs(node, here, ours, start, runs, kept_non_text, rot_lists=rot_lists)
+        _settle_fold_spaces(runs, placed, ours)
         runs = [r for r in runs if not (r.bare and r.text == "")]
         if ours:
             _settle_write_text(node, None, here, runs, True, kept_non_text, tspan_tag)
             return
     _apply_run_dom_baseline(runs, text_dom_b, dom_dy)
     lines = _settle_lines_of(runs, x, y, here.named)
-    pitch = _settle_join_lines(lines, here.font, here.named)
+    rot_consumed = [0] * len(rot_lists)
+    for line in lines:
+        _resolve_run_rotates(line.runs, rot_lists, rot_consumed)
+    pitch = None if has_multi_text_rot else _settle_join_lines(lines, here.font, here.named)
     if pitch is not None:
         here.named["line-height"] = _settle_points(pitch, here)
     if len(lines) <= 1:
@@ -18180,10 +18354,15 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     node.attrib = {k: v for k, v in node.attrib.items() if k in _SETTLE_GROUPS_KEEP}
     node.text = ""
     node[:] = []
+    text_rot_consumed = 0
     for line in lines:
         t_el = ET.Element(text_tag, dict(each))
         t_el.attrib["x"] = repr(line.x)
         t_el.attrib["y"] = repr(line.y)
+        if has_multi_text_rot and text_rot is not None:
+            n_ch = sum(len(r.text) for r in line.runs)
+            t_el.attrib["rotate"] = _slice_rotate_tokens(text_rot, text_rot_consumed, n_ch)
+            text_rot_consumed += n_ch
         _settle_write_text(t_el, None, here, line.runs, False, [], tspan_tag)
         node.append(t_el)
     for k in kept_non_text:
@@ -19763,6 +19942,7 @@ _UNREAD_ORDER = (
     "blending",
     "paint_order",
     "text_line_style",
+    "long_dash_list",
 )
 _UNREAD_NON_RENDERED_CONTAINERS = frozenset({
     "defs", "clipPath", "mask", "filter", "pattern", "marker",
@@ -20118,35 +20298,37 @@ def _unread_parse_ws_kw(raw: str) -> bool | None:
     return None
 
 
-def _unread_keep_ws_update(node: ET.Element, inherited: bool) -> bool:
-    st = node.attrib.get("style")
-    if st and "white-space" in st.lower():
-        imp_res: bool | None = None
-        norm_res: bool | None = None
-        for item in _split_css_declarations(st):
-            if ":" not in item:
-                continue
-            k, v = item.split(":", 1)
-            if _ascii_lower(_trim_svg_ws(k)) != "white-space":
-                continue
-            vt = _trim_svg_ws(v)
-            stripped = _unread_strip_important(vt)
-            is_imp = stripped != vt
-            parsed = _unread_parse_ws_kw(stripped)
+def _unread_keep_ws_update(node: ET.Element, inherited: bool, in_text: bool = False) -> bool:
+    tag = _strip_ns(node.tag)
+    if tag in ("text", "tspan", "textPath") or (tag == "a" and in_text):
+        st = node.attrib.get("style")
+        if st and "white-space" in st.lower():
+            imp_res: bool | None = None
+            norm_res: bool | None = None
+            for item in _split_css_declarations(st):
+                if ":" not in item:
+                    continue
+                k, v = item.split(":", 1)
+                if _ascii_lower(_trim_svg_ws(k)) != "white-space":
+                    continue
+                vt = _trim_svg_ws(v)
+                stripped = _unread_strip_important(vt)
+                is_imp = stripped != vt
+                parsed = _unread_parse_ws_kw(stripped)
+                if parsed is not None:
+                    if is_imp:
+                        imp_res = parsed
+                    else:
+                        norm_res = parsed
+            if imp_res is not None:
+                return imp_res
+            if norm_res is not None:
+                return norm_res
+        ws = node.attrib.get("white-space")
+        if ws is not None:
+            parsed = _unread_parse_ws_kw(_unread_strip_important(ws))
             if parsed is not None:
-                if is_imp:
-                    imp_res = parsed
-                else:
-                    norm_res = parsed
-        if imp_res is not None:
-            return imp_res
-        if norm_res is not None:
-            return norm_res
-    ws = node.attrib.get("white-space")
-    if ws is not None:
-        parsed = _unread_parse_ws_kw(_unread_strip_important(ws))
-        if parsed is not None:
-            return parsed
+                return parsed
     xs = node.attrib.get("{http://www.w3.org/XML/1998/namespace}space") or node.attrib.get("xml:space")
     if xs is not None:
         low = _ascii_lower(_trim_svg_ws(xs))
@@ -20235,15 +20417,88 @@ def _unread_stroke_w_pos_update(raw: str | None, inherited: bool) -> bool:
     return True
 
 
+def _unread_dasharray_is_long(raw: str | None, inherited: bool) -> bool:
+    if raw is None:
+        return inherited
+    s = _trim_svg_ws(raw)
+    low = _ascii_lower(s)
+    if not low or low in ("inherit", "unset", "revert"):
+        return inherited
+    if low in ("none", "initial"):
+        return False
+    toks = _split_comma_wsp(s)
+    if not toks:
+        return False
+    parsed: list[tuple[float, str]] = []
+    for tok in toks:
+        lv = _unread_parse_len(tok)
+        if lv is None or lv[0] < 0.0:
+            return False
+        parsed.append(lv)
+    n = len(parsed)
+    if n <= 6 or not any(v > 0.0 for v, _ in parsed):
+        return False
+    eff = parsed if (n % 2 == 0) else (parsed + parsed)
+    eff_len = len(eff)
+    for p in range(1, 7):
+        cand = parsed[:p]
+        cyc = cand if (p % 2 == 0) else (cand + cand)
+        c = len(cyc)
+        if eff_len % c == 0 and all(_unread_same_len(eff[i], cyc[i % c]) for i in range(eff_len)):
+            return False
+    return True
+
+
 def _unread_bidi_override_update(raw: str | None, effective_rtl: bool, inherited: str | None) -> str | None:
     if raw is None:
         return inherited
     low = _ascii_lower(_trim_svg_ws(raw))
     if low in ("bidi-override", "isolate-override"):
         return "rtl" if effective_rtl else "ltr"
-    if low in ("embed", "isolate", "plaintext"):
+    if low == "plaintext":
+        return "plaintext"
+    if low in ("embed", "isolate"):
         return None
     return inherited
+
+
+def _unread_opacity_is_partial(raw: str | None) -> bool:
+    if not raw:
+        return False
+    v = _parse_css_alpha(_trim_svg_ws(raw))
+    return v is not None and 0.0 < v < 1.0
+
+
+def _unread_fs_is_zero(raw: str | None, inherited: bool) -> bool:
+    if raw is None:
+        return inherited
+    s = _ascii_lower(_trim_svg_ws(raw))
+    if not s or s in ("inherit", "unset", "revert"):
+        return inherited
+    parsed = _unread_parse_len(s)
+    if parsed is not None:
+        if parsed[0] < 0.0:
+            return inherited
+        return parsed[0] == 0.0
+    return False
+
+
+def _unread_is_combining_mark(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        (0x0300 <= cp <= 0x036F)
+        or (0x0483 <= cp <= 0x0489)
+        or (0x0591 <= cp <= 0x05BD)
+        or cp in (0x05BF, 0x05C1, 0x05C2, 0x05C4, 0x05C5, 0x05C7)
+        or (0x0610 <= cp <= 0x061A)
+        or (0x064B <= cp <= 0x065F)
+        or cp == 0x0670
+        or (0x06D6 <= cp <= 0x06ED)
+        or (0x1AB0 <= cp <= 0x1AFF)
+        or (0x1DC0 <= cp <= 0x1DFF)
+        or (0x20D0 <= cp <= 0x20FF)
+        or (0xFE20 <= cp <= 0xFE2F)
+    )
 
 
 def _unread_is_rtl_char(ch: str) -> bool:
@@ -20254,6 +20509,18 @@ def _unread_is_rtl_char(ch: str) -> bool:
         or (0xFE70 <= cp <= 0xFEFF)
         or (0x10800 <= cp <= 0x10FFF)
         or (0x1E800 <= cp <= 0x1EFFF)
+    )
+
+
+def _unread_is_ltr_char(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        (0x0041 <= cp <= 0x005A)
+        or (0x0061 <= cp <= 0x007A)
+        or (0x00C0 <= cp <= 0x02AF and cp not in (0x00D7, 0x00F7))
+        or (0x0370 <= cp <= 0x058F)
+        or (0x0900 <= cp <= 0x1FFF)
+        or (0x3040 <= cp <= 0xD7FF)
     )
 
 
@@ -20275,10 +20542,12 @@ def _unread_scan_text(
     anc_styled_decor: bool = False,
     cur_tds: str = "solid",
     cur_tdt: str = "auto",
+    fs_zero: bool = False,
+    da_long: bool = False,
 ) -> None:
-    """Detect unread text layout features (Item 276, Item 283): `text_places`, `text_length`,
-    `vertical_text`, `letter_order`, `paint_order`, and `text_line_style`.
-    Iterative walk (safe at 20,000+ deep)."""
+    """Detect unread text layout features (Item 276, Item 283, Item 297, Item 294): `text_places`,
+    `text_length`, `vertical_text`, `letter_order`, `blending`, `paint_order`,
+    `text_line_style`, and `long_dash_list`. Iterative walk (safe at 20,000+ deep)."""
     ours = _settle_text_is_ours(text_node, here_named, vis_hidden)
     nodes_meta: list[dict] = []
     raw_chars: list[tuple[str, int, bool, bool]] = []
@@ -20287,6 +20556,7 @@ def _unread_scan_text(
         text_node, -1, False, vis_hidden, False, vert_wm, dir_rtl, None,
         anchor, keep_ws, has_decor, False, -1, 0,
         text_po, has_fill, has_stroke, sw_pos, has_strike, anc_styled_decor, cur_tds, cur_tdt,
+        fs_zero, False, da_long,
     ]]
     while stack:
         fr = stack[-1]
@@ -20318,13 +20588,18 @@ def _unread_scan_text(
             sdec: bool = fr[19]
             etds: str = fr[20]
             etdt: str = fr[21]
+            fsz: bool = fr[22]
+            op_lt1: bool = fr[23]
+            dal: bool = fr[24]
             if el is not text_node:
                 vh = _unread_vis_update(el.attrib.get("visibility"), vh)
                 oz = oz or _unread_opacity_is_zero(el.attrib.get("opacity"))
+                op_lt1 = op_lt1 or _unread_opacity_is_partial(el.attrib.get("opacity"))
+                fsz = _unread_fs_is_zero(el.attrib.get("font-size"), fsz)
                 wm = wm or _unread_wm_update(el.attrib.get("writing-mode"), wm)
                 dr = _unread_dir_update(el.attrib.get("direction"), dr)
                 anc = _unread_anchor_update(el.attrib.get("text-anchor"), anc)
-                kws = _unread_keep_ws_update(el, kws)
+                kws = _unread_keep_ws_update(el, kws, True)
                 td_raw = el.attrib.get("text-decoration")
                 own_dec = _unread_has_decor(td_raw)
                 hdec = hdec or own_dec
@@ -20337,6 +20612,7 @@ def _unread_scan_text(
                 hf = _unread_fill_active_update(el.attrib.get("fill"), hf)
                 hs = _unread_stroke_active_update(el.attrib.get("stroke"), hs)
                 sw = _unread_stroke_w_pos_update(el.attrib.get("stroke-width"), sw)
+                dal = _unread_dasharray_is_long(el.attrib.get("stroke-dasharray"), dal)
             bov = _unread_bidi_override_update(el.attrib.get("unicode-bidi"), dr, bov)
             now_tp = in_tp or (tag == "textPath")
             nid = len(nodes_meta)
@@ -20349,18 +20625,19 @@ def _unread_scan_text(
             nodes_meta.append({
                 "parent": parent_nid, "tag": tag, "in_tp": now_tp,
                 "vert_wm": wm, "dir_rtl": dr, "bidi_ov": bov, "anchor": anc, "has_decor": hdec,
+                "vis_has_decor": False, "op_lt1": op_lt1, "da_long": dal,
                 "po": po, "has_fill": hf, "has_stroke": hs and sw, "has_strike": hst, "styled_decor": sdec,
                 "pos": pos_lists, "tl": tl, "la": la,
-                "first_i": None, "last_i": None, "first_vis_i": None, "last_vis_non_ws_i": None,
-                "vis_count": 0, "vis_non_ws": 0,
+                "first_i": None, "last_i": None, "last_vis_non_ws_i": None,
+                "vis_non_ws": 0,
             })
             fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], fr[10], fr[12] = (
                 now_tp, vh, oz, wm, dr, bov, anc, kws, hdec, nid
             )
-            fr[14], fr[15], fr[16], fr[17], fr[18], fr[19], fr[20], fr[21] = (
-                po, hf, hs, sw, hst, sdec, etds, etdt
+            fr[14], fr[15], fr[16], fr[17], fr[18], fr[19], fr[20], fr[21], fr[22], fr[23], fr[24] = (
+                po, hf, hs, sw, hst, sdec, etds, etdt, fsz, op_lt1, dal
             )
-            cur_vis = not vh and not oz
+            cur_vis = not vh and not oz and not fsz
             if el.text:
                 for ch in el.text:
                     raw_chars.append((ch, nid, cur_vis, kws))
@@ -20368,7 +20645,7 @@ def _unread_scan_text(
             el = fr[0]
             cidx: int = fr[13]
             nid = fr[12]
-            cur_vis = not fr[3] and not fr[4]
+            cur_vis = not fr[3] and not fr[4] and not fr[22]
             kws = fr[9]
             if cidx > 0:
                 prev_child = el[cidx - 1]
@@ -20381,6 +20658,7 @@ def _unread_scan_text(
                     el[cidx], nid, fr[2], fr[3], fr[4], fr[5], fr[6], fr[7],
                     fr[8], fr[9], fr[10], False, -1, 0,
                     fr[14], fr[15], fr[16], fr[17], fr[18], fr[19], fr[20], fr[21],
+                    fr[22], fr[23], fr[24],
                 ])
             else:
                 stack.pop()
@@ -20425,9 +20703,10 @@ def _unread_scan_text(
             leaf["first_i"] = idx
         leaf["last_i"] = idx
         if vis:
-            if leaf["first_vis_i"] is None:
-                leaf["first_vis_i"] = idx
-            leaf["vis_count"] += 1
+            if leaf["has_decor"]:
+                leaf["vis_has_decor"] = True
+            if leaf["op_lt1"] and (leaf["has_fill"] or leaf["has_stroke"]) and (non_ws or leaf["has_decor"]):
+                found.add("blending")
             if non_ws:
                 leaf["vis_non_ws"] += 1
                 leaf["last_vis_non_ws_i"] = idx
@@ -20443,6 +20722,8 @@ def _unread_scan_text(
                     any_vis_fill = True
                 if leaf["has_stroke"]:
                     any_vis_stroke = True
+                    if leaf["da_long"]:
+                        found.add("long_dash_list")
                 if leaf["has_strike"]:
                     any_vis_strike = True
                 if leaf["po"] != text_po and leaf["has_fill"] and leaf["has_stroke"]:
@@ -20478,13 +20759,11 @@ def _unread_scan_text(
             p["first_i"] = m["first_i"]
         if p["last_i"] is None or m["last_i"] > p["last_i"]:
             p["last_i"] = m["last_i"]
-        if m["first_vis_i"] is not None:
-            if p["first_vis_i"] is None or m["first_vis_i"] < p["first_vis_i"]:
-                p["first_vis_i"] = m["first_vis_i"]
         if m["last_vis_non_ws_i"] is not None:
             if p["last_vis_non_ws_i"] is None or m["last_vis_non_ws_i"] > p["last_vis_non_ws_i"]:
                 p["last_vis_non_ws_i"] = m["last_vis_non_ws_i"]
-        p["vis_count"] += m["vis_count"]
+        if m["vis_has_decor"]:
+            p["vis_has_decor"] = True
         p["vis_non_ws"] += m["vis_non_ws"]
 
     starts_x = [False] * n_chars
@@ -20507,20 +20786,49 @@ def _unread_scan_text(
     line_start_at = [0] * n_chars
     chunk_first_vnw: list[int | None] = []
     chunk_last_vnw: list[int | None] = []
+    chunk_rtl_info: list[list] = []  # [has_rtl_dir, has_rtl_ch, has_ltr_or_dig, first_nonws_neutral, last_nonws_neutral, pt_first_strong]
     cid = -1
     cur_line_start = 0
-    for idx, (ch, _lnid, vis, _kws) in enumerate(chars):
+    for idx, (ch, lnid, vis, _kws) in enumerate(chars):
         if starts_x[idx]:
             cid += 1
             cur_line_start = idx
             chunk_first_vnw.append(None)
             chunk_last_vnw.append(None)
+            chunk_rtl_info.append([False, False, False, False, False, 0])
         chunk_id[idx] = cid
         line_start_at[idx] = cur_line_start
         if vis and ch not in (" ", "\t", "\n", "\r"):
             if chunk_first_vnw[cid] is None:
                 chunk_first_vnw[cid] = idx
             chunk_last_vnw[cid] = idx
+            if not _unread_is_combining_mark(ch):
+                info = chunk_rtl_info[cid]
+                is_r = _unread_is_rtl_char(ch)
+                is_ltr_strong = _unread_is_ltr_char(ch)
+                is_l = is_ltr_strong or ("0" <= ch <= "9")
+                if nodes_meta[lnid]["bidi_ov"] == "plaintext":
+                    if info[5] == 0:
+                        if is_r:
+                            info[5] = 1
+                        elif is_ltr_strong:
+                            info[5] = -1
+                    if info[5] == 1:
+                        info[0] = True
+                elif nodes_meta[lnid]["dir_rtl"]:
+                    info[0] = True
+                is_neut = not is_r and not is_l
+                if not info[1] and not info[2] and not info[3] and not info[4]:
+                    info[3] = is_neut
+                info[4] = is_neut
+                if is_r:
+                    info[1] = True
+                if is_l:
+                    info[2] = True
+
+    for has_rtl_dir, has_rtl_ch, has_ltr_or_dig, first_neut, last_neut, _pt_fs in chunk_rtl_info:
+        if has_rtl_dir and ((has_rtl_ch and has_ltr_or_dig) or ((has_rtl_ch or has_ltr_or_dig) and (first_neut or last_neut))):
+            found.add("letter_order")
 
     def _anchor_resets_chunk(m_node: dict, s_idx: int) -> bool:
         ls_leaf = nodes_meta[chars[line_start_at[s_idx]][1]]
@@ -20542,7 +20850,7 @@ def _unread_scan_text(
                     if (
                         m["vis_non_ws"] >= 2
                         or (m["last_vis_non_ws_i"] is not None and m["last_vis_non_ws_i"] > fi)
-                        or m["has_decor"]
+                        or m["vis_has_decor"]
                         or m["anchor"] != "start"
                         or m["dir_rtl"]
                     ):
@@ -20627,6 +20935,7 @@ def _unread_scan_text(
                     cur_y_dy = False
                 if dy_owner[idx] is not None and abs(dy_owner[idx][0]) > 1e-6:
                     cur_y_dy = True
+        reset_arr = starts_x if prop in ("x", "dx") else starts_y
         has_vis_arr = has_vis_x if prop in ("x", "dx") else has_vis_y
         for nid, m in enumerate(nodes_meta):
             if m["tag"] not in ("text", "tspan") or m["first_i"] is None:
@@ -20643,15 +20952,20 @@ def _unread_scan_text(
                 ow = owner[idx]
                 if ow is None or ow[0] != nid:
                     continue
+                if _unread_is_combining_mark(chars[idx][0]) and (
+                    prop in ("x", "y") or idx + 1 >= n_chars or reset_arr[idx + 1] or not has_vis_arr[idx + 1]
+                ):
+                    continue
                 if not has_vis_arr[idx]:
                     continue
                 if prop == "x":
                     found.add("text_places")
                 elif prop == "y":
+                    if nodes_meta[chars[idx][1]]["in_tp"]:
+                        continue
                     py_prev = prev_eff_y[idx]
                     if (
-                        not _unread_same_len(vals[k], vals[0])
-                        or (py_prev is not None and not _unread_same_len(vals[k], py_prev))
+                        (not _unread_same_len(vals[k], py_prev) if py_prev is not None else not _unread_same_len(vals[k], vals[0]))
                         or prev_y_has_dy[idx]
                         or (not m["in_tp"] and has_vis_x[idx] and _anchor_resets_chunk(m, idx))
                     ):
@@ -20845,7 +21159,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
     visited_refs: set[tuple] = set()
     visited_masks: set[str] = set()
     max_visits = max(total_nodes * 10, 64)
-    init_tctx = (False, False, False, False, False, "start", False, False, False, False, False, False, True, False, True, False, False, "solid", "auto")
+    init_tctx = (False, False, False, False, False, "start", False, False, False, False, False, False, True, False, True, False, False, "solid", "auto", False, False)
     worklist: list[tuple[ET.Element, bool, bool, bool, bool, tuple]] = [(root, False, False, False, False, init_tctx)]
     visits = 0
 
@@ -20860,14 +21174,16 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         ws_state = _unread_word_spacing_state(node.attrib.get("word-spacing"))
         eff_ws = inherited_ws if ws_state is None else ws_state
         now_in_text = in_text or tag in ("text", "tspan", "textPath")
-        dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, parent_iso, hf, hs, sw, hst, sdec, pt_tds, pt_tdt = tctx
+        dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, parent_iso, hf, hs, sw, hst, sdec, pt_tds, pt_tdt, fsz, dal = tctx
         dn = dn or (_ascii_lower(_trim_svg_ws(node.attrib.get("display") or "")) == "none")
         oz = oz or _unread_opacity_is_zero(node.attrib.get("opacity"))
+        fsz = _unread_fs_is_zero(node.attrib.get("font-size"), fsz)
+        dal = _unread_dasharray_is_long(node.attrib.get("stroke-dasharray"), dal)
         vh = _unread_vis_update(node.attrib.get("visibility"), vh)
         wm = _unread_wm_update(node.attrib.get("writing-mode"), wm)
         dr = _unread_dir_update(node.attrib.get("direction"), dr)
         anc = _unread_anchor_update(node.attrib.get("text-anchor"), anc)
-        kws = _unread_keep_ws_update(node, kws)
+        kws = _unread_keep_ws_update(node, kws, now_in_text)
         td_raw = node.attrib.get("text-decoration")
         own_dec = _unread_has_decor(td_raw)
         hdec = hdec or own_dec
@@ -20886,7 +21202,9 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         sw = _unread_stroke_w_pos_update(node.attrib.get("stroke-width"), sw)
         iso_attr = _ascii_lower(_trim_svg_ws(node.attrib.get("isolation") or ""))
         eff_iso = parent_iso if iso_attr == "inherit" else (iso_attr == "isolate")
-        next_tctx = (dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, eff_iso, hf, hs, sw, hst, sdec, etds, etdt)
+        next_tctx = (dn, oz, vh, wm, dr, anc, kws, hdec, dbl, hdir, pstr, eff_iso, hf, hs, sw, hst, sdec, etds, etdt, fsz, dal)
+        if not dn and not oz and not vh and hs and sw and dal and tag in ("path", "rect", "circle", "ellipse", "line", "polyline", "polygon"):
+            found.add("long_dash_list")
         if not dn and not oz:
             mbm = _ascii_lower(_trim_svg_ws(node.attrib.get("mix-blend-mode") or ""))
             if mbm == "plus-lighter":
@@ -20926,7 +21244,7 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
                 here_named["direction"] = "1"
             if pstr:
                 here_named["paint-order"] = "stroke"
-            _unread_scan_text(node, vh, wm, dr, anc, kws, hdec, here_named, found, pstr, hf, hs, sw, hst, sdec, etds, etdt)
+            _unread_scan_text(node, vh, wm, dr, anc, kws, hdec, here_named, found, pstr, hf, hs, sw, hst, sdec, etds, etdt, fsz, dal)
 
         filt_val = node.attrib.get("filter")
         if _unread_url_matches(filt_val, filter_ids) or _unread_filter_has_func(filt_val):

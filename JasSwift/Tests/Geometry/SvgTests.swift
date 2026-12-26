@@ -1979,6 +1979,48 @@ private func spelledMultiplier(_ v: Double) -> String {
     }
 }
 
+@Test func appsSaveParityCorpus() throws {
+    let url = URL(fileURLWithPath: #file)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("svg_save/apps_save_parity.json")
+    let raw = try Data(contentsOf: url)
+    let data = try #require(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    let cases = try #require(data["cases"] as? [[String: Any]])
+    #expect(cases.count >= 9)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let svg = try #require(c["svg"] as? String)
+        let saved1 = documentToSvg(svgToDocument(svg))
+        let saved2 = documentToSvg(svgToDocument(saved1))
+        let saved1Bytes = Data(saved1.utf8)
+        for key in ["forbid", "apps_forbid"] {
+            for bad in try #require(c[key] as? [String]) {
+                #expect(saved1Bytes.range(of: Data(bad.utf8)) == nil, "\(name): forbidden \(bad) appeared in save1:\n\(saved1)")
+            }
+        }
+        for key in ["require", "apps_require"] {
+            for req in try #require(c[key] as? [String]) {
+                #expect(saved1Bytes.range(of: Data(req.utf8)) != nil, "\(name): missing \(req) in save1:\n\(saved1)")
+            }
+        }
+        for pair in try #require(c["apps_order"] as? [[String]]) {
+            #expect(pair.count == 2)
+            let r1 = saved1Bytes.range(of: Data(pair[0].utf8))
+            let r2 = saved1Bytes.range(of: Data(pair[1].utf8))
+            #expect(r1 != nil, "\(name): missing \(pair[0]) in save1:\n\(saved1)")
+            #expect(r2 != nil, "\(name): missing \(pair[1]) in save1:\n\(saved1)")
+            if let r1, let r2 {
+                #expect(r1.lowerBound < r2.lowerBound, "\(name): expected \(pair[0]) before \(pair[1]) in save1:\n\(saved1)")
+            }
+        }
+        #expect(saved1.utf8.elementsEqual(saved2.utf8), "\(name): save2 != save1")
+    }
+}
+
 /// Twin of Rust's `an_empty_word_for_the_line_of_a_text_is_no_line`: the panel's
 /// word for no line is empty; no SVG holds it, so no case of the corpus above can.
 @Test func anEmptyWordForTheLineOfATextIsNoLine() {

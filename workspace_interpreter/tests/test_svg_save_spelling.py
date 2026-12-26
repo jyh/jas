@@ -3,6 +3,7 @@
 Claims:
   - test_fixtures/svg_save/matrix_entry_spelling.json
   - test_fixtures/svg_save/default_attrs_idempotence.json
+  - test_fixtures/svg_save/apps_save_parity.json
 """
 
 from __future__ import annotations
@@ -52,6 +53,27 @@ def test_default_attrs_idempotence_corpus():
         data = json.load(f)
     cases = data["cases"]
     assert len(cases) >= 15
+    failures = []
+    for case in cases:
+        saved1 = document_to_svg(svg_to_document(case["svg"]))
+        saved2 = document_to_svg(svg_to_document(saved1))
+        for bad in case["forbid"]:
+            if bad in saved1:
+                failures.append(f"{case['name']}: forbidden {bad!r} appeared in save1:\n{saved1}")
+        for req in case["require"]:
+            if req not in saved1:
+                failures.append(f"{case['name']}: missing {req!r} in save1:\n{saved1}")
+        if saved1 != saved2:
+            failures.append(f"{case['name']}: save2 != save1:\nSAVE1:\n{saved1}\nSAVE2:\n{saved2}")
+    assert not failures, f"{len(failures)} failure(s):\n" + "\n".join(failures)
+
+
+def test_apps_save_parity_corpus():
+    path = os.path.join(ROOT, "test_fixtures", "svg_save", "apps_save_parity.json")
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) >= 9
     failures = []
     for case in cases:
         saved1 = document_to_svg(svg_to_document(case["svg"]))

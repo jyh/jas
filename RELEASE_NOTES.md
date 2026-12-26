@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — Blanks, turned letters and hidden pieces of an opened text, and dash lists that repeat (every app)
+
+**Affects:** an opened or pasted SVG where a `<text>` takes `white-space` from a style rule, or has `white-space: break-spaces`; where a list in `rotate` runs over several pieces of a text; where a piece of a text has `opacity="0"`, or a piece with a `dx` comes after an empty `<tspan>`; where a dash list has more than six numbers and repeats itself after six or fewer; and where a rule with `:has(+ …)` stands in a nested or an `@scope` rule.
+
+**Before:** the blanks of such a text fell together. The letters after the first piece did not take their own angle. The piece with `opacity="0"` was drawn, and the `dx` was lost. A dash list was cut after its sixth number. Such a rule was not applied.
+
+**Now:** each is read as a browser reads it.
+
+**Not changed:** a dash list of more than six numbers that does not repeat after six or fewer is still cut after the sixth. The notice on opening names "long dash patterns" now where that happens.
+
+**Pinned by** the cases from `has_leading_comb_in_nested_amp_rule` to `tspan_dash_list_8_repeating_period_4_kept` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the `long_dash_` cases of `test_fixtures/svg_open_notice/unread_parts.json`.
+
 ## 2026-12-26 — A plain text pasted into a moved or scaled layer stands where it should (every app)
 
 **Affects:** Paste and Paste in Place of plain text while the layer that takes it has a transform of its own (a layer that was moved, scaled or turned, or that came so from an opened file).

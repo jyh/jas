@@ -1337,10 +1337,15 @@ class SvgCodecFieldsTest(absltest.TestCase):
         self.assertEqual(self._read_stroke("").miter_limit, 4.0)
 
     def test_dasharray_reader_truncates_at_six_and_refuses_a_bad_token(self):
-        # The ports hold at most six and cut a longer foreign list; a token
-        # that is not a number empties the pattern rather than half-reading it.
+        # The ports hold at most six: a repeating period <= 6 is kept by that
+        # period, a longer non-periodic list is cut to six, and a token that is
+        # not a number empties the pattern rather than half-reading it.
         self.assertEqual(
-            len(self._read_stroke(' stroke-dasharray="4 4 4 4 4 4 4 4"').dash_pattern), 6)
+            len(self._read_stroke(' stroke-dasharray="20 10 5 10 40 10 5 10"').dash_pattern), 6)
+        self.assertEqual(
+            len(self._read_stroke(' stroke-dasharray="4 4 4 4 4 4 4 4"').dash_pattern), 1)
+        self.assertEqual(
+            len(self._read_stroke(' stroke-dasharray="20 10 5 10 20 10 5 10"').dash_pattern), 4)
         self.assertEqual(self._read_stroke(' stroke-dasharray="4 x 4"').dash_pattern, ())
 
     def test_locked_survives_on_every_kind(self):
@@ -2197,10 +2202,15 @@ class Cause7TextWhitespaceTest(absltest.TestCase):
         self.assertEqual(t2.content, "a b")
         self.assertEqual([s.content for s in t2.tspans], ["a ", "b"])
 
-        # Under xml:space="preserve", newline-only indentation between tspans is still stripped.
+        # Under xml:space="preserve" on unplaced foreign tspans, inter-tspan line breaks become spaces
+        # (matching Chrome); trailing indentation after the last tspan is dropped, and our own or placed
+        # multi-line tspans still strip indentation.
         d3 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12" xml:space="preserve">\n  <tspan>a</tspan>\n  <tspan>b</tspan>\n</text>'))
         t3 = d3.layers[0].children[0]
-        self.assertEqual([s.content for s in t3.tspans], ["a", "b"])
+        self.assertEqual([s.content for s in t3.tspans], ["   ", "a", "   ", "b"])
+        d3_ours = svg_to_document(wrap('<text x="10" y="20" font-family="sans-serif" font-size="10" fill="rgb(0,0,0)" stroke="none">\n  <tspan>a</tspan>\n  <tspan>b</tspan>\n</text>'))
+        t3_ours = d3_ours.layers[0].children[0]
+        self.assertEqual([s.content for s in t3_ours.tspans], ["a", "b"])
 
         # A whitespace-only tspan folds away, while an originally empty tspan stays.
         d4 = svg_to_document(wrap('<text x="10" y="20" font-family="Verdana" font-size="12"><tspan>   </tspan>hello</text>'))

@@ -1,0 +1,141 @@
+{
+  "description": "Shared SVG save-parity corpus for Rust and Swift (with universal idempotence and invariants checked in all three ports). Covers 6dp recorded recipe floats (a1), mask/gradient defs and attribute ordering (a2), Scale Strokes OFF drawn fallbacks preserving common props and empty paths (a3), radialGradient spreadMethod ordering after fx/fy and gradientTransform (a4), and omitting empty jas:tool-origin (a5).",
+  "cases": [
+    {
+      "name": "a1_recorded_recipe_six_decimal_floats",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><rect id=\"dot\" x=\"10\" y=\"10\" width=\"30\" height=\"30\" fill=\"#f00\"/><g data-jas-live=\"recorded\" data-jas-inputs=\"dot\" data-jas-ops=\"[{&quot;op&quot;:&quot;copy&quot;,&quot;params&quot;:{&quot;dx&quot;:1.123456,&quot;dy&quot;:-0.0000001,&quot;from&quot;:[&quot;dot&quot;]},&quot;targets&quot;:[]}]\" fill=\"#00f\"/></svg>",
+      "require": [
+        "&quot;dx&quot;:1.123456",
+        "&quot;dy&quot;:0.0"
+      ],
+      "forbid": [
+        "&quot;dx&quot;:1.1235",
+        "&quot;dy&quot;:-0.0"
+      ],
+      "apps_require": [],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "a2_mask_before_gradient_attr_and_gradient_before_mask_def",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><defs><clipPath id=\"c1\"><rect x=\"0\" y=\"0\" width=\"50\" height=\"50\"/></clipPath></defs><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" clip-path=\"url(#c1)\" jas:fill-gradient=\"{&quot;type&quot;:&quot;linear&quot;,&quot;angle&quot;:0,&quot;aspect_ratio&quot;:100,&quot;method&quot;:&quot;classic&quot;,&quot;dither&quot;:false,&quot;stops&quot;:[{&quot;color&quot;:{&quot;r&quot;:1,&quot;g&quot;:0,&quot;b&quot;:0,&quot;a&quot;:1,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:0,&quot;opacity&quot;:100},{&quot;color&quot;:{&quot;r&quot;:0,&quot;g&quot;:0,&quot;b&quot;:1,&quot;a&quot;:1,&quot;space&quot;:&quot;rgb&quot;},&quot;location&quot;:100,&quot;opacity&quot;:100}]}\"/></svg>",
+      "require": [
+        "jas:fill-gradient=",
+        "mask=\"url(#jas-m1)\""
+      ],
+      "forbid": [],
+      "apps_require": [
+        "<rect mask=\"url(#jas-m1)\" jas:fill-gradient=",
+        "<linearGradient id=\"jas-g1\"",
+        "fill=\"url(#jas-g1) rgb(0,0,0)\""
+      ],
+      "apps_forbid": [
+        "<rect jas:fill-gradient="
+      ],
+      "apps_order": [
+        [
+          "<linearGradient id=\"jas-g1\"",
+          "<mask id=\"jas-m1\""
+        ]
+      ]
+    },
+    {
+      "name": "a2_nested_mask_child_numbered_before_parent",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><clipPath id=\"c1\"><rect x=\"0\" y=\"0\" width=\"80\" height=\"80\"/></clipPath><clipPath id=\"c2\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\"/></clipPath></defs><g clip-path=\"url(#c1)\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"40\" fill=\"#f00\" clip-path=\"url(#c2)\"/></g></svg>",
+      "require": [
+        "mask=\"url(#jas-m1)\"",
+        "mask=\"url(#jas-m2)\""
+      ],
+      "forbid": [],
+      "apps_require": [
+        "<g mask=\"url(#jas-m2)\"",
+        "<rect mask=\"url(#jas-m1)\""
+      ],
+      "apps_forbid": [
+        "<g mask=\"url(#jas-m1)\">"
+      ],
+      "apps_order": []
+    },
+    {
+      "name": "a3_transformed_off_empty_path_emitted",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"matrix(2,0,0,2,0,0)\"><g display=\"none\" data-jas-transformed-source=\"true\"><path d=\"\" fill=\"#f00\" stroke=\"none\"/></g></g></svg>",
+      "require": [
+        "data-jas-matrix=\"matrix(2.0,0.0,0.0,2.0,0,0)\">\n      <path d=\"\""
+      ],
+      "forbid": [],
+      "apps_require": [],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "a3_transformed_off_reference_keeps_name_and_locked",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><rect id=\"dot\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#f00\"/><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"matrix(2,0,0,2,0,0)\"><g display=\"none\" data-jas-transformed-source=\"true\"><g data-jas-live=\"reference\" data-jas-target=\"dot\" jas:locked=\"true\" inkscape:label=\"mycopy\"/></g></g></svg>",
+      "require": [
+        "inkscape:label=\"mycopy\""
+      ],
+      "forbid": [],
+      "apps_require": [
+        "data-jas-matrix=\"matrix(2.0,0.0,0.0,2.0,0,0)\">\n      <g jas:locked=\"true\" inkscape:label=\"mycopy\">"
+      ],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "a3_transformed_off_generated_bare_path_keeps_name_and_locked",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"matrix(2,0,0,2,0,0)\"><g display=\"none\" data-jas-transformed-source=\"true\"><g data-jas-live=\"generated\" data-jas-concept=\"regular_polygon\" data-jas-params=\"{&quot;radius&quot;:10.0,&quot;sides&quot;:4.0}\" fill=\"#00f\" jas:locked=\"true\" inkscape:label=\"mygen\"/></g></g></svg>",
+      "require": [
+        "inkscape:label=\"mygen\""
+      ],
+      "forbid": [],
+      "apps_require": [
+        "data-jas-matrix=\"matrix(2.0,0.0,0.0,2.0,0,0)\">\n      <path d=\"",
+        "jas:locked=\"true\" inkscape:label=\"mygen\"/>"
+      ],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "a3_transformed_off_recorded_bare_path_keeps_name_and_locked",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><rect id=\"dot\" x=\"10\" y=\"10\" width=\"20\" height=\"20\" fill=\"#f00\"/><g data-jas-live=\"transformed\" data-jas-scale-strokes=\"false\" data-jas-matrix=\"matrix(2,0,0,2,0,0)\"><g display=\"none\" data-jas-transformed-source=\"true\"><g data-jas-live=\"recorded\" data-jas-inputs=\"dot\" data-jas-ops=\"[{&quot;op&quot;:&quot;copy&quot;,&quot;params&quot;:{&quot;dx&quot;:0.0,&quot;dy&quot;:0.0,&quot;from&quot;:[&quot;dot&quot;]},&quot;targets&quot;:[]}]\" fill=\"#00f\" jas:locked=\"true\" inkscape:label=\"myrec\"/></g></g></svg>",
+      "require": [
+        "inkscape:label=\"myrec\""
+      ],
+      "forbid": [],
+      "apps_require": [
+        "data-jas-matrix=\"matrix(2.0,0.0,0.0,2.0,0,0)\">\n      <path d=\"",
+        "jas:locked=\"true\" inkscape:label=\"myrec\"/>"
+      ],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "a4_radial_gradient_spread_after_focus_and_transform",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><defs><radialGradient id=\"rg\" cx=\"50%\" cy=\"50%\" r=\"50%\" fx=\"30%\" fy=\"40%\" spreadMethod=\"reflect\"><stop offset=\"0%\" stop-color=\"#ff0000\"/><stop offset=\"100%\" stop-color=\"#0000ff\"/></radialGradient></defs><rect x=\"10\" y=\"10\" width=\"80\" height=\"40\" fill=\"url(#rg)\"/></svg>",
+      "require": [
+        "&quot;spread_method&quot;:&quot;reflect&quot;"
+      ],
+      "forbid": [],
+      "apps_require": [
+        "<radialGradient id=\"jas-g1\"",
+        " fx=\"",
+        " gradientTransform=\"matrix(",
+        " spreadMethod=\"reflect\">"
+      ],
+      "apps_forbid": [],
+      "apps_order": []
+    },
+    {
+      "name": "a5_empty_tool_origin_omitted",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:jas=\"urn:jas:1\" viewBox=\"0 0 100 100\"><path d=\"M 0 0 L 10 10\" stroke=\"#000\" jas:tool-origin=\"\"/></svg>",
+      "require": [
+        "<path d=\""
+      ],
+      "forbid": [
+        "jas:tool-origin="
+      ],
+      "apps_require": [],
+      "apps_forbid": [],
+      "apps_order": []
+    }
+  ]
+}
