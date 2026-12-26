@@ -1879,10 +1879,18 @@ def _settle_names(doc, drawing):
     paste): its layers, and the originals the document has to be given with
     them, every id in both free in the document. Mirrors Rust
     ``settle_names``."""
-    from document.controller import _find_element_by_id, element_ids
+    from document.controller import element_ids
     here = element_ids(doc)
     # The payload's pages say which document it was copied from.
     ours = bool({a.id for a in doc.artboards} & {a.id for a in drawing.artboards})
+
+    def find_with_masks(d, target_id: str):
+        sorted_syms = sorted(d.symbols, key=lambda s: getattr(s, "id", None) or "")
+        for top in (*sorted_syms, *d.layers):
+            for e in _parts_with_masks(top):
+                if getattr(e, "id", None) == target_id:
+                    return e
+        return None
 
     def is_the_documents(name: str) -> bool:
         """Whether ``name`` draws the same here as in the drawing, down to
@@ -1893,11 +1901,10 @@ def _settle_names(doc, drawing):
             if n in seen:
                 continue
             seen.add(n)
-            theirs = _find_element_by_id(drawing, n)
-            if theirs != _find_element_by_id(doc, n):
+            theirs = find_with_masks(drawing, n)
+            if theirs is None or theirs != find_with_masks(doc, n):
                 return False
-            if theirs is not None:
-                waiting += _originals_named([theirs])
+            waiting += _originals_named([theirs])
         return True
 
     held = {e.id for layer in drawing.layers for e in _parts_with_masks(layer) if getattr(e, "id", None) is not None}

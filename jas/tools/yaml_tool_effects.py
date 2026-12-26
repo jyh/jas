@@ -58,6 +58,47 @@ from workspace_interpreter.expr import evaluate
 from workspace_interpreter.expr_types import Value, ValueType
 from workspace_interpreter.state_store import StateStore
 
+
+def _projection_distance(cmds, seg_idx, x, y):
+    import math
+    cx = 0.0
+    cy = 0.0
+    sx = 0.0
+    sy = 0.0
+    for i, cmd in enumerate(cmds):
+        if isinstance(cmd, MoveTo):
+            cx, cy = cmd.x, cmd.y
+            sx, sy = cmd.x, cmd.y
+        elif isinstance(cmd, LineTo):
+            if i == seg_idx:
+                d, _ = path_ops.closest_on_line(cx, cy, cmd.x, cmd.y, x, y)
+                return d
+            cx, cy = cmd.x, cmd.y
+        elif isinstance(cmd, CurveTo):
+            if i == seg_idx:
+                d, _ = path_ops.closest_on_cubic(
+                    cx, cy, cmd.x1, cmd.y1, cmd.x2, cmd.y2,
+                    cmd.x, cmd.y, x, y)
+                return d
+            cx, cy = cmd.x, cmd.y
+        elif isinstance(cmd, QuadTo):
+            if i == seg_idx:
+                d, _ = path_ops.closest_on_quad(
+                    cx, cy, cmd.x1, cmd.y1, cmd.x, cmd.y, x, y)
+                return d
+            cx, cy = cmd.x, cmd.y
+        elif isinstance(cmd, ClosePath):
+            if i == seg_idx:
+                if math.hypot(sx - cx, sy - cy) > 1e-12:
+                    d, _ = path_ops.closest_on_line(cx, cy, sx, sy, x, y)
+                    return d
+            cx, cy = sx, sy
+        else:
+            ep = path_ops.cmd_endpoint(cmd)
+            if ep is not None:
+                cx, cy = ep
+    return float("inf")
+
 PlatformEffect = Callable[[Any, dict, StateStore], Any]
 
 
@@ -1044,46 +1085,6 @@ def build(controller: Controller) -> dict[str, PlatformEffect]:
             )
             controller.model.edit_document_with_remap(remapped, remap)
         return None
-
-    def _projection_distance(cmds, seg_idx, x, y):
-        cx = 0.0
-        cy = 0.0
-        sx = 0.0
-        sy = 0.0
-        for i, cmd in enumerate(cmds):
-            if isinstance(cmd, MoveTo):
-                cx, cy = cmd.x, cmd.y
-                sx, sy = cmd.x, cmd.y
-            elif isinstance(cmd, LineTo):
-                if i == seg_idx:
-                    d, _ = path_ops.closest_on_line(cx, cy, cmd.x, cmd.y, x, y)
-                    return d
-                cx, cy = cmd.x, cmd.y
-            elif isinstance(cmd, CurveTo):
-                if i == seg_idx:
-                    d, _ = path_ops.closest_on_cubic(
-                        cx, cy, cmd.x1, cmd.y1, cmd.x2, cmd.y2,
-                        cmd.x, cmd.y, x, y)
-                    return d
-                cx, cy = cmd.x, cmd.y
-            elif isinstance(cmd, QuadTo):
-                if i == seg_idx:
-                    d, _ = path_ops.closest_on_quad(
-                        cx, cy, cmd.x1, cmd.y1, cmd.x, cmd.y, x, y)
-                    return d
-                cx, cy = cmd.x, cmd.y
-            elif isinstance(cmd, ClosePath):
-                if i == seg_idx:
-                    import math
-                    if math.hypot(sx - cx, sy - cy) > 1e-12:
-                        d, _ = path_ops.closest_on_line(cx, cy, sx, sy, x, y)
-                        return d
-                cx, cy = sx, sy
-            else:
-                ep = path_ops.cmd_endpoint(cmd)
-                if ep is not None:
-                    cx, cy = ep
-        return float("inf")
 
     def doc_path_insert_anchor_on_segment_near(spec, ctx, store):
         if not isinstance(spec, dict):

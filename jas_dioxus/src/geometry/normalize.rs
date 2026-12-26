@@ -461,13 +461,114 @@ mod mask_normalize_and_ids_tests {
         ));
         assert!(m_plain.document().symbols.is_empty());
 
-        // 7. Order 345(c): Scale Strokes OFF live copy whose original wears a
-        // mask with an id clears mask ids on the drawn stand-in so the saved
-        // SVG holds that id once.
+        // 7. Order 345(c) & (i): Scale Strokes OFF live copy whose original wears
+        // a mask with an id parses its non-identity matrix and clears mask ids on
+        // the drawn stand-in so the saved SVG holds that id once.
         let d7 = crate::geometry::svg::svg_to_document(
             data["scale_strokes_off_ref_masked_svg"].as_str().unwrap(),
         );
+        if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t7)) =
+            d7.layers[0].children().unwrap()[1].as_ref()
+        {
+            assert!((t7.matrix.a - 2.0).abs() < 1e-6 && (t7.matrix.d - 2.0).abs() < 1e-6,
+                    "expected non-identity scale matrix, got {:?}", t7.matrix);
+        } else {
+            panic!("expected TransformedElem at [0, 1]");
+        }
         let saved7 = crate::geometry::svg::document_to_svg(&d7);
         assert_eq!(saved7.matches(r#"id="mid""#).count(), 1, "expected id=\"mid\" once:\n{saved7}");
+
+        // 8. Order 345(h) & (j): settle_names brings a symbol whose mask holds
+        // the referenced id into both an empty target and a target holding a
+        // DIFFERENT element of that id inside a mask (is_the_documents walks masks).
+        let empty_sym_doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+            })],
+            ..Document::default()
+        };
+        let mut m_sym_empty = crate::document::model::Model::new(empty_sym_doc, None);
+        assert!(crate::document::op_apply::apply_paste(
+            &mut m_sym_empty,
+            data["paste_ref_to_symbol_mask_id_svg"].as_str().unwrap(),
+            10.0,
+            false,
+        ));
+        let sym_empty_ids: Vec<Option<&str>> =
+            m_sym_empty.document().symbols.iter().map(|s| s.common().id.as_deref()).collect();
+        assert_eq!(sym_empty_ids, vec![Some("sym_host")]);
+
+        let conf_sym_doc = crate::geometry::svg::svg_to_document(
+            data["paste_ref_to_symbol_mask_id_conflict_target_svg"].as_str().unwrap(),
+        );
+        let mut m_sym_conf = crate::document::model::Model::new(conf_sym_doc, None);
+        assert!(crate::document::op_apply::apply_paste(
+            &mut m_sym_conf,
+            data["paste_ref_to_symbol_mask_id_svg"].as_str().unwrap(),
+            10.0,
+            false,
+        ));
+        let sym_conf_ids: Vec<Option<&str>> =
+            m_sym_conf.document().symbols.iter().map(|s| s.common().id.as_deref()).collect();
+        assert_eq!(sym_conf_ids, vec![Some("sym_host")]);
+        let sym_mask_ids = collect_ids(
+            &m_sym_conf.document().symbols[0].common().mask.as_ref().unwrap().subtree,
+        );
+        assert_eq!(sym_mask_ids, vec!["inner_mid-2".to_string()]);
+        let pasted_u = m_sym_conf.document().layers[0].children().unwrap().last().unwrap().as_ref();
+        assert_eq!(collect_ref_targets(pasted_u), vec!["inner_mid-2".to_string()]);
+
+        // 9. Order 345(j): copy side (selection_clipboard_svg / originals_needed)
+        // brings symbol masters referenced from inside a selected shape's mask.
+        let mut d_copy = crate::geometry::svg::svg_to_document(
+            data["paste_mask_ref_shape_svg"].as_str().unwrap(),
+        );
+        d_copy.selection = vec![crate::document::document::ElementSelection::all(vec![0, 0])];
+        let clip_svg = crate::document::op_apply::selection_clipboard_svg(&d_copy)
+            .expect("clipboard SVG for masked live copy");
+        assert!(clip_svg.contains(r#"id="msym""#), "clipboard omitted mask symbol:\n{clip_svg}");
+        let empty_clip_doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+            })],
+            ..Document::default()
+        };
+        let mut m_clip = crate::document::model::Model::new(empty_clip_doc, None);
+        assert!(crate::document::op_apply::apply_paste(&mut m_clip, &clip_svg, 10.0, false));
+        let clip_syms: Vec<Option<&str>> =
+            m_clip.document().symbols.iter().map(|s| s.common().id.as_deref()).collect();
+        assert_eq!(clip_syms, vec![Some("msym")]);
+
+        // 10. Order 345(j): pasting a Layer whose id is named from inside a mask
+        // with preserve_layers=false wraps the layer as a Group keeping that id.
+        let empty_lyr_doc = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+            })],
+            ..Document::default()
+        };
+        let mut m_lyr = crate::document::model::Model::new(empty_lyr_doc, None);
+        assert!(crate::document::op_apply::apply_paste(
+            &mut m_lyr,
+            data["paste_layer_named_from_mask_svg"].as_str().unwrap(),
+            10.0,
+            false,
+        ));
+        let has_lyr_group = m_lyr.document().layers[0].children().unwrap().iter().any(|c| {
+            matches!(c.as_ref(), Element::Group(g) if g.common.id.as_deref() == Some("lyr_target"))
+        });
+        assert!(has_lyr_group, "expected Group id='lyr_target'");
     }
 }

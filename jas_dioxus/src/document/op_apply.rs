@@ -1829,21 +1829,39 @@ fn settle_names(
     doc: &crate::document::document::Document,
     drawing: crate::document::document::Document,
 ) -> (Vec<crate::geometry::element::Element>, Vec<crate::geometry::element::Element>) {
-    use crate::document::controller::find_element_by_id;
     use crate::geometry::element::{
         for_each_part_including_masks, for_each_part_including_masks_mut, Element,
     };
     use std::collections::{HashMap, HashSet};
     let here = doc.element_ids();
     let ours = drawing.artboards.iter().any(|a| doc.artboards.iter().any(|b| a.id == b.id));
+    let find_with_masks = |d: &crate::document::document::Document, target: &str| -> Option<Element> {
+        let mut sorted_syms: Vec<&Element> = d.symbols.iter().collect();
+        sorted_syms.sort_by(|a, b| {
+            a.common().id.as_deref().unwrap_or("")
+                .cmp(b.common().id.as_deref().unwrap_or(""))
+        });
+        let mut found: Option<Element> = None;
+        for top in sorted_syms.into_iter().chain(d.layers.iter()) {
+            for_each_part_including_masks(top, &mut |e| {
+                if found.is_none() && e.common().id.as_deref() == Some(target) {
+                    found = Some(e.clone());
+                }
+            });
+            if found.is_some() {
+                break;
+            }
+        }
+        found
+    };
     let is_the_documents = |id: &str| {
         let (mut seen, mut waiting) = (HashSet::new(), vec![id.to_string()]);
         while let Some(id) = waiting.pop() {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let theirs = find_element_by_id(&drawing, &id);
-            if theirs != find_element_by_id(doc, &id) {
+            let theirs = find_with_masks(&drawing, &id);
+            if theirs.is_none() || theirs != find_with_masks(doc, &id) {
                 return false;
             }
             waiting.extend(originals_named(&theirs));
@@ -5693,5 +5711,63 @@ mod scale_wrap_corpus_tests {
                 assert_eq!(model.mask_isolation_path, want_focus, "{name}: redo mask_isolation_path");
             }
         }
+    }
+
+    #[test]
+    fn settle_names_held_respects_mask_ids() {
+        use crate::document::document::Document;
+        use crate::document::op_apply::settle_names;
+        use crate::geometry::element::{CommonProps, Element, LayerElem, Mask, RectElem};
+        use crate::geometry::live::{ElementRef, LiveVariant, ReferenceElem};
+        use std::rc::Rc;
+
+        let mask_rect = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+            common: CommonProps { id: Some("mheld".into()), ..Default::default() },
+        });
+        let holder = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 20.0, height: 20.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+            common: CommonProps {
+                id: Some("holder".into()),
+                mask: Some(Box::new(Mask {
+                    subtree: Box::new(mask_rect.clone()),
+                    clip: true, invert: false, disabled: false, linked: true,
+                    unlink_transform: None,
+                })),
+                ..Default::default()
+            },
+        });
+        let live_ref = Element::Live(LiveVariant::Reference(ReferenceElem {
+            target: ElementRef("mheld".into()),
+            transform: None,
+            fill: None,
+            stroke: None,
+            common: CommonProps { id: Some("u_held".into()), ..Default::default() },
+        }));
+        let drawing = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![Rc::new(holder), Rc::new(live_ref)],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+            })],
+            symbols: vec![mask_rect],
+            ..Document::default()
+        };
+        let empty = Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps { name: Some("L".into()), ..Default::default() },
+            })],
+            ..Document::default()
+        };
+        let (_, originals) = settle_names(&empty, drawing);
+        assert!(originals.is_empty(), "held mask id pulled symbol: {originals:?}");
     }
 }

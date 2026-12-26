@@ -919,3 +919,17 @@ class TestPartialSelectionHandle:
         assert _opt_eq(in1, 100.0, 120.0)    # dragged in-handle
         assert _opt_eq(out1, 100.0, 80.0)    # MIRRORED out-handle
         assert _cp_eq(_anchor_pos(d1, 1), 100.0, 100.0)  # anchor put
+
+
+def test_projection_distance_skips_zero_length_close():
+    """Order 345(e)+(j): zero-length ClosePath returns inf rather than 0, while
+    a non-zero closing segment projects normally."""
+    import math
+    from geometry.element import ClosePath, LineTo, MoveTo
+    from tools.yaml_tool_effects import _projection_distance
+
+    zero_close = [MoveTo(0.0, 0.0), LineTo(10.0, 0.0), LineTo(0.0, 0.0), ClosePath()]
+    assert math.isinf(_projection_distance(zero_close, 3, 0.0, 0.0))
+
+    real_close = [MoveTo(0.0, 0.0), LineTo(10.0, 0.0), LineTo(10.0, 10.0), ClosePath()]
+    assert abs(_projection_distance(real_close, 3, 5.0, 5.0)) < 1e-9

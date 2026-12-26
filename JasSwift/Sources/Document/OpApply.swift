@@ -1587,17 +1587,31 @@ func originalsNeeded(_ doc: Document, _ elems: [Element]) -> [Element] {
 /// A pasted `drawing` fitted to `doc`: its layers, and the originals the
 /// document has to be given with them, every id in both free in the document.
 /// Mirrors Rust `settle_names`, which says why each choice is what it is.
-private func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Element], originals: [Element]) {
+func settleNames(_ doc: Document, _ drawing: Document) -> (layers: [Element], originals: [Element]) {
     let here = doc.elementIds
     let ours = !Set(drawing.artboards.map(\.id)).isDisjoint(with: doc.artboards.map(\.id))
+    func findWithMasks(_ d: Document, _ target: String) -> Element? {
+        let targetBytes = Array(target.utf8)
+        let sortedMasters = d.symbols.sorted { ($0.id ?? "") < ($1.id ?? "") }
+        var found: Element? = nil
+        for top in sortedMasters + d.layers.map(Element.layer) {
+            top.forEachPartIncludingMasks { e in
+                if found == nil, let eid = e.id, Array(eid.utf8) == targetBytes {
+                    found = e
+                }
+            }
+            if found != nil { break }
+        }
+        return found
+    }
     /// Whether `id` draws the same here as in the drawing, down to every
     /// original it draws in turn.
     func isTheDocuments(_ id: String) -> Bool {
         var seen: Set<String> = [], waiting = [id]
         while let id = waiting.popLast() {
             guard seen.insert(id).inserted else { continue }
-            let theirs = findElementById(drawing, id)
-            if theirs != findElementById(doc, id) { return false }
+            let theirs = findWithMasks(drawing, id)
+            if theirs == nil || theirs != findWithMasks(doc, id) { return false }
             if let theirs { waiting += originalsNamed([theirs]) }
         }
         return true

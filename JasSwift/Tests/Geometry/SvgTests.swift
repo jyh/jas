@@ -5236,7 +5236,60 @@ private func visName(_ v: Visibility) -> String {
     // 7. Order 345(c): Scale Strokes OFF live copy whose original wears a mask
     // with an id clears mask ids on the drawn stand-in so saved SVG holds it once.
     let d7 = svgToDocument(try #require(fixture["scale_strokes_off_ref_masked_svg"] as? String))
+    if case .live(.transformed(let t7)) = d7.layers[0].children[1] {
+        #expect(abs(t7.matrix.a - 2.0) < 1e-6 && abs(t7.matrix.d - 2.0) < 1e-6)
+    } else {
+        Issue.record("expected TransformedElem at [0, 1]")
+    }
     let saved7 = documentToSvg(d7)
     let midCount = saved7.components(separatedBy: #"id="mid""#).count - 1
     #expect(midCount == 1, "expected id=\"mid\" once in saved SVG:\n\(saved7)")
+
+    // 8. Order 345(h) & (j): settleNames brings a symbol whose mask holds the
+    // referenced id into both an empty target and a target holding a DIFFERENT
+    // element of that id inside a mask (isTheDocuments walks masks).
+    let refSymMaskSvg = try #require(fixture["paste_ref_to_symbol_mask_id_svg"] as? String)
+    let refSymConfSvg = try #require(fixture["paste_ref_to_symbol_mask_id_conflict_target_svg"] as? String)
+    let mSymEmpty = Model(document: Document(layers: [Layer(name: "L", children: [])]))
+    #expect(applyPaste(mSymEmpty, svg: refSymMaskSvg, offset: 10.0, preserveLayers: false))
+    #expect(mSymEmpty.document.symbols.map(\.id) == ["sym_host"])
+
+    let mSymConf = Model(document: svgToDocument(refSymConfSvg))
+    #expect(applyPaste(mSymConf, svg: refSymMaskSvg, offset: 10.0, preserveLayers: false))
+    #expect(mSymConf.document.symbols.map(\.id) == ["sym_host"])
+    let symMask = try #require(mSymConf.document.symbols[0].mask)
+    #expect(collectIds(symMask.subtreeElement) == ["inner_mid-2"])
+    let pastedU = try #require(mSymConf.document.layers[0].children.last)
+    #expect(collectRefTargets(pastedU) == ["inner_mid-2"])
+
+    // 9. Order 345(j): settleNames `held` walks masks on drawing.layers, and
+    // copy-side originalsNeeded walks masks on selected elements.
+    let mheldRect: Element = .rect(Rect(x: 0, y: 0, width: 10, height: 10, id: "mheld"))
+    let holderRect: Element = .rect(Rect(
+        x: 0, y: 0, width: 20, height: 20,
+        mask: Mask(subtreeElement: mheldRect),
+        id: "holder"
+    ))
+    let uHeld: Element = .live(.reference(ReferenceElem(target: ElementRef("mheld"), name: nil, id: "u_held")))
+    let heldDrawing = Document(
+        layers: [Layer(name: "L", children: [holderRect, uHeld])],
+        symbols: [mheldRect]
+    )
+    let (_, broughtHeld) = settleNames(Document(layers: [Layer(name: "L", children: [])]), heldDrawing)
+    #expect(broughtHeld.isEmpty)
+
+    let dCopy = svgToDocument(try #require(fixture["paste_mask_ref_shape_svg"] as? String))
+    let needed = originalsNeeded(dCopy, [dCopy.layers[0].children[0]])
+    #expect(needed.map(\.id) == ["msym"])
+
+    // 10. Order 345(j): pasting a Layer whose id is named from inside a mask
+    // with preserveLayers=false wraps the layer as a Group keeping that id.
+    let lyrMaskSvg = try #require(fixture["paste_layer_named_from_mask_svg"] as? String)
+    let mLyr = Model(document: Document(layers: [Layer(name: "L", children: [])]))
+    #expect(applyPaste(mLyr, svg: lyrMaskSvg, offset: 10.0, preserveLayers: false))
+    let hasLyrGroup = mLyr.document.layers[0].children.contains { elem in
+        if case .group(let g) = elem { return g.id == "lyr_target" }
+        return false
+    }
+    #expect(hasLyrGroup, "expected Group id='lyr_target'")
 }

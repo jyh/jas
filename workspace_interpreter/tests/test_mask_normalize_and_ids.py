@@ -199,10 +199,68 @@ def test_mask_normalize_and_ids_corpus():
     assert apply_paste(m_plain, data["paste_plain_shape_with_unused_sym_svg"], 24.0, False)
     assert [s.id for s in m_plain.document.symbols] == []
 
-    # 7. Order 345(c): Scale Strokes OFF live copy whose original wears a mask
-    # with an id clears mask ids on the drawn stand-in so the saved SVG holds
-    # that id once.
+    # 7. Order 345(c) & (i): Scale Strokes OFF live copy whose original wears a
+    # mask with an id parses its non-identity matrix and clears mask ids on the
+    # drawn stand-in so the saved SVG holds that id once.
     d7 = svg_to_document(data["scale_strokes_off_ref_masked_svg"])
+    w7 = d7.layers[0].children[1]
+    assert isinstance(w7, TransformedElem), f"expected TransformedElem, got {type(w7)}"
+    assert abs(w7.matrix.a - 2.0) < 1e-6 and abs(w7.matrix.d - 2.0) < 1e-6, (
+        f"expected non-identity scale matrix, got {w7.matrix}"
+    )
     saved7 = document_to_svg(d7)
     assert saved7.count('id="mid"') == 1, f"expected id='mid' once in saved SVG:\n{saved7}"
 
+    # 8. Order 345(h) & (j): _settle_names brings a symbol whose mask holds the
+    # referenced id into both an empty target and a target holding a DIFFERENT
+    # element of that id inside a mask (is_the_documents walks masks).
+    m_sym_empty = Model(document=Document(layers=(Layer(name="L", children=()),)))
+    assert apply_paste(m_sym_empty, data["paste_ref_to_symbol_mask_id_svg"], 10.0, False)
+    assert [s.id for s in m_sym_empty.document.symbols] == ["sym_host"]
+
+    m_sym_conf = Model(document=svg_to_document(data["paste_ref_to_symbol_mask_id_conflict_target_svg"]))
+    assert apply_paste(m_sym_conf, data["paste_ref_to_symbol_mask_id_svg"], 10.0, False)
+    assert [s.id for s in m_sym_conf.document.symbols] == ["sym_host"], (
+        f"conflict target dropped sym_host: {[s.id for s in m_sym_conf.document.symbols]}"
+    )
+    sym_mask_ids = [
+        e.id for e in _walk_all_with_masks(m_sym_conf.document.symbols[0].mask.subtree)
+        if getattr(e, "id", None) is not None
+    ]
+    assert sym_mask_ids == ["inner_mid-2"], f"expected renamed mask id, got {sym_mask_ids}"
+    pasted_u = m_sym_conf.document.layers[0].children[-1]
+    assert isinstance(pasted_u, ReferenceElem) and pasted_u.target == "inner_mid-2"
+
+    # 9. Order 345(j): _settle_names `held` walks masks on drawing.layers so an
+    # id already held inside a layer element's mask does not pull a duplicate
+    # symbol from drawing.symbols.
+    from document.op_apply import _settle_names
+    from geometry.element import Mask
+
+    held_drawing = Document(
+        layers=(
+            Layer(
+                name="L",
+                children=(
+                    Rect(
+                        x=0.0, y=0.0, width=20.0, height=20.0, id="holder",
+                        mask=Mask(subtree=Rect(x=0.0, y=0.0, width=10.0, height=10.0, id="mheld")),
+                    ),
+                    ReferenceElem(target="mheld", id="u_held"),
+                ),
+            ),
+        ),
+        symbols=(Rect(x=0.0, y=0.0, width=10.0, height=10.0, id="mheld"),),
+    )
+    _, brought_held = _settle_names(Document(layers=(Layer(name="L", children=()),)), held_drawing)
+    assert brought_held == (), f"held mask id pulled symbol: {brought_held}"
+
+    # 10. Order 345(j): pasting a Layer whose id is named from inside a mask
+    # with preserve_layers=False wraps the layer as a Group keeping that id.
+    m_lyr = Model(document=Document(layers=(Layer(name="L", children=()),)))
+    assert apply_paste(m_lyr, data["paste_layer_named_from_mask_svg"], 10.0, False)
+    lyr_groups = [
+        c for c in m_lyr.document.layers[0].children
+        if isinstance(c, Group) and not isinstance(c, Layer) and c.id == "lyr_target"
+    ]
+    assert len(lyr_groups) == 1, f"expected Group id='lyr_target', got {m_lyr.document.layers[0].children}"
