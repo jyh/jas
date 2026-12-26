@@ -86,7 +86,7 @@ struct GroupMoveProbeTests {
             ("ellipse", .ellipse(Ellipse(cx: 10, cy: 12, rx: 8, ry: 4))),
             ("polyline", .polyline(Polyline(points: [(0, 0), (1, 2)]))),
             ("polygon", .polygon(Polygon(points: [(0, 0), (10, 0), (5, 10)]))),
-            ("path", .path(Path(d: all8))),
+            ("path", .path(Path(d: all8, fillRule: .nonzero))),
             ("point_text", .text(Text(x: 10, y: 20, content: "hi"))),
             ("area_text", .text(Text(x: 10, y: 20, content: "hi", width: 50, height: 30))),
             ("text_path", .textPath(TextPath(d: Array(all8.dropLast()), content: "arc"))),
