@@ -15969,17 +15969,28 @@ _SETTLE_NON_INHERITED_FOLD_DROP: tuple[str, ...] = (
     "lighting-color",
 )
 
-# Attributes that do not belong on an opened `<use>` wrapper and must not copy
-# onto its sole child on fold (row 914: `<use>` takes no text placement/length
-# attributes, and `overflow`/`preserveAspectRatio` belong to the child alone).
-_SETTLE_USE_FOLD_DROP: frozenset[str] = frozenset((
-    "overflow",
-    "preserveAspectRatio",
-    "dx",
-    "dy",
-    "rotate",
-    "textLength",
-    "lengthAdjust",
+# Inherited and wrapper attributes that an opened `<use>` wrapper may pass onto
+# its sole child on fold (item 195 / orders 378, 390). Reuses
+# `_SETTLE_INHERITED_PROPS` (paint, font, color, visibility, clip-rule) plus
+# XML/HTML language & space, wrapper identity/compositing attributes, every
+# `jas:`/`inkscape:` attribute our writers emit on `<g>`/`<use>`, and
+# `_USE_OPENED_ATTR`; `mask-mode` moves only alongside `mask`/`jas:mask`.
+# Everything else (shape geometry, text placement/length, `viewBox`, `overflow`,
+# `preserveAspectRatio`, `white-space`, etc.) stays behind.
+_SETTLE_USE_FOLD_KEEP: frozenset[str] = _SETTLE_INHERITED_PROPS | frozenset((
+    "xml:space", "{http://www.w3.org/XML/1998/namespace}space",
+    "xml:lang", "{http://www.w3.org/XML/1998/namespace}lang",
+    "lang",
+    "id", "opacity", "mix-blend-mode", "isolation", "display", "clip-path", "mask",
+    "inkscape:label", f"{{{_INKSCAPE_NS}}}label",
+    "inkscape:groupmode", f"{{{_INKSCAPE_NS}}}groupmode",
+    "jas:locked", f"{{{_JAS_NS}}}locked",
+    "jas:mask", f"{{{_JAS_NS}}}mask",
+    "jas:visibility", f"{{{_JAS_NS}}}visibility",
+    "jas:isolated-blending", f"{{{_JAS_NS}}}isolated-blending",
+    "jas:knockout-group", f"{{{_JAS_NS}}}knockout-group",
+    "jas:layer-color", f"{{{_JAS_NS}}}layer-color",
+    _USE_OPENED_ATTR,
 ))
 
 
@@ -15998,21 +16009,51 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
             and ("x" in only.attrib or "y" in only.attrib)
         )
     )
+    def _has_mask(el: ET.Element) -> bool:
+        a = el.attrib
+        return "mask" in a or "jas:mask" in a or f"{{{_JAS_NS}}}mask" in a
+
+    def _has_iso(el: ET.Element) -> bool:
+        a = el.attrib
+        return "isolation" in a or "jas:isolated-blending" in a or f"{{{_JAS_NS}}}isolated-blending" in a
+
+    def _has_ko(el: ET.Element) -> bool:
+        a = el.attrib
+        return "jas:knockout-group" in a or f"{{{_JAS_NS}}}knockout-group" in a
+
+    def _has_groupmode(el: ET.Element) -> bool:
+        a = el.attrib
+        return "inkscape:groupmode" in a or f"{{{_INKSCAPE_NS}}}groupmode" in a
+
+    def _has_layer_color(el: ET.Element) -> bool:
+        a = el.attrib
+        return "jas:layer-color" in a or f"{{{_JAS_NS}}}layer-color" in a
+
+    node_has_mask = _has_mask(node)
+    node_has_iso = _has_iso(node)
+    node_has_ko = _has_ko(node)
+    node_has_gm = _has_groupmode(node)
+    node_has_lc = _has_layer_color(node)
     if (
         only_tag not in _SETTLE_READABLE
         or "data-jas-live" in only.attrib
         or any(k in node.attrib or k in only.attrib for k in _CSS_TRANSFORM_PENDING_ATTRS)
         or ("transform" in node.attrib and _a_child_inherits_transform(only))
-        or (any(k in node.attrib for k in ("opacity", "isolation", "clip-path", "mask")) and "mix-blend-mode" in only.attrib)
-        or ("isolation" in node.attrib and only_tag not in ("g", "svg", "a", "switch"))
-        or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "isolation", "display", "clip-path", "mask"))
+        or (("opacity" in node.attrib or node_has_iso or "clip-path" in node.attrib or node_has_mask) and "mix-blend-mode" in only.attrib)
+        or ((node_has_iso or node_has_ko or node_has_gm or node_has_lc) and only_tag not in ("g", "svg", "a", "switch"))
+        or any(p in node.attrib and p in only.attrib for p in ("opacity", "mix-blend-mode", "display", "clip-path"))
+        or (node_has_mask and _has_mask(only))
+        or (node_has_iso and _has_iso(only))
+        or (node_has_ko and _has_ko(only))
+        or (node_has_gm and _has_groupmode(only))
+        or (node_has_lc and _has_layer_color(only))
         or (
             "color" in node.attrib
             and "color" in only.attrib
             and not (_trim_svg_ws(only.attrib["color"]).isascii() and _ascii_lower(_trim_svg_ws(only.attrib["color"])) == "currentcolor")
             and _color_uses_current_color(only.attrib["color"])
         )
-        or (has_a_place and ("clip-path" in node.attrib or "mask" in node.attrib))
+        or (has_a_place and ("clip-path" in node.attrib or node_has_mask))
     ):
         return False
     for p in list(only.attrib.keys()):
@@ -16034,8 +16075,13 @@ def _fold_into_only_child(node: ET.Element, font: float, root_font: float, root_
         only.attrib["transform"] = outer_tf
     elif inner_tf is not None:
         only.attrib["transform"] = inner_tf
+    if node_has_mask:
+        only.attrib.pop("mask-mode", None)
+        mm = node.attrib.get("mask-mode")
+        if mm is not None:
+            only.attrib["mask-mode"] = mm
     for k, v in node.attrib.items():
-        if k not in only.attrib and k not in _SETTLE_USE_FOLD_DROP:
+        if k in _SETTLE_USE_FOLD_KEEP and k not in only.attrib:
             only.attrib[k] = v
     node.tag = only.tag
     node.attrib.clear()

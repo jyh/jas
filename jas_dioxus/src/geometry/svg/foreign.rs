@@ -2350,19 +2350,48 @@ const NON_INHERITED_FOLD_DROP: &[&str] = &[
     "lighting-color",
 ];
 
-/// Attributes that do not belong on an opened `<use>` wrapper and must not
-/// copy onto its sole child on fold (row 914: `<use>` takes no text
-/// placement/length attributes, and `overflow`/`preserveAspectRatio` belong to
-/// the child alone).
-const USE_FOLD_DROP: &[&str] = &[
-    "overflow",
-    "preserveAspectRatio",
-    "dx",
-    "dy",
-    "rotate",
-    "textLength",
-    "lengthAdjust",
+/// Extra inherited and wrapper attributes (beyond `PAINT`, `FONT`, and
+/// `SPLIT_GROUPS_OWN`) that an opened `<use>` wrapper may pass onto its sole
+/// child on fold (item 195 / orders 378, 390). `mask-mode` moves only
+/// alongside `mask` or `jas:mask`; everything else (shape geometry, text
+/// placement/length, `viewBox`, `overflow`, `preserveAspectRatio`,
+/// `white-space`, etc.) stays behind.
+const USE_FOLD_KEEP_EXTRA: &[&str] = &[
+    "color",
+    "visibility",
+    "clip-rule",
+    "xml:space",
+    "xml:lang",
+    "lang",
+    "jas:mask",
+    "urn:jas:1:mask",
+    "jas:visibility",
+    "jas:isolated-blending",
+    "urn:jas:1:isolated-blending",
+    "jas:knockout-group",
+    "inkscape:groupmode",
+    "jas:layer-color",
+    OPENED,
 ];
+
+fn is_use_fold_keep(attr: &str) -> bool {
+    PAINT.contains(&attr)
+        || FONT.contains(&attr)
+        || SPLIT_GROUPS_OWN.contains(&attr)
+        || USE_FOLD_KEEP_EXTRA.contains(&attr)
+}
+
+fn has_fold_mask(attrs: &HashMap<String, String>) -> bool {
+    attrs.contains_key("mask")
+        || attrs.contains_key("jas:mask")
+        || attrs.contains_key("urn:jas:1:mask")
+}
+
+fn has_fold_iso(attrs: &HashMap<String, String>) -> bool {
+    attrs.contains_key("isolation")
+        || attrs.contains_key("jas:isolated-blending")
+        || attrs.contains_key("urn:jas:1:isolated-blending")
+}
 
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
@@ -2374,6 +2403,11 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
     // in it would take them along (row 641); an inner drawing has a place of its own.
     let has_a_place = only.attrs.contains_key("transform") || strip_ns(&only.tag) == "svg"
         || (strip_ns(&only.tag) == "use" || only.attrs.contains_key(OPENED)) && ["x", "y"].iter().any(|p| only.attrs.contains_key(*p));
+    let node_has_mask = has_fold_mask(&node.attrs);
+    let node_has_iso = has_fold_iso(&node.attrs);
+    let node_has_ko = node.attrs.contains_key("jas:knockout-group");
+    let node_has_gm = node.attrs.contains_key("inkscape:groupmode");
+    let node_has_lc = node.attrs.contains_key("jas:layer-color");
     // Two opacities multiply, two blend modes are two steps, a faded group shuts
     // what blends in it off from the page, and a live shape's attributes are its
     // own.
@@ -2384,21 +2418,27 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         // A child that inherits takes the group's own transform; one further down, its
         // parent's, which a fold leaves alone.
         || (node.attrs.contains_key("transform") && only.children.iter().any(inherits_transform))
-        || (["opacity", "isolation", "clip-path", "mask"]
-            .iter()
-            .any(|k| node.attrs.contains_key(*k))
+        || ((node.attrs.contains_key("opacity")
+            || node_has_iso
+            || node.attrs.contains_key("clip-path")
+            || node_has_mask)
             && only.attrs.contains_key("mix-blend-mode"))
-        || (node.attrs.contains_key("isolation")
+        || ((node_has_iso || node_has_ko || node_has_gm || node_has_lc)
             && !matches!(strip_ns(&only.tag), "g" | "svg" | "a" | "switch"))
-        || ["opacity", "mix-blend-mode", "isolation", "display", "clip-path", "mask"]
+        || ["opacity", "mix-blend-mode", "display", "clip-path"]
             .iter()
             .any(|p| node.attrs.contains_key(*p) && only.attrs.contains_key(*p))
+        || (node_has_mask && has_fold_mask(&only.attrs))
+        || (node_has_iso && has_fold_iso(&only.attrs))
+        || (node_has_ko && only.attrs.contains_key("jas:knockout-group"))
+        || (node_has_gm && only.attrs.contains_key("inkscape:groupmode"))
+        || (node_has_lc && only.attrs.contains_key("jas:layer-color"))
         || (node.attrs.contains_key("color")
             && only.attrs.get("color").is_some_and(|v| {
                 let t = trim_svg_ws(v);
                 !t.eq_ignore_ascii_case("currentcolor") && super::color4::color_uses_current_color(t)
             }))
-        || has_a_place && (node.attrs.contains_key("clip-path") || node.attrs.contains_key("mask"))
+        || has_a_place && (node.attrs.contains_key("clip-path") || node_has_mask)
     { return false; }
     let mut only = node.children.remove(0);
     // What it takes from above, and a size in the size above, are the group's.
@@ -2422,8 +2462,14 @@ fn fold_into_only_child(node: &mut XmlNode, here: &Above) -> bool {
         (a, b) => a.or(b),
     };
     only.attrs.extend(moved.map(|m| ("transform".to_string(), m)));
+    if node_has_mask {
+        only.attrs.remove("mask-mode");
+        if let Some(mm) = node.attrs.remove("mask-mode") {
+            only.attrs.insert("mask-mode".into(), mm);
+        }
+    }
     for (p, v) in node.attrs.drain() {
-        if !USE_FOLD_DROP.contains(&p.as_str()) {
+        if is_use_fold_keep(&p) {
             only.attrs.entry(p).or_insert(v);
         }
     }

@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A `<use>` gives its copy only what SVG lets it give (every app)
+
+**Affects:** an opened or pasted SVG where a `<use>` carries a word that belongs to the shape and not to the copy: `rx` or `ry`, `pathLength`, a `viewBox`, a `d` or `points`, or a stray `mask-mode`.
+
+**Before:** the copy took it. A `<use rx="9">` rounded the `<rect>` that it copies, and a `<use pathLength="100">` stretched the dashes of the `<path>`.
+
+**Now:** the copy has the form that the shape itself has.
+
+**Not changed:** what inherits (a colour, a stroke, a font) and what is said of the copy as a whole (`opacity`, a clip, a mask, a blend mode) go along as before.
+
+**Pinned by** the `o378_use_` and `o390_use_` pairs of `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-26 — A `dx`, `dy`, `rotate` or `textLength` on a `<use>` no longer reaches the text that it copies (every app)
 
 **Affects:** an opened or pasted SVG where a `<use>` of a `<text>` carries one of these, or `lengthAdjust`. SVG gives a `<use>` none of them.

@@ -3194,17 +3194,34 @@ private let nonInheritedFoldDrop: [String] = [
     "lighting-color",
 ]
 
-/// Attributes that do not belong on an opened `<use>` wrapper and must not
-/// copy onto its sole child on fold (row 914). Mirrors Rust `USE_FOLD_DROP`.
-private let useFoldDrop: [String] = [
-    "overflow",
-    "preserveAspectRatio",
-    "dx",
-    "dy",
-    "rotate",
-    "textLength",
-    "lengthAdjust",
-]
+/// Inherited and wrapper attributes that an opened `<use>` wrapper may pass
+/// onto its sole child on fold (item 195 / orders 378, 390). Mirrors Rust
+/// `is_use_fold_keep`; `mask-mode` moves only alongside `mask` or `jas:mask`.
+private let useFoldKeepBytes: Set<[UInt8]> = Set(
+    (paintNames + fontNames + Array(splitGroupsOwn) + [
+        "color",
+        "visibility",
+        "clip-rule",
+        "xml:space",
+        "xml:lang",
+        "lang",
+        "jas:mask",
+        "jas:visibility",
+        "jas:isolated-blending",
+        "jas:knockout-group",
+        "inkscape:groupmode",
+        "jas:layer-color",
+        openedMark,
+    ]).map { Array($0.utf8) }
+)
+
+private func hasFoldMask(_ n: XMLElement) -> Bool {
+    n.said("mask") != nil || n.said("jas:mask") != nil
+}
+
+private func hasFoldIso(_ n: XMLElement) -> Bool {
+    n.said("isolation") != nil || n.said("jas:isolated-blending") != nil
+}
 
 /// A group round one element is that element, wearing what the group wore: a
 /// letter of a chart is a shape, not a shape in two groups. Says whether it was.
@@ -3214,10 +3231,15 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     /// A clip and a mask are in the group's own place. A shape that is turned or moved
     /// in it would take them along (row 641); an inner drawing has a place of its own.
     func hasAPlace(_ n: XMLElement) -> Bool {
-        n.said("transform") != nil || n.tag == "svg"
-            || (n.tag == "use" || n.said(openedMark) != nil) && (n.said("x") != nil || n.said("y") != nil)
+        n.said("transform") != nil || isSvgTag(n.tag, "svg")
+            || (isSvgTag(n.tag, "use") || n.said(openedMark) != nil) && (n.said("x") != nil || n.said("y") != nil)
     }
-    guard node.tag == "g", inside.count == 1, let only = inside.first, isRead(only),
+    let nodeHasMask = hasFoldMask(node)
+    let nodeHasIso = hasFoldIso(node)
+    let nodeHasKo = node.said("jas:knockout-group") != nil
+    let nodeHasGm = node.said("inkscape:groupmode") != nil
+    let nodeHasLc = node.said("jas:layer-color") != nil
+    guard isSvgTag(node.tag, "g"), inside.count == 1, let only = inside.first, isRead(only),
           // Two opacities multiply, two blend modes are two steps, and a live
           // shape's attributes are its own.
           only.said("data-jas-live") == nil,
@@ -3225,14 +3247,20 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
           // A child that inherits takes the group's own transform; one further down, its
           // parent's, which a fold leaves alone.
           !(node.said("transform") != nil && elements(only).contains(where: inheritsTransform)),
-          !(["opacity", "isolation", "clip-path", "mask"].contains(where: { node.said($0) != nil }) && only.said("mix-blend-mode") != nil),
-          !(node.said("isolation") != nil && only.tag != "g" && only.tag != "svg" && only.tag != "a" && only.tag != "switch"),
-          ["opacity", "mix-blend-mode", "isolation", "display", "clip-path", "mask"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
+          !((node.said("opacity") != nil || nodeHasIso || node.said("clip-path") != nil || nodeHasMask) && only.said("mix-blend-mode") != nil),
+          !((nodeHasIso || nodeHasKo || nodeHasGm || nodeHasLc)
+            && !isSvgTag(only.tag, "g") && !isSvgTag(only.tag, "svg") && !isSvgTag(only.tag, "a") && !isSvgTag(only.tag, "switch")),
+          ["opacity", "mix-blend-mode", "display", "clip-path"].allSatisfy({ node.said($0) == nil || only.said($0) == nil }),
+          !(nodeHasMask && hasFoldMask(only)),
+          !(nodeHasIso && hasFoldIso(only)),
+          !(nodeHasKo && only.said("jas:knockout-group") != nil),
+          !(nodeHasGm && only.said("inkscape:groupmode") != nil),
+          !(nodeHasLc && only.said("jas:layer-color") != nil),
           !(node.said("color") != nil && only.said("color").map { v in
               let t = trimSvgWs(v)
-              return !(isAsciiOnly(t) && cssAsciiLower(t) == "currentcolor") && colorUsesCurrentColor(t)
+              return !(isAsciiOnly(t) && cssSame(cssAsciiLower(t), "currentcolor")) && colorUsesCurrentColor(t)
           } == true),
-          !(hasAPlace(only) && (node.said("clip-path") != nil || node.said("mask") != nil)) else { return false }
+          !(hasAPlace(only) && (node.said("clip-path") != nil || nodeHasMask)) else { return false }
     // What it takes from above, and a size in the size above, are the group's.
     for p in paintNames + fontNames + ["color", "visibility", "clip-rule"] {
         if let raw = only.said(p), takesFromAbove(p, raw) { only.say(p, nil) }
@@ -3255,8 +3283,17 @@ private func foldIntoOnlyChild(_ node: XMLElement, _ here: Above) -> Bool {
     let moved = [node.said("transform"), only.said("transform")].compactMap { $0 }
     only.say("transform", moved.isEmpty ? nil : moved.joined(separator: " "))
     node.say("transform", nil)
-    for p in useFoldDrop { node.say(p, nil) }
-    wear(only, node)
+    if nodeHasMask {
+        only.say("mask-mode", nil)
+        if let mm = node.said("mask-mode") {
+            only.say("mask-mode", mm)
+        }
+    }
+    for a in node.attributes ?? [] {
+        if let n = a.name, useFoldKeepBytes.contains(Array(n.utf8)), only.said(n) == nil {
+            only.say(n, a.stringValue ?? "")
+        }
+    }
     only.detach()
     become(node, only)
     return true
