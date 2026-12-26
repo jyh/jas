@@ -2315,13 +2315,21 @@ impl Controller {
         }));
 
         let mut new_doc = doc.clone();
+        let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::with_capacity(paths.len() + 1);
         for p in paths.iter().rev() {
             new_doc = new_doc.delete_element(p);
+            steps.push(crate::document::op_apply::PathRemap::Delete { del_path: p.clone() });
         }
         let insert_path = paths[0].clone();
         new_doc = new_doc.insert_element_at(&insert_path, compound);
+        if let Some((&idx, parent)) = insert_path.split_last() {
+            steps.push(crate::document::op_apply::PathRemap::Insert {
+                parent: parent.to_vec(),
+                index: idx,
+            });
+        }
         new_doc.selection = vec![ElementSelection::all(insert_path)];
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(new_doc, crate::document::op_apply::PathRemap::Sequence(steps));
     }
 
     /// Put `parts_of(compound)` in place of every compound shape the selection
@@ -2363,6 +2371,7 @@ impl Controller {
 
         let mut new_doc = doc.clone();
         let mut counts = vec![0usize; paths.len()];
+        let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
         // In reverse, so an earlier sibling's index stands.
         for (path, count) in paths.iter().zip(&mut counts).rev() {
             let parts = match new_doc.get_element(path) {
@@ -2372,29 +2381,39 @@ impl Controller {
             let (Some(parts), Some((last, parent))) = (parts, path.split_last()) else { return };
             *count = parts.len();
             new_doc = new_doc.delete_element(path);
+            steps.push(crate::document::op_apply::PathRemap::Delete { del_path: path.clone() });
             for (j, part) in parts.iter().enumerate() {
                 new_doc = new_doc.insert_element_at(&[parent, &[last + j]].concat(), (**part).clone());
+                steps.push(crate::document::op_apply::PathRemap::Insert {
+                    parent: parent.to_vec(),
+                    index: *last + j,
+                });
             }
         }
 
-        // Each earlier compound IN THE SAME PARENT shifted this one by (its
-        // part count - 1); one in another parent did not.
+        // Each earlier compound shifted what follows it IN ITS PARENT, a later
+        // compound or a group that holds one, by (its part count - 1).
         let mut selected = Vec::new();
         for (k, path) in paths.iter().enumerate() {
-            let Some((last, parent)) = path.split_last() else { continue };
-            let shift: i64 = paths[..k].iter().zip(&counts)
-                .filter(|(p, _)| p.split_last().is_some_and(|(_, q)| q == parent))
-                .map(|(_, &n)| n as i64 - 1)
-                .sum();
+            let mut first: Vec<i64> = path.iter().map(|&i| i as i64).collect();
+            for (earlier, &n) in paths[..k].iter().zip(&counts) {
+                let Some((last, parent)) = earlier.split_last() else { continue };
+                if path.starts_with(parent) && path.get(parent.len()).is_some_and(|i| i > last) {
+                    first[parent.len()] += n as i64 - 1;
+                }
+            }
             for j in 0..counts[k] {
-                let at = [parent, &[(*last as i64 + shift) as usize + j]].concat();
+                let mut at: Vec<usize> = first.iter().map(|&i| i as usize).collect();
+                if let Some(last) = at.last_mut() {
+                    *last += j;
+                }
                 if new_doc.get_element(&at).is_some() {
                     selected.push(ElementSelection::all(at));
                 }
             }
         }
         new_doc.selection = selected;
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(new_doc, crate::document::op_apply::PathRemap::Sequence(steps));
     }
 
     /// Release every compound shape the selection holds: its operands, where
@@ -3218,8 +3237,11 @@ impl Controller {
 
         // Remove all original operands in reverse path order.
         let mut new_doc = doc.clone();
+        let mut steps: Vec<crate::document::op_apply::PathRemap> =
+            Vec::with_capacity(paths.len() + new_elements.len());
         for p in paths.iter().rev() {
             new_doc = new_doc.delete_element(p);
+            steps.push(crate::document::op_apply::PathRemap::Delete { del_path: p.clone() });
         }
 
         // Into the operands' OWN parent, where the first of them stood, at
@@ -3230,10 +3252,14 @@ impl Controller {
             let mut at = parent.clone();
             at.push(first + i);
             new_doc = new_doc.insert_element_at(&at, (**elem).clone());
+            steps.push(crate::document::op_apply::PathRemap::Insert {
+                parent: parent.clone(),
+                index: first + i,
+            });
             new_selection.push(ElementSelection::all(at));
         }
         new_doc.selection = new_selection;
-        model.edit_document(new_doc);
+        model.edit_document_with_remap(new_doc, crate::document::op_apply::PathRemap::Sequence(steps));
     }
 
     /// Ungroup all unlocked Group elements in the entire document, where
@@ -11557,6 +11583,196 @@ mod ungroup_all_preservation_tests {
                     "{name}: cp[{i}] ({sx}, {sy}) != ({ax}, {ay})"
                 );
             }
+        }
+    }
+
+    /// Row 891 (addendum): Make Compound Shape, Release Compound Shape, Expand
+    /// Compound Shape, and destructive booleans record a `PathRemap` so the one
+    /// seam (`apply_focus_remaps_and_watch`) carries Layers panel state across
+    /// all four commands plus undo and redo.
+    #[test]
+    fn boolean_and_compound_commands_carry_layers_panel_state() {
+        let make_model = |x2: f64| -> Model {
+            let red = Some(Fill::new(Color::new(1.0, 0.0, 0.0, 1.0)));
+            let r1 = Element::Rect(RectElem {
+                x: 0.0,
+                y: 0.0,
+                width: 20.0,
+                height: 20.0,
+                rx: 0.0,
+                ry: 0.0,
+                fill: red,
+                stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None,
+                stroke_gradient: None,
+            });
+            let r2 = Element::Rect(RectElem {
+                x: x2,
+                y: 0.0,
+                width: 20.0,
+                height: 20.0,
+                rx: 0.0,
+                ry: 0.0,
+                fill: red,
+                stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None,
+                stroke_gradient: None,
+            });
+            let inner = Element::Rect(RectElem {
+                x: 80.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+                rx: 0.0,
+                ry: 0.0,
+                fill: red,
+                stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None,
+                stroke_gradient: None,
+            });
+            let grp = Element::Group(GroupElem {
+                children: vec![Rc::new(inner)],
+                ..GroupElem::default()
+            });
+            let layer = Element::Layer(LayerElem {
+                children: vec![Rc::new(r1), Rc::new(r2), Rc::new(grp)],
+                common: CommonProps { name: Some("L1".to_string()), ..CommonProps::default() },
+                ..LayerElem::default()
+            });
+            let mut doc = Document::default();
+            doc.layers = vec![layer];
+            doc.selection = vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1]),
+            ];
+            Model::new(doc, None)
+        };
+
+        // 1. Destructive union + undo + redo
+        let mut m_bool = make_model(10.0);
+        m_bool.layers_collapsed.insert(vec![0, 2]);
+        m_bool.isolation_stack = vec![vec![0], vec![0, 2]];
+        m_bool.layers_renaming = Some(vec![0, 2, 0]);
+        m_bool.layers_panel_selection = vec![vec![0, 0], vec![0, 2]];
+        Controller::apply_destructive_boolean(&mut m_bool, "union", &BooleanOptions::default());
+        assert!(m_bool.layers_collapsed.contains(&vec![0, 1]) && m_bool.layers_collapsed.len() == 1);
+        assert_eq!(m_bool.isolation_stack, vec![vec![0], vec![0, 1]]);
+        assert_eq!(m_bool.layers_renaming, Some(vec![0, 1, 0]));
+        assert_eq!(m_bool.layers_panel_selection, vec![vec![0, 1]]);
+        m_bool.undo();
+        assert!(m_bool.layers_collapsed.contains(&vec![0, 2]) && m_bool.layers_collapsed.len() == 1);
+        assert_eq!(m_bool.isolation_stack, vec![vec![0], vec![0, 2]]);
+        assert_eq!(m_bool.layers_renaming, Some(vec![0, 2, 0]));
+        assert_eq!(m_bool.layers_panel_selection, vec![vec![0, 2]]);
+        m_bool.redo();
+        assert!(m_bool.layers_collapsed.contains(&vec![0, 1]) && m_bool.layers_collapsed.len() == 1);
+        assert_eq!(m_bool.isolation_stack, vec![vec![0], vec![0, 1]]);
+        assert_eq!(m_bool.layers_renaming, Some(vec![0, 1, 0]));
+        assert_eq!(m_bool.layers_panel_selection, vec![vec![0, 1]]);
+
+        // 2. Make Compound Shape + Release Compound Shape + undo + redo
+        let mut m_cmp = make_model(10.0);
+        m_cmp.layers_collapsed.insert(vec![0, 2]);
+        m_cmp.isolation_stack = vec![vec![0], vec![0, 2]];
+        m_cmp.layers_renaming = Some(vec![0, 2, 0]);
+        m_cmp.layers_panel_selection = vec![vec![0, 0], vec![0, 2]];
+        Controller::make_compound_shape(&mut m_cmp);
+        assert!(m_cmp.layers_collapsed.contains(&vec![0, 1]) && m_cmp.layers_collapsed.len() == 1);
+        assert_eq!(m_cmp.isolation_stack, vec![vec![0], vec![0, 1]]);
+        assert_eq!(m_cmp.layers_renaming, Some(vec![0, 1, 0]));
+        assert_eq!(m_cmp.layers_panel_selection, vec![vec![0, 1]]);
+
+        m_cmp.layers_panel_selection = vec![vec![0, 0], vec![0, 1]];
+        Controller::release_compound_shape(&mut m_cmp);
+        assert!(m_cmp.layers_collapsed.contains(&vec![0, 2]) && m_cmp.layers_collapsed.len() == 1);
+        assert_eq!(m_cmp.isolation_stack, vec![vec![0], vec![0, 2]]);
+        assert_eq!(m_cmp.layers_renaming, Some(vec![0, 2, 0]));
+        assert_eq!(m_cmp.layers_panel_selection, vec![vec![0, 2]]);
+        m_cmp.layers_panel_selection = vec![vec![0, 0], vec![0, 2]];
+        m_cmp.undo();
+        assert!(m_cmp.layers_collapsed.contains(&vec![0, 1]) && m_cmp.layers_collapsed.len() == 1);
+        assert_eq!(m_cmp.isolation_stack, vec![vec![0], vec![0, 1]]);
+        assert_eq!(m_cmp.layers_renaming, Some(vec![0, 1, 0]));
+        assert_eq!(m_cmp.layers_panel_selection, vec![vec![0, 1]]);
+        m_cmp.redo();
+        assert!(m_cmp.layers_collapsed.contains(&vec![0, 2]) && m_cmp.layers_collapsed.len() == 1);
+        assert_eq!(m_cmp.isolation_stack, vec![vec![0], vec![0, 2]]);
+        assert_eq!(m_cmp.layers_renaming, Some(vec![0, 2, 0]));
+        assert_eq!(m_cmp.layers_panel_selection, vec![vec![0, 2]]);
+
+        // 3. Expand Compound Shape (disjoint operands -> 2 polygons) + undo + redo
+        let mut m_exp = make_model(40.0);
+        Controller::make_compound_shape(&mut m_exp);
+        m_exp.layers_collapsed.insert(vec![0, 1]);
+        m_exp.isolation_stack = vec![vec![0], vec![0, 1]];
+        m_exp.layers_renaming = Some(vec![0, 1, 0]);
+        m_exp.layers_panel_selection = vec![vec![0, 0], vec![0, 1]];
+        Controller::expand_compound_shape(&mut m_exp);
+        assert!(m_exp.layers_collapsed.contains(&vec![0, 2]) && m_exp.layers_collapsed.len() == 1);
+        assert_eq!(m_exp.isolation_stack, vec![vec![0], vec![0, 2]]);
+        assert_eq!(m_exp.layers_renaming, Some(vec![0, 2, 0]));
+        assert_eq!(m_exp.layers_panel_selection, vec![vec![0, 2]]);
+        m_exp.undo();
+        assert!(m_exp.layers_collapsed.contains(&vec![0, 1]) && m_exp.layers_collapsed.len() == 1);
+        assert_eq!(m_exp.isolation_stack, vec![vec![0], vec![0, 1]]);
+        assert_eq!(m_exp.layers_renaming, Some(vec![0, 1, 0]));
+        assert_eq!(m_exp.layers_panel_selection, vec![vec![0, 1]]);
+        m_exp.redo();
+        assert!(m_exp.layers_collapsed.contains(&vec![0, 2]) && m_exp.layers_collapsed.len() == 1);
+        assert_eq!(m_exp.isolation_stack, vec![vec![0], vec![0, 2]]);
+        assert_eq!(m_exp.layers_renaming, Some(vec![0, 2, 0]));
+        assert_eq!(m_exp.layers_panel_selection, vec![vec![0, 2]]);
+    }
+
+    /// A compound before a group that holds another: the first one's two parts
+    /// push the group on, and the second one's parts are selected where they lie.
+    #[test]
+    fn a_compound_before_a_group_that_holds_another_selects_every_part() {
+        let rect = |x: f64| {
+            Rc::new(Element::Rect(RectElem {
+                x,
+                y: 0.0,
+                width: 20.0,
+                height: 20.0,
+                rx: 0.0,
+                ry: 0.0,
+                fill: Some(Fill::new(Color::new(1.0, 0.0, 0.0, 1.0))),
+                stroke: None,
+                common: CommonProps::default(),
+                fill_gradient: None,
+                stroke_gradient: None,
+            }))
+        };
+        let acts: [fn(&mut Model); 2] = [Controller::release_compound_shape, Controller::expand_compound_shape];
+        for act in acts {
+            let grp = Element::Group(GroupElem {
+                children: vec![rect(80.0), rect(120.0)],
+                ..GroupElem::default()
+            });
+            let layer = Element::Layer(LayerElem {
+                children: vec![rect(0.0), rect(40.0), Rc::new(grp)],
+                ..LayerElem::default()
+            });
+            let mut doc = Document::default();
+            doc.layers = vec![layer];
+            doc.selection = vec![ElementSelection::all(vec![0, 0]), ElementSelection::all(vec![0, 1])];
+            let mut m = Model::new(doc, None);
+            Controller::make_compound_shape(&mut m);
+            Controller::set_selection(&mut m, vec![
+                ElementSelection::all(vec![0, 1, 0]),
+                ElementSelection::all(vec![0, 1, 1]),
+            ]);
+            Controller::make_compound_shape(&mut m);
+            Controller::set_selection(&mut m, vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1, 0]),
+            ]);
+            act(&mut m);
+            let at: Vec<Vec<usize>> = m.document().selection.iter().map(|es| es.path.clone()).collect();
+            assert_eq!(at, vec![vec![0, 0], vec![0, 1], vec![0, 2, 0], vec![0, 2, 1]]);
         }
     }
 }

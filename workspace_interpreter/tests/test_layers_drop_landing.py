@@ -126,3 +126,99 @@ def test_layers_panel_state_through_ops_and_undo(case):
     if "after_redo" in case:
         model.redo()
         _check_layers_panel_state(model, case["after_redo"], f"{case['name']} after_redo")
+
+
+def _two_rects_and_group_doc(x2: float = 10.0):
+    from document.document import Document, ElementSelection, Selection
+    from geometry.element import Fill, Group, Layer, Rect, RgbColor
+    red = Fill(color=RgbColor(255, 0, 0))
+    r1 = Rect(x=0.0, y=0.0, width=20.0, height=20.0, fill=red)
+    r2 = Rect(x=x2, y=0.0, width=20.0, height=20.0, fill=red)
+    grp = Group(children=(Rect(x=80.0, y=0.0, width=10.0, height=10.0, fill=red),))
+    layer = Layer(name="L1", children=(r1, r2, grp))
+    sel = Selection((ElementSelection.all((0, 0)), ElementSelection.all((0, 1))))
+    return Document(layers=(layer,), selection=sel)
+
+
+def test_boolean_and_compound_commands_carry_layers_panel_state():
+    from panels.boolean_apply import (
+        apply_destructive_boolean,
+        apply_expand_compound_shape,
+        apply_make_compound_shape,
+        apply_release_compound_shape,
+    )
+
+    # 1. Destructive union + undo + redo
+    m_bool = Model(_two_rects_and_group_doc(x2=10.0))
+    m_bool.layers_collapsed = {(0, 2)}
+    m_bool.layers_isolation_stack = [(0,), (0, 2)]
+    m_bool.layers_renaming = (0, 2, 0)
+    m_bool.layers_panel_selection = [(0, 0), (0, 2)]
+    apply_destructive_boolean(m_bool, "union")
+    assert m_bool.layers_collapsed == {(0, 1)}, "union shifts collapsed group"
+    assert m_bool.layers_isolation_stack == [(0,), (0, 1)]
+    assert m_bool.layers_renaming == (0, 1, 0)
+    assert m_bool.layers_panel_selection == [(0, 1)], "consumed operand leaves selection"
+    m_bool.undo()
+    assert m_bool.layers_collapsed == {(0, 2)}, "undo restores collapsed group"
+    assert m_bool.layers_isolation_stack == [(0,), (0, 2)]
+    assert m_bool.layers_renaming == (0, 2, 0)
+    assert m_bool.layers_panel_selection == [(0, 2)]
+    m_bool.redo()
+    assert m_bool.layers_collapsed == {(0, 1)}, "redo shifts collapsed group again"
+    assert m_bool.layers_isolation_stack == [(0,), (0, 1)]
+    assert m_bool.layers_renaming == (0, 1, 0)
+    assert m_bool.layers_panel_selection == [(0, 1)]
+
+    # 2. Make Compound Shape + Release Compound Shape + undo + redo
+    m_cmp = Model(_two_rects_and_group_doc(x2=10.0))
+    m_cmp.layers_collapsed = {(0, 2)}
+    m_cmp.layers_isolation_stack = [(0,), (0, 2)]
+    m_cmp.layers_renaming = (0, 2, 0)
+    m_cmp.layers_panel_selection = [(0, 0), (0, 2)]
+    apply_make_compound_shape(m_cmp)
+    assert m_cmp.layers_collapsed == {(0, 1)}, "make_compound shifts collapsed group"
+    assert m_cmp.layers_isolation_stack == [(0,), (0, 1)]
+    assert m_cmp.layers_renaming == (0, 1, 0)
+    assert m_cmp.layers_panel_selection == [(0, 1)]
+
+    m_cmp.layers_panel_selection = [(0, 0), (0, 1)]
+    apply_release_compound_shape(m_cmp)
+    assert m_cmp.layers_collapsed == {(0, 2)}, "release shifts collapsed group back"
+    assert m_cmp.layers_isolation_stack == [(0,), (0, 2)]
+    assert m_cmp.layers_renaming == (0, 2, 0)
+    assert m_cmp.layers_panel_selection == [(0, 2)], "released compound leaves selection"
+    m_cmp.layers_panel_selection = [(0, 0), (0, 2)]
+    m_cmp.undo()
+    assert m_cmp.layers_collapsed == {(0, 1)}, "undo of release shifts collapsed group"
+    assert m_cmp.layers_isolation_stack == [(0,), (0, 1)]
+    assert m_cmp.layers_renaming == (0, 1, 0)
+    assert m_cmp.layers_panel_selection == [(0, 1)], "released part leaves selection on undo"
+    m_cmp.redo()
+    assert m_cmp.layers_collapsed == {(0, 2)}, "redo of release shifts collapsed group"
+    assert m_cmp.layers_isolation_stack == [(0,), (0, 2)]
+    assert m_cmp.layers_renaming == (0, 2, 0)
+    assert m_cmp.layers_panel_selection == [(0, 2)]
+
+    # 3. Expand Compound Shape (disjoint operands -> 2 polygons, shifts later sibling) + undo + redo
+    m_exp = Model(_two_rects_and_group_doc(x2=40.0))
+    apply_make_compound_shape(m_exp)
+    m_exp.layers_collapsed = {(0, 1)}
+    m_exp.layers_isolation_stack = [(0,), (0, 1)]
+    m_exp.layers_renaming = (0, 1, 0)
+    m_exp.layers_panel_selection = [(0, 0), (0, 1)]
+    apply_expand_compound_shape(m_exp)
+    assert m_exp.layers_collapsed == {(0, 2)}, "expand (1->2) shifts collapsed group"
+    assert m_exp.layers_isolation_stack == [(0,), (0, 2)]
+    assert m_exp.layers_renaming == (0, 2, 0)
+    assert m_exp.layers_panel_selection == [(0, 2)], "expanded compound leaves selection"
+    m_exp.undo()
+    assert m_exp.layers_collapsed == {(0, 1)}, "undo of expand restores collapsed group"
+    assert m_exp.layers_isolation_stack == [(0,), (0, 1)]
+    assert m_exp.layers_renaming == (0, 1, 0)
+    assert m_exp.layers_panel_selection == [(0, 1)]
+    m_exp.redo()
+    assert m_exp.layers_collapsed == {(0, 2)}, "redo of expand shifts collapsed group"
+    assert m_exp.layers_isolation_stack == [(0,), (0, 2)]
+    assert m_exp.layers_renaming == (0, 2, 0)
+    assert m_exp.layers_panel_selection == [(0, 2)]

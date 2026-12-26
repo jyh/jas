@@ -13,7 +13,7 @@ from absl.testing import absltest
 from document.document import Document, ElementSelection
 from document.model import Model
 from geometry.element import (
-    Color, CompoundOperation, CompoundShape, Fill, Layer, Polygon, Rect,
+    Color, CompoundOperation, CompoundShape, Fill, Group, Layer, Polygon, Rect,
 )
 from panels.boolean_apply import (
     BooleanOptions,
@@ -279,6 +279,57 @@ class ProductStaysWithItsOperandsTest(absltest.TestCase):
         self.assertEqual([type(e).__name__ for e in outer], ["Rect", "Group"])
         self.assertEqual([e.bounds()[0::2] for e in outer[1].children], [(50, 10), (0, 15), (90, 10)])
         self.assertEqual([es.path for es in model.document.selection], [(0, 1, 1)])
+
+
+class CompoundStaysInItsGroupTest(absltest.TestCase):
+    """Make, Release and Expand put their result into the operands' OWN parent,
+    at any depth, as both apps do (`..._stays_in_the_group` and
+    `expand_compounds_in_two_groups_selects_each_where_it_lies` of
+    test_fixtures/actions/compound_layer_actions.json)."""
+
+    def _model(self, *groups, selected):
+        """One layer: a plain rect, then the groups."""
+        m = _model_with_rects([_rect(90, 0)], selected)
+        layer = m.document.layers[0]
+        layer = dataclasses.replace(
+            layer, children=layer.children + tuple(Group(children=tuple(g)) for g in groups))
+        return Model(document=dataclasses.replace(m.document, layers=(layer,)))
+
+    def _shape(self, elem):
+        if isinstance(elem, (Group, Layer)):
+            return [self._shape(c) for c in elem.children]
+        return type(elem).__name__
+
+    def _state(self, m):
+        return self._shape(m.document.layers[0]), sorted(es.path for es in m.document.selection)
+
+    def test_make_release_expand_inside_a_group(self):
+        m = self._model([_rect(0, 0), _rect(50, 0), _rect(5, 0)], selected=[(0, 1, 0), (0, 1, 2)])
+        apply_make_compound_shape(m)
+        self.assertEqual(self._state(m), (["Rect", ["CompoundShape", "Rect"]], [(0, 1, 0)]))
+        apply_release_compound_shape(m)
+        self.assertEqual(self._state(m), (["Rect", ["Rect", "Rect", "Rect"]], [(0, 1, 0), (0, 1, 1)]))
+        apply_make_compound_shape(m)
+        apply_expand_compound_shape(m)
+        self.assertEqual(self._state(m), (["Rect", ["Polygon", "Rect"]], [(0, 1, 0)]))
+
+    def test_compounds_in_two_groups_each_where_it_lies(self):
+        cs = CompoundShape(operation=CompoundOperation.UNION, operands=(_rect(0, 0), _rect(50, 0)))
+        for act, name in ((apply_release_compound_shape, "Rect"), (apply_expand_compound_shape, "Polygon")):
+            m = self._model([_rect(0, 0), cs], [cs, cs], selected=[(0, 1, 1), (0, 2, 0), (0, 2, 1)])
+            act(m)
+            self.assertEqual(self._state(m), (["Rect", ["Rect", name, name], [name] * 4], [
+                (0, 1, 1), (0, 1, 2), (0, 2, 0), (0, 2, 1), (0, 2, 2), (0, 2, 3)]))
+
+    def test_a_compound_before_a_group_that_holds_another(self):
+        """The first one's two parts push the group on, and the second one's
+        parts are selected where they lie; a path selected twice counts once."""
+        cs = CompoundShape(operation=CompoundOperation.UNION, operands=(_rect(0, 0), _rect(50, 0)))
+        for act, name in ((apply_release_compound_shape, "Rect"), (apply_expand_compound_shape, "Polygon")):
+            m = _model_with_rects([cs, Group(children=(cs,))], [(0, 0), (0, 0), (0, 1, 0)])
+            act(m)
+            self.assertEqual(self._state(m), ([name, name, [name, name]], [
+                (0, 0), (0, 1), (0, 2, 0), (0, 2, 1)]))
 
 
 class BooleanOptionsTest(absltest.TestCase):
