@@ -4746,3 +4746,28 @@ private func visName(_ v: Visibility) -> String {
     #expect(tOne.tspans[0].fill == nil)
     #expect(tOne.tspans[1].fill == .noFill)
 }
+
+/// Row 759: unnamed and empty-id `<defs>` children are never kept as masters,
+/// and a `<use>` pointing inside an empty-id `<defs>` wrapper opens cleanly.
+@Test func unnamedDefsChildrenAreNotMasters() throws {
+    let unnamed = svgToDocument(
+        #"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g><rect width="10" height="10"/></g><rect id="" width="10" height="10"/></defs></svg>"#
+    )
+    #expect(unnamed.symbols.isEmpty)
+
+    let named = svgToDocument(
+        ##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id="m"><rect width="10" height="10" fill="#f00"/></g></defs></svg>"##
+    )
+    #expect(named.symbols.map(\.id) == ["m"])
+
+    let emptyWrap = svgToDocument(
+        ##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id=""><rect id="inner" width="20" height="20" fill="#f00" stroke="none"/></g></defs><use href="#inner"/></svg>"##
+    )
+    #expect(emptyWrap.symbols.isEmpty)
+    let kids = emptyWrap.layers[0].children
+    #expect(kids.count == 1)
+    guard case .rect = kids[0] else {
+        Issue.record("expected Rect, got \(kids[0])")
+        return
+    }
+}

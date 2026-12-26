@@ -2180,7 +2180,7 @@ private func openUses(_ root: XMLElement, _ rootAbove: Above) {
     // holds nothing that was in it, and a master that draws that is none
     // either. (Opening them all is right too, and where it ends.)
     for round in 0... {
-        let stays = masters.map { round < liveDepth && $0.said("id") != nil && opening.paintsItself($0) }
+        let stays = masters.map { round < liveDepth && ($0.said("id").map { !$0.isEmpty } ?? false) && opening.paintsItself($0) }
         for (m, kept) in zip(masters, stays) where !kept { opening.letGo(m) }
         masters = zip(masters, stays).filter(\.1).map(\.0)
         if !stays.contains(false) { break }

@@ -24298,4 +24298,28 @@ mod clip_path_and_mask_save_tests {
         assert!(t_one.tspans[0].fill.is_none());
         assert!(matches!(t_one.tspans[1].fill, Some(TspanFill::None)));
     }
+
+    /// Row 759: unnamed and empty-id `<defs>` children are never kept as masters,
+    /// and a `<use>` pointing inside an empty-id `<defs>` wrapper opens cleanly.
+    #[test]
+    fn unnamed_defs_children_are_not_masters() {
+        let unnamed = svg_to_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g><rect width="10" height="10"/></g><rect id="" width="10" height="10"/></defs></svg>"##,
+        );
+        assert!(unnamed.symbols.is_empty());
+
+        let named = svg_to_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id="m"><rect width="10" height="10" fill="#f00"/></g></defs></svg>"##,
+        );
+        let ids: Vec<_> = named.symbols.iter().map(|s| s.common().id.as_deref()).collect();
+        assert_eq!(ids, vec![Some("m")]);
+
+        let empty_wrap = svg_to_document(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><g id=""><rect id="inner" width="20" height="20" fill="#f00" stroke="none"/></g></defs><use href="#inner"/></svg>"##,
+        );
+        assert!(empty_wrap.symbols.is_empty());
+        let kids = empty_wrap.layers[0].children().unwrap();
+        assert_eq!(kids.len(), 1);
+        assert!(matches!(*kids[0], Element::Rect(_)));
+    }
 }

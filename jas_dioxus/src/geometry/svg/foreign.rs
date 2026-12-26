@@ -1573,7 +1573,7 @@ fn open_uses_in(root: &mut XmlNode, root_above: &Above) {
     // holds nothing that was in it, and a master that draws that is none
     // either. (Opening them all is right too, and where it ends.)
     for round in 0.. {
-        let (kept, gone): (Vec<_>, Vec<_>) = masters.iter().partition(|m| round < LIVE && m.attrs.contains_key("id") && opening.paints_itself(m));
+        let (kept, gone): (Vec<_>, Vec<_>) = masters.iter().partition(|m| round < LIVE && m.attrs.get("id").is_some_and(|s| !s.is_empty()) && opening.paints_itself(m));
         masters = kept;
         if gone.is_empty() { break; }
         for m in gone { opening.let_go(m); }
