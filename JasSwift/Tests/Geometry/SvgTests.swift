@@ -3364,7 +3364,10 @@ private func visName(_ v: Visibility) -> String {
 }
 
 /// Row 607 PR A: `svg_clips/clip_paths.json` — `<clipPath>` on opening and saved `<mask>` round-trip.
-@Test func svgClipPathsCorpus() throws {
+/// Runs `@MainActor` like `svgDeepGroupsCorpus`: a kept copy's box is read from what its
+/// `<g>` holds, so the 60-deep nest here takes the stack that a plain nest takes (4.6 MB in
+/// a debug build), and a cooperative test thread has 512 KB.
+@Test @MainActor func svgClipPathsCorpus() throws {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()

@@ -7633,6 +7633,10 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
     enum GroupKind {
         Normal,
         TransformedSource,
+        KeptLive {
+            live: Box<Element>,
+            own_obb: Option<(f64, f64, f64, f64)>,
+        },
     }
 
     struct GFrame<'a> {
@@ -7651,6 +7655,29 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
         }
     }
 
+    fn push_child(
+        frame: &mut GFrame<'_>,
+        child_node: &XmlNode,
+        elem: Element,
+        c_obb: Option<(f64, f64, f64, f64)>,
+    ) {
+        if let GroupKind::KeptLive { own_obb, .. } = &mut frame.kind {
+            if let Some(b) = c_obb {
+                *own_obb = union_aabb(
+                    *own_obb,
+                    Some(transform_obb_aabb(b, elem.common().transform.as_ref())),
+                );
+            }
+            return;
+        }
+        frame.worn_as_saved.push(match &elem {
+            Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child_node),
+            _ => elem.transform().copied(),
+        });
+        frame.children.push(Rc::new(elem));
+        frame.child_obbs.push(c_obb);
+    }
+
     fn finish_group(frame: GFrame<'_>) -> Option<(Element, Option<(f64, f64, f64, f64)>)> {
         let node = frame.node;
         let common = frame.common;
@@ -7658,6 +7685,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
         let mut child_obbs = frame.child_obbs;
         let worn_as_saved = frame.worn_as_saved;
         let built: Option<(Element, Option<(f64, f64, f64, f64)>)> = match frame.kind {
+            GroupKind::KeptLive { live, own_obb } => Some((*live, own_obb)),
             GroupKind::TransformedSource => {
                 if children.len() == 1 {
                     let matrix = parse_matrix_attr(node, "data-jas-matrix")
@@ -7755,8 +7783,18 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
     ) -> Result<GFrame<'a>, Option<(Element, Option<(f64, f64, f64, f64)>)>> {
         let common = parse_common(node);
         if let Some(live) = kept::live(node, &common) {
-            let own_obb = rect_to_aabb(leaf_object_bbox(&live));
-            return Err(Some(finish_with_obb(node, live, own_obb)));
+            if node.children.is_empty() {
+                return Err(Some(finish_with_obb(node, live, None)));
+            }
+            return Ok(GFrame {
+                node,
+                common,
+                kind: GroupKind::KeptLive { live: Box::new(live), own_obb: None },
+                remaining: node.children.iter(),
+                children: Vec::new(),
+                child_obbs: Vec::new(),
+                worn_as_saved: Vec::new(),
+            });
         }
         if node.attrs.get("data-jas-live").map(|s| s.as_str()) == Some("transformed") {
             if let Some(src_group) = node.children.iter().find(|c| {
@@ -7822,23 +7860,11 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
             if strip_ns(&child.tag) == "g" {
                 match start_group(child) {
                     Ok(frame) => stack.push(frame),
-                    Err(Some((elem, c_obb))) => {
-                        top.worn_as_saved.push(match &elem {
-                            Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
-                            _ => elem.transform().copied(),
-                        });
-                        top.children.push(Rc::new(elem));
-                        top.child_obbs.push(c_obb);
-                    }
+                    Err(Some((elem, c_obb))) => push_child(top, child, elem, c_obb),
                     Err(None) => {}
                 }
             } else if let Some((elem, c_obb)) = finish_leaf(child) {
-                top.worn_as_saved.push(match &elem {
-                    Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child),
-                    _ => elem.transform().copied(),
-                });
-                top.children.push(Rc::new(elem));
-                top.child_obbs.push(c_obb);
+                push_child(top, child, elem, c_obb);
             }
         } else {
             let done = stack.pop().unwrap();
@@ -7862,12 +7888,7 @@ fn parse_element_with_obb(root: &XmlNode) -> Option<(Element, Option<(f64, f64, 
             };
             if let Some(parent) = stack.last_mut() {
                 if let Some((elem, c_obb)) = built {
-                    parent.worn_as_saved.push(match &elem {
-                        Element::Live(crate::geometry::live::LiveVariant::CompoundShape(_)) => parse_transform(child_node),
-                        _ => elem.transform().copied(),
-                    });
-                    parent.children.push(Rc::new(elem));
-                    parent.child_obbs.push(c_obb);
+                    push_child(parent, child_node, elem, c_obb);
                 }
             } else {
                 return built;

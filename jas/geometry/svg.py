@@ -5223,7 +5223,18 @@ def _parse_element_body_with_obb(
     locked = _jas_get(node, "locked") == "true"
     live = _kept_live(node, id=eid, name=name, locked=locked, opacity=opacity, transform=transform)
     if live is not None:
-        return (live, _rect_to_aabb(_leaf_object_bbox(live)))
+        # A kept live copy's objectBoundingBox is the box of what its `<g>`
+        # holds in the file (as for a plain group), read once bottom-up.
+        own_obb: tuple[float, float, float, float] | None = None
+        for child in node:
+            if _strip_ns(child.tag) == "title":
+                continue
+            pair = _parse_element_with_obb(child, {})
+            if pair is not None and pair[1] is not None:
+                own_obb = _union_aabb(
+                    own_obb, _transform_obb_aabb(pair[1], getattr(pair[0], "transform", None))
+                )
+        return (live, own_obb)
     if node.get("data-jas-live") == "transformed":
         for child in node:
             if _strip_ns(child.tag) == "g" and child.get("data-jas-transformed-source") == "true":

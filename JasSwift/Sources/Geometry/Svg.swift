@@ -5126,7 +5126,17 @@ private func parseGroupElementWithObb(_ elem: XMLElement) -> (Element, ObbAabb?)
     let id = parseId(elem)
     if let live = keptLive(elem, name: name, id: id, transform: transform, opacity: opacity,
                            fill: parseFill(elem), stroke: parseStroke(elem)) {
-        return (live, rectToAabb(leafObjectBBox(live)))
+        // A kept live copy's objectBoundingBox is the box of what its `<g>`
+        // holds in the file (as for a plain group), read once bottom-up.
+        var ownObb: ObbAabb? = nil
+        if let childNodes = elem.children {
+            for child in childNodes {
+                if let (parsed, cObb) = parseElementWithObb(child), let b = cObb {
+                    ownObb = unionAabb(ownObb, transformObbAabb(b, parsed.transform))
+                }
+            }
+        }
+        return (live, ownObb)
     }
     // Row 594: Scale Strokes OFF carries drawn sibling(s) for foreign viewers
     // beside `<g display="none" data-jas-transformed-source="true">` holding

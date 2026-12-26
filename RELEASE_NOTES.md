@@ -34,6 +34,18 @@ here.*
 
 **Pinned by** the six `r914_` pairs of `test_fixtures/svg_css/spellings.json`.
 
+## 2026-12-26 — A copy that a file keeps has a box for its clip and its mask (every app)
+
+The `<g>` that the apps write for a copy, a concept or a recorded drawing, with a clip or a mask in `objectBoundingBox` units.
+
+**Before:** it had no box, so the clip was empty and the copy was not drawn. A plain group round it took its box from its other shapes alone.
+
+**Now:** its box is that of what the `<g>` holds in the file, as for any group.
+
+**Not changed:** a `<g>` that holds nothing has no box.
+
+**Pinned by** the cases with `kept_live` in their name in `test_fixtures/svg_clips/clip_paths.json` and `test_fixtures/svg_masks/masks_open.json`.
+
 ## 2026-12-26 — The notice on opening names motion paths, extra text features and CSS box styles (every app)
 
 **Affects:** an opened SVG whose style uses what this app does not draw: `offset-path`; text features such as `font-feature-settings` or `text-shadow`; an `outline`, a `background` of the drawing, or `shape-rendering="crispEdges"`. Also one with `overflow-x`, `overflow-inline`, `overflow: revert`, `font-variant-caps: small-caps` or `white-space-collapse` in a style, or with a `clip-path` or `mask` whose bracket is not closed (`url(#c`).
