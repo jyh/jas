@@ -136,3 +136,15 @@ def test_mask_normalize_and_ids_corpus():
     ]
     assert len(all_ids) == len(set(all_ids)), f"paste produced duplicate ids: {all_ids}"
     assert {"mhost", "mg1", "mr1", "mhost-2", "mg1-2", "mr1-2"} <= set(all_ids), f"got {all_ids}"
+
+    # 5. orphaned_references walks Mask.subtree: deleting original after duplicating
+    # a masked shape containing a live copy warns about the duplicate's live copy;
+    # deleting the sole original (containing both target and copy) warns of nothing.
+    from document.dependency_index import orphaned_references
+
+    d5 = svg_to_document(data["mask_live_copy_svg"])
+    assert orphaned_references(d5, [[0, 0]]) == []
+    m5 = Model(document=dataclasses.replace(d5, selection=Selection([ElementSelection.all((0, 0))])))
+    Controller(m5).copy_selection(0.0, 50.0)
+    assert orphaned_references(m5.document, [[0, 0]]) == ["/0/1/mask/1"]
+    assert orphaned_references(m5.document, [[0, 0], [0, 1]]) == []

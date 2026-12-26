@@ -176,6 +176,17 @@ fn walk(
         walk(&t.child, targetable, out_edges, path, prefix, next_inherited);
         path.pop();
     }
+    if let Some(mask) = &elem.common().mask {
+        let mask_prefix = format!("{}/mask", path_key(path, prefix));
+        walk(
+            &mask.subtree,
+            targetable,
+            out_edges,
+            &mut Vec::new(),
+            &mask_prefix,
+            None,
+        );
+    }
 }
 
 /// Row 325: the key of an ID-LESS referrer, its path joined by `/` with a
@@ -471,22 +482,26 @@ fn dfs_cycles(
 /// (`path` is `elem`'s own path), so a referrer deleted with its target is not
 /// orphaned. First occurrence of a duplicate id still inserts it (the set
 /// de-dups inherently).
-fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>, path: &mut Vec<usize>) {
+fn collect_ids(elem: &Element, ids: &mut BTreeSet<String>, path: &mut Vec<usize>, prefix: &str) {
     if let Some(id) = &elem.common().id {
         ids.insert(id.clone());
     } else if !element_dependencies(elem).is_empty() {
-        ids.insert(path_key(path, ""));
+        ids.insert(path_key(path, prefix));
     }
     if let Some(children) = elem.children() {
         for (i, child) in children.iter().enumerate() {
             path.push(i);
-            collect_ids(child, ids, path);
+            collect_ids(child, ids, path, prefix);
             path.pop();
         }
     } else if let Element::Live(LiveVariant::Transformed(t)) = elem {
         path.push(0);
-        collect_ids(&t.child, ids, path);
+        collect_ids(&t.child, ids, path, prefix);
         path.pop();
+    }
+    if let Some(mask) = &elem.common().mask {
+        let mask_prefix = format!("{}/mask", path_key(path, prefix));
+        collect_ids(&mask.subtree, ids, &mut Vec::new(), &mask_prefix);
     }
 }
 
@@ -518,7 +533,7 @@ pub fn orphaned_references(doc: &Document, deletion_paths: &[Vec<usize>]) -> Vec
     let mut deleted_ids: BTreeSet<String> = BTreeSet::new();
     for path in deletion_paths {
         if let Some(elem) = doc.get_element(path) {
-            collect_ids(elem, &mut deleted_ids, &mut path.clone());
+            collect_ids(elem, &mut deleted_ids, &mut path.clone(), "");
         }
         // Invalid paths are skipped (no element resolves).
     }

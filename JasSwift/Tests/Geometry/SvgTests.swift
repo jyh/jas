@@ -5156,4 +5156,12 @@ private func visName(_ v: Visibility) -> String {
     for want in ["mhost", "mg1", "mr1", "mhost-2", "mg1-2", "mr1-2"] {
         #expect(pastedIds.contains(want), "missing \(want) in \(pastedIds)")
     }
+
+    // 5. orphanedReferences walks Mask.subtree
+    let d5 = svgToDocument(try #require(fixture["mask_live_copy_svg"] as? String))
+    #expect(DependencyIndex.orphanedReferences(d5, [[0, 0]]) == [])
+    let m5 = Model(document: d5.replacing(selection: [ElementSelection.all([0, 0])]))
+    Controller(model: m5).copySelection(dx: 0, dy: 50)
+    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0]]) == ["/0/1/mask/1"])
+    #expect(DependencyIndex.orphanedReferences(m5.document, [[0, 0], [0, 1]]) == [])
 }

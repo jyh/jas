@@ -168,6 +168,16 @@ def _walk(
             _walk(child, targetable, out_edges, path + (i,), prefix, None)
     elif getattr(elem, "child", None) is not None:
         _walk(elem.child, targetable, out_edges, path + (0,), prefix, next_inherited)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        _walk(
+            mask.subtree,
+            targetable,
+            out_edges,
+            (),
+            path_key(path, prefix) + "/mask",
+            None,
+        )
 
 
 def dependency_index(doc: "Document") -> DependencyIndex:
@@ -407,27 +417,35 @@ def _dfs_cycles(
 # reference graph the index exposes, so it lives here next to ``rdeps``.
 
 
-def _collect_ids(elem: "Element", ids: set[str], path: tuple[int, ...] = ()) -> None:
+def _collect_ids(
+    elem: "Element",
+    ids: set[str],
+    path: tuple[int, ...] = (),
+    prefix: str = "",
+) -> None:
     """Collect every id-bearing element id within ``elem``'s subtree, recursing
-    into **Group/Layer children only** -- the SAME walk discipline as
-    :func:`_walk`: a ``CompoundShape``'s operands are opaque (only Group/Layer
-    expose a ``children`` attribute; operands live under ``operands`` and are
-    never entered), so an id that exists only inside an operand is not a node and
-    is not collected. An id-less referrer is collected by its :func:`path_key`
-    (``path`` is ``elem``'s own path), so a referrer deleted with its target is
-    not orphaned. The set de-dups inherently (first occurrence still inserts
-    it)."""
+    into **Group/Layer children, TransformedElem.child, and Mask.subtree** --
+    the SAME walk discipline as :func:`_walk`: a ``CompoundShape``'s operands
+    are opaque (only Group/Layer expose a ``children`` attribute; operands live
+    under ``operands`` and are never entered), so an id that exists only inside
+    an operand is not a node and is not collected. An id-less referrer is
+    collected by its :func:`path_key` (``path`` is ``elem``'s own path), so a
+    referrer deleted with its target is not orphaned. The set de-dups
+    inherently (first occurrence still inserts it)."""
     eid = getattr(elem, "id", None)
     if eid is not None:
         ids.add(eid)
     elif _element_dependencies(elem):
-        ids.add(path_key(path))
+        ids.add(path_key(path, prefix))
     children = getattr(elem, "children", None)
     if children is not None:
         for i, child in enumerate(children):
-            _collect_ids(child, ids, path + (i,))
+            _collect_ids(child, ids, path + (i,), prefix)
     elif getattr(elem, "child", None) is not None:
-        _collect_ids(elem.child, ids, path + (0,))
+        _collect_ids(elem.child, ids, path + (0,), prefix)
+    mask = getattr(elem, "mask", None)
+    if mask is not None:
+        _collect_ids(mask.subtree, ids, (), path_key(path, prefix) + "/mask")
 
 
 def orphaned_references(

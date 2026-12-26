@@ -191,21 +191,24 @@ extension DependencyIndex {
     /// node and is not collected. An id-less referrer is collected by its
     /// ``dependencyPathKey(_:_:)`` (`path` is `elem`'s own path), so a referrer
     /// deleted with its target is not orphaned. The set de-dups inherently.
-    private static func collectIds(_ elem: Element, _ ids: inout Set<String>, _ path: ElementPath) {
+    private static func collectIds(_ elem: Element, _ ids: inout Set<String>, _ path: ElementPath, _ prefix: String = "") {
         if let id = elem.id {
             ids.insert(id)
         } else if !elementDependencies(elem).isEmpty {
-            ids.insert(dependencyPathKey(path, ""))
+            ids.insert(dependencyPathKey(path, prefix))
         }
         switch elem {
         case .group(let g):
-            for (i, child) in g.children.enumerated() { collectIds(child, &ids, path + [i]) }
+            for (i, child) in g.children.enumerated() { collectIds(child, &ids, path + [i], prefix) }
         case .layer(let l):
-            for (i, child) in l.children.enumerated() { collectIds(child, &ids, path + [i]) }
+            for (i, child) in l.children.enumerated() { collectIds(child, &ids, path + [i], prefix) }
         case .live(.transformed(let t)):
-            collectIds(t.child, &ids, path + [0])
+            collectIds(t.child, &ids, path + [0], prefix)
         default:
             break
+        }
+        if let mask = elem.mask {
+            collectIds(mask.subtreeElement, &ids, [], dependencyPathKey(path, prefix) + "/mask")
         }
     }
 
@@ -324,7 +327,7 @@ private func walk(_ elem: Element,
             }
         }
     }
-    // Recurse into Group/Layer children and TransformedElem child — never a compound's operands.
+    // Recurse into Group/Layer children, TransformedElem child, and Mask.subtree — never a compound's operands.
     switch elem {
     case .group(let g):
         for (i, child) in g.children.enumerated() { walk(child, &targetable, &outEdges, path + [i], prefix, nil) }
@@ -334,6 +337,9 @@ private func walk(_ elem: Element,
         walk(t.child, &targetable, &outEdges, path + [0], prefix, nextInherited)
     default:
         break
+    }
+    if let mask = elem.mask {
+        walk(mask.subtreeElement, &targetable, &outEdges, [], dependencyPathKey(path, prefix) + "/mask", nil)
     }
 }
 

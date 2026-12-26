@@ -320,5 +320,26 @@ mod mask_normalize_and_ids_tests {
         for want in ["mhost", "mg1", "mr1", "mhost-2", "mg1-2", "mr1-2"] {
             assert!(pasted_ids.iter().any(|id| id == want), "missing {want} in {pasted_ids:?}");
         }
+
+        // 5. orphaned_references walks Mask.subtree
+        let d5 = crate::geometry::svg::svg_to_document(
+            data["mask_live_copy_svg"].as_str().unwrap(),
+        );
+        assert!(crate::document::dependency_index::orphaned_references(&d5, &[vec![0, 0]]).is_empty());
+        let mut d5_sel = d5.clone();
+        d5_sel.selection = vec![crate::document::document::ElementSelection::all(vec![0, 0])];
+        let mut m5 = crate::document::model::Model::new(d5_sel, None);
+        crate::document::controller::Controller::copy_selection(&mut m5, 0.0, 50.0);
+        assert_eq!(
+            crate::document::dependency_index::orphaned_references(m5.document(), &[vec![0, 0]]),
+            vec!["/0/1/mask/1".to_string()]
+        );
+        assert!(
+            crate::document::dependency_index::orphaned_references(
+                m5.document(),
+                &[vec![0, 0], vec![0, 1]]
+            )
+            .is_empty()
+        );
     }
 }
