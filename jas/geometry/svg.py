@@ -1329,6 +1329,30 @@ def _element_svg_body(elem: Element, indent: str) -> str:
 
                 def _emit_drawn() -> str | None:
                     global _IN_DRAWN_FALLBACK
+                    if isinstance(child, ReferenceElem):
+                        original = child.drawn(_EXPORT_ORIGINALS) if _EXPORT_ORIGINALS is not None else None
+                        if original is None:
+                            return None
+                        there = Group(
+                            children=(original,),
+                            opacity=child.opacity,
+                            transform=child.transform,
+                            locked=child.locked,
+                            visibility=child.visibility,
+                            blend_mode=child.blend_mode,
+                            mask=child.mask,
+                            name=child.name,
+                            id=child.id,
+                        )
+                        mapped = _clear_ids(map_element_geometry(there, matrix))
+                        prev = _IN_DRAWN_FALLBACK
+                        _IN_DRAWN_FALLBACK = True
+                        _EXPORT_ORIGINALS.inside.append(child.target)
+                        try:
+                            return _element_svg(mapped, drawn_indent)
+                        finally:
+                            _EXPORT_ORIGINALS.inside.pop()
+                            _IN_DRAWN_FALLBACK = prev
                     if keeps_its_operation(child):
                         return None
                     prev = _IN_DRAWN_FALLBACK
