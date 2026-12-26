@@ -1812,7 +1812,9 @@ private func pasteTextElementInto(_ doc: Document, text: String, offset: Double)
     // `replacing(...)` so artboards / artboardOptions / documentSetup /
     // printPreferences survive — the designated initializer's empty defaults
     // silently drop unset fields.
-    return doc.replacing(layers: layers, selection: [ElementSelection.all([active, at])])
+    // A pasted text element stands on the page: what the layer it lands in wears is taken out.
+    let pasted = doc.replacing(layers: layers, selection: [ElementSelection.all([active, at])])
+    return KeepPlace.keepPlace(pasted, moved: [[active, at]: []])
 }
 
 /// Row 862: when clipboard text announces itself as SVG yet is not well-formed
@@ -2186,6 +2188,12 @@ private func selectionPaths(_ doc: Document) -> [ElementPath] {
     doc.selection.map { $0.path }
 }
 
+/// Apply a scale around `(rx, ry)` with RESOLVED factors + flags to the selection,
+/// self-bracketing through `editDocument` (OP_LOG.md §9 Phase P7). Returns
+/// `(changed, targets)`: `changed` is `false` (no-op, journals nothing) for an
+/// IDENTITY scale; `targets` is the PRE-mutation selection ids. Shared between the
+/// production confirm path and the opApply replay arm. Does NOT handle `copy` — the
+/// caller journals `copy_selection` as a separate op first. Mirrors Rust `apply_scale`.
 func applyScale(
     _ model: Model, sx: Double, sy: Double, rx: Double, ry: Double,
     scaleStrokes: Bool, scaleCorners: Bool, wrap: Bool = false

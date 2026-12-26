@@ -2149,7 +2149,8 @@ fn paste_text_element_into(
     let at = kids.len();
     kids.push(std::rc::Rc::new(elem));
     new_doc.selection = vec![ElementSelection::all(vec![active, at])];
-    Some(new_doc)
+    let moved = std::collections::HashMap::from([(vec![active, at], Vec::new())]);
+    Some(super::keep_place::keep_place(new_doc, &moved))
 }
 
 /// Row 862: when clipboard text announces itself as SVG yet is not well-formed
@@ -5769,5 +5770,138 @@ mod scale_wrap_corpus_tests {
         };
         let (_, originals) = settle_names(&empty, drawing);
         assert!(originals.is_empty(), "held mask id pulled symbol: {originals:?}");
+    }
+
+    #[test]
+    fn row901_paste_and_insert_corpus() {
+        use crate::document::document::{Document, ElementSelection};
+        use crate::document::model::Model;
+        use crate::document::op_apply::{apply_insert_element_at, paste_clipboard_text_into};
+        use crate::geometry::element::{CommonProps, Element, LayerElem, RectElem, Transform};
+        use crate::geometry::live::LiveVariant;
+
+        let raw = include_str!(concat!("../../../test_fixtures/", "algorithms/row901_paste_and_insert.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let payload = data["a_copy_and_original_payload_svg"].as_str().unwrap();
+        let dx_copy = data["a_expected_copy_offset_pt"][0].as_f64().unwrap();
+        let dy_copy = data["a_expected_copy_offset_pt"][1].as_f64().unwrap();
+        let want_copy_page = Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: dx_copy, f: dy_copy };
+        let plain_text = data["b_plain_text"].as_str().unwrap();
+        let offset = data["b_offset"].as_f64().unwrap();
+
+        let approx_tf = |a: &Transform, b: &Transform| {
+            (a.a - b.a).abs() <= 1e-6
+                && (a.b - b.b).abs() <= 1e-6
+                && (a.c - b.c).abs() <= 1e-6
+                && (a.d - b.d).abs() <= 1e-6
+                && (a.e - b.e).abs() <= 1e-6
+                && (a.f - b.f).abs() <= 1e-6
+        };
+        let layer_doc = |tf: Option<Transform>| Document {
+            layers: vec![Element::Layer(LayerElem {
+                children: vec![],
+                isolated_blending: false,
+                knockout_group: false,
+                color: None,
+                common: CommonProps {
+                    name: Some("L".into()),
+                    transform: tf,
+                    ..Default::default()
+                },
+            })],
+            ..Document::default()
+        };
+
+        // (a) Live copy pasted WITH its original into transformed layers.
+        for entry in data["layer_transforms"].as_array().unwrap() {
+            let name = entry["name"].as_str().unwrap();
+            let m = entry["matrix"].as_array().unwrap();
+            let ltf = Transform {
+                a: m[0].as_f64().unwrap(),
+                b: m[1].as_f64().unwrap(),
+                c: m[2].as_f64().unwrap(),
+                d: m[3].as_f64().unwrap(),
+                e: m[4].as_f64().unwrap(),
+                f: m[5].as_f64().unwrap(),
+            };
+            let pasted = paste_clipboard_text_into(&layer_doc(Some(ltf)), Some(payload), offset, false)
+                .unwrap_or_else(|| panic!("901(a) {name}: paste returned None"));
+            let kids = pasted.layers[0].children().unwrap();
+            assert_eq!(kids.len(), 2, "901(a) {name}: expected 2 children");
+            assert!(
+                matches!(kids[0].as_ref(), Element::Rect(r) if r.common.id.as_deref() == Some("orig")),
+                "901(a) {name}: expected Rect orig",
+            );
+            let copy_ref = match kids[1].as_ref() {
+                Element::Live(LiveVariant::Reference(r)) => r,
+                other => panic!("901(a) {name}: copy must stay ReferenceElem, got {other:?}"),
+            };
+            assert_eq!(copy_ref.target.0, "orig", "901(a) {name}: copy target");
+            let t_orig = kids[0].transform().copied().unwrap_or(Transform::IDENTITY);
+            let t_copy = copy_ref.common.transform.unwrap_or(Transform::IDENTITY);
+            let i_copy = copy_ref.transform.unwrap_or(Transform::IDENTITY);
+            let orig_page = ltf.multiply(&t_orig);
+            let copy_page = ltf.multiply(&t_copy).multiply(&i_copy).multiply(&t_orig);
+            assert!(approx_tf(&orig_page, &Transform::IDENTITY), "901(a) {name}: orig_page={orig_page:?}");
+            assert!(approx_tf(&copy_page, &want_copy_page), "901(a) {name}: copy_page={copy_page:?}");
+        }
+
+        // (b) Plain text pasted into plain layer (control) vs transformed layers.
+        let p_plain = paste_clipboard_text_into(&layer_doc(None), Some(plain_text), offset, false).unwrap();
+        let t_plain = p_plain.layers[0].children().unwrap()[0].as_ref();
+        assert!(matches!(t_plain, Element::Text(_)) && t_plain.transform().is_none());
+
+        for entry in data["layer_transforms"].as_array().unwrap() {
+            let name = entry["name"].as_str().unwrap();
+            let m = entry["matrix"].as_array().unwrap();
+            let ltf = Transform {
+                a: m[0].as_f64().unwrap(),
+                b: m[1].as_f64().unwrap(),
+                c: m[2].as_f64().unwrap(),
+                d: m[3].as_f64().unwrap(),
+                e: m[4].as_f64().unwrap(),
+                f: m[5].as_f64().unwrap(),
+            };
+            let pasted = paste_clipboard_text_into(&layer_doc(Some(ltf)), Some(plain_text), offset, false)
+                .unwrap_or_else(|| panic!("901(b) {name}: paste returned None"));
+            let elem = pasted.layers[0].children().unwrap()[0].as_ref();
+            assert!(matches!(elem, Element::Text(_)), "901(b) {name}: expected Text");
+            let t_elem = elem
+                .transform()
+                .copied()
+                .unwrap_or_else(|| panic!("901(b) {name}: plain text in transformed layer has None transform"));
+            let page_tf = ltf.multiply(&t_elem);
+            assert!(approx_tf(&page_tf, &Transform::IDENTITY), "901(b) {name}: page_tf={page_tf:?}");
+        }
+
+        // (d) apply_insert_element_at into a scale wrapper leaves selection and wrapper untouched;
+        // control: inserting into a normal Group shifts selection [0,0,0] -> [0,0,1].
+        let extra = Element::Rect(RectElem {
+            x: 5.0, y: 5.0, width: 5.0, height: 5.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, fill_gradient: None, stroke_gradient: None,
+            common: CommonProps { id: Some("extra".into()), ..Default::default() },
+        });
+        let mut w_doc = crate::geometry::svg::svg_to_document(data["d_insert_into_wrapper_svg"].as_str().unwrap());
+        w_doc.selection = vec![ElementSelection::all(vec![0, 0, 0])];
+        let mut w_model = Model::new(w_doc, None);
+        apply_insert_element_at(&mut w_model, &vec![0, 0], 0, extra.clone());
+        let w_sel: Vec<Vec<usize>> = w_model.document().selection.iter().map(|s| s.path.clone()).collect();
+        assert_eq!(w_sel, vec![vec![0, 0, 0]], "901(d) wrapper selection shifted");
+        let w_child_id = match w_model.document().layers[0].children().unwrap()[0].as_ref() {
+            Element::Live(LiveVariant::Transformed(t)) => t.child.common().id.as_deref(),
+            other => panic!("901(d) expected TransformedElem, got {other:?}"),
+        };
+        assert_eq!(w_child_id, Some("inner"));
+
+        let mut g_doc = crate::geometry::svg::svg_to_document(data["d_insert_into_group_svg"].as_str().unwrap());
+        g_doc.selection = vec![ElementSelection::all(vec![0, 0, 0])];
+        let mut g_model = Model::new(g_doc, None);
+        apply_insert_element_at(&mut g_model, &vec![0, 0], 0, extra);
+        let g_sel: Vec<Vec<usize>> = g_model.document().selection.iter().map(|s| s.path.clone()).collect();
+        assert_eq!(g_sel, vec![vec![0, 0, 1]], "901(d) group control selection");
+        assert_eq!(
+            g_model.document().layers[0].children().unwrap()[0].children().unwrap()[0].common().id.as_deref(),
+            Some("extra"),
+        );
     }
 }

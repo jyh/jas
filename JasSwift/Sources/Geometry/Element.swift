@@ -2466,12 +2466,6 @@ public enum Element: Equatable {
         return ownPointsTranslated(dx: inv.a * dx + inv.c * dy, dy: inv.b * dx + inv.d * dy)
     }
 
-    /// Add (dx, dy) to the element's own coordinates, INSIDE its transform.
-    ///
-    /// A container's members, and a compound shape's operands, move by it as
-    /// their parent's offset, so a turned one goes the same way as a flat one.
-    /// A live element with no coordinates moves on its `transform`.
-    /// Mirrors Rust `translate_own_points`.
     /// A linked mask is in the element's own space (OPACITY.md), so where the
     /// element's points move by `(dx, dy)` its artwork moves too. An unlinked
     /// mask stays fixed on the page; an element that moves by its transform
@@ -2491,6 +2485,12 @@ public enum Element: Equatable {
         return withMask(moved, mask: updatedMask)
     }
 
+    /// Add (dx, dy) to the element's own coordinates, INSIDE its transform.
+    ///
+    /// A container's members, and a compound shape's operands, move by it as
+    /// their parent's offset, so a turned one goes the same way as a flat one.
+    /// A live element with no coordinates moves on its `transform`.
+    /// Mirrors Rust `translate_own_points`.
     func ownPointsTranslated(dx: Double, dy: Double) -> Element {
         maskGoesAlong(ownPointsTranslatedInner(dx: dx, dy: dy), dx: dx, dy: dy)
     }

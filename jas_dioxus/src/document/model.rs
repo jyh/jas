@@ -906,30 +906,6 @@ impl Model {
         self.in_txn
     }
 
-    /// Replace the current document, update the paired id->element index
-    /// incrementally (O(changed)), and bump the modification generation.
-    /// Callers that want this change to be undoable should open a transaction
-    /// ([`begin_txn`]/[`commit_txn`] or [`with_txn`]) first; `set_document`
-    /// itself does not push onto the undo stack.
-    ///
-    /// This is the committing write for UNDOABLE mutations. The
-    /// `debug_assert!(self.in_txn)` below is LIVE (OP_LOG.md Increment 1, enforced
-    /// chokepoint): any undoable edit that skipped the transaction bracket fails
-    /// the test suite, so the journal is complete by construction. Sanctioned
-    /// non-undoable writes use [`set_document_unbracketed`] instead (stating an
-    /// intent; it never asserts on the bracket); self-bracketing mutators use
-    /// [`edit_document`].
-    ///
-    /// Bracket-violation semantics (Arc 1 S1c, ratified 2026-07-22):
-    /// - debug/CI: the `debug_assert!` is the referee — a stray un-bracketed
-    ///   undoable write panics and fails the suite.
-    /// - release (`debug_assert!` stripped): the failure guarded here is a
-    ///   MISSING JOURNAL/UNDO CHECKPOINT, not byte corruption — the write
-    ///   itself executes correctly either way, and a release panic in wasm is
-    ///   a frozen tab. So the fall-through below logs loudly and
-    ///   self-brackets the stray write ([`edit_document`] semantics): the
-    ///   journal stays complete and the app survives. Swift `setDocument`
-    ///   mirrors both halves.
     /// True if a plain (unremapped) document write moved, removed, wrapped, or
     /// unwrapped an open focus path (or shifted its ancestor container in a way
     /// that is not a pure end-append). Checked by `debug_assert!` in
@@ -1086,6 +1062,30 @@ impl Model {
         false
     }
 
+    /// Replace the current document, update the paired id->element index
+    /// incrementally (O(changed)), and bump the modification generation.
+    /// Callers that want this change to be undoable should open a transaction
+    /// ([`begin_txn`]/[`commit_txn`] or [`with_txn`]) first; `set_document`
+    /// itself does not push onto the undo stack.
+    ///
+    /// This is the committing write for UNDOABLE mutations. The
+    /// `debug_assert!(self.in_txn)` below is LIVE (OP_LOG.md Increment 1, enforced
+    /// chokepoint): any undoable edit that skipped the transaction bracket fails
+    /// the test suite, so the journal is complete by construction. Sanctioned
+    /// non-undoable writes use [`set_document_unbracketed`] instead (stating an
+    /// intent; it never asserts on the bracket); self-bracketing mutators use
+    /// [`edit_document`].
+    ///
+    /// Bracket-violation semantics (Arc 1 S1c, ratified 2026-07-22):
+    /// - debug/CI: the `debug_assert!` is the referee — a stray un-bracketed
+    ///   undoable write panics and fails the suite.
+    /// - release (`debug_assert!` stripped): the failure guarded here is a
+    ///   MISSING JOURNAL/UNDO CHECKPOINT, not byte corruption — the write
+    ///   itself executes correctly either way, and a release panic in wasm is
+    ///   a frozen tab. So the fall-through below logs loudly and
+    ///   self-brackets the stray write ([`edit_document`] semantics): the
+    ///   journal stays complete and the app survives. Swift `setDocument`
+    ///   mirrors both halves.
     pub fn set_document(&mut self, doc: Document) {
         debug_assert!(
             self.in_txn,

@@ -365,27 +365,6 @@ public class Model: ObservableObject {
     // "deliberately not undoable" from "forgot to open a transaction": the former
     // says so by calling `setDocumentUnbracketed` directly.
 
-    /// Replace the document — the committing write for UNDOABLE mutations. The
-    /// `assert(isInTxn)` is LIVE (OP_LOG.md Increment 1, enforced chokepoint):
-    /// any undoable edit that skipped the transaction bracket fails the test
-    /// suite, so the journal cursor is complete by construction. Swift
-    /// `assert` is compiled only into debug (`-Onone`) builds — the whole
-    /// test suite runs in debug, like the id-index gate — and is stripped
-    /// under plain `-O` (release), not just `-Ounchecked`.
-    /// Self-bracketing mutators use ``editDocument(_:)``; sanctioned
-    /// non-undoable writes use ``setDocumentUnbracketed(_:intent:)`` (which
-    /// never asserts on the bracket). Mirrors the Rust `set_document`.
-    ///
-    /// Bracket-violation semantics (Arc 1 S1c, ratified 2026-07-22, mirroring
-    /// Rust):
-    /// - debug/CI: the `assert` is the referee — a stray un-bracketed
-    ///   undoable write aborts and fails the suite (the WriteChokepointTests
-    ///   exit test pins this).
-    /// - release (`assert` stripped): the failure guarded here is a MISSING
-    ///   JOURNAL/UNDO CHECKPOINT, not byte corruption — the write itself
-    ///   executes correctly either way. The fall-through below logs loudly
-    ///   and self-brackets the stray write (``editDocument(_:)`` semantics):
-    ///   the journal stays complete and the app survives.
     /// True if a plain (unremapped) document write moved, removed, wrapped, or
     /// unwrapped an open focus path (or shifted its ancestor container in a way
     /// that is not a pure end-append). Checked by `assert` in `setDocument(_:)`
@@ -517,6 +496,27 @@ public class Model: ObservableObject {
         return false
     }
 
+    /// Replace the document — the committing write for UNDOABLE mutations. The
+    /// `assert(isInTxn)` is LIVE (OP_LOG.md Increment 1, enforced chokepoint):
+    /// any undoable edit that skipped the transaction bracket fails the test
+    /// suite, so the journal cursor is complete by construction. Swift
+    /// `assert` is compiled only into debug (`-Onone`) builds — the whole
+    /// test suite runs in debug, like the id-index gate — and is stripped
+    /// under plain `-O` (release), not just `-Ounchecked`.
+    /// Self-bracketing mutators use ``editDocument(_:)``; sanctioned
+    /// non-undoable writes use ``setDocumentUnbracketed(_:intent:)`` (which
+    /// never asserts on the bracket). Mirrors the Rust `set_document`.
+    ///
+    /// Bracket-violation semantics (Arc 1 S1c, ratified 2026-07-22, mirroring
+    /// Rust):
+    /// - debug/CI: the `assert` is the referee — a stray un-bracketed
+    ///   undoable write aborts and fails the suite (the WriteChokepointTests
+    ///   exit test pins this).
+    /// - release (`assert` stripped): the failure guarded here is a MISSING
+    ///   JOURNAL/UNDO CHECKPOINT, not byte corruption — the write itself
+    ///   executes correctly either way. The fall-through below logs loudly
+    ///   and self-brackets the stray write (``editDocument(_:)`` semantics):
+    ///   the journal stays complete and the app survives.
     public func setDocument(_ doc: Document) {
         assert(isInTxn,
             "setDocument outside a transaction: undoable edits use beginTxn/" +

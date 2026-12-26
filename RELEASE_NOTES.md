@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A plain text pasted into a moved or scaled layer stands where it should (every app)
+
+**Affects:** Paste and Paste in Place of plain text while the layer that takes it has a transform of its own (a layer that was moved, scaled or turned, or that came so from an opened file).
+
+**Before:** the text was placed in the layer's own measure: it stood off its place on the page, and as large or as turned as the layer.
+
+**Now:** it stands on the page where it stands in a layer without a transform, upright and at its own size.
+
+**Not changed:** a layer whose transform flattens everything to a line or a point has no answer; there the text is placed as before.
+
+**Pinned by** `test_fixtures/algorithms/row901_paste_and_insert.json`, in the three languages.
+
 ## 2026-12-26 — A line whose paint the file does not hold is no longer drawn in black (every app)
 
 **Affects:** an opened or pasted SVG where a shape's `stroke` is a link that names nothing in the file (`url(#gone)`, alone or with `none` or `transparent` after it), or names something that is no paint; and a `fill` or a `stroke` that is a link into another file with a colour after it (`url(other.svg#g) #08f`).

@@ -2162,9 +2162,11 @@ def _paste_text_element_into(doc, text: str, offset: float):
     layer = dataclasses.replace(
         layer, children=layer.children + (
             Text(x=offset, y=offset + 16.0, content=normalize_text_line_breaks(text)),))
-    return dataclasses.replace(
+    from document.keep_place import keep_place
+    new_doc = dataclasses.replace(
         doc, layers=doc.layers[:active] + (layer,) + doc.layers[active + 1:],
         selection=frozenset({ElementSelection.all((active, at))}))
+    return keep_place(new_doc, {(active, at): []})
 
 
 def paste_refused_notice_params(text) -> dict | None:
