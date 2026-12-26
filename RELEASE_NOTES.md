@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — A text's `dominant-baseline` holds on every line that names its own `y` (every app)
+
+**Affects:** an opened or pasted SVG whose `<text>` has a `dominant-baseline` that shifts the letters (`middle`, `hanging`, `central` and the like), and in it a later `<tspan>` with a `y` of its own, on a new line or on the same one.
+
+**Before:** the shift reached the first letters alone. Each later piece with its own `y` stood as if the text had no `dominant-baseline`, too high or too low by up to one letter's height.
+
+**Now:** every `y` in the text is a `y` of that baseline, matching Chrome; the same lines written with `dy` were right before and are as they were.
+
+**Not changed:** a text with no `dominant-baseline`, or with `auto` or `alphabetic`, opens and saves identically.
+
+**Pinned by** six `y`, `dy` and `y` with `dy` cases of `text_baselines_add.json`.
+
 ## 2026-12-26 — A paste lands where its copy stood, in a layer that is moved or scaled too (every app)
 
 **Affects:** Copy, Cut and Paste of a shape in a turned, moved or scaled group, and a paste into a layer that has a transform of its own (many programs write one on every layer).

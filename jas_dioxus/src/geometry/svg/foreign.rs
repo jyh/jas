@@ -5243,8 +5243,20 @@ struct Place {
     y: Option<f64>,
     dx: f64,
     dy: f64,
-    /// The part of `dy` that is the text's `dominant-baseline`: a nearer `dy` does not take it away.
+    /// Dominant-baseline shift applied to every absolute `y` in the text.
     dom: f64,
+}
+
+impl Place {
+    fn take_pending(&mut self) -> Place {
+        Place {
+            x: self.x.take(),
+            y: self.y.take(),
+            dx: std::mem::take(&mut self.dx),
+            dy: std::mem::take(&mut self.dy),
+            dom: 0.0,
+        }
+    }
 }
 
 /// Letters from one place on.
@@ -5769,10 +5781,9 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
     let raw_start_dy = start.dy;
     if let Some(ref b) = text_dom_b {
         dom_dy = below_baseline(b) * here.font;
-        start.dy += dom_dy;
         start.dom = dom_dy;
     }
-    let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0));
+    let (x, y) = (start.x.take().unwrap_or(0.0), start.y.take().unwrap_or(0.0) + dom_dy);
     let orig_start_dy = start.dy;
     if has_tp && ours {
         let i = node.children.iter().position(|c| strip_ns(&c.tag) == "textPath").unwrap();
@@ -5826,7 +5837,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             bare: top.outer.is_none() || text.is_empty(),
                             text,
                             keep_spaces: top.here.keep_spaces,
-                            at: if letters { std::mem::take(&mut nxt) } else { Place::default() },
+                            at: if letters { nxt.take_pending() } else { Place::default() },
                             font: top.here.font,
                             hidden: top.here.hidden,
                             ab: top.here.ab.clone(),
@@ -5875,7 +5886,7 @@ fn settle_text(node: &mut XmlNode, mut here: Above) {
                             tp_dom_dy,
                         });
                         if end_pt.is_some() {
-                            nxt = Place::default();
+                            nxt = Place { dom: dom_dy, ..Place::default() };
                         }
                     }
                     "a" => {
@@ -6283,9 +6294,9 @@ fn take_place(node: &mut XmlNode, here: &Above, before: Place) -> Place {
     let rdy = read("dy", here.tall);
     Place {
         x: read("x", here.wide).or(before.x),
-        y: read("y", here.tall).or(before.y),
+        y: read("y", here.tall).map(|v| v + before.dom).or(before.y),
         dx: rdx.unwrap_or(before.dx),
-        dy: rdy.map_or(before.dy, |d| d + before.dom),
+        dy: rdy.unwrap_or(before.dy),
         dom: before.dom,
     }
 }
@@ -6769,7 +6780,7 @@ fn gather_with_font(node: &mut XmlNode, outer: Option<&HashMap<String, String>>,
                     // What stays takes the place that waits, a blank too.
                     let at = if text.is_empty() { Place::default() } else {
                         after_space = ends_in_space(&text, top.here.keep_spaces);
-                        std::mem::take(next)
+                        next.take_pending()
                     };
                     out.push(Run {
                         attrs: top.outer.clone().unwrap_or_default(),

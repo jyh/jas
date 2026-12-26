@@ -5787,7 +5787,7 @@ private struct Place {
     var y: Double?
     var dx = 0.0
     var dy = 0.0
-    /// The part of `dy` that is the text's `dominant-baseline`: a nearer `dy` does not take it away.
+    /// Dominant-baseline shift applied to every absolute `y` in the text.
     var dom = 0.0
 }
 
@@ -6241,10 +6241,9 @@ private func settleText(_ node: XMLElement, _ above: Above) {
     let rawStartDy = start.dy
     if let b = textDomB {
         domDy = belowBaseline(b) * here.font
-        start.dy += domDy
         start.dom = domDy
     }
-    let (x, y) = (start.x ?? 0, start.y ?? 0)
+    let (x, y) = (start.x ?? 0, (start.y ?? 0) + domDy)
     (start.x, start.y) = (nil, nil)
     let origStartDy = start.dy
     if hasTp && ours {
@@ -6323,7 +6322,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                     keepSpaces: topHere.keepSpaces, at: letters ? nxt : Place(), font: topHere.font,
                     hidden: topHere.hidden, ab: topHere.ab
                 ))
-                if letters { nxt = Place() }
+                if letters { nxt = Place(dom: nxt.dom) }
             } else if let e = child as? XMLElement {
                 e.detach()
                 if isDisplayNone(e) { continue }
@@ -6352,7 +6351,7 @@ private func settleText(_ node: XMLElement, _ above: Above) {
                         seenLetters = true
                     }
                     segments.append(.textPath(node: e, here: tpHere, runs: tpRuns, endPt: endPt, tpX: tpX, tpShiftUp: tpShiftUp, tpDomB: tpDomB, tpDomDy: tpDomDy))
-                    if endPt != nil { nxt = Place() }
+                    if endPt != nil { nxt = Place(dom: domDy) }
                 } else if isSvgTag(e.tag, "a") && linksWithTp.contains(ObjectIdentifier(e)) {
                     var inner = topHere
                     takeNamed(e, &inner)
@@ -6722,9 +6721,10 @@ private func takePlace(_ node: XMLElement, _ here: Above, _ before: Place) -> Pl
     }
     let rdx = read("dx", here.wide)
     let rdy = read("dy", here.tall)
-    return Place(x: read("x", here.wide) ?? before.x, y: read("y", here.tall) ?? before.y,
+    return Place(x: read("x", here.wide) ?? before.x,
+                 y: read("y", here.tall).map { $0 + before.dom } ?? before.y,
                  dx: rdx ?? before.dx,
-                 dy: rdy.map { $0 + before.dom } ?? before.dy,
+                 dy: rdy ?? before.dy,
                  dom: before.dom)
 }
 
@@ -7126,7 +7126,7 @@ private func gatherWithFont(_ root: XMLElement, _ rootOuter: [String: String]?, 
             // What stays takes the place that waits, a blank too.
             out.append(Run(attrs: outer ?? [:], named: here.named, text: text, bare: outer == nil, keepSpaces: here.keepSpaces,
                            at: next, font: here.font, hidden: here.hidden, ab: ours ? nil : here.ab))
-            next = Place()
+            next = Place(dom: next.dom)
         } else if let e = child as? XMLElement {
             if let disp = e.said("display"), isAsciiOnly(disp) && cssAsciiLower(trimSvgWs(disp)) == "none" {
                 // Preserve jas's own `<tspan display="none">&#10;</tspan>` line-end marker

@@ -16547,7 +16547,7 @@ class _SettlePlace:
         self.y = y
         self.dx = dx
         self.dy = dy
-        self.dom = dom  # dominant-baseline part of dy; a nearer dy does not take it away
+        self.dom = dom  # dominant-baseline shift applied to every absolute y in the text
 
 
 class _SettleRun:
@@ -16844,9 +16844,9 @@ def _settle_take_place(
     rdy = _read("dy", here.tall)
     return _SettlePlace(
         x=rx if rx is not None else before.x,
-        y=ry if ry is not None else before.y,
+        y=(ry + before.dom) if ry is not None else before.y,
         dx=rdx if rdx is not None else before.dx,
-        dy=(rdy + before.dom) if rdy is not None else before.dy,
+        dy=rdy if rdy is not None else before.dy,
         dom=before.dom,
     )
 
@@ -17029,7 +17029,6 @@ def _settle_gather_runs(
                 nxt.y = None
                 nxt.dx = 0.0
                 nxt.dy = 0.0
-                nxt.dom = 0.0
                 outer = top[0]
                 out.append(_SettleRun(
                     attrs=dict(outer) if outer is not None else {},
@@ -17705,10 +17704,9 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
     raw_start_dy = start.dy
     if text_dom_b is not None:
         dom_dy = _settle_below_baseline(text_dom_b) * here.font
-        start.dy += dom_dy
         start.dom = dom_dy
     x = start.x if start.x is not None else 0.0
-    y = start.y if start.y is not None else 0.0
+    y = (start.y if start.y is not None else 0.0) + dom_dy
     start.x = None
     start.y = None
     orig_start_dy = start.dy
@@ -17770,7 +17768,6 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                     nxt.y = None
                     nxt.dx = 0.0
                     nxt.dy = 0.0
-                    nxt.dom = 0.0
                 else:
                     at = _SettlePlace()
                 outer = top[0]
@@ -17826,7 +17823,7 @@ def _settle_text(node: ET.Element, here: _SettleAbove, g_tag: str, text_tag: str
                         seen_letters = True
                     segments.append(["tp", child, tp_here, tp_runs, tp_kept, end_pt, tp_x, tp_shift_up, tp_dom_b, tp_dom_dy])
                     if end_pt is not None:
-                        nxt = _SettlePlace()
+                        nxt = _SettlePlace(dom=dom_dy)
                 elif id(child) in links_with_tp:
                     top_here = top[1]
                     inner = top_here.clone()
