@@ -1,0 +1,267 @@
+{
+  "_doc": "Shared path anchor deletion, segment hit-testing, and anchor insertion fixture (item 264): QuadTo, ClosePath, multi-subpath boundaries, and defensive bounds.",
+  "delete_cases": [
+    {
+      "name": "delete_last_of_mql",
+      "commands": [
+        {"op": "M", "x": 10.0, "y": 10.0},
+        {"op": "Q", "x1": 50.0, "y1": 90.0, "x": 90.0, "y": 10.0},
+        {"op": "L", "x": 90.0, "y": 90.0}
+      ],
+      "anchor_idx": 2,
+      "expect": [
+        {"op": "M", "x": 10.0, "y": 10.0},
+        {"op": "Q", "x1": 50.0, "y1": 90.0, "x": 90.0, "y": 10.0}
+      ]
+    },
+    {
+      "name": "delete_first_before_quad",
+      "commands": [
+        {"op": "M", "x": 10.0, "y": 10.0},
+        {"op": "Q", "x1": 50.0, "y1": 90.0, "x": 90.0, "y": 10.0},
+        {"op": "L", "x": 90.0, "y": 90.0},
+        {"op": "L", "x": 10.0, "y": 90.0}
+      ],
+      "anchor_idx": 0,
+      "expect": [
+        {"op": "M", "x": 90.0, "y": 10.0},
+        {"op": "L", "x": 90.0, "y": 90.0},
+        {"op": "L", "x": 10.0, "y": 90.0}
+      ]
+    },
+    {
+      "name": "delete_interior_quad_line",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "Q", "x1": 30.0, "y1": 60.0, "x": 60.0, "y": 0.0},
+        {"op": "L", "x": 120.0, "y": 0.0}
+      ],
+      "anchor_idx": 1,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "C", "x1": 20.0, "y1": 40.0, "x2": 120.0, "y2": 0.0, "x": 120.0, "y": 0.0}
+      ]
+    },
+    {
+      "name": "delete_interior_line_quad",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 60.0, "y": 0.0},
+        {"op": "Q", "x1": 90.0, "y1": 60.0, "x": 120.0, "y": 0.0}
+      ],
+      "anchor_idx": 1,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "C", "x1": 0.0, "y1": 0.0, "x2": 100.0, "y2": 40.0, "x": 120.0, "y": 0.0}
+      ]
+    },
+    {
+      "name": "delete_interior_quad_quad",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "Q", "x1": 30.0, "y1": 60.0, "x": 60.0, "y": 0.0},
+        {"op": "Q", "x1": 90.0, "y1": -60.0, "x": 120.0, "y": 0.0}
+      ],
+      "anchor_idx": 1,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "C", "x1": 20.0, "y1": 40.0, "x2": 100.0, "y2": -40.0, "x": 120.0, "y": 0.0}
+      ]
+    },
+    {
+      "name": "delete_interior_curve_quad",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "C", "x1": 10.0, "y1": 30.0, "x2": 50.0, "y2": 30.0, "x": 60.0, "y": 0.0},
+        {"op": "Q", "x1": 90.0, "y1": 60.0, "x": 120.0, "y": 0.0}
+      ],
+      "anchor_idx": 1,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "C", "x1": 10.0, "y1": 30.0, "x2": 100.0, "y2": 40.0, "x": 120.0, "y": 0.0}
+      ]
+    },
+    {
+      "name": "delete_interior_quad_curve",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "Q", "x1": 30.0, "y1": 60.0, "x": 60.0, "y": 0.0},
+        {"op": "C", "x1": 70.0, "y1": 30.0, "x2": 110.0, "y2": 30.0, "x": 120.0, "y": 0.0}
+      ],
+      "anchor_idx": 1,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "C", "x1": 20.0, "y1": 40.0, "x2": 110.0, "y2": 30.0, "x": 120.0, "y": 0.0}
+      ]
+    },
+    {
+      "name": "delete_last_of_closed_quad",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "Q", "x1": 30.0, "y1": 60.0, "x": 60.0, "y": 0.0},
+        {"op": "L", "x": 60.0, "y": 60.0},
+        {"op": "Z"}
+      ],
+      "anchor_idx": 2,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "Q", "x1": 30.0, "y1": 60.0, "x": 60.0, "y": 0.0},
+        {"op": "Z"}
+      ]
+    },
+    {
+      "name": "delete_before_interior_close_multi_subpath",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 50.0},
+        {"op": "Z"},
+        {"op": "M", "x": 100.0, "y": 0.0},
+        {"op": "L", "x": 150.0, "y": 0.0},
+        {"op": "L", "x": 150.0, "y": 50.0},
+        {"op": "Z"}
+      ],
+      "anchor_idx": 2,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 0.0},
+        {"op": "Z"},
+        {"op": "M", "x": 100.0, "y": 0.0},
+        {"op": "L", "x": 150.0, "y": 0.0},
+        {"op": "L", "x": 150.0, "y": 50.0},
+        {"op": "Z"}
+      ]
+    },
+    {
+      "name": "delete_two_anchor_quad_returns_none",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "Q", "x1": 30.0, "y1": 60.0, "x": 60.0, "y": 0.0}
+      ],
+      "anchor_idx": 1,
+      "expect": null
+    },
+    {
+      "name": "delete_oob_returns_unchanged",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 50.0}
+      ],
+      "anchor_idx": 9,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 50.0}
+      ]
+    },
+    {
+      "name": "delete_on_closepath_returns_unchanged",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 50.0},
+        {"op": "Z"}
+      ],
+      "anchor_idx": 3,
+      "expect": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 50.0},
+        {"op": "Z"}
+      ]
+    }
+  ],
+  "closest_and_insert_cases": [
+    {
+      "name": "add_on_closepath_midpoint",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 100.0, "y": 0.0},
+        {"op": "L", "x": 100.0, "y": 100.0},
+        {"op": "Z"}
+      ],
+      "click": [50.0, 50.0],
+      "expect_seg_idx": 3,
+      "expect_t": 0.5,
+      "expect_first_new_idx": 3,
+      "expect_anchor": [50.0, 50.0],
+      "expect_commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 100.0, "y": 0.0},
+        {"op": "L", "x": 100.0, "y": 100.0},
+        {"op": "L", "x": 50.0, "y": 50.0},
+        {"op": "Z"}
+      ]
+    },
+    {
+      "name": "add_on_quad_midpoint",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "Q", "x1": 50.0, "y1": 100.0, "x": 100.0, "y": 0.0},
+        {"op": "L", "x": 100.0, "y": 100.0}
+      ],
+      "click": [50.0, 50.0],
+      "expect_seg_idx": 1,
+      "expect_t": 0.5,
+      "expect_first_new_idx": 1,
+      "expect_anchor": [50.0, 50.0],
+      "expect_commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "Q", "x1": 25.0, "y1": 50.0, "x": 50.0, "y": 50.0},
+        {"op": "Q", "x1": 75.0, "y1": 50.0, "x": 100.0, "y": 0.0},
+        {"op": "L", "x": 100.0, "y": 100.0}
+      ]
+    },
+    {
+      "name": "add_on_second_subpath_closepath",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 20.0, "y": 0.0},
+        {"op": "L", "x": 20.0, "y": 20.0},
+        {"op": "Z"},
+        {"op": "M", "x": 100.0, "y": 100.0},
+        {"op": "L", "x": 200.0, "y": 100.0},
+        {"op": "L", "x": 200.0, "y": 200.0},
+        {"op": "Z"}
+      ],
+      "click": [150.0, 150.0],
+      "expect_seg_idx": 7,
+      "expect_t": 0.5,
+      "expect_first_new_idx": 7,
+      "expect_anchor": [150.0, 150.0],
+      "expect_commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 20.0, "y": 0.0},
+        {"op": "L", "x": 20.0, "y": 20.0},
+        {"op": "Z"},
+        {"op": "M", "x": 100.0, "y": 100.0},
+        {"op": "L", "x": 200.0, "y": 100.0},
+        {"op": "L", "x": 200.0, "y": 200.0},
+        {"op": "L", "x": 150.0, "y": 150.0},
+        {"op": "Z"}
+      ]
+    },
+    {
+      "name": "add_skips_zero_length_closepath",
+      "commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 100.0, "y": 0.0},
+        {"op": "L", "x": 0.0, "y": 0.0},
+        {"op": "Z"}
+      ],
+      "click": [50.0, 0.0],
+      "expect_seg_idx": 1,
+      "expect_t": 0.5,
+      "expect_first_new_idx": 1,
+      "expect_anchor": [50.0, 0.0],
+      "expect_commands": [
+        {"op": "M", "x": 0.0, "y": 0.0},
+        {"op": "L", "x": 50.0, "y": 0.0},
+        {"op": "L", "x": 100.0, "y": 0.0},
+        {"op": "L", "x": 0.0, "y": 0.0},
+        {"op": "Z"}
+      ]
+    }
+  ]
+}

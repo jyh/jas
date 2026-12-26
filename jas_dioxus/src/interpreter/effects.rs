@@ -4340,6 +4340,7 @@ fn anchor_index_near(
             PathCommand::MoveTo { x, y } => (*x, *y),
             PathCommand::LineTo { x, y } => (*x, *y),
             PathCommand::CurveTo { x, y, .. } => (*x, *y),
+            PathCommand::QuadTo { x, y, .. } => (*x, *y),
             _ => continue,
         };
         let (ax, ay) = drawn_point(frame, p);
@@ -7314,11 +7315,15 @@ fn path_insert_anchor_on_segment_near(
             // distance value to compare across paths — re-eval once.
             let mut cx = 0.0_f64;
             let mut cy = 0.0_f64;
+            let mut sx = 0.0_f64;
+            let mut sy = 0.0_f64;
             let mut dist = f64::INFINITY;
             for (i, cmd) in d.iter().enumerate() {
                 use crate::geometry::element::PathCommand;
                 match cmd {
-                    PathCommand::MoveTo { x: mx, y: my } => { cx = *mx; cy = *my; }
+                    PathCommand::MoveTo { x: mx, y: my } => {
+                        cx = *mx; cy = *my; sx = *mx; sy = *my;
+                    }
                     PathCommand::LineTo { x: lx, y: ly } => {
                         if i == seg_idx {
                             let (d, _) =
@@ -7340,7 +7345,29 @@ fn path_insert_anchor_on_segment_near(
                         }
                         cx = *cxe; cy = *cye;
                     }
-                    _ => {}
+                    PathCommand::QuadTo { x1, y1, x: qxe, y: qye } => {
+                        if i == seg_idx {
+                            let (d, _) =
+                                crate::geometry::path_ops::closest_on_quad(
+                                    cx, cy, *x1, *y1, *qxe, *qye, x, y);
+                            dist = d;
+                        }
+                        cx = *qxe; cy = *qye;
+                    }
+                    PathCommand::ClosePath => {
+                        if i == seg_idx && (sx - cx).hypot(sy - cy) > 1e-12 {
+                            let (d, _) =
+                                crate::geometry::path_ops::closest_on_line(
+                                    cx, cy, sx, sy, x, y);
+                            dist = d;
+                        }
+                        cx = sx; cy = sy;
+                    }
+                    other => {
+                        if let Some((ex, ey)) = crate::geometry::path_ops::cmd_endpoint(other) {
+                            cx = ex; cy = ey;
+                        }
+                    }
                 }
             }
             match best {
@@ -14581,6 +14608,52 @@ mod tests {
             "a locked DIRECT path gains nothing");
         assert_eq!(path_at(&s7_insert_anchor(&locked, 15.0, 107.5), &[0, 1, 0]).d.len(), 3,
             "a locked NESTED path gains nothing");
+    }
+
+    #[test]
+    fn anchor_tools_handle_quad_and_closepath() {
+        use crate::geometry::element::PathCommand;
+        let mk = |d: Vec<PathCommand>| {
+            let pe = Element::Path(PathElem { d, ..PathElem::default() });
+            let layer = Element::Layer(LayerElem {
+                children: vec![std::rc::Rc::new(pe)],
+                isolated_blending: false,
+                knockout_group: false,
+                common: CommonProps::default(),
+                color: None,
+            });
+            Model::new(
+                Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() },
+                None,
+            )
+        };
+        // Delete Anchor Point on [M, Q, L] keeps the path (never deletes whole path)
+        // both when clicking the trailing LineTo anchor and when clicking the QuadTo anchor.
+        let mql = mk(vec![
+            PathCommand::MoveTo { x: 10.0, y: 10.0 },
+            PathCommand::QuadTo { x1: 50.0, y1: 90.0, x: 90.0, y: 10.0 },
+            PathCommand::LineTo { x: 90.0, y: 90.0 },
+        ]);
+        assert_eq!(path_at(&s7_delete_anchor(&mql, 90.0, 90.0), &[0, 0]).d.len(), 2);
+        assert_eq!(path_at(&s7_delete_anchor(&mql, 90.0, 10.0), &[0, 0]).d.len(), 2);
+
+        // Add Anchor Point splits a QuadTo curve and a ClosePath closing edge.
+        let quad = mk(vec![
+            PathCommand::MoveTo { x: 0.0, y: 0.0 },
+            PathCommand::QuadTo { x1: 50.0, y1: 100.0, x: 100.0, y: 0.0 },
+            PathCommand::LineTo { x: 100.0, y: 100.0 },
+        ]);
+        assert_eq!(path_at(&s7_insert_anchor(&quad, 50.0, 50.0), &[0, 0]).d.len(), 4);
+
+        let closed = mk(vec![
+            PathCommand::MoveTo { x: 0.0, y: 0.0 },
+            PathCommand::LineTo { x: 100.0, y: 0.0 },
+            PathCommand::LineTo { x: 100.0, y: 100.0 },
+            PathCommand::ClosePath,
+        ]);
+        let after_close = path_at(&s7_insert_anchor(&closed, 50.0, 50.0), &[0, 0]);
+        assert_eq!(after_close.d.len(), 5);
+        assert!(matches!(after_close.d[4], PathCommand::ClosePath));
     }
 
     // -----------------------------------------------------------------------

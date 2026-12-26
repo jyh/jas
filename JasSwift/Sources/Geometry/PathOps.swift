@@ -35,6 +35,19 @@ public func evalCubic(
     return (x, y)
 }
 
+/// Evaluate a quadratic Bezier at parameter t.
+public func evalQuad(
+    _ x0: Double, _ y0: Double,
+    _ x1: Double, _ y1: Double,
+    _ x2: Double, _ y2: Double,
+    _ t: Double
+) -> (Double, Double) {
+    let mt = 1 - t
+    let x = mt * mt * x0 + 2 * mt * t * x1 + t * t * x2
+    let y = mt * mt * y0 + 2 * mt * t * y1 + t * t * y2
+    return (x, y)
+}
+
 /// Endpoint of a path command (ClosePath has no endpoint → nil).
 public func cmdEndpoint(_ cmd: PathCommand) -> (Double, Double)? {
     switch cmd {
@@ -318,9 +331,43 @@ public func closestOnCubic(
     return (bestDist, bestT)
 }
 
+/// Closest-point projection onto a quadratic Bezier. 50-sample coarse +
+/// 20-iter trisection refinement. Matches `closestOnCubic`.
+public func closestOnQuad(
+    _ x0: Double, _ y0: Double,
+    _ x1: Double, _ y1: Double,
+    _ x2: Double, _ y2: Double,
+    _ px: Double, _ py: Double
+) -> (Double, Double) {
+    let steps = 50
+    var bestDist = Double.infinity
+    var bestT = 0.0
+    for i in 0...steps {
+        let t = Double(i) / Double(steps)
+        let (bx, by) = evalQuad(x0, y0, x1, y1, x2, y2, t)
+        let d = hypot(px - bx, py - by)
+        if d < bestDist { bestDist = d; bestT = t }
+    }
+    var lo = max(bestT - 1.0 / Double(steps), 0)
+    var hi = min(bestT + 1.0 / Double(steps), 1)
+    for _ in 0..<20 {
+        let t1 = lo + (hi - lo) / 3
+        let t2 = hi - (hi - lo) / 3
+        let (bx1, by1) = evalQuad(x0, y0, x1, y1, x2, y2, t1)
+        let (bx2, by2) = evalQuad(x0, y0, x1, y1, x2, y2, t2)
+        let d1 = hypot(px - bx1, py - by1)
+        let d2 = hypot(px - bx2, py - by2)
+        if d1 < d2 { hi = t2 } else { lo = t1 }
+    }
+    bestT = (lo + hi) / 2
+    let (bx, by) = evalQuad(x0, y0, x1, y1, x2, y2, bestT)
+    bestDist = hypot(px - bx, py - by)
+    return (bestDist, bestT)
+}
+
 /// Find which segment of a path `(px, py)` is closest to, plus the
 /// t-on-that-segment. Returns `(cmd_idx, t)` — the index refers to
-/// the LineTo / CurveTo command that owns the segment.
+/// the LineTo / CurveTo / QuadTo / ClosePath command that owns the segment.
 public func closestSegmentAndT(
     _ d: [PathCommand], _ px: Double, _ py: Double
 ) -> (Int, Double)? {
@@ -329,10 +376,12 @@ public func closestSegmentAndT(
     var bestT = 0.0
     var cx: Double = 0
     var cy: Double = 0
+    var sx: Double = 0
+    var sy: Double = 0
     for (i, cmd) in d.enumerated() {
         switch cmd {
         case .moveTo(let x, let y):
-            cx = x; cy = y
+            cx = x; cy = y; sx = x; sy = y
         case .lineTo(let x, let y):
             let (dist, t) = closestOnLine(cx, cy, x, y, px, py)
             if dist < bestDist { bestDist = dist; bestSeg = i; bestT = t }
@@ -341,8 +390,18 @@ public func closestSegmentAndT(
             let (dist, t) = closestOnCubic(cx, cy, x1, y1, x2, y2, x, y, px, py)
             if dist < bestDist { bestDist = dist; bestSeg = i; bestT = t }
             cx = x; cy = y
+        case .quadTo(let x1, let y1, let x, let y):
+            let (dist, t) = closestOnQuad(cx, cy, x1, y1, x, y, px, py)
+            if dist < bestDist { bestDist = dist; bestSeg = i; bestT = t }
+            cx = x; cy = y
+        case .closePath:
+            if hypot(sx - cx, sy - cy) > 1e-12 {
+                let (dist, t) = closestOnLine(cx, cy, sx, sy, px, py)
+                if dist < bestDist { bestDist = dist; bestSeg = i; bestT = t }
+            }
+            cx = sx; cy = sy
         default:
-            break
+            if let (ex, ey) = cmdEndpoint(cmd) { cx = ex; cy = ey }
         }
     }
     return bestDist.isFinite ? (bestSeg, bestT) : nil
@@ -409,19 +468,37 @@ public func splitQuadCmdAt(
 
 // MARK: - Anchor deletion
 
+private func isAnchorCmd(_ cmd: PathCommand) -> Bool {
+    switch cmd {
+    case .moveTo, .lineTo, .curveTo, .quadTo: return true
+    default: return false
+    }
+}
+
+private func penBefore(_ d: [PathCommand], _ idx: Int) -> (Double, Double) {
+    var px = 0.0, py = 0.0, sx = 0.0, sy = 0.0
+    for c in d[..<idx] {
+        switch c {
+        case .moveTo(let x, let y): px = x; py = y; sx = x; sy = y
+        case .closePath: px = sx; py = sy
+        default:
+            if let (ex, ey) = cmdEndpoint(c) { px = ex; py = ey }
+        }
+    }
+    return (px, py)
+}
+
 /// Delete the anchor at `anchorIdx` from `d`. Returns nil if the
 /// result would have < 2 anchors. Interior deletion merges adjacent
-/// segments preserving outer handles (curve+curve → single curve,
-/// etc.).
+/// segments preserving outer handles (elevating `quadTo` to its
+/// equivalent cubic handles).
 public func deleteAnchorFromPath(
     _ d: [PathCommand], _ anchorIdx: Int
 ) -> [PathCommand]? {
-    let anchorCount = d.filter { cmd in
-        switch cmd {
-        case .moveTo, .lineTo, .curveTo: return true
-        default: return false
-        }
-    }.count
+    guard anchorIdx >= 0 && anchorIdx < d.count && isAnchorCmd(d[anchorIdx]) else {
+        return d
+    }
+    let anchorCount = d.filter(isAnchorCmd).count
     if anchorCount <= 2 { return nil }
 
     // First anchor: promote command[1] into the new MoveTo.
@@ -432,6 +509,7 @@ public func deleteAnchorFromPath(
         switch second {
         case .lineTo(let x, let y): (nx, ny) = (x, y)
         case .curveTo(_, _, _, _, let x, let y): (nx, ny) = (x, y)
+        case .quadTo(_, _, let x, let y): (nx, ny) = (x, y)
         default: return nil
         }
         var result: [PathCommand] = [.moveTo(nx, ny)]
@@ -455,29 +533,66 @@ public func deleteAnchorFromPath(
         return result
     }
 
-    // Interior: merge this command with the next.
-    var result: [PathCommand] = []
     let cmdAt = d[anchorIdx]
     let cmdAfter = d[anchorIdx + 1]
+
+    // Start of a later subpath: promote the following segment's endpoint.
+    if case .moveTo = cmdAt {
+        var result = Array(d[..<anchorIdx])
+        switch cmdAfter {
+        case .lineTo(let x, let y),
+             .curveTo(_, _, _, _, let x, let y),
+             .quadTo(_, _, let x, let y):
+            result.append(.moveTo(x, y))
+            result.append(contentsOf: d[(anchorIdx + 2)...])
+        default:
+            result.append(contentsOf: d[(anchorIdx + 1)...])
+        }
+        return result
+    }
+
+    // End of an earlier subpath before ClosePath or next MoveTo: keep cmdAfter.
+    switch cmdAfter {
+    case .closePath, .moveTo:
+        var result = Array(d[..<anchorIdx])
+        result.append(contentsOf: d[(anchorIdx + 1)...])
+        return result
+    default: break
+    }
+
+    // Interior: merge this command with the next.
+    let merged: PathCommand?
+    switch (cmdAt, cmdAfter) {
+    case (.lineTo, .lineTo(let x, let y)):
+        merged = .lineTo(x, y)
+    case (.lineTo, .curveTo), (.lineTo, .quadTo),
+         (.curveTo, .lineTo), (.curveTo, .curveTo), (.curveTo, .quadTo),
+         (.quadTo, .lineTo), (.quadTo, .curveTo), (.quadTo, .quadTo):
+        let (px, py) = penBefore(d, anchorIdx)
+        let (c1x, c1y): (Double, Double)
+        switch cmdAt {
+        case .curveTo(let x1, let y1, _, _, _, _): (c1x, c1y) = (x1, y1)
+        case .quadTo(let x1, let y1, _, _):
+            (c1x, c1y) = (px + (2.0 / 3.0) * (x1 - px), py + (2.0 / 3.0) * (y1 - py))
+        default: (c1x, c1y) = (px, py)
+        }
+        let (c2x, c2y, ex, ey): (Double, Double, Double, Double)
+        switch cmdAfter {
+        case .curveTo(_, _, let x2, let y2, let x, let y): (c2x, c2y, ex, ey) = (x2, y2, x, y)
+        case .quadTo(let x1, let y1, let x, let y):
+            (c2x, c2y, ex, ey) = (x + (2.0 / 3.0) * (x1 - x), y + (2.0 / 3.0) * (y1 - y), x, y)
+        case .lineTo(let x, let y): (c2x, c2y, ex, ey) = (x, y, x, y)
+        default: (c2x, c2y, ex, ey) = (0, 0, 0, 0)
+        }
+        merged = .curveTo(x1: c1x, y1: c1y, x2: c2x, y2: c2y, x: ex, y: ey)
+    default:
+        merged = nil
+    }
+
+    var result: [PathCommand] = []
     for (i, cmd) in d.enumerated() {
         if i == anchorIdx {
-            switch (cmdAt, cmdAfter) {
-            case (.curveTo(let x1, let y1, _, _, _, _),
-                  .curveTo(_, _, let x2, let y2, let x, let y)):
-                result.append(.curveTo(x1: x1, y1: y1, x2: x2, y2: y2, x: x, y: y))
-            case (.curveTo(let x1, let y1, _, _, _, _),
-                  .lineTo(let x, let y)):
-                result.append(.curveTo(x1: x1, y1: y1, x2: x, y2: y, x: x, y: y))
-            case (.lineTo(_, _),
-                  .curveTo(_, _, let x2, let y2, let x, let y)):
-                let (px, py): (Double, Double) = (anchorIdx > 0)
-                    ? (cmdEndpoint(d[anchorIdx - 1]) ?? (0, 0))
-                    : (0, 0)
-                result.append(.curveTo(x1: px, y1: py, x2: x2, y2: y2, x: x, y: y))
-            case (.lineTo(_, _), .lineTo(let x, let y)):
-                result.append(.lineTo(x, y))
-            default: break
-            }
+            if let m = merged { result.append(m) }
             continue
         }
         if i == anchorIdx + 1 { continue }
@@ -504,6 +619,8 @@ public func insertPointInPath(
     var result: [PathCommand] = []
     var cx: Double = 0
     var cy: Double = 0
+    var sx: Double = 0
+    var sy: Double = 0
     var firstNewIdx = 0
     var anchorX = 0.0
     var anchorY = 0.0
@@ -524,6 +641,16 @@ public func insertPointInPath(
                     x: second.4, y: second.5))
                 cx = x; cy = y
                 continue
+            case .quadTo(let x1, let y1, let x, let y):
+                let (q1, q2) = splitQuadCmdAt((cx, cy), x1, y1, x, y, t)
+                firstNewIdx = result.count
+                if let (mx, my) = cmdEndpoint(q1) {
+                    anchorX = mx; anchorY = my
+                }
+                result.append(q1)
+                result.append(q2)
+                cx = x; cy = y
+                continue
             case .lineTo(let x, let y):
                 let mx = lerp(cx, x, t), my = lerp(cy, y, t)
                 firstNewIdx = result.count
@@ -532,14 +659,22 @@ public func insertPointInPath(
                 result.append(.lineTo(x, y))
                 cx = x; cy = y
                 continue
+            case .closePath:
+                let mx = lerp(cx, sx, t), my = lerp(cy, sy, t)
+                firstNewIdx = result.count
+                anchorX = mx; anchorY = my
+                result.append(.lineTo(mx, my))
+                result.append(.closePath)
+                cx = sx; cy = sy
+                continue
             default: break
             }
         }
         switch cmd {
-        case .moveTo(let x, let y): cx = x; cy = y
-        case .lineTo(let x, let y): cx = x; cy = y
-        case .curveTo(_, _, _, _, let x, let y): cx = x; cy = y
-        default: break
+        case .moveTo(let x, let y): cx = x; cy = y; sx = x; sy = y
+        case .closePath: cx = sx; cy = sy
+        default:
+            if let (ex, ey) = cmdEndpoint(cmd) { cx = ex; cy = ey }
         }
         result.append(cmd)
     }

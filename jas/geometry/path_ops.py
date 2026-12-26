@@ -51,6 +51,19 @@ def eval_cubic(
     return (x, y)
 
 
+def eval_quad(
+    x0: float, y0: float,
+    x1: float, y1: float,
+    x2: float, y2: float,
+    t: float,
+) -> tuple[float, float]:
+    """Evaluate a quadratic Bezier at parameter t."""
+    mt = 1.0 - t
+    x = (mt * mt) * x0 + 2.0 * mt * t * x1 + (t * t) * x2
+    y = (mt * mt) * y0 + 2.0 * mt * t * y1 + (t * t) * y2
+    return (x, y)
+
+
 def cmd_endpoint(cmd: PathCommand) -> tuple[float, float] | None:
     """Endpoint of a path command (``None`` for ``ClosePath``)."""
     if isinstance(cmd, (MoveTo, LineTo)):
@@ -300,6 +313,42 @@ def closest_on_cubic(
     return (math.hypot(px - bx, py - by), best_t)
 
 
+def closest_on_quad(
+    x0: float, y0: float,
+    x1: float, y1: float,
+    x2: float, y2: float,
+    px: float, py: float,
+) -> tuple[float, float]:
+    """Closest-point projection onto a quadratic Bezier. 50-sample coarse +
+    20-iter trisection refinement. Matches the other ports."""
+    steps = 50
+    best_dist = float("inf")
+    best_t = 0.0
+    for i in range(steps + 1):
+        t = i / steps
+        bx, by = eval_quad(x0, y0, x1, y1, x2, y2, t)
+        d = math.hypot(px - bx, py - by)
+        if d < best_dist:
+            best_dist = d
+            best_t = t
+    lo = max(best_t - 1.0 / steps, 0.0)
+    hi = min(best_t + 1.0 / steps, 1.0)
+    for _ in range(20):
+        t1 = lo + (hi - lo) / 3.0
+        t2 = hi - (hi - lo) / 3.0
+        bx1, by1 = eval_quad(x0, y0, x1, y1, x2, y2, t1)
+        bx2, by2 = eval_quad(x0, y0, x1, y1, x2, y2, t2)
+        d1 = math.hypot(px - bx1, py - by1)
+        d2 = math.hypot(px - bx2, py - by2)
+        if d1 < d2:
+            hi = t2
+        else:
+            lo = t1
+    best_t = (lo + hi) / 2.0
+    bx, by = eval_quad(x0, y0, x1, y1, x2, y2, best_t)
+    return (math.hypot(px - bx, py - by), best_t)
+
+
 def closest_segment_and_t(
     cmds, px: float, py: float,
 ) -> tuple[int, float] | None:
@@ -310,9 +359,12 @@ def closest_segment_and_t(
     best_t = 0.0
     cx = 0.0
     cy = 0.0
+    sx = 0.0
+    sy = 0.0
     for i, cmd in enumerate(cmds):
         if isinstance(cmd, MoveTo):
             cx, cy = cmd.x, cmd.y
+            sx, sy = cmd.x, cmd.y
         elif isinstance(cmd, LineTo):
             dist, t = closest_on_line(cx, cy, cmd.x, cmd.y, px, py)
             if dist < best_dist:
@@ -328,6 +380,25 @@ def closest_segment_and_t(
                 best_seg = i
                 best_t = t
             cx, cy = cmd.x, cmd.y
+        elif isinstance(cmd, QuadTo):
+            dist, t = closest_on_quad(cx, cy, cmd.x1, cmd.y1, cmd.x, cmd.y, px, py)
+            if dist < best_dist:
+                best_dist = dist
+                best_seg = i
+                best_t = t
+            cx, cy = cmd.x, cmd.y
+        elif isinstance(cmd, ClosePath):
+            if math.hypot(sx - cx, sy - cy) > 1e-12:
+                dist, t = closest_on_line(cx, cy, sx, sy, px, py)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_seg = i
+                    best_t = t
+            cx, cy = sx, sy
+        else:
+            ep = cmd_endpoint(cmd)
+            if ep is not None:
+                cx, cy = ep
     if not math.isfinite(best_dist):
         return None
     return (best_seg, best_t)
@@ -391,15 +462,38 @@ def split_quad_cmd_at(
 # ── Anchor deletion ──────────────────────────────────────
 
 
+def _is_anchor_cmd(cmd) -> bool:
+    return isinstance(cmd, (MoveTo, LineTo, CurveTo, QuadTo))
+
+
 def _count_anchors(cmds) -> int:
-    return sum(1 for c in cmds if isinstance(c, (MoveTo, LineTo, CurveTo)))
+    return sum(1 for c in cmds if _is_anchor_cmd(c))
+
+
+def _pen_before(cmds, idx: int) -> tuple[float, float]:
+    px, py = 0.0, 0.0
+    sx, sy = 0.0, 0.0
+    for c in cmds[:idx]:
+        if isinstance(c, MoveTo):
+            px, py = c.x, c.y
+            sx, sy = c.x, c.y
+        elif isinstance(c, ClosePath):
+            px, py = sx, sy
+        else:
+            ep = cmd_endpoint(c)
+            if ep is not None:
+                px, py = ep
+    return (px, py)
 
 
 def delete_anchor_from_path(cmds, anchor_idx: int):
     """Delete the anchor at ``anchor_idx``. Returns ``None`` if the
     result would have < 2 anchors. Interior deletion merges adjacent
-    segments preserving outer handles."""
+    segments preserving outer handles (elevating ``QuadTo`` to its
+    equivalent cubic handles)."""
     cmds = list(cmds)
+    if anchor_idx < 0 or anchor_idx >= len(cmds) or not _is_anchor_cmd(cmds[anchor_idx]):
+        return cmds
     if _count_anchors(cmds) <= 2:
         return None
 
@@ -407,9 +501,7 @@ def delete_anchor_from_path(cmds, anchor_idx: int):
         if len(cmds) < 2:
             return None
         second = cmds[1]
-        if isinstance(second, LineTo):
-            nx, ny = second.x, second.y
-        elif isinstance(second, CurveTo):
+        if isinstance(second, (LineTo, CurveTo, QuadTo)):
             nx, ny = second.x, second.y
         else:
             return None
@@ -427,25 +519,38 @@ def delete_anchor_from_path(cmds, anchor_idx: int):
 
     cmd_at = cmds[anchor_idx]
     cmd_after = cmds[anchor_idx + 1]
+
+    # Start of a later subpath: promote the following segment's endpoint.
+    if isinstance(cmd_at, MoveTo):
+        if isinstance(cmd_after, (LineTo, CurveTo, QuadTo)):
+            return cmds[:anchor_idx] + [MoveTo(cmd_after.x, cmd_after.y)] + cmds[anchor_idx + 2:]
+        return cmds[:anchor_idx] + cmds[anchor_idx + 1:]
+
+    # End of an earlier subpath before ClosePath or next MoveTo: keep cmd_after.
+    if isinstance(cmd_after, (ClosePath, MoveTo)):
+        return cmds[:anchor_idx] + cmds[anchor_idx + 1:]
+
     merged = None
-    if isinstance(cmd_at, CurveTo) and isinstance(cmd_after, CurveTo):
-        merged = CurveTo(x1=cmd_at.x1, y1=cmd_at.y1,
-                         x2=cmd_after.x2, y2=cmd_after.y2,
-                         x=cmd_after.x, y=cmd_after.y)
-    elif isinstance(cmd_at, CurveTo) and isinstance(cmd_after, LineTo):
-        merged = CurveTo(x1=cmd_at.x1, y1=cmd_at.y1,
-                         x2=cmd_after.x, y2=cmd_after.y,
-                         x=cmd_after.x, y=cmd_after.y)
-    elif isinstance(cmd_at, LineTo) and isinstance(cmd_after, CurveTo):
-        if anchor_idx > 0:
-            ep = cmd_endpoint(cmds[anchor_idx - 1]) or (0.0, 0.0)
-        else:
-            ep = (0.0, 0.0)
-        merged = CurveTo(x1=ep[0], y1=ep[1],
-                         x2=cmd_after.x2, y2=cmd_after.y2,
-                         x=cmd_after.x, y=cmd_after.y)
-    elif isinstance(cmd_at, LineTo) and isinstance(cmd_after, LineTo):
+    if isinstance(cmd_at, LineTo) and isinstance(cmd_after, LineTo):
         merged = LineTo(cmd_after.x, cmd_after.y)
+    elif isinstance(cmd_at, (LineTo, CurveTo, QuadTo)) and isinstance(cmd_after, (LineTo, CurveTo, QuadTo)):
+        px, py = _pen_before(cmds, anchor_idx)
+        if isinstance(cmd_at, CurveTo):
+            c1x, c1y = cmd_at.x1, cmd_at.y1
+        elif isinstance(cmd_at, QuadTo):
+            c1x = px + (2.0 / 3.0) * (cmd_at.x1 - px)
+            c1y = py + (2.0 / 3.0) * (cmd_at.y1 - py)
+        else:
+            c1x, c1y = px, py
+        if isinstance(cmd_after, CurveTo):
+            c2x, c2y, ex, ey = cmd_after.x2, cmd_after.y2, cmd_after.x, cmd_after.y
+        elif isinstance(cmd_after, QuadTo):
+            ex, ey = cmd_after.x, cmd_after.y
+            c2x = ex + (2.0 / 3.0) * (cmd_after.x1 - ex)
+            c2y = ey + (2.0 / 3.0) * (cmd_after.y1 - ey)
+        else:
+            c2x, c2y, ex, ey = cmd_after.x, cmd_after.y, cmd_after.x, cmd_after.y
+        merged = CurveTo(x1=c1x, y1=c1y, x2=c2x, y2=c2y, x=ex, y=ey)
 
     result = []
     for i, c in enumerate(cmds):
@@ -478,6 +583,8 @@ def insert_point_in_path(cmds, seg_idx: int, t: float) -> InsertAnchorResult:
     result: list = []
     cx = 0.0
     cy = 0.0
+    sx = 0.0
+    sy = 0.0
     first_new_idx = 0
     anchor_x = 0.0
     anchor_y = 0.0
@@ -497,6 +604,15 @@ def insert_point_in_path(cmds, seg_idx: int, t: float) -> InsertAnchorResult:
                                       x=second[4], y=second[5]))
                 cx, cy = cmd.x, cmd.y
                 continue
+            if isinstance(cmd, QuadTo):
+                q1, q2 = split_quad_cmd_at((cx, cy), cmd.x1, cmd.y1, cmd.x, cmd.y, t)
+                first_new_idx = len(result)
+                anchor_x = q1.x
+                anchor_y = q1.y
+                result.append(q1)
+                result.append(q2)
+                cx, cy = cmd.x, cmd.y
+                continue
             if isinstance(cmd, LineTo):
                 mx = lerp(cx, cmd.x, t)
                 my = lerp(cy, cmd.y, t)
@@ -507,12 +623,25 @@ def insert_point_in_path(cmds, seg_idx: int, t: float) -> InsertAnchorResult:
                 result.append(LineTo(cmd.x, cmd.y))
                 cx, cy = cmd.x, cmd.y
                 continue
+            if isinstance(cmd, ClosePath):
+                mx = lerp(cx, sx, t)
+                my = lerp(cy, sy, t)
+                first_new_idx = len(result)
+                anchor_x = mx
+                anchor_y = my
+                result.append(LineTo(mx, my))
+                result.append(ClosePath())
+                cx, cy = sx, sy
+                continue
         if isinstance(cmd, MoveTo):
             cx, cy = cmd.x, cmd.y
-        elif isinstance(cmd, LineTo):
-            cx, cy = cmd.x, cmd.y
-        elif isinstance(cmd, CurveTo):
-            cx, cy = cmd.x, cmd.y
+            sx, sy = cmd.x, cmd.y
+        elif isinstance(cmd, ClosePath):
+            cx, cy = sx, sy
+        else:
+            ep = cmd_endpoint(cmd)
+            if ep is not None:
+                cx, cy = ep
         result.append(cmd)
     return InsertAnchorResult(
         commands=result, first_new_idx=first_new_idx,

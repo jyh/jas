@@ -401,3 +401,107 @@ private func erase(_ d: [PathCommand], _ rect: (Double, Double, Double, Double),
         }
     }
 }
+
+@Test func pathAnchorOpsCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(
+        contentsOf: root.appendingPathComponent("test_fixtures")
+            .appendingPathComponent("algorithms/path_anchor_ops.json")
+    )
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+
+    func num(_ d: [String: Any], _ k: String) throws -> Double {
+        if let v = d[k] as? Double { return v }
+        if let v = d[k] as? Int { return Double(v) }
+        throw NSError(domain: "PathOpsTests", code: 1)
+    }
+
+    func cmdFromJson(_ c: [String: Any]) throws -> PathCommand {
+        let op = try #require(c["op"] as? String)
+        switch op {
+        case "M": return .moveTo(try num(c, "x"), try num(c, "y"))
+        case "L": return .lineTo(try num(c, "x"), try num(c, "y"))
+        case "C": return .curveTo(
+            x1: try num(c, "x1"), y1: try num(c, "y1"),
+            x2: try num(c, "x2"), y2: try num(c, "y2"),
+            x: try num(c, "x"), y: try num(c, "y")
+        )
+        case "Q": return .quadTo(
+            x1: try num(c, "x1"), y1: try num(c, "y1"),
+            x: try num(c, "x"), y: try num(c, "y")
+        )
+        case "Z": return .closePath
+        default: throw NSError(domain: "PathOpsTests", code: 2)
+        }
+    }
+
+    func assertCmdsClose(_ got: [PathCommand], _ want: [PathCommand], _ label: String, tol: Double) {
+        #expect(got.count == want.count, "\(label): count \(got.count) != \(want.count)")
+        for (i, (g, w)) in zip(got, want).enumerated() {
+            switch (g, w) {
+            case (.moveTo(let gx, let gy), .moveTo(let wx, let wy)),
+                 (.lineTo(let gx, let gy), .lineTo(let wx, let wy)):
+                #expect(abs(gx - wx) < tol && abs(gy - wy) < tol, "\(label)[\(i)]: \(g) != \(w)")
+            case (.quadTo(let gx1, let gy1, let gx, let gy),
+                  .quadTo(let wx1, let wy1, let wx, let wy)):
+                #expect(
+                    abs(gx1 - wx1) < tol && abs(gy1 - wy1) < tol
+                        && abs(gx - wx) < tol && abs(gy - wy) < tol,
+                    "\(label)[\(i)]: \(g) != \(w)"
+                )
+            case (.curveTo(let gx1, let gy1, let gx2, let gy2, let gx, let gy),
+                  .curveTo(let wx1, let wy1, let wx2, let wy2, let wx, let wy)):
+                #expect(
+                    abs(gx1 - wx1) < tol && abs(gy1 - wy1) < tol
+                        && abs(gx2 - wx2) < tol && abs(gy2 - wy2) < tol
+                        && abs(gx - wx) < tol && abs(gy - wy) < tol,
+                    "\(label)[\(i)]: \(g) != \(w)"
+                )
+            case (.closePath, .closePath):
+                break
+            default:
+                Issue.record("\(label)[\(i)]: \(g) != \(w)")
+            }
+        }
+    }
+
+    let deleteCases = try #require(fixture["delete_cases"] as? [[String: Any]])
+    for c in deleteCases {
+        let name = try #require(c["name"] as? String)
+        let rawCmds = try #require(c["commands"] as? [[String: Any]])
+        let cmds = try rawCmds.map(cmdFromJson)
+        let anchorIdx = try #require(c["anchor_idx"] as? Int)
+        let got = deleteAnchorFromPath(cmds, anchorIdx)
+        if c["expect"] is NSNull {
+            #expect(got == nil, "\(name): expected nil")
+        } else {
+            let gotCmds = try #require(got, "\(name): unexpectedly returned nil")
+            let rawWant = try #require(c["expect"] as? [[String: Any]])
+            let want = try rawWant.map(cmdFromJson)
+            assertCmdsClose(gotCmds, want, name, tol: 1e-6)
+        }
+    }
+
+    let insertCases = try #require(fixture["closest_and_insert_cases"] as? [[String: Any]])
+    for c in insertCases {
+        let name = try #require(c["name"] as? String)
+        let rawCmds = try #require(c["commands"] as? [[String: Any]])
+        let cmds = try rawCmds.map(cmdFromJson)
+        let click = try #require(c["click"] as? [Double])
+        let hit = try #require(closestSegmentAndT(cmds, click[0], click[1]), "\(name): nil hit")
+        let wantSeg = try #require(c["expect_seg_idx"] as? Int)
+        let wantT = try #require(c["expect_t"] as? Double)
+        #expect(hit.0 == wantSeg, "\(name): seg_idx")
+        #expect(abs(hit.1 - wantT) < 1e-4, "\(name): t=\(hit.1), expected \(wantT)")
+        let ins = insertPointInPath(cmds, hit.0, hit.1)
+        let wantFirst = try #require(c["expect_first_new_idx"] as? Int)
+        #expect(ins.firstNewIdx == wantFirst, "\(name): firstNewIdx")
+        let wa = try #require(c["expect_anchor"] as? [Double])
+        #expect(abs(ins.anchorX - wa[0]) < 1e-2 && abs(ins.anchorY - wa[1]) < 1e-2, "\(name): anchor")
+        let rawWant = try #require(c["expect_commands"] as? [[String: Any]])
+        let want = try rawWant.map(cmdFromJson)
+        assertCmdsClose(ins.commands, want, name, tol: 1e-2)
+    }
+}
