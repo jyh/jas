@@ -92,6 +92,21 @@ def test_svg_masks_open_corpus():
             for i, (gv, wv) in enumerate(zip(got_tf, c["expect_subtree_transform"])):
                 assert abs(gv - wv) < 1e-3, f"{name}: tf[{i}]={gv}, expected {wv}"
 
+        if c.get("expect_subtree_no_transform"):
+            assert sub.transform is None, f"{name}: expected subtree.transform=None, got {sub.transform}"
+
+        if c.get("expect_inner_child_has_mask"):
+            assert isinstance(sub, Group) and len(sub.children) >= 1, f"{name}: expected non-empty Group for inner child"
+            assert getattr(sub.children[0], "mask", None) is not None, f"{name}: inner child mask missing"
+
+        if "expect_inner_child_transform" in c:
+            assert isinstance(sub, Group) and len(sub.children) >= 1, f"{name}: expected non-empty Group for inner child"
+            itf = sub.children[0].transform
+            assert itf is not None, f"{name}: inner child transform missing"
+            got_itf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f]
+            for i, (gv, wv) in enumerate(zip(got_itf, c["expect_inner_child_transform"])):
+                assert abs(gv - wv) < 1e-3, f"{name}: inner_tf[{i}]={gv}, expected {wv}"
+
         if "expect_crop_rect" in c:
             crop = getattr(sub, "mask", None)
             assert crop is not None, f"{name}: mask crop region missing on subtree"

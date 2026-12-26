@@ -6014,6 +6014,31 @@ fn normalize_clip_element(elem: Element, clip_rule_evenodd: bool) -> Element {
     }
 }
 
+/// Lay `mask` over `subtree` in the space AROUND it. A mask that an element
+/// holds is evaluated inside that element's own transform, and an element
+/// holds only one mask: if `subtree` carries a mask, a transform, or is a
+/// `TransformedElem` wrapper, wrap it in a plain group first.
+fn mask_outside(mut subtree: Element, mask: Mask) -> Element {
+    let is_transformed = matches!(
+        &subtree,
+        Element::Live(crate::geometry::live::LiveVariant::Transformed(_))
+    );
+    if subtree.common().mask.is_none()
+        && subtree.common().transform.is_none()
+        && !is_transformed
+    {
+        subtree.common_mut().mask = Some(Box::new(mask));
+        subtree
+    } else {
+        Element::Group(GroupElem {
+            children: vec![Rc::new(subtree)],
+            common: CommonProps { mask: Some(Box::new(mask)), ..CommonProps::default() },
+            isolated_blending: false,
+            knockout_group: false,
+        })
+    }
+}
+
 fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     let cp_node = SVG_MASK_DEFS.with(|c| {
         let mut d = c.borrow_mut();
@@ -6117,7 +6142,7 @@ fn resolve_clip_path(clip_id: &str, target: &Element) -> Option<Mask> {
     // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
     if let Some(parent_cid) = cp_node.attrs.get("clip-path").and_then(|v| paint_url_id(v)) {
         if let Some(parent_mask) = resolve_clip_path(parent_cid.as_str(), target) {
-            subtree.common_mut().mask = Some(Box::new(parent_mask));
+            subtree = mask_outside(subtree, parent_mask);
         }
     }
 
@@ -6397,16 +6422,7 @@ fn resolve_mask_node(mask_id: &str, target: &Element, force_disabled: bool) -> O
                 })),
                 clip: true, invert: false, disabled: false, linked: true, unlink_transform: None,
             };
-            if subtree.common().mask.is_some() {
-                subtree = Element::Group(GroupElem {
-                    children: vec![Rc::new(subtree)],
-                    common: CommonProps { mask: Some(Box::new(crop_mask)), ..CommonProps::default() },
-                    isolated_blending: false,
-                    knockout_group: false,
-                });
-            } else {
-                subtree.common_mut().mask = Some(Box::new(crop_mask));
-            }
+            subtree = mask_outside(subtree, crop_mask);
         }
     }
 
@@ -20343,6 +20359,25 @@ mod clip_path_and_mask_save_tests {
                     assert!((g_v - w).abs() < 1e-3, "{name}: tf[{i}]={g_v}, expected {w}");
                 }
             }
+            if c.get("expect_subtree_no_transform").and_then(|v| v.as_bool()).unwrap_or(false) {
+                assert!(sub.common().transform.is_none(), "{name}: expected subtree transform None");
+            }
+            if c.get("expect_inner_child_has_mask").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                assert!(g.children[0].common().mask.is_some(), "{name}: inner child mask missing");
+            }
+            if let Some(want_itf) = c.get("expect_inner_child_transform").and_then(|v| v.as_array()) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                let itf = g.children[0].common().transform
+                    .unwrap_or_else(|| panic!("{name}: inner child transform missing"));
+                let got_itf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f];
+                for (i, (g_v, w_v)) in got_itf.iter().zip(want_itf.iter()).enumerate() {
+                    let w = w_v.as_f64().unwrap();
+                    assert!((g_v - w).abs() < 1e-3, "{name}: inner_tf[{i}]={g_v}, expected {w}");
+                }
+            }
             if let Some(fr) = c.get("expect_fill_rule").and_then(|v| v.as_str()) {
                 let target_leaf = match sub {
                     Element::Group(g) if g.children.len() == 1 => g.children[0].as_ref(),
@@ -21064,6 +21099,25 @@ mod clip_path_and_mask_save_tests {
                 for (i, (gv, wv)) in got.iter().zip(want_tf.iter()).enumerate() {
                     let w = wv.as_f64().unwrap();
                     assert!((gv - w).abs() < 1e-3, "{name}: tf[{i}]={gv}, expected {w}");
+                }
+            }
+            if c.get("expect_subtree_no_transform").and_then(|v| v.as_bool()).unwrap_or(false) {
+                assert!(sub.common().transform.is_none(), "{name}: expected subtree transform None");
+            }
+            if c.get("expect_inner_child_has_mask").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                assert!(g.children[0].common().mask.is_some(), "{name}: inner child mask missing");
+            }
+            if let Some(want_itf) = c.get("expect_inner_child_transform").and_then(|v| v.as_array()) {
+                let Element::Group(g) = sub else { panic!("{name}: expected Group for inner child") };
+                assert!(!g.children.is_empty(), "{name}: expected non-empty Group for inner child");
+                let itf = g.children[0].common().transform
+                    .unwrap_or_else(|| panic!("{name}: inner child transform missing"));
+                let got = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f];
+                for (i, (gv, wv)) in got.iter().zip(want_itf.iter()).enumerate() {
+                    let w = wv.as_f64().unwrap();
+                    assert!((gv - w).abs() < 1e-3, "{name}: inner_tf[{i}]={gv}, expected {w}");
                 }
             }
             if let Some(want_crop) = c.get("expect_crop_rect").and_then(|v| v.as_array()) {

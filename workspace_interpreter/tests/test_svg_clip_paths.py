@@ -91,6 +91,21 @@ def test_svg_clip_paths_corpus():
             for i, (g_v, w_v) in enumerate(zip(got_tf, c["expect_subtree_transform"])):
                 assert abs(g_v - w_v) < 1e-3, f"{name}: tf[{i}]={g_v}, expected {w_v}"
 
+        if c.get("expect_subtree_no_transform"):
+            assert sub.transform is None, f"{name}: expected subtree.transform=None, got {sub.transform}"
+
+        if c.get("expect_inner_child_has_mask"):
+            assert isinstance(sub, Group) and len(sub.children) >= 1, f"{name}: expected non-empty Group for inner child"
+            assert getattr(sub.children[0], "mask", None) is not None, f"{name}: inner child mask missing"
+
+        if "expect_inner_child_transform" in c:
+            assert isinstance(sub, Group) and len(sub.children) >= 1, f"{name}: expected non-empty Group for inner child"
+            itf = sub.children[0].transform
+            assert itf is not None, f"{name}: inner child transform missing"
+            got_itf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f]
+            for i, (g_v, w_v) in enumerate(zip(got_itf, c["expect_inner_child_transform"])):
+                assert abs(g_v - w_v) < 1e-3, f"{name}: inner_tf[{i}]={g_v}, expected {w_v}"
+
         if "expect_fill_rule" in c:
             target_leaf = sub.children[0] if isinstance(sub, Group) and len(sub.children) == 1 else sub
             assert isinstance(target_leaf, Path), f"{name}: expected Path for fill_rule check"

@@ -22,6 +22,18 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-25 — Chained `<clipPath>` and `<mask>` crop regions wrap transformed or masked subtrees outside (every app)
+
+**Affects:** an opened or pasted SVG whose `<clipPath>` chains another `clip-path` over a transformed or already-clipped subtree, or whose `<mask>` applies an explicit `x`/`y`/`width`/`height` crop region over `maskContentUnits="objectBoundingBox"` or a transformed child.
+
+**Before:** the outer clip or crop region was attached directly onto the mask subtree, evaluating it inside the subtree's transform (doubly transforming the crop/clip) or overwriting a child's own `clip-path`.
+
+**Now:** an outer clip or mask crop wraps any transformed or already-masked subtree in a plain outer group so it applies in the surrounding coordinate space while preserving inner clips and transforms.
+
+**Not changed:** unchained `<clipPath>` elements and `<mask>` regions without transforms or inner clips open identically.
+
+**Pinned by** `clip_chain_child_own_clip_preserved` through `clip_chain_child_transform_and_clip_outside` in `test_fixtures/svg_clips/clip_paths.json` and `mask_obb_content_with_crop_wraps_outside` through `mask_usu_crop_over_transformed_elem` in `test_fixtures/svg_masks/masks_open.json`.
+
 ## 2026-12-25 — `objectBoundingBox` clips, masks, and gradients ignore stroke width on groups, paths, lines, and `<use>` (every app)
 
 **Affects:** an opened or pasted SVG using `clipPathUnits="objectBoundingBox"`, `maskContentUnits="objectBoundingBox"`, `maskUnits="objectBoundingBox"`, or `gradientUnits="objectBoundingBox"` on a stroked `<g>`, `<path>`, `<line>`, or `<use>`.

@@ -4146,6 +4146,17 @@ def _normalize_clip_element(elem: Element, clip_rule: FillRule) -> Element:
     return dataclasses.replace(elem, **kw)
 
 
+def _mask_outside(subtree: Element, mask: Mask) -> Element:
+    """``mask`` laid over ``subtree`` in the space AROUND it. A mask that an
+    element holds is read inside that element's own transform, and an element
+    holds one mask: either one wraps it in a plain group first."""
+    if (getattr(subtree, "mask", None) is None
+            and getattr(subtree, "transform", None) is None
+            and not isinstance(subtree, TransformedElem)):
+        return with_mask(subtree, mask)
+    return Group(children=(subtree,), mask=mask)
+
+
 def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
     cp_node = _ACTIVE_CLIP_PATHS.get(clip_id)
     if cp_node is None or clip_id in _VISITING_CLIPS:
@@ -4204,7 +4215,7 @@ def _resolve_clip_path(clip_id: str, target: Element) -> Mask | None:
             if parent_cid:
                 parent_mask = _resolve_clip_path(parent_cid, target)
                 if parent_mask is not None:
-                    subtree = with_mask(subtree, parent_mask)
+                    subtree = _mask_outside(subtree, parent_mask)
 
         return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
                     linked=True, unlink_transform=None)
@@ -4351,10 +4362,7 @@ def _resolve_mask_node(mask_id: str, target: Element, force_disabled: bool = Fal
                     subtree=Rect(x=rx, y=ry, width=rw, height=rh,
                                  fill=Fill(color=RgbColor(1.0, 1.0, 1.0, 1.0), opacity=1.0)),
                     clip=True, invert=False, disabled=False, linked=True, unlink_transform=None)
-                if getattr(subtree, "mask", None) is not None:
-                    subtree = Group(children=(subtree,), mask=crop_mask)
-                else:
-                    subtree = with_mask(subtree, crop_mask)
+                subtree = _mask_outside(subtree, crop_mask)
 
         return Mask(subtree=subtree, clip=True, invert=False, disabled=False,
                     linked=True, unlink_transform=None)

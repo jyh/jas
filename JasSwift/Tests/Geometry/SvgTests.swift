@@ -3321,6 +3321,25 @@ private func visName(_ v: Visibility) -> String {
                 #expect(abs(gv - wv) < 1e-3, "\(name): tf[\(i)]=\(gv), expected \(wv)")
             }
         }
+        if (c["expect_subtree_no_transform"] as? Bool) == true {
+            #expect(sub.transform == nil, "\(name): expected subtree transform nil")
+        }
+        if (c["expect_inner_child_has_mask"] as? Bool) == true {
+            guard case .group(let g) = sub, let first = g.children.first else {
+                Issue.record("\(name): expected non-empty Group for inner child"); continue
+            }
+            #expect(first.mask != nil, "\(name): inner child mask missing")
+        }
+        if let wantItf = c["expect_inner_child_transform"] as? [Double] {
+            guard case .group(let g) = sub, let first = g.children.first else {
+                Issue.record("\(name): expected non-empty Group for inner child"); continue
+            }
+            let itf = try #require(first.transform, "\(name): inner child transform missing")
+            let gotItf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f]
+            for (i, (gv, wv)) in zip(gotItf, wantItf).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): inner_tf[\(i)]=\(gv), expected \(wv)")
+            }
+        }
         if let fr = c["expect_fill_rule"] as? String {
             let targetLeaf: Element
             if case .group(let g) = sub, g.children.count == 1 {
@@ -4055,6 +4074,25 @@ private func visName(_ v: Visibility) -> String {
             let gotTf = [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f]
             for (i, (gv, wv)) in zip(gotTf, wantTf).enumerated() {
                 #expect(abs(gv - wv) < 1e-3, "\(name): tf[\(i)]=\(gv), expected \(wv)")
+            }
+        }
+        if (c["expect_subtree_no_transform"] as? Bool) == true {
+            #expect(sub.transform == nil, "\(name): expected subtree transform nil")
+        }
+        if (c["expect_inner_child_has_mask"] as? Bool) == true {
+            guard case .group(let g) = sub, let first = g.children.first else {
+                Issue.record("\(name): expected non-empty Group for inner child"); continue
+            }
+            #expect(first.mask != nil, "\(name): inner child mask missing")
+        }
+        if let wantItf = c["expect_inner_child_transform"] as? [Double] {
+            guard case .group(let g) = sub, let first = g.children.first else {
+                Issue.record("\(name): expected non-empty Group for inner child"); continue
+            }
+            let itf = try #require(first.transform, "\(name): inner child transform missing")
+            let gotItf = [itf.a, itf.b, itf.c, itf.d, itf.e, itf.f]
+            for (i, (gv, wv)) in zip(gotItf, wantItf).enumerated() {
+                #expect(abs(gv - wv) < 1e-3, "\(name): inner_tf[\(i)]=\(gv), expected \(wv)")
             }
         }
         if let wantCrop = c["expect_crop_rect"] as? [Double] {

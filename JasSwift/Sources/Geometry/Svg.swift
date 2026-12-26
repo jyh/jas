@@ -4086,6 +4086,19 @@ private func normalizeClipElement(_ elem: Element, clipRule: FillRule) -> Elemen
     }
 }
 
+/// Lay `mask` over `subtree` in the space AROUND it. A mask that an element
+/// holds is evaluated inside that element's own transform, and an element
+/// holds only one mask: if `subtree` carries a mask, a transform, or is a
+/// `TransformedElem` wrapper, wrap it in a plain group first.
+private func maskOutside(_ subtree: Element, mask: Mask) -> Element {
+    let isTransformed: Bool
+    if case .live(.transformed) = subtree { isTransformed = true } else { isTransformed = false }
+    if subtree.mask == nil && subtree.transform == nil && !isTransformed {
+        return withMask(subtree, mask: mask)
+    }
+    return .group(Group(children: [subtree], mask: mask))
+}
+
 private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
     guard let state = SvgMaskDefs.state,
           let cpNode = state.clipPaths[clipId],
@@ -4149,7 +4162,7 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
     if let parentVal = cpNode.attribute(forName: "clip-path")?.stringValue,
        let parentCid = paintUrlId(parentVal),
        let parentMask = resolveClipPath(parentCid, target: target) {
-        subtree = withMask(subtree, mask: parentMask)
+        subtree = maskOutside(subtree, mask: parentMask)
     }
 
     return Mask(subtreeElement: subtree, clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil)
@@ -4352,11 +4365,7 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
                 subtreeElement: .rect(Rect(x: rx, y: ry, width: rw, height: rh, fill: Fill(color: .white))),
                 clip: true, invert: false, disabled: false, linked: true, unlinkTransform: nil
             )
-            if subtree.mask != nil {
-                subtree = .group(Group(children: [subtree], mask: cropMask))
-            } else {
-                subtree = withMask(subtree, mask: cropMask)
-            }
+            subtree = maskOutside(subtree, mask: cropMask)
         }
     }
 
