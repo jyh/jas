@@ -264,9 +264,10 @@ public func buildActiveDocumentView(
         guard layersPanelSelection.count == 1,
               let e = m.document.tryGetElement(layersPanelSelection[0]) else { return false }
         switch e {
-        // A Transformed wrapper is entered to edit its child (route 4 slice
-        // 3b). Rust's `active_document_view` agrees.
-        case .group, .layer, .live(.transformed): return true
+        // Row 854: a Transformed wrapper stays false (grey Enter Isolation
+        // Mode) until isolating one has a design of its own; matches
+        // `layersStackEffects`, Rust `active_document_view`, and the reference.
+        case .group, .layer: return true
         default: return false
         }
     }()

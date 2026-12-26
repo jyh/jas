@@ -10605,7 +10605,7 @@
         },
         "layers_panel_selection_is_container": {
           "type": "bool",
-          "description": "True when the sole selected layer item is a container: a group, a layer, or a Transformed wrapper (entered to edit its child)"
+          "description": "True when the sole selected layer item is a container (group or layer); a Transformed wrapper stays false until isolating one has a design of its own"
         },
         "layers_panel_selection_has_group": {
           "type": "bool",
