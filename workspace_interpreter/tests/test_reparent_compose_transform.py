@@ -43,9 +43,15 @@ def _index_by_id(doc):
         inner = getattr(elem, "child", None)
         if inner is not None:
             walk(inner, child_frame)
+        mask = getattr(elem, "mask", None)
+        if mask is not None and mask.subtree is not None:
+            m_frame = child_frame if mask.linked else frame.multiply(mask.unlink_transform or ident)
+            walk(mask.subtree, m_frame)
 
     for layer in doc.layers:
         walk(layer, ident)
+    for sym in getattr(doc, "symbols", ()) or ():
+        walk(sym, ident)
     return out
 
 

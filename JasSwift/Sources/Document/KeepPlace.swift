@@ -102,26 +102,39 @@ enum KeepPlace {
         _ elem: Element, _ named: [[UInt8]: Transform]
     ) -> Element {
         var cur = elem
+        var maskDelta: Transform? = nil
         if case .live(.reference(var r)) = cur {
             let key = Array(r.target.id.utf8)
             if let mTarget = named[key], let back = mTarget.inverse() {
                 let tCur = r.transform ?? .identity
                 let tNewOpt: Transform?
+                let dmOpt: Transform?
                 if let inst = r.instanceTransform {
-                    tNewOpt = inst.inverse().map { away in
-                        tCur.multiply(inst).multiply(back).multiply(away)
+                    if let away = inst.inverse() {
+                        tNewOpt = tCur.multiply(inst).multiply(back).multiply(away)
+                        dmOpt = inst.multiply(mTarget).multiply(away)
+                    } else {
+                        tNewOpt = nil
+                        dmOpt = nil
                     }
                 } else {
                     tNewOpt = tCur.multiply(back)
+                    dmOpt = mTarget
                 }
                 if let tNew = tNewOpt, transformIsFinite(tNew) {
                     r.transform = transformsNear(tNew, .identity) ? nil : tNew
                     cur = .live(.reference(r))
+                    if let dm = dmOpt, transformIsFinite(dm), !transformsNear(dm, .identity) {
+                        maskDelta = dm
+                    }
                 }
             }
         }
         if let mask = cur.mask {
-            let newSub = compensateReferences(mask.subtreeElement, named)
+            var newSub = compensateReferences(mask.subtreeElement, named)
+            if mask.linked, let dm = maskDelta {
+                newSub = applyFrameChange(newSub, dm)
+            }
             if newSub != mask.subtreeElement {
                 let updatedMask = Mask(
                     subtreeElement: newSub,
@@ -226,6 +239,7 @@ enum KeepPlace {
                 newLayers.append(layer)
             }
         }
+        var newSymbols = doc.symbols
         if !named.isEmpty {
             newLayers = newLayers.map { layer in
                 if case .layer(let l) = compensateReferences(.layer(layer), named) {
@@ -233,8 +247,11 @@ enum KeepPlace {
                 }
                 return layer
             }
+            if !doc.symbols.isEmpty {
+                newSymbols = doc.symbols.map { compensateReferences($0, named) }
+            }
         }
-        return doc.replacing(layers: newLayers)
+        return doc.replacing(layers: newLayers, symbols: newSymbols)
     }
 
     /// Apply `keepPlace` given `(oldPath, newPath)` pairs.

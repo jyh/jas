@@ -113,16 +113,21 @@ fn apply_frame_change(elem: &mut Element, m: &Transform) {
 }
 
 fn compensate_references(elem: &mut Element, named: &HashMap<String, Transform>) {
+    let mut mask_delta: Option<Transform> = None;
     if let Element::Live(LiveVariant::Reference(r)) = elem
         && let Some(m_target) = named.get(&r.target.0)
         && let Some(back) = m_target.inverse()
     {
         let t_cur = r.common.transform.unwrap_or(Transform::IDENTITY);
-        let t_new_opt = match r.transform {
-            None => Some(t_cur.multiply(&back)),
-            Some(inst) => inst
-                .inverse()
-                .map(|away| t_cur.multiply(&inst).multiply(&back).multiply(&away)),
+        let (t_new_opt, dm_opt) = match r.transform {
+            None => (Some(t_cur.multiply(&back)), Some(*m_target)),
+            Some(inst) => match inst.inverse() {
+                Some(away) => (
+                    Some(t_cur.multiply(&inst).multiply(&back).multiply(&away)),
+                    Some(inst.multiply(m_target).multiply(&away)),
+                ),
+                None => (None, None),
+            },
         };
         if let Some(t_new) = t_new_opt
             && transform_is_finite(&t_new)
@@ -132,10 +137,21 @@ fn compensate_references(elem: &mut Element, named: &HashMap<String, Transform>)
             } else {
                 Some(t_new)
             };
+            if let Some(dm) = dm_opt
+                && transform_is_finite(&dm)
+                && !transforms_near(&dm, &Transform::IDENTITY)
+            {
+                mask_delta = Some(dm);
+            }
         }
     }
     if let Some(mask) = elem.common_mut().mask.as_mut() {
         compensate_references(&mut mask.subtree, named);
+        if mask.linked
+            && let Some(dm) = mask_delta
+        {
+            apply_frame_change(&mut mask.subtree, &dm);
+        }
     }
     match elem {
         Element::Group(g) => {
@@ -234,6 +250,9 @@ pub fn keep_place(mut doc: Document, moved: &HashMap<ElementPath, Vec<Transform>
         for layer in &mut doc.layers {
             compensate_references(layer, &named);
         }
+        for sym in &mut doc.symbols {
+            compensate_references(sym, &named);
+        }
     }
     doc
 }
@@ -301,9 +320,20 @@ mod tests {
                 | Element::Live(LiveVariant::Recorded(_))
                 | Element::Live(LiveVariant::Generated(_)) => {}
             }
+            if let Some(mask) = elem.common().mask.as_ref() {
+                let m_frame = if mask.linked {
+                    child_frame
+                } else {
+                    frame.multiply(&mask.unlink_transform.unwrap_or(Transform::IDENTITY))
+                };
+                walk(&mask.subtree, m_frame, out);
+            }
         }
         for layer in &doc.layers {
             walk(layer, Transform::IDENTITY, &mut out);
+        }
+        for sym in &doc.symbols {
+            walk(sym, Transform::IDENTITY, &mut out);
         }
         out
     }

@@ -31,9 +31,16 @@ private func indexById(_ doc: Document) -> [[UInt8]: (Element, Transform)] {
         default:
             break
         }
+        if let mask = elem.mask {
+            let mFrame = mask.linked ? childFrame : frame.multiply(mask.unlinkTransform ?? .identity)
+            walk(mask.subtreeElement, mFrame)
+        }
     }
     for layer in doc.layers {
         walk(.layer(layer), .identity)
+    }
+    for sym in doc.symbols {
+        walk(sym, .identity)
     }
     return out
 }

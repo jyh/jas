@@ -104,6 +104,7 @@ def _compensate_references(elem, named: dict[str, Transform]):
     """Pass 2: adjust every ``ReferenceElem`` whose target is in ``named``."""
     ident = Transform()
     changes: dict = {}
+    mask_delta: Transform | None = None
     if isinstance(elem, ReferenceElem):
         m_target = named.get(elem.target)
         if m_target is not None:
@@ -115,12 +116,16 @@ def _compensate_references(elem, named: dict[str, Transform]):
                     t_new = t_cur.multiply(back)
                     if _is_finite(t_new):
                         changes["transform"] = None if _near(t_new, ident) else t_new
+                        mask_delta = m_target
                 else:
                     away = inst.inverse()
                     if away is not None:
                         t_new = t_cur.multiply(inst).multiply(back).multiply(away)
                         if _is_finite(t_new):
                             changes["transform"] = None if _near(t_new, ident) else t_new
+                            dm = inst.multiply(m_target).multiply(away)
+                            if _is_finite(dm) and not _near(dm, ident):
+                                mask_delta = dm
     for field in ("children", "operands"):
         kids = getattr(elem, field, None)
         if kids:
@@ -135,6 +140,8 @@ def _compensate_references(elem, named: dict[str, Transform]):
     mask = getattr(elem, "mask", None)
     if mask is not None and mask.subtree is not None:
         new_sub = _compensate_references(mask.subtree, named)
+        if mask.linked and mask_delta is not None:
+            new_sub = _apply_frame_change(new_sub, mask_delta)
         if new_sub is not mask.subtree:
             changes["mask"] = dataclasses.replace(mask, subtree=new_sub)
     return dataclasses.replace(elem, **changes) if changes else elem
@@ -182,11 +189,16 @@ def keep_place(doc, moved: dict[ElementPath, list[Transform]]):
     new_layers = tuple(
         walk(layer, (i,), []) for i, layer in enumerate(doc.layers)
     )
+    new_symbols = doc.symbols
     if named:
         new_layers = tuple(_compensate_references(layer, named) for layer in new_layers)
-    if all(a is b for a, b in zip(new_layers, doc.layers)):
+        if doc.symbols:
+            new_symbols = tuple(_compensate_references(sym, named) for sym in doc.symbols)
+    layers_same = all(a is b for a, b in zip(new_layers, doc.layers))
+    symbols_same = all(a is b for a, b in zip(new_symbols, doc.symbols))
+    if layers_same and symbols_same:
         return doc
-    return dataclasses.replace(doc, layers=new_layers)
+    return dataclasses.replace(doc, layers=new_layers, symbols=new_symbols)
 
 
 def keep_place_from_moves(
