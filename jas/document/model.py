@@ -169,10 +169,27 @@ class Model:
         # default_position.
         self.viewport_w: float = 888.0
         self.viewport_h: float = 900.0
+        self.viewport_measured: bool = False
         # Center the canvas view on the current artboard at
         # construction time using the default viewport. The first
         # canvas paint with the real viewport will re-center.
         self.center_view_on_current_artboard()
+
+    def sync_viewport_size(self, cw: float, ch: float) -> None:
+        """Record the canvas widget's reported pixel dimensions. On the
+        first positive report (``not self.viewport_measured``), mark the
+        viewport measured and run the opening view; subsequent reports
+        update ``viewport_w`` / ``viewport_h`` without resetting zoom or
+        pan — even when the first report is ``888 x 900`` (row 915).
+        """
+        if not (cw > 0.0 and ch > 0.0):
+            return
+        first = not self.viewport_measured
+        self.viewport_measured = True
+        self.viewport_w = float(cw)
+        self.viewport_h = float(ch)
+        if first:
+            self.center_view_on_current_artboard()
 
     def center_view_on_current_artboard(self) -> None:
         """Center the canvas view on the current artboard using the

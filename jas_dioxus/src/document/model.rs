@@ -541,6 +541,11 @@ pub struct Model {
     /// canvas_pane default_position width/height.
     pub viewport_w: f64,
     pub viewport_h: f64,
+    /// Whether the canvas widget has reported a positive viewport size at
+    /// least once. Replaces the old `888 × 900` sentinel check so a canvas
+    /// whose first measured size is literally `888 × 900` does not re-run the
+    /// opening view on the next resize (row 915).
+    pub viewport_measured: bool,
 }
 
 impl Default for Model {
@@ -588,6 +593,7 @@ impl Default for Model {
             view_offset_y: 0.0,
             viewport_w: 888.0,
             viewport_h: 900.0,
+            viewport_measured: false,
         }
     }
 }
@@ -658,6 +664,31 @@ impl Model {
             view_offset_y: 0.0,
             viewport_w: 888.0,
             viewport_h: 900.0,
+            viewport_measured: false,
+        }
+    }
+
+    /// Record the canvas widget's reported pixel dimensions. On the first
+    /// positive report (`!self.viewport_measured`), marks the viewport
+    /// measured and runs the opening view (`center_view_on_current_artboard`);
+    /// subsequent reports update `viewport_w` / `viewport_h` without resetting
+    /// the user's zoom or pan — even when the first report happens to be the
+    /// construction-time default `888 × 900` (row 915).
+    pub fn sync_viewport_size(
+        &mut self,
+        cw: f64,
+        ch: f64,
+        artboards_panel_selection: &[String],
+    ) {
+        if !(cw > 0.0 && ch > 0.0) {
+            return;
+        }
+        let first = !self.viewport_measured;
+        self.viewport_measured = true;
+        self.viewport_w = cw;
+        self.viewport_h = ch;
+        if first {
+            self.center_view_on_current_artboard(artboards_panel_selection);
         }
     }
 
@@ -2577,6 +2608,38 @@ mod tests {
         assert_eq!(model.zoom_level, 2.0);
         assert_eq!(model.view_offset_x, 100.0);
         assert_eq!(model.view_offset_y, 50.0);
+    }
+
+    #[test]
+    fn sync_viewport_size_first_report_888x900_does_not_reset_pan_on_resize() {
+        let mut model = Model::default();
+        assert!(!model.viewport_measured);
+        // Displace offset before the first positive report so centering is observed.
+        model.view_offset_x = 99.0;
+        model.view_offset_y = 77.0;
+        // Zero and NaN reports must not mark the viewport measured or move pan.
+        model.sync_viewport_size(0.0, 0.0, &[]);
+        model.sync_viewport_size(f64::NAN, 900.0, &[]);
+        assert!(!model.viewport_measured);
+        assert_eq!((model.view_offset_x, model.view_offset_y), (99.0, 77.0));
+        // First positive report is literally the default 888x900: runs opening
+        // centering once (99, 77 -> 138, 54) and flips the measured flag.
+        model.sync_viewport_size(888.0, 900.0, &[]);
+        assert!(model.viewport_measured);
+        assert_eq!((model.viewport_w, model.viewport_h), (888.0, 900.0));
+        assert_eq!((model.zoom_level, model.view_offset_x, model.view_offset_y), (1.0, 138.0, 54.0));
+        // User pans and zooms.
+        model.zoom_level = 2.5;
+        model.view_offset_x = -140.0;
+        model.view_offset_y = -65.0;
+        // Second report (resize) updates viewport dimensions only; pan/zoom hold.
+        model.sync_viewport_size(1024.0, 768.0, &[]);
+        assert_eq!((model.viewport_w, model.viewport_h), (1024.0, 768.0));
+        assert_eq!((model.zoom_level, model.view_offset_x, model.view_offset_y), (2.5, -140.0, -65.0));
+        // A later report of 888x900 also keeps the user's pan/zoom.
+        model.sync_viewport_size(888.0, 900.0, &[]);
+        assert_eq!((model.viewport_w, model.viewport_h), (888.0, 900.0));
+        assert_eq!((model.zoom_level, model.view_offset_x, model.view_offset_y), (2.5, -140.0, -65.0));
     }
 
     // ── Phase 4b: id->element index companion ───────────────────────────

@@ -84,6 +84,7 @@ private func setField(_ model: Model, _ field: String, _ val: Value) -> Bool {
     view.frame = NSRect(x: 0, y: 0, width: 200, height: 200)
     let model = Model(document: doc)
     model.viewportW = 200; model.viewportH = 200
+    model.viewportMeasured = true
     model.zoomLevel = 1.0; model.viewOffsetX = 0; model.viewOffsetY = 0
     view.document = doc
     view.controller = Controller(model: model)

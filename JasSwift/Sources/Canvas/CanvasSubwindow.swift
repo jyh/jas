@@ -4050,28 +4050,15 @@ class CanvasNSView: NSView {
         // and pan. Per ZOOM_TOOL.md §Anchor and clamp math.
         ctx.setFillColor(canvasBackgroundColor)
         ctx.fill(bounds)
-        // Sync model viewport size with the current canvas bounds.
-        // First-time viewport syncs re-center on the active artboard
-        // (the construction-time default 888x900 is replaced).
+        // Sync model viewport size with the current canvas bounds. The first
+        // positive report re-centers on the active artboard once (tracked by
+        // `model.viewportMeasured`, not by comparing against 888x900).
         if let model = controller?.model {
             let cw = Double(bounds.width)
             let ch = Double(bounds.height)
             if cw > 0 && ch > 0 {
-                let wasDefault = abs(model.viewportW - 888.0) < 0.5
-                    && abs(model.viewportH - 900.0) < 0.5
-                // Dedupe: @Published fires on every assignment, even
-                // when the new value equals the old. Without these
-                // guards, every canvas redraw publishes a Model
-                // change, which re-renders every panel that observes
-                // the model — and that re-render mid-gesture resets
-                // SwiftUI's tap counter, breaking double-click on
-                // library swatches.
-                if model.viewportW != cw { model.viewportW = cw }
-                if model.viewportH != ch { model.viewportH = ch }
-                if wasDefault {
-                    model.centerViewOnCurrentArtboard(
-                        artboardsPanelSelection: artboardsPanelSelectionIds(model))
-                }
+                let sel = model.viewportMeasured ? [] : artboardsPanelSelectionIds(model)
+                model.syncViewportSize(width: cw, height: ch, artboardsPanelSelection: sel)
             }
         }
         // Apply view transform: zoom + pan. Layers 2-9 draw in
