@@ -2059,7 +2059,8 @@ class Controller:
         doc = self._model.document
         elem = doc.get_element(path)
         if isinstance(elem, Path):
-            new_elem = _move_path_handle(elem, anchor_idx, handle_type, dx, dy)
+            ldx, ldy = _document_delta_to_local(doc, path, dx, dy)
+            new_elem = _move_path_handle(elem, anchor_idx, handle_type, ldx, ldy)
             self._model.edit_document(doc.replace_element(path, new_elem))
 
     def hide_selection(self) -> None:

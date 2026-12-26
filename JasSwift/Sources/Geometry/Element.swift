@@ -3535,6 +3535,21 @@ private func pathAnchorPoints(_ d: [PathCommand]) -> [(Double, Double)] {
 /// (`closedPathTwins`) and share their handles: the start's in-handle is on
 /// the closing curve, and the closing endpoint's out-handle is on the first
 /// segment. Twin of Rust's `handle_sites`.
+private func pathCmdAnchor(_ cmd: PathCommand) -> (Double, Double)? {
+    switch cmd {
+    case .moveTo(let x, let y),
+         .lineTo(let x, let y),
+         .curveTo(_, _, _, _, let x, let y),
+         .smoothCurveTo(_, _, let x, let y),
+         .quadTo(_, _, let x, let y),
+         .smoothQuadTo(let x, let y),
+         .arcTo(_, _, _, _, _, let x, let y):
+        return (x, y)
+    case .closePath:
+        return nil
+    }
+}
+
 private func handleSites(_ d: [PathCommand], anchorIdx: Int) -> (in: Int?, out: Int?) {
     var cmdIndices: [Int] = []
     for (ci, cmd) in d.enumerated() {
@@ -3543,18 +3558,25 @@ private func handleSites(_ d: [PathCommand], anchorIdx: Int) -> (in: Int?, out: 
     }
     guard anchorIdx >= 0, anchorIdx < cmdIndices.count else { return (nil, nil) }
     let ci = cmdIndices[anchorIdx]
-    func curve(_ c: Int) -> Int? {
+    func inCurve(_ c: Int) -> Int? {
+        guard c < d.count else { return nil }
+        switch d[c] {
+        case .curveTo, .smoothCurveTo: return c
+        default: return nil
+        }
+    }
+    func outCurve(_ c: Int) -> Int? {
         guard c < d.count, case .curveTo = d[c] else { return nil }
         return c
     }
     let twins = closedPathTwins(d)
     let inSite: Int?
-    if case .curveTo = d[ci] {
+    if inCurve(ci) != nil {
         inSite = ci
     } else {
-        inSite = twins.first { $0.0 == anchorIdx }.flatMap { curve(cmdIndices[$0.1]) }
+        inSite = twins.first { $0.0 == anchorIdx }.flatMap { inCurve(cmdIndices[$0.1]) }
     }
-    let outSite = curve(ci + 1) ?? twins.first { $0.1 == anchorIdx }.flatMap { curve(cmdIndices[$0.0] + 1) }
+    let outSite = outCurve(ci + 1) ?? twins.first { $0.1 == anchorIdx }.flatMap { outCurve(cmdIndices[$0.0] + 1) }
     return (inSite, outSite)
 }
 
@@ -3567,22 +3589,21 @@ public func pathHandlePositions(_ d: [PathCommand], anchorIdx: Int)
     }
     guard anchorIdx >= 0, anchorIdx < cmdIndices.count else { return (nil, nil) }
     let ci = cmdIndices[anchorIdx]
-    let ax: Double, ay: Double
-    switch d[ci] {
-    case .moveTo(let x, let y), .lineTo(let x, let y):
-        ax = x; ay = y
-    case .curveTo(_, _, _, _, let x, let y):
-        ax = x; ay = y
-    default:
-        return (nil, nil)
-    }
+    guard let (ax, ay) = pathCmdAnchor(d[ci]) else { return (nil, nil) }
     func off(_ hx: Double, _ hy: Double) -> (Double, Double)? {
         (abs(hx - ax) > 0.01 || abs(hy - ay) > 0.01) ? (hx, hy) : nil
     }
     let sites = handleSites(d, anchorIdx: anchorIdx)
-    // Incoming handle: (x2, y2) of the in-site curve
+    // Incoming handle: (x2, y2) of the in-site curve or smoothCurveTo
     var hIn: (Double, Double)? = nil
-    if let c = sites.in, case .curveTo(_, _, let x2, let y2, _, _) = d[c] { hIn = off(x2, y2) }
+    if let c = sites.in {
+        switch d[c] {
+        case .curveTo(_, _, let x2, let y2, _, _),
+             .smoothCurveTo(let x2, let y2, _, _):
+            hIn = off(x2, y2)
+        default: break
+        }
+    }
     // Outgoing handle: (x1, y1) of the out-site curve
     var hOut: (Double, Double)? = nil
     if let c = sites.out, case .curveTo(let x1, let y1, _, _, _, _) = d[c] { hOut = off(x1, y1) }
@@ -3611,23 +3632,25 @@ public func movePathHandle(_ d: [PathCommand], anchorIdx: Int, handleType: Strin
     }
     guard anchorIdx >= 0, anchorIdx < cmdIndices.count else { return d }
     let ci = cmdIndices[anchorIdx]
-    let ax: Double, ay: Double
-    switch d[ci] {
-    case .moveTo(let x, let y), .lineTo(let x, let y):
-        ax = x; ay = y
-    case .curveTo(_, _, _, _, let x, let y):
-        ax = x; ay = y
-    default:
-        return d
-    }
+    guard let (ax, ay) = pathCmdAnchor(d[ci]) else { return d }
     let sites = handleSites(d, anchorIdx: anchorIdx)
     var cmds = d
     if handleType == "in" {
-        if let c = sites.in, case .curveTo(let x1, let y1, let x2, let y2, let x, let y) = cmds[c] {
-            let nhx = x2 + dx, nhy = y2 + dy
-            cmds[c] = .curveTo(x1: x1, y1: y1, x2: nhx, y2: nhy, x: x, y: y)
-            // Rotate opposite (out) handle to stay collinear, keep its distance
-            if let o = sites.out,
+        if let c = sites.in {
+            let moved: (Double, Double)?
+            switch cmds[c] {
+            case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+                let nhx = x2 + dx, nhy = y2 + dy
+                cmds[c] = .curveTo(x1: x1, y1: y1, x2: nhx, y2: nhy, x: x, y: y)
+                moved = (nhx, nhy)
+            case .smoothCurveTo(let x2, let y2, let x, let y):
+                let nhx = x2 + dx, nhy = y2 + dy
+                cmds[c] = .smoothCurveTo(x2: nhx, y2: nhy, x: x, y: y)
+                moved = (nhx, nhy)
+            default:
+                moved = nil
+            }
+            if let (nhx, nhy) = moved, let o = sites.out,
                case .curveTo(let ox1, let oy1, let nx2, let ny2, let nx, let ny) = cmds[o] {
                 let (rx, ry) = reflectHandleKeepDistance(ax: ax, ay: ay, nhx: nhx, nhy: nhy, oppHx: ox1, oppHy: oy1)
                 cmds[o] = .curveTo(x1: rx, y1: ry, x2: nx2, y2: ny2, x: nx, y: ny)
@@ -3638,10 +3661,16 @@ public func movePathHandle(_ d: [PathCommand], anchorIdx: Int, handleType: Strin
             let nhx = x1 + dx, nhy = y1 + dy
             cmds[o] = .curveTo(x1: nhx, y1: nhy, x2: x2, y2: y2, x: x, y: y)
             // Rotate opposite (in) handle to stay collinear, keep its distance
-            if let c = sites.in,
-               case .curveTo(let cx1, let cy1, let cx2, let cy2, let cx, let cy) = cmds[c] {
-                let (rx, ry) = reflectHandleKeepDistance(ax: ax, ay: ay, nhx: nhx, nhy: nhy, oppHx: cx2, oppHy: cy2)
-                cmds[c] = .curveTo(x1: cx1, y1: cy1, x2: rx, y2: ry, x: cx, y: cy)
+            if let c = sites.in {
+                switch cmds[c] {
+                case .curveTo(let cx1, let cy1, let cx2, let cy2, let cx, let cy):
+                    let (rx, ry) = reflectHandleKeepDistance(ax: ax, ay: ay, nhx: nhx, nhy: nhy, oppHx: cx2, oppHy: cy2)
+                    cmds[c] = .curveTo(x1: cx1, y1: cy1, x2: rx, y2: ry, x: cx, y: cy)
+                case .smoothCurveTo(let cx2, let cy2, let cx, let cy):
+                    let (rx, ry) = reflectHandleKeepDistance(ax: ax, ay: ay, nhx: nhx, nhy: nhy, oppHx: cx2, oppHy: cy2)
+                    cmds[c] = .smoothCurveTo(x2: rx, y2: ry, x: cx, y: cy)
+                default: break
+                }
             }
         }
     }
@@ -3654,8 +3683,14 @@ public func movePathHandleIndependent(_ d: [PathCommand], anchorIdx: Int, handle
     let sites = handleSites(d, anchorIdx: anchorIdx)
     var cmds = d
     if handleType == "in" {
-        if let c = sites.in, case .curveTo(let x1, let y1, let x2, let y2, let x, let y) = cmds[c] {
-            cmds[c] = .curveTo(x1: x1, y1: y1, x2: x2 + dx, y2: y2 + dy, x: x, y: y)
+        if let c = sites.in {
+            switch cmds[c] {
+            case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+                cmds[c] = .curveTo(x1: x1, y1: y1, x2: x2 + dx, y2: y2 + dy, x: x, y: y)
+            case .smoothCurveTo(let x2, let y2, let x, let y):
+                cmds[c] = .smoothCurveTo(x2: x2 + dx, y2: y2 + dy, x: x, y: y)
+            default: break
+            }
         }
     } else if handleType == "out" {
         if let o = sites.out, case .curveTo(let x1, let y1, let x2, let y2, let x, let y) = cmds[o] {
@@ -3683,24 +3718,12 @@ public func convertCornerToSmooth(_ d: [PathCommand], anchorIdx: Int,
     }
     guard anchorIdx >= 0, anchorIdx < cmdIndices.count else { return d }
     let ci = cmdIndices[anchorIdx]
-    let ax: Double, ay: Double
-    switch d[ci] {
-    case .moveTo(let x, let y), .lineTo(let x, let y):
-        ax = x; ay = y
-    case .curveTo(_, _, _, _, let x, let y):
-        ax = x; ay = y
-    default:
-        return d
-    }
+    guard let (ax, ay) = pathCmdAnchor(d[ci]) else { return d }
     // Reflected handle: mirror (hx, hy) through the anchor.
     let rhx = 2.0 * ax - hx
     let rhy = 2.0 * ay - hy
     func endOf(_ c: Int) -> (Double, Double) {
-        switch d[c] {
-        case .moveTo(let x, let y), .lineTo(let x, let y): return (x, y)
-        case .curveTo(_, _, _, _, let x, let y): return (x, y)
-        default: return (ax, ay)
-        }
+        pathCmdAnchor(d[c]) ?? (ax, ay)
     }
     func segment(_ c: Int) -> Int? {
         guard c < d.count else { return nil }
@@ -3742,6 +3765,8 @@ public func convertCornerToSmooth(_ d: [PathCommand], anchorIdx: Int,
             cmds[c] = .curveTo(x1: px, y1: py, x2: rhx, y2: rhy, x: x, y: y)
         case .curveTo(let x1, let y1, _, _, let x, let y):
             cmds[c] = .curveTo(x1: x1, y1: y1, x2: rhx, y2: rhy, x: x, y: y)
+        case .smoothCurveTo(_, _, let x, let y):
+            cmds[c] = .smoothCurveTo(x2: rhx, y2: rhy, x: x, y: y)
         default:
             break
         }
@@ -3774,20 +3799,18 @@ public func convertSmoothToCorner(_ d: [PathCommand], anchorIdx: Int) -> [PathCo
     }
     guard anchorIdx >= 0, anchorIdx < cmdIndices.count else { return d }
     let ci = cmdIndices[anchorIdx]
-    let ax: Double, ay: Double
-    switch d[ci] {
-    case .moveTo(let x, let y), .lineTo(let x, let y):
-        ax = x; ay = y
-    case .curveTo(_, _, _, _, let x, let y):
-        ax = x; ay = y
-    default:
-        return d
-    }
+    guard let (ax, ay) = pathCmdAnchor(d[ci]) else { return d }
     let sites = handleSites(d, anchorIdx: anchorIdx)
     var cmds = d
     // Collapse the incoming handle (x2, y2) to the anchor.
-    if let c = sites.in, case .curveTo(let x1, let y1, _, _, let x, let y) = cmds[c] {
-        cmds[c] = .curveTo(x1: x1, y1: y1, x2: ax, y2: ay, x: x, y: y)
+    if let c = sites.in {
+        switch cmds[c] {
+        case .curveTo(let x1, let y1, _, _, let x, let y):
+            cmds[c] = .curveTo(x1: x1, y1: y1, x2: ax, y2: ay, x: x, y: y)
+        case .smoothCurveTo(_, _, let x, let y):
+            cmds[c] = .smoothCurveTo(x2: ax, y2: ay, x: x, y: y)
+        default: break
+        }
     }
     // Collapse the outgoing handle (x1, y1) to the anchor.
     if let o = sites.out, case .curveTo(_, _, let x2, let y2, let x, let y) = cmds[o] {
