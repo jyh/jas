@@ -3765,6 +3765,8 @@ func findElementById(_ doc: Document, _ id: String) -> Element? {
             for child in l.children {
                 if let found = walk(child) { return found }
             }
+        case .live(.transformed(let t)):
+            if let found = walk(t.child) { return found }
         default:
             break
         }

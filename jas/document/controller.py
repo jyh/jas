@@ -91,6 +91,8 @@ def _find_element_by_id(document, id: str) -> Element | None:
                 found = walk(child)
                 if found is not None:
                     return found
+        elif isinstance(elem, TransformedElem):
+            return walk(elem.child)
         return None
 
     # Symbols first, in sorted-by-id order (the §2 deterministic-order rule).

@@ -361,6 +361,8 @@ pub(crate) fn find_element_by_id(doc: &Document, id: &str) -> Option<Element> {
                     return Some(found);
                 }
             }
+        } else if let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = elem {
+            return walk(&t.child, id);
         }
         None
     }

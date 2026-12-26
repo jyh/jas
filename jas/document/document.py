@@ -324,6 +324,9 @@ class Document:
         Mirrors Rust's ``geometry::element::resolved_bounds_with`` (with the
         ``Element::bounds`` leaf):
         - A live copy answers with what it draws (``ReferenceElem.drawn``).
+        - A ``TransformedElem`` resolves its child's bounds and boxes them
+          through ``child_to_wrapper()`` so non-polygon children such as
+          ``Text`` and ``Line`` keep their bounding box under a scale wrapper.
         - Any other live element with ``evaluate_with`` (including
           ``CompoundShape``, whose operands may hold a live copy) evaluates
           with the document's resolver (built lazily once per ``bounds()``
@@ -334,7 +337,7 @@ class Document:
           none occupies anything.
         - Any other element returns its own ``bounds()``.
         """
-        from geometry.element import ReferenceElem, Within
+        from geometry.element import ReferenceElem, TransformedElem, Within, aabb_through
         from geometry.live import DEFAULT_PRECISION, resolver_from_document
 
         # Iterative post-order evaluation so deep group/reference chains
@@ -343,47 +346,55 @@ class Document:
         result_stack: list[tuple[float, float, float, float] | None] = []
 
         def _push_node(cur, cur_resolver, depth: int) -> None:
-            if isinstance(cur, ReferenceElem):
-                if cur_resolver is None:
-                    if resolver_box[0] is None:
-                        resolver_box[0] = resolver_from_document(self)
-                    cur_resolver = resolver_box[0]
-                if depth >= 64:
-                    result_stack.append(None)
+            while True:
+                if isinstance(cur, ReferenceElem):
+                    if cur_resolver is None:
+                        if resolver_box[0] is None:
+                            resolver_box[0] = resolver_from_document(self)
+                        cur_resolver = resolver_box[0]
+                    if depth >= 64:
+                        result_stack.append(None)
+                        return
+                    original = cur.drawn(cur_resolver)
+                    if original is None:
+                        result_stack.append(None)
+                        return
+                    stack.append(("ref", original, None, None, None, depth))
+                    cur_resolver = Within(cur_resolver, cur.target)
+                    cur = original
+                    depth += 1
+                    continue
+                if isinstance(cur, TransformedElem):
+                    stack.append(("transformed", cur, None, None, None, depth))
+                    cur = cur.child
+                    continue
+                if callable(getattr(cur, "evaluate_with", None)):
+                    if cur_resolver is None:
+                        if resolver_box[0] is None:
+                            resolver_box[0] = resolver_from_document(self)
+                        cur_resolver = resolver_box[0]
+                    rings = cur.evaluate_with(DEFAULT_PRECISION, cur_resolver, set())
+                    min_x = min_y = float("inf")
+                    max_x = max_y = float("-inf")
+                    found = False
+                    for ring in rings:
+                        for x, y in ring:
+                            if x < min_x:
+                                min_x = x
+                            if y < min_y:
+                                min_y = y
+                            if x > max_x:
+                                max_x = x
+                            if y > max_y:
+                                max_y = y
+                            found = True
+                    result_stack.append(None if not found else (min_x, min_y, max_x - min_x, max_y - min_y))
                     return
-                original = cur.drawn(cur_resolver)
-                if original is None:
-                    result_stack.append(None)
+                if isinstance(cur, Group):
+                    stack.append(["group", cur, cur_resolver, list(cur.children), 0, None, depth])
                     return
-                stack.append(("ref", original, None, None, None, depth))
-                _push_node(original, Within(cur_resolver, cur.target), depth + 1)
+                result_stack.append(cur.bounds())
                 return
-            if callable(getattr(cur, "evaluate_with", None)):
-                if cur_resolver is None:
-                    if resolver_box[0] is None:
-                        resolver_box[0] = resolver_from_document(self)
-                    cur_resolver = resolver_box[0]
-                rings = cur.evaluate_with(DEFAULT_PRECISION, cur_resolver, set())
-                min_x = min_y = float("inf")
-                max_x = max_y = float("-inf")
-                found = False
-                for ring in rings:
-                    for x, y in ring:
-                        if x < min_x:
-                            min_x = x
-                        if y < min_y:
-                            min_y = y
-                        if x > max_x:
-                            max_x = x
-                        if y > max_y:
-                            max_y = y
-                        found = True
-                result_stack.append(None if not found else (min_x, min_y, max_x - min_x, max_y - min_y))
-                return
-            if isinstance(cur, Group):
-                stack.append(["group", cur, cur_resolver, list(cur.children), 0, None, depth])
-                return
-            result_stack.append(cur.bounds())
 
         _push_node(node, resolver_box[0], 0)
         while stack:
@@ -393,6 +404,13 @@ class Document:
                 original = top[1]
                 own = result_stack.pop()
                 result_stack.append(None if own is None else box_in_parent(original, own))
+            elif top[0] == "transformed":
+                stack.pop()
+                wrapper = top[1]
+                own = result_stack.pop()
+                result_stack.append(
+                    None if own is None else aabb_through(own, wrapper.child_to_wrapper())
+                )
             else:
                 children = top[3]
                 idx = top[4]

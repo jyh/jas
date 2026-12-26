@@ -1223,6 +1223,8 @@ class CrossLanguageTest(absltest.TestCase):
             return None
 
         def _mask_child_ids(elem):
+            while isinstance(elem, TransformedElem) and elem.mask is None:
+                elem = elem.child
             if elem is None or elem.mask is None:
                 return []
             sub = elem.mask.subtree

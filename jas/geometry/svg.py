@@ -4658,11 +4658,16 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                         if own is None:
                             own = transform
                         scale_strokes = node.get("data-jas-scale-strokes") == "true"
+                        src_child = src_children[0]
+                        wrap_id = eid
+                        if wrap_id is None and getattr(src_child, "id", None) is not None:
+                            wrap_id = src_child.id
+                            src_child = dataclasses.replace(src_child, id=None)
                         return TransformedElem(
-                            child=src_children[0],
+                            child=src_child,
                             matrix=matrix,
                             scale_strokes=scale_strokes,
-                            id=eid,
+                            id=wrap_id,
                             name=name,
                             opacity=opacity,
                             transform=own,
@@ -4694,11 +4699,16 @@ def _parse_element_body(node: ET.Element, inherited: dict[str, str]) -> Element 
                 matrix = transform if transform is not None else Transform()
                 own = None
             scale_strokes = node.get("data-jas-scale-strokes") == "true"
+            wrap_child = children[0]
+            wrap_id = eid
+            if wrap_id is None and getattr(wrap_child, "id", None) is not None:
+                wrap_id = wrap_child.id
+                wrap_child = dataclasses.replace(wrap_child, id=None)
             return TransformedElem(
-                child=children[0],
+                child=wrap_child,
                 matrix=matrix,
                 scale_strokes=scale_strokes,
-                id=eid,
+                id=wrap_id,
                 name=name,
                 opacity=opacity,
                 transform=own,
@@ -14387,6 +14397,36 @@ def _clone_et_tree(root: ET.Element) -> ET.Element:
     return root_copy
 
 
+def _hoist_legacy_transformed_ids(root: ET.Element) -> None:
+    """Hoist `id` from a legacy `<g data-jas-live="transformed">` child onto the
+    wrapper before `_open_uses`, post-order so nested legacy wrappers hoist all
+    the way out and both canvas targets and `<defs>` symbol masters stay live.
+    Mirrors Rust `hoist_legacy_transformed_ids` and Swift `hoistLegacyTransformedIds`."""
+    post: list[ET.Element] = []
+    stack: list[ET.Element] = [root]
+    while stack:
+        nd = stack.pop()
+        post.append(nd)
+        stack.extend(nd)
+    for nd in reversed(post):
+        if _strip_ns(nd.tag) != "g" or nd.attrib.get("data-jas-live") != "transformed":
+            continue
+        if nd.attrib.get("id") is not None:
+            continue
+        src = None
+        for ch in nd:
+            if _strip_ns(ch.tag) == "g" and ch.attrib.get("data-jas-transformed-source") == "true":
+                src = ch
+                break
+        container = src if src is not None else nd
+        kids = [c for c in container if _strip_ns(c.tag) not in ("title", "desc", "metadata")]
+        if len(kids) == 1:
+            cid = kids[0].attrib.get("id")
+            if cid is not None:
+                nd.attrib["id"] = cid
+                del kids[0].attrib["id"]
+
+
 def _open_uses(root: ET.Element) -> bool:
     """Open `<use>` elements whose target cannot stay a live reference
     (mirroring Rust `foreign::open_uses`, Row 639). Returns True if any `<use>`
@@ -17833,6 +17873,7 @@ def _svg_root_to_document(
     _USER_UNIT_SCALE = _root_user_unit_pt(root)
     _DEFAULT_MITER_LIMIT = 10.0 if _is_old_jas_svg(svg, mended_svg=mended_svg, added_prefixes=added_prefixes) else 4.0
     try:
+        _hoist_legacy_transformed_ids(root)
         _opened_uses = _open_uses(root)
         if use_css_ctx is not None:
             _reapply_css_vars_in_opened_uses(root, use_css_ctx)

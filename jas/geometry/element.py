@@ -2202,6 +2202,15 @@ class TransformedElem(LiveElement):
         ``self.matrix``."""
         return aabb_through(self.child.bounds(), self.child_to_wrapper())
 
+    def evaluate_with(self, precision: float, resolver: ElementResolver,
+                      visiting: set):
+        """The child's region, mapped into the wrapper's coordinates. Mirrors
+        Rust ``TransformedElem::evaluate_with``."""
+        from geometry.live import element_to_polygon_set_with
+        local = element_to_polygon_set_with(self.child, precision, resolver, visiting)
+        m = self.child_to_wrapper()
+        return [[m.apply_point(x, y) for (x, y) in ring] for ring in local]
+
     def release(self) -> tuple["Element", ...]:
         """Releasing the operation returns the child unchanged."""
         return (self.child,)
@@ -2782,6 +2791,8 @@ def clear_ids(elem: Element) -> Element:
     if isinstance(elem, CompoundShape):
         cleared_operands = tuple(clear_ids(o) for o in elem.operands)
         return dataclasses.replace(elem, id=None, operands=cleared_operands)
+    if isinstance(elem, TransformedElem):
+        return dataclasses.replace(elem, id=None, child=clear_ids(elem.child))
     if hasattr(elem, "id"):
         return dataclasses.replace(elem, id=None)
     # Elements without an id field are returned unchanged.

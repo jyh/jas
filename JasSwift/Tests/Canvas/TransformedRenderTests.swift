@@ -324,7 +324,9 @@ private func measure(_ buf: [UInt8]) -> (vertical: [Double], horizontal: [Double
     #expect(svg.contains("<rect x=\"8\" y=\"12\" width=\"32\" height=\"48\""), "drawn rect must hold mapped geometry: \(svg)")
     #expect(svg.contains("data-jas-transformed-source=\"true\""), "source child must ride hidden: \(svg)")
     #expect(svg.components(separatedBy: "id=\"c\"").count - 1 == 1, "drawn shape must not duplicate child id: \(svg)")
-    #expect(svgToDocument(svg).layers[0].children == doc.layers[0].children, "round-trip must restore operation whole: \(svg)")
+    let hoistedChild = child.withId(nil)
+    let expectedW = TransformedElem(child: hoistedChild, matrix: .scale(2, 3), scaleStrokes: false, id: "c")
+    #expect(svgToDocument(svg).layers[0].children == [.live(.transformed(expectedW))], "round-trip must hoist child id and restore operation whole: \(svg)")
 
     let moved = TransformedElem(child: child, matrix: .scale(2, 3), scaleStrokes: false,
                                 id: "w", transform: .translate(6, 9))
@@ -340,7 +342,8 @@ private func measure(_ buf: [UInt8]) -> (vertical: [Double], horizontal: [Double
                         selectedLayer: 0, selection: [])
     let svg3 = documentToSvg(doc3)
     #expect(svg3.contains("<path d=\""), "sheared OFF rect draws as path: \(svg3)")
-    #expect(svgToDocument(svg3).layers[0].children == doc3.layers[0].children)
+    let expectedSheared = TransformedElem(child: hoistedChild, matrix: .shear(0.5, 0), scaleStrokes: false, id: "c")
+    #expect(svgToDocument(svg3).layers[0].children == [.live(.transformed(expectedSheared))])
 
     let master: Element = .rect(Rect(x: 3, y: 3, width: 12, height: 12,
                                      fill: Fill(color: Color(r: 1, g: 0, b: 0)),
@@ -441,8 +444,8 @@ private func docOf(_ children: [Element], _ selection: [ElementSelection]) -> Do
         let doc = docOf([strokedRounded("r")], [ElementSelection.partial([0, 0], [1])])
         let out = wrapScaleOverPaths(doc, [[0, 0]], .scale(1.5, 1.5), scaleStrokes: flag, corners: nil)
         guard case .live(.transformed(let w)) = out.getElement([0, 0]) else { Issue.record("a wrapper"); return }
-        #expect(w.child == strokedRounded("r"))
-        #expect(w.matrix == .scale(1.5, 1.5) && w.scaleStrokes == flag && w.transform == nil && w.id == nil)
+        #expect(w.child == strokedRounded("r").withId(nil))
+        #expect(w.matrix == .scale(1.5, 1.5) && w.scaleStrokes == flag && w.transform == nil && w.id == "r")
         #expect(out.selection == [ElementSelection.all([0, 0])], "a partial entry becomes the whole wrapper")
     }
 }

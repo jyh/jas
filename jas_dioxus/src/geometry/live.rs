@@ -314,6 +314,7 @@ fn subtree_has_reference(elem: &Rc<Element>) -> bool {
         Element::Live(LiveVariant::CompoundShape(cs)) => {
             cs.operands.iter().any(subtree_has_reference)
         }
+        Element::Live(LiveVariant::Transformed(t)) => subtree_has_reference(&t.child),
         Element::Group(g) => g.children.iter().any(subtree_has_reference),
         Element::Layer(l) => l.children.iter().any(subtree_has_reference),
         // Leaf geometry kinds own no element subtree.

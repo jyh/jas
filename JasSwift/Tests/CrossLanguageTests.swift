@@ -1851,7 +1851,11 @@ private func preservationPinReport(
     }
 
     func maskChildIds(_ el: Element?) -> [String] {
-        guard let m = el?.mask else { return [] }
+        var cur = el
+        while case .live(.transformed(let t)) = cur, cur?.mask == nil {
+            cur = t.child
+        }
+        guard let m = cur?.mask else { return [] }
         if case .group(let g) = m.subtreeElement {
             return g.children.compactMap(\.id)
         }

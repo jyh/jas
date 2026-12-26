@@ -150,18 +150,24 @@ pub fn keeps_its_operation(child: &Element) -> bool {
 
 /// `elem` in the place of a wrapper that wore `worn`, looking as it did. It
 /// wears that itself, or, where it cannot, a group round it does (the rule of
-/// [`crate::geometry::live::ReferenceElem::detached`]). The wrapper's id, name
-/// and lock end with it.
+/// [`crate::geometry::live::ReferenceElem::detached`]). If `elem` has no id of
+/// its own, the wrapper's id is handed back to the released element (or its
+/// wrapping group) so live copies keep their target; the wrapper's name and
+/// lock end with it.
 pub fn wearing(worn: &CommonProps, mut elem: Element) -> Element {
     let own = elem.common_mut();
     let blends = own.mode != BlendMode::Normal;
+    let handed_id = if own.id.is_none() { worn.id.clone() } else { None };
     if worn.mask.is_some() || blends && (worn.opacity < 1.0 || worn.mode != BlendMode::Normal) {
-        let common = CommonProps { id: None, name: None, locked: false, ..worn.clone() };
+        let common = CommonProps { id: handed_id, name: None, locked: false, ..worn.clone() };
         return Element::Group(GroupElem { children: vec![Rc::new(elem)], common, isolated_blending: false, knockout_group: false });
     }
     if !blends { own.mode = worn.mode; }
     own.opacity *= worn.opacity;
     own.visibility = own.visibility.min(worn.visibility);
+    if let Some(id) = handed_id {
+        own.id = Some(id);
+    }
     if let Some(over) = worn.transform {
         place_under(own, &over);
     }

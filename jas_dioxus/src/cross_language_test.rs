@@ -6994,7 +6994,13 @@ pub(crate) mod tests {
         }
 
         fn mask_child_ids(el: Option<&Element>) -> Vec<String> {
-            let Some(el) = el else { return Vec::new() };
+            let Some(mut el) = el else { return Vec::new() };
+            while let Element::Live(crate::geometry::live::LiveVariant::Transformed(t)) = el {
+                if el.common().mask.is_some() {
+                    break;
+                }
+                el = &t.child;
+            }
             let Some(m) = el.common().mask.as_ref() else { return Vec::new() };
             m.subtree
                 .children()

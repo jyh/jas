@@ -779,6 +779,7 @@ private func collectRefIds(_ elem: Element, into index: inout IdIndex) {
     switch elem {
     case .group(let g): for c in g.children { collectRefIds(c, into: &index) }
     case .layer(let l): for c in l.children { collectRefIds(c, into: &index) }
+    case .live(.transformed(let t)): collectRefIds(t.child, into: &index)
     default: break
     }
 }

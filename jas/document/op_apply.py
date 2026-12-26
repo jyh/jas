@@ -1581,8 +1581,11 @@ def wrap_scale_over_paths_with_remap(doc, paths, matrix, scale_strokes: bool, co
             )
         else:
             child = _scale_corners(elem, *corners) if corners is not None else elem
+            lifted_id = getattr(child, "id", None)
+            if lifted_id is not None:
+                child = dataclasses.replace(child, id=None)
             wrapped = TransformedElem(
-                child=child, matrix=matrix, scale_strokes=scale_strokes
+                child=child, matrix=matrix, scale_strokes=scale_strokes, id=lifted_id
             )
             steps.append(PathRemap.unpack_group(path, 1).inverse())
         new_doc = new_doc.replace_element(path, wrapped)

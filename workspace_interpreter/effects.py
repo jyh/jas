@@ -2909,7 +2909,7 @@ def _resolved_bounds_with(node, doc, resolver_box, leaf):
     ``geometry.live`` when one is actually met); a container (``Group`` /
     ``Layer``) unions the children that occupy something; any other element
     answers with ``leaf``."""
-    from geometry.element import ReferenceElem
+    from geometry.element import ReferenceElem, TransformedElem, aabb_through
     if isinstance(node, ReferenceElem):
         from geometry.element import Within
         from geometry.live import resolver_from_document
@@ -2918,6 +2918,9 @@ def _resolved_bounds_with(node, doc, resolver_box, leaf):
         original = node.drawn(resolver_box[0])
         own = None if original is None else _resolved_bounds_with(original, doc, [Within(resolver_box[0], node.target)], leaf)
         return None if own is None else _box_in_parent(original, own)
+    if isinstance(node, TransformedElem):
+        own = _resolved_bounds_with(node.child, doc, resolver_box, leaf)
+        return None if own is None else aabb_through(own, node.child_to_wrapper())
     if _is_resolver_live(node):
         from geometry.live import DEFAULT_PRECISION, resolver_from_document
         if resolver_box[0] is None:

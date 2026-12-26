@@ -2024,7 +2024,9 @@ func wrapScaleOverPathsWithRemap(
             var child = elem
             if let (sxAbs, syAbs) = corners { child = scaleElemCorners(child, sxAbs, syAbs) }
             steps.append(.rewrapGroup(path: path, childCount: 1))
-            wrapped = .live(.transformed(TransformedElem(child: child, matrix: matrix, scaleStrokes: scaleStrokes)))
+            let liftedId = child.id
+            if liftedId != nil { child = child.withId(nil) }
+            wrapped = .live(.transformed(TransformedElem(child: child, matrix: matrix, scaleStrokes: scaleStrokes, id: liftedId)))
         }
         newDoc = newDoc.replaceElement(path, with: wrapped)
     }
