@@ -1,4 +1,6 @@
 {
   "_doc": "Items whose golden moved while no Windows box was there to freeze them again. `golden_sha` is the first 16 hex digits of the sha-256 of the item's expected document. The self-test's audit C lets the frozen document of such an item differ from that golden, and refuses a row that is no longer needed. The nightly still fails the item until it is frozen, and the row goes in the commit that freezes it.",
-  "items": []
+  "items": [
+    {"item": "properties.rotation", "golden_sha": "d6c1d2ec60a44292"}
+  ]
 }

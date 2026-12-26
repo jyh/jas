@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JasLib
 
@@ -842,4 +843,162 @@ private func _alignedPanelSwift() -> [String: Any] {
     #expect(out.count == 1)
     #expect(out[0].content == "foo")
     #expect(out[0].fontWeight == nil)
+}
+
+
+/// Item 271: `character_apply/panel_edit_routes.json` — range and caret routes
+/// preserve foreign element values identically to the whole-element law (269).
+@Test func foreignValuesAgreeAcrossAllThreeRoutes() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("character_apply/panel_edit_routes.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 21)
+
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let route = try #require(c["route"] as? String)
+        let field = try #require(c["field"] as? String)
+        let group = try #require(CharacterEditGroup.fromField(field), "\(name): unknown field \(field)")
+        let b = (c["base"] as? [String: Any]) ?? [:]
+        let text = Text(
+            x: 0, y: 0, content: "hello world",
+            fontFamily: "Helvetica", fontSize: 12.0,
+            fontWeight: "normal", fontStyle: "normal",
+            textDecoration: (b["text_decoration"] as? String) ?? "",
+            textTransform: (b["text_transform"] as? String) ?? "",
+            fontVariant: (b["font_variant"] as? String) ?? "",
+            baselineShift: (b["baseline_shift"] as? String) ?? "",
+            lineHeight: "", letterSpacing: (b["letter_spacing"] as? String) ?? "",
+            xmlLang: "", aaMode: "", rotate: "",
+            horizontalScale: "", verticalScale: "", kerning: ""
+        )
+        let elem = Element.text(text)
+        let base = try #require(CharacterAttrs(element: elem))
+
+        var panel: [String: Any] = [
+            "font_family": "Helvetica",
+            "style_name": "Regular",
+            "font_size": 12.0,
+            "leading": 12.0 * 1.2,
+            "tracking": 0.0,
+            "underline": false,
+            "strikethrough": false,
+            "all_caps": false,
+            "small_caps": false,
+            "superscript": false,
+            "subscript": false,
+            "baseline_shift": 0.0,
+            "language": "",
+            "character_rotation": 0.0,
+            "anti_aliasing": "Sharp",
+        ]
+        if let p = c["panel"] as? [String: Any] {
+            for (k, v) in p { panel[k] = v }
+        }
+        let normPanel = characterPanelWithElementSiblings(panel, base: base, group: group)
+
+        if route == "range" {
+            let ov = restrictTspanOverrides(
+                buildPanelFullOverrides(normPanel, base: base),
+                to: group
+            )
+            if let want = c["expect_text_decoration"] as? [String] {
+                #expect(ov.textDecoration == want, "\(name): range textDecoration")
+            }
+            if let want = c["expect_text_transform"] as? String {
+                #expect(ov.textTransform == want, "\(name): range textTransform")
+            }
+            if let want = c["expect_font_variant"] as? String {
+                #expect(ov.fontVariant == want, "\(name): range fontVariant")
+            }
+            if let want = c["expect_letter_spacing"] as? Double {
+                let got = try #require(ov.letterSpacing, "\(name): range expected non-nil letterSpacing")
+                #expect(abs(got - want) <= 1e-12, "\(name): range letterSpacing got=\(got) want=\(want)")
+                if want == 0.0 {
+                    #expect(got.sign == .plus, "\(name): range letterSpacing should be +0.0")
+                }
+            }
+            if (c["expect_letter_spacing_none"] as? Bool) == true {
+                #expect(ov.letterSpacing == nil, "\(name): range letterSpacing should stay nil")
+            }
+            if let want = c["expect_baseline_shift"] as? Double {
+                let got = try #require(ov.baselineShift, "\(name): range expected non-nil baselineShift")
+                #expect(abs(got - want) <= 1e-12, "\(name): range baselineShift got=\(got) want=\(want)")
+            }
+            if (c["expect_baseline_shift_none"] as? Bool) == true {
+                #expect(ov.baselineShift == nil, "\(name): range baselineShift should stay nil")
+            }
+        } else {
+            let tpl = buildPanelPendingTemplate(normPanel, elem)
+            if (c["expect_template_none"] as? Bool) == true {
+                #expect(tpl == nil, "\(name): expected nil template")
+                continue
+            }
+            let got = try #require(tpl, "\(name): expected non-nil template")
+            if let want = c["expect_font_size"] as? Double {
+                #expect(got.fontSize == want, "\(name): caret fontSize")
+            }
+            if let want = c["expect_text_decoration"] as? [String] {
+                #expect(got.textDecoration == want, "\(name): caret textDecoration")
+            }
+            if (c["expect_text_decoration_none"] as? Bool) == true {
+                #expect(got.textDecoration == nil, "\(name): caret textDecoration should stay nil")
+            }
+            if let want = c["expect_text_transform"] as? String {
+                #expect(got.textTransform == want, "\(name): caret textTransform")
+            }
+            if (c["expect_text_transform_none"] as? Bool) == true {
+                #expect(got.textTransform == nil, "\(name): caret textTransform should stay nil")
+            }
+            if let want = c["expect_font_variant"] as? String {
+                #expect(got.fontVariant == want, "\(name): caret fontVariant")
+            }
+            if (c["expect_font_variant_none"] as? Bool) == true {
+                #expect(got.fontVariant == nil, "\(name): caret fontVariant should stay nil")
+            }
+            if let want = c["expect_letter_spacing"] as? Double {
+                let gotLs = try #require(got.letterSpacing, "\(name): caret expected non-nil letterSpacing")
+                #expect(abs(gotLs - want) <= 1e-12, "\(name): caret letterSpacing got=\(gotLs) want=\(want)")
+                if want == 0.0 {
+                    #expect(gotLs.sign == .plus, "\(name): caret letterSpacing should be +0.0")
+                }
+            }
+            if (c["expect_letter_spacing_none"] as? Bool) == true {
+                #expect(got.letterSpacing == nil, "\(name): caret letterSpacing should stay nil")
+            }
+            if let want = c["expect_baseline_shift"] as? Double {
+                let gotBs = try #require(got.baselineShift, "\(name): caret expected non-nil baselineShift")
+                #expect(abs(gotBs - want) <= 1e-12, "\(name): caret baselineShift got=\(gotBs) want=\(want)")
+            }
+            if (c["expect_baseline_shift_none"] as? Bool) == true {
+                #expect(got.baselineShift == nil, "\(name): caret baselineShift should stay nil")
+            }
+        }
+    }
+}
+
+
+/// Item 288: Swift range Superscript raises (+0.35 * fontSize) and Subscript
+/// lowers (-0.20 * fontSize), matching CHARACTER.md:434 (+ = up) and the canvas.
+@Test func rangeSuperscriptPositiveSubscriptNegative() throws {
+    var supPanel = _alignedPanelSwift()
+    supPanel["font_size"] = 20.0
+    supPanel["superscript"] = true
+    supPanel["subscript"] = false
+    let supOv = buildPanelFullOverrides(supPanel)
+    let supBs = try #require(supOv.baselineShift)
+    #expect(abs(supBs - 7.0) <= 1e-12, "superscript on 20pt range should be +7.0, got \(supBs)")
+
+    var subPanel = _alignedPanelSwift()
+    subPanel["font_size"] = 20.0
+    subPanel["superscript"] = false
+    subPanel["subscript"] = true
+    let subOv = buildPanelFullOverrides(subPanel)
+    let subBs = try #require(subOv.baselineShift)
+    #expect(abs(subBs - (-4.0)) <= 1e-12, "subscript on 20pt range should be -4.0, got \(subBs)")
 }

@@ -1,0 +1,70 @@
+{
+  "description": "Item 299: CSS transforms and pending transform attrs stay on the split <g> when <text> splits into multiple lines or <textPath> segments.",
+  "cases": [
+    {
+      "name": "split_lines_css_rotate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" style=\"transform:rotate(25deg)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" transform=\"rotate(25)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>"
+    },
+    {
+      "name": "split_lines_css_translate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" style=\"transform:translate(30px,20px)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" transform=\"translate(30 20)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>"
+    },
+    {
+      "name": "split_lines_css_scale",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" style=\"transform:scale(1.4)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" transform=\"scale(1.4)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>"
+    },
+    {
+      "name": "split_lines_css_origin",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" style=\"transform:rotate(25deg);transform-origin:70px 70px\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" transform=\"rotate(25 70 70)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>"
+    },
+    {
+      "name": "split_lines_css_rule",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><style>.k{transform:rotate(25deg)}</style><text class=\"k\" font-family=\"Arial\" font-size=\"24\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" transform=\"rotate(25)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>"
+    },
+    {
+      "name": "split_lines_css_none_overrides_attr",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" transform=\"rotate(25)\" style=\"transform:none\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>"
+    },
+    {
+      "name": "split_lines_css_l2_individual",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" style=\"translate:20px 10px;rotate:15deg;scale:1.2\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" transform=\"translate(20 10) rotate(15) scale(1.2)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>"
+    },
+    {
+      "name": "split_lines_use_css_rotate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><text id=\"u\" font-family=\"Arial\" font-size=\"24\" style=\"transform:rotate(25deg)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></defs><use href=\"#u\" x=\"10\"/></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><g transform=\"translate(10 0)\"><g transform=\"rotate(25)\"><text x=\"40\" y=\"50\" font-family=\"Arial\" font-size=\"24\" fill=\"#c00\">ABC</text><text x=\"40\" y=\"80\" font-family=\"Arial\" font-size=\"24\" fill=\"#06c\">DEF</text></g></g></svg>"
+    },
+    {
+      "name": "split_lines_opacity_css_rotate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" opacity=\"0.5\" style=\"transform:rotate(25deg)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><text font-family=\"Arial\" font-size=\"24\" opacity=\"0.5\" transform=\"rotate(25)\"><tspan x=\"40\" y=\"50\" fill=\"#c00\">ABC</tspan><tspan x=\"40\" dy=\"30\" fill=\"#06c\">DEF</tspan></text></svg>"
+    },
+    {
+      "name": "split_textpath_css_rotate",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100H220\"/></defs><text font-family=\"Arial\" font-size=\"24\" style=\"transform:rotate(25deg)\"><tspan x=\"40\" y=\"40\">AB</tspan><textPath href=\"#p\">GHIJ</textPath></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100H220\"/></defs><text font-family=\"Arial\" font-size=\"24\" transform=\"rotate(25)\"><tspan x=\"40\" y=\"40\">AB</tspan><textPath href=\"#p\">GHIJ</textPath></text></svg>"
+    },
+    {
+      "name": "split_textpath_css_origin",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100H220\"/></defs><text font-family=\"Arial\" font-size=\"24\" style=\"transform:rotate(25deg);transform-origin:70px 70px\"><tspan x=\"40\" y=\"40\">AB</tspan><textPath href=\"#p\">GHIJ</textPath></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100H220\"/></defs><text font-family=\"Arial\" font-size=\"24\" transform=\"rotate(25 70 70)\"><tspan x=\"40\" y=\"40\">AB</tspan><textPath href=\"#p\">GHIJ</textPath></text></svg>"
+    },
+    {
+      "name": "split_textpath_css_none_overrides_attr",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100H220\"/></defs><text font-family=\"Arial\" font-size=\"24\" transform=\"rotate(25)\" style=\"transform:none\"><tspan x=\"40\" y=\"40\">AB</tspan><textPath href=\"#p\">GHIJ</textPath></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100H220\"/></defs><text font-family=\"Arial\" font-size=\"24\"><tspan x=\"40\" y=\"40\">AB</tspan><textPath href=\"#p\">GHIJ</textPath></text></svg>"
+    },
+    {
+      "name": "split_textpath_css_l2_individual",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100H220\"/></defs><text font-family=\"Arial\" font-size=\"24\" style=\"translate:20px 10px;rotate:15deg;scale:1.2\"><tspan x=\"40\" y=\"40\">AB</tspan><textPath href=\"#p\">GHIJ</textPath></text></svg>",
+      "twin_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\"><defs><path id=\"p\" d=\"M20 100H220\"/></defs><text font-family=\"Arial\" font-size=\"24\" transform=\"translate(20 10) rotate(15) scale(1.2)\"><tspan x=\"40\" y=\"40\">AB</tspan><textPath href=\"#p\">GHIJ</textPath></text></svg>"
+    }
+  ]
+}

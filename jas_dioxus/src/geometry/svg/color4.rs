@@ -869,7 +869,10 @@ fn parse_color_inner(raw: &str, allow_transparent: bool, depth: usize, current_c
     }
 
     if kind == "color-mix" {
-        let parts = split_top_commas(body)?;
+        let mut parts = split_top_commas(body)?;
+        if parts.len() == 2 {
+            parts = vec!["in oklab", parts[0], parts[1]];
+        }
         if parts.len() != 3 { return None; }
         let hdr = split_top_tokens(parts[0])?;
         if (hdr.len() != 2 && hdr.len() != 4) || !hdr[0].eq_ignore_ascii_case("in") { return None; }
@@ -1171,8 +1174,12 @@ fn color_uses_current_color_inner(raw: &str, depth: usize) -> bool {
     }
     if kind == "color-mix" {
         let Some(parts) = split_top_commas(body) else { return false };
-        if parts.len() != 3 { return false; }
-        for seg in [parts[1], parts[2]] {
+        let stops = match parts.len() {
+            2 => [parts[0], parts[1]],
+            3 => [parts[1], parts[2]],
+            _ => return false,
+        };
+        for seg in stops {
             if let Some(toks) = split_top_tokens(seg) {
                 if (toks.len() == 1 || toks.len() == 2)
                     && toks.iter().any(|t| color_uses_current_color_inner(t, depth + 1))

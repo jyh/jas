@@ -57,7 +57,10 @@ pub fn live_values(doc: &Document) -> Map<String, Value> {
     let mut blend = Value::String("normal".into());
     if let Some(e) = doc.selection.first().and_then(|es| doc.get_element(&es.path)) {
         if let Some(t) = e.transform() {
-            rot = t.b.atan2(t.a).to_degrees();
+            rot = -t.b.atan2(t.a).to_degrees();
+            if rot == 0.0 {
+                rot = 0.0;
+            }
             shear = prop_shear_angle_deg(t);
         }
         op = e.opacity() * 100.0;
@@ -101,9 +104,9 @@ fn prop_scaled_transform(
 
 /// Shear angle (degrees) of a 2x3 transform, from the
 /// M = R(theta) . ShearX(k) . Scale(sx, sy) decomposition:
-/// k = (a*c + b*d) / det, shear = atan(k). Returns 0 for any shear-free
-/// matrix (agrees with the prior rotation-only behavior) and 0 when the
-/// matrix is degenerate (zero first-column length or zero determinant).
+/// k = (a*c + b*d) / det, shear = -atan(k) matching SHEAR_TOOL.md
+/// (`c = -tan(angle)`, points above the ref slide RIGHT). Returns 0 for any
+/// shear-free or degenerate matrix.
 fn prop_shear_angle_deg(mat: &crate::geometry::element::Transform) -> f64 {
     let sx = (mat.a * mat.a + mat.b * mat.b).sqrt();
     let det = mat.a * mat.d - mat.b * mat.c;
@@ -111,7 +114,8 @@ fn prop_shear_angle_deg(mat: &crate::geometry::element::Transform) -> f64 {
         return 0.0;
     }
     let k = (mat.a * mat.c + mat.b * mat.d) / det;
-    k.atan().to_degrees()
+    let deg = -k.atan().to_degrees();
+    if deg == 0.0 { 0.0 } else { deg }
 }
 
 /// Set the element's rotation to `deg`, keeping the decomposed scale AND
@@ -128,7 +132,7 @@ fn prop_rotated_transform(
     let det = mat.a * mat.d - mat.b * mat.c;
     let sy = if sx != 0.0 { det / sx } else { 0.0 };
     let k = if det != 0.0 { (mat.a * mat.c + mat.b * mat.d) / det } else { 0.0 };
-    let rad = deg.to_radians();
+    let rad = (-deg).to_radians();
     let (cos_a, sin_a) = (rad.cos(), rad.sin());
     let rotated = Transform {
         a: sx * cos_a,
@@ -161,7 +165,7 @@ fn prop_sheared_transform(
     let theta = mat.b.atan2(mat.a);
     let det = mat.a * mat.d - mat.b * mat.c;
     let sy = det / sx;
-    let k = deg.to_radians().tan();
+    let k = -(deg.to_radians().tan());
     let (cos_t, sin_t) = (theta.cos(), theta.sin());
     let sheared = Transform {
         a: sx * cos_t,
@@ -179,12 +183,11 @@ fn prop_sheared_transform(
 }
 
 /// Document-space horizontal shear by `deg` about the pivot (px, py), as a
-/// 2x3 transform. Maps (x, y) -> (x + k*(y - py), y) with k = tan(deg). Used
-/// to shear a multi-selection as a group about its bbox center (pre-multiplied
-/// onto each element transform).
+/// 2x3 transform. Maps (x, y) -> (x + k*(y - py), y) with k = -tan(deg) so
+/// positive angles slide points above py RIGHT, matching `shear_matrix`.
 fn prop_shear_about_pivot(deg: f64, _px: f64, py: f64) -> crate::geometry::element::Transform {
     use crate::geometry::element::Transform;
-    let k = deg.to_radians().tan();
+    let k = -(deg.to_radians().tan());
     Transform { a: 1.0, b: 0.0, c: k, d: 1.0, e: -k * py, f: 0.0 }
 }
 
@@ -322,11 +325,11 @@ pub fn apply_field(model: &mut Model, key: &str, val: &Value, constrain: bool) {
                         let cur = doc.selection.first()
                             .and_then(|es| doc.get_element(&es.path))
                             .and_then(|e| e.transform().copied())
-                            .map(|t| t.b.atan2(t.a).to_degrees())
+                            .map(|t| -t.b.atan2(t.a).to_degrees())
                             .unwrap_or(0.0);
                         let cx = bbox.0 + bbox.2 / 2.0;
                         let cy = bbox.1 + bbox.3 / 2.0;
-                        Transform::rotate(v - cur).around_point(cx, cy)
+                        Transform::rotate(-(v - cur)).around_point(cx, cy)
                     }
                 };
                 let mut nd = doc.clone();

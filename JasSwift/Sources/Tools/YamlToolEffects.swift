@@ -3484,12 +3484,14 @@ private func dragToShearParams(
     let dy = cy - py
     if shift {
         if abs(dx) >= abs(dy) {
-            let denom = max(abs(py - ry), 1e-9)
-            let k = dx / denom
+            let dyRef = py - ry
+            let denom = dyRef < 0 ? -max(-dyRef, 1e-9) : max(dyRef, 1e-9)
+            let k = -dx / denom
             return (atan(k) * (180 / Double.pi), "horizontal", 0)
         } else {
-            let denom = max(abs(px - rx), 1e-9)
-            let k = dy / denom
+            let dxRef = px - rx
+            let denom = dxRef < 0 ? -max(-dxRef, 1e-9) : max(dxRef, 1e-9)
+            let k = -dy / denom
             return (atan(k) * (180 / Double.pi), "vertical", 0)
         }
     }
@@ -3499,8 +3501,8 @@ private func dragToShearParams(
     let perpX = -ay / axisLen
     let perpY = ax / axisLen
     let perpDist = (cx - px) * perpX + (cy - py) * perpY
-    let k = perpDist / axisLen
-    let axisAngleDeg = atan2(ay, ax) * (180 / Double.pi)
+    let k = -perpDist / axisLen
+    let axisAngleDeg = atan2(-ay, ax) * (180 / Double.pi)
     return (atan(k) * (180 / Double.pi), "custom", axisAngleDeg)
 }
 

@@ -585,7 +585,9 @@ def tspans_to_svg_fragment(tspans: list[Tspan]) -> str:
         if t.text_decoration is not None and len(t.text_decoration) > 0:
             attrs.append(("text-decoration", " ".join(t.text_decoration)))
         if t.text_rendering is not None: attrs.append(("text-rendering", t.text_rendering))
-        if t.text_transform is not None: attrs.append(("text-transform", t.text_transform))
+        if t.text_transform is not None:
+            tt_val = t.text_transform if t.text_transform else "none"
+            attrs.append(("style", f"text-transform: {tt_val};"))
         if t.xml_lang is not None: attrs.append(("xml:lang", t.xml_lang))
         attrs.sort(key=lambda kv: kv[0])
         for k, v in attrs:
@@ -619,6 +621,7 @@ def tspans_from_svg_fragment(svg_str: str) -> Optional[tuple[Tspan, ...]]:
         # Strip any nested tags.
         content = _xml_unescape(re.sub(r"<[^>]*>", "", content_raw))
         kw: dict = {"id": i, "content": content}
+        style_tt: Optional[str] = None
         # Parse attributes: name="value" or name='value'.
         attr_pat = re.compile(r"""\s*([A-Za-z:_][A-Za-z0-9:_\-]*)\s*=\s*(['"])([^'"]*)\2""")
         for am in attr_pat.finditer(attrs_str):
@@ -727,7 +730,18 @@ def tspans_from_svg_fragment(svg_str: str) -> Optional[tuple[Tspan, ...]]:
                 kw["text_decoration"] = parts
             elif k == "text-rendering": kw["text_rendering"] = v
             elif k == "text-transform": kw["text_transform"] = v
+            elif k == "style":
+                for decl in v.split(";"):
+                    if ":" not in decl:
+                        continue
+                    prop, val = decl.split(":", 1)
+                    if prop.strip().lower() == "text-transform":
+                        cleaned = re.sub(r"\s*!\s*important\s*$", "", val.strip(), flags=re.IGNORECASE).strip()
+                        if cleaned:
+                            style_tt = cleaned
             elif k == "xml:lang": kw["xml_lang"] = v
+        if style_tt is not None:
+            kw["text_transform"] = style_tt
         results.append(Tspan(**kw))
     return tuple(results) if results else None
 

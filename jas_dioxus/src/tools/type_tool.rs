@@ -1981,7 +1981,7 @@ cd</text>"#;
     /// types before `e` (not after it).
     #[test]
     fn row625_caret_and_press_after_sharp_s_in_capitals() {
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#;
         let doc = crate::geometry::svg::svg_to_document(svg);
         let mut model = Model::new(doc, None);
         let Element::Text(t) = model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
@@ -2016,7 +2016,7 @@ cd</text>"#;
         assert_eq!(after_mid.content(), "straß!e", "press on left edge of final 'E' must type before 'e'");
 
         // Multi-line Home/End and ArrowUp/ArrowDown keep source indices exact across `ß` -> `SS`.
-        let multi_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">straße\nstraße</text></g></svg>";
+        let multi_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" style=\"text-transform: uppercase;\" fill=\"rgb(0,0,0)\" stroke=\"none\">straße\nstraße</text></g></svg>";
         let mut model3 = Model::new(crate::geometry::svg::svg_to_document(multi_svg), None);
         let Element::Text(t3) = model3.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
         let mut tool3 = TypeTool::new();
@@ -2044,7 +2044,7 @@ cd</text>"#;
         //    "ßab\nßab" -> source indices: line 1 = 0('ß') 1('a') 2('b') 3('\n'),
         //    line 2 = 4('ß') 5('a') 6('b') 7(end). After 'a' on line 2 is source 6;
         //    Up must land after 'a' on line 1 (source 2), Down back to source 6.
-        let ud_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" text-transform=\"uppercase\" fill=\"rgb(0,0,0)\" stroke=\"none\">ßab\nßab</text></g></svg>";
+        let ud_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" width=\"400\" height=\"200\"><g><text x=\"20\" y=\"60\" font-family=\"Courier New\" font-size=\"40\" style=\"text-transform: uppercase;\" fill=\"rgb(0,0,0)\" stroke=\"none\">ßab\nßab</text></g></svg>";
         let mut ud_model = Model::new(crate::geometry::svg::svg_to_document(ud_svg), None);
         let Element::Text(ud_t) = ud_model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
         let mut ud_tool = TypeTool::new();
@@ -2056,7 +2056,7 @@ cd</text>"#;
 
         // 2. Drawn selection on plain text ("straße" in capitals, last letter 'e' = source 5..6):
         //    blue selection rect must cover glyph 6 ('E') alone, not glyph 5 ('S').
-        let plain_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#;
+        let plain_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none">straße</text></g></svg>"#;
         let mut p_model = Model::new(crate::geometry::svg::svg_to_document(plain_svg), None);
         let Element::Text(pt) = p_model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no text") };
         let mut p_tool = TypeTool::new();
@@ -2085,7 +2085,7 @@ cd</text>"#;
         // 3. Moved text (`dx` on second tspan): measured in cased letters ("STR" + "ASSE"),
         //    caret at source 6 at end of 'E', press on left half of 'E' types before 'e',
         //    and drawn selection for (5, 6) covers only moved 'E'.
-        let moved_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" text-transform="uppercase" fill="rgb(0,0,0)" stroke="none">str<tspan dx="0.5em">aße</tspan></text></g></svg>"#;
+        let moved_svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200" width="400" height="200"><g><text x="20" y="60" font-family="Courier New" font-size="40" style="text-transform: uppercase;" fill="rgb(0,0,0)" stroke="none">str<tspan dx="0.5em">aße</tspan></text></g></svg>"#;
         let m_doc = crate::geometry::svg::svg_to_document(moved_svg);
         let mut m_model = Model::new(m_doc, None);
         let Element::Text(mt) = m_model.document().get_element(&vec![0, 0]).unwrap().clone() else { panic!("no moved text") };

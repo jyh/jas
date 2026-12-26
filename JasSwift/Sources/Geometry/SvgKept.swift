@@ -28,31 +28,75 @@ func keptAttrs(_ elem: Element) -> String {
     }
 }
 
-/// `out`, its first tag blending as `elem` does. A blend mode has no attribute
+/// `out`, its first tag blending/isolating as `elem` does. Both have no attribute
 /// in SVG, only a place in `style`, after what is there.
 func sayBlend(_ elem: Element, _ out: String, nameEnd: String.Index) -> String {
     let mode = elem.blendMode
-    if mode == .normal { return out }
-    let said = "mix-blend-mode: \(mode.rawValue.replacingOccurrences(of: "_", with: "-"))"
+    let iso = containerBlendFlags(elem).isolatedBlending
+    var parts: [String] = []
+    if mode != .normal {
+        parts.append("mix-blend-mode: \(mode.rawValue.replacingOccurrences(of: "_", with: "-"))")
+    }
+    if iso {
+        parts.append("isolation: isolate")
+    }
+    if parts.isEmpty { return out }
+    let said = parts.joined(separator: "; ")
     let tagEnd = out.firstIndex(of: ">") ?? out.endIndex
     if let style = out.range(of: " style=\"", range: out.startIndex..<tagEnd),
        let end = out[style.upperBound..<tagEnd].firstIndex(of: "\"") {
-        return out[..<end] + " " + said + out[end...]
+        let existing = trimSvgWs(String(out[style.upperBound..<end]))
+        let sep = (existing.isEmpty || existing.hasSuffix(";")) ? " " : "; "
+        return out[..<end] + sep + said + out[end...]
     }
     return out[..<nameEnd] + " style=\"" + said + "\"" + out[nameEnd...]
 }
 
+private func isOurTextTransform(_ v: String) -> Bool {
+    if cssSame(v, "none") { return true }
+    let toks = splitSvgWs(v)
+    if toks.isEmpty || toks.count > 3 { return false }
+    var nCase = 0, nFw = 0, nFsk = 0
+    for t in toks {
+        if cssSame(t, "uppercase") || cssSame(t, "lowercase") || cssSame(t, "capitalize") {
+            nCase += 1
+            if nCase > 1 { return false }
+        } else if cssSame(t, "full-width") {
+            nFw += 1
+            if nFw > 1 { return false }
+        } else if cssSame(t, "full-size-kana") {
+            nFsk += 1
+            if nFsk > 1 { return false }
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
 /// Whether a `style` is one this app writes on a text: an area text's width and
-/// its wrapping, and a blend mode, and no more.
+/// its wrapping, a `text-transform`, and a blend mode, and no more.
 func isOurTextStyle(_ style: String) -> Bool {
     style.split(separator: ";").allSatisfy { said in
         let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
-        switch halves[0] {
-        case "", "inline-size", "mix-blend-mode": return true
-        case "white-space": return halves.last == "pre-wrap"
-        default: return false
-        }
+        let p = halves[0]
+        if p.isEmpty || cssSame(p, "inline-size") || cssSame(p, "mix-blend-mode") { return true }
+        if cssSame(p, "text-transform") { return halves.count == 2 && isOurTextTransform(halves[1]) }
+        return cssSame(p, "white-space") && halves.count == 2 && cssSame(halves[1], "pre-wrap")
     }
+}
+
+/// Whether a `style` is one this app writes on a tspan: only `text-transform`.
+func isOurTspanStyle(_ style: String) -> Bool {
+    var saw = false
+    for said in style.split(separator: ";") {
+        let halves = said.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map { trimSvgWs(String($0)) }
+        let p = halves[0]
+        if p.isEmpty { continue }
+        if !cssSame(p, "text-transform") || halves.count != 2 || !isOurTextTransform(halves[1]) { return false }
+        saw = true
+    }
+    return saw
 }
 
 /// `elem` blending and hidden as its node says.

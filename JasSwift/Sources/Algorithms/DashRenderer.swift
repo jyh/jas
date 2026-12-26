@@ -117,11 +117,14 @@ public enum DashRenderer {
         closed: Bool,
         pattern: [Double]
     ) -> [[PathCommand]] {
-        let nSegs = segs.count
+        // Drop zero-length segments before counting `nSegs` so a doubled anchor
+        // at an open end does not turn that end into an interior corner (`EI`/`IE`).
+        let live = segs.filter { ArrowTrim.arcLen($0) > EPS }
+        let nSegs = live.count
         guard nSegs >= 1 else { return [] }
         let basePeriod = pattern.reduce(0, +)
         guard basePeriod > 0 else { return [] }
-        let (segLengths, cum) = segLengthsAndCum(segs)
+        let (segLengths, cum) = segLengthsAndCum(live)
         if segLengths.allSatisfy({ $0 <= 0 }) { return [] }
 
         var allRanges: [(Double, Double)] = []
@@ -154,7 +157,7 @@ public enum DashRenderer {
 
         var result: [[PathCommand]] = []
         for (gs, ge) in merged {
-            if let sub = subpathBetweenWrapping(segs: segs, cum: cum,
+            if let sub = subpathBetweenWrapping(segs: live, cum: cum,
                                                 t0: gs, t1: ge, closed: closed) {
                 result.append(sub)
             }
@@ -304,16 +307,34 @@ public enum DashRenderer {
             cmds.append(ArrowTrim.subCommand(segs[j], 0.0, a1))
         }
         // `t1` landing exactly on an anchor makes the final command a
-        // zero-length repeat of the point we just drew to; drop it, as
-        // the lines-only engine dropped its redundant trailing lineTo.
+        // zero-length repeat of the point we just drew to; drop it ONLY when
+        // the command itself has zero span (a trailing lineTo at `prev`, or a
+        // degenerate subCommand(0.0, 0.0) curve whose control points also sit
+        // at `prev`), never a closed curve (`M0 0 C0 10 10 10 0 0`) whose
+        // endpoint happens to equal its start point (Item 275).
         if cmds.count >= 2 {
-            let last = cmdEndpoint(cmds[cmds.count - 1])
             let prev = cmdEndpoint(cmds[cmds.count - 2])
-            if abs(last.0 - prev.0) <= 1e-9 && abs(last.1 - prev.1) <= 1e-9 {
+            if isZeroLengthCmd(prev, cmds[cmds.count - 1]) {
                 cmds.removeLast()
             }
         }
         return cmds
+    }
+
+    private static func isZeroLengthCmd(_ prev: (Double, Double), _ cmd: PathCommand) -> Bool {
+        func near(_ x: Double, _ y: Double) -> Bool {
+            abs(x - prev.0) <= 1e-9 && abs(y - prev.1) <= 1e-9
+        }
+        switch cmd {
+        case .lineTo(let x, let y):
+            return near(x, y)
+        case .curveTo(let x1, let y1, let x2, let y2, let x, let y):
+            return near(x1, y1) && near(x2, y2) && near(x, y)
+        case .quadTo(let x1, let y1, let x, let y):
+            return near(x1, y1) && near(x, y)
+        default:
+            return false
+        }
     }
 
     private static func cmdEndpoint(_ cmd: PathCommand) -> (Double, Double) {

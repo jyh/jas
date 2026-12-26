@@ -9,7 +9,7 @@ description: >
   sharper points; equal radii degenerate to a regular 2*points-gon. This is the
   simplest concept that needs a parity primitive.
 params:
-  - { name: points, type: number, default: 5 }
+  - { name: points, type: number, default: 5, min: 3, max: 1000 }
   - { name: outer,  type: number, default: 50 }
   - { name: inner,  type: number, default: 20 }
 closed: true

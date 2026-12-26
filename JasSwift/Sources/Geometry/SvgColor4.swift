@@ -823,7 +823,9 @@ private func c4ParseColorInner(_ raw: String, allowTransparent: Bool, depth: Int
     }
 
     if kind == "color-mix" {
-        guard let parts = c4SplitTopCommas(body), parts.count == 3 else { return nil }
+        guard var parts = c4SplitTopCommas(body) else { return nil }
+        if parts.count == 2 { parts = ["in oklab", parts[0], parts[1]] }
+        guard parts.count == 3 else { return nil }
         guard let hdr = c4SplitTopTokens(parts[0]), (hdr.count == 2 || hdr.count == 4), cssAsciiLower(hdr[0]) == "in" else { return nil }
         let space = cssAsciiLower(hdr[1])
         guard c4MixSpaces.contains(space), let spOut = c4NormSpace(space) else { return nil }
@@ -1123,8 +1125,9 @@ func colorUsesCurrentColor(_ raw: String, depth: Int = 0) -> Bool {
         return colorUsesCurrentColor(parts[0], depth: depth + 1) || colorUsesCurrentColor(parts[1], depth: depth + 1)
     }
     if kind == "color-mix" {
-        guard let parts = c4SplitTopCommas(body), parts.count == 3 else { return false }
-        for seg in [parts[1], parts[2]] {
+        guard let parts = c4SplitTopCommas(body), parts.count == 2 || parts.count == 3 else { return false }
+        let stops = parts.count == 2 ? [parts[0], parts[1]] : [parts[1], parts[2]]
+        for seg in stops {
             if let toks = c4SplitTopTokens(seg), toks.count == 1 || toks.count == 2,
                toks.contains(where: { colorUsesCurrentColor($0, depth: depth + 1) }) {
                 return true

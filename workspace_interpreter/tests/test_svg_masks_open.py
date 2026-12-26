@@ -11,11 +11,12 @@ import sys
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO_ROOT, "jas"))
 
-from geometry.element import Ellipse, Group, Layer, Path, Rect
+from geometry.element import BlendMode, Ellipse, Group, Layer, Path, Rect
 from geometry.svg import document_to_svg, svg_to_document, svg_unread_parts
 
 FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_masks", "masks_open.json")
 SAVE_CHROME_FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_masks", "masks_save_chrome.json")
+ALPHA_FIXTURE_PATH = os.path.join(REPO_ROOT, "test_fixtures", "svg_masks", "mask_type_alpha.json")
 
 
 def _find_with_parent(nodes, target_id, parent=None):
@@ -165,3 +166,106 @@ def test_svg_masks_save_chrome_corpus():
                 assert abs(gv - wv) < 1e-3, f"{name}: rect[{i}]={gv}, expected {wv}"
         if c.get("expect_subtree_has_no_transform"):
             assert sub.transform is None, f"{name}: subtree must not absorb undo transform"
+
+
+def _all_blend_normal(elem) -> bool:
+    if getattr(elem, "blend_mode", BlendMode.NORMAL) != BlendMode.NORMAL:
+        return False
+    if isinstance(elem, (Group, Layer)):
+        return all(_all_blend_normal(c) for c in elem.children)
+    return True
+
+
+def test_mask_type_alpha_corpus():
+    with open(ALPHA_FIXTURE_PATH, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["mask_alpha_cases"]
+    assert len(cases) >= 24
+
+    for c in cases:
+        name = c["name"]
+        svg = c["svg"]
+        got_unread = svg_unread_parts(svg)
+        assert got_unread == c["expect_unread"], (
+            f"{name}: unread={got_unread}, expected {c['expect_unread']}"
+        )
+        if "target_id" not in c:
+            continue
+        doc = svg_to_document(svg)
+        elem, _ = _find_with_parent(doc.layers, c["target_id"])
+        assert elem is not None, f"{name}: target id={c['target_id']} not found"
+        mask = getattr(elem, "mask", None)
+        assert mask is not None, f"{name}: element mask missing"
+        sub = mask.subtree
+        if c.get("expect_fill_gradient_white"):
+            fg = getattr(sub, "fill_gradient", None)
+            assert fg is not None and len(fg.stops) >= 2, f"{name}: fill_gradient missing"
+            assert all(st.color.lower() == "#ffffff" for st in fg.stops), (
+                f"{name}: non-white fill_gradient stops {[st.color for st in fg.stops]}"
+            )
+            if "expect_fill_stop_opacity_endpoints" in c:
+                w0, w1 = c["expect_fill_stop_opacity_endpoints"]
+                assert abs(fg.stops[0].opacity - w0) < 1e-3 and abs(fg.stops[-1].opacity - w1) < 1e-3, (
+                    f"{name}: fill stop endpoint opacities={[fg.stops[0].opacity, fg.stops[-1].opacity]}, expected {[w0, w1]}"
+                )
+        if c.get("expect_stroke_gradient_white"):
+            sg = getattr(sub, "stroke_gradient", None)
+            assert sg is not None and len(sg.stops) >= 2, f"{name}: stroke_gradient missing"
+            assert all(st.color.lower() == "#ffffff" for st in sg.stops), (
+                f"{name}: non-white stroke_gradient stops {[st.color for st in sg.stops]}"
+            )
+            if "expect_stroke_stop_opacity_endpoints" in c:
+                w0, w1 = c["expect_stroke_stop_opacity_endpoints"]
+                assert abs(sg.stops[0].opacity - w0) < 1e-3 and abs(sg.stops[-1].opacity - w1) < 1e-3, (
+                    f"{name}: stroke stop endpoint opacities={[sg.stops[0].opacity, sg.stops[-1].opacity]}, expected {[w0, w1]}"
+                )
+        if "expect_leaf_fill_rgb" in c:
+            fill = getattr(sub, "fill", None)
+            assert fill is not None, f"{name}: mask leaf missing fill"
+            r, g, b, _ = fill.color.to_rgba()
+            got = [round(r * 255), round(g * 255), round(b * 255)]
+            assert got == c["expect_leaf_fill_rgb"], (
+                f"{name}: fill={got}, expected {c['expect_leaf_fill_rgb']}"
+            )
+        if "expect_leaf_alpha" in c:
+            fill = getattr(sub, "fill", None)
+            assert fill is not None, f"{name}: mask leaf missing fill"
+            eff_a = fill.opacity * sub.opacity
+            assert abs(eff_a - c["expect_leaf_alpha"]) < 1e-3, (
+                f"{name}: alpha={eff_a}, expected {c['expect_leaf_alpha']}"
+            )
+        if c.get("expect_all_blend_normal"):
+            assert _all_blend_normal(sub), f"{name}: non-normal blend_mode inside alpha mask"
+
+
+def test_css_only_attrs_corpus():
+    """Shared Item 281 corpus (test_fixtures/svg_save/css_only_attrs.json)."""
+    p = os.path.join(REPO_ROOT, "test_fixtures", "svg_save", "css_only_attrs.json")
+    with open(p, encoding="utf-8") as f:
+        data = json.load(f)
+    cases = data["cases"]
+    assert len(cases) >= 20
+    for c in cases:
+        name = c["name"]
+        doc = svg_to_document(c["svg"])
+        saved = document_to_svg(doc)
+        for r in c.get("require_saved", []):
+            assert r in saved, f"{name}: saved missing {r!r}:\n{saved}"
+        for fstr in c.get("forbid_saved", []):
+            assert fstr not in saved, f"{name}: saved contains forbidden {fstr!r}:\n{saved}"
+        if c.get("check_idempotent"):
+            saved2 = document_to_svg(svg_to_document(saved))
+            assert saved == saved2, f"{name}: round-trip not idempotent"
+        if "expect_blend_mode" in c:
+            first = doc.layers[0].children[0]
+            assert first.blend_mode.value == c["expect_blend_mode"], f"{name}: got {first.blend_mode.value}"
+        if "expect_mask_leaf_rgb" in c:
+            elem = _find_with_parent(doc.layers, c["target_id"])[0]
+            assert elem is not None and elem.mask is not None, f"{name}: mask missing"
+            fill = elem.mask.subtree.fill
+            r, g, b, _ = fill.color.to_rgba()
+            got = [round(r * 255), round(g * 255), round(b * 255)]
+            assert got == c["expect_mask_leaf_rgb"], f"{name}: rgb={got}"
+        if c.get("expect_no_mask"):
+            elem = _find_with_parent(doc.layers, c["target_id"])[0]
+            assert elem is not None and elem.mask is None, f"{name}: expected no mask"

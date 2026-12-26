@@ -187,6 +187,15 @@ def _expand_align(
     else:
         anchors_walk = anchors
 
+    # Drop zero-length segments before counting `n_segs` so a doubled anchor
+    # at an open end does not turn that end into an interior corner (`EI`/`IE`).
+    if anchors_walk:
+        live = [anchors_walk[0]]
+        for p in anchors_walk[1:]:
+            if _seg_len(live[-1], p) > _EPS:
+                live.append(p)
+        anchors_walk = live
+
     n_segs = len(anchors_walk) - 1
     if n_segs < 1:
         return []

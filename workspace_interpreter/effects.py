@@ -3082,7 +3082,9 @@ def sync_properties_panel_from_selection(store: StateStore, model) -> None:
         if elem is not None:
             t = getattr(elem, "transform", None)
             if t is not None:
-                rotation = math.degrees(math.atan2(t.b, t.a))
+                rotation = -math.degrees(math.atan2(t.b, t.a))
+                if rotation == 0.0:
+                    rotation = 0.0
                 shear = _shear_angle_deg((t.a, t.b, t.c, t.d, t.e, t.f))
             opacity = float(getattr(elem, "opacity", 1.0)) * 100.0
             bm = getattr(elem, "blend_mode", None)
@@ -3162,9 +3164,9 @@ def _scaled_transform_tuple(mat, local_bbox, rx, ry):
 def _shear_angle_deg(mat):
     """Shear angle (degrees) of a 2x3 matrix tuple, from the
     M = R(theta) . ShearX(k) . Scale(sx, sy) decomposition: k = (a*c + b*d)
-    / det, shear = atan(k). 0 for any shear-free matrix (so this agrees with
-    the prior rotation-only behavior). 0 too when the matrix is degenerate
-    (zero first-column length or zero determinant)."""
+    / det, shear = -atan(k) so positive horizontal shear matches SHEAR_TOOL.md
+    (c = -tan(angle), points above the ref slide RIGHT). 0 for any shear-free
+    or degenerate matrix."""
     import math
     a, b, c, d, _, _ = mat
     sx = math.hypot(a, b)
@@ -3172,7 +3174,8 @@ def _shear_angle_deg(mat):
     if sx == 0.0 or det == 0.0:
         return 0.0
     k = (a * c + b * d) / det
-    return math.degrees(math.atan(k))
+    deg = -math.degrees(math.atan(k))
+    return 0.0 if deg == 0.0 else deg
 
 
 def _rotated_transform_tuple(mat, local_bbox, deg):
@@ -3186,7 +3189,7 @@ def _rotated_transform_tuple(mat, local_bbox, deg):
     det = a * d - b * c
     sy = det / sx if sx != 0.0 else 0.0
     k = (a * c + b * d) / det if det != 0.0 else 0.0
-    rad = math.radians(deg)
+    rad = math.radians(-deg)
     cos_a, sin_a = math.cos(rad), math.sin(rad)
     rotated = (sx * cos_a, sx * sin_a,
                sy * (k * cos_a - sin_a), sy * (k * sin_a + cos_a), e, f)
@@ -3210,7 +3213,7 @@ def _sheared_transform_tuple(mat, local_bbox, deg):
     theta = math.atan2(b, a)
     det = a * d - b * c
     sy = det / sx
-    k = math.tan(math.radians(deg))
+    k = -math.tan(math.radians(deg))
     cos_t, sin_t = math.cos(theta), math.sin(theta)
     sheared = (sx * cos_t, sx * sin_t,
                sy * (k * cos_t - sin_t), sy * (k * sin_t + cos_t), e, f)
@@ -3230,11 +3233,10 @@ def _scale_about_pivot(sx, sy, px, py):
 
 
 def _rotate_about_pivot(deg, px, py):
-    """Document-space rotation by ``deg`` about the pivot (px, py), as a 2x3
-    tuple. Used to rotate a multi-selection as a rigid group about its bbox
-    center."""
+    """Document-space counter-clockwise rotation by ``deg`` about the pivot
+    (px, py), as a 2x3 tuple. Matches ``rotate_matrix`` on a y-down document."""
     import math
-    rad = math.radians(deg)
+    rad = math.radians(-deg)
     cos_a, sin_a = math.cos(rad), math.sin(rad)
     return (cos_a, sin_a, -sin_a, cos_a,
             px - cos_a * px + sin_a * py,
@@ -3243,11 +3245,10 @@ def _rotate_about_pivot(deg, px, py):
 
 def _shear_about_pivot(deg, px, py):
     """Document-space horizontal shear by ``deg`` about the pivot (px, py), as
-    a 2x3 tuple. Maps (x, y) -> (x + k*(y - py), y) with k = tan(deg). Used to
-    shear a multi-selection as a group about its bbox center (pre-multiplied
-    onto each element transform)."""
+    a 2x3 tuple. Maps (x, y) -> (x + k*(y - py), y) with k = -tan(deg) so
+    positive angles slide points above py RIGHT, matching ``shear_matrix``."""
     import math
-    k = math.tan(math.radians(deg))
+    k = -math.tan(math.radians(deg))
     return (1.0, 0.0, k, 1.0, -k * py, 0.0)
 
 
@@ -3353,7 +3354,7 @@ def apply_properties_field(controller, field, value, constrain=False) -> None:
     elif field == "rotation":
         first = next(iter(doc.selection))
         ft = getattr(doc.get_element(first.path), "transform", None)
-        cur = math.degrees(math.atan2(ft.b, ft.a)) if ft is not None else 0.0
+        cur = -math.degrees(math.atan2(ft.b, ft.a)) if ft is not None else 0.0
         cx, cy = bbox[0] + bbox[2] / 2.0, bbox[1] + bbox[3] / 2.0
         group = _rotate_about_pivot(float(value) - cur, cx, cy)
     else:  # shear

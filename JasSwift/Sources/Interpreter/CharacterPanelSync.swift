@@ -337,7 +337,9 @@ public func kerningAttr(_ raw: String) -> String {
     case "Optical", "Metrics": return val
     default:
         guard let n = Double(val) else { return "" }
-        return n == 0.0 ? "" : fmtNum(n / 1000.0) + "em"
+        if n == 0.0 { return "" }
+        let em = fmtNum(n / 1000.0)
+        return em == "0" ? "" : em + "em"
     }
 }
 
@@ -417,7 +419,12 @@ public func characterWithGroup(
         c.kerning = kerningAttr(charKerning(store))
     case .tracking:
         let tracking = charNum(store, "tracking")
-        c.letterSpacing = tracking == 0.0 ? "" : fmtNum(tracking / 1000.0) + "em"
+        if tracking == 0.0 {
+            c.letterSpacing = ""
+        } else {
+            let em = fmtNum(tracking / 1000.0)
+            c.letterSpacing = em == "0" ? "" : em + "em"
+        }
     case .verticalScale:
         let v = charNum(store, "vertical_scale")
         c.verticalScale = v == 100.0 ? "" : fmtNum(v)
@@ -429,7 +436,9 @@ public func characterWithGroup(
         // from the element, so a toggle turned OFF falls back to the element's
         // other keyword or its own numeric shift instead of wiping the
         // attribute with the panel's 0.
-        var (sup, sub, num) = baselineShiftState(c.baselineShift)
+        let origBs = c.baselineShift
+        let foreignBs = !isKnownBaselineShift(origBs)
+        var (sup, sub, num) = baselineShiftState(origBs)
         switch field {
         case .superscript:
             sup = charFlag(store, "superscript")
@@ -447,8 +456,12 @@ public func characterWithGroup(
             c.baselineShift = "super"
         } else if sub {
             c.baselineShift = "sub"
+        } else if num != 0.0 {
+            c.baselineShift = fmtNum(num) + "pt"
+        } else if foreignBs {
+            c.baselineShift = origBs
         } else {
-            c.baselineShift = num == 0.0 ? "" : fmtNum(num) + "pt"
+            c.baselineShift = ""
         }
     case .rotation:
         let rot = charNum(store, "character_rotation")
@@ -457,8 +470,10 @@ public func characterWithGroup(
         // The sibling toggle comes from the element, so turning one off cannot
         // clear the other's attribute; the committed toggle turned ON still
         // wins the exclusion.
-        var (allCaps, smallCaps) = caseFlags(textTransform: c.textTransform,
-                                             fontVariant: c.fontVariant)
+        let origTt = c.textTransform
+        let origFv = c.fontVariant
+        var (allCaps, smallCaps) = caseFlags(textTransform: origTt,
+                                             fontVariant: origFv)
         switch field {
         case .allCaps:
             allCaps = charFlag(store, "all_caps")
@@ -466,18 +481,27 @@ public func characterWithGroup(
             smallCaps = charFlag(store, "small_caps")
             if smallCaps { allCaps = false }
         }
-        c.textTransform = allCaps ? "uppercase" : ""
-        c.fontVariant = (smallCaps && !allCaps) ? "small-caps" : ""
+        if allCaps {
+            c.textTransform = "uppercase"
+        } else if origTt == "uppercase" {
+            c.textTransform = ""
+        }
+        if smallCaps && !allCaps {
+            c.fontVariant = "small-caps"
+        } else if origFv == "small-caps" {
+            c.fontVariant = ""
+        }
     case .decoration(let field):
         // One token list, two fields: the token the user did not commit is
-        // read off the element, so underlining never un-strikes.
-        var (underline, strikethrough) = decorationFlags(c.textDecoration)
+        // read off the element, and foreign tokens (e.g. overline) stay in order.
+        let origTd = c.textDecoration
+        var (underline, strikethrough) = decorationFlags(origTd)
         switch field {
         case .underline: underline = charFlag(store, "underline")
         case .strikethrough: strikethrough = charFlag(store, "strikethrough")
         }
-        c.textDecoration = textDecorationFromFlags(
-            underline: underline, strikethrough: strikethrough)
+        c.textDecoration = textDecorationWithFlags(
+            existing: origTd, underline: underline, strikethrough: strikethrough)
     case .language:
         c.xmlLang = charStr(store, "language")
     case .aaMode:
@@ -623,6 +647,31 @@ public func textDecorationFromFlags(underline: Bool, strikethrough: Bool) -> Str
     if strikethrough { parts.append("line-through") }
     if underline { parts.append("underline") }
     return parts.joined(separator: " ")
+}
+
+/// Update only `underline` and `line-through` in `existing`, keeping any
+/// foreign tokens (e.g. `overline`) in their original order.
+public func textDecorationWithFlags(
+    existing: String, underline: Bool, strikethrough: Bool
+) -> String {
+    // A typed loop: the chain of `split`, `map` and `filter` was more than the
+    // compiler's type checker takes in one expression.
+    var parts: [String] = []
+    for token in existing.split(whereSeparator: { $0.isWhitespace }) {
+        let word = String(token)
+        if word != "none" && word != "underline" && word != "line-through" { parts.append(word) }
+    }
+    if strikethrough { parts.append("line-through") }
+    if underline { parts.append("underline") }
+    return parts.joined(separator: " ")
+}
+
+/// Whether `bs` is empty or a form the Character panel can read back
+/// (`baseline`, `super`, `sub`, or a pt/bare number).
+public func isKnownBaselineShift(_ bs: String) -> Bool {
+    let val = bs.trimmingCharacters(in: .whitespaces)
+    if val.isEmpty || val == "baseline" || val == "super" || val == "sub" { return true }
+    return parsePt(val) != nil
 }
 
 /// A stored panel value as a Double, whatever numeric box it arrived in.
@@ -866,7 +915,7 @@ func fmtNum(_ n: Double) -> String {
     var s = String(format: "%.4f", n)
     while s.hasSuffix("0") { s.removeLast() }
     if s.hasSuffix(".") { s.removeLast() }
-    return s
+    return s == "-0" ? "0" : s
 }
 
 /// "Npt" / "N" → N. nil when unparseable (caller chooses a default).

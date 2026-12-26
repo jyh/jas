@@ -34,6 +34,22 @@ here.*
 
 **Pinned by** the `paste_into_` cases of `test_fixtures/algorithms/reparent_compose_transform.json`.
 
+## 2026-12-25 — A text from another program with an unusual `text-transform` keeps its place when opened (every app)
+
+**Affects:** an opened or pasted SVG whose `<text>` or `<tspan>` says `text-transform` in its `style` with a value that this app never writes (`initial`, `inherit`, `unset`, capitals, `!important`, an unknown word), and text copied between the apps as an SVG fragment.
+
+**Before:** such a text was taken for one that this app had saved, so two spaces in a row stayed two and the letters after them stood too far right. A copied fragment carried `text-transform` as a bare attribute, which browsers ignore.
+
+**Now:** it is read like any other program's text, and its spaces fold as in Chrome. A copied fragment says `style="text-transform: …;"`; the old form is still read.
+
+**Not changed:** a drawing saved by this app keeps every space.
+
+**Pinned by** `text_transform_css_wide_keyword_on_text_stays_foreign_folding_spaces`, `text_transform_inherit_and_unset_on_text_stay_foreign_folding_spaces`, `text_transform_important_on_text_stays_foreign_folding_spaces` and `text_transform_css_wide_keyword_and_important_on_tspan_stay_foreign_folding_spaces` in `test_fixtures/svg_save/default_attrs_idempotence.json`, and `test_svg_fragment_text_transform_style_round_trip` in `jas/geometry/tspan_test.py`.
+
+## 2026-12-25 — SVG import, text styling, blending isolation, and shear consistency (every app)
+
+Imported SVGs now preserve nested `<svg>` viewports and clipping, `isolation: isolate` and missing-target clip/mask groups, CSS `calc()` numbers and valid rules before invalid declarations, multi-line `dy` and mixed-size baseline layouts, `transparent` spans, CSS transforms on multi-line text, an underline's own colour (it no longer takes the colour of the letters inside it), masks that work by alpha (`mask-type: alpha`, `mask-mode: alpha`), and dash patterns at doubled endpoints or longer than a closed curve. Saved drawings now emit standard CSS `text-transform: uppercase` for All Caps so other SVG viewers match the canvas, and preserve imported overlines, lowercase text, and baseline shifts (with upward superscripts on Mac) when editing text styles. A typed positive shear angle now slides what is above the reference to the right, or what is right of it up, in the Shear dialog and in the Properties panel, and a rotation typed in the Properties panel turns counter-clockwise, as in Rotate Options. The opening notice reports unsupported masks, word spacing, and per-glyph positions.
+
 ## 2026-12-25 — Saved masks on scaled shapes and live copies match the canvas picture (every app)
 
 **Affects:** a saved SVG containing a masked shape scaled with Scale Strokes on, or an inverted or Clip-off mask on a live copy, a group or layer holding a live copy, or a scaled shape.

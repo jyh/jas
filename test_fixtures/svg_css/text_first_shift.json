@@ -1,0 +1,105 @@
+{
+  "_doc": "Item 292: inner dx/dy on a tspan replaces an outer dx/dy on text or enclosing tspan while keeping dominant-baseline.",
+  "cases": [
+    {
+      "name": "d3_wrap_replaces_outer_dy",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dy=\"0.71em\"><tspan x=\"60\" y=\"60\" dy=\"0.71em\">Long label</tspan><tspan x=\"60\" y=\"60\" dy=\"1.81em\">second line</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\"><tspan x=\"60\" y=\"60\" dy=\"0.71em\">Long label</tspan><tspan x=\"60\" y=\"60\" dy=\"1.81em\">second line</tspan></text></svg>"
+    },
+    {
+      "name": "d3_wrap_with_dom_middle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\" dy=\"0.71em\"><tspan x=\"60\" y=\"60\" dy=\"0.71em\">Long label</tspan><tspan x=\"60\" y=\"60\" dy=\"1.81em\">second line</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\"><tspan x=\"60\" y=\"60\" dy=\"0.71em\">Long label</tspan><tspan x=\"60\" y=\"60\" dy=\"1.81em\">second line</tspan></text></svg>"
+    },
+    {
+      "name": "dx_inner_replaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dx=\"30\"><tspan dx=\"10\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"70\" y=\"60\">AB</text></svg>"
+    },
+    {
+      "name": "dx_inner_zero_counts_as_said",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dx=\"30\"><tspan dx=\"0\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\">AB</text></svg>"
+    },
+    {
+      "name": "dx_inner_bad_keeps_outer",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dx=\"30\"><tspan dx=\"foo\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"90\" y=\"60\">AB</text></svg>"
+    },
+    {
+      "name": "dy_inner_replaces",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dy=\"30\"><tspan dy=\"10\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"70\">AB</text></svg>"
+    },
+    {
+      "name": "dy_inner_zero_counts_as_said",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dy=\"30\"><tspan dy=\"0\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\">AB</text></svg>"
+    },
+    {
+      "name": "dy_inner_bad_keeps_outer",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dy=\"30\"><tspan dy=\"foo\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"90\">AB</text></svg>"
+    },
+    {
+      "name": "dx_inner_replaces_dom_middle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\" dx=\"30\"><tspan dx=\"10\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"70\" y=\"60\" dominant-baseline=\"middle\">AB</text></svg>"
+    },
+    {
+      "name": "dy_inner_replaces_dom_middle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\" dy=\"30\"><tspan dy=\"20\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"80\" dominant-baseline=\"middle\">AB</text></svg>"
+    },
+    {
+      "name": "dy_inner_zero_dom_hanging",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"hanging\" dy=\"30\"><tspan dy=\"0\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"hanging\">AB</text></svg>"
+    },
+    {
+      "name": "dy_inner_bad_dom_central",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"central\" dy=\"30\"><tspan dy=\"foo\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"90\" dominant-baseline=\"central\">AB</text></svg>"
+    },
+    {
+      "name": "tspan_in_tspan_dx",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\"><tspan dx=\"30\"><tspan dx=\"10\">AB</tspan>CD</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"70\" y=\"60\"><tspan>AB</tspan><tspan>CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_in_tspan_dy",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\"><tspan dy=\"30\"><tspan dy=\"10\">AB</tspan>CD</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"70\"><tspan>AB</tspan><tspan>CD</tspan></text></svg>"
+    },
+    {
+      "name": "tspan_in_tspan_dy_dom_middle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\"><tspan dy=\"30\"><tspan dy=\"20\">AB</tspan></tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"80\" dominant-baseline=\"middle\">AB</text></svg>"
+    },
+    {
+      "name": "link_between_dx",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dx=\"30\"><a><tspan dx=\"10\">AB</tspan></a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"70\" y=\"60\">AB</text></svg>"
+    },
+    {
+      "name": "link_between_dy",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dy=\"30\"><a><tspan dy=\"10\">AB</tspan></a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"70\">AB</text></svg>"
+    },
+    {
+      "name": "link_between_dy_dom_middle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\" dy=\"30\"><a><tspan dy=\"20\">AB</tspan></a></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"80\" dominant-baseline=\"middle\">AB</text></svg>"
+    },
+    {
+      "name": "empty_tspan_then_dy_dom_middle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\" dy=\"30\"><tspan dy=\"10\"></tspan><tspan dy=\"20\">AB</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\"><tspan></tspan><tspan dy=\"20\">AB</tspan></text></svg>"
+    },
+    {
+      "name": "second_sibling_dy_under_dom_middle",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"60\" dominant-baseline=\"middle\" dy=\"30\"><tspan dy=\"20\">A</tspan><tspan dy=\"10\">B</tspan></text></svg>",
+      "twin": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 240 160\" width=\"240\" height=\"160\"><text font-family=\"Helvetica, Arial, sans-serif\" font-size=\"16\" fill=\"#111\" x=\"60\" y=\"84.32\"><tspan>A</tspan><tspan baseline-shift=\"-10\">B</tspan></text></svg>"
+    }
+  ]
+}

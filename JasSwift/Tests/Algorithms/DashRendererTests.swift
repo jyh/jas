@@ -341,3 +341,40 @@ private func dashMaxBulge(_ subs: [[PathCommand]]) -> Double {
     }
     #expect(spans, "a dash must be centered on the curve's own endpoint anchor")
 }
+
+@Test func closedCubicDashLongerThanCurveIsKept() {
+    let path: [PathCommand] = [
+        .moveTo(0, 0),
+        .curveTo(x1: 0, y1: 10, x2: 10, y2: 10, x: 0, y: 0),
+    ]
+    for align in [false, true] {
+        let r = DashRenderer.expandDashedStroke(
+            path: path, dashArray: [100, 10], alignAnchors: align)
+        #expect(r.count == 1, "align=\(align)")
+        #expect(r[0] == path, "align=\(align): closed cubic must not be popped")
+    }
+}
+
+@Test func closedQuadDashLongerThanCurveIsKept() {
+    let path: [PathCommand] = [
+        .moveTo(0, 0),
+        .quadTo(x1: 5, y1: 10, x: 0, y: 0),
+    ]
+    let r = DashRenderer.expandDashedStroke(
+        path: path, dashArray: [100, 10], alignAnchors: false)
+    #expect(r == [path])
+}
+
+@Test func lineThenClosedCubicKeepsCurveAndDropsZeroSpanAnchorHit() {
+    let path: [PathCommand] = [
+        .moveTo(0, 0),
+        .lineTo(10, 0),
+        .curveTo(x1: 10, y1: 10, x2: 20, y2: 10, x: 10, y: 0),
+    ]
+    let full = DashRenderer.expandDashedStroke(
+        path: path, dashArray: [100, 10], alignAnchors: false)
+    #expect(full == [path])
+    let split = DashRenderer.expandDashedStroke(
+        path: path, dashArray: [10, 10], alignAnchors: false)
+    #expect(split.first == [.moveTo(0, 0), .lineTo(10, 0)])
+}

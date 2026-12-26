@@ -891,9 +891,11 @@ def _parse_css_color4_raw(
             return None
         return c1
 
-    # --- color-mix(in <space> [<hue-method>], <c1> [<p1>], <c2> [<p2>]) ---
+    # --- color-mix([in <space> [<hue-method>],] <c1> [<p1>], <c2> [<p2>]) ---
     if kind == "color-mix":
         parts = _split_top_commas(body)
+        if parts is not None and len(parts) == 2:
+            parts = ["in oklab", parts[0], parts[1]]
         if parts is None or len(parts) != 3:
             return None
         hdr = _split_top_tokens(parts[0])
@@ -1275,9 +1277,10 @@ def color_uses_current_color(raw: str, depth: int = 0) -> bool:
         )
     if kind == "color-mix":
         parts = _split_top_commas(body)
-        if parts is None or len(parts) != 3:
+        if parts is None or len(parts) not in (2, 3):
             return False
-        for seg in (parts[1], parts[2]):
+        stops = (parts[0], parts[1]) if len(parts) == 2 else (parts[1], parts[2])
+        for seg in stops:
             toks = _split_top_tokens(seg)
             if toks is not None and len(toks) in (1, 2) and any(
                 color_uses_current_color(t, depth + 1) for t in toks

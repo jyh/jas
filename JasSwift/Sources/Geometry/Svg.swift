@@ -506,7 +506,7 @@ private func textExtraAttrs(textTransform: String, fontVariant: String,
                             horizontalScale: String, verticalScale: String,
                             kerning: String, textAnchor: String = "") -> String {
     var s = ""
-    if !textTransform.isEmpty { s += " text-transform=\"\(escapeXml(textTransform))\"" }
+    let _ = textTransform
     if !fontVariant.isEmpty { s += " font-variant=\"\(escapeXml(fontVariant))\"" }
     if !baselineShift.isEmpty { s += " baseline-shift=\"\(escapeXml(baselineShift))\"" }
     if !lineHeight.isEmpty { s += " line-height=\"\(escapeXml(lineHeight))\"" }
@@ -548,6 +548,12 @@ public func tspansFromSvgFragment(_ svg: String) -> [Tspan]? {
         return nil
     }
     guard let root = svgRootElement(svg), let text = findText(root) else { return nil }
+    for case let child as XMLElement in text.children ?? [] where child.localName == "tspan" {
+        if let style = child.attribute(forName: "style")?.stringValue,
+           let tt = flattenParseStyleMap(style)["text-transform"], !tt.isEmpty {
+            child.say("text-transform", tt)
+        }
+    }
     let tspans = collectTspanChildren(text)
     return tspans.isEmpty ? nil : tspans
 }
@@ -713,9 +719,12 @@ private func tspanSvg(_ t: Tspan, around body: String, parentTranslucent: Bool =
     if let v = t.lineHeight {
         attrs += " line-height=\"\(fmt(v))\""
     }
+    if let tt = t.textTransform {
+        let v = tt.isEmpty ? "none" : tt
+        attrs += " style=\"text-transform: \(escapeXml(v));\""
+    }
     for (name, v) in [
         ("font-variant", t.fontVariant),
-        ("text-transform", t.textTransform),
         ("text-rendering", t.textRendering),
         ("xml:lang", t.xmlLang),
         ("jas:style-name", t.styleName),
@@ -1774,7 +1783,7 @@ public func elementSvg(_ elem: Element, indent: String) -> String {
     let maskAttr = exportMaskAttr(elem)
     var out = elementSvgBody(elem, indent: indent)
     let attrs = keptAttrs(elem) + gradients + maskAttr
-    if attrs.isEmpty, elem.blendMode == .normal { return out }
+    if attrs.isEmpty, elem.blendMode == .normal, !containerBlendFlags(elem).isolatedBlending { return out }
     if !gradients.isEmpty { out = addStandardGradients(elem, out) }
     // Inserted right after the tag name, in both ports, so the two writers
     // agree on where the attribute sits.
@@ -1869,9 +1878,15 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
             "\(strokeProfileAttrs(v.widthPoints, v.strokeBrush, v.strokeBrushOverrides))/>"
 
     case .text(let v):
-        let areaAttrs = v.isAreaText
-            ? " style=\"inline-size: \(fmt(px(v.width)))px; white-space: pre-wrap;\" jas:box-height=\"\(fmt(px(v.height)))\""
-            : ""
+        var styleParts: [String] = []
+        if v.isAreaText {
+            styleParts.append("inline-size: \(fmt(px(v.width)))px; white-space: pre-wrap;")
+        }
+        if !v.textTransform.isEmpty {
+            styleParts.append("text-transform: \(escapeXml(v.textTransform));")
+        }
+        let areaAttrs = (styleParts.isEmpty ? "" : " style=\"\(styleParts.joined(separator: " "))\"")
+            + (v.isAreaText ? " jas:box-height=\"\(fmt(px(v.height)))\"" : "")
         let fwAttr = v.fontWeight != "normal" ? " font-weight=\"\(escapeXml(v.fontWeight))\"" : ""
         let fsAttr = v.fontStyle != "normal" ? " font-style=\"\(escapeXml(v.fontStyle))\"" : ""
         let tdAttr = (v.textDecoration != "none" && !v.textDecoration.isEmpty
@@ -1933,9 +1948,10 @@ private func elementSvgBody(_ elem: Element, indent: String) -> String {
         let offsetPct = fmt(v.startOffset * 100)
         let offsetAttr = (abs(v.startOffset) > 1e-12 && offsetPct != "0" && offsetPct != "-0")
             ? " startOffset=\"\(offsetPct)%\"" : ""
+        let tpStyle = v.textTransform.isEmpty ? "" : " style=\"text-transform: \(escapeXml(v.textTransform));\""
         return "\(indent)<text\(fillAttrs(v.fill))\(strokeAttrs(v.stroke))" +
             " font-family=\"\(escapeXml(familyToCss(v.fontFamily)))\" font-size=\"\(fmt(px(v.fontSize)))\"" +
-            "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)" +
+            "\(fwAttr)\(fsAttr)\(tdAttr)\(extraAttrs)\(tpStyle)" +
             "\(opacityAttr(v.opacity))\(transformAttr(v.transform))\(idLockAttrs(v.id, locked: v.locked))\(nameAttr(v.name))>" +
             "<textPath path=\"\(d)\"" +
             offsetAttr +
@@ -4071,7 +4087,7 @@ private func resolveClipPath(_ clipId: String, target: Element) -> Mask? {
 
     // Clip-of-a-clip: `<clipPath id="c2" clip-path="url(#c1)">` intersects c2 with c1.
     if let parentVal = cpNode.attribute(forName: "clip-path")?.stringValue,
-       let parentCid = paintUrlId(parentVal),
+       let parentCid = clipPathUrlId(parentVal),
        let parentMask = resolveClipPath(parentCid, target: target) {
         subtree = withMask(subtree, mask: parentMask)
     }
@@ -4098,38 +4114,57 @@ private func recolorAlphaMaskElement(_ elem: Element) -> Element {
             arrowAlign: s.arrowAlign, opacity: s.opacity
         )
     }
+    func whitenGradient(_ g: Gradient?) -> Gradient? {
+        guard var copy = g else { return nil }
+        copy.stops = copy.stops.map {
+            GradientStop(color: "#ffffff", opacity: $0.opacity, location: $0.location, midpointToNext: $0.midpointToNext)
+        }
+        copy.nodes = copy.nodes.map {
+            GradientNode(x: $0.x, y: $0.y, color: "#ffffff", opacity: $0.opacity, spread: $0.spread)
+        }
+        return copy
+    }
     switch elem {
     case .group(var v):
+        v.blendMode = .normal
         v.children = v.children.map(recolorAlphaMaskElement)
         return .group(v)
     case .layer(var v):
+        v.blendMode = .normal
         v.children = v.children.map(recolorAlphaMaskElement)
         return .layer(v)
     case .rect(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
-        v.fillGradient = nil; v.strokeGradient = nil
+        v.fillGradient = whitenGradient(v.fillGradient); v.strokeGradient = whitenGradient(v.strokeGradient)
+        v.blendMode = .normal
         return .rect(v)
     case .ellipse(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
-        v.fillGradient = nil; v.strokeGradient = nil
+        v.fillGradient = whitenGradient(v.fillGradient); v.strokeGradient = whitenGradient(v.strokeGradient)
+        v.blendMode = .normal
         return .ellipse(v)
     case .path(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
-        v.fillGradient = nil; v.strokeGradient = nil
+        v.fillGradient = whitenGradient(v.fillGradient); v.strokeGradient = whitenGradient(v.strokeGradient)
+        v.blendMode = .normal
         return .path(v)
     case .polygon(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
-        v.fillGradient = nil; v.strokeGradient = nil
+        v.fillGradient = whitenGradient(v.fillGradient); v.strokeGradient = whitenGradient(v.strokeGradient)
+        v.blendMode = .normal
         return .polygon(v)
     case .polyline(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
-        v.fillGradient = nil; v.strokeGradient = nil
+        v.fillGradient = whitenGradient(v.fillGradient); v.strokeGradient = whitenGradient(v.strokeGradient)
+        v.blendMode = .normal
         return .polyline(v)
     case .line(var v):
-        v.stroke = whitenStroke(v.stroke); v.strokeGradient = nil
+        v.stroke = whitenStroke(v.stroke); v.strokeGradient = whitenGradient(v.strokeGradient)
+        v.blendMode = .normal
         return .line(v)
     case .text(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.blendMode = .normal
         v.tspans = v.tspans.map { ts in
             var copy = ts
             if case .paint(let f) = copy.fill, let wf = whitenFill(f) { copy.fill = .paint(wf) }
@@ -4139,6 +4174,7 @@ private func recolorAlphaMaskElement(_ elem: Element) -> Element {
         return .text(v)
     case .textPath(var v):
         v.fill = whitenFill(v.fill); v.stroke = whitenStroke(v.stroke)
+        v.blendMode = .normal
         v.tspans = v.tspans.map { ts in
             var copy = ts
             if case .paint(let f) = copy.fill, let wf = whitenFill(f) { copy.fill = .paint(wf) }
@@ -4152,22 +4188,372 @@ private func recolorAlphaMaskElement(_ elem: Element) -> Element {
 }
 
 private func maskHasAlphaType(_ node: XMLElement) -> Bool {
-    if node.attribute(forName: "mask-type")?.stringValue.map({ cssAsciiLower(trimSvgWs($0)) }) == "alpha"
-    {
+    node.attribute(forName: "mask-type")?.stringValue.map({ cssAsciiLower(trimSvgWs($0)) }) == "alpha"
+}
+
+private func maskLayerTokens(_ raw: String) -> ([String], Bool) {
+    let s = trimSvgWs(stripCssComments(raw))
+    if s.isEmpty { return ([], false) }
+    let bytes = Array(s.utf8)
+    var depth = 0
+    var inQ: UInt8? = nil
+    var tok: [UInt8] = []
+    var tokens: [String] = []
+    var hasComma = false
+    var i = 0
+    while i < bytes.count {
+        let ch = bytes[i]
+        if let q = inQ {
+            if ch == 92 && i + 1 < bytes.count {
+                tok.append(bytes[i])
+                tok.append(bytes[i + 1])
+                i += 2
+                continue
+            }
+            if ch == q { inQ = nil }
+            tok.append(ch)
+        } else if ch == 92 && i + 1 < bytes.count {
+            tok.append(bytes[i])
+            tok.append(bytes[i + 1])
+            i += 2
+            continue
+        } else if ch == 39 || ch == 34 {
+            inQ = ch
+            tok.append(ch)
+        } else if ch == 40 {
+            depth += 1
+            tok.append(ch)
+        } else if ch == 41 {
+            if depth > 0 { depth -= 1 }
+            tok.append(ch)
+            if depth == 0 {
+                tokens.append(String(decoding: tok, as: UTF8.self))
+                tok.removeAll(keepingCapacity: true)
+            }
+        } else if ch == 44 && depth == 0 {
+            hasComma = true
+            break
+        } else if ch == 47 && depth == 0 {
+            if !tok.isEmpty {
+                tokens.append(String(decoding: tok, as: UTF8.self))
+                tok.removeAll(keepingCapacity: true)
+            }
+            tokens.append("/")
+        } else if (ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 12) && depth == 0 {
+            if !tok.isEmpty {
+                tokens.append(String(decoding: tok, as: UTF8.self))
+                tok.removeAll(keepingCapacity: true)
+            }
+        } else {
+            tok.append(ch)
+        }
+        i += 1
+    }
+    if !tok.isEmpty {
+        tokens.append(String(decoding: tok, as: UTF8.self))
+    }
+    return (tokens, hasComma)
+}
+
+private let cssMaskImgFuncs: [String] = [
+    "url(", "linear-gradient(", "radial-gradient(", "conic-gradient(",
+    "repeating-linear-gradient(", "repeating-radial-gradient(",
+    "repeating-conic-gradient(", "image-set(", "cross-fade(", "element(", "image(",
+]
+private let cssMaskModes: Set<String> = ["alpha", "luminance", "match-source"]
+private let cssMaskComps: Set<String> = ["add", "subtract", "intersect", "exclude"]
+private let cssMaskRepeats: Set<String> = ["repeat-x", "repeat-y", "repeat", "space", "round", "no-repeat"]
+private let cssMaskBoxes: Set<String> = [
+    "content-box", "padding-box", "border-box", "fill-box", "stroke-box",
+    "view-box", "no-clip",
+]
+private let cssMaskPosSize: Set<String> = ["left", "right", "top", "bottom", "center", "auto", "cover", "contain", "/"]
+private let cssMaskLenUnits: Set<String> = [
+    "%", "px", "pt", "pc", "mm", "cm", "in", "q",
+    "em", "ex", "rem", "ch", "cap", "ic", "lh", "rlh",
+    "vw", "vh", "vi", "vb", "vmin", "vmax",
+    "svw", "svh", "lvw", "lvh", "dvw", "dvh",
+    "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+]
+private let cssTextTransformWords: Set<String> = [
+    "none", "uppercase", "lowercase", "capitalize", "full-width", "full-size-kana",
+]
+
+private func cssMaskIsLenPct(_ tok: String, allowUnitless: Bool = false) -> Bool {
+    let low = cssAsciiLower(tok)
+    if ["calc(", "min(", "max(", "clamp("].contains(where: { low.hasPrefix($0) }) && low.hasSuffix(")") {
+        if allowUnitless { return true }
+        return evalCssCalc(low, mode: .length, whole: 100.0, font: 16.0, rootFont: 16.0, rootVw: 100.0, rootVh: 100.0, allowUnitless: false, allowPct: true, pctAsNumber: false) != nil
+    }
+    let bytes = Array(low.utf8)
+    var i = 0
+    let n = bytes.count
+    if i < n && (bytes[i] == 43 || bytes[i] == 45) { i += 1 }
+    var intDig = false
+    while i < n && bytes[i] >= 48 && bytes[i] <= 57 { intDig = true; i += 1 }
+    var fracDig = false
+    if i < n && bytes[i] == 46 {
+        i += 1
+        while i < n && bytes[i] >= 48 && bytes[i] <= 57 { fracDig = true; i += 1 }
+        if !fracDig { return false }
+    }
+    if !(intDig || fracDig) { return false }
+    if i < n && bytes[i] == 101 {
+        var j = i + 1
+        if j < n && (bytes[j] == 43 || bytes[j] == 45) { j += 1 }
+        var k = j
+        while k < n && bytes[k] >= 48 && bytes[k] <= 57 { k += 1 }
+        if k > j { i = k }
+    }
+    let unit = String(decoding: bytes[i..<n], as: UTF8.self)
+    if unit.isEmpty {
+        if allowUnitless { return true }
+        let numStr = String(decoding: bytes[0..<i], as: UTF8.self)
+        return Double(numStr) == 0.0
+    }
+    return cssMaskLenUnits.contains(unit)
+}
+
+private func cssMaskIsNegLen(_ tok: String) -> Bool {
+    let low = cssAsciiLower(tok)
+    guard low.hasPrefix("-") else { return false }
+    let bytes = Array(low.utf8)
+    var i = 1
+    let n = bytes.count
+    while i < n && ((bytes[i] >= 48 && bytes[i] <= 57) || bytes[i] == 46) { i += 1 }
+    if i < n && bytes[i] == 101 {
+        var j = i + 1
+        if j < n && (bytes[j] == 43 || bytes[j] == 45) { j += 1 }
+        var k = j
+        while k < n && bytes[k] >= 48 && bytes[k] <= 57 { k += 1 }
+        if k > j { i = k }
+    }
+    let numStr = String(decoding: bytes[0..<i], as: UTF8.self)
+    return (Double(numStr) ?? 0.0) < 0.0
+}
+
+private func clipPathUrlId(_ raw: String) -> String? {
+    guard isValidCssClipPath(raw) else { return nil }
+    return paintUrlId(raw)
+}
+
+private let cssClipBoxWords: Set<String> = [
+    "border-box", "padding-box", "content-box", "margin-box",
+    "fill-box", "stroke-box", "view-box",
+]
+private let cssClipShapeFuncs: [String] = [
+    "path(", "circle(", "ellipse(", "inset(", "polygon(", "rect(", "xywh(", "shape(",
+]
+
+private func isValidCssClipPath(_ raw: String) -> Bool {
+    let s = trimSvgWs(stripCssComments(raw))
+    if s.isEmpty { return false }
+    if cssAsciiLower(s) == "none" { return true }
+    let bytes = Array(s.utf8)
+    var depth = 0
+    var inQ: UInt8? = nil
+    var i = 0
+    while i < bytes.count {
+        let ch = bytes[i]
+        if let q = inQ {
+            if ch == 92 && i + 1 < bytes.count { i += 2; continue }
+            if ch == q { inQ = nil }
+        } else if ch == 92 && i + 1 < bytes.count {
+            i += 2
+            continue
+        } else if ch == 39 || ch == 34 {
+            inQ = ch
+        } else if ch == 40 {
+            depth += 1
+        } else if ch == 41 {
+            if depth == 0 { return false }
+            depth -= 1
+        } else if ch == 44 && depth == 0 {
+            return false
+        }
+        i += 1
+    }
+    if depth != 0 || inQ != nil { return false }
+    let (toks, _) = maskLayerTokens(s)
+    if toks.isEmpty { return false }
+    if toks.count == 1 && cssAsciiLower(toks[0]).hasPrefix("url(") && toks[0].hasSuffix(")") {
         return true
     }
-    if let style = node.attribute(forName: "style")?.stringValue {
-        for decl in splitCssDeclarations(style) {
-            let parts = decl.split(separator: ":", maxSplits: 1)
-            if parts.count == 2,
-               cssAsciiLower(trimSvgWs(String(parts[0]))) == "mask-type",
-               cssAsciiLower(trimSvgWs(String(parts[1]))) == "alpha"
-            {
-                return true
+    if toks.count > 2 { return false }
+    var nBox = 0, nShape = 0
+    for t in toks {
+        let low = cssAsciiLower(t)
+        if cssClipBoxWords.contains(low) {
+            nBox += 1
+            if nBox > 1 { return false }
+        } else if cssClipShapeFuncs.contains(where: { low.hasPrefix($0) }) && t.hasSuffix(")") {
+            nShape += 1
+            if nShape > 1 { return false }
+        } else {
+            return false
+        }
+    }
+    return true
+}
+
+private func isValidCssMaskValue(_ raw: String, allowUnitless: Bool = false) -> Bool {
+    let s = trimSvgWs(stripCssComments(raw))
+    if s.isEmpty { return false }
+    let bytes = Array(s.utf8)
+    var layers: [String] = []
+    var depth = 0
+    var inQ: UInt8? = nil
+    var start = 0
+    var i = 0
+    while i < bytes.count {
+        let ch = bytes[i]
+        if let q = inQ {
+            if ch == 92 && i + 1 < bytes.count { i += 2; continue }
+            if ch == q { inQ = nil }
+        } else if ch == 92 && i + 1 < bytes.count {
+            i += 2
+            continue
+        } else if ch == 39 || ch == 34 {
+            inQ = ch
+        } else if ch == 40 {
+            depth += 1
+        } else if ch == 41 {
+            if depth == 0 { return false }
+            depth -= 1
+        } else if ch == 44 && depth == 0 {
+            layers.append(String(decoding: bytes[start..<i], as: UTF8.self))
+            start = i + 1
+        }
+        i += 1
+    }
+    if depth != 0 || inQ != nil { return false }
+    layers.append(String(decoding: bytes[start..<bytes.count], as: UTF8.self))
+    let posKw: Set<String> = ["left", "right", "top", "bottom", "center"]
+    let sizeKw: Set<String> = ["auto", "cover", "contain"]
+    for layer in layers {
+        let (toks, _) = maskLayerTokens(layer)
+        if toks.isEmpty { return false }
+        var nRef = 0, nMode = 0, nComp = 0, nBox = 0, nNoClip = 0
+        var repToks: [String] = []
+        var posToks: [String] = []
+        var sizeToks: [String] = []
+        var seenSlash = false
+        var inPosSize = false
+        var posSizeClosed = false
+        for t in toks {
+            let low = cssAsciiLower(t)
+            let isPosKw = posKw.contains(low)
+            let isSizeKw = sizeKw.contains(low)
+            let isLen = cssMaskIsLenPct(t, allowUnitless: allowUnitless)
+            let isPs = low == "/" || isPosKw || isSizeKw || isLen
+            if !isPs && inPosSize {
+                posSizeClosed = true
+                inPosSize = false
+            }
+            if low == "none" || (cssMaskImgFuncs.contains(where: { low.hasPrefix($0) }) && t.hasSuffix(")")) {
+                nRef += 1
+                if nRef > 1 { return false }
+            } else if cssMaskModes.contains(low) {
+                nMode += 1
+                if nMode > 1 { return false }
+            } else if cssMaskComps.contains(low) {
+                nComp += 1
+                if nComp > 1 { return false }
+            } else if cssMaskRepeats.contains(low) {
+                repToks.append(low)
+                if repToks.count > 2 { return false }
+            } else if cssMaskBoxes.contains(low) {
+                nBox += 1
+                if nBox > 2 { return false }
+                if low == "no-clip" {
+                    nNoClip += 1
+                    if nNoClip > 1 { return false }
+                }
+            } else if isPs {
+                if posSizeClosed { return false }
+                inPosSize = true
+                if low == "/" {
+                    if seenSlash || posToks.isEmpty { return false }
+                    seenSlash = true
+                } else if seenSlash {
+                    if isSizeKw || isLen {
+                        sizeToks.append(low)
+                    } else {
+                        return false
+                    }
+                } else {
+                    if isSizeKw { return false }
+                    posToks.append(low)
+                }
+            } else {
+                return false
+            }
+        }
+        if repToks.count > 1 && (repToks.contains("repeat-x") || repToks.contains("repeat-y")) {
+            return false
+        }
+        if seenSlash {
+            if sizeToks.isEmpty || sizeToks.count > 2 { return false }
+            if sizeToks.count > 1 && (sizeToks.contains("cover") || sizeToks.contains("contain")) {
+                return false
+            }
+            if sizeToks.contains(where: { !sizeKw.contains($0) && cssMaskIsNegLen($0) }) {
+                return false
+            }
+        }
+        if !posToks.isEmpty {
+            let m = posToks.count
+            if m > 4 { return false }
+            let isH: (String) -> Bool = { $0 == "left" || $0 == "right" }
+            let isV: (String) -> Bool = { $0 == "top" || $0 == "bottom" }
+            let isPosLen: (String) -> Bool = { !posKw.contains($0) }
+            if m == 2 {
+                let (a, b) = (posToks[0], posToks[1])
+                let ok2 = ((isH(a) || a == "center" || isPosLen(a)) && (isV(b) || b == "center" || isPosLen(b)))
+                    || (isV(a) && (isH(b) || b == "center"))
+                    || (a == "center" && isH(b))
+                if !ok2 { return false }
+            } else if m == 3 {
+                let (a, b, c) = (posToks[0], posToks[1], posToks[2])
+                let ok3 = (isH(a) && isPosLen(b) && (isV(c) || c == "center"))
+                    || (isV(a) && isPosLen(b) && (isH(c) || c == "center"))
+                    || ((isH(a) || a == "center") && isV(b) && isPosLen(c))
+                    || ((isV(a) || a == "center") && isH(b) && isPosLen(c))
+                if !ok3 { return false }
+            } else if m == 4 {
+                let (a, b, c, d) = (posToks[0], posToks[1], posToks[2], posToks[3])
+                let ok4 = isPosLen(b) && isPosLen(d) && ((isH(a) && isV(c)) || (isV(a) && isH(c)))
+                if !ok4 { return false }
             }
         }
     }
-    return false
+    return true
+}
+
+private func maskShorthandMode(_ raw: String) -> String? {
+    guard isValidCssMaskValue(raw, allowUnitless: true) else { return nil }
+    let (tokens, _) = maskLayerTokens(raw)
+    for t in tokens {
+        let low = cssAsciiLower(t)
+        if cssMaskModes.contains(low) {
+            return low
+        }
+    }
+    return nil
+}
+
+private func maskUrlId(_ raw: String) -> String? {
+    guard isValidCssMaskValue(raw, allowUnitless: true) else { return nil }
+    let (tokens, _) = maskLayerTokens(raw)
+    var found: String? = nil
+    for tok in tokens {
+        if cssAsciiLower(tok).hasPrefix("url(") {
+            if found != nil { return nil }
+            guard let uid = paintUrlId(tok) else { return nil }
+            found = uid
+        }
+    }
+    return found
 }
 
 private func resolveMaskCropRect(_ mNode: XMLElement, target: Element) -> (Double, Double, Double, Double)? {
@@ -4201,7 +4587,7 @@ private func transformedElementBounds(_ elem: Element) -> (Double, Double, Doubl
     return (x0, y0, max(x1 - x0, 0), max(y1 - y0, 0))
 }
 
-private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: Bool) -> Mask? {
+private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: Bool, maskMode: String? = nil) -> Mask? {
     guard let state = SvgMaskDefs.state,
           let mNode = state.savedMasks[maskId],
           state.visitingMasks.insert(maskId).inserted else { return nil }
@@ -4245,7 +4631,14 @@ private func resolveMaskNode(_ maskId: String, target: Element, forceDisabled: B
         combinedTransform = nil
     }
 
-    let alphaType = maskHasAlphaType(mNode)
+    let alphaType: Bool
+    if maskMode == "alpha" {
+        alphaType = true
+    } else if maskMode == "luminance" {
+        alphaType = false
+    } else {
+        alphaType = maskHasAlphaType(mNode)
+    }
     func parseMaskChildren() -> [Element] {
         var out: [Element] = []
         for case let child as XMLElement in mNode.children ?? [] {
@@ -4356,7 +4749,51 @@ func softSymbolCrossesViewport(_ node: XMLElement, wide: Double, tall: Double) -
     return !elementFitsInRect(elem, rx: 0.0, ry: 0.0, rw: toPt(wide), rh: toPt(tall))
 }
 
-private func resolveVpClip(_ node: XMLElement) -> Mask? {
+private func clipPathHasUrl(_ raw: String) -> Bool {
+    guard isValidCssClipPath(raw) else { return false }
+    let s = trimSvgWs(stripCssComments(raw))
+    return cssAsciiLower(s).hasPrefix("url(") && s.hasSuffix(")")
+}
+
+private func maskHasUrl(_ raw: String) -> Bool {
+    guard isValidCssMaskValue(raw, allowUnitless: true) else { return false }
+    let s = trimSvgWs(stripCssComments(raw))
+    if s.isEmpty || cssAsciiLower(s) == "none" { return false }
+    for layer in unreadSplitTopLevelCommas(s) {
+        let (tokens, _) = maskLayerTokens(layer)
+        if tokens.contains(where: { cssAsciiLower($0).hasPrefix("url(") && $0.hasSuffix(")") }) {
+            return true
+        }
+    }
+    return false
+}
+
+private func elemHasBlending(_ elem: Element) -> Bool {
+    if elem.blendMode != .normal { return true }
+    switch elem {
+    case .group(let g): return g.children.contains(where: elemHasBlending)
+    case .layer(let l): return l.children.contains(where: elemHasBlending)
+    case .live(.transformed(let t)): return elemHasBlending(t.child)
+    default: return false
+    }
+}
+
+private func hasUnresolvedBoundsElem(_ elem: Element) -> Bool {
+    switch elem {
+    case .group(let g): return g.children.contains(where: hasUnresolvedBoundsElem)
+    case .layer(let l): return l.children.contains(where: hasUnresolvedBoundsElem)
+    case .live(.transformed(let t)): return hasUnresolvedBoundsElem(t.child)
+    case .text(_), .textPath(_), .live(.reference(_)), .live(.recorded(_)), .live(.generated(_)): return true
+    default: return false
+    }
+}
+
+private func isolationIsolate(_ node: XMLElement) -> Bool {
+    guard let v = node.attribute(forName: "isolation")?.stringValue else { return false }
+    return cssAsciiLower(trimSvgWs(v)) == "isolate"
+}
+
+private func resolveVpClip(_ node: XMLElement, _ elem: Element) -> Mask? {
     guard let raw = node.attribute(forName: svgVpClipAttr)?.stringValue.map(trimSvgWs),
           !raw.isEmpty else { return nil }
     if raw == "empty" {
@@ -4372,6 +4809,9 @@ private func resolveVpClip(_ node: XMLElement) -> Mask? {
         parts.append(v)
     }
     guard parts[2] > 0, parts[3] > 0 else { return nil }
+    if elemHasBlending(elem) && !hasUnresolvedBoundsElem(elem) && elementFitsInRect(elem, rx: toPt(parts[0]), ry: toPt(parts[1]), rw: toPt(parts[2]), rh: toPt(parts[3])) {
+        return nil
+    }
     let rect = Element.rect(Rect(
         x: toPt(parts[0]), y: toPt(parts[1]), width: toPt(parts[2]), height: toPt(parts[3]),
         fill: Fill(color: .white, opacity: 1.0), stroke: nil
@@ -4380,10 +4820,11 @@ private func resolveVpClip(_ node: XMLElement) -> Mask? {
 }
 
 private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Element {
-    let explicitClip: Mask? = node.attribute(forName: "clip-path")?.stringValue
-        .flatMap(paintUrlId)
+    let clipVal = node.attribute(forName: "clip-path")?.stringValue
+    let explicitClip: Mask? = clipVal
+        .flatMap(clipPathUrlId)
         .flatMap { resolveClipPath($0, target: elem) }
-    let vpClip = resolveVpClip(node)
+    let vpClip = resolveVpClip(node, elem)
     let clipMask: Mask?
     if var vp = vpClip, let ex = explicitClip {
         vp = Mask(subtreeElement: withMask(vp.subtreeElement, mask: ex),
@@ -4393,16 +4834,34 @@ private func applyClipAndMaskAttrs(_ node: XMLElement, _ elem: Element) -> Eleme
     } else {
         clipMask = vpClip ?? explicitClip
     }
+    let jasMaskVal = node.attribute(forName: "jas:mask")?.stringValue
+    let stdMaskVal = node.attribute(forName: "mask")?.stringValue
     let savedMask: Mask?
-    if let jv = node.attribute(forName: "jas:mask")?.stringValue, let id = paintUrlId(jv) {
+    if let jv = jasMaskVal, let id = paintUrlId(jv) {
         savedMask = resolveMaskNode(id, target: elem, forceDisabled: true)
-    } else if let sv = node.attribute(forName: "mask")?.stringValue, let id = paintUrlId(sv) {
-        savedMask = resolveMaskNode(id, target: elem, forceDisabled: false)
+    } else if let sv = stdMaskVal, let id = maskUrlId(sv) {
+        let rawMm = node.attribute(forName: "mask-mode")?.stringValue.map({ cssAsciiLower(trimSvgWs($0)) })
+        let mm = (rawMm == "alpha" || rawMm == "luminance" || rawMm == "match-source") ? rawMm : nil
+        savedMask = resolveMaskNode(id, target: elem, forceDisabled: false, maskMode: mm)
     } else {
         savedMask = nil
     }
     switch (clipMask, savedMask) {
     case (nil, nil):
+        let isolates = clipVal.map(clipPathHasUrl) == true
+            || (jasMaskVal == nil && stdMaskVal.map(maskHasUrl) == true)
+        if isolates {
+            switch elem {
+            case .group(var g):
+                g.isolatedBlending = true
+                return .group(g)
+            case .layer(var l):
+                l.isolatedBlending = true
+                return .layer(l)
+            default:
+                return elem
+            }
+        }
         return elem
     case (let cm?, nil):
         return withMask(elem, mask: cm)
@@ -4535,7 +4994,7 @@ private func parseGroupElement(_ elem: XMLElement) -> Element? {
     // The two container-only flags ride workspace-private attributes (see
     // `containerBlendAttrs`); absent means false, so every pre-existing
     // file still reads exactly as it was authored.
-    let iso = elem.attribute(forName: "jas:isolated-blending")?.stringValue == "true"
+    let iso = (elem.attribute(forName: "jas:isolated-blending")?.stringValue == "true") || isolationIsolate(elem)
     let ko = elem.attribute(forName: "jas:knockout-group")?.stringValue == "true"
     if groupMode == "layer" {
         return .layer(Layer(name: name ?? "", children: children,
@@ -4920,21 +5379,6 @@ func flattenParseStyleMap(_ style: String) -> [String: String] {
     return map
 }
 
-private func flattenStripStyleProp(_ style: String, _ prop: String) -> String {
-    let propLow = cssAsciiLower(prop)
-    var kept: [String] = []
-    for item in splitCssDeclarations(style) {
-        let trimmed = trimSvgWs(item)
-        if trimmed.isEmpty { continue }
-        if let colon = trimmed.firstIndex(of: ":") {
-            let k = cssAsciiLower(trimSvgWs(String(trimmed[..<colon])))
-            if k == propLow { continue }
-        }
-        kept.append(trimmed)
-    }
-    return kept.joined(separator: "; ")
-}
-
 private func flattenParseOpacity(_ raw: String) -> Double? {
     guard let v = parseSvgNumberOrPct(raw) else { return nil }
     return min(1.0, max(0.0, v))
@@ -4979,22 +5423,30 @@ private func isTier1ContainerAttrs(_ local: String, _ elem: XMLElement) -> Bool 
     }
 }
 
-private func flattenAttrOrStyle(_ elem: XMLElement, _ styleMap: [String: String]?, _ name: String) -> String? {
-    if let sm = styleMap, let v = sm[name] { return v }
-    return elem.said(name)
-}
-
-private func flattenNonNoneProp(_ elem: XMLElement, _ styleMap: [String: String]?, _ name: String) -> String? {
-    guard let raw = flattenAttrOrStyle(elem, styleMap, name).map(trimSvgWs),
+private func flattenNonNoneProp(_ elem: XMLElement, _ name: String) -> String? {
+    guard let raw = elem.said(name).map(trimSvgWs),
           !raw.isEmpty, cssAsciiLower(raw) != "none" else { return nil }
     return raw
 }
 
+func overflowClipsFromRaw(_ raw: String?) -> Bool? {
+    guard let raw else { return nil }
+    let low = cssAsciiLower(trimSvgWs(raw))
+    if low.isEmpty || low == "inherit" { return nil }
+    if low == "initial" || low == "unset" { return false }
+    if low == "revert" { return true }
+    let toks = splitSvgWs(low)
+    let valid: Set<String> = ["visible", "hidden", "clip", "scroll", "auto"]
+    if (1...2).contains(toks.count) && toks.allSatisfy({ valid.contains($0) }) {
+        return toks[0] != "visible" && toks[0] != "auto"
+    }
+    return nil
+}
+
 /// Whether a drawing in a drawing is cut at its edges: unless it says `visible`,
-/// or `auto`, which a browser draws whole too.
-func nestedSvgClips(_ elem: XMLElement, _ styleMap: [String: String]?) -> Bool {
-    let ov = flattenAttrOrStyle(elem, styleMap, "overflow").map { cssAsciiLower(trimSvgWs($0)) }
-    return ov != "visible" && ov != "auto"
+/// `auto`, `initial`, or `unset` (taking the first word of a pair).
+func nestedSvgClips(_ elem: XMLElement) -> Bool {
+    return overflowClipsFromRaw(elem.said("overflow")) ?? true
 }
 
 private func hasDeepGroup(_ root: XMLElement) -> Bool {
@@ -5075,7 +5527,6 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             _ outcome: inout FlattenOutcome
         ) -> UndoOpened {
             let elem = node.elem
-            let styleMap = elem.said("style").map(flattenParseStyleMap)
 
             var transformCount = 0
             if let t = elem.said("transform").map(trimSvgWs), !t.isEmpty {
@@ -5089,7 +5540,7 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
 
             var pushedAttrs: [String] = []
             for attr in flattenInheritedAttrs {
-                if let raw = flattenAttrOrStyle(elem, styleMap, attr).map(trimSvgWs),
+                if let raw = elem.said(attr).map(trimSvgWs),
                    !raw.isEmpty && cssAsciiLower(raw) != "inherit" {
                     inherited[attr, default: []].append(carriedLength(attr, raw, node.font, rootFont, rootVw, rootVh))
                     pushedAttrs.append(attr)
@@ -5097,25 +5548,25 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             }
 
             let prevOpacity = opacity
-            if let opS = flattenAttrOrStyle(elem, styleMap, "opacity"), let op = flattenParseOpacity(opS) {
+            if let opS = elem.said("opacity"), let op = flattenParseOpacity(opS) {
                 // Multiplying opacity when opening a group is exact for a single child
                 // and not for siblings that lie over one another; the Row 552 notice covers it.
                 opacity *= op
             }
 
             var hadDisplayNone = false
-            if let disp = flattenAttrOrStyle(elem, styleMap, "display"),
+            if let disp = elem.said("display"),
                cssAsciiLower(trimSvgWs(disp)) == "none" {
                 displayNoneDepth += 1
                 hadDisplayNone = true
             }
 
             if node.svgClips { outcome.droppedClip = true }
-            if flattenNonNoneProp(elem, styleMap, "mask") != nil { outcome.droppedMask = true }
-            if flattenNonNoneProp(elem, styleMap, "filter") != nil { outcome.droppedFilter = true }
+            if flattenNonNoneProp(elem, "mask") != nil { outcome.droppedMask = true }
+            if flattenNonNoneProp(elem, "filter") != nil { outcome.droppedFilter = true }
 
             let prevClipPath = clipPath
-            let myClip = flattenNonNoneProp(elem, styleMap, "clip-path")
+            let myClip = flattenNonNoneProp(elem, "clip-path")
             let visualChildren = node.elemChildren.filter { !flattenNonVisualTags.contains(nodes[$0].local) }
             let hasOwnTf = transformCount > 0
 
@@ -5190,31 +5641,14 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
                 elem.say("display", "none")
             }
             if opacity < 1.0 {
-                var ownOp = 1.0
-                var fromStyle = false
-                if let style = elem.said("style") {
-                    let sm = flattenParseStyleMap(style)
-                    if let opS = sm["opacity"], let v = flattenParseOpacity(opS) {
-                        ownOp = v
-                        fromStyle = true
-                    }
-                }
-                if !fromStyle {
-                    if let opS = elem.said("opacity"), let v = flattenParseOpacity(opS) {
-                        ownOp = v
-                    }
-                } else if let style = elem.said("style") {
-                    let cleaned = flattenStripStyleProp(style, "opacity")
-                    elem.say("style", cleaned.isEmpty ? nil : cleaned)
-                }
+                let ownOp = elem.said("opacity").flatMap(flattenParseOpacity) ?? 1.0
                 // Multiplying opacity when opening a group is exact for a single child
                 // and not for siblings that lie over one another; the Row 552 notice covers it.
                 let combined = min(1.0, max(0.0, opacity * ownOp))
                 elem.say("opacity", String(combined))
             }
             if let cp = clipPath {
-                let styleMap = elem.said("style").map(flattenParseStyleMap)
-                let existing = flattenNonNoneProp(elem, styleMap, "clip-path")
+                let existing = flattenNonNoneProp(elem, "clip-path")
                 if hadOwnTf {
                     outcome.droppedClip = true
                 } else if let ex = existing {
@@ -5251,7 +5685,6 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         }
         let local = elem.tag
         let isContainer = isDeepContainer(local, depth: depth, inText: inText)
-        let styleMap = elem.said("style").map(flattenParseStyleMap)
 
         var font = outerFont
         if depth > 0 {
@@ -5266,7 +5699,7 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
             svgVpTf = vp.tf
             childVpW = vp.childW
             childVpH = vp.childH
-            svgClips = nestedSvgClips(elem, styleMap)
+            svgClips = nestedSvgClips(elem)
         } else {
             svgVpTf = nil
             childVpW = vpW
@@ -5278,9 +5711,10 @@ internal func flattenDeepGroups(_ root: XMLElement) -> FlattenOutcome {
         let hasClass = !(elem.said("class").map(trimSvgWs)?.isEmpty ?? true)
         let svgNeedsUseFont = local == "svg" && depth > 0 && !font.isFinite
         let hasProtected = isContainer && (
-            flattenNonNoneProp(elem, styleMap, "clip-path") != nil
-                || flattenNonNoneProp(elem, styleMap, "mask") != nil
-                || flattenNonNoneProp(elem, styleMap, "filter") != nil
+            flattenNonNoneProp(elem, "clip-path") != nil
+                || flattenNonNoneProp(elem, "mask") != nil
+                || flattenNonNoneProp(elem, "filter") != nil
+                || elem.said("isolation").map({ cssAsciiLower(trimSvgWs($0)) == "isolate" }) == true
                 || hasClass
                 || svgClips
                 || svgNeedsUseFont
@@ -5551,12 +5985,32 @@ public func svgToDocument(_ svg: String) -> Document {
 
 /// `syntheticPrefixes` has no default on purpose: every way in (File > Open too)
 /// says which namespaces the mend declared, or the old-file miter rule reads them.
+private func stripCssOnlyXmlAttrs(_ root: XMLElement, keepTextTransform: Bool) {
+    var stack: [XMLElement] = [root]
+    while let node = stack.popLast() {
+        node.removeAttribute(forName: "mix-blend-mode")
+        node.removeAttribute(forName: "isolation")
+        node.removeAttribute(forName: "mask-mode")
+        if !keepTextTransform {
+            node.removeAttribute(forName: "text-transform")
+        }
+        if let kids = node.children {
+            for ch in kids {
+                if let el = ch as? XMLElement {
+                    stack.append(el)
+                }
+            }
+        }
+    }
+}
+
 private func parseSvgRootElement(
     _ root: XMLElement, syntheticPrefixes: Set<[UInt8]>, captureSheet: Bool
 ) -> (Document, Artboard?) {
-
+    let oldJas = isOldJasSvg(root, syntheticPrefixes: syntheticPrefixes)
+    stripCssOnlyXmlAttrs(root, keepTextTransform: oldJas)
     let useCssCtx = applyCssOnly(root, recordUseVars: true)
-    let defaultMiter = isOldJasSvg(root, syntheticPrefixes: syntheticPrefixes) ? 10.0 : 4.0
+    let defaultMiter = oldJas ? 10.0 : 4.0
     setAsideUndrawn(root)
     let deferFlatten = useCssCtx?.hasCtxRules ?? false
     if !deferFlatten {
@@ -5622,7 +6076,7 @@ private let presentationProperties: Set<String> = [
     "font-style", "font-variant", "font-weight",
     "glyph-orientation-horizontal", "glyph-orientation-vertical",
     "image-rendering", "kerning", "letter-spacing", "lighting-color",
-    "marker", "marker-end", "marker-mid", "marker-start", "mask", "opacity",
+    "marker", "marker-end", "marker-mid", "marker-start", "mask", "mask-image", "mask-mode", "mask-type", "opacity",
     "overflow", "paint-order", "pointer-events", "shape-rendering", "stop-color",
     "stop-opacity", "stroke", "stroke-dasharray", "stroke-dashoffset",
     "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
@@ -5634,6 +6088,7 @@ private let presentationProperties: Set<String> = [
     "text-transform",
     // CSS alone has it, so only a `style` or a sheet can say it.
     "mix-blend-mode",
+    "isolation",
     "transform", "transform-origin", "transform-box",
     "translate", "rotate", "scale",
 ]
@@ -9204,6 +9659,160 @@ private func cssIsValidPropertySyntax(_ syntax: String) -> Bool {
     return true
 }
 
+func parseCssNumber(_ raw: String) -> Double? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    if isCssCalc(s) {
+        return evalCssCalc(
+            s, mode: .number, whole: 0.0, font: 16.0, rootFont: 16.0,
+            rootVw: 300.0, rootVh: 150.0, allowUnitless: false, allowPct: false, pctAsNumber: false
+        )
+    }
+    return parseSvgNumberStrict(s)
+}
+
+private func parseCssPercentage(_ raw: String) -> Double? {
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    if isCssCalc(s) {
+        guard let (v, isPct) = evalCssCalcColor(s, pctScale: 100.0, allowAngle: false, env: nil), isPct else {
+            return nil
+        }
+        return v
+    }
+    guard s.utf8.last == UInt8(ascii: "%") else { return nil }
+    return parseSvgNumberStrict(String(s.dropLast()))
+}
+
+private func splitCssTopLevelWs(_ s: String) -> [String] {
+    var out: [String] = []
+    let bytes = Array(s.utf8)
+    let n = bytes.count
+    var i = 0
+    var depth = 0
+    var inQ: UInt8? = nil
+    var start: Int? = nil
+    while i < n {
+        let b = bytes[i]
+        if let q = inQ {
+            if b == 92 && i + 1 < n { i += 2; continue }
+            if b == q { inQ = nil }
+            i += 1
+            continue
+        }
+        if b == 39 || b == 34 {
+            if start == nil { start = i }
+            inQ = b
+        } else if b == 40 {
+            if start == nil { start = i }
+            depth += 1
+        } else if b == 41 {
+            if start == nil { start = i }
+            if depth > 0 { depth -= 1 }
+        } else if depth == 0 && (b == 32 || b == 9 || b == 10 || b == 13 || b == 12) {
+            if let st = start {
+                out.append(String(decoding: bytes[st..<i], as: UTF8.self))
+                start = nil
+            }
+        } else if start == nil {
+            start = i
+        }
+        i += 1
+    }
+    if let st = start {
+        out.append(String(decoding: bytes[st..<n], as: UTF8.self))
+    }
+    return out
+}
+
+private func cssCanonicalizeInt(_ s: String) -> String? {
+    guard isCssCalc(s), let v = parseCssNumber(s), v.isFinite else { return nil }
+    let r = (v + 0.5).rounded(.down)
+    if r > 2_147_483_647.0 { return "2147483647" }
+    if r < -2_147_483_648.0 { return "-2147483648" }
+    return String(Int64(r))
+}
+
+private func cssCanonicalizeIntForAlt(_ s: String, _ matchedAlt: String) -> String? {
+    switch matchedAlt {
+    case "<integer>":
+        return cssCanonicalizeInt(s)
+    case "<integer>+":
+        let parts = splitCssTopLevelWs(s)
+        var changed = false
+        var out: [String] = []
+        out.reserveCapacity(parts.count)
+        for p in parts {
+            if let ci = cssCanonicalizeInt(p) {
+                out.append(ci)
+                changed = true
+            } else {
+                out.append(p)
+            }
+        }
+        return changed ? out.joined(separator: " ") : nil
+    case "<integer>#":
+        let parts = splitCssSelectorList(s)
+        var changed = false
+        var out: [String] = []
+        out.reserveCapacity(parts.count)
+        for p in parts {
+            let tp = trimSvgWs(p)
+            if let ci = cssCanonicalizeInt(tp) {
+                out.append(ci)
+                changed = true
+            } else {
+                out.append(tp)
+            }
+        }
+        return changed ? out.joined(separator: ", ") : nil
+    default:
+        return nil
+    }
+}
+
+private func cssAbsolutizeRelUnitsInExpr(_ s: String, myFont: Double, rootFont: Double) -> String {
+    let b = Array(s.utf8)
+    let n = b.count
+    var out: [UInt8] = []
+    out.reserveCapacity(n)
+    var i = 0
+    while i < n {
+        if (b[i] >= 48 && b[i] <= 57) || (b[i] == 46 && i + 1 < n && b[i + 1] >= 48 && b[i + 1] <= 57) {
+            let numStart = i
+            while i < n && ((b[i] >= 48 && b[i] <= 57) || b[i] == 46) { i += 1 }
+            if i < n && (b[i] == 101 || b[i] == 69) {
+                var j = i + 1
+                if j < n && (b[j] == 43 || b[j] == 45) { j += 1 }
+                if j < n && b[j] >= 48 && b[j] <= 57 {
+                    i = j
+                    while i < n && b[i] >= 48 && b[i] <= 57 { i += 1 }
+                }
+            }
+            let uStart = i
+            while i < n && ((b[i] >= 65 && b[i] <= 90) || (b[i] >= 97 && b[i] <= 122)) { i += 1 }
+            let unit = cssAsciiLower(String(decoding: b[uStart..<i], as: UTF8.self))
+            let mult: Double?
+            switch unit {
+            case "em": mult = myFont
+            case "rem": mult = rootFont
+            case "ex", "ch": mult = 0.5 * myFont
+            default: mult = nil
+            }
+            if let m = mult,
+               let v = parseSvgNumberStrict(String(decoding: b[numStart..<uStart], as: UTF8.self)) {
+                out.append(contentsOf: "\(fmtFull(v * m))px".utf8)
+            } else {
+                out.append(contentsOf: b[numStart..<i])
+            }
+        } else {
+            out.append(b[i])
+            i += 1
+        }
+    }
+    return String(decoding: out, as: UTF8.self)
+}
+
 private func cssPropertyAtomMatches(_ item: String, _ comp: String, initial: Bool = false) -> Bool {
     let s = trimSvgWs(item)
     if s.isEmpty || cssWideKeyword(s) != nil { return false }
@@ -9226,11 +9835,13 @@ private func cssPropertyAtomMatches(_ item: String, _ comp: String, initial: Boo
         }
         return isValidCssGeometryLength(s, nonNegative: false, calcAllowUnitless: false)
     case "<percentage>":
-        guard s.utf8.last == UInt8(ascii: "%") else { return false }
-        return parseSvgNumberStrict(String(s.dropLast())) != nil
+        return parseCssPercentage(s) != nil
     case "<number>":
-        return parseSvgNumberStrict(s) != nil
+        return parseCssNumber(s) != nil
     case "<integer>":
+        if isCssCalc(s) {
+            return parseCssNumber(s) != nil
+        }
         let bytes = Array(s.utf8)
         var start = 0
         if !bytes.isEmpty && (bytes[0] == UInt8(ascii: "+") || bytes[0] == UInt8(ascii: "-")) { start = 1 }
@@ -9263,28 +9874,51 @@ private func cssPropertyAtomMatches(_ item: String, _ comp: String, initial: Boo
     }
 }
 
-private func cssPropertyValueMatchesSyntax(_ val: String, _ syntax: String, initial: Bool = false) -> Bool {
+private func cssPropertyMatchingAlt(_ val: String, _ syntax: String, initial: Bool = false) -> String? {
     let syn = trimSvgWs(syntax)
-    if syn.isEmpty { return false }
-    if cssSame(syn, "*") { return true }
+    if syn.isEmpty { return nil }
+    if cssSame(syn, "*") { return "*" }
     let s = trimSvgWs(val)
-    if s.isEmpty { return false }
+    if s.isEmpty { return nil }
     for altRaw in syn.split(separator: "|", omittingEmptySubsequences: false) {
         let alt = trimSvgWs(String(altRaw))
         if alt.isEmpty { continue }
         if alt.utf8.last == UInt8(ascii: "+") {
             let base = String(alt.dropLast())
-            let parts = splitSvgWs(s)
-            if !parts.isEmpty && parts.allSatisfy({ cssPropertyAtomMatches($0, base, initial: initial) }) { return true }
+            let parts = splitCssTopLevelWs(s)
+            if !parts.isEmpty && parts.allSatisfy({ cssPropertyAtomMatches($0, base, initial: initial) }) { return alt }
         } else if alt.utf8.last == UInt8(ascii: "#") {
             let base = String(alt.dropLast())
             let parts = splitCssSelectorList(s)
-            if !parts.isEmpty && parts.allSatisfy({ cssPropertyAtomMatches($0, base, initial: initial) }) { return true }
+            if !parts.isEmpty && parts.allSatisfy({ cssPropertyAtomMatches($0, base, initial: initial) }) { return alt }
         } else if cssPropertyAtomMatches(s, alt, initial: initial) {
-            return true
+            return alt
         }
     }
-    return false
+    return nil
+}
+
+private func cssPropertyValueMatchesSyntax(_ val: String, _ syntax: String, initial: Bool = false) -> Bool {
+    return cssPropertyMatchingAlt(val, syntax, initial: initial) != nil
+}
+
+private func cssAbsolutizeSingleLength(
+    _ s: String,
+    isLenPct: Bool,
+    myFont: Double,
+    rootFont: Double,
+    rootVw: Double,
+    rootVh: Double
+) -> String? {
+    if !cssHasRelativeLengthUnit(s) { return nil }
+    if cssPropertyAtomMatches(s, "<length>", initial: false),
+       let px = lengthVp(s, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: false) {
+        return "\(fmtFull(px))px"
+    }
+    if isLenPct && cssPropertyAtomMatches(s, "<length-percentage>", initial: false) {
+        return cssAbsolutizeRelUnitsInExpr(s, myFont: myFont, rootFont: rootFont)
+    }
+    return nil
 }
 
 private func cssAbsolutizeRegisteredLength(
@@ -9295,14 +9929,55 @@ private func cssAbsolutizeRegisteredLength(
     rootVw: Double,
     rootVh: Double
 ) -> String? {
-    guard syntax.contains("<length") else { return nil }
     let s = trimSvgWs(val)
-    if s.isEmpty || !cssHasRelativeLengthUnit(s) || s.utf8.contains(UInt8(ascii: "%")) { return nil }
-    if cssPropertyAtomMatches(s, "<length>", initial: false),
-       let px = lengthVp(s, .nan, myFont, rootFont, rootVw, rootVh, clampNonNeg: false) {
-        return "\(fmtFull(px))px"
+    if s.isEmpty { return nil }
+    guard let matched = cssPropertyMatchingAlt(s, syntax, initial: false) else { return nil }
+    switch matched {
+    case "<length>", "<length-percentage>":
+        return cssAbsolutizeSingleLength(
+            s, isLenPct: matched == "<length-percentage>",
+            myFont: myFont, rootFont: rootFont, rootVw: rootVw, rootVh: rootVh
+        )
+    case "<length>+", "<length-percentage>+":
+        if !cssHasRelativeLengthUnit(s) { return nil }
+        let isLp = matched == "<length-percentage>+"
+        let parts = splitCssTopLevelWs(s)
+        var changed = false
+        var out: [String] = []
+        out.reserveCapacity(parts.count)
+        for p in parts {
+            if let rep = cssAbsolutizeSingleLength(
+                p, isLenPct: isLp, myFont: myFont, rootFont: rootFont, rootVw: rootVw, rootVh: rootVh
+            ) {
+                out.append(rep)
+                changed = true
+            } else {
+                out.append(p)
+            }
+        }
+        return changed ? out.joined(separator: " ") : nil
+    case "<length>#", "<length-percentage>#":
+        if !cssHasRelativeLengthUnit(s) { return nil }
+        let isLp = matched == "<length-percentage>#"
+        let parts = splitCssSelectorList(s)
+        var changed = false
+        var out: [String] = []
+        out.reserveCapacity(parts.count)
+        for p in parts {
+            let tp = trimSvgWs(p)
+            if let rep = cssAbsolutizeSingleLength(
+                tp, isLenPct: isLp, myFont: myFont, rootFont: rootFont, rootVw: rootVw, rootVh: rootVh
+            ) {
+                out.append(rep)
+                changed = true
+            } else {
+                out.append(tp)
+            }
+        }
+        return changed ? out.joined(separator: ", ") : nil
+    default:
+        return cssCanonicalizeIntForAlt(s, matched)
     }
-    return nil
 }
 
 private func parsePropertyRuleBody(_ prelude: String, _ body: String) -> (CssWord, CssPropertyDef)? {
@@ -9339,7 +10014,10 @@ private func parsePropertyRuleBody(_ prelude: String, _ body: String) -> (CssWor
     guard let syn = syntax, let inh = inherits else { return nil }
     if let iv = initialValue, cssHasVar(iv) || cssWideKeyword(iv) != nil { return nil }
     if !cssSame(syn, "*") {
-        guard let iv = initialValue, cssPropertyValueMatchesSyntax(iv, syn, initial: true) else { return nil }
+        guard let iv = initialValue, let matchedAlt = cssPropertyMatchingAlt(iv, syn, initial: true) else { return nil }
+        if let ci = cssCanonicalizeIntForAlt(trimSvgWs(iv), matchedAlt) {
+            initialValue = ci
+        }
     }
     return (CssWord(text: propName), CssPropertyDef(syntax: syn, inherits: inh, initialValue: initialValue))
 }
@@ -9979,15 +10657,15 @@ private func isValidCssDasharray(_ raw: String) -> Bool {
     return toks.allSatisfy { isValidCssGeometryLength($0, nonNegative: true) }
 }
 
-private func isValidCssFontWeight(_ raw: String) -> Bool {
+func parseCssFontWeightNum(_ raw: String) -> String? {
     let s = trimSvgWs(raw)
-    if s.isEmpty { return false }
-    switch cssAsciiLower(s) {
-    case "normal", "bold", "bolder", "lighter": return true
-    default:
-        guard let v = parseSvgNumberStrict(s) else { return false }
-        return v >= 1.0 && v <= 1000.0
+    if s.isEmpty { return nil }
+    if isCssCalc(s) {
+        guard let v = parseCssNumber(s) else { return nil }
+        return fmt(min(1000.0, max(1.0, v)))
     }
+    guard let v = parseSvgNumberStrict(s), v >= 1.0 && v <= 1000.0 else { return nil }
+    return s
 }
 
 private func parseCssFontAngleDeg(_ raw: String) -> Double? {
@@ -10027,6 +10705,7 @@ private let cssFontLonghands: [String] = [
     "font-style", "font-variant", "font-weight", "font-size", "line-height", "font-family"
 ]
 private let cssFontVarPrefix = "\0font:"
+private let cssMaskVarPrefix = "\0mask:"
 
 private func isCssFontStretchWord(_ low: String) -> Bool {
     switch low {
@@ -10121,10 +10800,10 @@ private func expandCssFontShorthand(_ raw: String) -> [(String, String)]? {
             seenWeight = true
             weight = low
             i = nextI
-        } else if let wv = parseSvgNumberStrict(tok), wv >= 1.0 && wv <= 1000.0 {
+        } else if let wv = parseCssFontWeightNum(tok) {
             if seenWeight { return nil }
             seenWeight = true
-            weight = tok
+            weight = wv
             i = nextI
         } else if isCssFontStretchWord(low) {
             if seenStretch { return nil }
@@ -10529,6 +11208,10 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
     case "stroke-width": return isValidCssGeometryLength(s, nonNegative: true) ? s : nil
     case "stroke-dashoffset": return isValidCssGeometryLength(s, nonNegative: false) ? s : nil
     case "stroke-miterlimit":
+        if isCssCalc(s) {
+            guard let v = parseCssNumber(s) else { return nil }
+            return fmt(max(1.0, v))
+        }
         guard let v = parseSvgNumberStrict(s), v >= 0.0 else { return nil }
         return s
     case "stroke-dasharray":
@@ -10541,9 +11224,13 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         switch low {
         case "xx-small", "x-small", "small", "medium", "large",
              "x-large", "xx-large", "xxx-large", "smaller", "larger": return low
-        default: return isValidCssGeometryLength(s, nonNegative: true) ? s : nil
+        default: return isValidCssGeometryLength(s, nonNegative: true, calcAllowUnitless: !isCss) ? s : nil
         }
-    case "font-weight": return isValidCssFontWeight(s) ? low : nil
+    case "font-weight":
+        switch low {
+        case "normal", "bold", "bolder", "lighter": return low
+        default: return parseCssFontWeightNum(s)
+        }
     case "font-style":
         guard isValidCssFontStyle(s) else { return nil }
         let scalars = Array(s.unicodeScalars)
@@ -10594,16 +11281,63 @@ func normalizeCssPresentationValue(_ prop: String, _ raw: String, allowCssWide: 
         switch low {
         case "normal", "multiply", "screen", "overlay", "darken", "lighten",
              "color-dodge", "color-burn", "hard-light", "soft-light", "difference",
-             "exclusion", "hue", "saturation", "color", "luminosity": return low
+             "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter": return low
         default: return nil
         }
+    case "isolation":
+        return (low == "auto" || low == "isolate") ? low : nil
     case "writing-mode":
         switch low {
-        case "horizontal-tb", "vertical-rl", "vertical-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl": return low
+        case "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr", "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl": return low
+        default: return nil
+        }
+    case "unicode-bidi":
+        switch low {
+        case "normal", "embed", "isolate", "bidi-override", "isolate-override", "plaintext": return low
         default: return nil
         }
     case "paint-order":
         return normalizeCssPaintOrder(s)
+    case "mask-type":
+        return (low == "luminance" || low == "alpha") ? low : nil
+    case "mask-mode":
+        return (low == "alpha" || low == "luminance" || low == "match-source") ? low : nil
+    case "mask":
+        return isValidCssMaskValue(s, allowUnitless: !isCss) ? s : nil
+    case "clip-path":
+        return isValidCssClipPath(s) ? s : nil
+    case "overflow":
+        let toks = splitSvgWs(low)
+        let validOv: Set<String> = ["visible", "hidden", "clip", "scroll", "auto"]
+        if (1...2).contains(toks.count) && toks.allSatisfy({ validOv.contains($0) }) {
+            return toks[0]
+        }
+        return nil
+    case "text-transform":
+        if isCss {
+            let toks = splitSvgWs(low)
+            if toks == ["none"] { return "none" }
+            if toks.isEmpty || toks.count > 3 { return nil }
+            var nCase = 0, nFw = 0, nFsk = 0
+            for t in toks {
+                switch t {
+                case "capitalize", "uppercase", "lowercase":
+                    nCase += 1
+                    if nCase > 1 { return nil }
+                case "full-width":
+                    nFw += 1
+                    if nFw > 1 { return nil }
+                case "full-size-kana":
+                    nFsk += 1
+                    if nFsk > 1 { return nil }
+                default:
+                    return nil
+                }
+            }
+            return toks.joined(separator: " ")
+        }
+        if cssTextTransformWords.contains(low) { return low }
+        return s
     default: return s
     }
 }
@@ -11019,6 +11753,16 @@ private func cssResolveVarStd(_ prop: String, _ rawV: String, _ parentGeom: [Str
         }
         return cssIacvtValue(prop)
     }
+    if rawV.utf8.starts(with: cssMaskVarPrefix.utf8) {
+        let shorthandRaw = String(decoding: rawV.utf8.dropFirst(cssMaskVarPrefix.utf8.count), as: UTF8.self)
+        var budget = cssVarMaxBytes
+        let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+        if let n = sub.flatMap({ normalizeCssPresentationValue("mask", $0, allowCssWide: true, isCss: true) }) {
+            if let wk = cssWideKeyword(n) { return wk }
+            return maskShorthandMode(n) ?? "match-source"
+        }
+        return cssIacvtValue(prop)
+    }
     var budget = cssVarMaxBytes
     let sub = cssSubstituteVars(rawV, lookup: lookup, depth: 0, budget: &budget)
     return cssStdValue(prop, sub, parentGeom)
@@ -11040,6 +11784,17 @@ private func cssPickDeclared(_ prop: String, _ cands: [CssCand], _ maxLayerRank:
                         for (lp, lv) in expanded where cssSame(lp, prop) {
                             return (key, lv)
                         }
+                    }
+                    return (key, cssIacvtValue(prop))
+                }
+            } else if value.utf8.starts(with: cssMaskVarPrefix.utf8) {
+                let shorthandRaw = String(decoding: value.utf8.dropFirst(cssMaskVarPrefix.utf8.count), as: UTF8.self)
+                var budget = cssVarMaxBytes
+                let sub = cssSubstituteVars(shorthandRaw, lookup: lookup, depth: 0, budget: &budget)
+                if sub.flatMap(cssWideKeyword) != "revert-layer" {
+                    if let n = sub.flatMap({ normalizeCssPresentationValue("mask", $0, allowCssWide: true, isCss: true) }) {
+                        let mm = cssWideKeyword(n) ?? (maskShorthandMode(n) ?? "match-source")
+                        return (key, mm)
                     }
                     return (key, cssIacvtValue(prop))
                 }
@@ -11282,7 +12037,9 @@ private func cssWritePropAttr(_ node: XMLElement, _ tag: String, outermost: Bool
     if geometryProperties.contains(prop) {
         if cssGeometryApplies(tag, prop, outermost: outermost) {
             node.removeAttribute(forName: prop)
-            node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
+            if !((prop == "rx" || prop == "ry") && cssAsciiLower(trimSvgWs(value)) == "auto") {
+                node.addAttribute(XMLNode.attribute(withName: prop, stringValue: value) as! XMLNode)
+            }
         }
     } else {
         let dest: String
@@ -11333,6 +12090,25 @@ private func prenormalizeRuleDecls(_ prop: String, _ value: String) -> [(String,
         }
         guard let expanded = expandCssFontShorthand(value) else { return [] }
         return expanded.map { ($0.0, $0.1, false, false, false) }
+    }
+    if cssSame(prop, "mask") {
+        if cssHasVar(value) {
+            guard cssValidateVarSyntax(value) else { return [] }
+            return [
+                ("mask", value, false, false, true),
+                ("mask-mode", cssMaskVarPrefix + value, false, false, true),
+            ]
+        }
+        let trimmed = trimSvgWs(value)
+        if cssSame(cssAsciiLower(trimmed), "revert-layer") {
+            return [
+                ("mask", "revert-layer", false, false, false),
+                ("mask-mode", "revert-layer", false, false, false),
+            ]
+        }
+        guard let n = normalizeCssPresentationValue(prop, value, allowCssWide: true, isCss: true) else { return [] }
+        let mm = cssWideKeyword(n) ?? (maskShorthandMode(n) ?? "match-source")
+        return [("mask", n, false, false, false), ("mask-mode", mm, false, false, false)]
     }
     if prop.utf8.starts(with: "--".utf8) {
         return [(prop, value, false, true, false)]
@@ -11459,6 +12235,12 @@ private func applyCssNode(
     node.removeAttribute(forName: cssUseDataAttr)
     node.removeAttribute(forName: cssUseEnvAttr)
     node.removeAttribute(forName: cssUseVarsAttr)
+    if node.said("mask-mode") == nil,
+       let rawAttrMask = node.said("mask"),
+       let attrMm = maskShorthandMode(rawAttrMask)
+    {
+        node.say("mask-mode", attrMm)
+    }
     let tag = matchTagOverride ?? (node.localName ?? node.name ?? "")
     let geomTag = geomTagOverride ?? (node.localName ?? node.name ?? "")
     let rawStyle = node.said("style")
@@ -11708,7 +12490,7 @@ private func applyCssNode(
     if outermost {
         (rootVw, rootVh) = rootViewportSize(node, rootFont)
     }
-    for p in ["display", "visibility", "mix-blend-mode"] {
+    for p in ["display", "visibility", "mix-blend-mode", "isolation"] {
         if let v = node.said(p), v != cssAsciiLower(v) { node.say(p, cssAsciiLower(v)) }
     }
     if hasUse && (!customNames.isEmpty || !savedPending.isEmpty || !savedRlCustom.isEmpty || !savedRlStd.isEmpty) {
@@ -12504,7 +13286,7 @@ func reapplyCssVarsInOpenedUses(_ root: XMLElement, _ ctx: CssUseContext) {
                     cssWritePropAttr(node, geomTag, outermost: false, dest, finalVal)
                 }
 
-                for p in ["display", "visibility", "mix-blend-mode"] {
+                for p in ["display", "visibility", "mix-blend-mode", "isolation"] {
                     if let v = node.said(p), v != cssAsciiLower(v) { node.say(p, cssAsciiLower(v)) }
                 }
 
@@ -13039,6 +13821,12 @@ private let unreadFeatureOrder: [String] = [
     "animation",
     "deep_groups",
     "external_stylesheet",
+    "word_spacing",
+    "text_places",
+    "text_length",
+    "vertical_text",
+    "letter_order",
+    "blending",
 ]
 
 private let unreadNonRenderedContainers: Set<String> = [
@@ -13068,25 +13856,255 @@ private func unreadExtractUrlId(_ val: String) -> String? {
     return linkFragmentId(inner)
 }
 
-private func unreadHasUrl(_ val: String?) -> Bool {
+private func unreadPercentDecode(_ s: String) -> String {
+    guard s.contains("%") else { return s }
+    let bytes = Array(s.utf8)
+    var out: [UInt8] = []
+    out.reserveCapacity(bytes.count)
+    func hexVal(_ b: UInt8) -> UInt8? {
+        if b >= 48 && b <= 57 { return b - 48 }
+        if b >= 65 && b <= 70 { return b - 55 }
+        if b >= 97 && b <= 102 { return b - 87 }
+        return nil
+    }
+    var i = 0
+    while i < bytes.count {
+        if bytes[i] == 37 && i + 2 < bytes.count,
+           let h = hexVal(bytes[i + 1]), let l = hexVal(bytes[i + 2])
+        {
+            out.append((h << 4) | l)
+            i += 3
+            continue
+        }
+        out.append(bytes[i])
+        i += 1
+    }
+    return String(bytes: out, encoding: .utf8) ?? s
+}
+
+private func unreadUrlMatches(_ val: String?, validIds: Set<String>) -> Bool {
     guard let v = val else { return false }
+    var cur = trimSvgWs(v)
+    if cur.isEmpty || cssAsciiLower(cur) == "none" { return false }
+    while !cur.isEmpty {
+        let lower = cssAsciiLower(cur)
+        guard let r = lower.range(of: "url(") else { return false }
+        let urlStart = cur.index(cur.startIndex, offsetBy: lower.distance(from: lower.startIndex, to: r.lowerBound))
+        let tail = String(cur[urlStart...])
+        let rawUrl: String
+        let nextCur: String
+        if let sp = splitPaintUrl(tail) {
+            rawUrl = trimSvgWs(sp.rawUrl)
+            nextCur = sp.rest
+        } else {
+            let afterOpen = tail.index(tail.startIndex, offsetBy: 4)
+            let rest = tail[afterOpen...]
+            guard let closeIdx = rest.firstIndex(of: ")") else { return true }
+            rawUrl = trimSvgWs(
+                trimSvgWs(String(rest[..<closeIdx]))
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            )
+            nextCur = String(rest[rest.index(after: closeIdx)...])
+        }
+        if rawUrl.isEmpty {
+            cur = nextCur
+            continue
+        }
+        if rawUrl.hasPrefix("#") {
+            let frag = String(rawUrl.dropFirst())
+            if !frag.isEmpty && (validIds.contains(frag) || validIds.contains(unreadPercentDecode(frag))) {
+                return true
+            }
+            cur = nextCur
+            continue
+        }
+        guard let uid = linkFragmentId(rawUrl) else { return true }
+        if validIds.contains(uid) || validIds.contains(unreadPercentDecode(uid)) { return true }
+        cur = nextCur
+    }
+    return false
+}
+
+private func unreadFilterHasFunc(_ val: String?) -> Bool {
+    guard let v = val else { return false }
+    let filterFuncs = [
+        "brightness(", "contrast(", "drop-shadow(", "grayscale(",
+        "hue-rotate(", "invert(", "opacity(", "saturate(", "sepia(",
+    ]
+    let (tokens, _) = maskLayerTokens(v)
+    for tok in tokens {
+        let low = cssAsciiLower(tok)
+        guard low.hasSuffix(")") else { continue }
+        if low.hasPrefix("blur(") {
+            let b = Array(low.utf8)
+            let inner = trimSvgWs(String(decoding: b[5..<(b.count - 1)], as: UTF8.self))
+            if inner.isEmpty { continue }
+            if let num = Double(inner), num != 0.0 { continue }
+            return true
+        }
+        if filterFuncs.contains(where: { low.hasPrefix($0) }) {
+            return true
+        }
+    }
+    return false
+}
+
+private let unreadWordSpacingUnits: Set<String> = [
+    "", "%", "px", "pt", "pc", "in", "cm", "mm", "q",
+    "em", "ex", "ch", "rem", "vw", "vh", "vmin", "vmax", "lh", "rlh", "ic", "cap",
+]
+
+private func unreadWordSpacingState(_ val: String?) -> Bool? {
+    guard let v = val else { return nil }
     let low = cssAsciiLower(trimSvgWs(v))
-    return !low.isEmpty && low != "none" && low.contains("url(")
+    if low.isEmpty || low == "inherit" || low == "unset" || low == "revert" {
+        return nil
+    }
+    if low == "normal" || low == "initial" {
+        return false
+    }
+    if (low.hasPrefix("calc(") || low.hasPrefix("min(") || low.hasPrefix("max(") || low.hasPrefix("clamp("))
+        && low.hasSuffix(")")
+    {
+        return true
+    }
+    let bytes = Array(low.utf8)
+    let n = bytes.count
+    var i = 0
+    if i < n && (bytes[i] == 43 || bytes[i] == 45) { i += 1 }
+    var dig = false
+    while i < n && bytes[i] >= 48 && bytes[i] <= 57 { dig = true; i += 1 }
+    if i < n && bytes[i] == 46 {
+        i += 1
+        while i < n && bytes[i] >= 48 && bytes[i] <= 57 { dig = true; i += 1 }
+    }
+    guard dig else { return nil }
+    if i < n && bytes[i] == 101 {
+        var j = i + 1
+        if j < n && (bytes[j] == 43 || bytes[j] == 45) { j += 1 }
+        if j < n && bytes[j] >= 48 && bytes[j] <= 57 {
+            i = j
+            while i < n && bytes[i] >= 48 && bytes[i] <= 57 { i += 1 }
+        }
+    }
+    let unit = String(decoding: bytes[i..<n], as: UTF8.self)
+    guard unreadWordSpacingUnits.contains(unit) else { return nil }
+    guard let num = Double(String(decoding: bytes[0..<i], as: UTF8.self)), num.isFinite else { return nil }
+    return num != 0.0
+}
+
+private func unreadTextHasWordSep(_ node: XMLElement, _ tag: String) -> Bool {
+    guard let kids = node.children else { return false }
+    var direct = ""
+    var hasElemChildren = false
+    for ch in kids {
+        if ch.kind == .text, let s = ch.stringValue {
+            direct += s
+        } else if ch is XMLElement {
+            hasElemChildren = true
+        }
+    }
+    if direct.isEmpty { return false }
+    if direct.contains("\u{00A0}") { return true }
+    let s = (hasElemChildren || tag != "text") ? direct : trimSvgWs(direct)
+    return s.utf8.contains { $0 == 32 || $0 == 9 || $0 == 10 || $0 == 13 || $0 == 12 }
+}
+
+private func unreadSplitTopLevelCommas(_ s: String) -> [String] {
+    let bytes = Array(s.utf8)
+    var parts: [String] = []
+    var depth = 0
+    var inQ: UInt8? = nil
+    var start = 0
+    var i = 0
+    while i < bytes.count {
+        let ch = bytes[i]
+        if let q = inQ {
+            if ch == 92 && i + 1 < bytes.count { i += 2; continue }
+            if ch == q { inQ = nil }
+        } else if ch == 39 || ch == 34 {
+            inQ = ch
+        } else if ch == 40 {
+            depth += 1
+        } else if ch == 41 {
+            if depth > 0 { depth -= 1 }
+        } else if ch == 44 && depth == 0 {
+            parts.append(String(decoding: bytes[start..<i], as: UTF8.self))
+            start = i + 1
+        }
+        i += 1
+    }
+    parts.append(String(decoding: bytes[start..<bytes.count], as: UTF8.self))
+    return parts
+}
+
+private func unreadMaskHasEffect(_ raw: String, maskIds: Set<String>) -> Bool {
+    let cssImgFuncs = [
+        "linear-gradient(", "radial-gradient(", "conic-gradient(",
+        "repeating-linear-gradient(", "repeating-radial-gradient(",
+        "repeating-conic-gradient(", "image-set(", "cross-fade(", "element(",
+    ]
+    for layer in unreadSplitTopLevelCommas(raw) {
+        let (tokens, _) = maskLayerTokens(layer)
+        for tok in tokens {
+            let low = cssAsciiLower(tok)
+            if low == "none" || low == "initial" || low == "inherit" || low == "unset" || low == "revert" {
+                continue
+            }
+            if cssImgFuncs.contains(where: { low.hasPrefix($0) }) {
+                return true
+            }
+            if low.hasPrefix("url(") && tok.hasSuffix(")") {
+                let b = Array(tok.utf8)
+                var inner = trimSvgWs(String(decoding: b[4..<(b.count - 1)], as: UTF8.self))
+                let ib = Array(inner.utf8)
+                if ib.count >= 2 && ib[0] == ib[ib.count - 1] && (ib[0] == 39 || ib[0] == 34) {
+                    inner = trimSvgWs(String(decoding: ib[1..<(ib.count - 1)], as: UTF8.self))
+                }
+                if inner.isEmpty { continue }
+                if inner.hasPrefix("#") {
+                    let frag = String(inner.dropFirst())
+                    if !frag.isEmpty && (maskIds.contains(frag) || maskIds.contains(unreadPercentDecode(frag))) {
+                        return true
+                    }
+                } else {
+                    return true
+                }
+            }
+        }
+    }
+    return false
 }
 
 private func unreadCollectDefs(
     _ root: XMLElement,
     patternIds: inout Set<String>,
+    gradientIds: inout Set<String>,
+    clipIds: inout Set<String>,
+    maskIds: inout Set<String>,
+    filterIds: inout Set<String>,
+    markerIds: inout Set<String>,
     byId: inout [String: XMLElement]
 ) -> Int {
     var stack: [XMLElement] = [root]
     var count = 0
     while let node = stack.popLast() {
         count += 1
-        if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty {
+        if let id = node.attribute(forName: "id")?.stringValue, !id.isEmpty, byId[id] == nil {
             byId[id] = node
-            if (node.localName ?? node.name ?? "") == "pattern" {
+            let t = node.localName ?? node.name ?? ""
+            if t == "pattern" {
                 patternIds.insert(id)
+            } else if t == "linearGradient" || t == "radialGradient" {
+                gradientIds.insert(id)
+            } else if t == "clipPath" {
+                clipIds.insert(id)
+            } else if t == "mask" {
+                maskIds.insert(id)
+            } else if t == "filter" {
+                filterIds.insert(id)
+            } else if t == "marker" {
+                markerIds.insert(id)
             }
         }
         if let children = node.children {
@@ -13100,23 +14118,748 @@ private func unreadCollectDefs(
     return count
 }
 
+
+private struct UnreadTextCtx: Hashable {
+    var dispNone: Bool = false
+    var opZero: Bool = false
+    var visHidden: Bool = false
+    var vertWm: Bool = false
+    var dirRtl: Bool = false
+    var anchor: UInt8 = 0 // 0=start, 1=middle, 2=end
+    var keepWs: Bool = false
+    var hasDecor: Bool = false
+    var hasDomBl: Bool = false
+    var hasDir: Bool = false
+    var paintStroke: Bool = false
+    var isolated: Bool = false
+}
+
+private struct UnreadRefKey: Hashable {
+    let tid: String
+    let effWs: Bool
+    let nowInText: Bool
+    let tctx: UnreadTextCtx
+}
+
+private func unreadParseLen(_ raw: String?) -> (Double, String)? {
+    guard let raw else { return nil }
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return nil }
+    let bytes = Array(s.utf8)
+    let n = bytes.count
+    var i = 0
+    if i < n && (bytes[i] == 0x2B || bytes[i] == 0x2D) { i += 1 }
+    var dig = false
+    while i < n && bytes[i] >= 0x30 && bytes[i] <= 0x39 {
+        dig = true
+        i += 1
+    }
+    if i < n && bytes[i] == 0x2E {
+        i += 1
+        while i < n && bytes[i] >= 0x30 && bytes[i] <= 0x39 {
+            dig = true
+            i += 1
+        }
+    }
+    if !dig { return nil }
+    if i < n && (bytes[i] == 0x65 || bytes[i] == 0x45) {
+        var j = i + 1
+        if j < n && (bytes[j] == 0x2B || bytes[j] == 0x2D) { j += 1 }
+        var k = j
+        while k < n && bytes[k] >= 0x30 && bytes[k] <= 0x39 { k += 1 }
+        if k > j { i = k }
+    }
+    let numStr = String(decoding: bytes[..<i], as: UTF8.self)
+    let unit = cssAsciiLower(String(decoding: bytes[i...], as: UTF8.self))
+    switch unit {
+    case "", "px", "pt", "pc", "mm", "cm", "in", "q", "em", "ex", "rem", "ch", "%",
+         "vw", "vh", "vmin", "vmax":
+        break
+    default:
+        return nil
+    }
+    guard let v = Double(numStr), v.isFinite else { return nil }
+    return (v, unit)
+}
+
+private func unreadParseLenList(_ raw: String?) -> [(Double, String)] {
+    guard let raw, let toks = splitCommaWsp(raw) else { return [] }
+    var out: [(Double, String)] = []
+    for tok in toks {
+        guard let p = unreadParseLen(tok) else { return [] }
+        out.append(p)
+    }
+    return out
+}
+
+private func unreadSameLen(_ a: (Double, String), _ b: (Double, String)) -> Bool {
+    let uEq = a.1 == b.1 || ((a.1.isEmpty || a.1 == "px") && (b.1.isEmpty || b.1 == "px"))
+    return uEq && abs(a.0 - b.0) <= 1e-6
+}
+
+private func unreadStripImportant(_ raw: String) -> String {
+    let s = trimSvgWs(raw)
+    if s.count >= 9 && cssAsciiLower(String(s.suffix(9))) == "important" {
+        let pre = trimSvgWs(String(s.dropLast(9)))
+        if pre.hasSuffix("!") {
+            return trimSvgWs(String(pre.dropLast()))
+        }
+    }
+    return s
+}
+
+private func unreadOpacityIsZero(_ raw: String?) -> Bool {
+    guard let raw else { return false }
+    let s = trimSvgWs(raw)
+    if s.isEmpty { return false }
+    let num = s.hasSuffix("%") ? String(s.dropLast()) : s
+    guard let v = Double(num), v.isFinite else { return false }
+    return v <= 0.0
+}
+
+private func unreadVisUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    switch cssAsciiLower(trimSvgWs(raw)) {
+    case "hidden", "collapse": return true
+    case "visible", "initial": return false
+    default: return inherited
+    }
+}
+
+private func unreadWmUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    switch cssAsciiLower(trimSvgWs(raw)) {
+    case "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr", "tb", "tb-rl": return true
+    case "horizontal-tb", "lr", "lr-tb", "rl", "rl-tb", "initial": return false
+    default: return inherited
+    }
+}
+
+private func unreadDirUpdate(_ raw: String?, _ inherited: Bool) -> Bool {
+    guard let raw else { return inherited }
+    switch cssAsciiLower(trimSvgWs(raw)) {
+    case "rtl": return true
+    case "ltr", "initial": return false
+    default: return inherited
+    }
+}
+
+private func unreadAnchorUpdate(_ raw: String?, _ inherited: UInt8) -> UInt8 {
+    guard let raw else { return inherited }
+    switch cssAsciiLower(trimSvgWs(raw)) {
+    case "start", "initial": return 0
+    case "middle": return 1
+    case "end": return 2
+    default: return inherited
+    }
+}
+
+private func unreadParseWsKw(_ raw: String) -> Bool? {
+    switch cssAsciiLower(trimSvgWs(raw)) {
+    case "pre", "pre-wrap", "break-spaces": return true
+    case "normal", "nowrap", "pre-line", "initial": return false
+    default: return nil
+    }
+}
+
+private func unreadKeepWsUpdate(_ node: XMLElement, _ inherited: Bool) -> Bool {
+    if let st = node.attribute(forName: "style")?.stringValue {
+        var impRes: Bool? = nil
+        var normRes: Bool? = nil
+        for item in splitCssDeclarations(st) {
+            if let idx = item.firstIndex(of: ":") {
+                let k = cssAsciiLower(trimSvgWs(String(item[..<idx])))
+                if k == "white-space" {
+                    let vt = trimSvgWs(String(item[item.index(after: idx)...]))
+                    let stripped = unreadStripImportant(vt)
+                    let isImp = stripped != vt
+                    if let parsed = unreadParseWsKw(stripped) {
+                        if isImp { impRes = parsed } else { normRes = parsed }
+                    }
+                }
+            }
+        }
+        if let r = impRes { return r }
+        if let r = normRes { return r }
+    }
+    if let w = node.attribute(forName: "white-space")?.stringValue,
+       let parsed = unreadParseWsKw(unreadStripImportant(w)) {
+        return parsed
+    }
+    if let xs = node.attribute(forName: "xml:space")?.stringValue {
+        switch cssAsciiLower(trimSvgWs(xs)) {
+        case "preserve": return true
+        case "default": return false
+        default: break
+        }
+    }
+    return inherited
+}
+
+private func unreadHasDecor(_ raw: String?) -> Bool {
+    guard let raw else { return false }
+    for tok in splitSvgWs(cssAsciiLower(raw)) {
+        if tok == "underline" || tok == "overline" || tok == "line-through" {
+            return true
+        }
+    }
+    return false
+}
+
+private func unreadBidiOverrideUpdate(_ raw: String?, _ effectiveRtl: Bool, _ inherited: UInt8) -> UInt8 {
+    guard let raw else { return inherited }
+    switch cssAsciiLower(trimSvgWs(raw)) {
+    case "bidi-override", "isolate-override": return effectiveRtl ? 2 : 1
+    case "embed", "isolate", "plaintext": return 0
+    default: return inherited
+    }
+}
+
+private func unreadIsRtlScalar(_ sc: UnicodeScalar) -> Bool {
+    let cp = sc.value
+    return (0x0590...0x08FF).contains(cp)
+        || (0xFB1D...0xFDFF).contains(cp)
+        || (0xFE70...0xFEFF).contains(cp)
+        || (0x10800...0x10FFF).contains(cp)
+        || (0x1E800...0x1EFFF).contains(cp)
+}
+
+private struct UnreadTextNodeMeta {
+    var parent: Int?
+    var tag: String
+    var inTp: Bool
+    var vertWm: Bool
+    var dirRtl: Bool
+    var bidiOv: UInt8 // 0=none, 1=ltr, 2=rtl
+    var anchor: UInt8
+    var hasDecor: Bool
+    var posX: [(Double, String)]
+    var posY: [(Double, String)]
+    var posDx: [(Double, String)]
+    var posDy: [(Double, String)]
+    var tl: (Double, String)?
+    var laGlyphs: Bool
+    var firstI: Int? = nil
+    var lastI: Int = 0
+    var firstVisI: Int? = nil
+    var lastVisNonWsI: Int? = nil
+    var visCount: Int = 0
+    var visNonWs: Int = 0
+}
+
+private func unreadScanText(
+    _ textNode: XMLElement,
+    _ ctx: UnreadTextCtx,
+    found: inout Set<String>
+) {
+    let ours = !(ctx.visHidden || ctx.hasDomBl || ctx.hasDir || ctx.paintStroke) && isOurText(textNode)
+    var nodesMeta: [UnreadTextNodeMeta] = []
+    var rawChars: [(UnicodeScalar, Int, Bool, Bool)] = []
+
+    struct WalkFrame {
+        let el: XMLElement
+        let parent: Int?
+        let isRoot: Bool
+        var inTp: Bool
+        var vh: Bool
+        var oz: Bool
+        var wm: Bool
+        var dr: Bool
+        var bov: UInt8
+        var anc: UInt8
+        var kws: Bool
+        var hdec: Bool
+        var entered: Bool = false
+        var nid: Int = 0
+        var kids: [XMLNode] = []
+        var cidx: Int = 0
+    }
+
+    var stack: [WalkFrame] = [WalkFrame(
+        el: textNode, parent: nil, isRoot: true, inTp: false,
+        vh: ctx.visHidden, oz: false, wm: ctx.vertWm, dr: ctx.dirRtl,
+        bov: 0, anc: ctx.anchor, kws: ctx.keepWs, hdec: ctx.hasDecor
+    )]
+
+    while !stack.isEmpty {
+        let topIdx = stack.count - 1
+        if !stack[topIdx].entered {
+            stack[topIdx].entered = true
+            let el = stack[topIdx].el
+            let tag = el.localName ?? el.name ?? ""
+            guard tag == "text" || tag == "tspan" || tag == "textPath" || tag == "a" else {
+                stack.removeLast()
+                continue
+            }
+            if let d = el.attribute(forName: "display")?.stringValue, cssAsciiLower(trimSvgWs(d)) == "none" {
+                stack.removeLast()
+                continue
+            }
+            if !stack[topIdx].isRoot {
+                stack[topIdx].vh = unreadVisUpdate(el.attribute(forName: "visibility")?.stringValue, stack[topIdx].vh)
+                stack[topIdx].oz = stack[topIdx].oz || unreadOpacityIsZero(el.attribute(forName: "opacity")?.stringValue)
+                stack[topIdx].wm = stack[topIdx].wm || unreadWmUpdate(el.attribute(forName: "writing-mode")?.stringValue, stack[topIdx].wm)
+                stack[topIdx].dr = unreadDirUpdate(el.attribute(forName: "direction")?.stringValue, stack[topIdx].dr)
+                stack[topIdx].anc = unreadAnchorUpdate(el.attribute(forName: "text-anchor")?.stringValue, stack[topIdx].anc)
+                stack[topIdx].kws = unreadKeepWsUpdate(el, stack[topIdx].kws)
+                stack[topIdx].hdec = stack[topIdx].hdec || unreadHasDecor(el.attribute(forName: "text-decoration")?.stringValue)
+            }
+            stack[topIdx].bov = unreadBidiOverrideUpdate(el.attribute(forName: "unicode-bidi")?.stringValue, stack[topIdx].dr, stack[topIdx].bov)
+            stack[topIdx].inTp = stack[topIdx].inTp || tag == "textPath"
+            let nid = nodesMeta.count
+            stack[topIdx].nid = nid
+            let isPos = tag == "text" || tag == "tspan"
+            let isTl = tag == "text" || tag == "tspan" || tag == "textPath"
+            let posX = isPos ? unreadParseLenList(el.attribute(forName: "x")?.stringValue) : []
+            let posY = isPos ? unreadParseLenList(el.attribute(forName: "y")?.stringValue) : []
+            let posDx = isPos ? unreadParseLenList(el.attribute(forName: "dx")?.stringValue) : []
+            let posDy = isPos ? unreadParseLenList(el.attribute(forName: "dy")?.stringValue) : []
+            let tl = isTl ? unreadParseLen(el.attribute(forName: "textLength")?.stringValue) : nil
+            let laGlyphs = isTl && (el.attribute(forName: "lengthAdjust")?.stringValue.map { trimSvgWs($0) == "spacingAndGlyphs" } ?? false)
+            nodesMeta.append(UnreadTextNodeMeta(
+                parent: stack[topIdx].parent, tag: tag, inTp: stack[topIdx].inTp,
+                vertWm: stack[topIdx].wm, dirRtl: stack[topIdx].dr, bidiOv: stack[topIdx].bov,
+                anchor: stack[topIdx].anc, hasDecor: stack[topIdx].hdec,
+                posX: posX, posY: posY, posDx: posDx, posDy: posDy,
+                tl: tl, laGlyphs: laGlyphs
+            ))
+            stack[topIdx].kids = el.children ?? []
+        } else if stack[topIdx].cidx < stack[topIdx].kids.count {
+            let ch = stack[topIdx].kids[stack[topIdx].cidx]
+            stack[topIdx].cidx += 1
+            // The mark before a gap is ours, and no letter of the file.
+            if ch.kind == .text, let s = ch.stringValue?.replacingOccurrences(of: svgGapMark, with: "") {
+                let curVis = !stack[topIdx].vh && !stack[topIdx].oz
+                let nid = stack[topIdx].nid
+                let kws = stack[topIdx].kws
+                for sc in s.unicodeScalars {
+                    rawChars.append((sc, nid, curVis, kws))
+                }
+            } else if let sub = ch as? XMLElement {
+                let f = stack[topIdx]
+                stack.append(WalkFrame(
+                    el: sub, parent: f.nid, isRoot: false, inTp: f.inTp,
+                    vh: f.vh, oz: f.oz, wm: f.wm, dr: f.dr,
+                    bov: f.bov, anc: f.anc, kws: f.kws, hdec: f.hdec
+                ))
+            }
+        } else {
+            stack.removeLast()
+        }
+    }
+
+    func isAsciiWs(_ sc: UnicodeScalar) -> Bool {
+        sc == " " || sc == "\t" || sc == "\n" || sc == "\r"
+    }
+
+    var chars: [(UnicodeScalar, Int, Bool, Bool)] = []
+    chars.reserveCapacity(rawChars.count)
+    var afterSp = false
+    for (sc, lnid, vis, kws) in rawChars {
+        if kws {
+            chars.append((sc, lnid, vis, true))
+            afterSp = false
+        } else if isAsciiWs(sc) {
+            if !afterSp {
+                chars.append((" ", lnid, vis, false))
+                afterSp = true
+            }
+        } else {
+            chars.append((sc, lnid, vis, false))
+            afterSp = false
+        }
+    }
+    var startIdx = 0
+    while startIdx < chars.count && !chars[startIdx].3 && chars[startIdx].0 == " " {
+        startIdx += 1
+    }
+    if startIdx > 0 { chars.removeFirst(startIdx) }
+    while let last = chars.last, !last.3 && last.0 == " " {
+        chars.removeLast()
+    }
+    if chars.isEmpty { return }
+
+    let nChars = chars.count
+    var rtlOvTotal = 0
+    var rtlOvVisNonWs = 0
+    var ltrOvTotal = 0
+    var ltrOvVisNonWs = 0
+    var ltrOvHasRtlScript = false
+
+    for (idx, (sc, lnid, vis, _)) in chars.enumerated() {
+        let nonWs = !isAsciiWs(sc)
+        if nodesMeta[lnid].firstI == nil { nodesMeta[lnid].firstI = idx }
+        nodesMeta[lnid].lastI = idx
+        if vis {
+            if nodesMeta[lnid].firstVisI == nil { nodesMeta[lnid].firstVisI = idx }
+            nodesMeta[lnid].visCount += 1
+            if nonWs {
+                nodesMeta[lnid].visNonWs += 1
+                nodesMeta[lnid].lastVisNonWsI = idx
+                if nodesMeta[lnid].vertWm { found.insert("vertical_text") }
+            }
+        }
+        let bov = nodesMeta[lnid].bidiOv
+        if bov == 2 {
+            rtlOvTotal += 1
+            if vis && nonWs { rtlOvVisNonWs += 1 }
+        } else if bov == 1 {
+            ltrOvTotal += 1
+            if vis && nonWs { ltrOvVisNonWs += 1 }
+            if unreadIsRtlScalar(sc) { ltrOvHasRtlScript = true }
+        }
+    }
+    if rtlOvTotal >= 2 && rtlOvVisNonWs >= 1 { found.insert("letter_order") }
+    if ltrOvTotal >= 2 && ltrOvVisNonWs >= 1 && ltrOvHasRtlScript { found.insert("letter_order") }
+
+    if nodesMeta.count > 1 {
+        for nid in stride(from: nodesMeta.count - 1, through: 1, by: -1) {
+            guard let fi = nodesMeta[nid].firstI, let pid = nodesMeta[nid].parent else { continue }
+            let li = nodesMeta[nid].lastI
+            let fvi = nodesMeta[nid].firstVisI
+            let lvnw = nodesMeta[nid].lastVisNonWsI
+            let vc = nodesMeta[nid].visCount
+            let vnw = nodesMeta[nid].visNonWs
+            if nodesMeta[pid].firstI == nil || fi < nodesMeta[pid].firstI! {
+                nodesMeta[pid].firstI = fi
+            }
+            if nodesMeta[pid].lastI < li {
+                nodesMeta[pid].lastI = li
+            }
+            if let fv = fvi {
+                if nodesMeta[pid].firstVisI == nil || fv < nodesMeta[pid].firstVisI! {
+                    nodesMeta[pid].firstVisI = fv
+                }
+            }
+            if let lv = lvnw {
+                if nodesMeta[pid].lastVisNonWsI == nil || lv > nodesMeta[pid].lastVisNonWsI! {
+                    nodesMeta[pid].lastVisNonWsI = lv
+                }
+            }
+            nodesMeta[pid].visCount += vc
+            nodesMeta[pid].visNonWs += vnw
+        }
+    }
+
+    var startsX = Array(repeating: false, count: nChars)
+    startsX[0] = true
+    var startsY = Array(repeating: false, count: nChars)
+    startsY[0] = true
+    var hasMulti = [false, false, false, false]
+    for m in nodesMeta {
+        if (m.tag == "text" || m.tag == "tspan"), let fi = m.firstI {
+            if m.posX.count >= 2 { hasMulti[0] = true }
+            if m.posY.count >= 2 { hasMulti[1] = true }
+            if m.posDx.count >= 2 { hasMulti[2] = true }
+            if m.posDy.count >= 2 { hasMulti[3] = true }
+            if m.tag == "tspan" && !m.inTp {
+                if !m.posX.isEmpty { startsX[fi] = true }
+                if !m.posY.isEmpty { startsY[fi] = true }
+            }
+        }
+    }
+
+    var chunkId = Array(repeating: 0, count: nChars)
+    var chunkFirstVnw: [Int?] = []
+    var chunkLastVnw: [Int?] = []
+    for (idx, (sc, _, vis, _)) in chars.enumerated() {
+        if startsX[idx] {
+            chunkFirstVnw.append(nil)
+            chunkLastVnw.append(nil)
+        }
+        let cid = chunkFirstVnw.count - 1
+        chunkId[idx] = cid
+        if vis && !isAsciiWs(sc) {
+            if chunkFirstVnw[cid] == nil { chunkFirstVnw[cid] = idx }
+            chunkLastVnw[cid] = idx
+        }
+    }
+
+    func anchorResetsChunk(_ mNode: UnreadTextNodeMeta, _ sIdx: Int) -> Bool {
+        var lineStart = sIdx
+        while lineStart > 0 && !startsX[lineStart] { lineStart -= 1 }
+        let lsLeaf = nodesMeta[chars[lineStart].1]
+        let curLeaf = nodesMeta[chars[sIdx].1]
+        return mNode.anchor != 0 || mNode.dirRtl
+            || lsLeaf.anchor != 0 || lsLeaf.dirRtl
+            || curLeaf.anchor != 0 || curLeaf.dirRtl
+    }
+
+    for m in nodesMeta {
+        if let tl = m.tl, tl.0 > 0.0, let fi = m.firstI {
+            let li = m.lastI
+            let totalInM = li - fi + 1
+            if m.visNonWs >= 1 {
+                if m.laGlyphs {
+                    found.insert("text_length")
+                } else if totalInM >= 2
+                    && (m.visNonWs >= 2
+                        || (m.lastVisNonWsI.map { $0 > fi } ?? false)
+                        || m.hasDecor
+                        || m.anchor != 0
+                        || m.dirRtl)
+                {
+                    found.insert("text_length")
+                }
+            } else if m.laGlyphs || totalInM >= 2 {
+                let cidEnd = chunkId[li]
+                let cidStart = chunkId[fi]
+                if (chunkLastVnw[cidEnd].map { $0 > li } ?? false)
+                    || ((chunkFirstVnw[cidStart].map { $0 < fi } ?? false)
+                        && anchorResetsChunk(m, fi))
+                {
+                    found.insert("text_length")
+                }
+            }
+        }
+    }
+
+    func hasVisFrom(_ sIdx: Int, _ resetArr: [Bool]) -> Bool {
+        var j = sIdx
+        while j < nChars && (j == sIdx || !resetArr[j]) {
+            if chars[j].2 {
+                let leaf = nodesMeta[chars[j].1]
+                if !isAsciiWs(chars[j].0) || leaf.hasDecor { return true }
+                if chunkFirstVnw[chunkId[j]] != nil && anchorResetsChunk(leaf, j) { return true }
+            }
+            j += 1
+        }
+        return false
+    }
+
+    func posOf(_ m: UnreadTextNodeMeta, _ pIdx: Int) -> [(Double, String)] {
+        switch pIdx {
+        case 0: return m.posX
+        case 1: return m.posY
+        case 2: return m.posDx
+        default: return m.posDy
+        }
+    }
+
+    for pIdx in 0..<4 {
+        if !hasMulti[pIdx] { continue }
+        var owner: [(Int, (Double, String))?] = Array(repeating: nil, count: nChars)
+        for (nid, m) in nodesMeta.enumerated() {
+            guard (m.tag == "text" || m.tag == "tspan"), let fi = m.firstI else { continue }
+            let vals = posOf(m, pIdx)
+            if vals.isEmpty { continue }
+            for (k, val) in vals.enumerated() {
+                let idx = fi + k
+                if idx > m.lastI { break }
+                owner[idx] = (nid, val)
+            }
+        }
+        var prevEffY: [(Double, String)?] = []
+        var prevYHasDy: [Bool] = []
+        if pIdx == 1 {
+            var dyOwner: [(Double, String)?] = Array(repeating: nil, count: nChars)
+            for m in nodesMeta {
+                guard (m.tag == "text" || m.tag == "tspan"), let fi = m.firstI else { continue }
+                if m.posDy.isEmpty { continue }
+                for (k, val) in m.posDy.enumerated() {
+                    let idx = fi + k
+                    if idx > m.lastI { break }
+                    dyOwner[idx] = val
+                }
+            }
+            prevEffY = Array(repeating: nil, count: nChars)
+            prevYHasDy = Array(repeating: false, count: nChars)
+            var curY: (Double, String)? = nil
+            var curYDy = false
+            for idx in 0..<nChars {
+                prevEffY[idx] = curY
+                prevYHasDy[idx] = curYDy
+                if let (_, val) = owner[idx] {
+                    curY = val
+                    curYDy = false
+                }
+                if let dv = dyOwner[idx], abs(dv.0) > 1e-6 {
+                    curYDy = true
+                }
+            }
+        }
+        let resetArr = (pIdx == 0 || pIdx == 2) ? startsX : startsY
+        for (nid, m) in nodesMeta.enumerated() {
+            guard (m.tag == "text" || m.tag == "tspan"), let fi = m.firstI else { continue }
+            let vals = posOf(m, pIdx)
+            if vals.count < 2 { continue }
+            for k in 1..<vals.count {
+                let idx = fi + k
+                if idx > m.lastI { break }
+                guard let ow = owner[idx], ow.0 == nid else { continue }
+                if !hasVisFrom(idx, resetArr) { continue }
+                if pIdx == 0 {
+                    found.insert("text_places")
+                } else if pIdx == 1 {
+                    let diffPrev = prevEffY[idx].map { !unreadSameLen(vals[k], $0) } ?? false
+                    if !unreadSameLen(vals[k], vals[0])
+                        || diffPrev
+                        || prevYHasDy[idx]
+                        || (!m.inTp && hasVisFrom(idx, startsX) && anchorResetsChunk(m, idx))
+                    {
+                        found.insert("text_places")
+                    }
+                } else if abs(vals[k].0) > 1e-6 {
+                    found.insert("text_places")
+                }
+            }
+        }
+    }
+
+    for m in nodesMeta {
+        guard m.tag == "tspan", let s = m.firstI else { continue }
+        if m.inTp && !m.posX.isEmpty && s > 0 && nodesMeta[chars[s - 1].1].inTp {
+            if hasVisFrom(s, startsX) { found.insert("text_places") }
+        }
+        if m.posDx.isEmpty || abs(m.posDx[0].0) <= 1e-6 { continue }
+        if startsX[s] { continue }
+        if ours && !m.inTp && m.posDx.count == 1 && m.posDx[0].1 == "em" { continue }
+        if hasVisFrom(s, startsX) { found.insert("text_places") }
+    }
+
+    for m in nodesMeta {
+        guard m.tag == "tspan" && !m.inTp && !m.posY.isEmpty, let s = m.firstI else { continue }
+        if startsX[s] { continue }
+        if !hasVisFrom(s, startsX) { continue }
+        if anchorResetsChunk(m, s) { found.insert("text_places") }
+    }
+}
+
+private func unreadSubtreeHasBlend(
+    _ startNode: XMLElement,
+    isUse: Bool,
+    byId: [String: XMLElement]
+) -> Bool {
+    var stack: [(XMLElement, Bool)] = []
+    var seenUse: Set<String> = []
+    if isUse {
+        if let tid = linkFragmentId(startNode.svgHref() ?? ""), let target = byId[tid] {
+            seenUse.insert(tid)
+            stack.append((target, true))
+        }
+    } else if let children = startNode.children {
+        for ch in children {
+            if let el = ch as? XMLElement {
+                stack.append((el, false))
+            }
+        }
+    }
+    while let (cur, viaUse) = stack.popLast() {
+        let ctag = cur.localName ?? cur.name ?? ""
+        if !viaUse && unreadNonRenderedContainers.contains(ctag) { continue }
+        if let d = cur.attribute(forName: "display")?.stringValue, cssAsciiLower(trimSvgWs(d)) == "none" { continue }
+        if unreadOpacityIsZero(cur.attribute(forName: "opacity")?.stringValue) { continue }
+        if let cmbm = cur.attribute(forName: "mix-blend-mode")?.stringValue {
+            let low = cssAsciiLower(trimSvgWs(cmbm))
+            if !low.isEmpty && low != "normal" { return true }
+        }
+        if let children = cur.children {
+            for ch in children {
+                if let el = ch as? XMLElement {
+                    stack.append((el, false))
+                }
+            }
+        }
+        if ctag == "use" {
+            if let tid = linkFragmentId(cur.svgHref() ?? ""), let target = byId[tid], seenUse.insert(tid).inserted {
+                stack.append((target, true))
+            }
+        }
+    }
+    return false
+}
+
 private func unreadScanIterative(
     _ root: XMLElement,
     totalNodes: Int,
     patternIds: Set<String>,
+    gradientIds: Set<String>,
+    clipIds: Set<String>,
+    maskIds: Set<String>,
+    filterIds: Set<String>,
+    markerIds: Set<String>,
     byId: [String: XMLElement],
     found: inout Set<String>
 ) -> Int {
     let maxVisits = max(totalNodes * 10, 64)
-    var visitedRefs: Set<String> = []
-    var worklist: [(XMLElement, Bool)] = [(root, false)]
+    var visitedRefs: Set<UnreadRefKey> = []
+    var visitedMasks: Set<String> = []
+    let initTctx = UnreadTextCtx()
+    var worklist: [(XMLElement, Bool, Bool, Bool, Bool, UnreadTextCtx)] = [(root, false, false, false, false, initTctx)]
     var visits = 0
 
-    while let (node, inUseTarget) = worklist.popLast() {
+    while let (node, inUseTarget, inMask, inheritedWs, inText, tctx) = worklist.popLast() {
         visits += 1
         if visits > maxVisits { break }
         let tag = node.localName ?? node.name ?? ""
         if !inUseTarget && unreadNonRenderedContainers.contains(tag) { continue }
+        let effWs = unreadWordSpacingState(node.attribute(forName: "word-spacing")?.stringValue) ?? inheritedWs
+        let nowInText = inText || tag == "text" || tag == "tspan" || tag == "textPath"
+        var nextTctx = tctx
+        if let d = node.attribute(forName: "display")?.stringValue, cssAsciiLower(trimSvgWs(d)) == "none" {
+            nextTctx.dispNone = true
+        }
+        if unreadOpacityIsZero(node.attribute(forName: "opacity")?.stringValue) {
+            nextTctx.opZero = true
+        }
+        nextTctx.visHidden = unreadVisUpdate(node.attribute(forName: "visibility")?.stringValue, tctx.visHidden)
+        nextTctx.vertWm = unreadWmUpdate(node.attribute(forName: "writing-mode")?.stringValue, tctx.vertWm)
+        nextTctx.dirRtl = unreadDirUpdate(node.attribute(forName: "direction")?.stringValue, tctx.dirRtl)
+        nextTctx.anchor = unreadAnchorUpdate(node.attribute(forName: "text-anchor")?.stringValue, tctx.anchor)
+        nextTctx.keepWs = unreadKeepWsUpdate(node, tctx.keepWs)
+        nextTctx.hasDecor = tctx.hasDecor || unreadHasDecor(node.attribute(forName: "text-decoration")?.stringValue)
+        if node.attribute(forName: "dominant-baseline") != nil { nextTctx.hasDomBl = true }
+        if node.attribute(forName: "direction") != nil { nextTctx.hasDir = true }
+        if let po = node.attribute(forName: "paint-order")?.stringValue {
+            nextTctx.paintStroke = cssAsciiLower(trimSvgWs(po)) == "stroke"
+        }
+        let isoAttr = cssAsciiLower(trimSvgWs(node.attribute(forName: "isolation")?.stringValue ?? ""))
+        let effIso = (isoAttr == "inherit") ? tctx.isolated : (isoAttr == "isolate")
+        nextTctx.isolated = effIso
+        if !nextTctx.dispNone && !nextTctx.opZero {
+            let mbm = cssAsciiLower(trimSvgWs(node.attribute(forName: "mix-blend-mode")?.stringValue ?? ""))
+            if mbm == "plus-lighter" {
+                found.insert("blending")
+            } else if tag == "tspan" && !mbm.isEmpty && mbm != "normal" {
+                found.insert("blending")
+            }
+            if node !== root
+                && (tag == "g" || tag == "a" || tag == "switch" || tag == "svg" || tag == "use" || tag == "symbol")
+                && (mbm.isEmpty || mbm == "normal")
+            {
+                var brokenClip = false
+                if let cpRaw = node.attribute(forName: "clip-path")?.stringValue.map(trimSvgWs),
+                   !cpRaw.isEmpty, clipPathHasUrl(cpRaw) {
+                    if let cid = clipPathUrlId(cpRaw) {
+                        if !clipIds.contains(cid) && !clipIds.contains(unreadPercentDecode(cid)) {
+                            brokenClip = true
+                        }
+                    } else {
+                        brokenClip = true
+                    }
+                }
+                var brokenMask = false
+                if node.attribute(forName: "jas:mask") == nil,
+                   let mRaw = node.attribute(forName: "mask")?.stringValue.map(trimSvgWs),
+                   !mRaw.isEmpty, maskHasUrl(mRaw) {
+                    let layersM = unreadSplitTopLevelCommas(mRaw)
+                    if let first = layersM.first, let midM = maskUrlId(first) {
+                        if !maskIds.contains(midM) && !maskIds.contains(unreadPercentDecode(midM)) {
+                            brokenMask = true
+                        }
+                    } else {
+                        brokenMask = true
+                    }
+                }
+                let isoAttr = node.attribute(forLocalName: "isolated-blending", uri: "urn:jas:1")?.stringValue
+                    ?? node.attribute(forName: "jas:isolated-blending")?.stringValue
+                let isoUnpainted = (effIso && isoAttr != "true")
+                    || brokenClip || brokenMask
+                if isoUnpainted && unreadSubtreeHasBlend(node, isUse: tag == "use", byId: byId) {
+                    found.insert("blending")
+                }
+            }
+        }
         if tag == "image" {
             found.insert("image")
         } else if unreadEmbeddedTags.contains(tag) {
@@ -13124,32 +14867,77 @@ private func unreadScanIterative(
         } else if unreadAnimationTags.contains(tag) {
             found.insert("animation")
         }
+        if effWs
+            && (tag == "text" || tag == "tspan" || tag == "textPath" || (inText && tag == "a"))
+            && unreadTextHasWordSep(node, tag)
+        {
+            found.insert("word_spacing")
+        }
+        if tag == "text" && !inText && !nextTctx.dispNone && !nextTctx.opZero {
+            unreadScanText(node, nextTctx, found: &found)
+        }
 
         func attr(_ name: String) -> String? {
             node.attribute(forName: name)?.stringValue
         }
 
-        if unreadHasUrl(attr("filter")) { found.insert("filter") }
+        let filtVal = attr("filter")
+        if unreadUrlMatches(filtVal, validIds: filterIds) || unreadFilterHasFunc(filtVal) {
+            found.insert("filter")
+        }
         for mk in ["marker", "marker-start", "marker-mid", "marker-end"] {
-            if unreadHasUrl(attr(mk)) { found.insert("marker") }
+            if unreadUrlMatches(attr(mk), validIds: markerIds) { found.insert("marker") }
         }
         for pk in ["fill", "stroke"] {
-            if let v = attr(pk), let uid = unreadExtractUrlId(v), patternIds.contains(uid) {
-                found.insert("pattern")
+            if let v = attr(pk), let uid = unreadExtractUrlId(v) {
+                if patternIds.contains(uid) {
+                    found.insert("pattern")
+                }
+                if inMask && (tag == "text" || tag == "tspan" || tag == "textPath") && gradientIds.contains(uid) {
+                    found.insert("mask")
+                }
+            }
+        }
+        if let mi = attr("mask-image").map(trimSvgWs), !mi.isEmpty {
+            if unreadMaskHasEffect(mi, maskIds: maskIds) {
+                found.insert("mask")
+            }
+        }
+        if let mv = attr("mask").map(trimSvgWs), !mv.isEmpty {
+            let low = cssAsciiLower(mv)
+            if low != "none" && low != "initial" && low != "inherit" && low != "unset" && low != "revert"
+                && isValidCssMaskValue(mv, allowUnitless: true)
+            {
+                let layers = unreadSplitTopLevelCommas(mv)
+                if let mid = maskUrlId(layers[0]) {
+                    if let target = byId[mid],
+                       maskIds.contains(mid),
+                       !isJasSavedMask(target),
+                       visitedMasks.insert(mid).inserted
+                    {
+                        worklist.append((target, true, true, effWs, false, initTctx))
+                    }
+                    if layers.count > 1 && layers.dropFirst().contains(where: { unreadMaskHasEffect($0, maskIds: maskIds) }) {
+                        found.insert("mask")
+                    }
+                } else if unreadMaskHasEffect(mv, maskIds: maskIds) {
+                    found.insert("mask")
+                }
             }
         }
 
         if let children = node.children {
             for child in children.reversed() {
                 if let el = child as? XMLElement {
-                    worklist.append((el, false))
+                    worklist.append((el, false, inMask, effWs, nowInText, nextTctx))
                 }
             }
         }
         if tag == "use" {
             if let tid = linkFragmentId(node.svgHref() ?? "") {
-                if let target = byId[tid], visitedRefs.insert(tid).inserted {
-                    worklist.append((target, true))
+                let refKey = UnreadRefKey(tid: tid, effWs: effWs, nowInText: nowInText, tctx: nextTctx)
+                if let target = byId[tid], visitedRefs.insert(refKey).inserted {
+                    worklist.append((target, true, inMask, effWs, nowInText, nextTctx))
                 }
             }
         }
@@ -13160,12 +14948,27 @@ private func unreadScanIterative(
 internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: Int, totalNodes: Int) {
     guard let root = svgRootElement(svg) else { return ([], 0, 0) }
     var hasExternalImport = false
+    stripCssOnlyXmlAttrs(root, keepTextTransform: false)
     applyCssOnly(root, hasExternalImport: &hasExternalImport)
     let flat = flattenDeepGroups(root)
 
     var patternIds: Set<String> = []
+    var gradientIds: Set<String> = []
+    var clipIds: Set<String> = []
+    var maskIds: Set<String> = []
+    var filterIds: Set<String> = []
+    var markerIds: Set<String> = []
     var byId: [String: XMLElement] = [:]
-    let totalNodes = unreadCollectDefs(root, patternIds: &patternIds, byId: &byId)
+    let totalNodes = unreadCollectDefs(
+        root,
+        patternIds: &patternIds,
+        gradientIds: &gradientIds,
+        clipIds: &clipIds,
+        maskIds: &maskIds,
+        filterIds: &filterIds,
+        markerIds: &markerIds,
+        byId: &byId
+    )
 
     var found: Set<String> = []
     if hasExternalImport { found.insert("external_stylesheet") }
@@ -13173,7 +14976,18 @@ internal func svgUnreadPartsCounted(_ svg: String) -> (parts: [String], visits: 
     if flat.droppedClip { found.insert("clip_path") }
     if flat.droppedMask { found.insert("mask") }
     if flat.droppedFilter { found.insert("filter") }
-    let visits = unreadScanIterative(root, totalNodes: totalNodes, patternIds: patternIds, byId: byId, found: &found)
+    let visits = unreadScanIterative(
+        root,
+        totalNodes: totalNodes,
+        patternIds: patternIds,
+        gradientIds: gradientIds,
+        clipIds: clipIds,
+        maskIds: maskIds,
+        filterIds: filterIds,
+        markerIds: markerIds,
+        byId: byId,
+        found: &found
+    )
 
     return (unreadFeatureOrder.filter { found.contains($0) }, visits, totalNodes)
 }

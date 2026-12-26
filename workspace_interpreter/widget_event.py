@@ -60,6 +60,7 @@ from workspace_interpreter.effects import (
     run_effects,
 )
 from workspace_interpreter.expr import evaluate
+from workspace_interpreter.expr_types import ValueType
 from workspace_interpreter.length import parse_length
 from workspace_interpreter.state_store import StateStore
 from workspace_interpreter.color_util import gradient_sb, strip_value
@@ -182,7 +183,27 @@ def _as_bound(v) -> float | None:
     """A declared bound, or None. A bool is not a number here."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    return float(v)
+    fv = float(v)
+    return fv if math.isfinite(fv) else None
+
+
+def _resolved_bound(widget: dict, key: str, ctx: dict | None = None) -> float | None:
+    """Read a numeric bound from `widget[key]`, else evaluate `widget['bind'][key]`
+    against `ctx` (Item 272)."""
+    direct = _as_bound(widget.get(key))
+    if direct is not None:
+        return direct
+    bind = widget.get("bind")
+    if isinstance(bind, dict) and key in bind:
+        raw = bind.get(key)
+        val = _as_bound(raw)
+        if val is not None:
+            return val
+        if isinstance(raw, str):
+            res = evaluate(raw, ctx if ctx is not None else {})
+            if res.type == ValueType.NUMBER and math.isfinite(res.value):
+                return float(res.value)
+    return None
 
 
 def _clamp(v: float, lo: float | None, hi: float | None) -> float:
@@ -254,7 +275,7 @@ def option_rows(options) -> list[dict] | None:
     return rows
 
 
-def parse_commit(widget: dict, text: str) -> tuple[bool, Any]:
+def parse_commit(widget: dict, text: str, ctx: dict | None = None) -> tuple[bool, Any]:
     """Parse committed text by the widget's kind: ``(accepted, value)``.
 
     A refused parse is ``(False, None)``. Raises ``ValueError`` for a kind
@@ -262,7 +283,8 @@ def parse_commit(widget: dict, text: str) -> tuple[bool, Any]:
     """
     kind = widget.get("type")
     refused = (False, None)
-    lo, hi = _as_bound(widget.get("min")), _as_bound(widget.get("max"))
+    lo = _resolved_bound(widget, "min", ctx)
+    hi = _resolved_bound(widget, "max", ctx)
 
     if kind == "number_input":
         v = number_commit(text, lo, hi)
@@ -282,7 +304,7 @@ def parse_commit(widget: dict, text: str) -> tuple[bool, Any]:
         v = number_commit(text, lo, hi)
         if v is None:
             return refused
-        return (True, _clamp(_snap(v, lo, _as_bound(widget.get("step"))), lo, hi))
+        return (True, _clamp(_snap(v, lo, _resolved_bound(widget, "step", ctx)), lo, hi))
 
     if kind == "color_hue_bar":
         # ONE number v, clamped to [0,1] (finding 13): the strip's pick
@@ -487,7 +509,8 @@ def commit(widget: dict, text: str | None, store: StateStore, *,
         return EventResult("refused", reason=DISABLED)
     if text is None:
         return EventResult("refused", reason=MISSING_VALUE)
-    accepted, value = parse_commit(widget, text)
+    bound_ctx = store.eval_context(run_kwargs.get("scope")) if "scope" in run_kwargs else store.eval_context()
+    accepted, value = parse_commit(widget, text, bound_ctx)
     if not accepted:
         return EventResult("refused", reason=BAD_VALUE)
     if widget.get("type") in PICKER_PICK_KINDS:

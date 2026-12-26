@@ -127,7 +127,10 @@ fn expand_align(
     closed: bool,
     pattern: &[f64],
 ) -> Vec<Vec<PathCommand>> {
-    let n_segs = segs.len();
+    // Drop zero-length (<= EPS) segments before counting `n_segs` so a doubled
+    // or sub-epsilon anchor at an open end does not turn that end into an interior corner (`EI`/`IE`).
+    let live: Vec<Seg> = segs.iter().copied().filter(|s| s.arc_len() > EPS).collect();
+    let n_segs = live.len();
     if n_segs == 0 {
         return Vec::new();
     }
@@ -135,7 +138,7 @@ fn expand_align(
     if base_period <= 0.0 {
         return Vec::new();
     }
-    let (seg_lengths, cum) = seg_lengths_and_cum(segs);
+    let (seg_lengths, cum) = seg_lengths_and_cum(&live);
     if seg_lengths.iter().all(|&l| l <= 0.0) {
         return Vec::new();
     }
@@ -173,7 +176,7 @@ fn expand_align(
 
     let mut result: Vec<Vec<PathCommand>> = Vec::new();
     for (gs, ge) in merged {
-        if let Some(sub) = subpath_between_wrapping(segs, &cum, gs, ge, closed) {
+        if let Some(sub) = subpath_between_wrapping(&live, &cum, gs, ge, closed) {
             result.push(sub);
         }
     }
@@ -353,16 +356,30 @@ fn subpath_between(
         cmds.push(segs[j].sub_command(0.0, a1));
     }
     // `t1` landing exactly on an anchor makes the final command a
-    // zero-length repeat of the point we just drew to; drop it, as the
-    // lines-only engine dropped its redundant trailing LineTo.
+    // zero-length repeat of the point we just drew to; drop it ONLY when
+    // the command itself has zero span (a trailing LineTo at `prev`, or a
+    // degenerate sub_command(0.0, 0.0) curve whose control points also sit
+    // at `prev`), never a closed curve (`M0 0 C0 10 10 10 0 0`) whose
+    // endpoint happens to equal its start point (Item 275).
     if cmds.len() >= 2 {
-        let last = cmd_endpoint(&cmds[cmds.len() - 1]);
         let prev = cmd_endpoint(&cmds[cmds.len() - 2]);
-        if (last.0 - prev.0).abs() <= 1e-9 && (last.1 - prev.1).abs() <= 1e-9 {
+        if is_zero_length_cmd(prev, &cmds[cmds.len() - 1]) {
             cmds.pop();
         }
     }
     Some(cmds)
+}
+
+fn is_zero_length_cmd(prev: (f64, f64), cmd: &PathCommand) -> bool {
+    let near = |x: f64, y: f64| (x - prev.0).abs() <= 1e-9 && (y - prev.1).abs() <= 1e-9;
+    match *cmd {
+        PathCommand::LineTo { x, y } => near(x, y),
+        PathCommand::CurveTo { x1, y1, x2, y2, x, y } => {
+            near(x1, y1) && near(x2, y2) && near(x, y)
+        }
+        PathCommand::QuadTo { x1, y1, x, y } => near(x1, y1) && near(x, y),
+        _ => false,
+    }
 }
 
 fn cmd_endpoint(cmd: &PathCommand) -> (f64, f64) {
@@ -762,6 +779,45 @@ mod tests {
     // guards `n_segs` with `saturating_sub` -- so these are regression
     // pins, not a fix. The live reference raised IndexError on the same
     // inputs; these are its counterparts.
+
+    #[test]
+    fn closed_cubic_dash_longer_than_curve_is_kept() {
+        let path = vec![
+            M { x: 0.0, y: 0.0 },
+            PathCommand::CurveTo { x1: 0.0, y1: 10.0, x2: 10.0, y2: 10.0, x: 0.0, y: 0.0 },
+        ];
+        for align in [false, true] {
+            let r = expand_dashed_stroke(&path, &[100.0, 10.0], align);
+            assert_eq!(r.len(), 1, "align={align}");
+            assert_eq!(r[0], path, "align={align}: closed cubic must not be popped");
+        }
+    }
+
+    #[test]
+    fn closed_quad_dash_longer_than_curve_is_kept() {
+        let path = vec![
+            M { x: 0.0, y: 0.0 },
+            PathCommand::QuadTo { x1: 5.0, y1: 10.0, x: 0.0, y: 0.0 },
+        ];
+        let r = expand_dashed_stroke(&path, &[100.0, 10.0], false);
+        assert_eq!(r, vec![path]);
+    }
+
+    #[test]
+    fn line_then_closed_cubic_keeps_curve_and_drops_zero_span_anchor_hit() {
+        let path = vec![
+            M { x: 0.0, y: 0.0 },
+            L { x: 10.0, y: 0.0 },
+            PathCommand::CurveTo { x1: 10.0, y1: 10.0, x2: 20.0, y2: 10.0, x: 10.0, y: 0.0 },
+        ];
+        // Whole path covered by one dash: keeps both LineTo and closed CurveTo.
+        let full = expand_dashed_stroke(&path, &[100.0, 10.0], false);
+        assert_eq!(full, vec![path.clone()]);
+        // First dash ends exactly on the anchor (10, 0) at the start of the cubic:
+        // degenerate sub_command(0.0, 0.0) curve must still be dropped.
+        let split = expand_dashed_stroke(&path, &[10.0, 10.0], false);
+        assert_eq!(split[0], vec![M { x: 0.0, y: 0.0 }, L { x: 10.0, y: 0.0 }]);
+    }
 
     #[test]
     fn leading_close_bare_produces_no_dash_preserve() {

@@ -1227,3 +1227,22 @@ class TestToggleAllLayersVisibility:
         assert store.document()["layers"][0]["visibility"] == "invisible"
         # Group was not in top_level_layer_paths, left alone
         assert store.document()["layers"][1]["visibility"] == "preview"
+
+
+
+def test_range_cap_corpus():
+    import json
+    from pathlib import Path
+    from workspace_interpreter.expr import evaluate
+    from workspace_interpreter.expr_types import ValueType
+    fx_path = Path(__file__).resolve().parents[2] / "test_fixtures" / "expressions" / "range_cap.json"
+    data = json.loads(fx_path.read_text(encoding="utf-8"))
+    assert len(data["cases"]) >= 10
+    for c in data["cases"]:
+        r = evaluate(c["expr"], {})
+        if c.get("expect_null"):
+            assert r.type == ValueType.NULL, f"{c['name']}: expected NULL, got {r}"
+        elif "expect_list" in c:
+            assert r.type == ValueType.LIST and r.value == c["expect_list"], f"{c['name']}: got {r}"
+        elif "expect_len" in c:
+            assert r.type == ValueType.LIST and len(r.value) == c["expect_len"], f"{c['name']}: got {r}"

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import JasLib
 
@@ -228,4 +229,36 @@ private func brushLibsCtx() -> [String: Any] {
 @Test func brushTypeOfNullWhenNoBrushLibraries() {
     let r = evaluate("brush_type_of(\"mylib/cal_1\")", context: [:])
     #expect(r == .null)
+}
+
+
+@Test func rangeCapCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("expressions/range_cap.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 10)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let expr = try #require(c["expr"] as? String)
+        let r = evaluate(expr, context: [:])
+        if (c["expect_null"] as? Bool) == true {
+            #expect(r == .null, "\(name): expected .null, got \(r)")
+        } else if let wantList = c["expect_list"] as? [Double] {
+            guard case .list(let items) = r else {
+                Issue.record("\(name): expected .list, got \(r)"); continue
+            }
+            let got = items.compactMap { $0.value as? Double }
+            #expect(got == wantList, "\(name): got \(got), want \(wantList)")
+        } else if let wantLen = c["expect_len"] as? Int {
+            guard case .list(let items) = r else {
+                Issue.record("\(name): expected .list, got \(r)"); continue
+            }
+            #expect(items.count == wantLen, "\(name): len=\(items.count), want \(wantLen)")
+        }
+    }
 }

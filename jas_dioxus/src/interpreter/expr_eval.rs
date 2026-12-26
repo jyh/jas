@@ -1202,6 +1202,7 @@ fn eval_func(
         }
 
         // range(start, end) or range(start, end, step); end-exclusive.
+        // Caps cardinality at RANGE_CAP (1,000,000) and guards float ULP stalls (Item 272).
         "range" => {
             if args.len() != 2 && args.len() != 3 {
                 return Value::Null;
@@ -1216,20 +1217,41 @@ fn eval_func(
             let start = nums[0];
             let end = nums[1];
             let step = if nums.len() == 3 { nums[2] } else { 1.0 };
-            if step == 0.0 {
+            if !start.is_finite() || !end.is_finite() || !step.is_finite() || step == 0.0 {
+                return Value::Null;
+            }
+            if (step > 0.0 && start >= end) || (step < 0.0 && start <= end) {
+                return Value::List(Vec::new());
+            }
+            let span = (end - start) / step;
+            if !span.is_finite() || span > RANGE_CAP as f64 {
                 return Value::Null;
             }
             let mut out: Vec<serde_json::Value> = Vec::new();
             let mut n = start;
             if step > 0.0 {
                 while n < end {
+                    if out.len() >= RANGE_CAP {
+                        return Value::Null;
+                    }
                     out.push(value_to_json(&Value::Number(n)));
-                    n += step;
+                    let nxt = n + step;
+                    if nxt == n {
+                        return Value::Null;
+                    }
+                    n = nxt;
                 }
             } else {
                 while n > end {
+                    if out.len() >= RANGE_CAP {
+                        return Value::Null;
+                    }
                     out.push(value_to_json(&Value::Number(n)));
-                    n += step;
+                    let nxt = n + step;
+                    if nxt == n {
+                        return Value::Null;
+                    }
+                    n = nxt;
                 }
             }
             Value::List(out)
@@ -1550,6 +1572,9 @@ thread_local! {
     /// How often this thread's expressions have copied the whole context.
     static COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+/// Maximum item count returned by `range(...)` (Item 272).
+pub(crate) const RANGE_CAP: usize = 1_000_000;
 
 /// A copy of the whole context: 300 KB for a drawing of 1,000 shapes.
 fn copy_of(ctx: &serde_json::Value) -> serde_json::Value {
@@ -2494,6 +2519,35 @@ mod tests {
         // Missing slash
         let r = eval("brush_type_of(\"just_a_slug\")", &brush_libs_ctx());
         assert_eq!(r, Value::Null);
+    }
+
+    #[test]
+    fn range_cap_corpus() {
+        let raw = include_str!(concat!("../../../test_fixtures/", "expressions/range_cap.json"));
+        let data: serde_json::Value = serde_json::from_str(raw).expect("valid range_cap.json");
+        let cases = data["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 10);
+        for c in cases {
+            let name = c["name"].as_str().unwrap();
+            let r = eval(c["expr"].as_str().unwrap(), &json!({}));
+            if c.get("expect_null").and_then(|v| v.as_bool()) == Some(true) {
+                assert_eq!(r, Value::Null, "{name}: expected Null");
+            } else if let Some(want) = c.get("expect_list").and_then(|v| v.as_array()) {
+                match r {
+                    Value::List(items) => {
+                        let got: Vec<f64> = items.iter().filter_map(|v| v.as_f64()).collect();
+                        let exp: Vec<f64> = want.iter().filter_map(|v| v.as_f64()).collect();
+                        assert_eq!(got, exp, "{name}");
+                    }
+                    other => panic!("{name}: expected List, got {other:?}"),
+                }
+            } else if let Some(want_len) = c.get("expect_len").and_then(|v| v.as_u64()) {
+                match r {
+                    Value::List(items) => assert_eq!(items.len() as u64, want_len, "{name}"),
+                    other => panic!("{name}: expected List, got {other:?}"),
+                }
+            }
+        }
     }
 
     #[test]

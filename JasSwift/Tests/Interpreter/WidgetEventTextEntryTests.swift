@@ -60,3 +60,26 @@ private func field() -> [String: Any] {
     #expect(reason(field(), "keydown", "x", nil) == WidgetEvent.missingValue, "a keydown names its key")
     #expect(reason(field(), "blur", nil, nil) == WidgetEvent.missingValue)
 }
+
+
+@Test func bindBoundsCommitCorpus() throws {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let data = try Data(contentsOf: root
+        .appendingPathComponent("test_fixtures")
+        .appendingPathComponent("widget_events/bind_bounds_commit.json"))
+    let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let cases = try #require(fixture["cases"] as? [[String: Any]])
+    #expect(cases.count >= 10)
+    for c in cases {
+        let name = try #require(c["name"] as? String)
+        let widget = try #require(c["widget"] as? [String: Any])
+        let ctx = (c["ctx"] as? [String: Any]) ?? [:]
+        let text = try #require(c["text"] as? String)
+        let want = try #require(c["expect"] as? Double)
+        let got = WidgetEvent.parseCommit(widget: widget, text: text, context: ctx)
+        #expect(got.accepted == true, "\(name): accepted")
+        #expect(got.value as? Double == want, "\(name): got \(String(describing: got.value)), want \(want)")
+    }
+}
