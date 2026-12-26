@@ -166,11 +166,14 @@ pub fn moved(doc: &Document, paths: &[ElementPath], parent: &ElementPath, index:
     for r in roots.iter().rev() {
         out = out.delete_element(r);
     }
+    let mut moves: Vec<(ElementPath, ElementPath)> = Vec::with_capacity(roots.len());
     for (r, to) in roots.iter().zip(&landed) {
         if let Some(e) = doc.get_element(r) {
             out = out.insert_element_at(to, e.clone());
+            moves.push((r.clone(), to.clone()));
         }
     }
+    let mut out = super::keep_place::keep_place_from_moves(doc, out, &moves);
     out.selection = doc.selection.iter()
         .map(|es| ElementSelection { path: after(&es.path), kind: es.kind.clone() }).collect();
     out.selected_layer = after(&vec![doc.selected_layer])[0];

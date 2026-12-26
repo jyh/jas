@@ -7,6 +7,7 @@ pub mod evaluated_bounds;
 pub mod selection_geometry;
 pub mod together;
 pub mod id_index;
+pub mod keep_place;
 pub mod layers_drop;
 pub mod model;
 pub mod op_apply;

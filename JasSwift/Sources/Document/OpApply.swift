@@ -791,17 +791,19 @@ private func parsePathList(_ v: Any?) -> [ElementPath]? {
 /// nothing is silently dropped. Mirrors Rust `collect_children_for_wrap`.
 private func collectChildrenForWrap(
     _ doc: Document, _ paths: [ElementPath]
-) -> ([Element], [String], [ElementPath]) {
+) -> ([Element], [String], [ElementPath], [ElementPath]) {
     let sorted = paths.sorted { $0.lexicographicallyPrecedes($1) }
     var children: [Element] = []
     var ids: [String] = []
+    var resolved: [ElementPath] = []
     for p in sorted {
         if let elem = doc.tryGetElement(p) {
             if let id = elementId(elem) { ids.append(id) }
             children.append(elem)
+            resolved.append(p)
         }
     }
-    return (children, ids, sorted)
+    return (children, ids, sorted, resolved)
 }
 
 /// Wrap the elements at `paths` in a new Group, inserting it at the TOPMOST
@@ -809,7 +811,7 @@ private func collectChildrenForWrap(
 /// Rust `apply_wrap_in_group`.
 func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> (Bool, [String]) {
     let doc = model.document
-    let (children, childIds, sorted) = collectChildrenForWrap(doc, paths)
+    let (children, childIds, sorted, resolved) = collectChildrenForWrap(doc, paths)
     if children.isEmpty { return (false, []) }
     let first = sorted[0]
     if first.isEmpty { return (false, []) }
@@ -839,6 +841,11 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
     } else {
         newDoc = insertElementAtPath(newDoc, insertParent, insertIndex, group)
     }
+    let groupPath = insertParent + [insertIndex]
+    let moves: [(ElementPath, ElementPath)] = resolved.enumerated().map { j, oldP in
+        (oldP, groupPath + [j])
+    }
+    newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
     model.setDocument(newDoc)
     return (true, targets)
 }
@@ -864,7 +871,7 @@ func applyMoveElements(
 /// Returns (changed, targets). Mirrors Rust `apply_wrap_in_layer`.
 func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ id: String?) -> (Bool, [String]) {
     let doc = model.document
-    let (children, childIds, sorted) = collectChildrenForWrap(doc, paths)
+    let (children, childIds, sorted, resolved) = collectChildrenForWrap(doc, paths)
     if children.isEmpty { return (false, []) }
     var newDoc = doc
     for p in sorted.reversed() {
@@ -876,8 +883,13 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     var targets = childIds
     if let lid = id { targets.append(lid) }
     var layers = newDoc.layers
+    let layerIdx = layers.count
     layers.append(newLayer)
-    model.setDocument(withLayers(newDoc, layers))
+    let moves: [(ElementPath, ElementPath)] = resolved.enumerated().map { j, oldP in
+        (oldP, [layerIdx, j])
+    }
+    let wrapped = KeepPlace.keepPlaceFromMoves(doc, withLayers(newDoc, layers), moves)
+    model.setDocument(wrapped)
     return (true, targets)
 }
 
@@ -1435,10 +1447,14 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
     let targets = children.compactMap { elementId($0) }
     var newDoc = doc.deleteElement(path)
     var insertPath = path
-    for child in children {
+    var moves: [(ElementPath, ElementPath)] = []
+    moves.reserveCapacity(children.count)
+    for (j, child) in children.enumerated() {
+        moves.append((path + [j], insertPath))
         newDoc = insertElementAtPath(newDoc, Array(insertPath.dropLast()), insertPath[insertPath.count - 1], child)
         insertPath[insertPath.count - 1] += 1
     }
+    newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
     model.setDocument(newDoc)
     return (true, targets)
 }

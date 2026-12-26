@@ -1783,6 +1783,9 @@ class Controller:
         for p in reversed(roots):
             new_doc = new_doc.delete_element(p)
         new_doc = _insert_element_at(new_doc, insert_path, Group(children=tuple(elements)))
+        from document.keep_place import keep_place_from_moves
+        moves = [(r, insert_path + (j,)) for j, r in enumerate(roots)]
+        new_doc = keep_place_from_moves(doc, new_doc, moves)
         self._model.edit_document(replace(
             new_doc, selection=frozenset({ElementSelection.all(insert_path)})))
 
@@ -1802,19 +1805,35 @@ class Controller:
             return
         # Reverse path order ungroups a descendant before its ancestor; the
         # selection is remapped in the same walk (STATUS-jas item 20).
+        from document.keep_place import ancestor_transforms, keep_place
         new_doc = doc
         recorded: list[tuple[int, ...]] = []
+        moved: dict[tuple[int, ...], list] = {}
         for gpath in reversed(group_paths):
             if len(gpath) < 2:
                 continue
             group = new_doc.get_element_opt(gpath)
             if not isinstance(group, Group):
                 continue
+            g_anc = ancestor_transforms(new_doc, gpath)
+            child_anc = g_anc + ([group.transform] if group.transform is not None else [])
             n = len(group.children)
             parent, idx = gpath[:-1], gpath[-1]
             new_doc = new_doc.delete_element(gpath)
             for j, child in enumerate(group.children):
                 new_doc = _insert_element_at(new_doc, parent + (idx + j,), child)
+            new_moved: dict[tuple[int, ...], list] = {}
+            for p, anc in moved.items():
+                if len(p) > len(gpath) and p[:len(gpath)] == gpath:
+                    p = parent + (idx + p[len(gpath)],) + p[len(gpath) + 1:]
+                elif len(p) > len(parent) and p[:len(parent)] == parent and p[len(parent)] > idx:
+                    p = p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:]
+                new_moved[p] = anc
+            for j in range(n):
+                landed = parent + (idx + j,)
+                if landed not in new_moved:
+                    new_moved[landed] = child_anc
+            moved = new_moved
             remapped = []
             for p in recorded:
                 if len(p) > len(gpath) and p[:len(gpath)] == gpath:
@@ -1823,6 +1842,7 @@ class Controller:
                     p = p[:len(parent)] + (p[len(parent)] + n - 1,) + p[len(parent) + 1:]
                 remapped.append(p)
             recorded = remapped + [parent + (idx + j,) for j in range(n)]
+        new_doc = keep_place(new_doc, moved)
         new_selection = [ElementSelection.all(p) for p in sorted(set(recorded))
                          if new_doc.get_element_opt(p) is not None]
         self._model.edit_document(replace(new_doc, selection=frozenset(new_selection)))
@@ -1835,28 +1855,78 @@ class Controller:
         group was flattened. A layer in a layer stays, and its groups go.
         Mirrors Rust ``Controller::ungroup_all``.
         """
+        from document.keep_place import keep_place
         doc = self._model.document
         changed = False
+        moved: dict[tuple[int, ...], list] = {}
 
-        def _flatten(children, ancestor_locked: bool) -> tuple:
+        def _flatten(children, ancestor_locked: bool, old_anc: list,
+                     parent_path: tuple[int, ...], dissolved: bool) -> tuple:
             nonlocal changed
             result = []
             for child in children:
                 locked = ancestor_locked or child.locked
                 if isinstance(child, Group) and not isinstance(child, Layer) and not locked:
                     changed = True
-                    result.extend(_flatten(child.children, locked))
+                    child_anc = old_anc + ([child.transform] if child.transform is not None else [])
+                    for item, item_anc in _flatten_items(child.children, locked, child_anc, parent_path, len(result)):
+                        moved[parent_path + (len(result),)] = item_anc
+                        result.append(item)
                 elif isinstance(child, Group):
-                    result.append(replace(child, children=_flatten(child.children, locked)))
+                    my_path = parent_path + (len(result),)
+                    if dissolved:
+                        moved[my_path] = old_anc
+                    child_anc = old_anc + ([child.transform] if child.transform is not None else [])
+                    result.append(replace(
+                        child,
+                        children=_flatten(child.children, locked, child_anc, my_path, False),
+                    ))
                 else:
+                    if dissolved:
+                        moved[parent_path + (len(result),)] = old_anc
                     result.append(child)
             return tuple(result)
 
-        new_layers = tuple(replace(layer, children=_flatten(layer.children, layer.locked))
-                           for layer in doc.layers)
+        def _flatten_items(children, ancestor_locked: bool, old_anc: list,
+                           parent_path: tuple[int, ...], base_idx: int) -> list:
+            nonlocal changed
+            items = []
+            for child in children:
+                locked = ancestor_locked or child.locked
+                if isinstance(child, Group) and not isinstance(child, Layer) and not locked:
+                    changed = True
+                    child_anc = old_anc + ([child.transform] if child.transform is not None else [])
+                    items.extend(_flatten_items(
+                        child.children, locked, child_anc, parent_path, base_idx + len(items)))
+                elif isinstance(child, Group):
+                    my_path = parent_path + (base_idx + len(items),)
+                    child_anc = old_anc + ([child.transform] if child.transform is not None else [])
+                    rebuilt = replace(
+                        child,
+                        children=_flatten(child.children, locked, child_anc, my_path, False),
+                    )
+                    items.append((rebuilt, old_anc))
+                else:
+                    items.append((child, old_anc))
+            return items
+
+        new_layers = tuple(
+            replace(
+                layer,
+                children=_flatten(
+                    layer.children,
+                    layer.locked,
+                    [layer.transform] if layer.transform is not None else [],
+                    (i,),
+                    False,
+                ),
+            )
+            for i, layer in enumerate(doc.layers)
+        )
         if not changed:
             return
-        self._model.edit_document(replace(doc, layers=new_layers, selection=frozenset()))
+        new_doc = keep_place(replace(doc, layers=new_layers), moved)
+        self._model.edit_document(replace(new_doc, selection=frozenset()))
 
     def lock_selection(self) -> None:
         """Lock all selected elements and clear the selection.

@@ -726,21 +726,24 @@ fn collect_children_for_wrap(
     Vec<std::rc::Rc<crate::geometry::element::Element>>,
     Vec<String>,
     Vec<ElementPath>,
+    Vec<ElementPath>,
 ) {
     use std::rc::Rc;
     let mut sorted = paths.to_vec();
     sorted.sort();
     let mut children: Vec<Rc<crate::geometry::element::Element>> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
+    let mut resolved: Vec<ElementPath> = Vec::new();
     for p in &sorted {
         if let Some(elem) = doc.get_element(p) {
             if let Some(id) = element_id(elem) {
                 ids.push(id);
             }
             children.push(Rc::new(elem.clone()));
+            resolved.push(p.clone());
         }
     }
-    (children, ids, sorted)
+    (children, ids, sorted, resolved)
 }
 
 /// Wrap the elements at `paths` in a new Group (OP_LOG.md §9 Phase P5). Collects
@@ -759,7 +762,7 @@ pub fn apply_wrap_in_group(
 ) -> (bool, Vec<String>) {
     use crate::geometry::element::{Element, GroupElem, CommonProps};
     let doc = model.document().clone();
-    let (children, child_ids, sorted) = collect_children_for_wrap(&doc, paths);
+    let (children, child_ids, sorted, resolved) = collect_children_for_wrap(&doc, paths);
     // No source resolved ⇒ nothing to wrap (no-op, journals nothing).
     if children.is_empty() {
         return (false, Vec::new());
@@ -773,7 +776,7 @@ pub fn apply_wrap_in_group(
     let insert_parent: ElementPath = first[..first.len() - 1].to_vec();
     let insert_index = first[first.len() - 1];
     // Reverse-delete the sources (descending paths keep indices valid).
-    let mut new_doc = doc;
+    let mut new_doc = doc.clone();
     for p in sorted.iter().rev() {
         new_doc = new_doc.delete_element(p);
     }
@@ -793,14 +796,27 @@ pub fn apply_wrap_in_group(
         knockout_group: false,
     });
     // Insert at the topmost index (empty parent ⇒ top-level layers array).
+    let group_path: ElementPath;
     if insert_parent.is_empty() {
         let idx = insert_index.min(new_doc.layers.len());
         new_doc.layers.insert(idx, group);
+        group_path = vec![idx];
     } else {
         let mut insert_path = insert_parent;
         insert_path.push(insert_index);
         new_doc = new_doc.insert_element_at(&insert_path, group);
+        group_path = insert_path;
     }
+    let moves: Vec<(ElementPath, ElementPath)> = resolved
+        .into_iter()
+        .enumerate()
+        .map(|(j, old_p)| {
+            let mut to = group_path.clone();
+            to.push(j);
+            (old_p, to)
+        })
+        .collect();
+    new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
     model.edit_document(new_doc);
     (true, targets)
 }
@@ -820,11 +836,11 @@ pub fn apply_wrap_in_layer(
 ) -> (bool, Vec<String>) {
     use crate::geometry::element::{Element, LayerElem, CommonProps};
     let doc = model.document().clone();
-    let (children, child_ids, sorted) = collect_children_for_wrap(&doc, paths);
+    let (children, child_ids, sorted, resolved) = collect_children_for_wrap(&doc, paths);
     if children.is_empty() {
         return (false, Vec::new());
     }
-    let mut new_doc = doc;
+    let mut new_doc = doc.clone();
     for p in sorted.iter().rev() {
         new_doc = new_doc.delete_element(p);
     }
@@ -844,7 +860,14 @@ pub fn apply_wrap_in_layer(
         knockout_group: false,
         color: None,
     });
+    let layer_idx = new_doc.layers.len();
     new_doc.layers.push(new_layer);
+    let moves: Vec<(ElementPath, ElementPath)> = resolved
+        .into_iter()
+        .enumerate()
+        .map(|(j, old_p)| (old_p, vec![layer_idx, j]))
+        .collect();
+    new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
     model.edit_document(new_doc);
     (true, targets)
 }
@@ -1387,12 +1410,18 @@ pub fn apply_paste(
 /// engine build (the Windows shell's clipboard channel) has it.
 pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Option<String> {
     use crate::geometry::element::{CommonProps, Element, LayerElem};
-    let elements: Vec<std::rc::Rc<Element>> = doc.selection.iter()
-        .filter_map(|es| doc.get_element(&es.path).map(|e| std::rc::Rc::new(e.clone())))
+    let pairs: Vec<(ElementPath, std::rc::Rc<Element>)> = doc.selection.iter()
+        .filter_map(|es| doc.get_element(&es.path).map(|e| (es.path.clone(), std::rc::Rc::new(e.clone()))))
         .collect();
-    if elements.is_empty() {
+    if pairs.is_empty() {
         return None;
     }
+    let moves: Vec<(ElementPath, ElementPath)> = pairs
+        .iter()
+        .enumerate()
+        .map(|(j, (old_p, _))| (old_p.clone(), vec![0, j]))
+        .collect();
+    let elements: Vec<std::rc::Rc<Element>> = pairs.into_iter().map(|(_, e)| e).collect();
     let symbols = originals_needed(doc, &elements);
     let temp = crate::document::document::Document {
         // NO artboard without an original: `Document::default()` mints one with
@@ -1411,6 +1440,7 @@ pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Opt
         selection: Vec::new(),
         ..crate::document::document::Document::default()
     };
+    let temp = super::keep_place::keep_place_from_moves(doc, temp, &moves);
     Some(crate::geometry::svg::document_to_svg(&temp))
 }
 
@@ -1580,11 +1610,16 @@ pub fn apply_unpack_group_at(
     // Insert children at the vacated position, ascending the final index so they
     // land in their original document order at the group's former slot.
     let mut insert_path = path.clone();
-    for child in children {
+    let mut moves: Vec<(ElementPath, ElementPath)> = Vec::with_capacity(children.len());
+    for (j, child) in children.into_iter().enumerate() {
+        let mut old_p = path.clone();
+        old_p.push(j);
+        moves.push((old_p, insert_path.clone()));
         new_doc = new_doc.insert_element_at(&insert_path, child);
         let last = insert_path.len() - 1;
         insert_path[last] += 1;
     }
+    new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
     model.edit_document(new_doc);
     (true, targets)
 }
