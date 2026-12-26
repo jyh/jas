@@ -571,3 +571,179 @@ def character_with_field(
         aa = str(_field(panel, "anti_aliasing"))
         c["aa_mode"] = "" if aa in ("Sharp", "") else aa
     return c
+
+
+# ---------------------------------------------------------------------------
+# The same law on a part of a text: a range, and the letter typed next
+# ---------------------------------------------------------------------------
+#
+# A text is a list of PIECES. A piece is a flat map: its `content`, and the
+# settings it holds of its own (:data:`PIECE_KEYS`); a setting it does not
+# hold is the text's. The law above is asked once for each piece, with the
+# piece's own settings laid over the text's for its base. So each piece
+# supplies its own siblings, as each text of a selection does.
+
+#: Character attribute -> the key a piece holds it under. The glyph scales and
+#: the kerning are not here: a piece can not hold them.
+PIECE_KEYS: dict[str, str] = {
+    "font_family": "font_family",
+    "font_size": "font_size",
+    "font_weight": "font_weight",
+    "font_style": "font_style",
+    "text_decoration": "text_decoration",
+    "text_transform": "text_transform",
+    "font_variant": "font_variant",
+    "baseline_shift": "baseline_shift",
+    "line_height": "line_height",
+    "letter_spacing": "letter_spacing",
+    "xml_lang": "xml_lang",
+    "aa_mode": "jas_aa_mode",
+    "rotate": "rotate",
+}
+
+#: The attributes a text holds as a word and a piece as a number, with the unit
+#: the word ends in.
+_PIECE_UNITS = {
+    "baseline_shift": "pt", "line_height": "pt", "letter_spacing": "em",
+    "rotate": "",
+}
+
+
+def attrs_over(
+    base: dict[str, Any] | None, piece: dict[str, Any],
+) -> dict[str, Any]:
+    """The settings a piece is drawn with: its own, and the text's where it
+    has none. The answer has the shape of a text's settings, so the law and
+    the panel's display read it as they read a text."""
+    out = normalize_character(base)
+    for attr, key in PIECE_KEYS.items():
+        own = piece.get(key)
+        if own is None:
+            continue
+        if attr == "text_decoration":
+            out[attr] = " ".join(own)
+        elif attr in _PIECE_UNITS:
+            word = fmt_num(own)
+            out[attr] = "" if word == "0" and attr != "line_height" else (
+                word + _PIECE_UNITS[attr])
+        else:
+            out[attr] = own
+    return out
+
+
+def _group_on_a_piece(
+    drawn: dict[str, Any], panel: dict[str, Any], field: str,
+) -> dict[str, Any]:
+    """What a press of ``field`` writes on a piece drawn with ``drawn``: the
+    settings of its group, in a piece's own shape.
+
+    Super / sub writes nothing: a piece holds its shift as a number
+    (CHARACTER.md, follow-up 4). A shift the panel can not read (``30%``)
+    is no number either, and stays as it is."""
+    now = character_with_field(drawn, panel, field)
+    out: dict[str, Any] = {}
+    for attr in CHARACTER_GROUP_ATTRS.get(CHARACTER_EDIT_GROUPS.get(field), ()):
+        key, word = PIECE_KEYS.get(attr), now[attr]
+        if key is None:
+            continue
+        if attr == "text_decoration":
+            out[key] = [t for t in word.split() if t != "none"]
+        elif attr == "line_height" and word == "":
+            out[key] = now["font_size"] * 1.2
+        elif attr in _PIECE_UNITS:
+            try:
+                out[key] = float(word.removesuffix(_PIECE_UNITS[attr]) or 0.0)
+            except ValueError:
+                pass
+        else:
+            out[key] = word
+    return out
+
+
+def without_the_texts_own(
+    base: dict[str, Any] | None, piece: dict[str, Any],
+) -> dict[str, Any]:
+    """``piece`` with every setting left out that is the text's in any case."""
+    text = normalize_character(base)
+    same = {key for attr, key in PIECE_KEYS.items()
+            if key in piece and _same_as_the_text(text, attr, piece[key])}
+    return {k: v for k, v in piece.items() if k not in same}
+
+
+def piece_with_field(
+    base: dict[str, Any] | None, piece: dict[str, Any],
+    panel: dict[str, Any], field: str,
+) -> dict[str, Any]:
+    """``piece`` after a press of ``field``: the group's settings by the law,
+    every other one as it was."""
+    return without_the_texts_own(base, {
+        **piece, **_group_on_a_piece(attrs_over(base, piece), panel, field)})
+
+
+def _same_as_the_text(text: dict[str, Any], attr: str, own: Any) -> bool:
+    word = text[attr]
+    if attr == "text_decoration":
+        return sorted(own) == sorted(t for t in word.split() if t != "none")
+    if attr == "line_height" and word == "":
+        return abs(own - text["font_size"] * 1.2) < 1e-6
+    if attr in _PIECE_UNITS:
+        try:
+            return abs(own - float(word.removesuffix(_PIECE_UNITS[attr]) or 0.0)) < 1e-6
+        except ValueError:
+            return False
+    return own == word
+
+
+def joined_pieces(pieces: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Neighbours that hold the same settings are one piece."""
+    out: list[dict[str, Any]] = []
+    for p in pieces:
+        own = {k: v for k, v in p.items() if k != "content"}
+        if out and own == {k: v for k, v in out[-1].items() if k != "content"}:
+            out[-1]["content"] += p["content"]
+        elif p["content"]:
+            out.append(dict(p))
+    return out
+
+
+def range_with_field(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]],
+    lo: int, hi: int, panel: dict[str, Any], field: str,
+) -> list[dict[str, Any]]:
+    """The pieces after a press of ``field`` on the letters ``lo`` to ``hi``.
+    Each piece inside keeps what it has of its own and takes the press."""
+    out, at = [], 0
+    for p in pieces:
+        text = p["content"]
+        a, b = (min(max(x - at, 0), len(text)) for x in (lo, hi))
+        out.append({**p, "content": text[:a]})
+        out.append(piece_with_field(
+            base, {**p, "content": text[a:b]}, panel, field))
+        out.append({**p, "content": text[b:]})
+        at += len(text)
+    return joined_pieces(out)
+
+
+def piece_a_letter_joins(
+    pieces: list[dict[str, Any]], at: int,
+) -> dict[str, Any]:
+    """The piece a letter typed at ``at`` becomes part of: between two pieces,
+    the one before the caret."""
+    for p in pieces:
+        if at <= len(p["content"]):
+            return p
+        at -= len(p["content"])
+    return {}
+
+
+def letter_with_field(
+    base: dict[str, Any] | None, pieces: list[dict[str, Any]], at: int,
+    waiting: dict[str, Any], panel: dict[str, Any], field: str,
+) -> dict[str, Any]:
+    """What waits for the next letter after a press of ``field`` at a caret.
+    ``waiting`` is what earlier presses left; this one adds its group to it.
+    The document is not touched. The answer names a setting even where it is
+    the text's, for the letter may join a piece that has another."""
+    lands = attrs_over(base, piece_a_letter_joins(pieces, at))
+    return {**waiting,
+            **_group_on_a_piece(attrs_over(lands, waiting), panel, field)}
