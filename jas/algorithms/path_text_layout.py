@@ -28,11 +28,14 @@ class PathTextLayout:
     total_length: float = 0.0
     font_size: float = 0.0
     char_count: int = 0
+    # Row 112: (x, y, tangent angle) at start_offset so an empty layout still
+    # has a caret position; None on a degenerate path (mirrors Rust/Swift).
+    start: tuple[float, float, float] | None = None
     cluster_ends: list[int] = field(default_factory=list)
 
     def cursor_pos(self, cursor: int) -> tuple[float, float, float] | None:
         if not self.glyphs:
-            return None
+            return self.start
         if cursor == 0:
             g = self.glyphs[0]
             dx = -math.cos(g.angle) * g.width / 2.0
@@ -95,6 +98,7 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
         return PathTextLayout(glyphs=glyphs, total_length=total,
                               font_size=font_size, char_count=n, cluster_ends=c_ends)
     start_arc = start_offset * total
+    start = walk.at(start_arc)
     cur_arc = start_arc
     after = shaped_spacing_after_runs([(content, measure)], spacing)
     for i, (cw, sp) in enumerate(zip(letter_widths(content, measure), after)):
@@ -107,4 +111,4 @@ def layout_path_text(d: tuple, content: str, start_offset: float,
                                 cx=cx, cy=cy, angle=angle, overflow=overflow, after=sp))
         cur_arc += cw + sp
     return PathTextLayout(glyphs=glyphs, total_length=total,
-                          font_size=font_size, char_count=n, cluster_ends=c_ends)
+                          font_size=font_size, char_count=n, start=start, cluster_ends=c_ends)

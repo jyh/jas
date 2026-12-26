@@ -76,3 +76,13 @@ def test_shared_pattern_along_path_corpus():
                 )
         checked += 1
     assert checked >= 7, f"expected >= 7 vectors, checked {checked}"
+
+
+def test_pattern_along_path_leading_close_draws_same_tiles():
+    """S-4: a leading ClosePath is a no-op, so pattern_along_path draws the same tiles."""
+    from geometry.element import ClosePath
+
+    with_z = pattern_along_path([ClosePath(), MoveTo(0.0, 0.0), LineTo(100.0, 0.0)], _brush())
+    without_z = pattern_along_path([MoveTo(0.0, 0.0), LineTo(100.0, 0.0)], _brush())
+    assert len(with_z) == 2
+    assert with_z == without_z

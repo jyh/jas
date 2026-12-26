@@ -78,3 +78,13 @@ def test_shared_bristle_stroke_corpus():
                 )
         checked += 1
     assert checked >= 6, f"expected >= 6 vectors, checked {checked}"
+
+
+def test_bristle_stroke_leading_close_draws_same_bristles():
+    """S-4: a leading ClosePath is a no-op, so bristle_stroke draws the same bristles."""
+    from geometry.element import ClosePath
+
+    with_z = bristle_stroke([ClosePath(), MoveTo(0.0, 0.0), LineTo(100.0, 0.0)], _brush())
+    without_z = bristle_stroke([MoveTo(0.0, 0.0), LineTo(100.0, 0.0)], _brush())
+    assert len(with_z) == 2
+    assert with_z == without_z

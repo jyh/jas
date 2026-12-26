@@ -58,7 +58,8 @@ def test_shared_transform_apply_corpus():
             else:
                 raise AssertionError(f"Unknown transform_apply function: {fn}")
             got_m = [t.a, t.b, t.c, t.d, t.e, t.f]
-            for g, w in zip(got_m, want["m"]):
+            assert len(got_m) == len(want["m"]), f"{tc['name']}: matrix length {len(got_m)} != {len(want['m'])}"
+            for g, w in zip(got_m, want["m"], strict=True):
                 assert abs(g - w) <= 1e-12, f"{tc['name']}: m {got_m} != {want['m']}"
             ox, oy = t.apply_point(0.0, 0.0)
             assert abs(ox - want["origin_image"][0]) <= 1e-12 and abs(oy - want["origin_image"][1]) <= 1e-12, tc["name"]

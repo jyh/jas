@@ -173,8 +173,12 @@ def test_shared_fit_curve_corpus():
         assert len(segs) == want["segment_count"], (
             f"{tc['name']}: segment_count {len(segs)} != {want['segment_count']}"
         )
-        for gs, ws in zip(segs, want["segments"]):
-            for g, w in zip(gs, ws):
+        assert len(segs) == len(want["segments"]), (
+            f"{tc['name']}: segment list length {len(segs)} != {len(want['segments'])}"
+        )
+        for gs, ws in zip(segs, want["segments"], strict=True):
+            assert len(gs) == len(ws), f"{tc['name']}: segment tuple length {len(gs)} != {len(ws)}"
+            for g, w in zip(gs, ws, strict=True):
                 assert abs(g - w) <= 0.5, f"{tc['name']}: {gs} != {ws}"
         checked += 1
     assert checked >= 14, f"expected >= 14 vectors, checked {checked}"

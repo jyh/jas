@@ -69,3 +69,55 @@ def test_cubic_curve_sampled_and_outlined():
     ys = [p[1] for p in pts]
     assert max(ys) > 3.0
     assert min(ys) < -0.5
+
+
+def test_shared_calligraphic_outline_corpus():
+    """Shared corpus ``test_fixtures/algorithms/calligraphic_outline.json`` (S-4, 9 vectors)."""
+    import json
+    import os
+    from geometry.element import ClosePath, QuadTo
+
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fixture = os.path.join(root, "test_fixtures", "algorithms", "calligraphic_outline.json")
+    with open(fixture, encoding="utf-8") as fh:
+        raw = json.load(fh)
+    vectors = raw if isinstance(raw, list) else raw["vectors"]
+    vectors = [v for v in vectors if not v.get("_skip", False)]
+
+    kinds = {
+        "M": lambda c: MoveTo(c["x"], c["y"]),
+        "L": lambda c: LineTo(c["x"], c["y"]),
+        "C": lambda c: CurveTo(c["x1"], c["y1"], c["x2"], c["y2"], c["x"], c["y"]),
+        "Q": lambda c: QuadTo(c["x1"], c["y1"], c["x"], c["y"]),
+        "Z": lambda _c: ClosePath(),
+    }
+    checked = 0
+    for tc in vectors:
+        cmds = [kinds[c["cmd"]](c) for c in tc["element"].get("d", [])]
+        b = tc["brush"]
+        brush = CalligraphicBrush(angle=b["angle"], roundness=b["roundness"], size=b["size"])
+        got = calligraphic_outline(cmds, brush)
+        want = tc["expected"]
+        assert len(got) == len(want), f"{tc['name']}: point count {len(got)} != {len(want)}"
+        for (gx, gy), (wx, wy) in zip(got, want, strict=True):
+            assert abs(gx - wx) <= 1e-9 and abs(gy - wy) <= 1e-9, (
+                f"{tc['name']}: ({gx}, {gy}) != ({wx}, {wy})"
+            )
+        checked += 1
+    assert checked == 9, f"expected 9 vectors, checked {checked}"
+
+
+def test_calligraphic_outline_s4_edge_paths():
+    """S-4 edge paths: M Z, M L Z Z, Z Z, M Z L match Rust/Swift."""
+    from geometry.element import ClosePath
+
+    brush = CalligraphicBrush(angle=30.0, roundness=40.0, size=6.0)
+    assert calligraphic_outline([MoveTo(5.0, 5.0), ClosePath()], brush) == []
+    assert calligraphic_outline([ClosePath(), ClosePath()], brush) == []
+    assert calligraphic_outline([MoveTo(5.0, 5.0), ClosePath(), LineTo(15.0, 5.0)], brush) == []
+    single_z = calligraphic_outline([MoveTo(5.0, 5.0), LineTo(15.0, 5.0), ClosePath()], brush)
+    double_z = calligraphic_outline(
+        [MoveTo(5.0, 5.0), LineTo(15.0, 5.0), ClosePath(), ClosePath()], brush
+    )
+    assert len(single_z) > 0
+    assert double_z == single_z
