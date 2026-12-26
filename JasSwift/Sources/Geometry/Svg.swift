@@ -15046,15 +15046,19 @@ private func unreadScanText(
     }
 
     var chunkId = Array(repeating: 0, count: nChars)
+    var lineStartAt = Array(repeating: 0, count: nChars)
     var chunkFirstVnw: [Int?] = []
     var chunkLastVnw: [Int?] = []
+    var curLineStart = 0
     for (idx, (sc, _, vis, _)) in chars.enumerated() {
         if startsX[idx] {
+            curLineStart = idx
             chunkFirstVnw.append(nil)
             chunkLastVnw.append(nil)
         }
         let cid = chunkFirstVnw.count - 1
         chunkId[idx] = cid
+        lineStartAt[idx] = curLineStart
         if vis && !isAsciiWs(sc) {
             if chunkFirstVnw[cid] == nil { chunkFirstVnw[cid] = idx }
             chunkLastVnw[cid] = idx
@@ -15062,9 +15066,7 @@ private func unreadScanText(
     }
 
     func anchorResetsChunk(_ mNode: UnreadTextNodeMeta, _ sIdx: Int) -> Bool {
-        var lineStart = sIdx
-        while lineStart > 0 && !startsX[lineStart] { lineStart -= 1 }
-        let lsLeaf = nodesMeta[chars[lineStart].1]
+        let lsLeaf = nodesMeta[chars[lineStartAt[sIdx]].1]
         let curLeaf = nodesMeta[chars[sIdx].1]
         return mNode.anchor != 0 || mNode.dirRtl
             || lsLeaf.anchor != 0 || lsLeaf.dirRtl
@@ -15100,17 +15102,26 @@ private func unreadScanText(
         }
     }
 
-    func hasVisFrom(_ sIdx: Int, _ resetArr: [Bool]) -> Bool {
-        var j = sIdx
-        while j < nChars && (j == sIdx || !resetArr[j]) {
-            if chars[j].2 {
-                let leaf = nodesMeta[chars[j].1]
-                if !isAsciiWs(chars[j].0) || leaf.hasDecor { return true }
-                if chunkFirstVnw[chunkId[j]] != nil && anchorResetsChunk(leaf, j) { return true }
+    var hasVisX = Array(repeating: false, count: nChars)
+    var hasVisY = Array(repeating: false, count: nChars)
+    var nextVisX = false
+    var nextVisY = false
+    for j in stride(from: nChars - 1, through: 0, by: -1) {
+        var visJ = false
+        if chars[j].2 {
+            let leaf = nodesMeta[chars[j].1]
+            if !isAsciiWs(chars[j].0) || leaf.hasDecor
+                || (chunkFirstVnw[chunkId[j]] != nil && anchorResetsChunk(leaf, j))
+            {
+                visJ = true
             }
-            j += 1
         }
-        return false
+        let vx = visJ || nextVisX
+        let vy = visJ || nextVisY
+        hasVisX[j] = vx
+        hasVisY[j] = vy
+        nextVisX = startsX[j] ? false : vx
+        nextVisY = startsY[j] ? false : vy
     }
 
     func posOf(_ m: UnreadTextNodeMeta, _ pIdx: Int) -> [(Double, String)] {
@@ -15164,7 +15175,7 @@ private func unreadScanText(
                 }
             }
         }
-        let resetArr = (pIdx == 0 || pIdx == 2) ? startsX : startsY
+        let hasVisArr = (pIdx == 0 || pIdx == 2) ? hasVisX : hasVisY
         for (nid, m) in nodesMeta.enumerated() {
             guard (m.tag == "text" || m.tag == "tspan"), let fi = m.firstI else { continue }
             let vals = posOf(m, pIdx)
@@ -15173,7 +15184,7 @@ private func unreadScanText(
                 let idx = fi + k
                 if idx > m.lastI { break }
                 guard let ow = owner[idx], ow.0 == nid else { continue }
-                if !hasVisFrom(idx, resetArr) { continue }
+                if !hasVisArr[idx] { continue }
                 if pIdx == 0 {
                     found.insert("text_places")
                 } else if pIdx == 1 {
@@ -15181,7 +15192,7 @@ private func unreadScanText(
                     if !unreadSameLen(vals[k], vals[0])
                         || diffPrev
                         || prevYHasDy[idx]
-                        || (!m.inTp && hasVisFrom(idx, startsX) && anchorResetsChunk(m, idx))
+                        || (!m.inTp && hasVisX[idx] && anchorResetsChunk(m, idx))
                     {
                         found.insert("text_places")
                     }
@@ -15195,18 +15206,18 @@ private func unreadScanText(
     for m in nodesMeta {
         guard m.tag == "tspan", let s = m.firstI else { continue }
         if m.inTp && !m.posX.isEmpty && s > 0 && nodesMeta[chars[s - 1].1].inTp {
-            if hasVisFrom(s, startsX) { found.insert("text_places") }
+            if hasVisX[s] { found.insert("text_places") }
         }
         if m.posDx.isEmpty || abs(m.posDx[0].0) <= 1e-6 { continue }
         if startsX[s] { continue }
         if ours && !m.inTp && m.posDx.count == 1 && m.posDx[0].1 == "em" { continue }
-        if hasVisFrom(s, startsX) { found.insert("text_places") }
+        if hasVisX[s] { found.insert("text_places") }
     }
 
     for m in nodesMeta {
         guard m.tag == "tspan" && !m.inTp && !m.posY.isEmpty, let s = m.firstI else { continue }
         if startsX[s] { continue }
-        if !hasVisFrom(s, startsX) { continue }
+        if !hasVisX[s] { continue }
         if anchorResetsChunk(m, s) { found.insert("text_places") }
     }
 }

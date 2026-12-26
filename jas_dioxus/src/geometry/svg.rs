@@ -17312,15 +17312,19 @@ fn unread_scan_text(
     }
 
     let mut chunk_id = vec![0usize; n_chars];
+    let mut line_start_at = vec![0usize; n_chars];
     let mut chunk_first_vnw: Vec<Option<usize>> = Vec::new();
     let mut chunk_last_vnw: Vec<Option<usize>> = Vec::new();
+    let mut cur_line_start = 0usize;
     for (idx, &(ch, _lnid, vis, _kws)) in chars.iter().enumerate() {
         if starts_x[idx] {
+            cur_line_start = idx;
             chunk_first_vnw.push(None);
             chunk_last_vnw.push(None);
         }
         let cid = chunk_first_vnw.len() - 1;
         chunk_id[idx] = cid;
+        line_start_at[idx] = cur_line_start;
         if vis && !matches!(ch, ' ' | '\t' | '\n' | '\r') {
             if chunk_first_vnw[cid].is_none() {
                 chunk_first_vnw[cid] = Some(idx);
@@ -17330,11 +17334,7 @@ fn unread_scan_text(
     }
 
     let anchor_resets_chunk = |m_node: &UnreadTextNodeMeta, s_idx: usize| -> bool {
-        let mut line_start = s_idx;
-        while line_start > 0 && !starts_x[line_start] {
-            line_start -= 1;
-        }
-        let ls_leaf = &nodes_meta[chars[line_start].1];
+        let ls_leaf = &nodes_meta[chars[line_start_at[s_idx]].1];
         let cur_leaf = &nodes_meta[chars[s_idx].1];
         [m_node, ls_leaf, cur_leaf]
             .iter()
@@ -17372,22 +17372,28 @@ fn unread_scan_text(
         }
     }
 
-    let has_vis_from = |start_idx: usize, reset_arr: &[bool]| -> bool {
-        let mut j = start_idx;
-        while j < n_chars && (j == start_idx || !reset_arr[j]) {
-            if chars[j].2 {
-                let leaf = &nodes_meta[chars[j].1];
-                if !matches!(chars[j].0, ' ' | '\t' | '\n' | '\r') || leaf.has_decor {
-                    return true;
-                }
-                if chunk_first_vnw[chunk_id[j]].is_some() && anchor_resets_chunk(leaf, j) {
-                    return true;
-                }
+    let mut has_vis_x = vec![false; n_chars];
+    let mut has_vis_y = vec![false; n_chars];
+    let mut next_vis_x = false;
+    let mut next_vis_y = false;
+    for j in (0..n_chars).rev() {
+        let mut vis_j = false;
+        if chars[j].2 {
+            let leaf = &nodes_meta[chars[j].1];
+            if !matches!(chars[j].0, ' ' | '\t' | '\n' | '\r')
+                || leaf.has_decor
+                || (chunk_first_vnw[chunk_id[j]].is_some() && anchor_resets_chunk(leaf, j))
+            {
+                vis_j = true;
             }
-            j += 1;
         }
-        false
-    };
+        let vx = vis_j || next_vis_x;
+        let vy = vis_j || next_vis_y;
+        has_vis_x[j] = vx;
+        has_vis_y[j] = vy;
+        next_vis_x = if starts_x[j] { false } else { vx };
+        next_vis_y = if starts_y[j] { false } else { vy };
+    }
 
     fn pos_of<'a>(m: &'a UnreadTextNodeMeta, p_idx: usize) -> &'a [(f64, String)] {
         match p_idx {
@@ -17456,7 +17462,7 @@ fn unread_scan_text(
                 }
             }
         }
-        let reset_arr: &[bool] = if p_idx == 0 || p_idx == 2 { &starts_x } else { &starts_y };
+        let has_vis_arr: &[bool] = if p_idx == 0 || p_idx == 2 { &has_vis_x } else { &has_vis_y };
         for (nid, m) in nodes_meta.iter().enumerate() {
             if m.tag != "text" && m.tag != "tspan" {
                 continue;
@@ -17474,7 +17480,7 @@ fn unread_scan_text(
                 if !owner[idx].is_some_and(|(onid, _)| onid == nid) {
                     continue;
                 }
-                if !has_vis_from(idx, reset_arr) {
+                if !has_vis_arr[idx] {
                     continue;
                 }
                 match p_idx {
@@ -17484,7 +17490,7 @@ fn unread_scan_text(
                         if !unread_same_len(&vals[k], &vals[0])
                             || diff_prev
                             || prev_y_has_dy[idx]
-                            || (!m.in_tp && has_vis_from(idx, &starts_x) && anchor_resets_chunk(m, idx))
+                            || (!m.in_tp && has_vis_x[idx] && anchor_resets_chunk(m, idx))
                         {
                             found.insert("text_places");
                         }
@@ -17505,7 +17511,7 @@ fn unread_scan_text(
         }
         let Some(s) = m.first_i else { continue };
         if m.in_tp && !m.pos_x.is_empty() && s > 0 && nodes_meta[chars[s - 1].1].in_tp {
-            if has_vis_from(s, &starts_x) {
+            if has_vis_x[s] {
                 found.insert("text_places");
             }
         }
@@ -17518,7 +17524,7 @@ fn unread_scan_text(
         if ours && !m.in_tp && m.pos_dx.len() == 1 && m.pos_dx[0].1 == "em" {
             continue;
         }
-        if has_vis_from(s, &starts_x) {
+        if has_vis_x[s] {
             found.insert("text_places");
         }
     }
@@ -17531,7 +17537,7 @@ fn unread_scan_text(
         if starts_x[s] {
             continue;
         }
-        if !has_vis_from(s, &starts_x) {
+        if !has_vis_x[s] {
             continue;
         }
         if anchor_resets_chunk(m, s) {
@@ -25315,5 +25321,47 @@ mod clip_path_and_mask_save_tests {
         ] {
             assert!(try_svg_to_document(&bad).is_none(), "must refuse: {bad}");
         }
+    }
+    #[test]
+    fn svg_unread_parts_linear_on_kept_blanks() {
+        let make_dx = |n: usize, extra: &str, dx_val: &str| -> String {
+            let dxs: Vec<&str> = vec![dx_val; n];
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><text xml:space="preserve"{extra} x="1" y="5" dx="{}">a{}</text></svg>"#,
+                dxs.join(" "),
+                " ".repeat(n),
+            )
+        };
+        let make_y = |n: usize, extra: &str| -> String {
+            let ys: Vec<&str> = vec!["5"; n];
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><text xml:space="preserve"{extra} x="1" y="{}">a{}</text></svg>"#,
+                ys.join(" "),
+                " ".repeat(n),
+            )
+        };
+
+        // Small guard first so a cubic regression fails quickly, then n = 10,000.
+        for (label, svg) in [
+            ("dx-600", make_dx(600, "", "0")),
+            ("y-600", make_y(600, "")),
+            ("dx-10000", make_dx(10_000, "", "0")),
+            ("y-10000", make_y(10_000, "")),
+        ] {
+            let t0 = std::time::Instant::now();
+            let got = svg_unread_parts(&svg);
+            let dt = t0.elapsed().as_secs_f64();
+            assert!(got.is_empty(), "{label}: unexpected {got:?}");
+            assert!(dt < 10.0, "{label} took {dt:.3}s (expected < 10.0s)");
+        }
+
+        assert_eq!(svg_unread_parts(&make_dx(200, r#" text-anchor="middle""#, "2")), vec!["text_places"]);
+        assert_eq!(svg_unread_parts(&make_y(200, r#" text-anchor="end""#)), vec!["text_places"]);
+        assert_eq!(svg_unread_parts(&make_dx(200, r#" direction="rtl""#, "2")), vec!["text_places"]);
+
+        // Two chunks: chunk 0 is middle-anchored, chunk 1 resets starts_x with
+        // text-anchor="start" and a trailing kept space carrying dx="0 2".
+        let two_chunk = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text xml:space="preserve" x="10" y="20"><tspan text-anchor="middle">a</tspan><tspan x="50" text-anchor="start" dx="0 2">b </tspan></text></svg>"#;
+        assert!(svg_unread_parts(two_chunk).is_empty(), "two_chunk must stay silent");
     }
 }

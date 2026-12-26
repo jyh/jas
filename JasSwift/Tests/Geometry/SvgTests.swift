@@ -5062,6 +5062,44 @@ private func visName(_ v: Visibility) -> String {
     }
 }
 
+/// Row 905: `svgUnreadParts` stays linear on kept blanks with long dx/y lists.
+@Test func svgUnreadPartsLinearOnKeptBlanks() {
+    func makeDx(_ n: Int, extra: String = "", dxVal: String = "0") -> String {
+        let dxs = Array(repeating: dxVal, count: n).joined(separator: " ")
+        let spaces = String(repeating: " ", count: n)
+        return #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><text xml:space="preserve"\#(extra) x="1" y="5" dx="\#(dxs)">a\#(spaces)</text></svg>"#
+    }
+    func makeY(_ n: Int, extra: String = "") -> String {
+        let ys = Array(repeating: "5", count: n).joined(separator: " ")
+        let spaces = String(repeating: " ", count: n)
+        return #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><text xml:space="preserve"\#(extra) x="1" y="\#(ys)">a\#(spaces)</text></svg>"#
+    }
+
+    // Small guard first so a cubic regression fails quickly, then n = 10,000.
+    let cases: [(String, String)] = [
+        ("dx-600", makeDx(600)),
+        ("y-600", makeY(600)),
+        ("dx-10000", makeDx(10_000)),
+        ("y-10000", makeY(10_000)),
+    ]
+    for (label, svg) in cases {
+        let t0 = Date()
+        let got = svgUnreadParts(svg)
+        let dt = Date().timeIntervalSince(t0)
+        #expect(got.isEmpty, "\(label): unexpected \(got)")
+        #expect(dt < 10.0, "\(label) took \(dt)s (expected < 10.0s)")
+    }
+
+    #expect(svgUnreadParts(makeDx(200, extra: #" text-anchor="middle""#, dxVal: "2")) == ["text_places"])
+    #expect(svgUnreadParts(makeY(200, extra: #" text-anchor="end""#)) == ["text_places"])
+    #expect(svgUnreadParts(makeDx(200, extra: #" direction="rtl""#, dxVal: "2")) == ["text_places"])
+
+    // Two chunks: chunk 0 is middle-anchored, chunk 1 resets starts_x with
+    // text-anchor="start" and a trailing kept space carrying dx="0 2".
+    let twoChunk = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text xml:space="preserve" x="10" y="20"><tspan text-anchor="middle">a</tspan><tspan x="50" text-anchor="start" dx="0 2">b </tspan></text></svg>"#
+    #expect(svgUnreadParts(twoChunk).isEmpty)
+}
+
 @Test func maskNormalizeAndIdsCorpus() throws {
     let url = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()

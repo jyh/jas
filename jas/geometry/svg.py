@@ -20498,25 +20498,26 @@ def _unread_scan_text(
                     starts_y[m["first_i"]] = True
 
     chunk_id = [0] * n_chars
+    line_start_at = [0] * n_chars
     chunk_first_vnw: list[int | None] = []
     chunk_last_vnw: list[int | None] = []
     cid = -1
+    cur_line_start = 0
     for idx, (ch, _lnid, vis, _kws) in enumerate(chars):
         if starts_x[idx]:
             cid += 1
+            cur_line_start = idx
             chunk_first_vnw.append(None)
             chunk_last_vnw.append(None)
         chunk_id[idx] = cid
+        line_start_at[idx] = cur_line_start
         if vis and ch not in (" ", "\t", "\n", "\r"):
             if chunk_first_vnw[cid] is None:
                 chunk_first_vnw[cid] = idx
             chunk_last_vnw[cid] = idx
 
     def _anchor_resets_chunk(m_node: dict, s_idx: int) -> bool:
-        line_start = s_idx
-        while line_start > 0 and not starts_x[line_start]:
-            line_start -= 1
-        ls_leaf = nodes_meta[chars[line_start][1]]
+        ls_leaf = nodes_meta[chars[line_start_at[s_idx]][1]]
         cur_leaf = nodes_meta[chars[s_idx][1]]
         for cand in (m_node, ls_leaf, cur_leaf):
             if cand["anchor"] != "start" or cand["dir_rtl"]:
@@ -20553,17 +20554,26 @@ def _unread_scan_text(
                 ):
                     found.add("text_length")
 
-    def _has_vis_from(start_idx: int, reset_arr: list[bool]) -> bool:
-        j = start_idx
-        while j < n_chars and (j == start_idx or not reset_arr[j]):
-            if chars[j][2]:
-                leaf = nodes_meta[chars[j][1]]
-                if chars[j][0] not in (" ", "\t", "\n", "\r") or leaf["has_decor"]:
-                    return True
-                if chunk_first_vnw[chunk_id[j]] is not None and _anchor_resets_chunk(leaf, j):
-                    return True
-            j += 1
-        return False
+    has_vis_x = [False] * n_chars
+    has_vis_y = [False] * n_chars
+    next_vis_x = False
+    next_vis_y = False
+    for j in range(n_chars - 1, -1, -1):
+        vis_j = False
+        if chars[j][2]:
+            leaf = nodes_meta[chars[j][1]]
+            if (
+                chars[j][0] not in (" ", "\t", "\n", "\r")
+                or leaf["has_decor"]
+                or (chunk_first_vnw[chunk_id[j]] is not None and _anchor_resets_chunk(leaf, j))
+            ):
+                vis_j = True
+        vx = vis_j or next_vis_x
+        vy = vis_j or next_vis_y
+        has_vis_x[j] = vx
+        has_vis_y[j] = vy
+        next_vis_x = False if starts_x[j] else vx
+        next_vis_y = False if starts_y[j] else vy
 
     for prop in ("x", "y", "dx", "dy"):
         if not has_multi[prop]:
@@ -20611,7 +20621,7 @@ def _unread_scan_text(
                     cur_y_dy = False
                 if dy_owner[idx] is not None and abs(dy_owner[idx][0]) > 1e-6:
                     cur_y_dy = True
-        reset_arr = starts_x if prop in ("x", "dx") else starts_y
+        has_vis_arr = has_vis_x if prop in ("x", "dx") else has_vis_y
         for nid, m in enumerate(nodes_meta):
             if m["tag"] not in ("text", "tspan") or m["first_i"] is None:
                 continue
@@ -20627,7 +20637,7 @@ def _unread_scan_text(
                 ow = owner[idx]
                 if ow is None or ow[0] != nid:
                     continue
-                if not _has_vis_from(idx, reset_arr):
+                if not has_vis_arr[idx]:
                     continue
                 if prop == "x":
                     found.add("text_places")
@@ -20637,7 +20647,7 @@ def _unread_scan_text(
                         not _unread_same_len(vals[k], vals[0])
                         or (py_prev is not None and not _unread_same_len(vals[k], py_prev))
                         or prev_y_has_dy[idx]
-                        or (not m["in_tp"] and _has_vis_from(idx, starts_x) and _anchor_resets_chunk(m, idx))
+                        or (not m["in_tp"] and has_vis_x[idx] and _anchor_resets_chunk(m, idx))
                     ):
                         found.add("text_places")
                 elif abs(vals[k][0]) > 1e-6:
@@ -20648,7 +20658,7 @@ def _unread_scan_text(
             continue
         s = m["first_i"]
         if m["in_tp"] and m["pos"]["x"] and s > 0 and nodes_meta[chars[s - 1][1]]["in_tp"]:
-            if _has_vis_from(s, starts_x):
+            if has_vis_x[s]:
                 found.add("text_places")
         dx_vals = m["pos"]["dx"]
         if not dx_vals or abs(dx_vals[0][0]) <= 1e-6:
@@ -20657,7 +20667,7 @@ def _unread_scan_text(
             continue
         if ours and not m["in_tp"] and len(dx_vals) == 1 and dx_vals[0][1] == "em":
             continue
-        if _has_vis_from(s, starts_x):
+        if has_vis_x[s]:
             found.add("text_places")
 
     for m in nodes_meta:
@@ -20668,7 +20678,7 @@ def _unread_scan_text(
         s = m["first_i"]
         if starts_x[s]:
             continue
-        if not _has_vis_from(s, starts_x):
+        if not has_vis_x[s]:
             continue
         if _anchor_resets_chunk(m, s):
             found.add("text_places")

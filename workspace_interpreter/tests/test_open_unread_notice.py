@@ -372,3 +372,52 @@ def test_external_dtd_skipped_entities_and_leading_bom():
     ref_svg = '<!DOCTYPE svg SYSTEM "x.dtd" [<!ENTITY a "X&b;Y">]><svg xmlns="http://www.w3.org/2000/svg"><rect id="&a;" width="10" height="10"/></svg>'
     doc_ref = svg_mod.try_svg_to_document(ref_svg)
     assert doc_ref is not None and doc_ref.layers[0].children[0].id == "XY"
+def test_unread_text_scan_linear_on_kept_blanks():
+    """Row 905: svg_unread_parts stays linear on kept blanks with long dx/y lists
+    (no cubic walk through anchor_resets_chunk inside has_vis_from)."""
+    import time
+
+    def make_dx_spaces(n: int, extra: str = "", dx_val: str = "0") -> str:
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">'
+            f'<text xml:space="preserve"{extra} x="1" y="5" dx="{" ".join([dx_val] * n)}">a{" " * n}</text></svg>'
+        )
+
+    def make_y_spaces(n: int, extra: str = "") -> str:
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">'
+            f'<text xml:space="preserve"{extra} x="1" y="{" ".join(["5"] * n)}">a{" " * n}</text></svg>'
+        )
+
+    # Small guard first so a cubic regression fails immediately instead of hanging.
+    for label, svg in (("dx-600", make_dx_spaces(600)), ("y-600", make_y_spaces(600))):
+        t0 = time.perf_counter()
+        got = svg_mod.svg_unread_parts(svg)
+        dt = time.perf_counter() - t0
+        assert got == [], (label, got)
+        assert dt < 0.25, f"{label} took {dt:.3f}s (expected < 0.25s)"
+
+    # 10,000 kept blanks must finish well under a second in both dx and y forms.
+    for label, svg in (("dx-10000", make_dx_spaces(10_000)), ("y-10000", make_y_spaces(10_000))):
+        t0 = time.perf_counter()
+        got = svg_mod.svg_unread_parts(svg)
+        dt = time.perf_counter() - t0
+        assert got == [], (label, got)
+        assert dt < 1.0, f"{label} took {dt:.3f}s (expected < 1.0s)"
+
+    # Anchored/RTL kept blanks in a chunk with a preceding visible glyph still report text_places.
+    assert svg_mod.svg_unread_parts(make_dx_spaces(200, ' text-anchor="middle"', "2")) == ["text_places"]
+    assert svg_mod.svg_unread_parts(make_y_spaces(200, ' text-anchor="end"')) == ["text_places"]
+    assert svg_mod.svg_unread_parts(make_dx_spaces(200, ' direction="rtl"', "2")) == ["text_places"]
+
+    # Two chunks: chunk 0 is middle-anchored, chunk 1 starts a new x chunk with
+    # text-anchor="start" and a trailing kept space carrying dx="0 2". Because
+    # line_start_at resets at chunk 1, chunk 1 is start-anchored and stays silent.
+    two_chunk = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+        '<text xml:space="preserve" x="10" y="20">'
+        '<tspan text-anchor="middle">a</tspan>'
+        '<tspan x="50" text-anchor="start" dx="0 2">b </tspan>'
+        '</text></svg>'
+    )
+    assert svg_mod.svg_unread_parts(two_chunk) == []
