@@ -3184,9 +3184,10 @@ public class Controller {
         normalized.sort { $1.0.lexicographicallyPrecedes($0.0) }
         for (targetPath, kind) in normalized {
             guard let elem = origDoc.tryGetElement(targetPath) else { continue }
+            let (ldx, ldy) = documentDeltaToLocal(origDoc, targetPath, dx: dx, dy: dy, elem, kind)
             // A copy must not inherit the source's stable id (no two
             // elements may share an identity); it is born id-less.
-            let copied = elem.moveControlPoints(kind, dx: dx, dy: dy).clearingIds()
+            let copied = elem.moveControlPoints(kind, dx: ldx, dy: ldy).clearingIds()
             doc = doc.insertElementAfter(targetPath, element: copied)
             var copyPath = targetPath
             copyPath[copyPath.count - 1] += 1

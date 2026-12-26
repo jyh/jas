@@ -1895,7 +1895,8 @@ impl Controller {
         normalized.sort_by(|a, b| b.0.cmp(&a.0));
         for (target_path, kind) in &normalized {
             if let Some(elem) = doc.get_element(target_path) {
-                let mut copied = move_control_points(elem, kind, dx, dy);
+                let (ldx, ldy) = Self::document_delta_to_local(&doc, target_path, dx, dy, elem, kind);
+                let mut copied = move_control_points(elem, kind, ldx, ldy);
                 // A copy must not inherit the source's stable id (no two
                 // elements may share an identity); it is born id-less.
                 crate::geometry::element::clear_ids(&mut copied);

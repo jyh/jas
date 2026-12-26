@@ -1777,7 +1777,8 @@ class Controller:
             elem = doc.get_element_opt(target_path)
             if elem is None:
                 continue
-            copied = move_control_points(elem, kind, dx, dy)
+            ldx, ldy = _document_delta_to_local(doc, target_path, dx, dy, elem, kind)
+            copied = move_control_points(elem, kind, ldx, ldy)
             # A copy must not inherit the source's stable id (no two elements
             # may share an identity); it is born id-less.
             copied = clear_ids(copied)
