@@ -13,7 +13,7 @@ use crate::document::model::{Model, NonUndoableIntent};
 use crate::geometry::element::{
     control_point_count, control_points, move_control_points,
     move_path_handle, with_fill, with_stroke, with_width_points,
-    Color, Element, Fill, GroupElem, Mask, Stroke, StrokeWidthPoint,
+    Color, Element, Fill, GroupElem, Mask, Stroke, StrokeWidthPoint, Transform,
 };
 use crate::algorithms::hit_test::{
     element_intersects_polygon_with, element_intersects_rect_with, point_in_rect,
@@ -2058,6 +2058,16 @@ impl Controller {
         new_doc = new_doc.insert_element_at(&insert_path, group);
         let insert_parent = insert_path[..insert_path.len() - 1].to_vec();
         let insert_index = *insert_path.last().unwrap();
+        let moves: Vec<(ElementPath, ElementPath)> = roots
+            .iter()
+            .enumerate()
+            .map(|(j, r)| {
+                let mut to = insert_path.clone();
+                to.push(j);
+                (r.clone(), to)
+            })
+            .collect();
+        new_doc = super::keep_place::keep_place_from_moves(doc, new_doc, &moves);
         new_doc.selection = vec![ElementSelection::all(insert_path)];
         model.edit_document_with_remap(
             new_doc,
@@ -2098,14 +2108,23 @@ impl Controller {
         // 20; a separate offset pass carried one parent's shift into the next).
         let mut new_selection: Vec<ElementPath> = Vec::new();
         let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
+        let mut moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
+            std::collections::HashMap::new();
         for gpath in group_paths.iter().rev() {
             if gpath.len() < 2 {
                 continue;
             }
-            let children = match new_doc.get_element(gpath).and_then(|e| e.children()) {
-                Some(c) => c.to_vec(),
-                None => continue,
+            let (children, group_tf) = match new_doc.get_element(gpath) {
+                Some(e) if e.children().is_some() => (
+                    e.children().unwrap().to_vec(),
+                    e.transform().copied(),
+                ),
+                _ => continue,
             };
+            let mut child_anc = super::keep_place::ancestor_transforms(&new_doc, gpath);
+            if let Some(tf) = group_tf {
+                child_anc.push(tf);
+            }
             let n = children.len();
             let (parent, idx) = (&gpath[..gpath.len() - 1], gpath[gpath.len() - 1]);
             // Splice the members into the group's own parent at its index.
@@ -2119,13 +2138,36 @@ impl Controller {
                 path: gpath.clone(),
                 child_count: n,
             });
+            let mut next_moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
+                std::collections::HashMap::with_capacity(moved.len() + n);
+            for (mut p, anc) in moved.drain() {
+                if p.len() > gpath.len() && p.starts_with(gpath) {
+                    let c = p[gpath.len()];
+                    let mut remapped = parent.to_vec();
+                    remapped.push(idx + c);
+                    remapped.extend_from_slice(&p[gpath.len() + 1..]);
+                    p = remapped;
+                } else if p.len() > parent.len()
+                    && p.starts_with(parent)
+                    && p[parent.len()] > idx
+                {
+                    p[parent.len()] = p[parent.len()] + n - 1;
+                }
+                next_moved.insert(p, anc);
+            }
+            for j in 0..n {
+                let mut landed = parent.to_vec();
+                landed.push(idx + j);
+                next_moved.entry(landed).or_insert_with(|| child_anc.clone());
+            }
+            moved = next_moved;
             for p in new_selection.iter_mut() {
                 if p.len() > gpath.len() && p.starts_with(gpath) {
                     let c = p[gpath.len()];
-                    let mut moved = parent.to_vec();
-                    moved.push(idx + c);
-                    moved.extend_from_slice(&p[gpath.len() + 1..]);
-                    *p = moved;
+                    let mut moved_p = parent.to_vec();
+                    moved_p.push(idx + c);
+                    moved_p.extend_from_slice(&p[gpath.len() + 1..]);
+                    *p = moved_p;
                 } else if p.len() > parent.len() && p.starts_with(parent) && p[parent.len()] > idx {
                     // p[..] > idx >= 0, so adding first cannot underflow for an empty group.
                     p[parent.len()] = p[parent.len()] + n - 1;
@@ -2140,6 +2182,7 @@ impl Controller {
         if steps.is_empty() {
             return;
         }
+        new_doc = super::keep_place::keep_place(new_doc, &moved);
         new_selection.sort();
         new_selection.dedup();
         let new_selection: Vec<ElementSelection> = new_selection.into_iter()
@@ -3181,6 +3224,8 @@ impl Controller {
     pub fn ungroup_all(model: &mut Model) {
         let doc = model.document().clone();
         let mut changed = false;
+        let mut moved: std::collections::HashMap<ElementPath, Vec<Transform>> =
+            std::collections::HashMap::new();
 
         // `ancestor_locked` is the INHERITED half of the lock read
         // (transcripts/LAYER_STRUCTURE.md §13): a Group survives when its own
@@ -3191,19 +3236,47 @@ impl Controller {
         fn flatten(
             children: &[Rc<Element>],
             ancestor_locked: bool,
+            old_anc: &[Transform],
+            parent_path: &ElementPath,
             changed: &mut bool,
+            moved: &mut std::collections::HashMap<ElementPath, Vec<Transform>>,
         ) -> Vec<Rc<Element>> {
             let mut result = Vec::new();
             for child in children {
                 let locked = ancestor_locked || child.locked();
                 if child.is_group() && !locked {
                     *changed = true;
+                    let mut child_anc = old_anc.to_vec();
+                    if let Some(tf) = child.transform() {
+                        child_anc.push(*tf);
+                    }
                     let inner = child.children().unwrap_or(&[]);
-                    result.extend(flatten(inner, locked, changed));
+                    let items = flatten_items(
+                        inner,
+                        locked,
+                        &child_anc,
+                        parent_path,
+                        result.len(),
+                        changed,
+                        moved,
+                    );
+                    for (item, item_anc) in items {
+                        let mut p = parent_path.clone();
+                        p.push(result.len());
+                        moved.insert(p, item_anc);
+                        result.push(item);
+                    }
                 } else if child.is_group_or_layer() {
                     // A locked group, or a layer in a layer: it stays, and its groups are asked
+                    let mut my_path = parent_path.clone();
+                    my_path.push(result.len());
+                    let mut child_anc = old_anc.to_vec();
+                    if let Some(tf) = child.transform() {
+                        child_anc.push(*tf);
+                    }
                     let inner = child.children().unwrap_or(&[]);
-                    let new_children = flatten(inner, locked, changed);
+                    let new_children =
+                        flatten(inner, locked, &child_anc, &my_path, changed, moved);
                     let mut new_group = (**child).clone();
                     if let Some(gc) = new_group.children_mut() {
                         *gc = new_children;
@@ -3247,6 +3320,56 @@ impl Controller {
             total
         }
 
+        fn flatten_items(
+            children: &[Rc<Element>],
+            ancestor_locked: bool,
+            old_anc: &[Transform],
+            parent_path: &ElementPath,
+            base_idx: usize,
+            changed: &mut bool,
+            moved: &mut std::collections::HashMap<ElementPath, Vec<Transform>>,
+        ) -> Vec<(Rc<Element>, Vec<Transform>)> {
+            let mut items = Vec::new();
+            for child in children {
+                let locked = ancestor_locked || child.locked();
+                if child.is_group() && !locked {
+                    *changed = true;
+                    let mut child_anc = old_anc.to_vec();
+                    if let Some(tf) = child.transform() {
+                        child_anc.push(*tf);
+                    }
+                    let inner = child.children().unwrap_or(&[]);
+                    items.extend(flatten_items(
+                        inner,
+                        locked,
+                        &child_anc,
+                        parent_path,
+                        base_idx + items.len(),
+                        changed,
+                        moved,
+                    ));
+                } else if child.is_group_or_layer() {
+                    let mut my_path = parent_path.clone();
+                    my_path.push(base_idx + items.len());
+                    let mut child_anc = old_anc.to_vec();
+                    if let Some(tf) = child.transform() {
+                        child_anc.push(*tf);
+                    }
+                    let inner = child.children().unwrap_or(&[]);
+                    let new_children =
+                        flatten(inner, locked, &child_anc, &my_path, changed, moved);
+                    let mut new_group = (**child).clone();
+                    if let Some(gc) = new_group.children_mut() {
+                        *gc = new_children;
+                    }
+                    items.push((Rc::new(new_group), old_anc.to_vec()));
+                } else {
+                    items.push((child.clone(), old_anc.to_vec()));
+                }
+            }
+            items
+        }
+
         let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
         for li in (0..doc.layers.len()).rev() {
             let layer = &doc.layers[li];
@@ -3257,9 +3380,13 @@ impl Controller {
         let new_layers: Vec<Element> = doc
             .layers
             .iter()
-            .map(|layer| {
+            .enumerate()
+            .map(|(i, layer)| {
                 let children = layer.children().unwrap_or(&[]);
-                let new_children = flatten(children, layer.locked(), &mut changed);
+                let anc: Vec<Transform> = layer.transform().copied().into_iter().collect();
+                let layer_path = vec![i];
+                let new_children =
+                    flatten(children, layer.locked(), &anc, &layer_path, &mut changed, &mut moved);
                 let mut new_layer = layer.clone();
                 if let Some(lc) = new_layer.children_mut() {
                     *lc = new_children;
@@ -3273,6 +3400,7 @@ impl Controller {
         }
         let mut new_doc = doc;
         new_doc.layers = new_layers;
+        new_doc = super::keep_place::keep_place(new_doc, &moved);
         new_doc.selection.clear();
         model.edit_document_with_remap(new_doc, crate::document::op_apply::PathRemap::Sequence(steps));
     }

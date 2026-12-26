@@ -1323,10 +1323,10 @@ pub fn apply_wrap_in_group(
         knockout_group: false,
     });
     // Insert at the topmost index (empty parent ⇒ top-level layers array).
-    let actual_idx = if insert_parent.is_empty() {
+    let (actual_idx, group_path): (usize, ElementPath) = if insert_parent.is_empty() {
         let idx = insert_index.min(new_doc.layers.len());
         new_doc.layers.insert(idx, group);
-        idx
+        (idx, vec![idx])
     } else {
         let idx = new_doc
             .get_element(&insert_parent)
@@ -1335,8 +1335,20 @@ pub fn apply_wrap_in_group(
         let mut insert_path = insert_parent.clone();
         insert_path.push(insert_index);
         new_doc = new_doc.insert_element_at(&insert_path, group);
-        idx
+        let mut gp = insert_parent.clone();
+        gp.push(idx);
+        (idx, gp)
     };
+    let moves: Vec<(ElementPath, ElementPath)> = sorted
+        .iter()
+        .enumerate()
+        .map(|(j, old_p)| {
+            let mut to = group_path.clone();
+            to.push(j);
+            (old_p.clone(), to)
+        })
+        .collect();
+    new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
     let (new_doc, remap) = remap_selection_and_layer(
         &doc,
         new_doc,
@@ -1397,6 +1409,12 @@ pub fn apply_wrap_in_layer(
     });
     let new_layer_idx = new_doc.layers.len();
     new_doc.layers.push(new_layer);
+    let moves: Vec<(ElementPath, ElementPath)> = sorted
+        .iter()
+        .enumerate()
+        .map(|(j, old_p)| (old_p.clone(), vec![new_layer_idx, j]))
+        .collect();
+    new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
     let (new_doc, remap) = remap_selection_and_layer(
         &doc,
         new_doc,
@@ -1944,12 +1962,18 @@ pub fn apply_paste(
 /// engine build (the Windows shell's clipboard channel) has it.
 pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Option<String> {
     use crate::geometry::element::{CommonProps, Element, LayerElem};
-    let elements: Vec<std::rc::Rc<Element>> = doc.selection.iter()
-        .filter_map(|es| doc.get_element(&es.path).map(|e| std::rc::Rc::new(e.clone())))
+    let pairs: Vec<(ElementPath, std::rc::Rc<Element>)> = doc.selection.iter()
+        .filter_map(|es| doc.get_element(&es.path).map(|e| (es.path.clone(), std::rc::Rc::new(e.clone()))))
         .collect();
-    if elements.is_empty() {
+    if pairs.is_empty() {
         return None;
     }
+    let moves: Vec<(ElementPath, ElementPath)> = pairs
+        .iter()
+        .enumerate()
+        .map(|(j, (old_p, _))| (old_p.clone(), vec![0, j]))
+        .collect();
+    let elements: Vec<std::rc::Rc<Element>> = pairs.into_iter().map(|(_, e)| e).collect();
     let symbols = originals_needed(doc, &elements);
     let temp = crate::document::document::Document {
         // NO artboard without an original: `Document::default()` mints one with
@@ -1968,6 +1992,7 @@ pub fn selection_clipboard_svg(doc: &crate::document::document::Document) -> Opt
         selection: Vec::new(),
         ..crate::document::document::Document::default()
     };
+    let temp = super::keep_place::keep_place_from_moves(doc, temp, &moves);
     Some(crate::geometry::svg::document_to_svg(&temp))
 }
 
@@ -2138,11 +2163,16 @@ pub fn apply_unpack_group_at(
     // Insert children at the vacated position, ascending the final index so they
     // land in their original document order at the group's former slot.
     let mut insert_path = path.clone();
-    for child in children {
+    let mut moves: Vec<(ElementPath, ElementPath)> = Vec::with_capacity(children.len());
+    for (j, child) in children.into_iter().enumerate() {
+        let mut old_p = path.clone();
+        old_p.push(j);
+        moves.push((old_p, insert_path.clone()));
         new_doc = new_doc.insert_element_at(&insert_path, child);
         let last = insert_path.len() - 1;
         insert_path[last] += 1;
     }
+    new_doc = super::keep_place::keep_place_from_moves(&doc, new_doc, &moves);
     if !path.is_empty() {
         let (remapped, remap) = remap_selection_and_layer(
             &doc,

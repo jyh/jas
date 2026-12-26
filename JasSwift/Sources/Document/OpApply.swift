@@ -1210,6 +1210,11 @@ func applyWrapInGroup(_ model: Model, _ paths: [ElementPath], _ id: String?) -> 
     } else {
         let actualIdx = min(max(0, insertIndex), newDoc.tryGetElement(insertParent)?.members?.count ?? insertIndex)
         newDoc = insertElementAtPath(newDoc, insertParent, insertIndex, group)
+        let groupPath = insertParent + [actualIdx]
+        let moves: [(ElementPath, ElementPath)] = sorted.enumerated().map { j, oldP in
+            (oldP, groupPath + [j])
+        }
+        newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
         let (remapped, remap) = remapSelectionAndLayer(
             doc,
             newDoc,
@@ -1261,9 +1266,13 @@ func applyWrapInLayer(_ model: Model, _ paths: [ElementPath], _ name: String, _ 
     var layers = newDoc.layers
     let newLayerIdx = layers.count
     layers.append(newLayer)
+    let moves: [(ElementPath, ElementPath)] = sorted.enumerated().map { j, oldP in
+        (oldP, [newLayerIdx, j])
+    }
+    let wrapped = KeepPlace.keepPlaceFromMoves(doc, withLayers(newDoc, layers), moves)
     let (remapped, remap) = remapSelectionAndLayer(
         doc,
-        withLayers(newDoc, layers),
+        wrapped,
         .wrapInLayer(removed: sorted, deletedRev: deletedRev, newLayerIndex: newLayerIdx)
     )
     model.editDocument(remapped, remap: remap)
@@ -1825,10 +1834,14 @@ func applyUnpackGroupAt(_ model: Model, _ path: ElementPath) -> (Bool, [String])
     let n = children.count
     var newDoc = doc.deleteElement(path)
     var insertPath = path
-    for child in children {
+    var moves: [(ElementPath, ElementPath)] = []
+    moves.reserveCapacity(children.count)
+    for (j, child) in children.enumerated() {
+        moves.append((path + [j], insertPath))
         newDoc = insertElementAtPath(newDoc, Array(insertPath.dropLast()), insertPath[insertPath.count - 1], child)
         insertPath[insertPath.count - 1] += 1
     }
+    newDoc = KeepPlace.keepPlaceFromMoves(doc, newDoc, moves)
     if !path.isEmpty {
         let (remapped, remap) = remapSelectionAndLayer(
             doc, newDoc, .unpackGroup(path: path, childCount: n)

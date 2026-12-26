@@ -32,10 +32,18 @@ public enum EditClipboard {
     /// shared corpus `test_fixtures/clipboard/copy_payload.json`.
     static func selectionPayload(_ doc: Document) -> String? {
         guard !doc.selection.isEmpty else { return nil }
-        let elements = doc.selection.map { doc.getElement($0.path) }
+        let pairs: [(ElementPath, Element)] = doc.selection.compactMap { es in
+            doc.tryGetElement(es.path).map { (es.path, $0) }
+        }
+        guard !pairs.isEmpty else { return nil }
+        let elements = pairs.map(\.1)
+        let moves: [(ElementPath, ElementPath)] = pairs.enumerated().map { j, pair in
+            (pair.0, [0, j])
+        }
         let symbols = originalsNeeded(doc, elements)
-        return documentToSvg(Document(layers: [Layer(children: elements)], symbols: symbols)
-            .replacing(artboards: symbols.isEmpty ? [] : doc.artboards))
+        let temp = Document(layers: [Layer(children: elements)], symbols: symbols)
+            .replacing(artboards: symbols.isEmpty ? [] : doc.artboards)
+        return documentToSvg(KeepPlace.keepPlaceFromMoves(doc, temp, moves))
     }
 
     /// Paste pasteboard contents into the document, translated by `offset` in

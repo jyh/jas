@@ -2463,6 +2463,12 @@ public enum Element: Equatable {
     /// the same shape as five arms that were not, and no battery watched it.
     /// `TransformAndStrokeTheseusTests.swift` watches it now.
     func withTransformSet(_ t: Transform) -> Element {
+        withTransformOpt(t)
+    }
+
+    /// Replace the element's optional transform with `t` (`nil` clears to identity),
+    /// preserving every other field via clone-then-mutate.
+    func withTransformOpt(_ t: Transform?) -> Element {
         switch self {
         case .line(var v): v.transform = t; return .line(v)
         case .rect(var v): v.transform = t; return .rect(v)

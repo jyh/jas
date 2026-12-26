@@ -1221,6 +1221,7 @@ def apply_wrap_in_group(model: Model, paths: list[tuple[int, ...]], id: str | No
     """Wrap the elements at ``paths`` in a new Group, inserted at the TOPMOST
     source index. Returns ``(changed, targets)``. Mirrors the Rust
     ``apply_wrap_in_group``."""
+    from document.keep_place import keep_place_from_moves
     from geometry.element import Group
     doc = model.document
     children, child_ids, sorted_paths = _collect_children_for_wrap(doc, paths)
@@ -1247,12 +1248,16 @@ def apply_wrap_in_group(model: Model, paths: list[tuple[int, ...]], id: str | No
         new_layers = new_doc.layers[:actual_idx] + (group,) + new_doc.layers[actual_idx:]
         import dataclasses
         new_doc = dataclasses.replace(new_doc, layers=new_layers)
+        group_path: tuple[int, ...] = (actual_idx,)
     else:
         parent_elem = new_doc.get_element_opt(insert_parent)
         parent_kids = getattr(parent_elem, "children", None)
         actual_idx = min(insert_index, len(parent_kids)) if parent_kids is not None else insert_index
+        group_path = insert_parent + (actual_idx,)
         new_doc = _document_insert_element_at(
             new_doc, insert_parent + (insert_index,), group)
+    moves = [(old_p, group_path + (j,)) for j, old_p in enumerate(sorted_paths)]
+    new_doc = keep_place_from_moves(doc, new_doc, moves)
     remapped, remap = _remap_selection_and_layer(
         doc,
         new_doc,
@@ -1267,6 +1272,7 @@ def apply_wrap_in_layer(model: Model, paths: list[tuple[int, ...]], name: str, i
     ``name`` literal (always APPENDED). Returns ``(changed, targets)``. Mirrors
     the Rust ``apply_wrap_in_layer``."""
     import dataclasses
+    from document.keep_place import keep_place_from_moves
     from geometry.element import Layer
     doc = model.document
     children, child_ids, sorted_paths = _collect_children_for_wrap(doc, paths)
@@ -1285,6 +1291,8 @@ def apply_wrap_in_layer(model: Model, paths: list[tuple[int, ...]], name: str, i
         targets.append(id)
     new_layer_idx = len(new_doc.layers)
     new_doc = dataclasses.replace(new_doc, layers=new_doc.layers + (new_layer,))
+    moves = [(old_p, (new_layer_idx, j)) for j, old_p in enumerate(sorted_paths)]
+    new_doc = keep_place_from_moves(doc, new_doc, moves)
 
     remapped, remap = _remap_selection_and_layer(
         doc,
@@ -1404,11 +1412,16 @@ def apply_move_elements(model: Model, paths: list[tuple[int, ...]], parent: tupl
         q = left(p)
         beyond = len(q) > k and q[:k] == at and q[k] >= index
         return q[:k] + (q[k] + len(roots),) + q[k + 1:] if beyond else q
+    from document.keep_place import keep_place_from_moves
     out = doc
     for r in reversed(roots):
         out = out.delete_element(r)
+    moves = []
     for j, e in enumerate(elems):
-        out = _document_insert_element_at(out, at + (index + j,), e)
+        landed = at + (index + j,)
+        out = _document_insert_element_at(out, landed, e)
+        moves.append((roots[j], landed))
+    out = keep_place_from_moves(doc, out, moves)
     sel = Selection(dataclasses.replace(es, path=moved(es.path)) for es in doc.selection)
     layer = moved((doc.selected_layer,))[0] if doc.layers else 0
     model.edit_document_with_remap(
@@ -1423,6 +1436,7 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
     re-insert the children at the vacated position (children keep their ids — NO
     minting). A non-Group target (or absent path) is a journal-nothing no-op.
     Returns ``(changed, targets)``. Mirrors the Rust ``apply_unpack_group_at``."""
+    from document.keep_place import keep_place_from_moves
     from geometry.element import Group, Layer
     doc = model.document
     try:
@@ -1436,9 +1450,13 @@ def apply_unpack_group_at(model: Model, path: tuple[int, ...]) -> tuple[bool, li
     targets = [eid for c in children if (eid := _element_id(c)) is not None]
     new_doc = doc.delete_element(path)
     insert_path = list(path)
-    for child in children:
-        new_doc = _document_insert_element_at(new_doc, tuple(insert_path), child)
+    moves = []
+    for j, child in enumerate(children):
+        landed = tuple(insert_path)
+        new_doc = _document_insert_element_at(new_doc, landed, child)
+        moves.append((path + (j,), landed))
         insert_path[-1] += 1
+    new_doc = keep_place_from_moves(doc, new_doc, moves)
     remapped, remap = _remap_selection_and_layer(
         doc, new_doc, PathRemap.unpack_group(path, len(children))
     )

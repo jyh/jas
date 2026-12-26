@@ -1627,6 +1627,7 @@ public class Controller {
     public func ungroupAll() {
         let doc = model.document
         var changed = false
+        var moved: [ElementPath: [Transform]] = [:]
 
         // `ancestorLocked` is the INHERITED half of the lock read
         // (transcripts/LAYER_STRUCTURE.md §13): a Group survives when its own
@@ -1634,19 +1635,34 @@ public class Controller {
         // same `effectiveLocked` fold, threaded through a walk that already has
         // the ancestors in hand. It is NOT a new guard — `ungroup_all` always
         // read lock; §13 changed what the word means.
-        func flatten(_ children: [Element], _ ancestorLocked: Bool) -> [Element] {
+        func flatten(
+            _ children: [Element], _ ancestorLocked: Bool,
+            _ oldAnc: [Transform], _ parentPath: ElementPath
+        ) -> [Element] {
             var result: [Element] = []
             for child in children {
                 switch child {
                 case .group(let g) where !(ancestorLocked || g.locked):
                     changed = true
-                    result.append(contentsOf: flatten(g.children, false))
+                    var childAnc = oldAnc
+                    if let tf = g.transform { childAnc.append(tf) }
+                    let items = flattenItems(g.children, false, childAnc, parentPath, result.count)
+                    for (item, itemAnc) in items {
+                        moved[parentPath + [result.count]] = itemAnc
+                        result.append(item)
+                    }
                 case .group(let g):
                     // Locked group: recurse into children but keep the group
-                    result.append(.group(g.withChildren(flatten(g.children, true))))
+                    let myPath = parentPath + [result.count]
+                    var childAnc = oldAnc
+                    if let tf = g.transform { childAnc.append(tf) }
+                    result.append(.group(g.withChildren(flatten(g.children, true, childAnc, myPath))))
                 case .layer(let l):
                     // A layer in a layer stays, and its groups are asked.
-                    result.append(.layer(l.withChildren(flatten(l.children, ancestorLocked || l.locked))))
+                    let myPath = parentPath + [result.count]
+                    var childAnc = oldAnc
+                    if let tf = l.transform { childAnc.append(tf) }
+                    result.append(.layer(l.withChildren(flatten(l.children, ancestorLocked || l.locked, childAnc, myPath))))
                 default:
                     result.append(child)
                 }
@@ -1679,15 +1695,51 @@ public class Controller {
             return total
         }
 
+        func flattenItems(
+            _ children: [Element], _ ancestorLocked: Bool,
+            _ oldAnc: [Transform], _ parentPath: ElementPath, _ baseIdx: Int
+        ) -> [(Element, [Transform])] {
+            var items: [(Element, [Transform])] = []
+            for child in children {
+                switch child {
+                case .group(let g) where !(ancestorLocked || g.locked):
+                    changed = true
+                    var childAnc = oldAnc
+                    if let tf = g.transform { childAnc.append(tf) }
+                    items.append(contentsOf: flattenItems(
+                        g.children, false, childAnc, parentPath, baseIdx + items.count))
+                case .group(let g):
+                    let myPath = parentPath + [baseIdx + items.count]
+                    var childAnc = oldAnc
+                    if let tf = g.transform { childAnc.append(tf) }
+                    let rebuilt = Element.group(g.withChildren(flatten(g.children, true, childAnc, myPath)))
+                    items.append((rebuilt, oldAnc))
+                case .layer(let l):
+                    let myPath = parentPath + [baseIdx + items.count]
+                    var childAnc = oldAnc
+                    if let tf = l.transform { childAnc.append(tf) }
+                    let rebuilt = Element.layer(l.withChildren(flatten(l.children, ancestorLocked || l.locked, childAnc, myPath)))
+                    items.append((rebuilt, oldAnc))
+                default:
+                    items.append((child, oldAnc))
+                }
+            }
+            return items
+        }
+
         for li in stride(from: doc.layers.count - 1, through: 0, by: -1) {
             let l = doc.layers[li]
             _ = collectSteps(l.children, [li], l.locked)
         }
 
-        let newLayers = doc.layers.map { $0.withChildren(flatten($0.children, $0.locked)) }
+        let newLayers = doc.layers.enumerated().map { i, layer in
+            let anc = layer.transform.map { [$0] } ?? []
+            return layer.withChildren(flatten(layer.children, layer.locked, anc, [i]))
+        }
         guard changed else { return }
+        let kept = KeepPlace.keepPlace(doc.replacing(layers: newLayers), moved: moved)
         // Undoable: editDocument self-brackets one undo step.
-        model.editDocument(doc.replacing(layers: newLayers, selection: []), remap: .sequence(steps))
+        model.editDocument(kept.replacing(selection: []), remap: .sequence(steps))
     }
 
     /// Group the selected elements into a new Group. **R1 — group ALWAYS
@@ -1815,7 +1867,11 @@ public class Controller {
         // `grouping_inside_a_group_stays_inside_that_group`.
         let parentPath = Array(insertPath.dropLast())
         let childIdx = insertPath.last ?? 0
-        let inserted = insertElementAtPath(newDoc, parentPath, childIdx, group)
+        var inserted = insertElementAtPath(newDoc, parentPath, childIdx, group)
+        let moves: [(ElementPath, ElementPath)] = roots.enumerated().map { j, r in
+            (r, insertPath + [j])
+        }
+        inserted = KeepPlace.keepPlaceFromMoves(doc, inserted, moves)
         let newSelection: Selection = [ElementSelection.all(insertPath)]
         model.editDocument(
             inserted.replacing(selection: newSelection),
@@ -1877,8 +1933,11 @@ public class Controller {
         var newDoc = doc
         var recorded: [ElementPath] = []
         var steps: [PathRemap] = []
+        var moved: [ElementPath: [Transform]] = [:]
         for gpath in groupPaths.reversed() where gpath.count >= 2 {
             guard case .group(let g)? = newDoc.tryGetElement(gpath) else { continue }
+            var childAnc = KeepPlace.ancestorTransforms(newDoc, gpath)
+            if let tf = g.transform { childAnc.append(tf) }
             let n = g.children.count
             let parent = Array(gpath.dropLast())
             let idx = gpath[gpath.count - 1]
@@ -1889,6 +1948,28 @@ public class Controller {
             // layer keeps every field (the T4 bystander clause).
             newDoc = setChildrenOfPath(newDoc, parent, siblings)
             steps.append(.unpackGroup(path: gpath, childCount: n))
+            var nextMoved: [ElementPath: [Transform]] = [:]
+            nextMoved.reserveCapacity(moved.count + n)
+            for (p, anc) in moved {
+                let remapped: ElementPath
+                if p.count > gpath.count && Array(p.prefix(gpath.count)) == gpath {
+                    remapped = parent + [idx + p[gpath.count]] + Array(p.dropFirst(gpath.count + 1))
+                } else if p.count > parent.count && Array(p.prefix(parent.count)) == parent && p[parent.count] > idx {
+                    var q = p
+                    q[parent.count] += n - 1
+                    remapped = q
+                } else {
+                    remapped = p
+                }
+                nextMoved[remapped] = anc
+            }
+            for j in 0..<n {
+                let landed = parent + [idx + j]
+                if nextMoved[landed] == nil {
+                    nextMoved[landed] = childAnc
+                }
+            }
+            moved = nextMoved
             recorded = recorded.map { p in
                 if p.count > gpath.count && Array(p.prefix(gpath.count)) == gpath {
                     return parent + [idx + p[gpath.count]] + Array(p.dropFirst(gpath.count + 1))
@@ -1903,6 +1984,7 @@ public class Controller {
             recorded += (0..<n).map { parent + [idx + $0] }
         }
         guard !steps.isEmpty else { return }
+        newDoc = KeepPlace.keepPlace(newDoc, moved: moved)
         var seen = Set<ElementPath>()
         let newSelection: Selection = recorded
             .filter { seen.insert($0).inserted }
