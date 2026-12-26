@@ -193,8 +193,16 @@ struct ParagraphAnchorCorpusTests {
                     Issue.record("\(name)[\(idx)]: expected Text/TextPath")
                 }
             }
+            if let wantSteps = (vec["expect_undo_steps"] as? NSNumber)?.intValue {
+                var undoSteps = 0
+                while model.canUndo {
+                    model.undo()
+                    undoSteps += 1
+                }
+                #expect(undoSteps == wantSteps, "\(name) undo_steps got \(undoSteps) want \(wantSteps)")
+            }
             ran += 1
         }
-        #expect(ran >= 10, "single_field_write corpus ran only \(ran) vectors")
+        #expect(ran >= 26, "single_field_write corpus ran only \(ran) vectors")
     }
 }

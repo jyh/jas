@@ -3152,7 +3152,14 @@ public func notifyPanelStateChanged(
                 edited: edited)
         }
     case "paragraph_panel_content":
-        applyParagraphPanelToSelection(store: store, controller: Controller(model: model), edited: edited)
+        // Without a named field there is nothing to apply: Paragraph panel
+        // writes are single-field-scoped so disagreeing fields on a mixed
+        // selection are preserved. Reset Panel routes through `resetParagraphPanel`.
+        if let edited {
+            applyParagraphPanelToSelection(
+                store: store, controller: Controller(model: model),
+                edited: edited)
+        }
     case "stroke_panel_content":
         // Without a named field there is nothing to apply: the Stroke
         // apply is field-scoped, and guessing which control changed is

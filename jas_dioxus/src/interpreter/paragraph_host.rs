@@ -8,29 +8,22 @@
 //! their halves. Nothing here is new behaviour; every rule was already
 //! implemented web-side and is moved, not re-authored.
 //!
-//! ## ⛔ Paragraph is NOT character, in two ways that decide this file's shape
+//! ## Paragraph apply law across all three ports
 //!
-//! 1. **There is no reference law to port.** `character_law.py` states the
-//!    Character law and both ports obey it, so W2b-6 was purely about
-//!    reachability. **The reference interpreter implements no paragraph law at
-//!    all** — `paragraph` does not occur anywhere under `workspace_interpreter/`
-//!    in any case, and the apparent hits on its field names are a different
-//!    subject wearing the same word (`test_align_panel.py` is the *Align
-//!    objects* panel, whose `align_left_button` is unrelated to this panel's
-//!    `pg_align_left`) plus arbitrary store-key fixtures in `test_effects.py`.
-//!    ⇒ **The only two implementations are Rust and Swift**
-//!    (`JasSwift/Sources/Interpreter/ParagraphPanelSync.swift`), which is
-//!    exactly the pair that carries this campaign's divergence base rate: both
-//!    confirmed `RO`-class divergences were Rust ↔ Swift. There is no third
-//!    voice to arbitrate, so equivalence here is a claim about two, not three.
+//! 1. **Shared reference law:** `workspace_interpreter/paragraph_law.py` states
+//!    the Paragraph panel's apply and display law alongside this Rust host and
+//!    Swift (`JasSwift/Sources/Interpreter/ParagraphPanelSync.swift` +
+//!    `Effects.swift`). All three ports share the fixtures under
+//!    `test_fixtures/paragraph_apply/` (`text_anchor.json` and
+//!    `single_field_write.json`).
 //!
-//! 2. **The apply is WHOLE-PANEL, not field-scoped.** Character's edited field
-//!    selects a group and only that group's attributes are written, which is
-//!    what its clobber guard exists to pin. A paragraph edit writes *every*
-//!    wrapper attribute from panel state on every call — so there is no group
-//!    table, no per-key restriction, and [`apply_to_selection`] takes no
-//!    `edited` key. The mutual exclusions live in [`ParagraphPanelState::set_field`]
-//!    (the alignment radio, and bullets ↔ numbered-list), upstream of the write.
+//! 2. **Single-field edits are field-scoped; Reset Panel is whole-panel.**
+//!    [`apply_field`] / [`apply_field_value`] writes ONLY the attribute(s) owned
+//!    by the edited panel key, preserving every other attribute on each selected
+//!    element (`transcripts/PARAGRAPH.md` Selection model rule 5).
+//!    [`apply_to_selection`] writes all ten panel-owned wrapper attributes (and
+//!    point-text `text-anchor`) from a full [`ParagraphPanelState`] and is used
+//!    for Reset Panel (`reset_paragraph_panel`) and explicit whole-panel tests.
 
 use crate::geometry::tspan::Tspan;
 
@@ -352,14 +345,14 @@ pub fn ensure_paragraph_wrapper(tspans: &mut Vec<Tspan>) -> Vec<usize> {
     vec![0]
 }
 
-/// **Push the Paragraph panel onto every Text / TextPath in the selection.**
+/// **Push a full Paragraph panel state onto every Text / TextPath in the selection.**
 /// Returns whether the document changed.
 ///
-/// This is the one route the engine has, and unlike Character's it is NOT
-/// field-scoped: every wrapper attribute is written from panel state on every
-/// call, which is what the web app has always done. Per the identity-value
-/// rule an attribute equal to its default is *omitted* (written as `None`)
-/// rather than written, so a default panel clears the wrapper.
+/// Whole-panel write used for Reset Panel (`reset_paragraph_panel`) and explicit
+/// full-state writes; single-field user edits go through [`apply_field`] /
+/// [`apply_field_value`] so untouched fields on a mixed selection are preserved.
+/// Per the identity-value rule an attribute equal to its default is *omitted*
+/// (written as `None`) rather than written, so a default panel clears the wrapper.
 ///
 /// One `edit_document` for the whole selection, so a multi-element paragraph
 /// change is ONE undo step (OP_LOG.md Increment 1).

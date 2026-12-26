@@ -11381,9 +11381,17 @@ pub(crate) mod tests {
                     other => panic!("{name}[{idx}]: expected Text/TextPath, got {other:?}"),
                 }
             }
+            if let Some(want_steps) = vec.get("expect_undo_steps").and_then(|v| v.as_u64()) {
+                let mut undo_steps = 0u64;
+                while model.can_undo() {
+                    model.undo();
+                    undo_steps += 1;
+                }
+                assert_eq!(undo_steps, want_steps, "{name} undo_steps");
+            }
             ran += 1;
         }
-        assert!(ran >= 10, "single_field_write corpus ran only {} vectors", ran);
+        assert!(ran >= 26, "single_field_write corpus ran only {} vectors", ran);
     }
 
     // Runs test_fixtures/text_bounds/point_text_widths.json — point-text bounds

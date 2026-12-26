@@ -130,6 +130,7 @@ def test_paragraph_apply_text_anchor_corpus():
 
 def test_paragraph_apply_single_field_write_corpus():
     from document.document import ElementSelection
+    from document.model import Model
     from geometry.element import Text, TextPath
     from geometry.svg import svg_to_document
     from workspace_interpreter.effects import apply_paragraph_field
@@ -163,7 +164,8 @@ def test_paragraph_apply_single_field_write_corpus():
         doc = svg_to_document(vec["svg"])
         sel = frozenset(ElementSelection.all((0, i)) for i in vec["select"])
         doc = dataclasses.replace(doc, selection=sel)
-        model = _FakeModel(doc)
+        model = Model()
+        model.set_document_unbracketed(doc)
         store = StateStore()
         store.init_panel(PARAGRAPH_PANEL, {})
         for k, v in vec.get("seed_panel", {}).items():
@@ -195,8 +197,16 @@ def test_paragraph_apply_single_field_write_corpus():
                 )
             got_w = _wrapper_dict(el)
             assert got_w == exp["wrapper"], f"{name}[{idx}] wrapper: {got_w!r} != {exp['wrapper']!r}"
+        if "expect_undo_steps" in vec:
+            undo_steps = 0
+            while model.can_undo:
+                model.undo()
+                undo_steps += 1
+            assert undo_steps == vec["expect_undo_steps"], (
+                f"{name} undo_steps: {undo_steps} != {vec['expect_undo_steps']}"
+            )
         ran += 1
-    assert ran >= 10, f"single_field_write corpus ran only {ran} vectors"
+    assert ran >= 26, f"single_field_write corpus ran only {ran} vectors"
 
 
 # ── Workspace schema partition & defaults ────────────────────────────────────
