@@ -21690,11 +21690,40 @@ def _unread_pos_len(raw: str | None) -> bool:
     return parsed is None or parsed[0] > 0.0
 
 
-def _unread_node_has_drawn_box(node: ET.Element) -> bool:
-    stack: list[ET.Element] = [node]
+def _unread_text_has_content(text_node: ET.Element, keep_ws: bool) -> bool:
+    """Return True if a ``<text>`` element holds at least one character that
+    survives SVG/CSS whitespace collapsing (skipping ``display:none`` and
+    non-text tags like ``<title>``)."""
+    stack: list[tuple[ET.Element, bool]] = [(text_node, keep_ws)]
     seen = 0
     while stack:
-        cur = stack.pop()
+        cur, kws = stack.pop()
+        seen += 1
+        if seen > 4096:
+            return True
+        t = _strip_ns(cur.tag)
+        if cur is not text_node:
+            if t not in ("text", "tspan", "textPath", "a"):
+                continue
+            if _ascii_lower(_trim_svg_ws(cur.attrib.get("display") or "")) == "none":
+                continue
+            kws = _unread_keep_ws_update(cur, kws, True)
+        if cur.text:
+            if kws or any(ch not in (" ", "\t", "\n", "\r") for ch in cur.text):
+                return True
+        for ch in reversed(list(cur)):
+            if ch.tail:
+                if kws or any(c not in (" ", "\t", "\n", "\r") for c in ch.tail):
+                    return True
+            stack.append((ch, kws))
+    return False
+
+
+def _unread_node_has_drawn_box(node: ET.Element, keep_ws: bool = False) -> bool:
+    stack: list[tuple[ET.Element, bool]] = [(node, keep_ws)]
+    seen = 0
+    while stack:
+        cur, cur_kws = stack.pop()
         seen += 1
         if seen > 4096:
             return True
@@ -21704,6 +21733,7 @@ def _unread_node_has_drawn_box(node: ET.Element) -> bool:
                 continue
             if _ascii_lower(_trim_svg_ws(cur.attrib.get("display") or "")) == "none":
                 continue
+            cur_kws = _unread_keep_ws_update(cur, cur_kws, t in ("text", "tspan", "textPath"))
         if t == "rect":
             if _unread_pos_len(cur.attrib.get("width")) and _unread_pos_len(cur.attrib.get("height")):
                 return True
@@ -21715,9 +21745,12 @@ def _unread_node_has_drawn_box(node: ET.Element) -> bool:
             radii = [r for r in (cur.attrib.get("rx"), cur.attrib.get("ry")) if r is not None]
             if radii and all(_unread_pos_len(r) for r in radii):
                 return True
+        elif t == "text":
+            if _unread_text_has_content(cur, cur_kws):
+                return True
         elif t in ("g", "a", "switch"):
             for ch in reversed(list(cur)):
-                stack.append(ch)
+                stack.append((ch, cur_kws))
         else:
             return True
     return False
@@ -22584,6 +22617,7 @@ def _unread_scan_text(
                 "parent": parent_nid, "tag": tag, "in_tp": now_tp,
                 "vert_wm": wm, "dir_rtl": dr, "bidi_ov": bov, "anchor": anc, "has_decor": hdec,
                 "vis_has_decor": False, "op_lt1": op_lt1, "da_long": dal, "tf_mask": tfm,
+                "has_outline": (el is not text_node and tag in ("tspan", "textPath", "a") and _unread_outline_is_visible(el)),
                 "po": po, "has_fill": hf, "has_stroke": hs and sw, "has_strike": hst, "styled_decor": sdec,
                 "pos": pos_lists, "tl": tl, "la": la,
                 "first_i": None, "last_i": None, "last_vis_non_ws_i": None,
@@ -22661,6 +22695,8 @@ def _unread_scan_text(
             leaf["first_i"] = idx
         leaf["last_i"] = idx
         if vis:
+            if leaf["has_outline"]:
+                found.add("css_box")
             if leaf["has_decor"]:
                 leaf["vis_has_decor"] = True
             if leaf["op_lt1"] and (leaf["has_fill"] or leaf["has_stroke"]) and (non_ws or leaf["has_decor"]):
@@ -23169,16 +23205,17 @@ def _svg_unread_parts_counted(svg: str) -> tuple[list[str], int, int]:
         if not dn and not oz and not vh and tag in ("path", "rect", "circle", "ellipse", "line", "polyline", "polygon"):
             if hs and sw and dal:
                 found.add("long_dash_list")
-            if shpr and (hf or (hs and sw)) and _unread_node_has_drawn_box(node):
+            if shpr and (hf or (hs and sw)) and _unread_node_has_drawn_box(node, kws):
                 found.add("css_box")
         if not dn and not oz:
             if not vh:
                 if node is root and _unread_root_box_is_visible(node):
                     found.add("css_box")
-                if _unread_outline_is_visible(node) and _unread_node_has_drawn_box(node):
-                    found.add("css_box")
-                if _unread_offset_has_path(node) and _unread_node_has_drawn_box(node):
-                    found.add("motion_path")
+                if not in_text and tag not in ("tspan", "textPath"):
+                    if _unread_outline_is_visible(node) and _unread_node_has_drawn_box(node, kws):
+                        found.add("css_box")
+                    if _unread_offset_has_path(node) and _unread_node_has_drawn_box(node, kws):
+                        found.add("motion_path")
                 if _unread_animation_matches_keyframes(node, keyframes):
                     found.add("animation")
                 cp_self = _trim_svg_ws(node.attrib.get("clip-path") or "")

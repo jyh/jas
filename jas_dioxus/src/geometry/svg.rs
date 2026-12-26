@@ -18353,16 +18353,58 @@ fn unread_pos_len(raw: Option<&str>) -> bool {
     }
 }
 
-fn unread_node_has_drawn_box(node: &XmlNode) -> bool {
-    let mut stack: Vec<&XmlNode> = vec![node];
+fn unread_text_has_content(text_node: &XmlNode, keep_ws: bool) -> bool {
+    let mut stack: Vec<(&XmlNode, bool)> = vec![(text_node, keep_ws)];
     let mut seen = 0usize;
-    while let Some(cur) = stack.pop() {
+    while let Some((cur, mut kws)) = stack.pop() {
+        seen += 1;
+        if seen > 4096 {
+            return true;
+        }
+        let t = strip_ns(&cur.tag);
+        if !std::ptr::eq(cur, text_node) {
+            if !matches!(t, "text" | "tspan" | "textPath" | "a") {
+                continue;
+            }
+            if cur.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
+                continue;
+            }
+            kws = unread_keep_ws_update(cur, kws, true);
+        }
+        let has_text_nodes = cur.children.iter().any(|c| c.tag == foreign::TEXT);
+        if !has_text_nodes && !cur.text.is_empty() {
+            if kws || cur.text.chars().any(|ch| !matches!(ch, ' ' | '\t' | '\n' | '\r')) {
+                return true;
+            }
+        }
+        for ch in cur.children.iter().rev() {
+            if ch.tag == foreign::TEXT {
+                if !ch.text.is_empty()
+                    && (kws || ch.text.chars().any(|c| !matches!(c, ' ' | '\t' | '\n' | '\r')))
+                {
+                    return true;
+                }
+            } else {
+                stack.push((ch, kws));
+            }
+        }
+    }
+    false
+}
+
+fn unread_node_has_drawn_box(node: &XmlNode, keep_ws: bool) -> bool {
+    let mut stack: Vec<(&XmlNode, bool)> = vec![(node, keep_ws)];
+    let mut seen = 0usize;
+    while let Some((cur, mut cur_kws)) = stack.pop() {
         seen += 1;
         if seen > 4096 {
             return true;
         }
         let t = strip_ns(&cur.tag);
         if !std::ptr::eq(cur, node) {
+            if cur.tag == foreign::TEXT {
+                continue;
+            }
             if matches!(
                 t,
                 "defs" | "clipPath" | "mask" | "filter" | "pattern" | "marker"
@@ -18373,6 +18415,7 @@ fn unread_node_has_drawn_box(node: &XmlNode) -> bool {
             if cur.attrs.get("display").is_some_and(|v| trim_svg_ws(v).eq_ignore_ascii_case("none")) {
                 continue;
             }
+            cur_kws = unread_keep_ws_update(cur, cur_kws, matches!(t, "text" | "tspan" | "textPath"));
         }
         match t {
             "rect" => {
@@ -18396,9 +18439,16 @@ fn unread_node_has_drawn_box(node: &XmlNode) -> bool {
                     return true;
                 }
             }
+            "text" => {
+                if unread_text_has_content(cur, cur_kws) {
+                    return true;
+                }
+            }
             "g" | "a" | "switch" => {
                 for ch in cur.children.iter().rev() {
-                    stack.push(ch);
+                    if ch.tag != foreign::TEXT {
+                        stack.push((ch, cur_kws));
+                    }
                 }
             }
             _ => return true,
@@ -19489,6 +19539,7 @@ struct UnreadTextNodeMeta {
     op_lt1: bool,
     da_long: bool,
     tf_mask: u32,
+    has_outline: bool,
     po: bool,
     has_fill: bool,
     has_stroke: bool,
@@ -19656,6 +19707,9 @@ fn unread_scan_text(
                 op_lt1: fr.op_lt1,
                 da_long: fr.dal,
                 tf_mask: fr.tfm,
+                has_outline: !fr.is_root
+                    && matches!(tag, "tspan" | "textPath" | "a")
+                    && unread_outline_is_visible(el),
                 po: fr.po,
                 has_fill: fr.hf,
                 has_stroke: fr.hs && fr.sw,
@@ -19783,6 +19837,9 @@ fn unread_scan_text(
         }
         leaf.last_i = idx;
         if vis {
+            if leaf.has_outline {
+                found.insert("css_box");
+            }
             if leaf.has_decor {
                 leaf.vis_has_decor = true;
             }
@@ -20343,7 +20400,7 @@ fn unread_scan_iterative<'a>(
             }
             if next_tctx.shape_rend
                 && (next_tctx.has_fill || (next_tctx.has_stroke && next_tctx.sw_pos))
-                && unread_node_has_drawn_box(node)
+                && unread_node_has_drawn_box(node, next_tctx.keep_ws)
             {
                 found.insert("css_box");
             }
@@ -20354,11 +20411,13 @@ fn unread_scan_iterative<'a>(
                 if is_root && unread_root_box_is_visible(node) {
                     found.insert("css_box");
                 }
-                if unread_outline_is_visible(node) && unread_node_has_drawn_box(node) {
-                    found.insert("css_box");
-                }
-                if unread_offset_has_path(node) && unread_node_has_drawn_box(node) {
-                    found.insert("motion_path");
+                if !in_text && !matches!(tag, "tspan" | "textPath") {
+                    if unread_outline_is_visible(node) && unread_node_has_drawn_box(node, next_tctx.keep_ws) {
+                        found.insert("css_box");
+                    }
+                    if unread_offset_has_path(node) && unread_node_has_drawn_box(node, next_tctx.keep_ws) {
+                        found.insert("motion_path");
+                    }
                 }
                 if unread_animation_matches_keyframes(node, keyframes) {
                     found.insert("animation");

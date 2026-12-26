@@ -15957,13 +15957,49 @@ private func unreadPosLen(_ raw: String?) -> Bool {
     return true
 }
 
-private func unreadNodeHasDrawnBox(_ node: XMLElement) -> Bool {
-    var stack: [XMLElement] = [node]
+private func unreadTextHasContent(_ textNode: XMLElement, keepWs: Bool) -> Bool {
+    var stack: [(XMLElement, Bool)] = [(textNode, keepWs)]
     var seen = 0
-    while let cur = stack.popLast() {
+    while let (cur, origKws) = stack.popLast() {
         seen += 1
         if seen > 4096 { return true }
         let t = cur.localName ?? cur.name ?? ""
+        var kws = origKws
+        if cur !== textNode {
+            if t != "text" && t != "tspan" && t != "textPath" && t != "a" { continue }
+            if let disp = cur.attribute(forName: "display")?.stringValue,
+               cssAsciiLower(trimSvgWs(disp)) == "none"
+            {
+                continue
+            }
+            kws = unreadKeepWsUpdate(cur, kws, true)
+        }
+        if let kids = cur.children {
+            for ch in kids.reversed() {
+                if ch.kind == .text,
+                   let s = ch.stringValue?.replacingOccurrences(of: svgGapMark, with: ""),
+                   !s.isEmpty
+                {
+                    if kws || s.unicodeScalars.contains(where: { $0 != " " && $0 != "\t" && $0 != "\n" && $0 != "\r" }) {
+                        return true
+                    }
+                } else if let el = ch as? XMLElement {
+                    stack.append((el, kws))
+                }
+            }
+        }
+    }
+    return false
+}
+
+private func unreadNodeHasDrawnBox(_ node: XMLElement, keepWs: Bool) -> Bool {
+    var stack: [(XMLElement, Bool)] = [(node, keepWs)]
+    var seen = 0
+    while let (cur, origKws) = stack.popLast() {
+        seen += 1
+        if seen > 4096 { return true }
+        let t = cur.localName ?? cur.name ?? ""
+        var curKws = origKws
         if cur !== node {
             if unreadNonRenderedContainers.contains(t) { continue }
             if let disp = cur.attribute(forName: "display")?.stringValue,
@@ -15971,6 +16007,7 @@ private func unreadNodeHasDrawnBox(_ node: XMLElement) -> Bool {
             {
                 continue
             }
+            curKws = unreadKeepWsUpdate(cur, curKws, t == "text" || t == "tspan" || t == "textPath")
         }
         switch t {
         case "rect":
@@ -15987,11 +16024,13 @@ private func unreadNodeHasDrawnBox(_ node: XMLElement) -> Bool {
             if !radii.isEmpty && radii.allSatisfy({ unreadPosLen($0) }) {
                 return true
             }
+        case "text":
+            if unreadTextHasContent(cur, keepWs: curKws) { return true }
         case "g", "a", "switch":
             if let kids = cur.children {
                 for ch in kids.reversed() {
                     if let el = ch as? XMLElement {
-                        stack.append(el)
+                        stack.append((el, curKws))
                     }
                 }
             }
@@ -16893,6 +16932,7 @@ private struct UnreadTextNodeMeta {
     var opLt1: Bool = false
     var daLong: Bool = false
     var tfMask: UInt32 = 0
+    var hasOutline: Bool = false
     var po: Bool
     var hasFill: Bool
     var hasStroke: Bool
@@ -17016,6 +17056,7 @@ private func unreadScanText(
                 vertWm: stack[topIdx].wm, dirRtl: stack[topIdx].dr, bidiOv: stack[topIdx].bov,
                 anchor: stack[topIdx].anc, hasDecor: stack[topIdx].hdec,
                 visHasDecor: false, opLt1: stack[topIdx].opLt1, daLong: stack[topIdx].dal, tfMask: stack[topIdx].tfm,
+                hasOutline: !stack[topIdx].isRoot && (tag == "tspan" || tag == "textPath" || tag == "a") && unreadOutlineIsVisible(el),
                 po: stack[topIdx].po, hasFill: stack[topIdx].hf,
                 hasStroke: stack[topIdx].hs && stack[topIdx].sw,
                 hasStrike: stack[topIdx].hst, styledDecor: stack[topIdx].sdec,
@@ -17099,6 +17140,7 @@ private func unreadScanText(
         if nodesMeta[lnid].firstI == nil { nodesMeta[lnid].firstI = idx }
         nodesMeta[lnid].lastI = idx
         if vis {
+            if nodesMeta[lnid].hasOutline { found.insert("css_box") }
             if nodesMeta[lnid].hasDecor { nodesMeta[lnid].visHasDecor = true }
             if nodesMeta[lnid].opLt1 && (nodesMeta[lnid].hasFill || nodesMeta[lnid].hasStroke) && (nonWs || nodesMeta[lnid].hasDecor) {
                 found.insert("blending")
@@ -17524,7 +17566,7 @@ private func unreadScanIterative(
             }
             if nextTctx.shapeRend
                 && (nextTctx.hasFill || (nextTctx.hasStroke && nextTctx.swPos))
-                && unreadNodeHasDrawnBox(node)
+                && unreadNodeHasDrawnBox(node, keepWs: nextTctx.keepWs)
             {
                 found.insert("css_box")
             }
@@ -17534,11 +17576,13 @@ private func unreadScanIterative(
                 if node === root && unreadRootBoxIsVisible(node) {
                     found.insert("css_box")
                 }
-                if unreadOutlineIsVisible(node) && unreadNodeHasDrawnBox(node) {
-                    found.insert("css_box")
-                }
-                if unreadOffsetHasPath(node) && unreadNodeHasDrawnBox(node) {
-                    found.insert("motion_path")
+                if !inText && tag != "tspan" && tag != "textPath" {
+                    if unreadOutlineIsVisible(node) && unreadNodeHasDrawnBox(node, keepWs: nextTctx.keepWs) {
+                        found.insert("css_box")
+                    }
+                    if unreadOffsetHasPath(node) && unreadNodeHasDrawnBox(node, keepWs: nextTctx.keepWs) {
+                        found.insert("motion_path")
+                    }
                 }
                 if unreadAnimationMatchesKeyframes(node, keyframes) {
                     found.insert("animation")

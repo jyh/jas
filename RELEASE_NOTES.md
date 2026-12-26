@@ -66,9 +66,11 @@ The `<g>` that the apps write for a copy, a concept or a recorded drawing, with 
 
 **Now:** the notice names the first ones, as "motion paths", "extra text features" and "CSS box styles". It also names a `clip-path` with a basic shape, a `-webkit-mask`, a CSS animation and `-webkit-writing-mode`, by the names that it had for their like. The others are read and drawn.
 
+An `outline` inside a text is named where a browser draws one: round an element that has letters of its own.
+
 **Not changed:** the drawing itself, where the notice alone is new. A value that changes nothing, like `border: 0`, a transparent `outline` or the initial words that Inkscape writes, is not named; nor is one that CSS drops (`padding: 5`) or that a later word puts back (`padding-top: 5px; padding: 0`).
 
-**Pinned by** the cases from `overflow_revert_on_group_inherited_by_nested_svg_is_visible` to `white_space_collapse_preserve_css` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the cases from `clip_path_basic_shape_named` to `o410_bg_image_two_urls_no_comma_silent` of `test_fixtures/svg_open_notice/unread_parts.json`.
+**Pinned by** the cases from `overflow_revert_on_group_inherited_by_nested_svg_is_visible` to `white_space_collapse_preserve_css` of `test_fixtures/svg_css/text_decoration_hoist.json`, and the cases from `clip_path_basic_shape_named` to `r920_m11_outline_orphan_tspan_outside_text_silent` of `test_fixtures/svg_open_notice/unread_parts.json`.
 
 ## 2026-12-26 — Blanks, turned letters and hidden pieces of an opened text, and dash lists that repeat (every app)
 
