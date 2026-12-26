@@ -756,13 +756,17 @@ class ClosePath:
 PathCommand = MoveTo | LineTo | CurveTo | SmoothCurveTo | QuadTo | SmoothQuadTo | ArcTo | ClosePath
 
 
-def _inflate_bounds(bbox: tuple[float, float, float, float],
-                    stroke: "Stroke | None") -> tuple[float, float, float, float]:
-    """Expand bounding box (x, y, w, h) by half-stroke-width on each side."""
+def _inflate_bounds(bbox: tuple[float, float, float, float], stroke: "Stroke | None",
+                    closed: bool = True) -> tuple[float, float, float, float]:
+    """Expand a box (x, y, w, h) by what the stroke puts outside its path: half of its
+    width in the center, nothing inside, all of it outside. An open path has no inside,
+    so its stroke is on the middle whatever ``align`` says. Rust ``inflate_bounds``."""
     if stroke is None:
         return bbox
-    half = stroke.width / 2.0
-    return (bbox[0] - half, bbox[1] - half, bbox[2] + 2 * half, bbox[3] + 2 * half)
+    align = stroke.align if closed else StrokeAlign.CENTER
+    out = {StrokeAlign.CENTER: stroke.width / 2.0, StrokeAlign.INSIDE: 0.0,
+           StrokeAlign.OUTSIDE: stroke.width}[align]
+    return (bbox[0] - out, bbox[1] - out, bbox[2] + 2 * out, bbox[3] + 2 * out)
 
 
 # SVG Elements
@@ -823,7 +827,7 @@ class Line(Element):
         min_y = min(self.y1, self.y2)
         return _inflate_bounds(
             (min_x, min_y, abs(self.x2 - self.x1), abs(self.y2 - self.y1)),
-            self.stroke)
+            self.stroke, closed=False)
 
     def geometric_bounds(self) -> tuple[float, float, float, float]:
         min_x = min(self.x1, self.x2)
@@ -945,7 +949,8 @@ class Polyline(Element):
         ys = [p[1] for p in self.points]
         min_x, min_y = min(xs), min(ys)
         return _inflate_bounds(
-            (min_x, min_y, max(xs) - min_x, max(ys) - min_y), self.stroke)
+            (min_x, min_y, max(xs) - min_x, max(ys) - min_y), self.stroke,
+            closed=False)
 
     def geometric_bounds(self) -> tuple[float, float, float, float]:
         if not self.points:
@@ -1028,7 +1033,7 @@ class Path(Element):
     fill_rule: FillRule = FillRule.NONZERO
 
     def bounds(self) -> tuple[float, float, float, float]:
-        return _inflate_bounds(_path_bounds(self.d), self.stroke)
+        return _inflate_bounds(_path_bounds(self.d), self.stroke, is_closed_path(self.d))
 
     def geometric_bounds(self) -> tuple[float, float, float, float]:
         return _path_bounds(self.d)
@@ -2574,6 +2579,21 @@ def map_element_strokes_opt(
     if hasattr(element, 'stroke'):
         return dataclasses.replace(element, stroke=fn(element.stroke))
     return element
+
+
+def path_pieces(d: tuple[PathCommand, ...]) -> list[tuple[PathCommand, ...]]:
+    """The pieces of a path, each a path of its own. A move begins one; so does whatever
+    is drawn right after a close, at the point where the closed piece began (SVG 2,
+    9.3.4). Rust ``path_pieces``."""
+    pieces: list[list[PathCommand]] = []
+    for c in d:
+        if isinstance(c, MoveTo) or not pieces:
+            pieces.append([c])
+        elif isinstance(pieces[-1][-1], ClosePath):
+            pieces.append([pieces[-1][0], c])
+        else:
+            pieces[-1].append(c)
+    return [tuple(piece) for piece in pieces]
 
 
 def is_closed_path(d: tuple[PathCommand, ...]) -> bool:
