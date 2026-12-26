@@ -643,11 +643,12 @@ private let bold = Tspan(id: 0, fontWeight: "bold")
 
 private let characterPanel = "character_panel_content"
 
-private func applyFixture(_ name: String) throws -> [[String: Any]] {
+/// The cases of a shared file, by its path under `test_fixtures`.
+private func readFixture(_ path: String) throws -> [[String: Any]] {
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures/character_apply/\(name).json"))
+    let data = try Data(contentsOf: root.appendingPathComponent("test_fixtures/\(path)"))
     let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     return try #require(fixture["cases"] as? [[String: Any]])
 }
@@ -718,7 +719,7 @@ private func pieces(_ model: Model) -> [Tspan] {
 /// committed as a widget commits it, in a real typing session, and what the
 /// panel shows at the end.
 @MainActor @Test func pressesOnAPartOfATextFollowTheSharedCases() throws {
-    let cases = try applyFixture("panel_presses")
+    let cases = try readFixture("character_apply/panel_presses.json")
     #expect(cases.count >= 51)
     for c in cases {
         let name = try #require(c["name"] as? String)
@@ -921,7 +922,7 @@ private func pieces(_ model: Model) -> [Tspan] {
 /// write. A caret's letter leaves out what is the text's own, as it does when
 /// it is typed; a range's piece is shown before that.
 @Test func foreignValuesAgreeAcrossAllThreeRoutes() throws {
-    let cases = try applyFixture("panel_edit_routes")
+    let cases = try readFixture("character_apply/panel_edit_routes.json")
     #expect(cases.count >= 21)
     for c in cases {
         let name = try #require(c["name"] as? String)
