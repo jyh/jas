@@ -11583,6 +11583,99 @@ pub(crate) mod tests {
         assert!(ran >= 5, "paragraph_apply corpus ran only {} vectors", ran);
     }
 
+    #[test]
+    fn paragraph_apply_single_field_write_corpus() {
+        use crate::document::document::ElementSelection;
+        use crate::geometry::element::Element;
+        use crate::interpreter::paragraph_host::{
+            apply_field, apply_to_selection, live_values, ParagraphPanelState, PARAGRAPH_PANEL,
+        };
+        use crate::interpreter::state_store::StateStore;
+
+        let raw = read_fixture("paragraph_apply/single_field_write.json");
+        let corpus: serde_json::Value = serde_json::from_str(&raw).unwrap();
+
+        let wrapper_json = |tspans: &[crate::geometry::tspan::Tspan]| -> serde_json::Value {
+            let w = tspans.iter().find(|t| t.jas_role.as_deref() == Some("paragraph"))
+                .expect("expected paragraph wrapper");
+            let mut m = serde_json::Map::new();
+            if let Some(ref v) = w.text_align { m.insert("text_align".into(), serde_json::json!(v)); }
+            if let Some(ref v) = w.text_align_last { m.insert("text_align_last".into(), serde_json::json!(v)); }
+            if let Some(v) = w.text_indent { m.insert("text_indent".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_left_indent { m.insert("jas_left_indent".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_right_indent { m.insert("jas_right_indent".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_space_before { m.insert("jas_space_before".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_space_after { m.insert("jas_space_after".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_hyphenate { m.insert("jas_hyphenate".into(), serde_json::json!(v)); }
+            if let Some(v) = w.jas_hanging_punctuation { m.insert("jas_hanging_punctuation".into(), serde_json::json!(v)); }
+            if let Some(ref v) = w.jas_list_style { m.insert("jas_list_style".into(), serde_json::json!(v)); }
+            serde_json::Value::Object(m)
+        };
+
+        let mut ran = 0usize;
+        for vec in corpus["vectors"].as_array().unwrap() {
+            let name = vec["name"].as_str().unwrap();
+            let mut doc = svg_to_document(vec["svg"].as_str().unwrap());
+            doc.selection = vec["select"].as_array().unwrap().iter()
+                .map(|i| ElementSelection::all(vec![0, i.as_u64().unwrap() as usize]))
+                .collect();
+            let mut model = Model::new(doc, None);
+            let mut store = StateStore::new();
+            store.init_panel(PARAGRAPH_PANEL, std::collections::HashMap::new());
+            if let Some(seed) = vec.get("seed_panel").and_then(|v| v.as_object()) {
+                for (k, v) in seed {
+                    store.set_panel(PARAGRAPH_PANEL, k, v.clone());
+                }
+            }
+            if let Some(lb) = vec.get("expect_live_before").and_then(|v| v.as_object()) {
+                let lv = live_values(model.document());
+                for (k, want) in lb {
+                    assert_eq!(lv.get(k), Some(want), "{name} live_before[{k}]");
+                }
+            }
+            for step in vec["writes"].as_array().unwrap() {
+                if step.get("reset").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    apply_to_selection(&mut model, &ParagraphPanelState::default());
+                } else {
+                    let field = step["field"].as_str().unwrap();
+                    store.set_panel(PARAGRAPH_PANEL, field, step["value"].clone());
+                    apply_field(&mut model, &store, field);
+                }
+            }
+            if let Some(la) = vec.get("expect_live_after").and_then(|v| v.as_object()) {
+                let lv = live_values(model.document());
+                for (k, want) in la {
+                    assert_eq!(lv.get(k), Some(want), "{name} live_after[{k}]");
+                }
+            }
+            let children = model.document().layers[0].children().unwrap();
+            for (idx, exp) in vec["expect_elements"].as_array().unwrap().iter().enumerate() {
+                match &*children[idx] {
+                    Element::Text(t) => {
+                        if let Some(want_a) = exp.get("text_anchor").and_then(|v| v.as_str()) {
+                            assert_eq!(t.text_anchor, want_a, "{name}[{idx}] text_anchor");
+                        }
+                        assert_eq!(wrapper_json(&t.tspans), exp["wrapper"], "{name}[{idx}] wrapper");
+                    }
+                    Element::TextPath(tp) => {
+                        assert_eq!(wrapper_json(&tp.tspans), exp["wrapper"], "{name}[{idx}] wrapper");
+                    }
+                    other => panic!("{name}[{idx}]: expected Text/TextPath, got {other:?}"),
+                }
+            }
+            if let Some(want_steps) = vec.get("expect_undo_steps").and_then(|v| v.as_u64()) {
+                let mut undo_steps = 0u64;
+                while model.can_undo() {
+                    model.undo();
+                    undo_steps += 1;
+                }
+                assert_eq!(undo_steps, want_steps, "{name} undo_steps");
+            }
+            ran += 1;
+        }
+        assert!(ran >= 26, "single_field_write corpus ran only {} vectors", ran);
+    }
+
     // Runs test_fixtures/text_bounds/point_text_widths.json — point-text bounds
     // width is the widest line's measured width, bit for bit (row 414).
     // Mirrored by JasSwift `pointTextBoundsWidthIsTheWidestLineBitForBit` and

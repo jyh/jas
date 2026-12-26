@@ -132,9 +132,9 @@ import Testing
 }
 
 @Test func paragraphPanelLiveOverridesAbsentWrapperLeavesDefaults() {
-    // Area text without any wrapper tspan — text-kind flags fire,
-    // but no paragraph-attr keys are inserted (panel keeps its
-    // YAML defaults).
+    // Area text without any wrapper tspan — text-kind flags fire and
+    // default wrapper values are emitted so stale panel state never
+    // leaks onto a wrapper-less text.
     let model = Model()
     let area = Element.text(Text(x: 0, y: 0, content: "hi",
                                   fontSize: 16, width: 200, height: 100))
@@ -144,9 +144,9 @@ import Testing
     let o = paragraphPanelLiveOverrides(model: model)
     #expect(o["text_selected"] as? Bool == true)
     #expect(o["area_text_selected"] as? Bool == true)
-    #expect(o["left_indent"] == nil)
-    #expect(o["bullets"] == nil)
-    #expect(o["hyphenate"] == nil)
+    #expect(o["left_indent"] as? Double == 0.0)
+    #expect(o["bullets"] as? String == "")
+    #expect(o["hyphenate"] as? Bool == false)
 }
 
 // MARK: - Phase 3c mixed-state aggregation

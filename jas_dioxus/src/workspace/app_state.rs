@@ -2089,12 +2089,12 @@ impl AppState {
     pub(crate) fn apply_paragraph_panel_to_selection(&mut self) {
         let pp = self.paragraph_panel.clone();
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
-        // W2b-7: the WHOLE-PANEL route, and it is the only one this panel has
-        // — so unlike Character there is no web-only sibling route beside it.
-        // The host owns the document write; the panel-display reads
-        // (`sync_paragraph_panel_from_selection`) stay here, by the same rule
-        // that kept `character_panel_post_write` web-side.
         crate::interpreter::paragraph_host::apply_to_selection(&mut tab.model, &pp);
+    }
+
+    pub(crate) fn apply_paragraph_field_to_selection(&mut self, key: &str, value: &serde_json::Value) {
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else { return };
+        crate::interpreter::paragraph_host::apply_field_value(&mut tab.model, key, value);
     }
 
     /// Reset every Paragraph panel control to its default per
@@ -2353,7 +2353,7 @@ impl AppState {
         // base must agree with the document or one edit stamps stale values
         // over the rest. This is the web path's door to it.
         let wrappers = match self.tab() {
-            Some(tab) => crate::interpreter::paragraph_host::selected_wrappers(
+            Some(tab) => crate::interpreter::paragraph_host::effective_selected_wrappers(
                 tab.model.document()),
             None => return,
         };
