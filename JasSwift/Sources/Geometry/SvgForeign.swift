@@ -2472,6 +2472,52 @@ private func isRead(_ n: XMLElement) -> Bool {
     shapeTags.contains(n.tag) || ["g", "a", "switch", "svg", "use", "text"].contains(n.tag)
 }
 
+/// Server tags inside `<defs>` that must survive when an enclosing container
+/// (such as `<g>`) is dropped as a non-master during `openUses`.
+private let defsServerTags: Set<String> = [
+    "mask", "clipPath", "linearGradient", "radialGradient",
+    "pattern", "filter", "marker", "defs", "symbol",
+]
+
+/// Keep paint, mask, clip, and defs servers nested inside a dropped `<defs>`
+/// master, preserving enclosing `<g>`/`<a>` shells (without `id`) for inherited
+/// attributes while dropping shapes and non-server elements.
+private func salvageDefsServers(_ root: XMLElement) -> [XMLElement] {
+    enum Frame {
+        case enter(XMLElement)
+        case exit(XMLElement, Int)
+    }
+    var stack: [Frame] = [.enter(root)]
+    var out: [XMLElement] = []
+    while let frame = stack.popLast() {
+        switch frame {
+        case .enter(let node):
+            if defsServerTags.contains(node.tag) {
+                out.append(node)
+                continue
+            }
+            let kids = elements(node)
+            let base = out.count
+            stack.append(.exit(node, base))
+            for c in kids.reversed() {
+                stack.append(.enter(c))
+            }
+        case .exit(let node, let base):
+            let surviving = Array(out[base...])
+            out.removeSubrange(base...)
+            if surviving.isEmpty { continue }
+            if node.tag == "g" || node.tag == "a" {
+                node.removeAttribute(forName: "id")
+                move(surviving, to: node)
+                out.append(node)
+            } else {
+                out.append(contentsOf: surviving)
+            }
+        }
+    }
+    return out
+}
+
 /// Iteratively deep-copy an `XMLElement` tree without recursing on the call
 /// stack (Foundation's `XMLNode.copy()` can recurse on deep trees). When
 /// `stripIds` is true, drops `id` attributes from every copied element.
@@ -2588,7 +2634,15 @@ private func openUses(_ root: XMLElement, _ rootAbove: Above) {
     }
     let kept = Set(masters.map(ObjectIdentifier.init))
     for (child, from) in zip(elements(root), elements(source)) where child.tag == "defs" {
-        for (m, same) in zip(elements(child), elements(from)) where isRead(m) && !kept.contains(ObjectIdentifier(same)) { m.detach() }
+        var newDefs: [XMLNode] = []
+        for (m, same) in zip(elements(child), elements(from)) {
+            if !isRead(m) || kept.contains(ObjectIdentifier(same)) {
+                newDefs.append(m)
+            } else {
+                newDefs.append(contentsOf: salvageDefsServers(m))
+            }
+        }
+        move(newDefs, to: child)
     }
     opening.walk(root)
 }

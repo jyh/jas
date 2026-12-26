@@ -22,6 +22,16 @@ before them. Each names its pull request, where the numbers are. A change that
 only moves what a tool does next, and leaves saved drawings as they were, is not
 here.*
 
+## 2026-12-26 — Masks, clips, and gradients inside `<defs><g>` survive `<use>` expansion (every app)
+
+**Affects:** an opened or pasted SVG that holds a `<mask>`, `<clipPath>`, or gradient inside a `<g>` (or nested `<g>`) in `<defs>` whenever the file also contains any `<use>` or `<textPath>`.
+
+**Before:** expanding `<use>` or `<textPath>` pruned non-master containers in `<defs>` whole, dropping any mask, clip path, or gradient nested inside them (so masked/clipped shapes lost their clip/mask and gradient-filled shapes lost their fill).
+
+**Now:** servers inside dropped `<defs>` containers are preserved (along with enclosing `<g>`/`<a>` shells without `id` so inherited presentation attributes stay intact), while shapes inside those containers remain undrawn and out of the symbol store.
+
+**Pinned by** `o343_defs_g_mask_with_use` through `o343_defs_g_named_master_opened_keeps_server` in `test_fixtures/svg_css/spellings.json`.
+
 ## 2026-12-26 — A pasted shape whose mask holds a live copy stays visible (every app)
 
 **Affects:** a shape, or a group with such a shape in it, whose mask holds a live copy of a symbol, copied from one document and pasted into another.

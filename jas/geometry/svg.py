@@ -15233,6 +15233,41 @@ _SETTLE_FONT_PROPS = (
 )
 _SETTLE_SHAPES = frozenset({"rect", "circle", "ellipse", "line", "polyline", "polygon", "path"})
 _SETTLE_READABLE = _SETTLE_SHAPES | frozenset({"g", "a", "switch", "svg", "use", "text"})
+_DEFS_SERVER_TAGS: frozenset[str] = frozenset({
+    "mask", "clipPath", "linearGradient", "radialGradient",
+    "pattern", "filter", "marker", "defs", "symbol",
+})
+
+
+def _salvage_defs_servers(root_node: ET.Element) -> list[ET.Element]:
+    """Keep paint/mask/clip/defs servers nested inside a dropped `<defs>` master,
+    preserving enclosing `<g>`/`<a>` shells (without `id`) for inherited attributes
+    while dropping shapes and non-server elements."""
+    kept_map: dict[int, list[ET.Element]] = {}
+    stack: list[tuple[ET.Element, bool]] = [(root_node, False)]
+    while stack:
+        nd, visited = stack.pop()
+        tag = _strip_ns(nd.tag)
+        if tag in _DEFS_SERVER_TAGS:
+            kept_map[id(nd)] = [nd]
+            continue
+        if not visited:
+            stack.append((nd, True))
+            for c in reversed(list(nd)):
+                stack.append((c, False))
+            continue
+        surviving: list[ET.Element] = []
+        for c in nd:
+            surviving.extend(kept_map.pop(id(c), ()))
+        if not surviving:
+            kept_map[id(nd)] = []
+        elif tag in ("g", "a"):
+            nd.attrib.pop("id", None)
+            nd[:] = surviving
+            kept_map[id(nd)] = [nd]
+        else:
+            kept_map[id(nd)] = surviving
+    return kept_map.pop(id(root_node), [])
 _SETTLE_FOUR = ("fill", "stroke", "font-family", "font-size")
 # What a drawing takes from where it stands when it does not say it itself (row 796),
 # each a bit above the four.
@@ -16058,6 +16093,8 @@ def _open_uses(root: ET.Element) -> bool:
             for rm, sm in zip(list(r_child), list(s_child)):
                 if _strip_ns(rm.tag) not in _SETTLE_READABLE or id(sm) in kept_master_ids:
                     new_defs.append(rm)
+                else:
+                    new_defs.extend(_salvage_defs_servers(rm))
             r_child[:] = new_defs
 
     def clone_without_ids(src_node: ET.Element) -> ET.Element | None:

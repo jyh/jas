@@ -1586,10 +1586,69 @@ fn open_uses_in(root: &mut XmlNode, root_above: &Above) {
     }
     let masters: HashSet<*const XmlNode> = masters.into_iter().map(std::ptr::from_ref).collect();
     for (child, from) in root.children.iter_mut().zip(&source.children).filter(|(c, _)| strip_ns(&c.tag) == "defs") {
-        let mut from = from.children.iter();
-        child.children.retain(|m| { let same = from.next(); !is_read(m) || same.is_some_and(|s| masters.contains(&std::ptr::from_ref(s))) });
+        let old = std::mem::take(&mut child.children);
+        let mut new_defs = Vec::with_capacity(old.len());
+        for (m, same) in old.into_iter().zip(&from.children) {
+            if !is_read(&m) || masters.contains(&std::ptr::from_ref(same)) {
+                new_defs.push(m);
+            } else {
+                new_defs.extend(salvage_defs_servers(m));
+            }
+        }
+        child.children = new_defs;
     }
     opening.walk(root);
+}
+
+/// Server tags inside `<defs>` that must survive when an enclosing container
+/// (such as `<g>`) is dropped as a non-master during `open_uses`.
+const DEFS_SERVER_TAGS: &[&str] = &[
+    "mask", "clipPath", "linearGradient", "radialGradient",
+    "pattern", "filter", "marker", "defs", "symbol",
+];
+
+/// Keep paint, mask, clip, and defs servers nested inside a dropped `<defs>`
+/// master, preserving enclosing `<g>`/`<a>` shells (without `id`) for inherited
+/// attributes while dropping shapes and non-server elements.
+fn salvage_defs_servers(root: XmlNode) -> Vec<XmlNode> {
+    enum Frame {
+        Enter(XmlNode),
+        Exit { node: XmlNode, base: usize },
+    }
+    let mut stack = vec![Frame::Enter(root)];
+    let mut out: Vec<XmlNode> = Vec::new();
+    while let Some(frame) = stack.pop() {
+        match frame {
+            Frame::Enter(mut node) => {
+                let tag = strip_ns(&node.tag);
+                if DEFS_SERVER_TAGS.contains(&tag) {
+                    out.push(node);
+                    continue;
+                }
+                let kids = std::mem::take(&mut node.children);
+                let base = out.len();
+                stack.push(Frame::Exit { node, base });
+                for c in kids.into_iter().rev() {
+                    stack.push(Frame::Enter(c));
+                }
+            }
+            Frame::Exit { mut node, base } => {
+                let surviving: Vec<XmlNode> = out.drain(base..).collect();
+                if surviving.is_empty() {
+                    continue;
+                }
+                let tag = strip_ns(&node.tag);
+                if matches!(tag, "g" | "a") {
+                    node.attrs.remove("id");
+                    node.children = surviving;
+                    out.push(node);
+                } else {
+                    out.extend(surviving);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Where a path can stand and still be laid out, which is when its own transform counts
