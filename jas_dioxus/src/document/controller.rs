@@ -2333,9 +2333,10 @@ impl Controller {
     }
 
     /// Put `parts_of(compound)` in place of every compound shape the selection
-    /// holds, each in the compound's OWN parent at its own place, at any depth,
-    /// and select the parts. `parts_of` answering `None` abandons the whole
-    /// edit.
+    /// holds, each in the compound's OWN parent (or its enclosing `Transformed`
+    /// wrapper's parent when wrapped, composing the wrapper's transform via
+    /// `keep_place`) at its own place, at any depth, and select the parts.
+    /// `parts_of` answering `None` abandons the whole edit.
     ///
     /// The selection holds a compound THROUGH groups and layers, never into
     /// another compound: a group selected around a compound answers as its sole
@@ -2370,48 +2371,70 @@ impl Controller {
         }
 
         let mut new_doc = doc.clone();
-        let mut counts = vec![0usize; paths.len()];
         let mut steps: Vec<crate::document::op_apply::PathRemap> = Vec::new();
+        let mut recorded: Vec<ElementPath> = Vec::new();
+        let mut moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
+            std::collections::HashMap::new();
         // In reverse, so an earlier sibling's index stands.
-        for (path, count) in paths.iter().zip(&mut counts).rev() {
+        for path in paths.iter().rev() {
             let parts = match new_doc.get_element(path) {
                 Some(Element::Live(LiveVariant::CompoundShape(cs))) => parts_of(cs),
                 _ => None,
             };
-            let (Some(parts), Some((last, parent))) = (parts, path.split_last()) else { return };
-            *count = parts.len();
+            let Some(parts) = parts else { return };
+            let old_anc = super::keep_place::ancestor_transforms(&new_doc, path);
+            let target = new_doc.deletion_target(path);
+            if target.len() < 2 {
+                return;
+            }
+            let (parent, idx) = (&target[..target.len() - 1], target[target.len() - 1]);
+            let n = parts.len();
             new_doc = new_doc.delete_element(path);
-            steps.push(crate::document::op_apply::PathRemap::Delete { del_path: path.clone() });
+            steps.push(crate::document::op_apply::PathRemap::Delete { del_path: target.clone() });
             for (j, part) in parts.iter().enumerate() {
-                new_doc = new_doc.insert_element_at(&[parent, &[last + j]].concat(), (**part).clone());
+                new_doc = new_doc.insert_element_at(&[parent, &[idx + j]].concat(), (**part).clone());
                 steps.push(crate::document::op_apply::PathRemap::Insert {
                     parent: parent.to_vec(),
-                    index: *last + j,
+                    index: idx + j,
                 });
             }
-        }
-
-        // Each earlier compound shifted what follows it IN ITS PARENT, a later
-        // compound or a group that holds one, by (its part count - 1).
-        let mut selected = Vec::new();
-        for (k, path) in paths.iter().enumerate() {
-            let mut first: Vec<i64> = path.iter().map(|&i| i as i64).collect();
-            for (earlier, &n) in paths[..k].iter().zip(&counts) {
-                let Some((last, parent)) = earlier.split_last() else { continue };
-                if path.starts_with(parent) && path.get(parent.len()).is_some_and(|i| i > last) {
-                    first[parent.len()] += n as i64 - 1;
+            let mut next_moved: std::collections::HashMap<ElementPath, Vec<crate::geometry::element::Transform>> =
+                std::collections::HashMap::with_capacity(moved.len() + n);
+            for (mut p, anc) in moved.drain() {
+                if p.len() > parent.len() && p.starts_with(parent) && p[parent.len()] > idx {
+                    p[parent.len()] = p[parent.len()] + n - 1;
+                }
+                next_moved.insert(p, anc);
+            }
+            if target != *path {
+                for j in 0..n {
+                    let mut landed = parent.to_vec();
+                    landed.push(idx + j);
+                    next_moved.insert(landed, old_anc.clone());
                 }
             }
-            for j in 0..counts[k] {
-                let mut at: Vec<usize> = first.iter().map(|&i| i as usize).collect();
-                if let Some(last) = at.last_mut() {
-                    *last += j;
-                }
-                if new_doc.get_element(&at).is_some() {
-                    selected.push(ElementSelection::all(at));
+            moved = next_moved;
+            for p in recorded.iter_mut() {
+                if p.len() > parent.len() && p.starts_with(parent) && p[parent.len()] > idx {
+                    p[parent.len()] = p[parent.len()] + n - 1;
                 }
             }
+            for j in 0..n {
+                let mut at = parent.to_vec();
+                at.push(idx + j);
+                recorded.push(at);
+            }
         }
+        if !moved.is_empty() {
+            new_doc = super::keep_place::keep_place(new_doc, &moved);
+        }
+        recorded.sort();
+        recorded.dedup();
+        let selected: Vec<ElementSelection> = recorded
+            .into_iter()
+            .filter(|p| new_doc.get_element(p).is_some())
+            .map(ElementSelection::all)
+            .collect();
         new_doc.selection = selected;
         model.edit_document_with_remap(new_doc, crate::document::op_apply::PathRemap::Sequence(steps));
     }

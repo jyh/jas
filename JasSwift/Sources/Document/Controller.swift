@@ -2159,8 +2159,10 @@ public class Controller {
     }
 
     /// Put `partsOf(compound)` in place of every compound shape the selection
-    /// holds, each in the compound's OWN parent at its own place, at any depth,
-    /// and select the parts. `partsOf` answering nil abandons the whole edit.
+    /// holds, each in the compound's OWN parent (or its enclosing `TransformedElem`
+    /// wrapper's parent when wrapped, composing the wrapper's transform via
+    /// `KeepPlace.keepPlace`) at its own place, at any depth, and select the
+    /// parts. `partsOf` answering nil abandons the whole edit.
     ///
     /// The selection holds a compound THROUGH groups and layers, never into
     /// another compound: a group selected around a compound answers as its sole
@@ -2180,35 +2182,58 @@ public class Controller {
         guard !found.isEmpty else { return }
         let paths = found.sorted { $0.lexicographicallyPrecedes($1) }
         var newDoc = doc
-        var counts: [ElementPath: Int] = [:]
         var steps: [PathRemap] = []
+        var recorded: [ElementPath] = []
+        var moved: [ElementPath: [Transform]] = [:]
         // In reverse, so an earlier sibling's index stands.
         for path in paths.reversed() {
             guard case .live(.compoundShape(let cs)) = newDoc.getElement(path),
                   let parts = partsOf(cs) else { return }
-            counts[path] = parts.count
-            newDoc = newDoc.deleteElement(path).insertElements(parts, at: path)
-            steps.append(.delete(delPath: path))
-            if let last = path.last {
-                let parent = Array(path.dropLast())
-                for j in 0..<parts.count {
-                    steps.append(.insert(parent: parent, index: last + j))
+            let oldAnc = KeepPlace.ancestorTransforms(newDoc, path)
+            let target = newDoc.deletionTarget(path)
+            guard target.count >= 2, let idx = target.last else { return }
+            let parent = Array(target.dropLast())
+            let n = parts.count
+            newDoc = newDoc.deleteElement(path).insertElements(parts, at: target)
+            steps.append(.delete(delPath: target))
+            for j in 0..<n {
+                steps.append(.insert(parent: parent, index: idx + j))
+            }
+            var nextMoved: [ElementPath: [Transform]] = [:]
+            nextMoved.reserveCapacity(moved.count + n)
+            for (p, anc) in moved {
+                if p.count > parent.count && Array(p.prefix(parent.count)) == parent && p[parent.count] > idx {
+                    var q = p
+                    q[parent.count] += n - 1
+                    nextMoved[q] = anc
+                } else {
+                    nextMoved[p] = anc
                 }
             }
-        }
-        // Each earlier compound shifted what follows it IN ITS PARENT, a later
-        // compound or a group that holds one, by (its part count - 1).
-        var selected: Selection = []
-        for (k, path) in paths.enumerated() {
-            var first = path
-            for earlier in paths[..<k] {
-                let d = earlier.count - 1
-                if path.count > d, path[..<d] == earlier[..<d], path[d] > earlier[d] {
-                    first[d] += counts[earlier]! - 1
+            if target != path {
+                for j in 0..<n {
+                    nextMoved[parent + [idx + j]] = oldAnc
                 }
             }
-            selected += (0..<counts[path]!).map { ElementSelection.all(first.dropLast() + [first.last! + $0]) }
+            moved = nextMoved
+            recorded = recorded.map { p in
+                if p.count > parent.count && Array(p.prefix(parent.count)) == parent && p[parent.count] > idx {
+                    var q = p
+                    q[parent.count] += n - 1
+                    return q
+                }
+                return p
+            }
+            recorded += (0..<n).map { parent + [idx + $0] }
         }
+        if !moved.isEmpty {
+            newDoc = KeepPlace.keepPlace(newDoc, moved: moved)
+        }
+        var seen = Set<ElementPath>()
+        let selected: Selection = recorded
+            .filter { seen.insert($0).inserted && newDoc.tryGetElement($0) != nil }
+            .sorted { $0.lexicographicallyPrecedes($1) }
+            .map { ElementSelection.all($0) }
         model.editDocument(newDoc.replacing(selection: selected), remap: .sequence(steps))
     }
 
