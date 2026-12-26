@@ -126,15 +126,12 @@ public final class TextEditSession {
     public var selectionRange: (Int, Int) { orderedRange(insertion, anchor) }
 
     /// Prime the next-typed-character state. Non-`nil` fields of
-    /// `overrides` are merged into the existing pending template;
-    /// the anchor position is captured on the first call (later
-    /// calls layer on more attributes without moving the anchor).
+    /// `overrides` are merged into the existing pending template, and wait for
+    /// the letters typed after THIS call: one typed since the last call is in
+    /// the document with what waited then, and keeps it.
     public func setPendingOverride(_ overrides: Tspan) {
-        if pendingOverride == nil {
-            pendingOverride = Tspan.defaultTspan()
-            pendingCharStart = insertion
-        }
-        pendingOverride = mergeTspanOverrides(pendingOverride!, overrides)
+        pendingOverride = mergeTspanOverrides(pendingOverride ?? Tspan.defaultTspan(), overrides)
+        pendingCharStart = insertion
     }
 
     public func clearPendingOverride() {

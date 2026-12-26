@@ -1272,6 +1272,7 @@ mod tests {
         use crate::geometry::tspan::Tspan;
         let mut s = session("hello");
         s.set_pending_override(&bold_pending());
+        s.insert("x");
         let italic = Tspan {
             font_style: Some("italic".into()),
             ..Tspan::default_tspan()
@@ -1280,8 +1281,8 @@ mod tests {
         let p = s.pending_override.as_ref().expect("pending");
         assert_eq!(p.font_weight.as_deref(), Some("bold"));
         assert_eq!(p.font_style.as_deref(), Some("italic"));
-        // Anchor is not moved by the second call.
-        assert_eq!(s.pending_char_start, Some(0));
+        // The letters after the second call: the `x` has what waited before it.
+        assert_eq!(s.pending_char_start, Some(1));
     }
 
     #[test]

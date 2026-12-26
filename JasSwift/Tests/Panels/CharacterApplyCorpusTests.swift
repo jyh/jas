@@ -137,69 +137,15 @@ struct CharacterApplyCorpusTests {
         #expect(ran >= 40, "character_apply corpus ran only \(ran) vectors")
     }
 
-    @Test("the sibling normalization agrees with the law")
-    func siblingNormalizationAgreesWithTheLaw() {
-        // ONE rule, two representations. `characterPanelWithElementSiblings`
-        // exists because the tspan builders read the panel dict instead of a
-        // base, so it must be exactly the law's own sibling read: normalising
-        // the panel first may never change the law's answer.
+    @Test("a press writes exactly its own group's settings on a piece")
+    func aPressWritesOnlyItsOwnGroupOnAPiece() {
+        // Field by field against the group table, on a piece with nothing of
+        // its own: what a press gives is written though it equals the text's.
         let corpus = characterApplyCorpus()
-        let defaults = corpus["element_defaults"] as! [String: Any]
-        let rich = charMerged(defaults, corpus["rich_run"] as! [String: Any])
-        let bases: [[String: Any]] = [
-            rich,
-            charMerged(rich, ["text_decoration": "line-through"]),
-            charMerged(rich, ["text_decoration": "line-through underline"]),
-            charMerged(rich, ["text_transform": "", "font_variant": "small-caps"]),
-            charMerged(rich, ["baseline_shift": "super"]),
-            charMerged(rich, ["baseline_shift": "sub"]),
-            charMerged(rich, ["baseline_shift": ""]),
-        ]
-        let fields = ["all_caps", "small_caps", "underline", "strikethrough",
-                      "baseline_shift", "superscript", "subscript",
-                      "font_family", "leading", "tracking"]
-        for baseMap in bases {
-            let base = charAttrsFromFixture(baseMap)
-            for field in fields {
-                guard let group = CharacterEditGroup.fromField(field) else {
-                    Issue.record("\(field) must own a group"); continue
-                }
-                for flag in [false, true] {
-                    let panel: [String: Any] = [
-                        "all_caps": flag, "small_caps": flag,
-                        "underline": flag, "strikethrough": flag,
-                        "superscript": flag, "subscript": flag,
-                        "baseline_shift": flag ? 3.0 : 0.0,
-                    ]
-                    let direct = StateStore()
-                    seedCharacterPanel(direct, panel)
-                    let want = characterWithGroup(base, store: direct, group: group)
-                    let normalized = StateStore()
-                    seedCharacterPanel(normalized, characterPanelWithElementSiblings(
-                        panel, base: base, group: group))
-                    let got = characterWithGroup(base, store: normalized, group: group)
-                    #expect(got == want,
-                            "\(field) (flag=\(flag)) disagrees for \(baseMap)")
-                }
-            }
-        }
-    }
-
-    @Test("restrictTspanOverrides keeps exactly its own group's fields")
-    func restrictKeepsOnlyItsOwnGroupsFields() {
-        // The keep list is hand-written, so it is pinned field by field
-        // against the group table. Mirrors the Rust
-        // restrict_tspan_overrides_keeps_exactly_its_own_groups_fields.
-        func full() -> Tspan {
-            Tspan(id: 1, content: "x",
-                  baselineShift: 4.0,
-                  fontFamily: "Georgia", fontSize: 30.0,
-                  fontStyle: "italic", fontVariant: "small-caps",
-                  fontWeight: "bold", jasAaMode: "Crisp",
-                  letterSpacing: 0.08, lineHeight: 40.0, rotate: 15.0,
-                  textDecoration: ["underline"], textTransform: "uppercase",
-                  xmlLang: "fr")
-        }
+        let base = charAttrsFromFixture(charMerged(
+            corpus["element_defaults"] as! [String: Any], corpus["rich_run"] as! [String: Any]))
+        let store = StateStore()
+        seedCharacterPanel(store, corpus["panel_defaults"] as! [String: Any])
         func setFields(_ t: Tspan) -> [String] {
             var out: [String] = []
             if t.fontFamily != nil { out.append("font_family") }
@@ -233,7 +179,7 @@ struct CharacterApplyCorpusTests {
             ("strikethrough", ["text_decoration"]),
             ("language", ["xml_lang"]),
             ("anti_aliasing", ["jas_aa_mode"]),
-            // The three with no tspan representation clear everything.
+            // The three a piece can not hold.
             ("kerning", []),
             ("vertical_scale", []),
             ("horizontal_scale", []),
@@ -242,8 +188,9 @@ struct CharacterApplyCorpusTests {
             guard let group = CharacterEditGroup.fromField(field) else {
                 Issue.record("\(field) must own a group"); continue
             }
-            #expect(setFields(restrictTspanOverrides(full(), to: group)) == want,
-                    "\(field)")
+            var piece = Tspan.defaultTspan()
+            pressOnPiece(&piece, drawn: base, store: store, group: group)
+            #expect(setFields(piece) == want, "\(field)")
             #expect(group.writesTspanField == !want.isEmpty, "\(field)")
         }
     }
