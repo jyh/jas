@@ -116,8 +116,8 @@ private func rectT(_ x: Double, _ y: Double, _ w: Double, _ h: Double,
     let o = propertiesPanelLiveOverrides(model: propModel([rect], selected: [[0, 0]]))
     #expect(abs((o["prop_shear"] as? Double ?? 0) + 45) < 0.01)
     let rect2 = Element.rect(Rect(x: 0, y: 0, width: 10, height: 10,
-                                  transform: shearMatrix(angleDeg: 30, axis: "horizontal",
-                                                         axisAngleDeg: 0, refX: 5, refY: 5)))
+                                  transform: TransformApply.shearMatrix(angleDeg: 30, axis: "horizontal",
+                                                                        axisAngleDeg: 0, rx: 5, ry: 5)))
     let o2 = propertiesPanelLiveOverrides(model: propModel([rect2], selected: [[0, 0]]))
     #expect(abs((o2["prop_shear"] as? Double ?? 0) - 30) < 0.01)
 }
